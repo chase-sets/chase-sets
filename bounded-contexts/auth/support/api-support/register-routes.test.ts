@@ -21,11 +21,15 @@ import type { AuthIdentityInvitationRow } from "../auth-support/identity-project
 import { registerRegistrationRoutes } from "./register-routes";
 import { qualifiesForFoundersWindow, requireRegistrationAdmission } from "./registration-gates";
 import type { AuthApiEnv } from "./support";
-import { createAuthApiClient } from "../../client";
 
 const { mockCreateIdentityAuthRequestClient, mockStartInteractiveAuth } = vi.hoisted(() => ({
   mockCreateIdentityAuthRequestClient: vi.fn(),
   mockStartInteractiveAuth: vi.fn(),
+}));
+
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
 }));
 
 vi.mock("../runtime-support/services", () => ({
@@ -68,10 +72,10 @@ function createServices() {
     disposableEmailDomains: ["mailinator.com"],
   };
 
+  const db = { query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })) };
   return {
-    db: {
-      query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     auth: {
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
       hashPassword: vi.fn(async (value: string) => `password:${value}`),
@@ -265,6 +269,33 @@ describe("registration auth routes", () => {
       expect(services.auth.hashPassword).not.toHaveBeenCalled();
       expect(services.db.query).not.toHaveBeenCalled();
       expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
+    });
+
+    it("refuses an easy password before any Identity effect, and counts none of the tries against the limit", async () => {
+      const services = servicesWithExistingAccount();
+      const createPersonalIdentity = identityRefusal(409, { error: { code: "conflict", message: "Conflict." } });
+      const send = (password: string) =>
+        buildApp(services).request("/register", {
+          method: "POST",
+          headers: registrationRequestHeaders("198.51.100.40"),
+          body: JSON.stringify({ email: "new.user@chasesets.test", password, displayName: "New User" }),
+        });
+
+      for (const [password, code] of [
+        ["elevenchars", "password_too_short"],
+        ["Password1234", "password_too_common"],
+        ["qwerty123456", "password_too_common"],
+        ["short", "password_too_short"],
+      ]) {
+        const response = await send(password);
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code } });
+      }
+      expect(createPersonalIdentity).not.toHaveBeenCalled();
+      expect(services.auth.hashPassword).not.toHaveBeenCalled();
+
+      await send("a synthetic password");
+      expect(createPersonalIdentity).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -842,23 +873,27 @@ describe("registration auth routes", () => {
       return { app: buildApp(services), services };
     }
 
-    it("rejects a destructured raw auth client with the same code as an absent submission", async () => {
+    it("rejects a destructured raw client with the same code as an absent submission", async () => {
       const { app } = buildRejectingApp();
-      // Evasion A: never name the canonical client at the call site.
-      const { register } = createAuthApiClient({
-        baseUrl: "https://marketplace.test",
-        fetch: (async (input: URL | RequestInfo, init?: RequestInit) =>
-          app.request(String(input), {
-            ...init,
+      // Evasion A: never name a client or the route at the call site.
+      const { register } = {
+        register: (body: Record<string, string>) =>
+          app.request("/register", {
+            method: "POST",
             headers: registrationRequestHeaders("203.0.113.210"),
-          })) as typeof globalThis.fetch,
+            body: JSON.stringify(body),
+          }),
+      };
+
+      const response = await register({
+        email: "evasion-a@chasesets.test",
+        displayName: "Evasion A",
+        password: "a synthetic password",
       });
 
-      await expect(
-        register({ email: "evasion-a@chasesets.test", displayName: "Evasion A", password: "hunter2hunter2" }),
-      ).rejects.toMatchObject({
-        status: 400,
-        body: { error: { code: "registration_consent_not_server_minted", reason: "absent" } },
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        error: { code: "registration_consent_not_server_minted", reason: "absent" },
       });
       expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
     });

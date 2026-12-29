@@ -63,6 +63,37 @@ function dollarHistory(accountId: string, events: number): readonly WalletEvent[
   ) as unknown as readonly WalletEvent[];
 }
 
+/** What an image from before card money saved: the same wallet without the members that hold it. */
+function versionOneState(state: WalletState): WalletState {
+  const {
+    prepaidBalanceAmount: _balance,
+    prepaidLots: _lots,
+    prepaidRefundReservations: _reservations,
+    prepaidDisputes: _disputes,
+    prepaidRefundExceptions: _exceptions,
+    ...versionOne
+  } = state;
+  return versionOne as WalletState;
+}
+
+function cardMoneyAdded(accountId: string, fundingId: string): readonly WalletEvent[] {
+  return [
+    {
+      type: "settlement.wallet.prepaid-funded.v1",
+      data: {
+        accountId,
+        fundingId,
+        ledgerEntryId: `led_wallet_funding_${fundingId}`,
+        requestedAmount: "10.00",
+        feeAmount: "0.59",
+        grossAmount: "10.59",
+        currencyCode: "usd",
+        capturedAt: "2026-04-01T12:00:00.000Z",
+      },
+    },
+  ] as unknown as readonly WalletEvent[];
+}
+
 describeDb("wallet snapshots on real Postgres", () => {
   let pools: Readonly<Record<"settlement", PgTransactionalPool>> | undefined;
   let pool: PgTransactionalPool;
@@ -241,6 +272,78 @@ describeDb("wallet snapshots on real Postgres", () => {
     await wallet.credit("led_hundred");
     expect(await savedSnapshot(wallet, 100)).toMatchObject({ schemaVersion: WALLET_SNAPSHOT_SCHEMA_VERSION });
     expect(await wallet.load()).toStrictEqual({ state: fold(await wallet.history()), readFrom: 101 });
+  });
+
+  it("never reads a version 1 snapshot as today's: replays in full, then replaces it", async () => {
+    expect(WALLET_SNAPSHOT_SCHEMA_VERSION).toBeGreaterThan(1);
+    const wallet = openWallet("version_one");
+    const events = dollarHistory(wallet.accountId, 97);
+    await wallet.append(events);
+    await wallet.snapshots.save({
+      streamId: wallet.streamId,
+      streamVersion: 97,
+      schemaVersion: 1,
+      state: { ...versionOneState(fold(events)), availableBalanceAmount: "999999.00" },
+    });
+    await wallet.append(cardMoneyAdded(wallet.accountId, "wfp_version_one"));
+
+    const loaded = await wallet.load();
+    expect(loaded).toStrictEqual({ state: fold(await wallet.history()), readFrom: 1 });
+    expect(loaded.state).toMatchObject({ availableBalanceAmount: "96.00", prepaidBalanceAmount: "10.00" });
+
+    await wallet.credit("led_ninety_nine");
+    await wallet.credit("led_hundred");
+    const snapshot = await savedSnapshot(wallet, 100);
+    expect(snapshot).toMatchObject({
+      schemaVersion: WALLET_SNAPSHOT_SCHEMA_VERSION,
+      state: fold(await wallet.history()),
+    });
+    expect(snapshot.state.prepaidLots.map((lot) => lot.fundingId)).toEqual(["wfp_version_one"]);
+    expect(await wallet.load()).toStrictEqual({ state: fold(await wallet.history()), readFrom: 101 });
+  });
+
+  it("replays in full when an older image saved a version 1 snapshot over a newer one", async () => {
+    const wallet = openWallet("older_image_later");
+    const events = dollarHistory(wallet.accountId, 200);
+    await wallet.append(events.slice(0, 99));
+    await wallet.credit("led_hundred");
+    await savedSnapshot(wallet, 100);
+
+    // An older image goes on posting and saves its own snapshot at the next hundred.
+    await wallet.append(events.slice(100));
+    await wallet.snapshots.save({
+      streamId: wallet.streamId,
+      streamVersion: 200,
+      schemaVersion: 1,
+      state: { ...versionOneState(fold(await wallet.history())), availableBalanceAmount: "999999.00" },
+    });
+    expect(await wallet.snapshots.loadLatest(wallet.streamId)).toMatchObject({ schemaVersion: 1, streamVersion: 200 });
+    await wallet.append(cardMoneyAdded(wallet.accountId, "wfp_older_image"));
+
+    const loaded = await wallet.load();
+    expect(loaded).toStrictEqual({ state: fold(await wallet.history()), readFrom: 1 });
+    expect(loaded.state).toMatchObject({ availableBalanceAmount: "199.00", prepaidBalanceAmount: "10.00" });
+  });
+
+  it("keeps the newer snapshot when an older image saves one at the same or an earlier event", async () => {
+    const wallet = openWallet("older_image_earlier");
+    await wallet.append(dollarHistory(wallet.accountId, 98));
+    await wallet.append(cardMoneyAdded(wallet.accountId, "wfp_newer_snapshot"));
+    await wallet.credit("led_hundred");
+    await savedSnapshot(wallet, 100);
+    const versionOne = { ...versionOneState(fold(await wallet.history())), availableBalanceAmount: "999999.00" };
+
+    for (const streamVersion of [100, 50]) {
+      await wallet.snapshots.save({ streamId: wallet.streamId, streamVersion, schemaVersion: 1, state: versionOne });
+    }
+
+    expect(await wallet.snapshots.loadLatest(wallet.streamId)).toMatchObject({
+      schemaVersion: WALLET_SNAPSHOT_SCHEMA_VERSION,
+      streamVersion: 100,
+    });
+    const loaded = await wallet.load();
+    expect(loaded).toStrictEqual({ state: fold(await wallet.history()), readFrom: 101 });
+    expect(loaded.state).toMatchObject({ availableBalanceAmount: "98.00", prepaidBalanceAmount: "10.00" });
   });
 
   it("still refuses a stale append, and caps the retry to what the winner left", async () => {

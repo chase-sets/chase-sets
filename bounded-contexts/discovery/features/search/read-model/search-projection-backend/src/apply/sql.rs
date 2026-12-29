@@ -114,6 +114,18 @@ pub(super) const OPTION: &str = "INSERT INTO discovery_search_catalog_dimension_
    status = EXCLUDED.status,
    updated_at = EXCLUDED.updated_at";
 
+pub(super) const OPTION_WITH_APPLICABILITY: &str = "INSERT INTO discovery_search_catalog_dimension_options (option_id, dimension_id, code, label, display_order, numeric_value, status, updated_at, applies_when)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+ ON CONFLICT (option_id) DO UPDATE SET
+   dimension_id = EXCLUDED.dimension_id,
+   code = EXCLUDED.code,
+   label = EXCLUDED.label,
+   display_order = EXCLUDED.display_order,
+   numeric_value = EXCLUDED.numeric_value,
+   status = EXCLUDED.status,
+   updated_at = EXCLUDED.updated_at,
+   applies_when = EXCLUDED.applies_when";
+
 pub(super) const REDIRECT: &str = "INSERT INTO discovery_slug_redirects ( entity_kind, slug, entity_id, target_slug, updated_at )
  VALUES ($1, $2, $3, $4, $5) ON CONFLICT (entity_kind, slug) DO UPDATE SET
  entity_id = EXCLUDED.entity_id, target_slug = EXCLUDED.target_slug, updated_at = EXCLUDED.updated_at";

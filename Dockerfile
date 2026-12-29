@@ -48,8 +48,8 @@ COPY --from=category-host-sources /out/ /src/
 WORKDIR /src/deployables/platform-worker/native
 # The build id digests exactly these sources and how they are built (toolchain,
 # target, features, linker flags and C toolchain; any input that fails aborts), so the host attests the binary it
-# runs. The worker reads it from the image, never from deploy configuration. The
-# host ships only if its tests pass; build output never stays in a cached layer.
+# runs. The worker reads it from the image, never from deploy configuration. Native
+# Crate Tests run its tests; build output never stays in a cached layer.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     set -eu; \
@@ -69,7 +69,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       "CARGO_TARGET_${target_env}_RUSTFLAGS=$rustflags" \
       "CC_${cc_env}=musl-gcc" \
       "CHASE_SETS_BUILD_ID=$build"; \
-    cargo test "$@"; \
     cargo build "$@"; \
     install -D -m 0555 "target/$target/release/discovery-projections" /out/discovery-projections; \
     printf '%s\n' "$build" > /out/discovery-projections.build; \
@@ -89,6 +88,89 @@ RUN --network=none set -eu; \
     test "$status" -eq 1; \
     test ! -s /tmp/category-out; \
     test ! -s /tmp/category-err
+
+FROM rust-toolchain AS picture-maker
+
+# The native host runs this program for each picture a Catalog promotion keeps. It loads the libvips
+# that sharp ships for glibc, so unlike the hosts it is linked for the libc of the runtime stage.
+COPY bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/ /src/bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/
+
+WORKDIR /src/bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    set -eu; \
+    cargo build --release --locked; \
+    install -D -m 0555 target/release/chase-sets-catalog-picture-maker /out/chase-sets-catalog-picture-maker; \
+    rm -rf target
+
+# Without a library it exits 2 and says nothing.
+RUN --network=none set -eu; \
+    status=0; \
+    env -i /out/chase-sets-catalog-picture-maker > /tmp/maker-out 2> /tmp/maker-err || status="$?"; \
+    test "$status" -eq 2; \
+    test ! -s /tmp/maker-out; \
+    test ! -s /tmp/maker-err
+
+FROM rust-toolchain AS api-host-sources
+
+# The same projection for the platform API's native crate.
+RUN --network=none \
+  --mount=type=bind,source=scripts/native-host-sources.mjs,target=/context/scripts/native-host-sources.mjs \
+  --mount=type=bind,source=bounded-contexts,target=/context/bounded-contexts \
+  --mount=type=bind,source=infrastructure,target=/context/infrastructure \
+  --mount=type=bind,source=deployables/platform-api/native,target=/context/deployables/platform-api/native \
+  node /context/scripts/native-host-sources.mjs /context /out deployables/platform-api/native
+
+FROM rust-toolchain AS api-host
+
+# The platform API's native host. It depends on the pinned Corten revision, and Cargo's built-in Git
+# client takes more than twice as long to fetch it.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends git \
+  && rm -rf /var/lib/apt/lists/*
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+
+COPY --from=api-host-sources /out/ /src/
+
+WORKDIR /src/deployables/platform-api/native
+# Native Crate Tests run its tests: they read the TypeScript it answers for, which is not projected.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    set -eu; \
+    target="$(uname -m)-unknown-linux-musl"; \
+    target_env="$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')"; \
+    cc_env="$(printf '%s' "$target" | tr -- '-' '_')"; \
+    host="$(rustc -vV | sed -n 's/^host: //p')"; \
+    linker="$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld"; \
+    test -x "$linker"; \
+    env "CARGO_TARGET_${target_env}_LINKER=$linker" \
+      "CARGO_TARGET_${target_env}_RUSTFLAGS=-C linker-flavor=ld.lld -C link-self-contained=yes" \
+      "CC_${cc_env}=musl-gcc" \
+      cargo build --release --locked --target "$target" --bin chase-sets-platform-api; \
+    install -D -m 0555 "target/$target/release/chase-sets-platform-api" /out/chase-sets-platform-api; \
+    readelf -l /out/chase-sets-platform-api > /tmp/api-program-headers; \
+    readelf -d /out/chase-sets-platform-api > /tmp/api-dynamic-entries; \
+    dynamic=0; \
+    if grep INTERP /tmp/api-program-headers >&2; then dynamic=1; fi; \
+    if grep NEEDED /tmp/api-dynamic-entries >&2; then dynamic=1; fi; \
+    test "$dynamic" -eq 0; \
+    rm -rf target
+
+# Without its configuration the host names what is missing, exits 1 and binds nothing.
+RUN --network=none set -eu; \
+    status=0; \
+    env -i /out/chase-sets-platform-api > /tmp/api-out 2> /tmp/api-err || status="$?"; \
+    test "$status" -eq 1; \
+    test ! -s /tmp/api-out; \
+    grep -q PLATFORM_API_UPSTREAM /tmp/api-err
+
+# Only the native hosts, copied exactly as the runtime stage copies them: a cache of this stage lets a
+# fresh builder skip compiling them (.github/workflows/native-host-image-cache.yml).
+FROM scratch AS native-hosts
+COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
+COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+COPY --link --from=picture-maker /out/chase-sets-catalog-picture-maker /usr/local/bin/chase-sets-catalog-picture-maker
+COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
 
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
 
@@ -144,9 +226,11 @@ COPY --chown=node:node --from=build /app/deployables/agent-apps/build ./deployab
 COPY --chown=node:node --from=build /app/deployables/platform-api/dist ./deployables/platform-api/dist
 COPY --chown=node:node --from=build /app/deployables/platform-worker/dist ./deployables/platform-worker/dist
 # --link keeps these layers independent of the source layers above, so a release can reuse the
-# host from the previous release's image instead of compiling and testing it again.
+# hosts from the previous release's image instead of compiling them again.
 COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
 COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+COPY --link --from=picture-maker /out/chase-sets-catalog-picture-maker /usr/local/bin/chase-sets-catalog-picture-maker
+COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
 COPY --chown=node:node scripts/discovery-search-identity-terms-populate.mjs ./scripts/discovery-search-identity-terms-populate.mjs
 COPY --chown=node:node scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest ./scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest
 
@@ -156,7 +240,7 @@ RUN find contracts infrastructure packages bounded-contexts deployables \
     -type f \( -name "*.test.*" -o -name "*.spec.*" -o -name "vitest.config.*" \) -delete \
   && find deployables packages bounded-contexts contracts infrastructure \
     -type f \( -name "vite.config.*" -o -name "react-router.config.*" \) -delete \
-  && rm -rf deployables/corten-pilot deployables/platform-worker/native \
+  && rm -rf deployables/corten-pilot deployables/platform-worker/native deployables/platform-api/native \
   && find infrastructure bounded-contexts -type f \( -name "*.rs" -o -name Cargo.toml -o -name Cargo.lock \) -delete
 
 ENV NODE_ENV=production
@@ -166,6 +250,41 @@ ENV NODE_ENV=production
 RUN cd deployables/platform-api \
   && support="$(node --enable-source-maps dist/activate-agent-grant-revocation.js --support)" \
   && echo "$support" | grep -x '{"supportVersion":[0-9][0-9]*}'
+
+# The picture maker gets the very libvips sharp loads, at a path that does not name a version. It
+# must make the bytes sharp makes: another hash would record every picture as a new one.
+RUN --network=none node --input-type=module - <<'PICTURE_MAKER_ASSERT'
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const fromCatalog = createRequire("/app/bounded-contexts/catalog/package.json");
+const fromSharp = createRequire(fromCatalog.resolve("sharp"));
+const library = "/app/lib/libvips-cpp.so";
+mkdirSync("/app/lib");
+symlinkSync(fromSharp.resolve(`@img/sharp-libvips-linux-${process.arch}/binary`), library);
+
+const sharp = fromCatalog("sharp");
+const [width, height] = [66, 92];
+const pixels = Buffer.from(Array.from({ length: width * height * 3 }, (_, at) => (at * 7 + (at >> 5)) % 251));
+const picture = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+const asked = JSON.stringify({ encoded: false, corner: null, held: [] });
+const made = spawnSync("/usr/local/bin/chase-sets-catalog-picture-maker", [library], {
+  env: {},
+  input: Buffer.concat([Buffer.from(`${asked}\n`), picture]),
+  maxBuffer: 1 << 24,
+});
+assert.equal(made.status, 0, made.stderr?.toString());
+const end = made.stdout.indexOf("\n");
+const told = JSON.parse(made.stdout.subarray(0, end));
+const kept = await sharp(picture).webp({ quality: 100 }).toBuffer();
+assert.equal(told.hash, createHash("sha256").update(kept).digest("hex"));
+assert.ok(made.stdout.subarray(end + 1, end + 1 + kept.length).equals(kept));
+assert.equal(told.sizes.length, 6);
+console.log("Picture maker image assertion passed");
+PICTURE_MAKER_ASSERT
 
 RUN --mount=type=bind,source=scripts/discovery-search-identity-terms-populate.mjs,target=/build-input/scripts/discovery-search-identity-terms-populate.mjs \
     --mount=type=bind,source=scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest,target=/build-input/scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest \

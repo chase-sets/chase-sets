@@ -3,12 +3,11 @@
 //! Pause or Resume, View item and Delete, which asks first in a dialog that opens with
 //! `command="show-modal"`). Every action is a form; a channel's switch is its form's button
 //! (`role="switch"`), so it works without a script.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline},
+    callout::Callout,
+    heading::PartTitle,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -26,6 +25,7 @@ use crate::{
     api::{Feed, FeedItem, Preference, ProductAlert},
     app::url,
     auth::Viewer,
+    clock::Clock,
     items::Address,
     notifications::{AlertInput, Alerts, CHANNELS, Notice, Place, PreferenceInput, ReadInput, Screen, Section, open_href},
     text::Pilot,
@@ -48,7 +48,13 @@ struct NotificationTabId<'a>(&'a str);
 
 /// The page.
 #[component(css)]
-pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, notice: Option<&'a Notice>) -> impl Render {
+pub fn NotificationPage<'a>(
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    screen: &'a Screen,
+    notice: Option<&'a Notice>,
+) -> impl Render {
     let feed = matches!(screen, Screen::Feed(_));
     let feed_href = url::Notifications::default().href();
     let settings_href = url::Notifications { place: Place::settings(Section::Preferences, None) }.href();
@@ -77,10 +83,10 @@ pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, no
                 </a>
             </nav>
             match screen {
-                Screen::Feed(Some(feed)) => { <FeedSection p={p} feed={feed} notice={feed_notice} /> }
+                Screen::Feed(Some(feed)) => { <FeedSection p={p} clock={clock} feed={feed} notice={feed_notice} /> }
                 Screen::Settings(Some(settings), section) => {
                     <section class={Part} aria-labelledby="preferences-heading">
-                        <h2 id="preferences-heading" class={PartTitle}>{p.notifications_reach()}</h2>
+                        <h2 id="preferences-heading" class={PartTitle {}}>{p.notifications_reach()}</h2>
                         if let Some(message) = preference_notice {
                             <Refused message={message} />
                         }
@@ -100,7 +106,7 @@ pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, no
                     />
                 }
                 _ => {
-                    <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                    <div class={Callout::DANGER} role="alert">
                         <strong>{if feed { p.notifications_updates_failed() } else { p.notifications_settings_failed() }}</strong>
                         <p>{p.notifications_failed_about()}</p>
                         <RecordActions>
@@ -108,7 +114,7 @@ pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, no
                                 {p.notifications_try_again()}
                             </a>
                         </RecordActions>
-                    </Alert>
+                    </div>
                 }
             }
         </div>
@@ -128,14 +134,14 @@ fn Refused<'a>(message: &'a str) -> impl Render {
 /// The updates: how many are unread and Mark all read, then each of them. A failed write says so above
 /// them and leaves them as they were.
 #[component(css = NotificationPage)]
-pub fn FeedSection<'a>(p: Pilot, feed: &'a Feed, notice: Option<&'a str>) -> impl Patch {
+pub fn FeedSection<'a>(p: Pilot, clock: Clock, feed: &'a Feed, notice: Option<&'a str>) -> impl Patch {
     html! {
         <section id={FeedId} class={Part} aria-labelledby="feed-heading">
             if let Some(message) = notice {
                 <Refused message={message} />
             }
             <div class={PartHead}>
-                <h2 id="feed-heading" class={PartTitle}>{p.notifications_recent()}</h2>
+                <h2 id="feed-heading" class={PartTitle {}}>{p.notifications_recent()}</h2>
                 if !feed.items.is_empty() {
                     <span
                         class={Badge { tone: if feed.unread > 0 { BadgeTone::Primary } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
@@ -158,7 +164,7 @@ pub fn FeedSection<'a>(p: Pilot, feed: &'a Feed, notice: Option<&'a str>) -> imp
             } else {
                 <ul class={Updates}>
                     for item in &feed.items {
-                        <UpdateCard p={p} item={item} />
+                        <UpdateCard p={p} clock={clock} item={item} />
                     }
                 </ul>
             }
@@ -194,9 +200,9 @@ fn source(p: Pilot, message_type: &str) -> &'static str {
 
 /// An update: its title and words, whether it is new, where it came from and when, Open and Mark read.
 #[component(css = NotificationPage)]
-fn UpdateCard<'a>(p: Pilot, item: &'a FeedItem) -> impl Render {
+fn UpdateCard<'a>(p: Pilot, clock: Clock, item: &'a FeedItem) -> impl Render {
     let read = item.read_at.is_some();
-    let when = parse_timestamp(&item.created_at).map(|at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
+    let when = clock.known_moment(&item.created_at);
     let open = item.action_href.as_deref().and_then(open_href);
     let f = ReadInput::FIELDS;
     let badges = html! {
@@ -287,7 +293,7 @@ pub fn PreferenceSwitch<'a>(p: Pilot, preference: &'a Preference) -> impl Patch 
 pub fn AlertsSection<'a>(p: Pilot, alerts: &'a Alerts, notice: Option<&'a str>, focus: bool) -> impl Patch {
     html! {
         <section id={ProductAlertsId} class={Part} aria-labelledby="product-alerts-heading">
-            <h2 id="product-alerts-heading" class={PartTitle} tabindex="-1" autofocus={focus && notice.is_none()}>
+            <h2 id="product-alerts-heading" class={PartTitle {}} tabindex="-1" autofocus={focus && notice.is_none()}>
                 {p.notifications_watching()}
             </h2>
             if let Some(message) = notice {
@@ -367,7 +373,7 @@ fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
                     </button>
                 </form>
                 <a class={ghost()} href={&product}>{p.notifications_view_item()}</a>
-                <AskFirst id={&dialog} label={p.notifications_delete()} removes={true} />
+                <AskFirst id={&dialog} label={p.notifications_delete()} />
             </RecordActions>
             <ConfirmDialog
                 p={p}

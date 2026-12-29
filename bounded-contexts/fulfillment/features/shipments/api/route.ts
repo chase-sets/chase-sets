@@ -4,8 +4,17 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { FulfillmentApiEnv } from "../../../api";
 import type { FulfillmentShipmentServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
-import { assertCanonicalFulfillmentMutationId } from "../domain/mutation-attempt";
-import type { PostageLabelStatus, ShipmentStatus } from "../domain/common";
+import {
+  assertCanonicalFulfillmentMutationId,
+  FulfillmentMutationConflictError,
+  ShipmentHistoryPoisonedError,
+} from "../domain/mutation-attempt";
+import {
+  isFulfillmentRefusal,
+  ShipmentAdmissionBusyError,
+  type PostageLabelStatus,
+  type ShipmentStatus,
+} from "../domain/common";
 import { resolveShipmentActionPlan } from "../domain/shipment-action";
 
 const providerWebhookContext = {
@@ -59,12 +68,20 @@ function requireShipmentAccess(
   return { actor, response: null };
 }
 
+/** The errors that, like a refusal, are worded here for the person asking. */
+const toldAsWritten = [FulfillmentMutationConflictError, ShipmentAdmissionBusyError, ShipmentHistoryPoisonedError];
+
 function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : t("fulfillment.features.shipments.api.route.request.failed");
+  if (isFulfillmentRefusal(error) || toldAsWritten.some((kind) => error instanceof kind)) {
+    return (error as Error).message;
+  }
+  // The answer hides it, so the log is the only trace. A syntax error can quote the body it could not read.
+  console.error("A shipment request failed on our side.", error instanceof SyntaxError ? error.name : error);
+  return t("fulfillment.features.shipments.api.route.request.failed");
 }
 
-function isPostageWebhookVerificationError(error: unknown) {
-  const message = errorMessage(error).toLowerCase();
+function isPostageWebhookVerificationError(error: unknown): error is Error {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
   return message.includes("signature") || message.includes("webhook secret") || message.includes("header");
 }
 
@@ -578,7 +595,7 @@ export function createAccountSaleShipmentRoutes(services: FulfillmentShipmentSer
         {
           shipmentId: c.req.param("id"),
           sellerAccountId: access.actor.accountId,
-          serviceLevel: String(body.serviceLevel ?? "USPS_GROUND_ADVANTAGE"),
+          serviceLevel: body.serviceLevel ? String(body.serviceLevel) : null,
           sender: hasAddressInput(body, "sender") ? readAddress(body, "sender") : null,
           recipient: hasAddressInput(body, "recipient") ? readAddress(body, "recipient") : null,
           overrideReason: typeof body.overrideReason === "string" ? body.overrideReason : null,
@@ -921,7 +938,7 @@ export function createPostageProviderWebhookRoutes(services: FulfillmentShipment
         {
           error: {
             code: verificationError ? "postage_webhook_rejected" : "postage_webhook_processing_failed",
-            message: errorMessage(error),
+            message: verificationError ? error.message : errorMessage(error),
           },
         },
         verificationError ? 400 : 500,

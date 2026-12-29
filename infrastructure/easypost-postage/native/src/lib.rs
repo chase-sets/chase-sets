@@ -63,11 +63,13 @@ impl Error {
     }
 }
 
-/// Why a purchase gave no label.
+/// Why a purchase gave no label to use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsold {
     /// It ended before the label was asked for, so nothing was bought.
     Nothing(Refusal),
+    /// A label was bought, but without the insurance asked for.
+    Uninsured(Bought),
     /// A label may have been bought all the same.
     Unknown(Error),
 }
@@ -77,8 +79,49 @@ impl Unsold {
     pub fn error(&self) -> Error {
         match self {
             Self::Nothing(refusal) => refusal.error,
+            Self::Uninsured(_) => Error::Unreadable,
             Self::Unknown(error) => *error,
         }
+    }
+}
+
+/// Once the label itself was asked for.
+impl From<Error> for Unsold {
+    fn from(error: Error) -> Self {
+        Self::Unknown(error)
+    }
+}
+
+/// What an earlier purchase came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found {
+    /// It bought no label.
+    Nothing,
+    Label(Label),
+    /// It bought a label without the insurance asked for.
+    Uninsured(Bought),
+}
+
+/// What EasyPost calls a label that was bought without the insurance asked for
+/// (`boughtLabel`), so that it can be given back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bought {
+    pub shipment_id: String,
+    pub label_id: String,
+    pub tracking: Option<String>,
+}
+
+impl Bought {
+    /// A label that is not for use needs no document, and it may have no number yet.
+    fn read(shipment: &Value) -> Result<Self, Error> {
+        let id = shipment_id(shipment)?;
+        let label = shipment.get("postage_label").unwrap_or(&Value::Null);
+        let tracking = text(shipment, "tracking_code")?.filter(|code| !code.is_empty());
+        Ok(Self {
+            shipment_id: id.to_owned(),
+            label_id: text(label, "id")?.unwrap_or(id).to_owned(),
+            tracking: tracking.map(str::to_owned),
+        })
     }
 }
 
@@ -233,18 +276,28 @@ impl EasyPost {
     }
 
     /// The label an earlier purchase under this key bought, if it bought one
-    /// (`recoverPurchasedUspsLabel`, for a label without insurance).
+    /// (`recoverPurchasedUspsLabel`, for a label that was to have no insurance).
     pub async fn purchased(&self, key: &str) -> Result<Option<Label>, Error> {
-        self.recovered(key, None).await
+        match self.look_up(key).await? {
+            Some(shipment) => label(&shipment, &Value::Null, self.mode),
+            None => Ok(None),
+        }
     }
 
-    /// The label an earlier purchase under this key bought, if it bought one
-    /// (`recoverPurchasedUspsLabel`). An error for one without the insurance asked for.
-    pub async fn recovered(
-        &self,
-        key: &str,
-        insurance: Option<&str>,
-    ) -> Result<Option<Label>, Error> {
+    /// What an earlier purchase under this key came to (`recoverPurchasedUspsLabel`).
+    pub async fn recovered(&self, key: &str, insurance: Option<&str>) -> Result<Found, Error> {
+        let Some(shipment) = self.look_up(key).await? else {
+            return Ok(Found::Nothing);
+        };
+        if insurance.is_some_and(|asked| !order::insured(asked, &shipment)) {
+            return Ok(Found::Uninsured(Bought::read(&shipment)?));
+        }
+        let label = label(&shipment, &Value::Null, self.mode)?;
+        Ok(label.map_or(Found::Nothing, Found::Label))
+    }
+
+    /// The shipment an earlier purchase under this key bought a label for, if there is one.
+    async fn look_up(&self, key: &str) -> Result<Option<Value>, Error> {
         let (status, body) = self.ask(Method::GET, key, "").await?;
         let shipment = match status {
             404 => match self.latest(key).await? {
@@ -256,18 +309,15 @@ impl EasyPost {
         };
         // An answer that is no shipment does not say that nothing was bought.
         shipment_id(&shipment)?;
-        let label = label(&shipment, &Value::Null, self.mode)?;
-        let insured = insurance.is_none_or(|asked| order::insured(asked, &shipment));
-        if label.is_some() && !insured {
-            return Err(Error::Unreadable);
-        }
-        Ok(label)
+        let label = shipment.get("postage_label");
+        let bought = label.is_some_and(|label| !label.is_null());
+        Ok(bought.then_some(shipment))
     }
 
     /// Buys a label (`purchaseUspsLabel`). It asks once and never again.
     pub async fn purchase(&self, order: &Order) -> Result<Label, Unsold> {
         let (id, rate) = self.rated(order).await.map_err(Unsold::Nothing)?;
-        self.buy(order, &id, &rate).await.map_err(Unsold::Unknown)
+        self.buy(order, &id, &rate).await
     }
 
     /// A shipment for the label, by its path, and the rate it can be bought at. This
@@ -302,8 +352,8 @@ impl EasyPost {
         Ok((id, rate.clone()))
     }
 
-    /// After any error a label may have been bought.
-    async fn buy(&self, order: &Order, id: &str, rate: &Value) -> Result<Label, Error> {
+    /// After any error a label may have been bought, and after `Uninsured` one was.
+    async fn buy(&self, order: &Order, id: &str, rate: &Value) -> Result<Label, Unsold> {
         let mut body = json!({ "rate": { "id": rate["id"] } });
         if let Some(insurance) = &order.insurance {
             body["insurance"] = insurance.as_str().into();
@@ -311,9 +361,10 @@ impl EasyPost {
         let path = format!("/shipments/{id}/buy");
         let bought = self.post(&path, Some(&body), BUY_LIMIT).await?;
         if !order.insured(&bought) {
-            return Err(Error::Unreadable);
+            return Err(Unsold::Uninsured(Bought::read(&bought)?));
         }
-        label(&bought, rate, self.mode)?.ok_or(Error::Unreadable)
+        let label = label(&bought, rate, self.mode)?;
+        Ok(label.ok_or(Error::Unreadable)?)
     }
 
     /// Asks for a label's money back without reading how it stands first (`voidLabel`).

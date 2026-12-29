@@ -2,9 +2,16 @@ import net from "node:net";
 import type { GroupBinding, ProjectionBinding } from "./projection-dispatch";
 import { createProjectionGroupRunnerLeaseName } from "./worker-lease";
 
+/**
+ * Another holder has the group's lease, or the pass did not finish. `overran` when its
+ * time ran out: the host released the lease and serves its other groups, and what the
+ * pass had finished stands.
+ */
+export type HostRefusal = Readonly<{ kind: "contended" }> | Readonly<{ kind: "failed"; overran?: true }>;
+
 export type ProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; checkpoint: bigint; processed: number }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /**
  * One leased step of a hosted group's reset and replay: `current` (nothing to
@@ -20,7 +27,7 @@ export type RecoveryReply =
       checkpoint?: bigint;
       processed?: number;
     }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /** What a recovery step asks of the host: recover if needed, or rebuild regardless. */
 export type RecoveryRequest = "recover" | "rebuild";
@@ -42,7 +49,7 @@ export type RetryReply =
       state: "resolved" | "already-resolved" | "still-blocked";
       reason?: StillBlockedReason;
     }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /** What one member of a multi-source group did in a pass or recovery step. */
 export type MemberReceipt = Readonly<{ checkpoint: bigint; processed: number }>;
@@ -54,7 +61,7 @@ export type MemberReceipt = Readonly<{ checkpoint: bigint; processed: number }>;
  */
 export type GroupProjectionReply =
   | Readonly<{ kind: "applied"; ownerId: string; fencingToken: bigint; members: readonly MemberReceipt[] }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /**
  * One leased step of a multi-source group's reset and replay; a replay names
@@ -68,7 +75,7 @@ export type GroupRecoveryReply =
       step: "current" | "reset" | "replayed" | "completed";
       members?: readonly Readonly<{ checkpoint: bigint; processed?: number }>[];
     }>
-  | Readonly<{ kind: "contended" | "failed" }>;
+  | HostRefusal;
 
 /** A multi-source group's socket: as ProjectionPort, with each member's receipt and a retry naming its member. */
 export type GroupProjectionPort = Readonly<{
@@ -309,15 +316,15 @@ export function groupHostFingerprint(
   }
   const named = (name: string) => namedDatabase(databases, name);
   const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
-  // Each further context is a database of its own beside them, named once.
-  for (const context of binding.furtherContextNames ?? []) {
+  // Each further context is named once and is not the target. One that is a member's source is attested as that.
+  for (const [i, context] of (binding.furtherContextNames ?? []).entries()) {
     if (
       !CONTEXT.test(context) ||
-      [...contexts, "discovery", "control"].includes(context) ||
+      [target, "discovery", "control", ...binding.furtherContextNames!.slice(0, i)].includes(context) ||
       !Object.hasOwn(databases, context)
     )
       throw unavailable();
-    contexts.push(context);
+    if (!contexts.includes(context)) contexts.push(context);
   }
   const line =
     [
@@ -343,8 +350,9 @@ export function groupHostFingerprint(
   return line;
 }
 
-// A scheduled job's name, as the host's registry accepts it.
-const JOB_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
+// A scheduled job's name, as the host's registry accepts it. A lane of durable work has its
+// TypeScript runner's, `job:<workflow>.lane-<n>`.
+const JOB_NAME = /^(?:job:)?[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
 // The host reads the interval as a signed 32-bit number of milliseconds.
 const MAX_INTERVAL_MS = 2_147_483_647;
 
@@ -395,6 +403,73 @@ export function jobHostFingerprint(
   return line;
 }
 
+// A transaction pool's name, which unlike a database's may have hyphens.
+const POOL = /^[a-z0-9_-]{1,63}$/u;
+
+/** Where the host's idle check reads a context: its pooler, and the pool that stands for the database there. */
+export type HostPool = Readonly<{ server: string; pool: string }>;
+
+/**
+ * The exact fingerprint line the idle check's socket must attest: the build, then each
+ * context it reads, in name order, as the database of the context's own binding and the
+ * pool it is read through.
+ */
+export function idleHostFingerprint(
+  input: Readonly<{ build: string; pools: Readonly<Record<string, HostPool>>; databases: HostDatabases }>,
+) {
+  const { build, pools, databases } = input;
+  if (!BUILD.test(build)) throw unavailable();
+  const line = ["fingerprint v1", `build=${build}`, "check=idle", ...pooledContexts(pools, databases)].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
+function pooledContexts(pools: Readonly<Record<string, HostPool>>, databases: HostDatabases) {
+  const contexts = Object.keys(pools).sort();
+  if (!contexts.length || !contexts.every((name) => CONTEXT.test(name) && name !== "control")) throw unavailable();
+  return contexts.map((name) => pooledDatabase(databases, name, pools[name]!));
+}
+
+function pooledDatabase(databases: HostDatabases, name: string, { server, pool }: HostPool) {
+  const bound = Object.hasOwn(databases, name) ? databases[name] : undefined;
+  if (!bound || !POOL.test(pool)) throw unavailable();
+  return `${namedDatabase({ ...databases, [name]: { ...bound, server } }, name)}/${pool}`;
+}
+
+// A worker's lease owner id, which is one word of the line.
+const OWNER = /^[\x21-\x7e]{1,255}$/u;
+
+/**
+ * The exact fingerprint line the schedule's socket must attest: the build, the worker whose
+ * lease owner id the host admits its passes under, the jobs it leaves to that worker's other
+ * admission, each context it reads as the idle check does, and the pool it publishes through.
+ */
+export function scheduleHostFingerprint(
+  input: Readonly<{
+    build: string;
+    ownerId: string;
+    apart: readonly string[];
+    pools: Readonly<Record<string, HostPool>>;
+    control: HostPool;
+    databases: HostDatabases;
+  }>,
+) {
+  const { build, ownerId, apart, pools, control, databases } = input;
+  if (!BUILD.test(build) || !OWNER.test(ownerId) || !apart.every((job) => JOB_NAME.test(job))) throw unavailable();
+  const line =
+    [
+      "fingerprint v1",
+      `build=${build}`,
+      "check=schedule",
+      `owner=${ownerId}`,
+      `apart=${apart.join(",")}`,
+      ...pooledContexts(pools, databases),
+      pooledDatabase(databases, "control", control),
+    ].join(" ") + "\n";
+  if (line.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(line)) throw unavailable();
+  return line;
+}
+
 /**
  * The most cascade refreshes one pass of each projection may commit beyond its
  * events: the runner's chunk budget, which a dispatcher binding repeats.
@@ -431,9 +506,16 @@ function ownerPattern(projection: HostProjection, rest: string) {
 const APPLIED = (projection: HostProjection) =>
   ownerPattern(projection, String.raw`applied OWNER ([1-9]\d{0,18}) (0|[1-9]\d{0,18}) (0|[1-9]\d{0,2})`);
 
-function parseReply(frame: string, projection: HostProjection, budget: number): ProjectionReply {
+function refusal(frame: string): HostRefusal | undefined {
   if (frame === "contended\n") return { kind: "contended" };
   if (frame === "failed\n") return { kind: "failed" };
+  if (frame === "overrun\n") return { kind: "failed", overran: true };
+  return undefined;
+}
+
+function parseReply(frame: string, projection: HostProjection, budget: number): ProjectionReply {
+  const refused = refusal(frame);
+  if (refused) return refused;
   // Each socket's owner names its projection; another projection's receipt is refused.
   const match = APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
@@ -460,8 +542,8 @@ const RECOVERY = (projection: HostProjection) =>
   );
 
 function parseRecovery(frame: string, projection: HostProjection): RecoveryReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = RECOVERY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -503,8 +585,8 @@ const RETRY = (projection: HostProjection) =>
 const RETRY_REPLY_LIMIT = 160;
 
 function parseRetry(frame: string, projection: HostProjection): RetryReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = RETRY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -559,8 +641,8 @@ function parseGroupReply(
   members: number,
   budgets: readonly number[],
 ): GroupProjectionReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = GROUP_APPLIED(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -575,8 +657,8 @@ function parseGroupReply(
 }
 
 function parseGroupRecovery(frame: string, projection: HostProjection, members: number): GroupRecoveryReply {
-  if (frame === "contended\n") return { kind: "contended" };
-  if (frame === "failed\n") return { kind: "failed" };
+  const refused = refusal(frame);
+  if (refused) return refused;
   const match = GROUP_RECOVERY(projection).exec(frame);
   if (!match) throw unavailable();
   const fencingToken = BigInt(match[2]!);
@@ -792,6 +874,133 @@ export function createJobSocket(path: string | (() => string), job: string): Job
       );
     },
   };
+}
+
+/** The native host's idle check, which only reads. */
+export type IdlePort = Readonly<{
+  attest: (signal: AbortSignal) => Promise<string>;
+  /**
+   * What is stored of every group the host serves, as its lines (see restingLines), or
+   * `unread <context>` for a context it could not read. Only while the host still attests
+   * exactly `fingerprint`.
+   */
+  check: (fingerprint: string, signal: AbortSignal) => Promise<readonly string[]>;
+}>;
+
+// The host gives each context 800 ms, all at once. A line has the names of one group or
+// checkpoint, so hundreds of groups take well under the limit.
+const IDLE_REQUEST: HostRequest = Object.freeze({ deadlineMs: 2_500, replyLimit: 262_144 });
+// Whole only with its last line.
+const IDLE_REPLY = /^(?:(?:head|group|member|unread) [\x21-\x7e]+(?: [\x21-\x7e]+)*\n)*end\n$/u;
+
+/** A client for the idle check's socket on the native host. */
+export function createIdleSocket(path: string | (() => string)): IdlePort {
+  const request = hostConnection(path);
+  return {
+    attest: async (signal) => {
+      const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    check: async (fingerprint, signal) => {
+      if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+      const frame = await request(`idle.check ${fingerprint}`, signal, IDLE_REQUEST);
+      if (!IDLE_REPLY.test(frame)) throw unavailable();
+      return frame.split("\n").slice(0, -2);
+    },
+  };
+}
+
+/** A schedule that runs while its connection is open. */
+export type ScheduleRun = Readonly<{
+  /** Once the connection has ended, however it did. */
+  ended: Promise<void>;
+  /** Lets the turn under way finish, after which the host ends the connection. */
+  stop: () => void;
+  /** Hangs up, which stops the schedule too. */
+  kill: () => void;
+}>;
+
+/** The native host's schedule of its own groups' passes. */
+export type SchedulePort = Readonly<{
+  attest: (signal: AbortSignal) => Promise<string>;
+  /**
+   * Waits for the turn a group has and keeps the schedule away from it until the returned
+   * function is called. Undefined while the group recovers, or its databases cannot be used.
+   */
+  hold: (fingerprint: string, group: string, signal: AbortSignal) => Promise<(() => void) | undefined>;
+  /**
+   * Schedules the groups that `lines` name. `onLine` gets `started`, `busy` while an earlier
+   * schedule still ends, or `refused`, and after `started` a line for each event.
+   */
+  run: (fingerprint: string, lines: readonly string[], onLine: (line: string) => void) => ScheduleRun;
+}>;
+
+/** A client for the schedule's socket on the native host. */
+export function createScheduleSocket(path: string | (() => string)): SchedulePort {
+  const request = hostConnection(path);
+  const endpoint = typeof path === "function" ? path : () => path;
+  const attested = (fingerprint: string) => {
+    if (fingerprint.length > FINGERPRINT_LIMIT || !FINGERPRINT.test(fingerprint)) throw unavailable();
+    return fingerprint;
+  };
+  return {
+    attest: async (signal) => {
+      const frame = await request("fingerprint\n", signal, FINGERPRINT_REQUEST);
+      if (!FINGERPRINT.test(frame)) throw unavailable();
+      return frame;
+    },
+    hold: (fingerprint, group, signal) =>
+      new Promise((resolve, reject) => {
+        // Nothing was sent.
+        if (signal.aborted) throw new ProjectionRequestNotRunError();
+        const settle = (answer: () => void) => {
+          signal.removeEventListener("abort", giveUp);
+          answer();
+        };
+        const connection = conversation(endpoint(), `schedule.hold ${group} ${attested(fingerprint)}`, (line) => {
+          if (line !== "held") connection.kill();
+          settle(() => {
+            if (line === "held") resolve(connection.kill);
+            else if (line === "busy") resolve(undefined);
+            else reject(new ProjectionRequestNotRunError());
+          });
+        });
+        const giveUp = () => connection.kill();
+        signal.addEventListener("abort", giveUp, { once: true });
+        // Whatever ends it before the answer ran nothing.
+        void connection.ended.then(() => settle(() => reject(new ProjectionRequestNotRunError())));
+      }),
+    run: (fingerprint, lines, onLine) => {
+      const text = [`schedule.run ${attested(fingerprint)}`, ...lines.map((line) => line + "\n")].join("");
+      const connection = conversation(endpoint(), text, onLine);
+      return { ended: connection.ended, stop: () => connection.write("stop\n"), kill: connection.kill };
+    },
+  };
+}
+
+// The longest line either side sends names every subscription of one group.
+const LINE_LIMIT = 65_536;
+
+/** A connection that stays open: sends `text`, then reads lines until either side hangs up. */
+function conversation(path: string, text: string, onLine: (line: string) => void) {
+  const socket = net.createConnection({ path });
+  socket.setEncoding("utf8");
+  const kill = () => {
+    socket.destroy();
+  };
+  let rest = "";
+  socket.on("data", (chunk: string) => {
+    const lines = (rest + chunk).split("\n");
+    rest = lines.pop()!;
+    if (rest.length > LINE_LIMIT) return kill();
+    for (const line of lines) if (!socket.destroyed) onLine(line);
+  });
+  // An error ends in close too.
+  socket.on("error", () => {});
+  const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  socket.write(text);
+  return { ended, kill, write: (line: string) => void (socket.destroyed || socket.write(line)) };
 }
 
 /** One request at a time on a projection's socket; a group of several members' replies may be longer. */

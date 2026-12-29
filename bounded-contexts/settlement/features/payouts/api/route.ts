@@ -4,8 +4,9 @@ import { createDurableJobEventStream } from "@chase-sets/platform-runtime/durabl
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { SettlementApiEnv } from "../../../api";
 import { providerWebhookErrorFromUnknown } from "@chase-sets/http/provider-errors";
-import { toPayoutReconciliationJobStatus, type PayoutCommandSnapshot, type PayoutServices } from "./runtime";
+import { toPayoutReconciliationJobStatus, type PayoutServices } from "./runtime";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
+import { sellerPayout } from "../domain/seller-failure";
 import { buildPayoutOperationsResponse } from "../read-model/payout-operations";
 
 function requirePayoutAccess(
@@ -99,14 +100,6 @@ function providerWebhookFailureResponse(c: { json: (body: unknown, status?: numb
   );
 }
 
-function sellerPayoutSnapshot(payout: PayoutCommandSnapshot): PayoutCommandSnapshot {
-  return {
-    ...payout,
-    provider_failure_code: null,
-    provider_failure_message: null,
-  };
-}
-
 export function createPayoutRoutes(services: PayoutServices) {
   const app = new Hono<SettlementApiEnv>();
 
@@ -130,6 +123,7 @@ export function createPayoutRoutes(services: PayoutServices) {
 
     return c.json({
       ...page,
+      items: page.items.map(sellerPayout),
       count: page.items.length,
       completeness: summary.completeness,
       next_payout: summary.next_payout,
@@ -253,14 +247,30 @@ export function createPayoutRoutes(services: PayoutServices) {
       return access.response;
     }
 
-    const [payouts, reconciliationRuns, platformBalanceForecast, providerHealth, negativeBalanceAccounts] =
-      await Promise.all([
-        services.listPayoutsNeedingReconciliation({ accountId: access.accountId, limit: 25 }),
-        services.listReconciliationRuns({ limit: 10 }),
-        services.getPlatformBalanceForecast({ currencyCode: "usd" }),
-        services.getProviderHealth(),
-        services.listNegativeBalanceAccounts({ limit: 25 }),
-      ]);
+    const [
+      payouts,
+      reconciliationRuns,
+      platformBalanceForecast,
+      providerHealth,
+      negativeBalanceAccounts,
+      balanceCreditShortfalls,
+      closedAccounts,
+    ] = await Promise.all([
+      services.listPayoutsNeedingReconciliation({ accountId: access.accountId, limit: 25 }),
+      services.listReconciliationRuns({ limit: 10 }),
+      services.getPlatformBalanceForecast({ currencyCode: "usd" }),
+      services.getProviderHealth(),
+      services.listNegativeBalanceAccounts({ limit: 25 }),
+      services.listBalanceCreditShortfalls({ limit: 25 }),
+      // Every closed account's wallet is for the platform's own operators, so nobody else causes the
+      // read. The rest is still shown when it fails.
+      access.accountId === null
+        ? services.listClosedAccountBalances({ limit: 25 }).then(
+            (list) => ({ status: list ? "ok" : "unbound", list }),
+            () => ({ status: "unavailable", list: null }),
+          )
+        : null,
+    ]);
 
     return c.json({
       payouts_needing_attention: payouts,
@@ -269,6 +279,14 @@ export function createPayoutRoutes(services: PayoutServices) {
       provider_health: providerHealth,
       negative_balance_accounts: negativeBalanceAccounts.items,
       negative_balance_total: negativeBalanceAccounts.total,
+      // Captured payments whose applied wallet balance was no longer all there when they were captured.
+      balance_credit_shortfalls: balanceCreditShortfalls,
+      // Closed accounts whose wallet still holds or owes money, for an operator to settle.
+      ...(closedAccounts && {
+        closed_account_balances_status: closedAccounts.status,
+        closed_account_balances: closedAccounts.list?.items ?? null,
+        closed_account_balances_total: closedAccounts.list?.total ?? null,
+      }),
     });
   });
 
@@ -375,7 +393,7 @@ export function createPayoutRoutes(services: PayoutServices) {
       );
     }
 
-    return c.json(payout);
+    return c.json(sellerPayout(payout));
   });
 
   app.get("/payouts/:id/timeline", async (c) => {
@@ -444,7 +462,7 @@ export function createPayoutRoutes(services: PayoutServices) {
           id: result.payoutId,
           version: result.version,
           status: result.payout.status,
-          payout: sellerPayoutSnapshot(result.payout),
+          payout: sellerPayout(result.payout),
         },
         201,
       );

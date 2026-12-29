@@ -60,7 +60,9 @@ describe("ebay-account-deletion staff host composition", () => {
   it.each([
     [null, 401],
     [["channels.view", "channels.manage"], 403],
-    [["support.manage"], 200],
+    [["support.view", "support.manage"], 403],
+    [["support.platform.view"], 403],
+    [["support.platform.manage"], 200],
   ] as const)("requires staff authority, independent of seller permissions (%j)", async (permissions, status) => {
     const { app, lookup } = compose(permissions);
     const marker = "synthetic-private-subject-marker";
@@ -82,7 +84,7 @@ describe("ebay-account-deletion staff host composition", () => {
     }
   });
   it("rejects closed-input violations and redacts service failures in the real host", async () => {
-    const { app, lookup } = compose(["support.manage"]);
+    const { app, lookup } = compose(["support.platform.manage"]);
     const marker = "synthetic-error-subject-marker";
     lookup.mockRejectedValue(new Error(marker));
     for (const body of [{ userId: marker, extra: true }, { userId: marker }]) {
@@ -96,7 +98,7 @@ describe("ebay-account-deletion staff host composition", () => {
     }
   });
   it("never falls back from a service bearer attempt to a human support actor", async () => {
-    const { app, lookup } = compose(["support.manage"]);
+    const { app, lookup } = compose(["support.platform.manage"]);
     const response = await app.request(
       "https://admin.staging.chasesets.com/api/channels/staff/ebay-account-deletion/lookup",
       {

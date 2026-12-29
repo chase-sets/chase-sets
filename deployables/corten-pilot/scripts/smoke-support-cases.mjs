@@ -133,8 +133,9 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await account("case_seller");
   await visit(page, support);
   const sold = main.getByRole("region", { name: "Cases on your sales" });
-  await expect(sold.getByText("Waiting on you", { exact: true })).toBeVisible();
-  await expect(sold.getByText("Urgent", { exact: true })).toBeVisible();
+  // Both of the seller's cases are theirs to answer.
+  await expect(sold.getByText("Waiting on you", { exact: true })).toHaveCount(2);
+  await expect(sold.getByText("Urgent", { exact: true })).toHaveCount(2);
   await check(page, "seller", theme, js, forced);
 
   await account("case_stranger");
@@ -177,6 +178,13 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   );
   await expect(main.getByRole("button", { name: "Cancel case" })).toHaveAccessibleDescription(
     "This ends the case with no decision, so no refund, return or replacement comes from it.",
+  );
+  // The page's cards are one width, so their edges line up.
+  const offer = await main.locator("[data-support-offer]").boundingBox();
+  const cancel = await main.locator("form").filter({ hasText: "Cancel case" }).boundingBox();
+  assert.ok(
+    Math.abs(offer.x - cancel.x) < 1 && Math.abs(offer.width - cancel.width) < 1,
+    `the offer and Cancel case cards differ at ${width}: ${offer.width} and ${cancel.width}`,
   );
   await check(page, "case-actions", theme, js, forced);
   // A case that cannot be shown says so, with the way back to the reader's own.

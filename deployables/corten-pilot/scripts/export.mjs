@@ -171,7 +171,7 @@
 //   the support operations page's deadline words as deadline.* and not_applicable, and
 //   support.participantAttempt.* as attempt.*; the evidence and response types' dashes as underscores),
 //   and the list page's: supportRequestListPage.* as list.*, customerRemedyStatus.* as remedy.*,
-//   returnShipping.* as shipping.*, attachments.* as attachments.*, the support operations page's
+//   returnShipping.* as shipping.*, returnEnding.* as ending.*, attachments.* as attachments.*, the support operations page's
 //   resolution words as resolution.*, and support.routes.marketplace.accountSupport.* as list_route.*.
 // - marketplace/locales/repricing.en.json: the Seller Desk repricing page's English catalog
 //   (pricing.features.repricingPolicies.ui.{shared,policyList,editor,activity}.* as shared.*, list.*,
@@ -236,6 +236,7 @@
 //   for the tokens the pilot uses, as W3C Design Tokens files and a resolver (DTCG 2025.10), which
 //   Corten's `tokens!` reads. Not committed (see GENERATED).
 // - <app>/static/fonts.css and fonts/: the Latin faces imported by the design system.
+// - <app>/static/print.css: the light theme's colors for every printed page, without the brand foil's.
 //
 // <app>/locales/pilot.en.json is each app's own text (its shell and input checks) and is not exported.
 //
@@ -655,8 +656,8 @@ function tokens() {
     $extensions: {
       "run.corten": {
         // Tailwind's names and widths, the design system's. The kit's phone layouts (NavBar, Stats,
-        // Steps, Table) switch at `wide`, which is `md`: the design system's DataTable stacks, the
-        // nav's bar and the sheets change at 48rem, and so do the pilot's own `(--md)` rules.
+        // Steps, Table) switch at `wide`, which is `md`: tables stack, the nav's bar and the sheets
+        // change at 48rem, and so do the pilot's own `(--md)` rules.
         breakpoints: {
           sm: dtcgDimension("40rem"),
           md: dtcgDimension("48rem"),
@@ -677,30 +678,29 @@ function tokens() {
     "card-heading-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-base")) },
     // The toaster's gap from the bottom, the kit's 1rem; marketplace lifts it above its phone bar on <body>.
     "toasts-inset-bottom": { $type: "dimension", $value: dtcgDimension("1rem") },
-    // The design system's Stat (stat.tsx): the label text-xs, semibold and tracking-wide, the value
-    // font-heading text-3xl semibold with no tracking (text-2xl on a phone, where two sit in a row).
+    // The design system's Stat: the label text-xs, semibold and tracking-wide, the value text-3xl
+    // semibold with no tracking (text-2xl on a phone, where two sit in a row), in the numeric face.
     "stat-label-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-xs")) },
     "stat-label-font-weight": { $type: "fontWeight", $value: 600 },
     "stat-label-tracking": { $type: "number", $value: ems(value("letter-spacing-wide")) },
-    "stat-value-font-family": { $type: "fontFamily", $value: "{font.display}" },
+    "stat-value-font-family": { $type: "fontFamily", $value: "{font.mono}" },
     "stat-value-font-size": { $type: "dimension", $value: dtcgDimension(value("font-size-3xl")) },
     "stat-value-font-size-narrow": { $type: "dimension", $value: dtcgDimension(value("font-size-2xl")) },
     "stat-value-font-weight": { $type: "fontWeight", $value: 600 },
     "stat-value-tracking": { $type: "number", $value: ems(value("letter-spacing-none")) },
-    // The design system's CheckboxGroup and RadioGroup (checkbox.tsx, radio-group.tsx): the legend
-    // mb-2 over the choices, which are space-y-2 apart.
+    // A group of checkboxes or radio buttons: the legend mb-2 over the choices, which are space-y-2 apart.
     "choice-list-gap": { $type: "dimension", $value: "{space.2}" },
     "choice-list-legend-gap": { $type: "dimension", $value: "{space.2}" },
-    // The design system's Tabs and SegmentedControl (tabs.tsx, segmented-control.tsx): every choice
-    // font-semibold, the chosen one text-accent, the kit's --primary.
+    // Tabs and segmented choices: every choice font-semibold, the chosen one text-accent, the kit's --primary.
     "tab-font-weight": { $type: "fontWeight", $value: 600 },
     "tab-selected-color": { $type: "color", $value: "{primary}" },
-    // The design system's status dot, h-1.5 w-1.5 (ConnectionStatusIndicator).
+    // The status dot, h-1.5 w-1.5.
     "status-dot-size": { $type: "dimension", $value: dtcgDimension("0.375rem") },
   };
   return {
     base,
     kit,
+    paper: { color: light.color, shadow: light.shadow },
     dark: Object.fromEntries(Object.entries(dark).map(([group, values]) => [group, dtcgGroup(group, values, false)])),
     resolver: {
       $schema: "https://www.designtokens.org/schemas/2025.10/resolver.json",
@@ -942,6 +942,23 @@ const { adminAuthHostConfig } = await import(
 );
 const { moneyStatusLabels } = await import(pathToFileURL(path.join(repo, "contracts/http/money-status.ts")).href);
 const designTokens = tokens();
+// The theme names its colors on <html> by `data-theme`, so printed they are named there again, with more weight.
+// The structure gate keeps the brand foil's out of committed files. A color that fades would still be the
+// screen's when the page is drawn for paper.
+const printCss = `/* Written by scripts/export.mjs: on paper every page has the light theme's colors, whatever it has on screen. */
+:root:root {
+  color-scheme: light;
+${Object.entries(designTokens.paper)
+  .flatMap(([group, values]) => Object.entries(values).map(([token, value]) => [`--${group}-${token}`, value]))
+  .filter(([name]) => !name.startsWith("--color-logo-"))
+  .map(([name, value]) => `  ${name}: ${value};\n`)
+  .join("")}}
+*,
+*::before,
+*::after {
+  transition: none !important;
+}
+`;
 const paymentStartAndMethodsCatalog = "bounded-contexts/payments/features/payments/ui/localization/locales/en.ts";
 const paymentMethodStep = Object.entries(
   await catalog("payments.ts", "paymentsEnglishTranslations", [
@@ -969,6 +986,7 @@ const supportContacts = new Set(
 );
 const outputs = [
   ...apps.map((app) => [`${app}/static/fonts.css`, fontCss]),
+  ...apps.map((app) => [`${app}/static/print.css`, printCss]),
   [
     "admin/locales/en.json",
     json(
@@ -1007,6 +1025,9 @@ const outputs = [
         ["catalog.support.shellSupport.ui.entityListPage.", "list"],
         ["catalog.support.shellSupport.ui.entityDetailPage.", "detail"],
         ["catalog.support.shellSupport.ui.lifecycleControls.", "lifecycle"],
+        // `_one` and `_other` end a plural form's name in a Corten catalog, so these are renamed.
+        ["catalog.support.shellSupport.ui.bulkLifecycleActions.preview.all.one", "bulk.preview.all_one"],
+        ["catalog.support.shellSupport.ui.bulkLifecycleActions.preview.all.other", "bulk.preview.all_other"],
         ["catalog.support.shellSupport.ui.bulkLifecycleActions.", "bulk"],
         ["catalog.support.shellSupport.ui.realtimeReloadActionBar.", "realtime"],
         ["catalog.support.shellSupport.ui.realtimeConnectionStatus.", "live_status"],
@@ -1077,6 +1098,12 @@ const outputs = [
         ["catalog.features.sourceObservations.ui.primaryWorkbench.sourceOptions.", "wb_options"],
         ["catalog.features.sourceObservations.ui.primaryWorkbench.sourceScopeWorkset.", "wb_workset"],
         ["catalog.features.providerScopeDiscovery.ui.schedulePanel.", "schedule"],
+        ...["already", "closed"].flatMap((what) =>
+          ["one", "other"].map((form) => [
+            `catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.${what}.${form}`,
+            `item_list.bulk.publish.${what}_${form}`,
+          ]),
+        ),
         ["catalog.features.catalogItems.ui.catalogItemListPage.", "item_list"],
         ["catalog.features.catalogItems.ui.catalogItemDetailPage.", "item"],
         ["catalog.routes.admin.dimensions.dimensions.catalog.admin", "route.dimensions"],
@@ -1464,7 +1491,7 @@ const outputs = [
         ["discovery.routes.search.", "route"],
         // The home page's featured categories and new arrivals (`HomeMerchandising`).
         ["discovery.features.home.ui.homeMerchandising.", "home"],
-        // A set's page (`routes/set.tsx`), whose cards are search's.
+        // A set's page, whose cards are search's.
         ["discovery.routes.set.", "set"],
         // The shell's header search (`HeaderSearch`), on every page with the shell.
         ["discovery.features.search.ui.headerSearch.", "header"],
@@ -1875,6 +1902,8 @@ const outputs = [
     json({
       ...Object.fromEntries(paymentMethodStep.slice(0, paymentMethodStepTail)),
       ...(await catalogFrom(paymentStartAndMethodsCatalog, "paymentStartAndMethodsEnglishTranslations", [
+        // `messages!` refuses a message named `default`, a method every catalog type has.
+        ["payments.routes.marketplace.accountPaymentMethods.default", "is.default"],
         ["payments.routes.marketplace.accountPaymentMethods.", ""],
       ])),
       ...Object.fromEntries(paymentMethodStep.slice(paymentMethodStepTail)),
@@ -1896,6 +1925,7 @@ const outputs = [
             ["support.features.supportRequests.ui.supportRequestListPage.", "list"],
             ["support.features.supportRequests.ui.customerRemedyStatus.", "remedy"],
             ["support.features.supportRequests.ui.returnShipping.", "shipping"],
+            ["support.features.supportRequests.ui.returnEnding.", "ending"],
             // `_many` ends a plural form's name in a Corten catalog, so this one message is renamed.
             ["support.features.supportRequests.ui.attachments.tooMany", "attachments.over_count"],
             ["support.features.supportRequests.ui.attachments.", "attachments"],
@@ -2103,7 +2133,7 @@ const outputs = [
   ["platform/tokens/tokens.resolver.json", json(designTokens.resolver)],
 ];
 // Outputs that carry the brand foil's values are written on every run, --check included, and are not
-// committed: the structure gate (scripts/check-structure/brand-foil-sites.mjs) allows those values
+// committed: the structure gate (scripts/check-structure/brand-foil-owners.mjs) allows those values
 // only in the design system's registered carriers. Run this script before building the pilot.
 const GENERATED = new Set([
   "public/favicon.svg",

@@ -45,7 +45,6 @@ pub fn ref_type_list<'a>(
     query: &'a url::RefTypeQuery,
     screen: &'a ListScreen<ReferenceType>,
     create: Option<Draft<RefTypeInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -88,7 +87,7 @@ pub fn ref_type_list<'a>(
             <RefTypeForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -125,7 +124,6 @@ pub fn ref_type_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -136,7 +134,7 @@ pub fn ref_type_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }

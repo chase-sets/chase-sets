@@ -25,6 +25,7 @@ import type {
 
 const defaultPageSize = 25;
 const maximumPageSize = 100;
+const maximumBigint = 2n ** 63n - 1n;
 
 type CursorPayload = Readonly<{
   v: 1;
@@ -548,6 +549,7 @@ function encodeCursor(cursor: CursorPayload): string {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
+/** Reads only what `encodeCursor` can write, so that an edited cursor never reaches the database. */
 function decodeCursor(value: string | null | undefined): CursorPayload | null {
   if (!value) {
     return null;
@@ -561,11 +563,14 @@ function decodeCursor(value: string | null | undefined): CursorPayload | null {
     if (
       cursor.v !== 1 ||
       typeof cursor.createdAt !== "string" ||
-      !Number.isFinite(Date.parse(cursor.createdAt)) ||
+      !/^[1-9]\d{3}-/.test(cursor.createdAt) ||
+      new Date(cursor.createdAt).toISOString() !== cursor.createdAt ||
       typeof cursor.listId !== "string" ||
       cursor.listId.length === 0 ||
+      cursor.listId.includes("\0") ||
       typeof cursor.snapshotPosition !== "string" ||
-      !/^\d+$/.test(cursor.snapshotPosition) ||
+      !/^\d{1,19}$/.test(cursor.snapshotPosition) ||
+      BigInt(cursor.snapshotPosition) > maximumBigint ||
       typeof cursor.total !== "number" ||
       !Number.isSafeInteger(cursor.total) ||
       cursor.total < 0 ||

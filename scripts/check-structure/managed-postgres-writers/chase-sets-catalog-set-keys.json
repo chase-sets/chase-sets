@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
+  "holds": "Catalog's set keys wait for the appends in progress, read who holds a key of a Set, in the events that no read model shows yet and then in the read model, and take, confirm and release the lease under which one is given.",
+  "manifest": "9360b7f26913357e1b0984cc28612729a6dee63a3220b4a0948013eb7866cce6",
+  "through": ["chase-sets-catalog-scope-registry-runner", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/lib.rs": "0a979dbea062b837e720e4275deb57ed433d46cd33e3b0db09c484d643b42f0e",
+    "src/tests.rs": "2f98ec556363557d98e594aaf24ccfac1191ac844da6677fa2ed4b1abb3eeb69"
+  }
+}

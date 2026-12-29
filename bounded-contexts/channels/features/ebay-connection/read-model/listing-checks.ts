@@ -30,7 +30,12 @@ export const listingCheckMigrations: readonly BcSchemaMigration[] = [
   },
 ];
 
-type Request = { action: ReturnType<typeof parseMatchCommand>; context: EventStoreContext };
+type Request = {
+  action: ReturnType<typeof parseMatchCommand>;
+  context: EventStoreContext;
+  // Set once a worker goes on to ask eBay for the confirmed move.
+  moving?: true;
+};
 type Result = ReturnType<typeof matchEbayListings>["screen"] & {
   adoption?: { moved: number; refused: { title: string | null; errorId: number | null }[] };
 };
@@ -65,10 +70,13 @@ export async function listingCheck(
   request?: Request,
   // The census budget, when this check will read listings made outside the Inventory API.
   census?: CensusLimits | null,
+  // Whether a check too soon after the last one starts later instead of not at all.
+  mayWait = false,
 ): Promise<Status | Result | { deferred: CensusDeferral } | null> {
   const keys = [bindingId, target.accountId, target.connectionId, fence];
   if (request) {
     let reservation: string | null = null;
+    let waitSeconds = 0;
     // The same rule the insert below applies, decided under the row lock so
     // a reservation is taken only for a check that actually starts.
     const { rows } = await db.query<{
@@ -88,22 +96,23 @@ export async function listingCheck(
         (row.state !== "checking" || row.fence !== fence) &&
         (request.action.intent === "scan" || row.state === "complete"));
     if (starts && census) {
-      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census);
+      const reserved = await reserveListingCensus(db, bindingId, request.action.intent, census, mayWait);
       if ("deferred" in reserved) return reserved;
       reservation = reserved.reservationId;
+      waitSeconds = reserved.waitSeconds;
     }
     // A replaced check can no longer spend what it reserved.
     if (starts && row?.census_reservation) await settleListingCensus(db, row.census_reservation);
     const result = await db.query<Status>(
-      `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state,census_reservation)
-    VALUES($1,$2,$3,$4,$5,'checking',$6) ON CONFLICT(binding_id) DO UPDATE SET
+      `INSERT INTO channels_ebay_listing_checks AS c(binding_id,account_id,connection_id,fence,request,state,census_reservation,due_at,deadline_at)
+    VALUES($1,$2,$3,$4,$5,'checking',$6,now()+make_interval(secs=>$7),now()+make_interval(secs=>$7)+interval '15 minutes') ON CONFLICT(binding_id) DO UPDATE SET
     connection_id=$3,fence=$4,request=$5,state='checking',checked=0,total=NULL,checkpoint=NULL,
-    lease_id=NULL,due_at=now(),attempts=0,restarts=0,deadline_at=now()+interval '15 minutes',result=NULL,
+    lease_id=NULL,due_at=EXCLUDED.due_at,attempts=0,restarts=0,deadline_at=EXCLUDED.deadline_at,result=NULL,
     census_reservation=$6
     WHERE c.account_id=$2 AND (c.state<>'checking' OR c.fence<>$4)
       AND ($5::jsonb->'action'->>'intent'='scan' OR c.state='complete')
     RETURNING state,checked,total`,
-      [...keys, JSON.stringify(request), reservation],
+      [...keys, JSON.stringify(request), reservation, waitSeconds],
     );
     if (result.rows[0]) return result.rows[0];
     if (reservation) await settleListingCensus(db, reservation);
@@ -130,6 +139,19 @@ export async function listingCheck(
   if (row.result) return row.result;
   if (row.state !== "checking") throw new EbaySetupError("incomplete");
   return { state: row.state, checked: row.checked, total: row.total };
+}
+
+/**
+ * Whether the seller asked for a check of this connection before, so one may start without asking again. Not while
+ * listings are being moved on eBay: replacing that check would lose the record of what moved.
+ */
+export async function mayCheckAgain(db: PgQueryable, target: SetupTarget, bindingId: string) {
+  const { rows } = await db.query<{ moving: boolean }>(
+    `SELECT state='checking' AND request->'action'->>'intent'='adopt' AND lease_id IS NOT NULL AND due_at>now() AS moving
+     FROM channels_ebay_listing_checks WHERE binding_id=$1 AND account_id=$2 AND connection_id=$3 FOR UPDATE`,
+    [bindingId, target.accountId, target.connectionId],
+  );
+  return rows[0]?.moving === false;
 }
 
 export async function claimCheck(db: PgQueryable) {
@@ -168,12 +190,14 @@ export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: List
   if (rows[0]!.restarts >= 3) throw new EbaySetupError("inventory-changing");
 }
 
-// Keeps the lease for a confirmed move that runs after the matching commit.
-export async function extendCheck(db: PgQueryable, job: Claim) {
+// Keeps the lease for a confirmed move that runs after the matching commit, and marks that the move was
+// asked for: a worker that takes the check over must not ask again.
+export async function extendCheck(db: PgQueryable, job: Claim, fence: string) {
   const { rows } = await db.query(
-    `UPDATE channels_ebay_listing_checks SET due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
+    `UPDATE channels_ebay_listing_checks SET fence=$3,request=request||'{"moving":true}'::jsonb,
+   due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
-    [job.bindingId, job.lease],
+    [job.bindingId, job.lease, fence],
   );
   if (!rows.length) throw new EbaySetupError("generation-conflict");
 }

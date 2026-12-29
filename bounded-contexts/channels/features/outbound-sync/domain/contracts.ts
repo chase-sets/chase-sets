@@ -271,7 +271,7 @@ export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[numbe
 export const connectorJournalMemberLimit = 4096;
 
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
-  Readonly<{ capabilities: readonly ConnectorClaimCapability[]; canaryGrantId?: string }>;
+  Readonly<{ capabilities: readonly ConnectorClaimCapability[]; letterMessages?: boolean }>;
 
 export const stagedHoldReasons = [
   "unavailable",
@@ -537,7 +537,9 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
   recordTrackingWriteBackOutcome?: (
     db: PgQueryable,
     operation: import("../api/tracking-writeback").TrackingWriteBackOperationRecord,
-    outcome: ClaimedWriteBackOutcome,
+    report:
+      | ClaimedWriteBackOutcome
+      | Readonly<{ outcome: import("../api/tracking-writeback").TrackingWriteBackEnding }>,
     at: string,
   ) => Promise<void>;
   claimedReservationRunSettlement?: ClaimedReservationRunSettlementPort;

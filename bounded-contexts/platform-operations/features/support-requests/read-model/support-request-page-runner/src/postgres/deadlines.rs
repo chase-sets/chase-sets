@@ -2,13 +2,16 @@
 use super::{TextBind, stopped};
 use crate::deadlines::{Step, decide, hours, reached};
 pub use chase_sets_projection_runner::postgres::job::{JobPass, Schedule};
-use chase_sets_projection_runner::postgres::{
-    Endpoint, Error, Handler,
-    append::now,
-    job::{Job, Write, run_job_fenced},
+use chase_sets_projection_runner::{
+    postgres::{
+        Endpoint, Error, Handler,
+        append::now,
+        job::{Job, Write, run_job_fenced},
+    },
+    time,
 };
 use std::num::NonZeroU32;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio_postgres::Row;
 
 /// The most cases a list serves in one pass, the worker's own.
@@ -75,12 +78,26 @@ pub(crate) const CLOSABLE: &str = "SELECT support_request_id
      ORDER BY auto_close_due_at ASC, support_request_id ASC
      LIMIT $2";
 
+/// `listSupportRequestsWithDeliveredReturn`.
+pub(crate) const DELIVERED: &str = "SELECT page.support_request_id, source.updated_at AS delivered_at
+     FROM support_request_pages page
+     JOIN support_return_label_sources source ON source.support_request_id = page.support_request_id
+     WHERE page.return_refund_gate_status = 'awaiting-return-delivery'
+       AND remedy IS NULL
+       AND COALESCE(remedy_approval->>'status', '') NOT IN ('reservation-pending', 'approval-pending', 'approved')
+       AND source.status = 'delivered'
+       AND source.updated_at <= $1::timestamptz
+     ORDER BY source.updated_at ASC, page.support_request_id ASC
+     LIMIT $2";
+
 /// `listSupportRequestsReadyForReturnRefundRelease`.
 pub(crate) const RELEASABLE: &str = "SELECT support_request_id
      FROM support_request_pages
      WHERE return_refund_gate_status = 'awaiting-return-inspection'
        AND return_refund_release_due_at IS NOT NULL
        AND return_refund_release_due_at <= $1::timestamptz
+       AND remedy IS NULL
+       AND COALESCE(remedy_approval->>'status', '') NOT IN ('reservation-pending', 'approval-pending', 'approved')
      ORDER BY return_refund_release_due_at ASC, support_request_id ASC
      LIMIT $2";
 
@@ -133,11 +150,11 @@ impl Job for Deadlines {
     };
     type Item = Due;
 
-    /// The six lists in the sweep's order. A reminder whose time has not come is
+    /// The seven lists in the sweep's order. A reminder whose time has not come is
     /// left out after the limit, as the incumbent does.
     async fn due(&self, handler: &mut Handler<'_>) -> Result<Vec<Due>, Error> {
         let now = now()?;
-        let lists: [(&str, Read); 6] = [
+        let lists: [(&str, Read); 7] = [
             (SILENT, silent),
             (RESPONSE, |row, now| {
                 reminder(row, 2, Step::RemindSeller, now)
@@ -147,6 +164,7 @@ impl Job for Deadlines {
             }),
             (OVERDUE, |_, _| Ok(Some(Step::Overdue))),
             (CLOSABLE, |_, _| Ok(Some(Step::Close))),
+            (DELIVERED, |row, _| delivered(row).map(Some)),
             (RELEASABLE, |_, _| Ok(Some(Step::Release))),
         ];
         let mut due = Vec::new();
@@ -208,6 +226,19 @@ fn silent(row: &Row, _: &str) -> Result<Option<Step>, Error> {
     Ok(Some(Step::Silence { flow, hours }))
 }
 
+/// The label row's time as the `Date` node-postgres reads: whole milliseconds,
+/// the rest cut off.
+fn delivered(row: &Row) -> Result<Step, Error> {
+    let at: SystemTime = row.try_get(1).map_err(|_| Error::State)?;
+    let at = at
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_millis()).ok())
+        .and_then(time::iso)
+        .ok_or(Error::State)?;
+    Ok(Step::Delivered { at })
+}
+
 fn reminder(row: &Row, quarters: i64, step: Step, now: &str) -> Result<Option<Step>, Error> {
     let reached = reached(text(row, 2)?, text(row, 3)?, quarters, now).map_err(stopped)?;
     Ok(reached.then_some(step))
@@ -220,7 +251,17 @@ mod tests {
     #[test]
     fn the_lists_are_the_incumbent_text() {
         let queries = include_str!("../../../queries.ts").replace("\r\n", "\n");
-        for sql in [SILENT, RESPONSE, REVIEW, OVERDUE, CLOSABLE, RELEASABLE] {
+        // Two of them share a condition.
+        let (_, shared) = queries
+            .split_once("const refundWaitsForNoRemedySql = `")
+            .unwrap();
+        let (shared, _) = shared.split_once("`;\n").unwrap();
+        let name = "${refundWaitsForNoRemedySql}";
+        assert_eq!(queries.matches(name).count(), 2);
+        let queries = queries.replace(name, shared);
+        for sql in [
+            SILENT, RESPONSE, REVIEW, OVERDUE, CLOSABLE, DELIVERED, RELEASABLE,
+        ] {
             let bound = format!("`{sql}`,\n    [params.now, normalizeSweepLimit(params.limit)],\n");
             assert_eq!(queries.matches(&bound).count(), 1, "{sql}");
         }

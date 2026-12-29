@@ -1,0 +1,390 @@
+//! The TypeScript this crate follows. Where one of these texts changes, so may what belongs here.
+const JOBS: &str = include_str!("../../../source-observation-integration-job-runtime.ts");
+const IMPORTS: &str = include_str!("../../../source-observation-provider-import-runtime.ts");
+const SERIALIZED: &str = include_str!("../../../source-observation-job-serialization.ts");
+const RUNS: &str = include_str!("../../../source-observation-catalog-sync-run-runtime.ts");
+const SCOPES: &str = include_str!("../../../../../scope-sync-state/read-model/queries.ts");
+const SCOPE_STATES: &str = include_str!("../../../../../scope-sync-state/domain/state.ts");
+const VERSIONS: &str =
+    include_str!("../../../governance/catalog-integration-control-plane-readiness.ts");
+const REGISTRY: &str = include_str!("../../../providers/registry.ts");
+const EXECUTION: &str = include_str!("../../../source-observation-promotion-execution.ts");
+const MAPPING: &str = include_str!("../../../providers/provider-mapping-interpreter.ts");
+const NORMALIZED: &str =
+    include_str!("../../../promotion/provider-source-observation-normalizer.ts");
+const LANDS: &str = include_str!("../../../promotion/magic-basic-land-rarity.ts");
+const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload-chunks.ts");
+const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
+const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
+const GATHERED: &str = include_str!("../../../source-observation-merge-candidate-runtime.ts");
+const MATCHER: &str = include_str!("../../../promotion/catalog-merge-candidate-matcher.ts");
+const CANDIDATE: &str = include_str!("../../../../domain/catalog-merge-candidate.ts");
+const PLACING: &str = include_str!("../../../providers/tcgplayer/placing-scope-mappings.ts");
+const SEALED: &str = include_str!("../../../providers/tcgplayer/sealed-request-coordinates.ts");
+const RELEASED: &str = include_str!("../../../providers/release-date-source.ts");
+const OBSERVED: &str = include_str!("../../../../read-model/queries.ts");
+const MAPPINGS: &str = include_str!("../../../../../provider-scope-mapping/read-model/queries.ts");
+
+#[test]
+fn the_rules_are_the_incumbent_text() {
+    // Each is from its first mark up to its second, or a whole file if the first is empty and the
+    // second its name.
+    let pins = [
+        (
+            JOBS,
+            "function latestIntegrationJobOutcomes(",
+            "\n}\n",
+            0xd3b6_d0c9_5545_5e94,
+        ),
+        (
+            JOBS,
+            "function retiredProviderResult(",
+            "\n}\n",
+            0xad60_5bb3_dbd5_725a,
+        ),
+        (
+            JOBS,
+            "  async function saveIntegrationJobTurnProgress(",
+            "\n  }\n",
+            0x5481_00a0_22b0_026a,
+        ),
+        (
+            JOBS,
+            "  async function processNextIntegrationJob(",
+            "\n  }\n",
+            0x9c6d_7740_cd0f_241d,
+        ),
+        (
+            JOBS,
+            "  async function processIntegrationImportJobTurn(",
+            "\n  }\n",
+            0xb97b_d522_ab61_cbf0,
+        ),
+        (
+            JOBS,
+            "  async function processProviderAdapterIntegrationImportJobTurn(",
+            "\n  }\n",
+            0x435d_1202_023d_c777,
+        ),
+        (
+            IMPORTS,
+            "function isSameSourceRevision(",
+            "\nexport async function linkReviewed",
+            0xb85a_dafe_7747_0aba,
+        ),
+        (
+            IMPORTS,
+            "  async function observationsAlreadyRecordedBy(",
+            "\n  }\n",
+            0xe76a_0e51_6fe4_bd7d,
+        ),
+        (
+            IMPORTS,
+            "  async function resolveProviderAdapterImportTargets(",
+            "\n  }\n",
+            0x8a0c_16df_3c92_e4b9,
+        ),
+        (
+            IMPORTS,
+            "  async function importProviderAdapterIntegrationTarget(",
+            "\n  }\n",
+            0x9cb3_d91b_dff5_88e6,
+        ),
+        (
+            IMPORTS,
+            "export async function linkReviewedCatalogItemReferences(",
+            "\n}\n",
+            0x7203_f288_b4e0_92a2,
+        ),
+        (
+            IMPORTS,
+            "  function reviewedEvidenceChangedReason(",
+            "\n  }\n",
+            0xd3f8_2245_3eeb_14dd,
+        ),
+        (
+            GATHERED,
+            "  async function persistCatalogMergeCandidatesFromObservations(",
+            "\n  async function dispatchCatalogMergeCandidateCommand(",
+            0x165b_cc5e_3e27_0d6f,
+        ),
+        (
+            GATHERED,
+            "  async function commitAtReadVersions(",
+            "\n  }\n",
+            0x9ae5_6ad4_7026_adc4,
+        ),
+        (
+            GATHERED,
+            "export function recordedSourceObservationRow(",
+            "\n}\n",
+            0xe64e_323e_c87a_0528,
+        ),
+        (
+            GATHERED,
+            "const MATCHER_IDENTITY_FINGERPRINT",
+            "\nfunction uniqueTrimmedIds(",
+            0xadb8_6b45_af56_44af,
+        ),
+        (MATCHER, "", "the matcher", 0x41e2_1b1e_08f4_871c),
+        (
+            CANDIDATE,
+            "    case \"CreateCatalogMergeCandidate\": {",
+            "\n    case \"AddObservationToCatalogMergeCandidate\"",
+            0x11b0_2b99_50bc_0a54,
+        ),
+        (
+            CANDIDATE,
+            "export const evolveCatalogMergeCandidate:",
+            "\nfunction requireApprovedForApplication(",
+            0x9b96_5365_b297_dd4d,
+        ),
+        (
+            CANDIDATE,
+            "function requireRefreshable(",
+            "\n}\n",
+            0x8cb3_d262_55be_c858,
+        ),
+        (
+            CANDIDATE,
+            "function normalizeReviewSnapshot(",
+            "\nfunction normalizeReviewActor(",
+            0xdcc3_9127_53c6_258a,
+        ),
+        (
+            CANDIDATE,
+            "function membershipChanges(",
+            "\n}\n",
+            0xdc2c_4df1_5a60_732b,
+        ),
+        (
+            CANDIDATE,
+            "function statusForSnapshot(",
+            "\n}\n",
+            0xd4a6_d643_c0f2_549c,
+        ),
+        (PLACING, "", "whose sets are placed", 0x9b28_f7e6_050b_9430),
+        (
+            SEALED,
+            "",
+            "the sets of sealed products",
+            0xccc8_52ba_28bd_7932,
+        ),
+        (
+            RELEASED,
+            "",
+            "whose release date it is",
+            0x91df_f948_f531_02f5,
+        ),
+        (
+            OBSERVED,
+            "export async function listCatalogMergeCandidateIdsForScopeRecords(",
+            "\n}\n",
+            0xeeae_eaa8_55d9_e588,
+        ),
+        (
+            OBSERVED,
+            "export async function listSourceObservationsByIds(",
+            "\n}\n",
+            0x692c_7209_76f7_858c,
+        ),
+        (
+            MAPPINGS,
+            "export async function listAcceptedProviderScopeMappingsForProviders(",
+            "\n}\n",
+            0xd3b0_b1ca_19f3_c488,
+        ),
+        (
+            SERIALIZED,
+            "function integrationJobOperatorStatus(",
+            "\n}\n",
+            0xf67a_59b0_6ae4_9ccf,
+        ),
+        (
+            SERIALIZED,
+            "export function toSourceObservationIntegrationJobEventSnapshot(",
+            "\n}\n",
+            0xc09d_0a78_a812_3873,
+        ),
+        (
+            SERIALIZED,
+            "export function toClaimedSourceObservationIntegrationJob(",
+            "\n}\n",
+            0xc08c_a609_26a2_ed08,
+        ),
+        (
+            SERIALIZED,
+            "export function normalizeIntegrationJobScope(",
+            "\n}\n",
+            0x5313_8a31_5c3b_df2f,
+        ),
+        (
+            SERIALIZED,
+            "export function summarizeIntegrationJobOutcomes(",
+            "\n}\n",
+            0xe77b_567a_ea15_d30a,
+        ),
+        (
+            SERIALIZED,
+            "export function bulkProgress(",
+            "\n}\n",
+            0x6cc4_bee2_f6d1_af48,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogScopeSyncStateDescriptor(",
+            "\n}\n",
+            0xd1cf_3584_35b1_433e,
+        ),
+        (
+            SERIALIZED,
+            "export function catalogScopeSyncStateChildScope(",
+            "\n}\n",
+            0x4c80_537a_e845_eafe,
+        ),
+        (
+            SERIALIZED,
+            "export function childExecutionScopesMatch(",
+            "\n}\n",
+            0x672e_4f3b_3b51_1939,
+        ),
+        (
+            RUNS,
+            "export function recordCatalogScopeSyncFailureForLinkedJob(",
+            "\n}\n",
+            0xae13_726c_ed93_46ae,
+        ),
+        (
+            RUNS,
+            "  async function recordCatalogScopeSyncStateForChildJob(",
+            "\n  }\n",
+            0xce62_7b12_f07e_4821,
+        ),
+        (
+            SCOPES,
+            "export async function upsertCatalogScopeSyncUnitState(",
+            "\n}\n",
+            0xe152_d95f_78b7_2541,
+        ),
+        (
+            SCOPES,
+            "export async function failCatalogScopeSyncUnitsLinkedToJob(",
+            "\n}\n",
+            0xebbc_828b_e8b0_c648,
+        ),
+        (
+            SCOPE_STATES,
+            "export function deriveCatalogScopeSyncUnitState(",
+            "\n}\n",
+            0x7b33_9be3_279c_1068,
+        ),
+        (
+            SCOPE_STATES,
+            "export function computeCatalogSyncScopeKey(",
+            "\nfunction assertNeverStatus(",
+            0xf46d_3cba_f0dc_f7d1,
+        ),
+        (
+            VERSIONS,
+            "export function isActiveSourceObservationImportProfileVersion(",
+            "\n}\n",
+            0xa566_ff4e_c027_3878,
+        ),
+        (
+            VERSIONS,
+            "  async function requireCatalogImportProfileVersion(",
+            "\n  async function requireCatalogReapplyActiveProfileVersion(",
+            0xc6ed_a15d_e539_4d0c,
+        ),
+        (
+            REGISTRY,
+            "export function catalogProviderProfileVersionIngestionUnitKey(",
+            "\n}\n",
+            0xed3a_ca6f_3963_7b84,
+        ),
+        (
+            REGISTRY,
+            "export function selectActiveCatalogProviderProfileVersion(",
+            "\n}\n",
+            0x6fe0_ae2e_4ef5_25e1,
+        ),
+        (
+            EXECUTION,
+            "export function requireSourceObservationMappingContract(",
+            "\n}\n",
+            0xf4a3_9fe4_02f5_93f6,
+        ),
+        (MAPPING, "", "the mapping", 0x360f_cf95_7ae2_a662),
+        (NORMALIZED, "", "the normalizer", 0xdde2_3266_3d37_cf6e),
+        (
+            LANDS,
+            "",
+            "the rarity of a basic land",
+            0x6aa3_1072_f32e_0ba5,
+        ),
+        (CHUNKS, "", "the parts of a payload", 0x6615_e099_7ba9_03d4),
+        (
+            DOMAIN,
+            "export const catalogNaturalKeyNormalizationContract",
+            "\n}",
+            0x00e8_009b_0e7e_ddb4,
+        ),
+        (
+            DOMAIN,
+            "    case \"RecordSourceObservation\":",
+            "\n    case \"",
+            0x38ba_f537_ba82_98d3,
+        ),
+        (
+            DOMAIN,
+            "export const evolveSourceObservation:",
+            "\nfunction requireObserved(",
+            0xbbaa_344b_0c85_f6ca,
+        ),
+        (
+            DOMAIN,
+            "function recordEventData(",
+            "\nfunction normalizeExternalReferences(",
+            0x6a97_f7d3_3bd1_73f1,
+        ),
+        (
+            SCRYFALL,
+            "    async planImport(scope) {",
+            "\n    async getCredentialReadiness(",
+            0x1561_0305_aadb_abf8,
+        ),
+        (
+            SCRYFALL,
+            "async function fetchScryfallCard(",
+            "\nasync function fetchScryfallBulkData(",
+            0xb2f4_86e0_901b_ea6f,
+        ),
+        (
+            SCRYFALL,
+            "function diagnosticTransportCode(",
+            "\nfunction cardOptionItem(",
+            0x0025_7923_a148_714d,
+        ),
+        (
+            SCRYFALL,
+            "function scryfallEnvelope(",
+            "\nfunction optionalMetadata(",
+            0x7e15_9f15_b21a_d893,
+        ),
+    ];
+    let moved = pins.iter().filter_map(|&(text, from, to, pin)| {
+        let text = text.replace('\r', "");
+        let start = text.find(from).unwrap();
+        let end = match from {
+            "" => text.len(),
+            _ => start + text[start..].find(to).unwrap(),
+        };
+        let hash = text[start..end]
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        (hash != pin).then(|| format!("{from}{to}|{hash:#018x}"))
+    });
+    assert_eq!(moved.collect::<Vec<_>>(), Vec::<String>::new());
+}

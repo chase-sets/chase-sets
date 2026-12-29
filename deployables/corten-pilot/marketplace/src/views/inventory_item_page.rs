@@ -10,18 +10,15 @@
 //! beside the item, its holds and its ledger.
 use std::time::{Duration, SystemTime};
 
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-    view::Id,
-};
+use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
-    glyphs,
+    callout::{Callout, CalloutApart},
+    heading::{BackLink, HeadRow, HeadStack, PageTitle, PartTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
-        icon::Icon,
+        chip::{Chip, Chips},
         motion::{Effect, Motion},
     },
 };
@@ -29,12 +26,14 @@ use platform::{
 use super::{
     Fold, WriteForm,
     inventory_page::{SaleForm, SaleOutcome, language},
+    printing_line::PrintingLine,
     product_options::options,
 };
 use crate::{
     api::{Hold, LedgerEntry, segment, source_order},
     app::url,
     auth::Viewer,
+    clock::Clock,
     inventory_item::{AdjustInput, Drafts, HoldInput, ItemScreen, REASONS, ReleaseInput},
     recovery::{Check, Family},
     text::{InventoryMsg, Msg, Pilot},
@@ -102,11 +101,6 @@ fn kind(t: InventoryMsg, kind: &str) -> String {
         "restock-decision" => t.item_ledger_restock_decision().to_owned(),
         other => other.to_owned(),
     }
-}
-
-/// A time the API sent, as `formatDateTime` writes it; as sent when it is not one.
-fn when(t: InventoryMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// How long an active hold has left (`countdownLabel`), as of this answer.
@@ -196,6 +190,7 @@ fn amount(t: InventoryMsg, p: Pilot, entry: &LedgerEntry) -> Option<String> {
 pub fn InventoryItemPage<'a>(
     t: InventoryMsg,
     p: Pilot,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -209,16 +204,14 @@ pub fn InventoryItemPage<'a>(
     let title = item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id);
     let sale = drafts.sale();
     html! {
-        <header class={(Header, Motion {effect: Effect::Controls})}>
-            <div class={Heading}>
-                <p class={Eyebrow}>
-                    <Icon glyph={glyphs::STORE} />
-                    {t.item_seller()}
-                </p>
-                <h1 class={Title}>{title}</h1>
+        <header class={(HeadRow {}, Header, Motion {effect: Effect::Controls})}>
+            <div class={HeadStack {}}>
+                <BackLink href={&url::Inventory::default().href()} label={t.item_back_to_inventory()} />
+                <h1 class={PageTitle {}}>{title}</h1>
                 if let Some(subtitle) = &item.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
+                <PrintingLine printing={item.card_variant.as_deref()} said={item.item_subtitle.as_deref()} lead={true} />
                 if item.language_code.is_some() || item.product_summary.is_some() {
                     <p class={Row}>
                         for option in options(item.product_summary.as_deref()) {
@@ -238,21 +231,18 @@ pub fn InventoryItemPage<'a>(
                         {t.list_create_listing()}
                     </a>
                 }
-                <a class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} href={url::Inventory::default()}>
-                    {t.item_back_to_inventory()}
-                </a>
             </p>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />
         if let Some(notice) = &screen.notice {
-            <p class={Notice} role="alert" tabindex="-1" autofocus>{notice}</p>
+            <p class={(Callout::WARNING, CalloutApart {})} role="alert" tabindex="-1" autofocus>{notice}</p>
         }
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
         }
         <div class={(Layout, Motion {effect: Effect::Controls})}>
             <section class={(Section, Position)} aria-labelledby="item-summary-title">
-                <h2 id="item-summary-title" class={PartTitle}>{t.item_inventory_item_summary()}</h2>
+                <h2 id="item-summary-title" class={PartTitle {}}>{t.item_inventory_item_summary()}</h2>
                 <dl class={(Panel, Facts, Surface { elevation: Elevation::Elevated })} data-elevation-role="entity">
                     <StockPosition t={t} screen={screen} />
                     <div>
@@ -285,7 +275,7 @@ pub fn InventoryItemPage<'a>(
             }
             <div class={Main}>
                 <section class={Section} aria-labelledby="item-holds-title">
-                    <h2 id="item-holds-title" class={PartTitle}>{t.item_hold_history()}</h2>
+                    <h2 id="item-holds-title" class={PartTitle {}}>{t.item_hold_history()}</h2>
                     if screen.item.holds.is_empty() {
                         <p class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
                             {t.item_no_holds_have_been_created_for()}
@@ -293,12 +283,21 @@ pub fn InventoryItemPage<'a>(
                     } else {
                         <ul class={Holds}>
                             for hold in &screen.item.holds {
-                                <HoldCard t={t} p={p} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
+                                <HoldCard
+                                    t={t}
+                                    p={p}
+                                    clock={clock}
+                                    m={m}
+                                    viewer={viewer}
+                                    screen={screen}
+                                    hold={hold}
+                                    drafts={drafts}
+                                />
                             }
                         </ul>
                     }
                 </section>
-                <Ledger t={t} p={p} screen={screen} />
+                <Ledger t={t} p={p} clock={clock} screen={screen} />
             </div>
         </div>
     }
@@ -472,6 +471,7 @@ pub fn HoldForm<'a>(
 fn HoldCard<'a>(
     t: InventoryMsg,
     p: Pilot,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -485,8 +485,8 @@ fn HoldCard<'a>(
     html! {
         <li
             data-active={active.then_some("")}
-            class={(Panel, Surface { elevation: Elevation::Tinted })}
-            data-elevation-role="furniture"
+            class={(Panel, Surface { elevation: Elevation::Outlined })}
+            data-elevation-role="entity"
         >
             <p class={(Row, Lead)}>
                 <span class={Strong}>{own.clone().unwrap_or_else(|| purpose(t, &hold.purpose))}</span>
@@ -510,11 +510,11 @@ fn HoldCard<'a>(
             if let Some(notes) = hold.notes.as_deref().filter(|n| !n.trim().is_empty()) {
                 <p>{notes}</p>
             }
-            <p class={Hint}>{format!("{}{}", t.item_created(), when(t, &hold.created_at))}</p>
+            <p class={Hint}>{format!("{}{}", t.item_created(), clock.moment(&hold.created_at))}</p>
             if let Some(order) = order {
                 <p class={Row}>
                     <a
-                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         href={url::Sale { id: order, after: Default::default() }}
                     >
                         {t.item_view_order(order)}
@@ -554,7 +554,7 @@ pub fn ReleaseForm<'a>(
             enabled={screen.status.writes()}
         >
             <p class={Row}>
-                <button class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md }} type="submit">
+                <button class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} type="submit">
                     {t.item_release_hold()}
                 </button>
             </p>
@@ -565,7 +565,7 @@ pub fn ReleaseForm<'a>(
 /// The stock history: its kinds as links (All first), and the movements, each with how much it
 /// changed, why, when and by whom.
 #[component(css = InventoryItemPage, js = InventoryItemPage)]
-fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render {
+fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -> impl Render {
     let (filter, row, timeline, empty) = refs();
     let id = screen.item.item.item_id.as_str();
     let selected = screen.place.kind();
@@ -575,9 +575,9 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
     let has_matches = screen.item.ledger.iter().any(visible);
     html! {
         <section class={Section} aria-labelledby="item-ledger-title">
-            <h2 id="item-ledger-title" class={PartTitle}>{t.item_stock_ledger()}</h2>
+            <h2 id="item-ledger-title" class={PartTitle {}}>{t.item_stock_ledger()}</h2>
             <nav
-                class={Row}
+                class={Chips {}}
                 aria-label={t.item_stock_ledger()}
                 data-keep-place
                 data-no-prefetch={local}
@@ -585,7 +585,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
             >
                 <a
                     id={LedgerAll}
-                    class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                    class={Chip {}}
                     href={link(None)}
                     aria-current={selected.is_none().then_some("page")}
                     ref={filter.with("")}
@@ -595,7 +595,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                 for k in screen.kinds() {
                     <a
                         id={LedgerKind(k)}
-                        class={(Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }, Choice)}
+                        class={Chip {}}
                         href={link(Some(k))}
                         aria-current={(selected == Some(k)).then_some("page")}
                         ref={filter.with(k)}
@@ -632,12 +632,12 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                                 <p class={Why}>{line}</p>
                             }
                             <p class={(Row, Hint)}>
-                                <span>{when(t, &entry.occurred_at)}</span>
+                                <span>{clock.moment(&entry.occurred_at)}</span>
                                 <span>{if entry.actor == "seller" { t.item_actor_seller() } else { t.item_actor_system() }}</span>
                             </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {
                                 <a
-                                    class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                                    class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                                     href={url::Sale { id: order, after: Default::default() }}
                                 >
                                     {t.item_view_order(order)}

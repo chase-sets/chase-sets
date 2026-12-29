@@ -57,8 +57,39 @@ describe("reported content runtime moderation actions (m108, #4269)", () => {
     }
   });
 
+  it.each([
+    ["a listing the Create Listing page named", { targetId: "lst_f46cffe263134fbdaa36159b52f24c09" }],
+    ["a listing a Sell List confirmation named", { targetId: "lst_slc_chk_01_sll-2" }],
+    ["the bootstrap platform admin", { operatorUserId: "usr_platform_admin" }],
+  ])("directs the removal for %s", async (_case, overrides) => {
+    const deps = createDeps();
+    const params = {
+      targetType: "listing",
+      targetId: createId("lst"),
+      action: "unlist" as const,
+      note: null,
+      operatorUserId: createId("usr"),
+      ...overrides,
+    };
+    const result = await createReportedContentRuntime(deps).recordModerationAction(params, context);
+    expect(deps.appendToStream.mock.calls[0]![0].events[1]).toEqual({
+      eventType: "platform-operations.reported-content.listing-removal-directed",
+      payload: {
+        actionId: result.actionId,
+        listingId: params.targetId,
+        operatorUserId: params.operatorUserId,
+        directedAt: result.recordedAt,
+      },
+    });
+  });
+
   it("rejects invalid listing directive identities before appending either event", async () => {
-    for (const overrides of [{ targetId: "lst_invalid" }, { operatorUserId: "usr_invalid" }]) {
+    for (const overrides of [
+      { targetId: "lst_" },
+      { targetId: "lst_not valid" },
+      { targetId: createId("rev") },
+      { operatorUserId: "usr_not valid" },
+    ]) {
       const deps = createDeps();
       await expect(
         createReportedContentRuntime(deps).recordModerationAction(
@@ -73,6 +104,27 @@ describe("reported content runtime moderation actions (m108, #4269)", () => {
           context,
         ),
       ).rejects.toMatchObject({ code: "invalid-listing-removal-directive" });
+      expect(deps.appendToStream).not.toHaveBeenCalled();
+    }
+  });
+
+  it("refuses an id that is not a moderation action's before it reads or appends anything", async () => {
+    for (const actionId of ["", "rca_1", createId("raa"), createId("rca").toLowerCase()]) {
+      const deps = createDeps();
+      await expect(
+        createReportedContentRuntime(deps).recordModerationAction(
+          {
+            actionId,
+            targetType: "listing",
+            targetId: createId("lst"),
+            action: "dismiss",
+            note: null,
+            operatorUserId: null,
+          },
+          context,
+        ),
+      ).rejects.toMatchObject({ name: "ReportedContentActionRejectedError", code: "invalid-request" });
+      expect(deps.db.query).not.toHaveBeenCalled();
       expect(deps.appendToStream).not.toHaveBeenCalled();
     }
   });

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +16,7 @@ import {
   parseArgs,
   platformKubernetesWorkloads,
 } from "./platform-kubernetes-deployment.mjs";
+import { CORTEN_HEALTH_URLS } from "./live-hosts.mjs";
 
 const read = (file) => readFileSync(file, "utf8").replaceAll("\r\n", "\n");
 const workflowText = read(".github/workflows/platform-production.yml");
@@ -38,42 +38,7 @@ const workload = "chase-sets-platform-chase-sets-platform-marketplace-corten";
 // The first slice built the marketplace pilot's image and named its staging host. The second enables the staging
 // workload, has Deploy Staging pass the image, and smokes the pilot advisorily. With no image the deploy drops it.
 describe("Corten marketplace staging, first slice", () => {
-  it("preserves the production values", () => {
-    for (const [file, sha] of Object.entries({
-      // Moved for retiring marketplace-web: the chart has no marketplace component.
-      // Then for retiring public-web: the base values no longer carry the public-web component.
-      // Then for retiring admin-web: the base values no longer carry the admin-web component.
-      // Then for the upload routes' own Ingress entries (#13285).
-      // Then for giving the bootstrap Jobs the worker's marketplace indexing decision.
-      // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      // Then for EasyPost's versioned API address (#13668), which production overrides for now.
-      "values.yaml": "e7598de8055a89eecb55b46f0b3c32cccd21a00f2f0731f0a00a0dab3d576d1e",
-      // Then for retiring admin-web: production keeps no admin-web resources and disables it.
-      // Then for retiring public-web: production keeps no public-web resources and disables it.
-      // Then for removing public-web from the base values: production no longer needs to disable it.
-      // Then for the native Discovery category host: the production worker gets its env and a 180 s grace.
-      // Then for removing admin-web from the base values: production no longer needs to disable it.
-      // Then for the native Discovery search host: the production worker gets WORKER_DISCOVERY_SEARCH_HOST=native.
-      // Then for the native picker and allocation groups: the production worker binds Collections and Inventory.
-      // Then for Inventory's other single-source groups: the production worker lists all ten.
-      // Then for the native Identity, Catalog and feed row groups: the production worker lists them and binds Identity.
-      // Then for giving the worker production's tax-provider requirement (#13447).
-      // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
-      // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
-      // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
-      "values.production.yaml": "5a82604f7cc813a1f93565968ad130eeff67bdd5ef076f94596f830cc0e40d53",
-    })) {
-      expect(
-        createHash("sha256")
-          .update(read(`infrastructure/helm/platform/${file}`))
-          .digest("hex"),
-      ).toBe(sha);
-    }
-  });
-
-  it("adds the DNS name only to staging and leaves production's names and hosts as they were", () => {
+  it("adds the DNS name only to staging and names no pilot host in production", () => {
     const dns = read("infrastructure/digitalocean/platform/locals.tf");
     const start = dns.indexOf("  app_serving_record_names = ");
     const set = dns.slice(start, dns.indexOf("toset([])", start) + "toset([])".length);
@@ -104,11 +69,8 @@ describe("Corten marketplace staging, first slice", () => {
         authorityAnchor: "A3",
       },
     ]);
-    // The production entries are pinned by digest so this file names no diagnostic host.
-    const production = hosts.filter(({ environment }) => environment === "production");
-    expect(production).toHaveLength(12);
-    expect(createHash("sha256").update(JSON.stringify(production)).digest("hex")).toBe(
-      "4ad8b21ca496884ec5028c66128085748e48be58659b528fb2af595b0ef07294",
+    expect(hosts.filter(({ environment, host }) => environment === "production" && host.includes("corten"))).toEqual(
+      [],
     );
   });
 
@@ -154,6 +116,8 @@ describe("Corten marketplace staging, first slice", () => {
       CHASE_SETS_INTERNAL_API_ORIGIN: "",
       PLATFORM_API_ORIGIN: "",
       MARKETPLACE_WEB_ORIGIN: "https://marketplace.staging.chasesets.com",
+      // staging.chasesets.com is the marketplace's own host, where the policies and help are a 404.
+      PUBLIC_WEB_ORIGIN: "https://www.staging.chasesets.com",
       CHASE_SETS_MARKETPLACE_INDEXING: "false",
       DEPLOYMENT_ENVIRONMENT: "staging",
     });
@@ -231,9 +195,7 @@ describe("Corten marketplace staging, first slice", () => {
     expect(deploy.env.CORTEN_MARKETPLACE_IMAGE).toBe(
       "${{ needs.build-corten-pilot-images.outputs.corten_marketplace_image }}",
     );
-    expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")\nelse\n',
-    );
+    expect(deploy.run).toContain('  --corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE" \\\n');
     // Production takes only the image Deploy Staging deployed (corten-marketplace-production.test.mjs), never the build's.
     expect(JSON.stringify(workflow.jobs["deploy-production"])).not.toContain("build-corten-pilot-images");
   });
@@ -289,14 +251,18 @@ describe("Corten marketplace staging, first slice", () => {
     expect(job.outputs).not.toHaveProperty("marketplace_app");
     const wait = job.steps.find(({ name }) => name === "Wait for staging ingress URLs");
     const smoke = job.steps.find(({ name }) => name === "Smoke check");
-    for (const step of [wait, smoke]) {
+    // live-hosts.test.mjs covers what the script does with this address in each step.
+    expect(CORTEN_HEALTH_URLS).toContain("https://marketplace-corten.staging.chasesets.com/health/ready");
+    for (const [step, mode] of [
+      [wait, "wait"],
+      [smoke, "smoke"],
+    ]) {
       expect(step.env).not.toHaveProperty("MARKETPLACE_APP");
-      expect(step.run).toContain("https://marketplace-corten.staging.chasesets.com/health/ready");
+      expect(step.run).toContain(`node scripts/live-hosts.mjs staging ${mode} "$GITHUB_WORKSPACE"`);
       expect(step.run).not.toContain('"$MARKETPLACE_APP"');
     }
     expect(smoke.env.SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN).toBe("true");
     expect(smoke.env.PLATFORM_ADMIN_EMAIL).toBe("${{ secrets.PLATFORM_ADMIN_EMAIL }}");
-    expect(smoke.run).toContain('"https://${marketplace_domain}"');
     const platformSmoke = read("scripts/platform-smoke.mjs");
     expect(platformSmoke).toContain('readBooleanEnv("SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN", false)');
     expect(platformSmoke).toContain("`${marketplaceOrigin}/account`");

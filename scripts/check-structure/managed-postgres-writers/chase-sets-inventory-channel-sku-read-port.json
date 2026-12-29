@@ -1,0 +1,10 @@
+{
+  "dir": "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-read-port",
+  "holds": "Opens Inventory's links for the channel SKUs an export lists, and reads which product each settled one is, on a calling job's sessions of the shared runner.",
+  "manifest": "cd865405a9d95394748a9211a8f6ff63cce2b57491a6dd413c5478d0387e846c",
+  "consumers": {
+    "src/lib.rs": "ce5a923dc205fe6956690aaf7a11a103877eaae9af515922974a7a4957a5afb3",
+    "src/postgres.rs": "b59e7f3888c6f8fce024dc67d947cb24204cf4201dcafe12ccb40abd55b80d0e",
+    "src/tests.rs": "9a06bb64d5db77685682bcf54283c8d3a47c3c6150e9c74f60c19f42720e5bc6"
+  }
+}

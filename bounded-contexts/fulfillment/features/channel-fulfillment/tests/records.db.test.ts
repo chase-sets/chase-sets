@@ -25,7 +25,7 @@ import {
   reservePostageOperation,
   transitionPostageOperation,
 } from "../../shipments/read-model/postage-operation-authority";
-import { postageBatchId } from "../domain/postage";
+import { anotherPurchaseTarget, postageBatchId, purchaseTarget, standingLabelsBasis } from "../domain/postage";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { recordDispatchedEvent } from "../integrations/package-events";
 import { accepted, acceptedInParts, largeObservation, ports, unlinkedLine } from "./fixtures";
@@ -429,6 +429,26 @@ describe("Channel Fulfillment Record committed authority", () => {
     // A purchase still under way keeps its batch listed.
     await purchase("open");
     expect(await list(5)).toEqual(["open"]);
+    // Another label can start for 15 minutes. One not recorded by then is never bought, and is not listed.
+    const confirmAnother = (batch: string, minutesAgo: number) =>
+      store.appendToStream({
+        streamId: `fulfillment.channel-postage-batch-${batch}`,
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context: seller as never,
+        events: [
+          {
+            eventType: "fulfillment.channel-postage-batch.confirmed-another",
+            occurredAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() as never,
+            payload: { batch, packages: [{ recordId }] },
+          },
+        ],
+      });
+    await confirmAnother("late", 20);
+    await confirmAnother("recent", 14);
+    expect(await list(5)).toEqual(["recent", "open"]);
+    await purchase("late");
+    expect(await list(5)).toEqual(["recent", "late", "open"]);
     expect(
       await unfinishedPostageBatches(pool, { tenantId: worker.tenantId, accountId: accepted.accountId, limit: 5 }),
     ).toEqual([]);
@@ -500,6 +520,133 @@ describe("Channel Fulfillment Record committed authority", () => {
     await append(`fulfillment.channel-package-${recordId}`, "fulfillment.channel-package.dispatched", {}, 1);
     expect(await list()).toEqual([]);
     expect(await count()).toBe(0);
+  });
+
+  it("counts each of an order's labels until its own package ships, and not a label a newer one replaced", async () => {
+    const { observationHandlers } = fulfillment.createServices(pool, ports()).channelFulfillment;
+    const type = "channels.order-fulfillment-observation.accepted";
+    const worker = {
+      tenantId: "tnt_channels_worker",
+      audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+    };
+    await observationHandlers[type]!(buildTransportEvent(type, accepted, worker));
+    const recordId = channelFulfillmentRecordId(accepted);
+    const seller = {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: "usr_1", forAccountId: accepted.accountId },
+    };
+    const store = createPostgresEventStore({ pool });
+    const append = (streamId: string, eventType: string, payload: object, context: object = seller) =>
+      store.appendToStream({
+        streamId,
+        expectedVersion: "any",
+        wakeSourceContextName: "fulfillment",
+        context: context as never,
+        events: [{ eventType, payload } as never],
+      });
+    /** A bought real label of the order, under its own batch. */
+    const buy = async (batch: string, targetKey: string, request: object) => {
+      await append(
+        `fulfillment.channel-postage-batch-${batch}`,
+        targetKey === purchaseTarget(recordId, "production")
+          ? "fulfillment.channel-postage-batch.confirmed"
+          : "fulfillment.channel-postage-batch.confirmed-another",
+        { batch, packages: [{ recordId }] },
+      );
+      const reserved = await reservePostageOperation(pool, {
+        tenantId: worker.tenantId,
+        sellerAccountId: accepted.accountId,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: recordId,
+        keyDigest: `key-${batch}`,
+        requestHash: `hash-${batch}`,
+        targetKey,
+        operationKind: "purchase-usps-label",
+        providerName: "synthetic",
+        providerMode: "production",
+        request: { batch, subjectId: recordId, ...request },
+      });
+      if (reserved.targetConflict) return reserved;
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, reserved.operation))!,
+        from: "reserved",
+        to: "effect-applied",
+        completedAt: new Date().toISOString(),
+      });
+      return reserved;
+    };
+    const list = async () =>
+      (await unfinishedPostageBatches(pool, { tenantId: seller.tenantId, accountId: accepted.accountId, limit: 5 }))
+        .map((batch) => `${batch.id}:${batch.toShipCount}`)
+        .sort();
+    const count = () => countUnshippedChannelPackages(pool, accepted.accountId);
+    const leaves = async (packageId: string) => {
+      await append(`fulfillment.channel-package-${packageId}`, "fulfillment.channel-package.dispatched", {});
+      const marked = await pool.query(
+        `SELECT 1 FROM event_store_events WHERE stream_id=$1
+            AND event_type='fulfillment.channel-fulfillment-record.dispatched'`,
+        [`fulfillment.channel-fulfillment-record-${recordId}`],
+      );
+      // An order is marked shipped once, by its first package to leave.
+      if (marked.rows.length) return;
+      await store.appendToStream({
+        streamId: `fulfillment.channel-fulfillment-record-${recordId}`,
+        expectedVersion: "any",
+        wakeSourceContextName: "fulfillment",
+        context: worker as never,
+        events: [
+          recordDispatchedEvent({
+            recordId,
+            sellerAccountId: accepted.accountId,
+            packageId,
+            labelReference: "lbl_1",
+            trackingIdentifier: null,
+            dispatchedAt: "2026-12-22T10:00:00.000Z",
+          }),
+        ],
+      });
+    };
+
+    const first = await buy("first", purchaseTarget(recordId, "production"), {});
+    expect(await count()).toBe(1);
+    expect(await list()).toEqual(["first:1"]);
+    // Every purchase made while the order has only this label holds the same target.
+    const beside = anotherPurchaseTarget(recordId, "production", standingLabelsBasis([first.operation.operation_id]));
+
+    // A label bought in its place: only the replacement is to ship, and the first's batch is done.
+    const replacement = await buy("replacement", beside, {
+      packageId: "cfp_replacement",
+      another: "replacement",
+      replaces: first.operation.operation_id,
+    });
+    expect(await count()).toBe(1);
+    expect(await list()).toEqual(["replacement:1"]);
+    // Once the replacement is given up, the label it replaced is the one to ship again.
+    await pool.query(
+      `UPDATE fulfillment_postage_label_operations
+          SET status='failed-safe', closed_reason='label-voided', completed_at=now() WHERE operation_id=$1`,
+      [replacement.operation.operation_id],
+    );
+    expect(await count()).toBe(1);
+    expect(await list()).toEqual(["first:1"]);
+
+    // A label for a second box counts beside the first.
+    await buy("box", beside, { packageId: "cfp_box", another: "second-box" });
+    // Another purchase made while the order had the same labels holds the same target: it is refused.
+    expect(await buy("rival", beside, { packageId: "cfp_rival", another: "second-box" })).toMatchObject({
+      targetConflict: true,
+      operation: { status: "failed-safe", closed_reason: "active-target-conflict" },
+    });
+    expect(await count()).toBe(2);
+    expect(await list()).toEqual(["box:1", "first:1"]);
+
+    // The second box leaves first and marks the order shipped. The first label still waits for its own package.
+    await leaves("cfp_box");
+    expect(await count()).toBe(1);
+    expect(await list()).toEqual(["first:1"]);
+    await leaves(recordId);
+    expect(await count()).toBe(0);
+    expect(await list()).toEqual([]);
   });
 
   it("keeps a package on its batch's documents after it ships", async () => {
@@ -574,6 +721,70 @@ describe("Channel Fulfillment Record committed authority", () => {
       ],
     });
     expect(await documents()).toMatchObject({ packageCount: 1, omittedCount: 0, packages: [slip] });
+  });
+
+  it("counts the orders and shipments a seller still has to ship", async () => {
+    const order = (providerKey: "tcgplayer" | "ebay", externalOrderReference: string) => ({
+      providerKey,
+      connectionId: "con_1",
+      externalOrderReference,
+    });
+    const shipped = order("tcgplayer", "shipped");
+    const { unshippedOrders } = fulfillment.createServices(pool, {
+      ...ports(),
+      channelUnshippedOrderResolver: async (account) =>
+        account === accepted.accountId ? [order("tcgplayer", "waiting"), shipped, order("ebay", "waiting")] : [],
+    }).channelFulfillment;
+    const recordId = channelFulfillmentRecordId({ ...shipped, accountId: accepted.accountId });
+    await createPostgresEventStore({ pool }).appendToStream({
+      streamId: `fulfillment.channel-fulfillment-record-${recordId}`,
+      expectedVersion: "no_stream",
+      wakeSourceContextName: "fulfillment",
+      context: {
+        tenantId: "tnt_channels_worker",
+        audit: { performedByUserId: "usr_worker", forAccountId: accepted.accountId },
+      } as never,
+      events: [
+        recordDispatchedEvent({
+          recordId,
+          sellerAccountId: accepted.accountId,
+          packageId: recordId,
+          labelReference: "lbl_1",
+          trackingIdentifier: null,
+          dispatchedAt: "2026-12-22T10:00:00.000Z",
+        }),
+      ],
+    });
+    const shipments: readonly (readonly [string, string, string | null])[] = [
+      [accepted.accountId, "awaiting-package", null],
+      [accepted.accountId, "packing", null],
+      [accepted.accountId, "awaiting-label", null],
+      [accepted.accountId, "label-attached", null],
+      [accepted.accountId, "exception", null],
+      [accepted.accountId, "exception", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "dispatched", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "delivered", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "returned", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "cancelled", null],
+      ["acc_other", "awaiting-package", null],
+    ];
+    for (const [index, [seller, status, dispatchedAt]] of shipments.entries())
+      await pool.query(
+        `INSERT INTO fulfillment_shipment_pages (
+           shipment_id, tenant_id, order_id, buyer_account_id, seller_account_id, shipping_option,
+           display_reference, status, package_status, dispatched_at, created_at, updated_at
+         ) VALUES ($1, 'tnt_1', $1, 'acc_buyer', $2, 'standard', $1, $3, 'awaiting-package', $4, now(), now())`,
+        [`shp_${index}`, seller, status, dispatchedAt],
+      );
+    expect(await unshippedOrders(accepted.accountId)).toEqual({
+      channels: [
+        { providerKey: "ebay", orders: 1 },
+        { providerKey: "tcgplayer", orders: 1 },
+      ],
+      shipments: 5,
+    });
+    expect(await unshippedOrders("acc_other")).toEqual({ channels: [], shipments: 1 });
+    expect(await unshippedOrders("acc_none")).toEqual({ channels: [], shipments: 0 });
   });
 
   it("lists a batch confirmed in parts while a package in any part is still open", async () => {

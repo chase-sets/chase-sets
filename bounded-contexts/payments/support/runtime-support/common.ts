@@ -8,6 +8,7 @@ import {
   subtractMoneyAmounts,
   tryMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type RefundId = TypedUlid<"rfd">;
 
@@ -44,7 +45,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new PaymentsDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new PaymentsDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {
@@ -101,6 +102,18 @@ export function normalizeCurrencyCode(value: string): CurrencyCode {
   const normalized = value.trim().toLowerCase();
   assert(normalized === "usd", "Only USD payments are supported.");
   return normalized;
+}
+
+/** Whether the processor holds exactly the amount this payment asked it for. No reported amount is no match. */
+export function isCapturedInFull(
+  captured: Readonly<{ amount?: string | null; currencyCode?: string | null }>,
+  expected: Readonly<{ amount: string; currencyCode: string }>,
+) {
+  return (
+    !!captured.amount &&
+    compareMoney(captured.amount, expected.amount) === 0 &&
+    captured.currencyCode?.toLowerCase() === expected.currencyCode.toLowerCase()
+  );
 }
 
 export function normalizePaymentStatus(value: string): PaymentStatus {

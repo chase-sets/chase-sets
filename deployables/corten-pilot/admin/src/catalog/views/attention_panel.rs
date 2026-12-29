@@ -9,8 +9,10 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
+use platform::callout::{Callout, CalloutApart, CalloutBeside};
 use platform::{
     glyphs,
+    heading::PartTitle,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
@@ -48,6 +50,7 @@ fn kind(t: Cat, kind: AttentionKind) -> &'static str {
         AttentionKind::ImportJob => t.attention_kind_import_job(),
         AttentionKind::AliasCandidate => t.attention_kind_alias_candidate(),
         AttentionKind::StaleScopeSync => t.attention_kind_stale_scope_sync(),
+        AttentionKind::MissingRequiredField => t.attention_kind_missing_required_field(),
     }
 }
 
@@ -68,7 +71,7 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
     html! {
         match queue {
             None => {
-                <div class={Unavailable} role="status">
+                <div class={(Callout::WARNING, CalloutApart {})} role="status">
                     <p class={BannerTitle}>{t.attention_unavailable_title()}</p>
                     <p>{t.attention_unavailable_description()}</p>
                 </div>
@@ -104,7 +107,7 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
                 >
                     <header class={Head}>
                         <div>
-                            <h2 class={Title} id="attention-title">
+                            <h2 class={(PartTitle {}, Title)} id="attention-title">
                                 <Icon glyph={glyphs::BELL} />
                                 {t.attention_title()}
                             </h2>
@@ -192,7 +195,6 @@ fn AttentionCoverage<'a>(t: Cat, query: &'a ScopeQuery, queue: &'a AttentionQueu
     let kinds: Vec<(AttentionKind, &KindCoverage)> = queue
         .coverage
         .kinds()
-        .into_iter()
         .filter(|(k, c)| c.total > 0 || c.total_kind == TotalKind::LowerBound || paged == Some(*k))
         .collect();
     let all = page_href(query, None, 0);
@@ -209,7 +211,7 @@ fn AttentionCoverage<'a>(t: Cat, query: &'a ScopeQuery, queue: &'a AttentionQueu
             if paged.is_some() {
                 <p class={CoverageLinks}>
                     <a
-                        class={Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm }}
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm }}
                         href={&all}
                         data-attention-page="summary"
                     >
@@ -257,7 +259,7 @@ fn KindLine<'a>(t: Cat, query: &'a ScopeQuery, k: AttentionKind, coverage: &'a K
     let next = coverage.next_offset.map(|offset| page_href(query, Some(k), offset));
     // A zero-length window belongs to a kind another page is not showing; its link opens that kind.
     let opens = coverage.limit == 0;
-    let link = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Sm };
+    let link = Button { variant: ButtonVariant::Outline, size: ButtonSize::Sm };
     html! {
         <span class={KindRow} data-attention-coverage-kind={k.as_str()}>
             if let Some(label) = &label {
@@ -332,7 +334,7 @@ fn AttentionRow<'a>(t: Cat, query: &'a ScopeQuery, item: &'a AttentionItem, mana
                 <div class={Actions}>
                     <button
                         type="submit"
-                        class={small::primary()}
+                        class={small::outline()}
                         aria-describedby={&description}
                         form={ids::ATTENTION_OPEN}
                         name="item"
@@ -492,6 +494,9 @@ fn field_label(t: Cat, key: &str) -> &str {
         "mappingId" => t.attention_drawer_field_mapping_id(),
         "candidateId" => t.attention_drawer_field_candidate_id(),
         "jobId" => t.attention_drawer_field_job_id(),
+        "fieldId" => t.attention_drawer_field_field_id(),
+        "blueprintId" => t.attention_drawer_field_blueprint_id(),
+        "setId" => t.attention_drawer_field_set_id(),
         "providerKey" => t.attention_drawer_provider(),
         "unitKey" => t.attention_drawer_unit(),
         other => other,
@@ -571,7 +576,7 @@ pub fn AttentionBanner<'a>(
     html! {
         match done {
             AttentionDone::Queued => {
-                <div class={(Banner, Done)} role="status">
+                <div class={(Callout::SUCCESS, CalloutApart {}, CalloutBeside {}, Banner)} role="status">
                     <div>
                         <p class={BannerTitle}>{t.feedback_queued_title()}</p>
                         <p>{t.feedback_queued_description()}</p>
@@ -596,7 +601,7 @@ pub fn AttentionBanner<'a>(
                     AttentionDone::AliasRevoked => AliasDone::Revoked,
                     _ => AliasDone::Deferred,
                 };
-                <div class={(Banner, Done)} role="status">
+                <div class={(Callout::SUCCESS, CalloutApart {}, CalloutBeside {}, Banner)} role="status">
                     <div>
                         <p class={BannerTitle}>{alias.title(t)}</p>
                         <p>{alias.description(t)}</p>
@@ -604,7 +609,7 @@ pub fn AttentionBanner<'a>(
                 </div>
             }
             AttentionDone::Failed => {
-                <div class={(Banner, Failed)} role="alert">
+                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
                     <div>
                         <p class={BannerTitle}>{t.feedback_error_title()}</p>
                         <p>{t.feedback_failed()}</p>

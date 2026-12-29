@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
-import { timingRecordLine } from "./provider-browser-install-timing.mjs";
 import {
   DELIVERY_FAILURE_SIGNATURE_VERSION,
   advanceCircuitRecovery,
@@ -20,6 +19,7 @@ import {
   DEPLOY_STAGE_LIMIT_MINUTES,
   failedDeployJobs,
   unsettledDeployRuns,
+  main,
 } from "./release-health-merge-group-failure-signatures.mjs";
 
 const FIXTURE_ROOT = new URL("./fixtures/release-health-merge-group-failure-signatures/", import.meta.url);
@@ -218,158 +218,6 @@ describe("delivery failure fingerprint normalization", () => {
     expect(failures[0].signature).toBe(failures[1].signature);
   });
 
-  describe("provider browser boundary failures", () => {
-    const observation = {
-      reason: "authority-resolved",
-      observation: 1,
-      elapsedMs: 706,
-      jobCount: 18,
-      candidateCount: 1,
-      status: "in_progress",
-      runMatch: true,
-      attemptMatch: true,
-      headMatch: true,
-      runnerMatch: true,
-      runnerPending: false,
-      validJobId: true,
-    };
-    const record = {
-      runId: "101",
-      runAttempt: 1,
-      jobId: "201",
-      headSha: "a".repeat(40),
-      step: "Install provider browser boundary",
-      startedAt: "2026-12-01T14:25:52.372Z",
-      endedAt: "2026-12-01T14:27:30.875Z",
-      elapsedMs: 98503,
-      phase: "native-dependencies",
-      source: "provider-download",
-      cache: "miss",
-      retryCount: 0,
-      terminalOutcome: "refused",
-    };
-    const retry = {
-      ...record,
-      runId: "102",
-      runAttempt: 2,
-      jobId: "202",
-      headSha: "b".repeat(40),
-      startedAt: "2026-12-01T14:52:20.071Z",
-      endedAt: "2026-12-01T14:54:16.869Z",
-      elapsedMs: 116798,
-    };
-    const authorityLine = (value = observation) =>
-      `provider-browser-install-authority-observation ${JSON.stringify(value)}`;
-    const timing = timingRecordLine(record);
-    const authority = authorityLine();
-    const extract = (lines, { jobId = 201, stepName = record.step } = {}) =>
-      extractFailureSignatures(completeFailedStepLog(lines.join("\n")), {
-        lane: "merge-group",
-        jobName: "Static Checks",
-        stepName,
-        jobId,
-        ...FAILED_STEP_CONTEXT,
-      })[0];
-    const signature = (lines, context) => extract(lines, context).signature;
-
-    it("groups only valid observations of the same failure across owning jobs", () => {
-      const baseline = extract([authority, timing]);
-      const repeated = extract([authorityLine({ ...observation, elapsedMs: 655 }), timingRecordLine(retry)], {
-        jobId: 202,
-      });
-      expect(baseline.rootCauseCode).toBe("staging-browser-install");
-      expect(repeated).toEqual({ ...baseline, jobId: 202 });
-      expect(baseline.errorShape).not.toContain("elapsedms");
-      expect(signature([authority, timingRecordLine({ ...record, phase: "browser-download" })])).not.toBe(
-        baseline.signature,
-      );
-      expect(signature([authority, timingRecordLine({ ...record, terminalOutcome: "timeout" })])).not.toBe(
-        baseline.signature,
-      );
-      expect(signature([authorityLine({ ...observation, jobCount: 19 }), timing])).not.toBe(baseline.signature);
-      expect(signature([authorityLine({ ...observation, runnerMatch: false }), timing])).not.toBe(baseline.signature);
-      expect(signature([authority, timing], { jobId: 202 })).not.toBe(baseline.signature);
-      expect(signature([authority, timing], { jobId: null })).not.toBe(baseline.signature);
-      expect(extract([authority, timing], { stepName: "Other installer" }).errorShape).toContain('"elapsedms":98503');
-    });
-
-    it("keeps incomplete projections and ambiguous JSON out of validated identities", () => {
-      const { elapsedMs: _elapsed, ...incompleteAuthority } = observation;
-      const incompleteTiming =
-        'provider-browser-install-timing/v1 {"phase":"native-dependencies","source":"provider-download","cache":"miss","retryCount":0,"terminalOutcome":"refused"}';
-      const baseline = signature([authority, timing]);
-      expect(signature([authority, incompleteTiming])).not.toBe(baseline);
-      expect(signature([authorityLine(incompleteAuthority), timing])).not.toBe(baseline);
-      expect(signature([authority, timing.replace('{"runId"', '{"phase":"runner-identity","runId"')])).not.toBe(
-        baseline,
-      );
-      expect(
-        signature([authority.replace('"runnerMatch":true', '"runner\\u004datch":false,"runnerMatch":true'), timing]),
-      ).not.toBe(baseline);
-      expect(signature([authority, timing.replace('"elapsedMs":98503', '"elapsedMs":98504')])).not.toBe(baseline);
-    });
-
-    it("binds validated evidence to the exact compact producer wire form", () => {
-      const baseline = signature([authority, timing]);
-      const { validJobId, ...orderedAuthority } = observation;
-      const { jobId, ...orderedTiming } = record;
-      expect(signature([` ${authority}`, timing])).not.toBe(baseline);
-      expect(signature([authority, `\t${timing}`])).not.toBe(baseline);
-      const unrelatedStep = { stepName: "Other installer" };
-      expect(extract([` ${authority}`, `\t${timing}`], unrelatedStep)).toEqual(
-        extract([authority, timing], unrelatedStep),
-      );
-      expect(signature([`${authority} `, timing])).not.toBe(baseline);
-      expect(signature([authority, `${timing}\t`])).not.toBe(baseline);
-      expect(signature([authority.replace('{"reason":', '{ "reason":'), timing])).not.toBe(baseline);
-      expect(signature([authorityLine({ validJobId, ...orderedAuthority }), timing])).not.toBe(baseline);
-      expect(signature([authority, timingRecordLine({ jobId, ...orderedTiming })])).not.toBe(baseline);
-    });
-
-    it("groups elapsed-only changes in exact pending visibility observations", () => {
-      const noCandidate = {
-        reason: "pending-visibility",
-        observation: 1,
-        elapsedMs: 7,
-        jobCount: 0,
-        candidateCount: 0,
-      };
-      const runnerPending = {
-        ...observation,
-        reason: "pending-visibility",
-        observation: 2,
-        elapsedMs: 21,
-        runnerMatch: false,
-        runnerPending: true,
-      };
-      const resolved = authorityLine({ ...observation, observation: 3 });
-      const pendingSignature = (first, second) =>
-        signature([authorityLine(first), authorityLine(second), resolved, timing]);
-      const baseline = pendingSignature(noCandidate, runnerPending);
-      expect(pendingSignature({ ...noCandidate, elapsedMs: 17 }, { ...runnerPending, elapsedMs: 31 })).toBe(baseline);
-      expect(pendingSignature({ ...noCandidate, jobCount: 1 }, runnerPending)).not.toBe(baseline);
-      expect(pendingSignature(noCandidate, { ...runnerPending, status: "queued" })).not.toBe(baseline);
-      expect(pendingSignature(noCandidate, { ...runnerPending, runnerMatch: true })).not.toBe(baseline);
-      for (const pending of [
-        { ...runnerPending, status: "queued" },
-        { ...runnerPending, status: "queued", runnerMatch: true, runnerPending: false },
-      ]) {
-        expect(pendingSignature(noCandidate, { ...pending, elapsedMs: 123 })).toBe(
-          pendingSignature(noCandidate, pending),
-        );
-      }
-    });
-
-    it("keeps every recognized record even if the display classifiers select other lines", () => {
-      const lines = [authority, timing, "wrapper exited unsuccessfully"];
-      const baseline = signature(lines);
-      expect(signature(["provider-browser-install-timing/v1 {", ...lines])).not.toBe(baseline);
-      expect(signature([authorityLine({ ...observation, jobCount: 19 }), ...lines])).not.toBe(baseline);
-      expect(signature([timingRecordLine({ ...record, phase: "runner-identity" }), ...lines])).not.toBe(baseline);
-      expect(signature([authority, ...lines])).not.toBe(baseline);
-    });
-  });
-
   it("ignores workflow-command and ANSI tails after a keyword-free semantic line", () => {
     const message = "PRODUCTION_RESTORE_POINT_QUOTA_EXCEEDED: snapshot capacity is exhausted";
     const [failure] = extractFailureSignatures(
@@ -506,7 +354,10 @@ describe("delivery circuit state", () => {
       occurrence({ runId: 1, candidateSha: "1".repeat(40), observedAt: "2026-07-17T12:00:00.000Z" }),
       occurrence({ runId: 2, candidateSha: "2".repeat(40), observedAt: "2026-07-17T12:20:00.000Z" }),
     ];
-    expect(thresholdForObservations(entries, "2026-07-17T12:20:00.000Z")).toMatchObject({ crossed: true });
+    expect(thresholdForObservations(entries, "2026-07-17T12:25:00.000Z")).toMatchObject({
+      crossed: true,
+      observedAt: "2026-07-17T12:20:00.000Z",
+    });
     expect(mergeCircuitRecord(null, signature(), entries, "2026-07-17T12:20:00.000Z")).toMatchObject({
       state: "holding",
       occurrenceCount: 2,
@@ -521,7 +372,51 @@ describe("delivery circuit state", () => {
     expect(thresholdForObservations(entries, "2026-07-17T12:00:00.000Z")).toMatchObject({
       crossed: true,
       reason: expect.stringContaining("3 times"),
+      observedAt: "2026-07-17T12:00:00.000Z",
     });
+  });
+
+  it("records when a repeated failure was first noticed, once per window", () => {
+    const at = (minutes) => `2026-07-17T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+    const failure = (runId, minutes) =>
+      occurrence({ runId, candidateSha: String(runId).repeat(40), observedAt: at(minutes) });
+    const first = mergeCircuitRecord(null, signature(), [failure(1, 0)], at(1));
+    expect(first.thresholdCrossing).toBeNull();
+
+    const crossed = mergeCircuitRecord(first, signature(), [failure(2, 10)], at(17));
+    expect(crossed.thresholdCrossing).toEqual({ observedAt: at(10), detectedAt: at(17) });
+    const again = mergeCircuitRecord(crossed, signature(), [failure(3, 20)], at(21));
+    expect(again.thresholdCrossing).toEqual(crossed.thresholdCrossing);
+
+    // A marker written before the field existed crossed at an unknown time.
+    const { thresholdCrossing: _unknown, ...older } = crossed;
+    expect(mergeCircuitRecord(older, signature(), [failure(3, 20)], at(21)).thresholdCrossing).toBeNull();
+
+    // One failure after a recovery is not a repeat yet, so the earlier measurement still stands.
+    const recovered = { ...again, state: "recovered", recoveredAt: at(25) };
+    const returned = mergeCircuitRecord(recovered, signature(), [failure(4, 30)], at(31));
+    expect(returned.thresholdCrossing).toEqual(crossed.thresholdCrossing);
+    expect(mergeCircuitRecord(returned, signature(), [failure(5, 40)], at(42)).thresholdCrossing).toEqual({
+      observedAt: at(40),
+      detectedAt: at(42),
+    });
+  });
+
+  it("counts a repeat from its real start when an earlier failure is recorded late", () => {
+    const at = (minutes) => `2026-07-17T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+    const failure = (runId, minutes) =>
+      occurrence({ runId, candidateSha: String(runId).repeat(40), observedAt: at(minutes) });
+    const crossed = mergeCircuitRecord(null, signature(), [failure(1, 0), failure(3, 20)], at(21));
+    expect(crossed.thresholdCrossing).toEqual({ observedAt: at(20), detectedAt: at(21) });
+
+    const late = mergeCircuitRecord(crossed, signature(), [failure(2, 10)], at(26));
+    expect(late.thresholdCrossing).toEqual({ observedAt: at(10), detectedAt: at(21) });
+
+    // Only the last 100 failures are kept, so losing the oldest ones must not move the start forward.
+    const trimmed = { ...late, observations: [failure(3, 20)] };
+    expect(mergeCircuitRecord(trimmed, signature(), [failure(4, 30)], at(31)).thresholdCrossing).toEqual(
+      late.thresholdCrossing,
+    );
   });
 
   it("does not double count event delivery during reconciliation", () => {
@@ -536,13 +431,13 @@ describe("delivery circuit state", () => {
     for (const entry of fixture.observations) {
       eventRecord = mergeCircuitRecord(eventRecord, fixture.signature, [entry], entry.observedAt);
     }
-    const reconciled = mergeCircuitRecord(
-      null,
-      fixture.signature,
-      fixture.observations,
-      fixture.observations.at(-1).observedAt,
-    );
-    expect(eventRecord).toEqual(reconciled);
+    const checkedAt = fixture.observations.at(-1).observedAt;
+    const reconciled = mergeCircuitRecord(null, fixture.signature, fixture.observations, checkedAt);
+    // Both find the same repeat. Only the daily pass is late to it.
+    const { observedAt } = fixture.observations[1];
+    expect(eventRecord.thresholdCrossing).toEqual({ observedAt, detectedAt: observedAt });
+    expect(reconciled.thresholdCrossing).toEqual({ observedAt, detectedAt: checkedAt });
+    expect({ ...eventRecord, thresholdCrossing: null }).toEqual({ ...reconciled, thresholdCrossing: null });
   });
 
   it("round-trips nested machine state through the hidden marker", () => {
@@ -822,7 +717,9 @@ describe("GitHub event evaluation", () => {
         return response({
           id: 123,
           name: "Platform PR",
+          path: ".github/workflows/platform-pr.yml",
           event: "merge_group",
+          head_repository: { full_name: "chase-sets/chase-sets" },
           conclusion: "failure",
           head_sha: "b".repeat(40),
           run_attempt: 1,
@@ -1014,6 +911,7 @@ describe("GitHub event evaluation", () => {
       path: control.path ?? ".github/workflows/platform-production.yml",
       display_title: control.title ?? (full ? "Platform Deploy" : "Platform Deploy (staging recovery only)"),
       event: "workflow_dispatch",
+      head_repository: { full_name: repository },
       head_branch: control.branch === null ? undefined : (control.branch ?? "main"),
       head_sha: "b".repeat(40),
       run_attempt: 2,
@@ -1132,6 +1030,7 @@ describe("GitHub event evaluation", () => {
             path: ".github/workflows/platform-production.yml",
             display_title: "Platform Deploy",
             event: "workflow_dispatch",
+            head_repository: { full_name: repository },
             head_branch: "main",
             conclusion: "failure",
             head_sha: String(index + 1).repeat(40),
@@ -1219,6 +1118,7 @@ describe("GitHub event evaluation", () => {
           path: ".github/workflows/platform-production.yml",
           display_title: "Platform Deploy",
           event: "workflow_dispatch",
+          head_repository: { full_name: repository },
           head_branch: "main",
           conclusion: "failure",
           head_sha: "b".repeat(40),
@@ -1443,8 +1343,10 @@ describe("GitHub event evaluation", () => {
       await expect(guard(pages(51))).rejects.toThrow("exceed 50 pages");
     });
 
-    // Every way to open or change a circuit goes through this command, whatever token starts it.
-    it("fails when another identity opens a circuit, before it can hold anything", async () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    // A failed staging deploy without a circuit, so the command creates one; `receipt` answers that request.
+    const deployWithoutCircuit = (receipt) => {
       const requests = [];
       const deployIncident = {
         ...unrelatedIssue,
@@ -1459,6 +1361,7 @@ describe("GitHub event evaluation", () => {
         path: ".github/workflows/platform-production.yml",
         display_title: "Platform Deploy",
         event: "workflow_dispatch",
+        head_repository: { full_name: "chase-sets/chase-sets" },
         head_branch: "main",
         conclusion: "failure",
         head_sha: "b".repeat(40),
@@ -1471,21 +1374,48 @@ describe("GitHub event evaluation", () => {
         if (request.method !== "GET") requests.push({ method: request.method, pathname, ...JSON.parse(request.body) });
         if (pathname.endsWith("/labels/ci-circuit-repair")) return Response.json({});
         if (pathname.endsWith("/runs/123")) return Response.json(run);
+        if (pathname.endsWith("/platform-production.yml/runs")) return Response.json({ workflow_runs: [] });
         if (pathname.endsWith("/runs/123/jobs"))
           return Response.json({ jobs: [{ id: 1, name: "Deploy Staging", conclusion: "failure", steps: [step] }] });
         if (pathname.endsWith("/logs")) return new Response("");
         if (pathname.endsWith("/issues") && request.method === "GET")
           return Response.json([deployIncident, unrelatedIssue]);
-        if (pathname.endsWith("/issues"))
-          return Response.json({
-            number: 6001,
-            state: "open",
-            body: requests.at(-1).body,
-            user: { login: "synthetic-app[bot]" },
-            type: { name: "Bug", is_enabled: true },
-          });
+        if (pathname.endsWith("/issues")) return receipt(requests.at(-1));
         throw new Error(`Unexpected request: ${request.method} ${url}`);
       };
+      return { fetchImpl, requests };
+    };
+
+    it.each([
+      ["no type", () => Response.json({ number: 6001, state: "open" })],
+      ["another type", () => Response.json({ number: 6001, type: { name: "Slice", is_enabled: true } })],
+      ["a disabled type", () => Response.json({ number: 6001, type: { name: "Bug", is_enabled: false } })],
+      ["a refusal", () => Response.json({ message: "type is invalid" }, { status: 422 })],
+    ])("fails the advisory command when creating a circuit answers with %s", async (_label, receipt) => {
+      const { fetchImpl, requests } = deployWithoutCircuit(receipt);
+      vi.stubGlobal("fetch", fetchImpl);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const args = ["--repository", "chase-sets/chase-sets", "--source-run-id", "123"];
+      try {
+        expect(await main([...args, "--checked-at", "2026-07-17T12:00:00.000Z"], {})).toBe(2);
+        expect(errors.mock.calls.flat().join()).toMatch(/ISSUE_CREATION_(?:TYPE_MISMATCH|FAILED)/);
+      } finally {
+        errors.mockRestore();
+      }
+      expect(requests).toMatchObject([{ method: "POST", type: "Bug" }]);
+    });
+
+    // Every way to open or change a circuit goes through this command, whatever token starts it.
+    it("fails when another identity opens a circuit, before it can hold anything", async () => {
+      const { fetchImpl, requests } = deployWithoutCircuit(({ body }) =>
+        Response.json({
+          number: 6001,
+          state: "open",
+          body,
+          user: { login: "synthetic-app[bot]" },
+          type: { name: "Bug", is_enabled: true },
+        }),
+      );
       await expect(
         collectMergeGroupFailureSignatures({
           repository: "chase-sets/chase-sets",
@@ -1616,7 +1546,9 @@ describe("GitHub event evaluation", () => {
         return response({
           id: 123,
           name: "Platform PR",
+          path: ".github/workflows/platform-pr.yml",
           event: "merge_group",
+          head_repository: { full_name: "chase-sets/chase-sets" },
           conclusion: "failure",
           head_sha: "b".repeat(40),
           run_attempt: 1,
@@ -1698,6 +1630,62 @@ describe("GitHub event evaluation", () => {
     ).rejects.toThrow("rate limit");
   });
 
+  describe("run identity", () => {
+    const repository = "chase-sets/chase-sets";
+    const workflows = [
+      ["Platform PR", ".github/workflows/platform-pr.yml", "merge_group"],
+      ["Platform Deploy", ".github/workflows/platform-production.yml", "workflow_dispatch"],
+      ["Platform Ephemeral Verification", ".github/workflows/platform-ephemeral-verification.yml", "workflow_dispatch"],
+    ];
+    const evaluatedRuns = async (run, selection) => {
+      const fetchImpl = async (url) => {
+        const { pathname } = new URL(url);
+        if (pathname.endsWith("/issues")) return Response.json([unrelatedIssue]);
+        if (pathname.endsWith("/actions/runs/123")) return Response.json(run);
+        if (pathname.endsWith("/actions/runs")) return Response.json({ workflow_runs: [run] });
+        if (pathname.endsWith("/actions/runs/123/jobs")) return Response.json({ jobs: [] });
+        throw new Error(`Unexpected request: ${url}`);
+      };
+      const { record } = await collectMergeGroupFailureSignatures({
+        repository,
+        checkedAt: "2026-07-17T12:00:00.000Z",
+        mutate: false,
+        fetchImpl,
+        apiBaseUrl: "https://api.github.test",
+        ...selection,
+      });
+      return record.counts.evaluatedRuns;
+    };
+
+    it.each(
+      workflows.flatMap(([name, path, event]) => [
+        { name, selection: { sourceRunId: "123" }, by: "event", path, event },
+        { name, selection: { maxRuns: 10 }, by: "reconciliation", path, event },
+      ]),
+    )("reads $name by $by only from this repository, its own file and its own event", async (control) => {
+      const run = {
+        id: 123,
+        name: control.name,
+        path: control.path,
+        event: control.event,
+        head_repository: { full_name: repository },
+        conclusion: "success",
+        run_attempt: 1,
+      };
+      expect(await evaluatedRuns(run, control.selection)).toBe(1);
+      for (const change of [
+        { head_repository: { full_name: "synthetic/fork" } },
+        { head_repository: null },
+        { path: ".github/workflows/other.yml" },
+        { path: undefined },
+        { event: "pull_request" },
+        { name: "Another Workflow" },
+      ]) {
+        expect(await evaluatedRuns({ ...run, ...change }, control.selection), JSON.stringify(change)).toBe(0);
+      }
+    });
+  });
+
   it("parses event, guard, rollout, and repeated lane inputs", () => {
     expect(
       parseMergeGroupFailureSignaturesArgs(
@@ -1758,6 +1746,7 @@ describe("automatic deploys without a workflow_run event", () => {
         path: ".github/workflows/platform-production.yml",
         display_title: "Platform Deploy",
         event: "workflow_dispatch",
+        head_repository: { full_name: repository },
         head_branch: "main",
         head_sha: String(id % 10).repeat(40),
         run_attempt: 1,
@@ -1824,7 +1813,15 @@ describe("automatic deploys without a workflow_run event", () => {
   function fakeGitHub({ issues = [], deploys = [], afterDeploysRead = () => {}, answer = () => undefined }) {
     const state = { issues: issues.map((issue) => ({ ...issue })), deploys, writes: [], now: 0 };
     state.jobReads = 0;
-    const mergeGroup = { id: 1, name: "Platform PR", event: "merge_group", conclusion: "success", run_attempt: 1 };
+    const mergeGroup = {
+      id: 1,
+      name: "Platform PR",
+      path: ".github/workflows/platform-pr.yml",
+      event: "merge_group",
+      head_repository: { full_name: repository },
+      conclusion: "success",
+      run_attempt: 1,
+    };
     const fetchImpl = async (url, request) => {
       const { pathname } = new URL(url);
       const body = request.body ? JSON.parse(request.body) : null;
@@ -1863,7 +1860,7 @@ describe("automatic deploys without a workflow_run event", () => {
       }
       throw new Error(`Unexpected request: ${request.method} ${url}`);
     };
-    const pass = async (at) => {
+    const pass = async (at, options = {}) => {
       state.now = at;
       state.writes = [];
       const { record } = await collectMergeGroupFailureSignatures({
@@ -1874,6 +1871,7 @@ describe("automatic deploys without a workflow_run event", () => {
         mutate: true,
         fetchImpl,
         apiBaseUrl: "https://api.github.test",
+        ...options,
       });
       return record;
     };
@@ -1892,6 +1890,57 @@ describe("automatic deploys without a workflow_run event", () => {
     });
     await github.pass(10);
     expect(github.state.writes).toEqual([]);
+  });
+
+  it("holds on a repeat that ends while the pass is running", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(24, { now: () => minute(26) });
+    expect(github.marker(50)).toMatchObject({
+      state: "holding",
+      thresholdCrossing: { observedAt: minute(25), detectedAt: minute(26) },
+    });
+  });
+
+  it("counts a noticed repeat once when its circuit moves to a new incident", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(26);
+    const crossing = { observedAt: minute(25), detectedAt: minute(26) };
+    expect(github.marker(50).thresholdCrossing).toEqual(crossing);
+    Object.assign(github.issue(50), { state: "closed", closed_at: minute(27) });
+    github.state.issues.unshift(incident(51, 102));
+    github.state.deploys.unshift(deploy(102, 30, "failure"));
+    await github.pass(31);
+    expect(github.marker(51).thresholdCrossing).toEqual(crossing);
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: null });
+  });
+
+  it("leaves a recovered repeat's measurement on its own incident when the failure returns in a new one", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(26);
+    const crossing = { observedAt: minute(25), detectedAt: minute(26) };
+    github.state.deploys.unshift(...[104, 103, 102].map((id) => deploy(id, 30 + (id - 102) * 5, "success")));
+    await github.pass(45);
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: crossing });
+
+    github.state.issues.unshift(incident(51, 105));
+    github.state.deploys.unshift(deploy(105, 200, "failure"));
+    await github.pass(201);
+    expect(github.marker(51)).toMatchObject({ state: "observed", thresholdCrossing: null });
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: crossing });
+
+    github.state.deploys.unshift(deploy(106, 210, "failure"));
+    await github.pass(212);
+    expect(github.marker(51).thresholdCrossing).toEqual({ observedAt: minute(210), detectedAt: minute(212) });
+    expect(github.marker(50).thresholdCrossing).toEqual(crossing);
   });
 
   it("moves the circuit to the new incident when the same failure returns", async () => {

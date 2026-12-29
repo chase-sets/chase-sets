@@ -35,7 +35,7 @@ The interaction cases registered by `critical-flows.spec.ts` exercise the item a
 | `critical-flows.spec.ts` | 19 | 9 |
 | `buyer-purchase-journey.spec.ts` | 3 | 2 |
 | `marketplace-navigation.spec.ts` | 3 | 3 |
-| `marketplace-shell-header.spec.ts` | 13 | 1 |
+| `marketplace-shell-header.spec.ts` | 14 | 1 |
 | `responsive-evidence-contract.spec.ts` | 13 | 0 |
 | `search-scroll-restoration.spec.ts` | 4 | 2 |
 

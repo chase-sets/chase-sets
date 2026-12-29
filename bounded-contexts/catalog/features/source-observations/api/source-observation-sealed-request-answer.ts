@@ -4,12 +4,14 @@ import type {
   TcgplayerSealedRequestAnswer,
 } from "../../operator-session/api/sealed-product-observations";
 import { OperatorSessionRequestError } from "../../operator-session/api/request";
-import { sealedAnswerLimits } from "../../operator-session/domain/extension/sealed-products/answer-contract";
 import {
-  sealedProductLines,
-  type TcgplayerSealedProductObservationPost,
-} from "../../operator-session/domain/extension/sealed-products/contract";
+  isCardProductsPost,
+  sealedAnswerLimits,
+  type SetProductsPost,
+} from "../../operator-session/domain/extension/sealed-products/answer-contract";
+import { sealedProductLines } from "../../operator-session/domain/extension/sealed-products/contract";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
+import { cardRequestProductLine } from "./providers/tcgplayer/sealed-request-coordinates";
 import type { SourceObservationIntegrationJobScope } from "./source-observation-runtime-contracts";
 
 const conflict = (code: string) => new OperatorSessionRequestError(code, 409);
@@ -39,6 +41,31 @@ export async function replaySealedRequestPart(db: PgQueryable, requestId: string
   return { kind: "part" as const, partIndex };
 }
 
+/** Whether a part holds the kind of product the unit asked for, all of it from the set that was asked for. */
+function answersScope(post: SetProductsPost, scope: SourceObservationIntegrationJobScope): boolean {
+  const cardLine = cardRequestProductLine(scope.ingestionUnitKey ?? "");
+  if (isCardProductsPost(post))
+    return (
+      cardLine !== null &&
+      post.productLineId === cardLine &&
+      String(cardLine) === scope.productLineId &&
+      String(post.setId) === scope.setId &&
+      post.setName === scope.setName
+    );
+  const line = sealedProductLines().find((line) => String(line.id) === scope.productLineId);
+  return (
+    cardLine === null &&
+    line !== undefined &&
+    post.products.every(
+      (product) =>
+        product.productLineId === line.id &&
+        product.productLineName === line.name &&
+        String(product.setId) === scope.setId &&
+        product.setName === scope.setName,
+    )
+  );
+}
+
 // Caller holds the request row lock and its transaction, including admission and settlement.
 export async function admitSealedRequestAnswer(
   db: PgQueryable,
@@ -50,18 +77,7 @@ export async function admitSealedRequestAnswer(
   const { requestId, answer } = input;
   if (answer.kind === "part") {
     const { post, partIndex } = answer;
-    const line = sealedProductLines().find((line) => String(line.id) === scope.productLineId);
-    if (
-      !line ||
-      post.products.some(
-        (product) =>
-          product.productLineId !== line.id ||
-          product.productLineName !== line.name ||
-          String(product.setId) !== scope.setId ||
-          product.setName !== scope.setName,
-      )
-    )
-      throw conflict("observation-set-mismatch");
+    if (!answersScope(post, scope)) throw conflict("observation-set-mismatch");
     const byteCount = Buffer.byteLength(input.text);
     const productIds = post.products.map(({ productId }) => productId);
     const staged = (
@@ -90,7 +106,7 @@ export async function admitSealedRequestAnswer(
     if (await hasSealedRequestParts(db, requestId)) throw conflict("observation-manifest-mismatch");
     return answer;
   }
-  const { rows } = await db.query<{ part_index: number; digest: string; post: TcgplayerSealedProductObservationPost }>(
+  const { rows } = await db.query<{ part_index: number; digest: string; post: SetProductsPost }>(
     "SELECT part_index, digest, post FROM catalog_sealed_request_parts WHERE request_id = $1 ORDER BY part_index",
     [requestId],
   );
@@ -104,10 +120,11 @@ export async function admitSealedRequestAnswer(
   const result = rows.length
     ? await input.record(
         db,
+        // Every part was checked against the request's own kind, so the products are all of one shape.
         {
           ...rows[0]!.post,
-          products: rows.flatMap((row) => row.post.products),
-        },
+          products: rows.flatMap<SetProductsPost["products"][number]>((row) => [...row.post.products]),
+        } as SetProductsPost,
         mapping,
       )
     : { recorded: 0, changed: 0, unchanged: 0, candidateCount: 0, exclusions: [] };

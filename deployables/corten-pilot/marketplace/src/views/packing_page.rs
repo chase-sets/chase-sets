@@ -1,4 +1,4 @@
-//! Packing a shipment, after Fulfillment's `shipment-packing-page.tsx`: the heading, the three
+//! Packing a shipment: the heading, the three
 //! steps, what the last write did, the stage's banner (start, the packing lock, packed), then the
 //! item checklist (the scan, each line with its count and controls) beside the shipment's details
 //! (its summary, where it goes, the packing slip), and while packing the footer that finishes it.
@@ -7,22 +7,24 @@
 //! answer replaces only what it changed (`PackingParts`). Two columns from 64rem, one on a phone,
 //! where the footer stays at the bottom of the screen; every control is at least 2.75rem tall.
 use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
     view::{AttrValue, Id},
 };
 use corten_ui::CopyButton;
 
-use super::{order_page::display_reference, product_options::options, shipment_page::speed};
+use super::{order_page::display_reference, printing_line::PrintingLine, product_options::options, shipment_page::speed};
 use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
     auth::Viewer,
+    clock::Clock,
     packing::{AttemptInput, LineInput, LineState, Outcome, PackInput, PackingScreen, ScanInput, Scanned, short_reference},
     text::{Pilot, ShipmentsMsg},
 };
 use platform::{
     buttons::{outline, primary},
+    callout::{Callout, CalloutBeside},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle, SubTitle},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -122,29 +124,63 @@ fn counted(s: &ShipmentDetail) -> (u64, bool) {
     (packed, s.lines.iter().all(|line| line.packed() >= line.quantity))
 }
 
-/// The packing page (`FulfillmentShipmentPackingPage`), or while the shipment is catching up with
-/// a write, the route's pending page.
+/// What a page says while it cannot show a shipment's latest change: that it will, or once it has
+/// waited long enough (`late`), that the change is saved, or for a refused step that there is one.
+pub(super) fn behind(t: ShipmentsMsg, p: Pilot, outcome: &Outcome, late: bool) -> (&'static str, &'static str) {
+    match outcome {
+        _ if !late => (t.pack_route_update_pending_title(), t.pack_route_update_pending_description()),
+        Outcome::Refused { .. } => (p.packing_behind_title(), p.packing_behind()),
+        _ => (p.packing_saved_title(), p.packing_saved()),
+    }
+}
+
+/// A shipment's page while its latest change cannot be shown: what it says, what became of the last
+/// write (`children`), and once it has waited long enough the link that asks again (`refresh`). It
+/// offers no step, since the one it would offer may be the one just made.
+#[component(css = PackingPage)]
+pub(super) fn Pending<'a, C: Render>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    outcome: &'a Outcome,
+    late: bool,
+    refresh: &'a str,
+    children: C,
+) -> impl Render {
+    // The command center.
+    let back = url::SaleShipments::default().href();
+    let (title, description) = behind(t, p, outcome, late);
+    html! {
+        <div class={Page}>
+            <platform::section::BackHeader href={&back} back={t.packing_back()} title={title} description={description} />
+            {children}
+            if late {
+                <p class={Actions}><a class={primary()} href={refresh}>{p.packing_refresh()}</a></p>
+            }
+        </div>
+    }
+}
+
+/// The packing page, or while it cannot show the shipment's latest change, the page that says so.
 #[component(css)]
-pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: &'a PackingScreen) -> impl Render {
+pub fn PackingPage<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    id: &'a str,
+    screen: &'a PackingScreen,
+) -> impl Render {
     // The command center.
     let back = url::SaleShipments::default().href();
     html! {
         if let Some(s) = &screen.shipment {
-            <PackingView t={t} p={p} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
+            <PackingView t={t} p={p} clock={clock} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
         } else {
-            <div class={Page}>
-                <platform::section::PageHeader
-                    eyebrow={t.packing_seller()}
-                    title={t.pack_route_update_pending_title()}
-                    description={t.pack_route_update_pending_description()}
-                />
-                <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
-                <div class={(Banner, Info)} role="status">
-                    <p class={Strong}>{t.pack_route_update_pending_title()}</p>
-                    <p class={Muted}>{t.pack_route_update_pending_description()}</p>
-                </div>
+            let place = crate::packing::Place { check: Some(screen.outcome.settles().to_owned()), ..Default::default() };
+            let refresh = url::Packing { id, place }.href();
+            <Pending t={t} p={p} outcome={&screen.outcome} late={screen.late} refresh={&refresh}>
                 <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
-            </div>
+            </Pending>
         }
     }
 }
@@ -153,6 +189,7 @@ pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a st
 fn PackingView<'a>(
     t: ShipmentsMsg,
     p: Pilot,
+    clock: Clock,
     viewer: &'a Viewer,
     id: &'a str,
     screen: &'a PackingScreen,
@@ -197,27 +234,21 @@ fn PackingView<'a>(
         },
     ];
     let started = s.packing_started_at.as_deref().unwrap_or(&s.updated_at);
-    let started = parse_timestamp(started).map_or_else(
-        || t.packing_not_recorded().to_owned(),
-        |at| t.date_time(at, DateStyle::Short, TimeStyle::Short).to_string(),
-    );
+    let started = clock.known_moment(started).unwrap_or_else(|| t.packing_not_recorded().to_owned());
     let writes = screen.outcome.writes();
     let start = url::PackingStart { id }.href();
     let shipment = url::SaleShipment { id, place: Default::default() }.href();
     html! {
         <div class={Page}>
-            <header class={Heading}>
-                <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                    <p class={Eyebrow}>{t.packing_seller()}</p>
-                    <h1 class={Title}>{t.packing_title()}</h1>
-                    <p class={Muted}>{&description}</p>
-                </div>
-                <p class={Actions}><a class={outline()} href={back}>{t.packing_back()}</a></p>
+            <header class={HeadStack {}}>
+                <BackLink href={back} label={t.packing_back()} />
+                <h1 class={PageTitle {}}>{t.packing_title()}</h1>
+                <p class={Muted}>{&description}</p>
             </header>
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
             if at.awaiting {
-                <div class={(Banner, Info)}>
+                <div class={(Callout::INFO, CalloutBeside {})}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_ready_title()}</p>
                         <p class={Muted}>{t.packing_ready_description()}</p>
@@ -235,13 +266,13 @@ fn PackingView<'a>(
                 </div>
             }
             if at.packing {
-                <div class={(Banner, Lock)} role="note">
+                <div class={Callout::INFO} role="note">
                     <p class={Strong}>{t.packing_locked_title()}</p>
                     <p class={Muted}>{t.packing_locked_description(&started)}</p>
                 </div>
             }
             if at.packed {
-                <div class={(Banner, Done)}>
+                <div class={(Callout::SUCCESS, CalloutBeside {})}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_packed_title()}</p>
                         <p class={Muted}>{t.packing_packed_description()}</p>
@@ -252,7 +283,7 @@ fn PackingView<'a>(
             <div class={Workstation}>
                 <section class={Checklist} aria-labelledby="packing-checklist">
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                        <h2 id="packing-checklist" class={SectionTitle}>{t.packing_item_checklist()}</h2>
+                        <h2 id="packing-checklist" class={PartTitle {}}>{t.packing_item_checklist()}</h2>
                         <p class={Muted}>{t.packing_item_checklist_description()}</p>
                     </div>
                     <Progress t={t} s={s} />
@@ -270,7 +301,7 @@ fn PackingView<'a>(
                 </section>
                 <aside class={Rail} aria-labelledby="packing-details">
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                        <h2 id="packing-details" class={SectionTitle}>{t.packing_shipment_details()}</h2>
+                        <h2 id="packing-details" class={PartTitle {}}>{t.packing_shipment_details()}</h2>
                         <p class={Muted}>{p.shipment_items(s.total_quantity)}</p>
                     </div>
                     <Details t={t} p={p} s={s} />
@@ -326,13 +357,13 @@ fn PackingStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str,
         >
             match outcome {
                 Outcome::Refused { message, .. } => {
-                    <div class={(Banner, Danger)} role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{t.packing_error()}</p>
                         <p class={Muted}>{if message.is_empty() { p.packing_not_applied() } else { message.as_str() }}</p>
                     </div>
                 }
                 Outcome::Uncertain(attempt) => {
-                    <div class={(Banner, Warning)} role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{p.packing_unconfirmed_title()}</p>
                         <p class={Muted}>{p.packing_unconfirmed()}</p>
                         <p class={Actions}>
@@ -387,7 +418,7 @@ pub(super) fn WriteForm<'a, A: AttrValue, C: Render>(
     }
 }
 
-/// "{checked} of {total} items packed", as a bar (`TaskProgress`); once packed, all of them.
+/// "{checked} of {total} items packed", as a bar; once packed, all of them.
 #[component(css = PackingPage)]
 fn Progress<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Patch {
     let at = stage(s);
@@ -414,13 +445,14 @@ fn Progress<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Patch {
     }
 }
 
-/// Scan or search (`TaskScanInput`): one more packed of the line it names.
+/// Scan or search: one more packed of the line it names.
 #[component(css = PackingPage)]
 fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: &'a PackingScreen, enabled: bool) -> impl Patch {
     let f = ScanInput::FIELDS;
     let action = url::PackingScan { id }.href();
     let title = |line: &str| {
-        screen.shipment.as_ref().and_then(|s| s.lines.iter().find(|l| l.line_id == line)).map_or("", |l| l.item_title.as_str())
+        let line = screen.shipment.as_ref().and_then(|s| s.lines.iter().find(|l| l.line_id == line));
+        line.map(ShipmentLine::name).unwrap_or_default()
     };
     let feedback = screen.scan.as_ref().map(|(scanned, line)| match scanned {
         Scanned::Matched => ("success", t.packing_scan_matched(title(line)).to_string()),
@@ -439,16 +471,16 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
                     <span class={(SearchBox {}, ScanBox)}>
                         <SearchGlyph />
                         <input
-                            class={Input}
                             id="packing-scan-code"
                             name={f.code}
                             type="search"
                             autocomplete="off"
+                            required
                             placeholder={t.packing_scan_placeholder()}
                             aria-describedby="packing-scan-note packing-scan-feedback"
                         >
                     </span>
-                    <button type="submit" class={primary()}>{t.packing_scan_confirm()}</button>
+                    <button type="submit" class={outline()}>{t.packing_scan_confirm()}</button>
                 </div>
             </WriteForm>
             <p
@@ -488,6 +520,7 @@ fn LineItem<'a>(
         None => ("idle", String::new()),
     };
     let summary = line.product_summary.as_deref().or(Some(t.packing_standard()));
+    let name = line.name();
     let action = url::PackingLine { id, line: &line.line_id }.href();
     let f = LineInput::FIELDS;
     let enabled = at.packing && screen.outcome.writes();
@@ -501,13 +534,14 @@ fn LineItem<'a>(
                     value={if checked { 0 } else { line.quantity }}
                     role="checkbox"
                     aria-checked={if checked { "true" } else { "false" }}
-                    aria-label={t.packing_line_checked(crate::text::shipments_msg::PackingLineChecked { quantity: line.quantity, title: &line.item_title })}
+                    aria-label={t.packing_line_checked(crate::text::shipments_msg::PackingLineChecked { quantity: line.quantity, title: &name })}
                 ></button>
                 <div class={LineText}>
                     <p class={Strong}>{&line.item_title}</p>
                     if let Some(subtitle) = &line.item_subtitle {
                         <p class={Muted}>{subtitle}</p>
                     }
+                    <PrintingLine printing={line.card_variant.as_deref()} said={line.item_subtitle.as_deref()} lead={false} />
                     <ul class={Chips}>
                         for option in options(summary) {
                             <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
@@ -527,7 +561,7 @@ fn LineItem<'a>(
                                 name={f.quantity}
                                 value={packed.saturating_sub(1)}
                                 disabled={packed == 0}
-                                aria-label={t.packing_line_quantity_decrease(&line.item_title)}
+                                aria-label={t.packing_line_quantity_decrease(&name)}
                             >
                                 "\u{2212}"
                             </button>
@@ -538,7 +572,7 @@ fn LineItem<'a>(
                                 name={f.quantity}
                                 value={packed + 1}
                                 disabled={packed >= line.quantity}
-                                aria-label={t.packing_line_quantity_increase(&line.item_title)}
+                                aria-label={t.packing_line_quantity_increase(&name)}
                             >
                                 "+"
                             </button>
@@ -594,7 +628,7 @@ fn ReferenceRow<'a, I: Id + Copy>(t: ShipmentsMsg, p: Pilot, label: &'a str, val
     }
 }
 
-/// The footer while packing (`StickyTaskFooter`): how many are packed, what Finish waits for, the
+/// The footer while packing: how many are packed, what Finish waits for, the
 /// packing slip, the package count and Finish packing, off until every line is packed.
 #[component(css = PackingPage)]
 fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a ShipmentDetail, enabled: bool) -> impl Patch {
@@ -608,14 +642,15 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
                 <p class={Strong}>
                     {t.packing_progress(crate::text::shipments_msg::PackingProgress { checked: packed, total: s.total_quantity })}
                 </p>
-                <p class={Muted} id="packing-finish-note">
+                // A phone's short bar still says why Finish is off.
+                <p class={(Muted, all.then_some(Wider))} id="packing-finish-note">
                     {if all { t.packing_complete_ready() } else { t.packing_complete_disabled() }}
                 </p>
             </div>
             <WriteForm p={p} viewer={viewer} id={id} action={&action} attempt={f.attempt} enabled={enabled}>
                 <div class={FooterRow}>
                     <a
-                        class={outline()}
+                        class={(outline(), Wider)}
                         href={&slip}
                         target="_blank"
                         rel="noopener"
@@ -626,7 +661,7 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
                     <label class={Field}>
                         <span class={Label}>{t.packing_package_count()}</span>
                         <input
-                            class={(Input, Number)}
+                            class={Number}
                             type="number"
                             name={f.package_count}
                             required
@@ -656,7 +691,7 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
     html! {
         <div class={Cards}>
             <div class={Card}>
-                <h3 class={CardTitle}>{t.packing_fulfillment_summary()}</h3>
+                <h3 class={SubTitle {}}>{t.packing_fulfillment_summary()}</h3>
                 <dl class={Facts}>
                     <div>
                         <dt>{t.packing_shipment_reference_label()}</dt>
@@ -685,7 +720,7 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                 </dl>
             </div>
             <div class={Card}>
-                <h3 class={CardTitle}>{t.packing_ship_to()}</h3>
+                <h3 class={SubTitle {}}>{t.packing_ship_to()}</h3>
                 <address class={Address}>
                     for line in &address {
                         <span>{line}</span>
@@ -707,23 +742,6 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
                 </a>
                 <p ref={note} class={Muted}>{t.packing_packing_slip_ready()}</p>
             </div>
-        </div>
-    }
-}
-
-/// A shipment's page while it is catching up with a write (the packing route's pending words).
-#[component(css = PackingPage)]
-pub fn ShipmentPending(t: ShipmentsMsg) -> impl Render {
-    // The command center.
-    let back = url::SaleShipments::default().href();
-    html! {
-        <div class={Page}>
-            <platform::section::PageHeader
-                eyebrow={t.packing_seller()}
-                title={t.pack_route_update_pending_title()}
-                description={t.pack_route_update_pending_description()}
-            />
-            <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
         </div>
     }
 }

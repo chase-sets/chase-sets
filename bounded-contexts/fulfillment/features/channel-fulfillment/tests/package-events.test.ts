@@ -6,9 +6,16 @@ import {
   channelPackageStream,
   packageDispatchedEvent,
   packagePackedEvent,
+  packageWriteBackRetryQueuedEvent,
 } from "../integrations/package-events";
 import { applyChannelPackageEvent } from "../read-model/package-projection";
-import { attachChannelPackageLabel, createChannelPackage, packAllChannelPackage } from "../domain/package-shipping";
+import {
+  attachChannelPackageLabel,
+  createChannelPackage,
+  dispatchChannelPackage,
+  packAllChannelPackage,
+  recordPackageWriteBack,
+} from "../domain/package-shipping";
 import { buildChannelTrackingWriteBackHandlers } from "../integrations/tracking-writeback";
 
 const context: EventStoreContext = {
@@ -96,6 +103,61 @@ describe("channel package lifecycle events", () => {
         { recordId: "cfr_2", kind: "shipped-no-tracking" },
       ],
     });
+  });
+
+  it("keeps EasyPost's link, and nothing of the barcode, when a refused letter is queued again", () => {
+    const retried = (link: { publicTrackingUrl?: string | null }) => {
+      const letter = createChannelPackage({
+        packageId: "pkg_letter",
+        sellerAccountId: "acc_1",
+        tenantId: "tnt_1",
+        members: [
+          {
+            recordId: "cfr_letter",
+            externalOrderReference: "order-letter",
+            connectionId: "conn_1",
+            providerKey: "tcgplayer",
+            trackingEligible: false,
+            mailpieceClass: "letter",
+            orderValueCents: 4999,
+            lines: [{ lineId: "line-1", quantity: 1, packedQuantity: 0 }],
+          },
+        ],
+      });
+      const labeled = attachChannelPackageLabel(packAllChannelPackage(letter, "2026-12-17T00:00:00.000Z"), {
+        mode: "production",
+        labelReference: "lbl_letter",
+        labelDocumentUrl: null,
+        trackingIdentifier: "0070000000000000000",
+        ...link,
+        carrierName: "USPS",
+        labelOrder: 1,
+      });
+      const dispatched = dispatchChannelPackage(labeled, "2026-12-17T00:01:00.000Z", "attempt_letter").package;
+      const refused = recordPackageWriteBack(dispatched, {
+        recordId: "cfr_letter",
+        labelReference: "lbl_letter",
+        attemptKey: "attempt_letter:cfr_letter",
+        kind: "shipped-no-tracking",
+        state: "rejected",
+        reason: "provider-rejected",
+        at: "2026-12-17T00:02:00.000Z",
+      });
+      return packageWriteBackRetryQueuedEvent(refused, {
+        batchId: "batch_1",
+        packageVersion: 4,
+        recordId: "cfr_letter",
+        attemptKey: "retry_letter",
+        at: "2026-12-17T00:03:00.000Z",
+      }).event!.payload;
+    };
+    const publicTrackingUrl = "https://track.easypost.com/track/v1/trk_1";
+    const linked = retried({ publicTrackingUrl });
+    expect(linked).toMatchObject({ kind: "shipped-no-tracking", attemptKey: "retry_letter", publicTrackingUrl });
+    expect(linked).not.toHaveProperty("trackingIdentifier");
+    expect(linked).not.toHaveProperty("carrierName");
+    expect(retried({ publicTrackingUrl: null })).toMatchObject({ publicTrackingUrl: null });
+    expect(retried({})).not.toHaveProperty("publicTrackingUrl");
   });
 
   it("accepts a settled report for a seller retry attempt", async () => {

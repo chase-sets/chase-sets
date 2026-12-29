@@ -40,10 +40,8 @@ import {
 } from "../domain/provider-agreement";
 import type { CatalogMergeCandidateIdentity } from "../../source-observations/domain/catalog-merge-candidate";
 import { supersededCatalogMergeCandidateSql } from "../../source-observations/read-model/queries";
-import type {
-  SourceObservationNormalized,
-  SourceObservationNormalizedKind,
-} from "../../source-observations/domain/domain";
+import type { SourceObservationNormalized } from "../../source-observations/domain/domain";
+import { referenceObservationKinds } from "../../source-observations/domain/reference-observation-kinds";
 
 // Database-mode facts for a Production Catalog Completion Report. Every fact is
 // read from Catalog-owned tables inside one read-only repeatable-read snapshot,
@@ -496,15 +494,6 @@ async function queryObservedUnits(
     return [{ ...unit, state, observedCount, changedCount, failedCount }];
   });
 }
-
-// Observations that describe a set or pack. A candidate made only of these never becomes a Catalog Item.
-const referenceObservationKinds: readonly SourceObservationNormalizedKind[] = [
-  "magic-set-reference",
-  "yugioh-set-reference",
-  "yugioh-pack-reference",
-  "one-piece-set-reference",
-  "lorcana-set-reference",
-];
 
 // Another projection writes the Scope Records, so a candidate can be stored
 // before its scope. Without that row nobody knows the candidate's domain, and

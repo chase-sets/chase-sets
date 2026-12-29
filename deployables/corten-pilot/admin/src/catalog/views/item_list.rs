@@ -7,6 +7,7 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
+use platform::callout::{Callout, CalloutApart, CalloutBeside};
 use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
@@ -77,12 +78,28 @@ pub(super) fn language(t: Cat, code: &str) -> &str {
     }
 }
 
-/// What the items page draws besides its rows: a create form that came back (drawn open), the
-/// toast, whether the viewer may change the items, a dialog that answers (drawn open), and the
-/// job the page follows.
+/// An item's title to a person. One made by hand has its own id for a title until it is published.
+pub(super) fn titled<'a>(t: Cat, title: &'a str, id: &str) -> &'a str {
+    if title == id { t.item_untitled() } else { title }
+}
+
+/// An item's title in a table, and the id of one that has none.
+#[component(css = ItemForm)]
+pub(super) fn ItemTitle<'a>(t: Cat, title: &'a str, id: &'a str, status: &'a str) -> impl Render {
+    // The API names a record it did not find by its id.
+    let missing = status == "missing";
+    html! {
+        {if missing { title } else { titled(t, title, id) }}
+        if title == id && !missing {
+            <span class={ItemId}>{id}</span>
+        }
+    }
+}
+
+/// What the items page draws besides its rows: a create form that came back (drawn open), whether
+/// the viewer may change the items, a dialog that answers (drawn open), and the job the page follows.
 pub struct ItemParts<'a> {
     pub create: Option<Draft<ItemInput>>,
-    pub notice: Option<String>,
     pub manage: bool,
     pub dialog: Option<ItemDialog<'a>>,
     pub job: Option<Followed<'a>>,
@@ -96,7 +113,7 @@ pub fn item_list<'a>(
     screen: &'a ListScreen<ItemRow, ItemPreview>,
     parts: ItemParts<'a>,
 ) -> impl Render + 'a {
-    let ItemParts { create, notice, manage, dialog, job } = parts;
+    let ItemParts { create, manage, dialog, job } = parts;
     let open = create.is_some();
     let create = create.unwrap_or_else(|| Draft::new(ItemInput::blank()));
     let title = t.item_list_catalog_items();
@@ -133,7 +150,7 @@ pub fn item_list<'a>(
             <Pick
                 label={t.list_status()}
                 name={f.status}
-                all={t.list_all_statuses()}
+                all={t.list_all_but_archived()}
                 options={&statuses}
                 value={value(&query.status)}
             />
@@ -200,7 +217,7 @@ pub fn item_list<'a>(
                 p={p}
                 id={ids::CREATE_DIALOG}
                 title={t.item_list_create_catalog_item()}
-                description={None}
+                description={Some(p.catalog_item_new_about())}
                 open={open}
                 close={p.catalog_close()}
             >
@@ -219,7 +236,7 @@ pub fn item_list<'a>(
         if let Some(followed) = job {
             <JobDialog t={t} p={p} job={followed.job} label={followed.label} live={followed.live.as_deref()} />
         }
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -272,13 +289,13 @@ fn ItemChanges<'a>(t: Cat, query: &'a url::ItemQuery, pending: Pending) -> impl 
     html! {
         <div id={ids::CHANGES} class={Changes} role="status">
             if pending.count > 0 || pending.sync {
-                <div class={Pending}>
-                    <span>{&text}</span>
+                <div class={(Callout::INFO, CalloutApart {}, CalloutBeside {})}>
+                    <strong>{&text}</strong>
                     <form method="get" action={&list} data-patch>
                         for (name, value) in &kept {
                             <input type="hidden" name={*name} value={value.as_str()}>
                         }
-                        <button type="submit" class={small::primary()}>{t.realtime_reload()}</button>
+                        <button type="submit" class={small::outline()}>{t.realtime_reload()}</button>
                     </form>
                 </div>
             }
@@ -327,14 +344,14 @@ pub fn item_rows<'a>(
                         <ItemTableRow t={t} row={row} select={select} />
                     }
                 </Table>
-                <Pager t={t} p={p} page={screen.page} pages={screen.pages} previous={previous.as_deref()} next={next.as_deref()} />
+                <Pager p={p} page={screen.page} pages={screen.pages} previous={previous.as_deref()} next={next.as_deref()} />
             }
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &operations };
             let fields = html! { <ItemBulkFields t={t} /> };
             let more = html! { <DraftsButton t={t} action={&drafts} /> };
-            <BulkRows t={t} p={p} bar={bar} fields={fields} more={more}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={fields} more={more}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -347,7 +364,7 @@ pub fn item_rows<'a>(
 fn DraftsButton<'a>(t: Cat, action: &'a str) -> impl Render {
     let f = ItemBulkInput::FIELDS;
     html! {
-        <button type="submit" class={small::destructive()} name={f.mode} value="ids" formaction={action} data-checked>
+        <button type="submit" class={small::outline()} name={f.mode} value="ids" formaction={action} data-checked="drafts">
             {t.item_list_remove_drafts_from_selected()}
         </button>
     }
@@ -366,7 +383,7 @@ fn ItemTableRow<'a>(t: Cat, row: &'a ItemRow, select: Option<Pilot>) -> impl Ren
             }
             <td>
                 <CellLabel>{t.item_list_title()}</CellLabel>
-                {&row.title}
+                <ItemTitle t={t} title={&row.title} id={&row.catalog_item_id} status={&row.status} />
             </td>
             <td>
                 <CellLabel>{t.item_list_subtitle()}</CellLabel>
@@ -388,7 +405,7 @@ fn ItemTableRow<'a>(t: Cat, row: &'a ItemRow, select: Option<Pilot>) -> impl Ren
                 <CellLabel>{t.item_list_status()}</CellLabel>
                 <StatusPill status={&row.status} toned={false} />
             </td>
-            <td><a class={View} href={&page}>{t.list_view()}</a></td>
+            <td><a class={small::outline()} href={&page}>{t.list_view()}</a></td>
         </tr>
     }
 }
@@ -425,7 +442,6 @@ pub fn ItemForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, fo
             {form.errors.form_message()}
             <input type="hidden" name={f.item_id} value={&form.input.item_id}>
             <Input label={t.item_list_language_code()} name={f.language_code} value={&form.input.language_code} errors={&e} />
-            <Input label={t.item_list_description()} name={f.description} value={&form.input.description} errors={&e} />
             <div class={Footer}>
                 <button type="submit" class={small::primary()}>{t.item_list_create()}</button>
             </div>
@@ -451,14 +467,21 @@ pub fn ItemPreviewDialog<'a>(
     let publish = input.action == "publish";
     let (title, description, note) = match preview {
         Some(ItemPreview::Publish(v)) => {
-            let taken = if input.mode == "filter" { t.item_list_matching_drafts() } else { t.item_list_selected_items() };
-            let description = t
+            let taken = if input.mode == "filter" { t.item_list_matching_scope() } else { t.item_list_selected_items() };
+            let (published, closed) = v.past_draft();
+            let mut description = t
                 .item_list_bulk_preview_description(crate::text::cat::ItemListBulkPreviewDescription {
                     scope: taken,
                     ready: v.ready_count,
-                    blocked: v.blocked_count,
+                    blocked: v.blocked_count.saturating_sub(published + closed),
                 })
                 .to_string();
+            if published > 0 {
+                description = format!("{description} {}", t.item_list_bulk_publish_already(published));
+            }
+            if closed > 0 {
+                description = format!("{description} {}", t.item_list_bulk_publish_closed(closed));
+            }
             (t.item_list_bulk_publish_preview().to_owned(), Some(description), Some(t.item_list_bulk_partial_success_note()))
         }
         Some(ItemPreview::Edit(v)) => {
@@ -475,6 +498,7 @@ pub fn ItemPreviewDialog<'a>(
             )
         }
         Some(ItemPreview::Lifecycle(v)) => (
+            // Only the archive has a bulk preview here, and it takes active items.
             t.bulk_preview_title(label).to_string(),
             Some(
                 t.bulk_preview_description(crate::text::cat::BulkPreviewDescription {
@@ -483,7 +507,7 @@ pub fn ItemPreviewDialog<'a>(
                 })
                 .to_string(),
             ),
-            None,
+            v.candidates.iter().any(|c| c.status == "draft").then(|| t.item_list_bulk_archive_drafts_note()),
         ),
         None if publish => (t.item_list_bulk_publish_preview().to_owned(), None, None),
         None if input.family() == Some(crate::catalog::form::Family::Edit) => {
@@ -574,7 +598,7 @@ fn PublishTable<'a>(t: Cat, candidates: &'a [PublishCandidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.item_list_title()}</CellLabel>
-                            {&c.title}
+                            <ItemTitle t={t} title={&c.title} id={&c.catalog_item_id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.item_list_source()}</CellLabel>
@@ -628,7 +652,7 @@ fn EditTable<'a>(t: Cat, candidates: &'a [EditCandidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.item_list_title()}</CellLabel>
-                            {&c.title}
+                            <ItemTitle t={t} title={&c.title} id={&c.catalog_item_id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.item_list_status()}</CellLabel>

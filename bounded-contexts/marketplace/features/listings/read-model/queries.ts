@@ -3,11 +3,9 @@ import type { AwayScope } from "../domain/seller-listing-availability";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import {
-  hydrateStoredListingPhoto,
   type MarketplaceGradedCardDetails,
   type MarketplaceListingFeeLock,
   type MarketplaceListingPhoto,
-  type MarketplaceListingPhotoDraft,
   type ListingPauseReason,
   type InventoryCapacityRecoveryBlock,
 } from "../domain/domain";
@@ -19,6 +17,8 @@ import {
 import { isRecord, publicEntries, publicNumber, publicText, publicTextList } from "../domain/public-values";
 import { listingPhotoPublicBase, listingPhotoPublicUrl, type ListingPhotoDelivery } from "../domain/listing-photo-urls";
 import type { ListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
+import type { MarketplaceCatalogPicture } from "../domain/catalog-picture";
+import { readStoredListingPhotos } from "./stored-photos";
 
 export type MarketplaceListingListRow = Readonly<{
   listing_id: string;
@@ -57,6 +57,8 @@ export type MarketplaceListingListRow = Readonly<{
   max_units_per_customer_account: number | null;
   evidence_requirements: ListingEvidenceRequirementSnapshot | null;
   evidence: readonly MarketplaceListingPhoto[];
+  /** The catalog's reference picture of the item, never a photo of the seller's. Null until Catalog's is projected. */
+  catalog_picture: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason: ListingPauseReason | null;
   inventory_capacity_recovery_block: InventoryCapacityRecoveryBlock | null;
@@ -248,6 +250,7 @@ type MarketplaceListingPageRow = Readonly<{
   max_units_per_customer_account: number | null;
   evidence_requirements: unknown;
   evidence: unknown;
+  catalog_picture: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason: ListingPauseReason | null;
   inventory_capacity_recovery_block: InventoryCapacityRecoveryBlock | null;
@@ -311,6 +314,10 @@ const sellerListingColumnsSql = `listing.*, COALESCE((
          WHERE item.item_id = listing.inventory_item_id
        ), 0) AS visible_quantity`;
 
+/** The catalog's picture of each Listing's item. A Listing whose item has none, or none yet, keeps its row. */
+const catalogPictureJoinSql = `LEFT JOIN marketplace_catalog_item_pictures AS picture
+       ON picture.catalog_item_id = listing.catalog_catalog_item_id`;
+
 /** What the public Listing query reads: the public row's stored columns, plus the evidence its gallery is built from. */
 type MarketplacePublicListingQueryRow = Readonly<{
   listing_id: string;
@@ -363,6 +370,7 @@ export type MarketplaceInventoryItemSupply = Readonly<{
 function mapListingRow(row: MarketplaceListingPageRow): MarketplaceListingListRow {
   return {
     ...row,
+    catalog_picture: row.catalog_picture ?? null,
     pause_reason: row.pause_reason ?? null,
     inventory_capacity_recovery_block: row.inventory_capacity_recovery_block ?? null,
     ship_from_address:
@@ -391,9 +399,7 @@ function mapListingRow(row: MarketplaceListingPageRow): MarketplaceListingListRo
       typeof row.evidence_requirements === "object" && row.evidence_requirements !== null
         ? (row.evidence_requirements as ListingEvidenceRequirementSnapshot)
         : null,
-    evidence: Array.isArray(row.evidence)
-      ? (row.evidence as MarketplaceListingPhotoDraft[]).map(hydrateStoredListingPhoto)
-      : [],
+    evidence: readStoredListingPhotos(row.evidence),
     fee_locks: Array.isArray(row.fee_locks) ? (row.fee_locks as MarketplaceListingFeeLock[]) : [],
   };
 }
@@ -715,9 +721,36 @@ export async function getActiveQuantityCapForInventoryItem(
 
 const SELLER_LISTING_STATUSES = new Set(["draft", "active", "paused", "withdrawn"]);
 
+/**
+ * A seller's photos at the addresses buyers get: each rendition's is rebuilt from its storage key, and one
+ * whose key is refused is left out. The photo itself stays, so counts and readiness do not change.
+ */
+function withCurrentPhotoUrls(row: MarketplaceListingListRow, base: string): MarketplaceListingListRow {
+  return {
+    ...row,
+    evidence: row.evidence.map((photo) => ({
+      ...photo,
+      assetSet: {
+        ...photo.assetSet,
+        variants: photo.assetSet.variants.flatMap((variant) => {
+          const publicUrl = listingPhotoPublicUrl(base, row.listing_id, photo.photoId, variant);
+          return publicUrl === null ? [] : [{ ...variant, publicUrl }];
+        }),
+      },
+    })),
+  };
+}
+
 export async function listSellerListings(
   db: PgQueryable,
-  params: Readonly<{ accountId: string; limit?: number; offset?: number; status?: string; search?: string }>,
+  params: Readonly<{
+    accountId: string;
+    limit?: number;
+    offset?: number;
+    status?: string;
+    search?: string;
+    photoDelivery?: ListingPhotoDelivery | undefined;
+  }>,
 ): Promise<{ items: MarketplaceListingListRow[]; total: number }> {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
   const offset = Math.max(0, params.offset ?? 0);
@@ -747,18 +780,27 @@ export async function listSellerListings(
       values,
     ),
     db.query<MarketplaceListingPageRow>(
-      `SELECT ${sellerListingColumnsSql}
-       FROM marketplace_listing_pages AS listing
-       WHERE account_id = $1
-       ${filterSql}
-       ORDER BY updated_at DESC, listing_id DESC
-       LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
+      // The page is cut first, so the pictures are joined for its rows alone.
+      `SELECT listing.*, picture.picture AS catalog_picture
+       FROM (
+         SELECT ${sellerListingColumnsSql}
+         FROM marketplace_listing_pages AS listing
+         WHERE account_id = $1
+         ${filterSql}
+         ORDER BY updated_at DESC, listing_id DESC
+         LIMIT $${limitIndex} OFFSET $${offsetIndex}
+       ) AS listing
+       ${catalogPictureJoinSql}
+       ORDER BY listing.updated_at DESC, listing.listing_id DESC`,
       [...values, limit, offset],
     ),
   ]);
 
+  // Without a usable photo address of its own, a host answers the stored ones.
+  const photoBase = listingPhotoPublicBase(params.photoDelivery);
+  const items = itemsResult.rows.map(mapListingRow);
   return {
-    items: itemsResult.rows.map(mapListingRow),
+    items: photoBase ? items.map((row) => withCurrentPhotoUrls(row, photoBase)) : items,
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -1114,8 +1156,9 @@ export async function getSellerListing(
   accountId: string,
 ): Promise<MarketplaceListingListRow | null> {
   const result = await db.query<MarketplaceListingPageRow>(
-    `SELECT ${sellerListingColumnsSql}
+    `SELECT ${sellerListingColumnsSql}, picture.picture AS catalog_picture
      FROM marketplace_listing_pages AS listing
+     ${catalogPictureJoinSql}
      WHERE listing_id = $1
        AND account_id = $2`,
     [listingId, accountId],
@@ -1124,6 +1167,33 @@ export async function getSellerListing(
   const row = result.rows[0];
   return row ? mapListingRow(row) : null;
 }
+
+/** What a buyer could take of a Listing now: its cap or its stock that no one holds, whichever is lower. */
+const buyableQuantitySql = `LEAST(
+         listing.quantity_cap,
+         GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0)
+       )`;
+
+/**
+ * The Listings of product $1 a buyer can buy from. The public list, its counts and its lowest price all read
+ * this one set. A seller whose account is suspended, closed or unknown offers nothing, as in Discovery and Ordering.
+ */
+const buyableListingsSql = (exactListingSql = "") => `FROM marketplace_listing_pages AS listing
+     INNER JOIN marketplace_supply_items AS item
+       ON item.item_id = listing.inventory_item_id
+     ${activeSupplyHoldQuantityJoinSql}
+     INNER JOIN marketplace_account_pages AS account
+       ON account.account_id = listing.account_id
+     LEFT JOIN marketplace_seller_listing_availability_pages AS availability
+       ON availability.account_id = listing.account_id
+     WHERE listing.product_id = $1
+       ${exactListingSql}
+       AND listing.status = 'active'
+       AND account.status = 'active'
+       AND listing.price_currency_code IS NOT NULL
+       AND listing.listing_stream_version > 0
+       AND COALESCE(availability.status, 'available') = 'available'
+       AND ${buyableQuantitySql} > 0`;
 
 export async function getMarketSummaryForItem(
   db: PgQueryable,
@@ -1141,23 +1211,8 @@ export async function getMarketSummaryForItem(
        CASE WHEN COUNT(DISTINCT price_currency_code) = 1
          THEN MIN(price_currency_code) ELSE NULL END AS lowest_price_currency_code,
        COUNT(*)::text AS active_listing_count,
-       COALESCE(SUM(
-         LEAST(
-           listing.quantity_cap,
-           GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0)
-         )
-       ), 0)::text AS total_visible_quantity
-     FROM marketplace_listing_pages AS listing
-     INNER JOIN marketplace_supply_items AS item
-       ON item.item_id = listing.inventory_item_id
-     ${activeSupplyHoldQuantityJoinSql}
-     LEFT JOIN marketplace_seller_listing_availability_pages AS availability
-       ON availability.account_id = listing.account_id
-     WHERE listing.product_id = $1
-       AND listing.status = 'active'
-       AND listing.price_currency_code IS NOT NULL
-       AND listing.listing_stream_version > 0
-       AND COALESCE(availability.status, 'available') = 'available'`,
+       COALESCE(SUM(${buyableQuantitySql}), 0)::text AS total_visible_quantity
+     ${buyableListingsSql()}`,
     [productId],
   );
 
@@ -1207,28 +1262,8 @@ export async function listItemListings(
        listing.status,
        listing.evidence,
        account.display_name AS seller_display_name,
-       LEAST(
-         listing.quantity_cap,
-         GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0)
-       ) AS visible_quantity
-     FROM marketplace_listing_pages AS listing
-     INNER JOIN marketplace_supply_items AS item
-       ON item.item_id = listing.inventory_item_id
-     ${activeSupplyHoldQuantityJoinSql}
-     LEFT JOIN marketplace_account_pages AS account
-       ON account.account_id = listing.account_id
-     LEFT JOIN marketplace_seller_listing_availability_pages AS availability
-       ON availability.account_id = listing.account_id
-     WHERE listing.product_id = $1
-       ${exact ? "AND listing.listing_id = $4" : ""}
-       AND listing.status = 'active'
-       AND listing.price_currency_code IS NOT NULL
-       AND listing.listing_stream_version > 0
-       AND COALESCE(availability.status, 'available') = 'available'
-       AND LEAST(
-         listing.quantity_cap,
-         GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0)
-       ) > 0
+       ${buyableQuantitySql} AS visible_quantity
+     ${buyableListingsSql(exact ? "AND listing.listing_id = $4" : "")}
      ORDER BY listing.price_currency_code ASC, listing.price_amount ASC, listing.updated_at DESC, listing.listing_id ASC
      LIMIT $2 OFFSET $3`,
     exact ? [productId, limit, offset, params.listingId] : [productId, limit, offset],
@@ -1260,13 +1295,11 @@ export async function listItemListings(
       seller_display_name: row.seller_display_name,
       visible_quantity: row.visible_quantity,
       // The stored evidence is read only to build the gallery; it never leaves on the row.
-      public_gallery:
-        photoBase && Array.isArray(row.evidence)
-          ? toPublicListingGallery(
-              (row.evidence as MarketplaceListingPhotoDraft[]).map(hydrateStoredListingPhoto),
-              (photoId, variant) => listingPhotoPublicUrl(photoBase, row.listing_id, photoId, variant),
-            ).filter((image) => image.assets.length > 0)
-          : [],
+      public_gallery: photoBase
+        ? toPublicListingGallery(readStoredListingPhotos(row.evidence), (photoId, variant) =>
+            listingPhotoPublicUrl(photoBase, row.listing_id, photoId, variant),
+          ).filter((image) => image.assets.length > 0)
+        : [],
     }),
   );
 }

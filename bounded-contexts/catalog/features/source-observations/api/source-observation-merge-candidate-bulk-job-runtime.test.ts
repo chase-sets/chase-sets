@@ -135,7 +135,9 @@ describe("candidate bulk job operator cancel", () => {
         };
       }
       expect(sql).toContain("(progress->>'completed')::integer < $5::integer");
-      if (job.status === "failed" && job.errorMessage === values[3] && job.progress.completed < Number(values[4])) {
+      expect(sql).toContain("coalesce(jsonb_array_length(result->'outcomes'), 0) < $5::integer");
+      const known = Math.min(job.progress.completed, job.result?.outcomes.length ?? 0);
+      if (job.status === "failed" && job.errorMessage === values[3] && known < Number(values[4])) {
         job = { ...job, progress: JSON.parse(String(values[1])), result: JSON.parse(String(values[2])) };
       }
       return { rows: [] };
@@ -170,6 +172,7 @@ describe("candidate bulk job operator cancel", () => {
       status: "cancelled",
       cancellation: { done: 1, left: 2 },
       progress: { phase: "cancelled", completed: 1, total: 3 },
+      result: { requested: 3, deferred: 1, outcomes: [{ candidateId: "cand_0" }] },
       errorMessage: null,
     });
     expect(await h.services.cancelCatalogMergeCandidateBulkJob({ jobId: "job_synthetic", context })).toEqual(cancelled);
@@ -534,6 +537,73 @@ describe("candidate promotion application versioning", () => {
     },
   );
 
+  it.each([
+    { name: "a passing append conflict", code: "concurrency_conflict", attemptCount: 1, retried: true },
+    { name: "a passing database lock timeout", code: "55P03", attemptCount: 4, retried: true },
+    { name: "an append conflict on its last attempt", code: "concurrency_conflict", attemptCount: 5, retried: false },
+    { name: "an error that will not pass", code: "infrastructure_failure", attemptCount: 1, retried: false },
+  ])("returns the unit to the queue only while a conflict can still pass: $name", async (input) => {
+    const candidateId = "cand_synthetic";
+    const jobKind = catalogMergeCandidatePromotionApplicationJobKind;
+    const job = {
+      ...record(jobKind, { promotionApplicationVersion: 1 }, []),
+      eventContext: context,
+      status: "running",
+    };
+    const releaseClaim = vi.fn(async () => true);
+    const recordTerminal = vi.fn(async () => "recorded" as const);
+    const recordBulkReviewWorkUnit = vi.fn();
+    const failure = Object.assign(new Error("Synthetic conflict."), { code: input.code });
+    const runtime = createSourceObservationMergeCandidateBulkJobRuntime({
+      deps: {
+        eventStore: { readStream: vi.fn().mockRejectedValue(failure) },
+        sourceObservationTelemetry: { recordBulkReviewWorkUnit },
+      },
+      workUnitStore: {
+        claimNext: async () => ({
+          claim: {
+            job,
+            unit: { unitId: candidateId, attemptCount: input.attemptCount, payload: { candidateId } },
+            claimOwnerId: "worker",
+            claimToken: "token",
+          },
+        }),
+        releaseClaim,
+        recordTerminal,
+      },
+      mergeCandidates: {},
+    } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
+
+    const processed = await runtime.processNextCatalogMergeCandidateBulkJob({
+      claimOwnerId: "worker",
+      claimTtlMs: 60_000,
+    });
+
+    if (input.retried) {
+      expect(processed).toBe(0);
+      expect(releaseClaim).toHaveBeenCalledExactlyOnceWith({
+        jobId: job.jobId,
+        unitId: candidateId,
+        claimOwnerId: "worker",
+        claimToken: "token",
+      });
+      expect(recordTerminal).not.toHaveBeenCalled();
+    } else {
+      expect(processed).toBe(1);
+      expect(releaseClaim).not.toHaveBeenCalled();
+      expect(recordTerminal).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          state: "failed",
+          errorMessage: "Synthetic conflict.",
+          unitResult: expect.objectContaining({ failureDiagnosticCode: "unexpected-promotion-error" }),
+        }),
+      );
+    }
+    expect(recordBulkReviewWorkUnit).toHaveBeenCalledExactlyOnceWith({
+      jobKind: "merge-candidate-promote",
+      result: input.retried ? "released" : "failed",
+    });
+  });
   it("keeps reference-only skipped outcomes readable and counted as skipped, beside results that omit disposition", () => {
     const outcomes = [
       unapplied("cand_omitted", "skipped-not-eligible"),

@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { releaseQualificationScopeRegistry } from "../release-qualification-scope.mjs";
-import { enumerateTrackedRoots } from "./authoritative-stream-read-classification.mjs";
+import { enumerateTrackedRoots } from "./tracked-program.mjs";
 import {
   resolveModule,
   buildGuardImportCandidates,
@@ -113,9 +113,10 @@ const footprint = Object.freeze([
   "scripts/check-structure/fixtures/guard-import-candidate-purity/ambient-probe.mjs",
   "scripts/check-structure/fixtures/guard-import-candidate-purity/child.mjs",
 ]);
-const oracle = JSON.parse(
-  readFileSync(new URL("./fixtures/guard-import-candidate-emission/emission-oracle.json", import.meta.url), "utf8"),
+const oracleBytes = readFileSync(
+  new URL("./fixtures/guard-import-candidate-emission/emission-oracle.json", import.meta.url),
 );
+const oracle = JSON.parse(oracleBytes);
 const input = { importerPath: "bounded-contexts/example/source.ts", specifierText: "./inferred" };
 const inventories = [
   GUARD_IMPORT_SPECIFIER_FORMS,
@@ -218,6 +219,8 @@ describe("raw guard import candidate emission", () => {
   });
 
   it("AC4 inherited oracle sequence-exact across every declared row", () => {
+    // The oracle records what the source commit emitted, so its bytes never change.
+    expect(digest(oracleBytes)).toBe("e5b92fbc9d3256f9d728975f376c6e79663ad03e6b85039e381bc13a6b88c70b");
     expect(oracle.sourceCommit).toBe("f78143573af96c636d97696b987a82990df23904");
     expect(oracle.declarationSha256).toBe("0baa51a3f502e92ad62ecdcd4d1d225e04592d708d5a3cabec34c557a812a312");
     expect(oracle.rows).toHaveLength(31);

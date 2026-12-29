@@ -1,9 +1,14 @@
 //! admin-web's `ScopeSyncBatchPage`: the held-set export, the New batch form, a preview with
 //! Confirm and enqueue, a Scrydex count quote with Approve count acquisition, and a batch's
 //! progress with its commands. Every command is a plain form, so the page works without
-//! JavaScript; on a phone the form's fields stack and each table row is a card.
+//! JavaScript; on a phone the form's fields stack and each table row is a block.
 use corten::prelude::*;
-use platform::buttons::{destructive, outline, primary};
+use platform::callout::Callout;
+use platform::{
+    buttons::{destructive, outline, primary},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+    ui::{checkbox::Checkbox, table::CellLabel},
+};
 
 use super::{Tone, TonePill};
 use crate::{
@@ -12,7 +17,7 @@ use crate::{
         sync_batches::{Batch, BatchInput, Preview, Quote, Resolution, Screen, url},
     },
     text::{Cat, Pilot},
-    views::small,
+    views::{SheetRows, TableSheet, small},
 };
 
 /// The page. `manage`: the viewer may write (`catalog.manage`), so the forms are offered.
@@ -53,14 +58,11 @@ pub fn SyncBatchPage<C: Render>(children: C) -> impl Render {
 #[component(css = SyncBatchPage)]
 fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
     html! {
-        <div class={Header}>
-            <div>
-                <p class={Eyebrow}>{t.ssb_ui_page_catalog_operations()}</p>
-                <h1 class={Title}>{t.ssb_ui_page_title()}</h1>
-                <p class={Lead}>{t.ssb_ui_page_description()}</p>
-            </div>
-            <a class={Link} href={back}>{t.ssb_ui_page_back_to_scopes()}</a>
-        </div>
+        <header class={HeadStack {}}>
+            <BackLink href={back} label={t.ssb_ui_page_back_to_scopes()} />
+            <h1 class={(PageTitle {}, Apart)}>{t.ssb_ui_page_title()}</h1>
+            <p class={Lead}>{t.ssb_ui_page_description()}</p>
+        </header>
     }
 }
 
@@ -68,13 +70,13 @@ fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
 #[component(css = SyncBatchPage)]
 fn Notice<'a>(tone: Tone, title: &'a str, text: &'a str) -> impl Render {
     let (hue, role) = match tone {
-        Tone::Danger => (Danger, "alert"),
-        Tone::Warning => (Warning, "status"),
-        Tone::Success => (Success, "status"),
-        Tone::Info | Tone::Neutral => (Info, "status"),
+        Tone::Danger => (Callout::DANGER, "alert"),
+        Tone::Warning => (Callout::WARNING, "status"),
+        Tone::Success => (Callout::SUCCESS, "status"),
+        Tone::Info | Tone::Neutral => (Callout::INFO, "status"),
     };
     html! {
-        <div class={(Banner, hue)} role={role}>
+        <div class={hue} role={role}>
             <p class={Strong}>{title}</p>
             <p>{text}</p>
         </div>
@@ -86,7 +88,7 @@ fn Notice<'a>(tone: Tone, title: &'a str, text: &'a str) -> impl Render {
 fn Part<'a, C: Render>(id: &'a str, title: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part} aria-labelledby={id}>
-            <h2 class={PartTitle} id={id}>{title}</h2>
+            <h2 class={PartTitle {}} id={id}>{title}</h2>
             {children}
         </section>
     }
@@ -107,22 +109,13 @@ fn Values<'a>(items: &'a [(String, String)]) -> impl Render {
     }
 }
 
-/// A table whose rows are cards on a phone, each cell under its heading (`data-label`).
+/// A table under its name, which a screen reader hears as the table's own.
 #[component(css = SyncBatchPage)]
 fn Rows<'a, C: Render>(caption: &'a str, head: &'a [&'a str], children: C) -> impl Render {
     html! {
-        <div class={Scroll}>
-            <table class={Table}>
-                <caption class={Caption}>{caption}</caption>
-                <thead>
-                    <tr>
-                        for heading in head {
-                            <th scope="col">{*heading}</th>
-                        }
-                    </tr>
-                </thead>
-                <tbody>{children}</tbody>
-            </table>
+        <div class={Named}>
+            <p class={Caption} aria-hidden="true">{caption}</p>
+            <SheetRows sheet={TableSheet::PLAIN} label={caption} head={head}>{children}</SheetRows>
         </div>
     }
 }
@@ -158,7 +151,7 @@ fn Choice<'a>(label: &'a str, name: FieldName<String>, value: &'a str, options: 
 
 /// Hidden inputs carrying `input`'s selection and budget (and its `intent` and plan, when set).
 #[component(css = SyncBatchPage)]
-fn Carried<'a>(input: &'a BatchInput) -> impl Render {
+pub(super) fn Carried<'a>(input: &'a BatchInput) -> impl Render {
     let f = BatchInput::FIELDS;
     let ids = input.selection_mode == "ids";
     let fields = [
@@ -177,6 +170,10 @@ fn Carried<'a>(input: &'a BatchInput) -> impl Render {
         }
         if !input.plan_fingerprint.is_empty() {
             <input type="hidden" name={f.plan_fingerprint} value={&input.plan_fingerprint}>
+        }
+        if input.imports_again() {
+            <input type="hidden" name={f.import_again} value="true">
+            <input type="hidden" name={f.previewed_at} value={&input.previewed_at}>
         }
         if ids {
             <input type="hidden" name={f.scope_record_ids} value={&input.scope_record_ids}>
@@ -206,7 +203,7 @@ fn HeldSets<'a>(t: Cat, resolution: Option<&'a Resolution>) -> impl Render {
                     <span class={Hint}>{t.ssb_ui_held_set_file_description()}</span>
                 </label>
                 <div class={Buttons}>
-                    <button type="submit" class={primary()}>{t.ssb_ui_held_set_resolve()}</button>
+                    <button type="submit" class={outline()}>{t.ssb_ui_held_set_resolve()}</button>
                 </div>
             </form>
             if let Some(resolution) = resolution {
@@ -243,14 +240,22 @@ fn Resolved<'a>(t: Cat, resolution: &'a Resolution, action: &'a str) -> impl Ren
             <Rows caption={t.ssb_ui_held_set_resolved_caption()} head={&resolved_head}>
                 for row in &resolution.resolved {
                     <tr>
-                        <td data-label={resolved_head[0]}>
+                        <td>
+                            <CellLabel>{resolved_head[0]}</CellLabel>
                             {t.ssb_ui_held_set_pair_value(crate::text::cat::SsbUiHeldSetPairValue { product_line: &row.product_line, set_name: &row.set_name }).to_string()}
                         </td>
-                        <td data-label={resolved_head[1]} class={Code}>{&row.scope_record_id}</td>
-                        <td data-label={resolved_head[2]}>
+                        <td>
+                            <CellLabel>{resolved_head[1]}</CellLabel>
+                            <span class={Code}>{&row.scope_record_id}</span>
+                        </td>
+                        <td>
+                            <CellLabel>{resolved_head[2]}</CellLabel>
                             {t.ssb_ui_held_set_domain_value(crate::text::cat::SsbUiHeldSetDomainValue { product_domain: &row.product_domain, scope_kind: &row.scope_kind }).to_string()}
                         </td>
-                        <td data-label={resolved_head[3]}>{row.row_count}</td>
+                        <td>
+                            <CellLabel>{resolved_head[3]}</CellLabel>
+                            {row.row_count}
+                        </td>
                     </tr>
                 }
             </Rows>
@@ -261,11 +266,18 @@ fn Resolved<'a>(t: Cat, resolution: &'a Resolution, action: &'a str) -> impl Ren
                     let query = coverage::url::InboxQuery { product_domain: row.product_domain.clone() };
                     let href = coverage::url::Inbox { query }.href();
                     <tr>
-                        <td data-label={unresolved_head[0]}>
+                        <td>
+                            <CellLabel>{unresolved_head[0]}</CellLabel>
                             {t.ssb_ui_held_set_pair_value(crate::text::cat::SsbUiHeldSetPairValue { product_line: &row.product_line, set_name: &row.set_name }).to_string()}
                         </td>
-                        <td data-label={unresolved_head[1]}><TonePill text={&row.reason} tone={Tone::Warning} /></td>
-                        <td data-label={unresolved_head[2]}>{row.row_count}</td>
+                        <td>
+                            <CellLabel>{unresolved_head[1]}</CellLabel>
+                            <TonePill text={&row.reason} tone={Tone::Warning} />
+                        </td>
+                        <td>
+                            <CellLabel>{unresolved_head[2]}</CellLabel>
+                            {row.row_count}
+                        </td>
                         <td><a class={Link} href={&href}>{t.ssb_ui_held_set_open_inbox()}</a></td>
                     </tr>
                 }
@@ -274,7 +286,7 @@ fn Resolved<'a>(t: Cat, resolution: &'a Resolution, action: &'a str) -> impl Ren
         if !resolution.resolved.is_empty() {
             <form class={Inline} method="post" action={action}>
                 <Carried input={&preview} />
-                <button type="submit" class={primary()} name={f.intent} value="preview">{t.ssb_ui_held_set_preview()}</button>
+                <button type="submit" class={outline()} name={f.intent} value="preview">{t.ssb_ui_held_set_preview()}</button>
                 <Labeled label={t.ssb_count_cap()} name={f.count_cap} value="0" kind="number" hint={None} />
                 <button type="submit" class={outline()} name={f.intent} value="count-quote">{t.ssb_count_quote()}</button>
             </form>
@@ -373,6 +385,12 @@ fn NewBatch<'a>(t: Cat, form: &'a BatchInput) -> impl Render {
                         hint={None}
                     />
                 </div>
+                <div class={Field}>
+                    <Checkbox label={t.ssb_ui_page_import_again()}>
+                        <input type="checkbox" name={f.import_again} value="true" checked={form.imports_again()}>
+                    </Checkbox>
+                    <span class={Hint}>{t.ssb_ui_page_import_again_description()}</span>
+                </div>
                 <div class={Inline}>
                     <button type="submit" class={primary()} name={f.intent} value="preview">
                         {t.ssb_ui_page_preview_batch()}
@@ -402,11 +420,23 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
     } else {
         (Tone::Warning, t.ssb_ui_page_batch_needs_attention())
     };
-    let plan = [
+    let mut plan = vec![
         (t.ssb_ui_page_plan_fingerprint().to_owned(), preview.plan_fingerprint.clone()),
         (t.ssb_ui_page_resolved_at().to_owned(), preview.resolved_at.clone()),
         (t.ssb_ui_page_scope_count().to_owned(), c.scopes.to_string()),
     ];
+    if let Some(count) = preview.already_imported_scopes {
+        plan.push((t.ssb_ui_page_already_imported().to_owned(), count.to_string()));
+    }
+    let imported = preview.already_imported_scopes.filter(|count| *count > 0).map(|count| {
+        if preview.import_again {
+            t.ssb_ui_page_already_imported_again(crate::text::cat::SsbUiPageAlreadyImportedAgain { count, scopes: c.scopes })
+                .to_string()
+        } else {
+            t.ssb_ui_page_already_imported_skipped(crate::text::cat::SsbUiPageAlreadyImportedSkipped { count, scopes: c.scopes })
+                .to_string()
+        }
+    });
     let shown = |value: Option<&serde_json::Value>| match value {
         Some(serde_json::Value::Number(n)) => n.to_string(),
         _ => t.ssb_ui_page_unavailable().to_owned(),
@@ -433,6 +463,9 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
     html! {
         <Part id="ssb-preview" title={t.ssb_ui_page_preview()}>
             <Notice tone={tone} title={title} text={&summary} />
+            if let Some(imported) = &imported {
+                <p>{imported}</p>
+            }
             <Values items={&plan} />
             if !providers.is_empty() {
                 <Values items={&providers} />
@@ -450,11 +483,26 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
                     let profiles = if profiles.is_empty() { t.ssb_ui_page_no_profile().to_owned() } else { profiles };
                     let requests = sample.estimated_request_count.map_or_else(|| t.ssb_ui_page_unavailable().to_owned(), |n| n.to_string());
                     <tr>
-                        <td data-label={head[0]} class={Code}>{&sample.scope_record_id}</td>
-                        <td data-label={head[1]}>{sample.provider_keys.join(", ")}</td>
-                        <td data-label={head[2]}>{&requests}</td>
-                        <td data-label={head[3]} class={Code}>{&mappings}" \u{b7} "{&profiles}</td>
-                        <td data-label={head[4]}>{sample.blocker_count}</td>
+                        <td>
+                            <CellLabel>{head[0]}</CellLabel>
+                            <span class={Code}>{&sample.scope_record_id}</span>
+                        </td>
+                        <td>
+                            <CellLabel>{head[1]}</CellLabel>
+                            {sample.provider_keys.join(", ")}
+                        </td>
+                        <td>
+                            <CellLabel>{head[2]}</CellLabel>
+                            {&requests}
+                        </td>
+                        <td>
+                            <CellLabel>{head[3]}</CellLabel>
+                            <span class={Code}>{&mappings}" \u{b7} "{&profiles}</span>
+                        </td>
+                        <td>
+                            <CellLabel>{head[4]}</CellLabel>
+                            {sample.blocker_count}
+                        </td>
                     </tr>
                 }
             </Rows>
@@ -515,9 +563,18 @@ fn QuotePart<'a>(t: Cat, quote: &'a Quote, manage: bool) -> impl Render {
                         let cost = if target.source.is_some() { "0" } else { "1" };
                         let observed = target.source.as_ref().map_or(t.ssb_count_unobserved(), |s| s.observed_at.as_str());
                         <tr>
-                            <td data-label={head[0]} class={Code}>{&kind}</td>
-                            <td data-label={head[1]}>{cost}</td>
-                            <td data-label={head[2]}>{observed}</td>
+                            <td>
+                                <CellLabel>{head[0]}</CellLabel>
+                                <span class={Code}>{&kind}</span>
+                            </td>
+                            <td>
+                                <CellLabel>{head[1]}</CellLabel>
+                                {cost}
+                            </td>
+                            <td>
+                                <CellLabel>{head[2]}</CellLabel>
+                                {observed}
+                            </td>
                         </tr>
                     }
                 </Rows>
@@ -605,17 +662,36 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                     let ended = matches!(unit.state.as_str(), "failed" | "cancelled");
                     let retry = manage && ended;
                     let reason = unit.error_message.as_deref().filter(|m| ended && !m.trim().is_empty());
+                    let skipped = unit.skipped_provider_unit_count;
                     <tr>
-                        <td data-label={head[0]} class={Code}>{&unit.scope_record_id}</td>
-                        <td data-label={head[1]}>{unit.provider_keys.join(", ")}</td>
-                        <td data-label={head[2]}>
+                        <td>
+                            <CellLabel>{head[0]}</CellLabel>
+                            <span class={Code}>{&unit.scope_record_id}</span>
+                        </td>
+                        <td>
+                            <CellLabel>{head[1]}</CellLabel>
+                            {unit.provider_keys.join(", ")}
+                        </td>
+                        <td>
+                            <CellLabel>{head[2]}</CellLabel>
                             <TonePill text={&unit.state} tone={unit_tone(&unit.state)} />
                             if let Some(reason) = reason {
                                 <p class={Muted}>{t.ssb_ui_page_unit_reason(reason)}</p>
                             }
+                            if skipped > 0 && skipped == unit.provider_unit_count {
+                                <p class={Muted}>{t.ssb_ui_page_unit_skipped()}</p>
+                            } else if skipped > 0 {
+                                <p class={Muted}>
+                                    {t.ssb_ui_page_unit_partly_skipped(crate::text::cat::SsbUiPageUnitPartlySkipped { skipped, total: unit.provider_unit_count }).to_string()}
+                                </p>
+                            }
                         </td>
-                        <td data-label={head[3]}>{unit.attempt_count}</td>
-                        <td data-label={head[4]}>
+                        <td>
+                            <CellLabel>{head[3]}</CellLabel>
+                            {unit.attempt_count}
+                        </td>
+                        <td>
+                            <CellLabel>{head[4]}</CellLabel>
                             if retry {
                                 <form method="post" action={&action}>
                                     <input type="hidden" name={f.intent} value="retry-unit">

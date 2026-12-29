@@ -1,15 +1,15 @@
 // The seller's list of listings in a browser, against the real platform API, as the auth seed's
 // demo seller. WRITES, each put back before it ends: the order capacity (set, then back to what it
-// was), an away window (scheduled, then cancelled), listings turned off and on again, and the seed
+// was), time away (scheduled, then cancelled; started for listings and offers, then ended), and the seed
 // draft's quantity cap (changed through the API, then back) to see the list redraw live. Bulk
 // Pause is tried on withdrawn listings only, which the API refuses one by one, so nothing changes.
 // - At 390 px nothing scrolls sideways and every control is at least 40 px tall (a box's label).
 // - With JavaScript: the bar shows once a listing is checked, with the count; Set capacity, Remove
-//   cap, Schedule away window (its instant is the start of the day where the browser is), Cancel,
-//   Turn off listings (with its automatic return) and Turn on listings each come back to the list
+//   cap, Schedule time away (its instant is the start of the day where the browser is), Cancel,
+//   Start time away (with its automatic return) and End time away each come back to the list
 //   saying what was set; Pause selected shows each listing's outcome; a change to a listing redraws
 //   its row without a reload.
-// - Without JavaScript: the filters are a GET form with chips; an away window is scheduled from
+// - Without JavaScript: the filters are a GET form with chips; time away is scheduled from
 //   the start of its day in the zone the account chose in Identity (the browser's is unknown), then
 //   cancelled.
 // - No console errors.
@@ -122,6 +122,8 @@ async function context(options = {}) {
   return { ctx, page, problems };
 }
 const main = (page) => page.evaluate(() => document.querySelector("main")?.innerText.replace(/\s+/g, " ") ?? "");
+// Nothing is away or scheduled, so the run may start time away and end it again.
+const atWork = (a) => a?.status === "available" && a.offers_status !== "unavailable" && !a.away_window_starts_at;
 async function openSettings(page) {
   const settings = page.locator("[data-time-away] details");
   if (!(await settings.evaluate((node) => node.open))) await settings.locator("summary").click();
@@ -191,35 +193,40 @@ try {
     await submit(page, page.getByRole("button", { name: "Remove cap" }));
     check((await main(page)).includes("No cap set"), "Remove cap comes back with none");
 
-    if (before.availability?.status === "available" && !before.availability.away_window_starts_at) {
+    if (atWork(before.availability)) {
       const [starts, ends] = [day(30), day(32)];
       await page.locator("#away-reason").selectOption("travel");
       await page.locator("#away-starts").fill(starts);
       await page.locator("#away-ends").fill(ends);
-      await submit(page, page.getByRole("button", { name: "Schedule away window" }));
+      await submit(page, page.getByRole("button", { name: "Schedule time away" }));
       const instant = await page.evaluate((d) => new Date(`${d}T00:00:00`).toISOString(), starts);
       check(
-        (await main(page)).includes("Scheduled away for Travel"),
-        "Schedule away window comes back with the window",
+        (await main(page)).includes("Listings and offers you've made Hidden from"),
+        "Schedule time away comes back with what is scheduled",
       );
       const window = await until("/listing-availability", (a) => Boolean(a.away_window_starts_at));
       check(
         window && Date.parse(window.away_window_starts_at) === Date.parse(instant),
         `it starts at the start of that day where the browser is, Auckland (${window?.away_window_starts_at} = ${instant})`,
       );
-      await submit(page, page.getByRole("button", { name: "Cancel scheduled away window" }));
-      check((await main(page)).includes("Book time off in advance."), "Cancel comes back with the form");
+      await submit(page, page.getByRole("button", { name: "Cancel scheduled time away" }));
+      check(
+        await page.getByRole("button", { name: "Schedule time away" }).isVisible(),
+        "Cancel comes back with the form",
+      );
 
       await page.locator("form#disable-form-id select, form [name=reasonCategory]").first().selectOption("audit");
       await page.locator("#available-again-on").fill(day(3));
-      await submit(page, page.getByRole("button", { name: "Turn off listings" }));
+      await submit(page, page.getByRole("button", { name: "Start time away" }));
       const off = await main(page);
       check(
-        off.includes("Listings unavailable") && off.includes("Automatic return"),
-        "Turn off listings comes back with the automatic return",
+        off.includes("Your listings and offers are hidden") && off.includes("They come back on"),
+        "Start time away comes back with both sides hidden and their automatic return",
       );
-      await submit(page, page.getByRole("button", { name: "Turn on listings" }));
-      check((await main(page)).includes("Listings available"), "Turn on listings comes back available");
+      const hidden = await until("/listing-availability", (a) => a.offers_status === "unavailable");
+      check(hidden?.status === "unavailable", "the API has listings and offers away");
+      await submit(page, page.getByRole("button", { name: "End time away" }));
+      check((await main(page)).includes("You're not away"), "End time away comes back with neither hidden");
     } else {
       check(true, "skipped the away settings: the seller was away or had a window before the run");
     }
@@ -289,12 +296,12 @@ try {
         (await main(page)).includes("Status: Draft"),
       "a status tile is a link, and the search is a GET form that keeps it, with chips",
     );
-    if (before.availability?.status === "available" && !before.availability.away_window_starts_at) {
+    if (atWork(before.availability)) {
       await page.goto(`${base}/account/listings`);
       await openSettings(page);
       await page.locator("#away-reason").selectOption("travel");
       await page.locator("#away-starts").fill(day(30));
-      await submit(page, page.getByRole("button", { name: "Schedule away window" }));
+      await submit(page, page.getByRole("button", { name: "Schedule time away" }));
       const preferences = await fetch(`${api}/api/identity/preferences`, { headers: { cookie } }).then((r) =>
         r.ok ? r.json() : {},
       );
@@ -314,7 +321,7 @@ try {
 } finally {
   // Put back what the run changed.
   const now = { availability: await read("/listing-availability"), capacity: await read("/order-capacity") };
-  if (before.availability?.status === "available" && now.availability?.status !== "available")
+  if (atWork(before.availability) && now.availability && !atWork(now.availability))
     await send("POST", "/listing-availability/enable", {});
   if (!before.availability?.away_window_starts_at && now.availability?.away_window_starts_at)
     await send("DELETE", "/listing-availability/away-window");
@@ -334,12 +341,14 @@ try {
       "/listing-availability",
       (a) =>
         a.status === before.availability?.status &&
+        a.offers_status === before.availability?.offers_status &&
         a.away_window_starts_at === before.availability?.away_window_starts_at,
     ),
     capacity: await until("/order-capacity", (c) => c.max_open_orders === before.capacity?.max_open_orders),
   };
   check(
     after.availability?.status === before.availability?.status &&
+      after.availability?.offers_status === before.availability?.offers_status &&
       after.availability?.away_window_starts_at === before.availability?.away_window_starts_at &&
       after.capacity?.max_open_orders === before.capacity?.max_open_orders,
     "the seller's settings are as they were before the run",

@@ -24,9 +24,9 @@ export type TrackingWriteBackPayload = Readonly<{
   /** Plain text rendered server-side, or null when disabled/unavailable. */
   shippedMessage: string | null;
 }>;
+/** Version 2 can carry the buyer's message. Only a connector that says `letterMessages` is handed one. */
 export type ShipWithoutTrackingPayload = Readonly<{
   kind: "ship-without-tracking";
-  version: 1;
   connectionId: string;
   packageId: string;
   recordId: string;
@@ -34,8 +34,11 @@ export type ShipWithoutTrackingPayload = Readonly<{
   providerKey: "tcgplayer";
   labelReference: string;
   attemptKey: string;
-  shippedMessage: null;
-}>;
+}> &
+  (
+    | Readonly<{ version: 1; shippedMessage: null }>
+    | Readonly<{ version: 2; publicUrl: string | null; shippedMessage: string | null }>
+  );
 export type WriteBackPayload = TrackingWriteBackPayload | ShipWithoutTrackingPayload;
 
 export type ClaimedTrackingWriteBackOutcome = Readonly<{
@@ -79,17 +82,21 @@ export function assertShipWithoutTrackingPayload(value: unknown): asserts value 
     "labelReference",
     "attemptKey",
     "shippedMessage",
+    ...(row.version === 2 ? ["publicUrl"] : []),
   ];
   if (Object.keys(row).length !== keys.length || keys.some((key) => !Object.hasOwn(row, key))) invalid();
-  if (
-    row.kind !== "ship-without-tracking" ||
-    row.version !== 1 ||
-    row.providerKey !== "tcgplayer" ||
-    row.shippedMessage !== null
-  )
-    invalid();
+  if (row.kind !== "ship-without-tracking" || row.providerKey !== "tcgplayer") invalid();
+  if (row.version === 2) assertShippedMessage(row);
+  else if (row.version !== 1 || row.shippedMessage !== null) invalid();
   for (const key of ["connectionId", "packageId", "recordId", "externalOrderReference", "labelReference", "attemptKey"])
     text(row[key]);
+}
+
+/** The letter as version 1 has it: the same shipment, without its message. */
+export function withoutLetterMessage(payload: ShipWithoutTrackingPayload): ShipWithoutTrackingPayload {
+  if (payload.version === 1) return payload;
+  const { publicUrl: _publicUrl, ...letter } = payload;
+  return { ...letter, version: 1, shippedMessage: null };
 }
 
 export function assertTrackingWriteBackPayload(value: unknown): asserts value is TrackingWriteBackPayload {
@@ -122,8 +129,12 @@ export function assertTrackingWriteBackPayload(value: unknown): asserts value is
     "attemptKey",
   ])
     text(row[key]);
+  if (!trackingCarriers.includes(row.carrier as TrackingCarrier)) invalid();
+  assertShippedMessage(row);
+}
+
+function assertShippedMessage(row: Record<string, unknown>): void {
   if (
-    !trackingCarriers.includes(row.carrier as TrackingCarrier) ||
     (row.publicUrl !== null && !publicTrackingUrl(row.publicUrl)) ||
     (row.shippedMessage !== null &&
       (typeof row.shippedMessage !== "string" ||

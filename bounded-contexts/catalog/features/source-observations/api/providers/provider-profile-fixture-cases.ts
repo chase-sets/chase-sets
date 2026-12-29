@@ -1481,7 +1481,7 @@ export function catalogProviderProfileFixtureCases(): readonly CatalogProviderPr
               name: "Romance Dawn Booster Box",
               setId: "op-01",
               setName: "Romance Dawn",
-              sealedProductForm: "sealed-product",
+              sealedProductForm: "booster-box",
               tcg: "one-piece",
               productLineName: "One Piece Card Game",
             },

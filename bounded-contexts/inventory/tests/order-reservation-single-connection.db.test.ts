@@ -259,12 +259,12 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
       sellerAccountId: accountId,
       quantity: 5,
     });
-    const order = (orderId: string) =>
+    const order = (orderId: string, checkoutHoldId?: string) =>
       deliverOrderEvent(
         services,
         orderId,
         "ordering.order.created",
-        { orderId, reservationRequests: [request(orderId)] },
+        { orderId, reservationRequests: [{ ...request(orderId), holdId: checkoutHoldId ?? null }] },
         "no_stream",
       );
     const reservationStatus = async (orderId: string) =>
@@ -289,11 +289,15 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
     expect((await pools.inventory.query("SELECT hold_id FROM inventory_holds")).rows).toEqual([]);
     expect(await reservationStatus("ord_first")).toBe("released");
     expect((await services.holds.getHoldState(holdId, accountId))?.status).toBe("released");
-    // Every unit is for sale again.
-    await order("ord_second");
-    expect(await reservationStatus("ord_second")).toBe("confirmed");
+    // Every unit is for sale again, also to an order whose checkout hold is gone.
+    await order("ord_second", "hld_checkout_gone");
+    expect(await services.reservations.getReservationState("rsv_ord_second")).toMatchObject({
+      status: "confirmed",
+      holdId: orderReservationHoldId("rsv_ord_second"),
+    });
 
-    // Another line's rejection can cancel an order before it records this confirmation.
+    // Another line's rejection can cancel an order before it records this confirmation. It still names the hold
+    // it asked for.
     await deliverOrderEvent(
       services,
       "ord_second",
@@ -302,7 +306,7 @@ describeDb("Inventory order reservation on a single-connection pool", () => {
         orderId: "ord_second",
         cancelledAt: "2026-12-14T13:05:00.000Z",
         reason: "inventory-unavailable",
-        reservationRequests: [{ ...request("ord_second"), holdId: null, status: "pending" }],
+        reservationRequests: [{ ...request("ord_second"), holdId: "hld_checkout_gone", status: "pending" }],
       },
       1,
     );

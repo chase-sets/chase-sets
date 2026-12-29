@@ -12,6 +12,7 @@ use corten::{
     prelude::*,
     view::AttrValue,
 };
+use platform::callout::Callout;
 use platform::ui::{
     badge::BadgeTone,
     status_dot::{LiveDot, StatusTone},
@@ -61,10 +62,10 @@ pub fn LiveStatus<'a, I: Id + AttrValue + Copy, C: Render>(
                     {words.live}
                 </span>
                 <span class={(toned(BadgeTone::Neutral), Connecting)}>{words.connecting}</span>
-                <div class={Stale}>
+                <div class={(Callout::WARNING, Stale)}>
                     <div>
                         <p ref={since} class={Title}>{&words.stale}</p>
-                        <p class={Description}>{words.stale_description}</p>
+                        <p>{words.stale_description}</p>
                     </div>
                     if let Some(label) = words.reload {
                         <form method="get" action={reload} data-patch>

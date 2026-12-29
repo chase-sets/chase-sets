@@ -1,0 +1,11 @@
+[package]
+name = "chase-sets-catalog-set-keys"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-catalog-scope-registry-runner = { path = "../../../scope-registry/read-model/scope-registry-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+unicode-normalization = "=0.1.25"

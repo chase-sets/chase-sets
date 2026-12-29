@@ -1,14 +1,18 @@
 use corten::{prelude::*, view::Id};
 use platform::{
     buttons::{outline, primary},
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        empty_state::EmptyState,
+    },
 };
 
-use super::{WriteForm, fold::Fold, marketplace};
+use super::{Fold, WriteForm, marketplace};
 use crate::{
     api::{Decision, segment},
     app::url,
     auth::Viewer,
+    clock::Clock,
     form::DecisionInput,
     recovery::Family,
     text::{Msg, Restock},
@@ -55,15 +59,6 @@ impl Decided {
     }
 }
 
-/// A time the API sent, in the request's locale (`formatDateTime`: `Mar 22, 2026, 12:00 PM UTC`),
-/// or the text itself when it is not a time.
-fn when(t: Restock, at: &str) -> String {
-    match corten::i18n::parse_timestamp(at) {
-        Some(at) => t.date_time(at, corten::i18n::DateStyle::Medium, corten::i18n::TimeStyle::Short).to_string(),
-        None => at.to_owned(),
-    }
-}
-
 /// How the decision came back (`sourceLabel`): another source is shown as the API names it.
 fn source(t: Restock, decision: &Decision) -> &str {
     match decision.source.as_str() {
@@ -87,7 +82,7 @@ pub fn DecisionList<C: Render>(children: C) -> impl Render {
 /// No decision is pending (marketplace's tinted card).
 #[component(css = DecisionCard)]
 pub fn NoDecisions(t: Restock) -> impl Render {
-    html! { <p class={Empty}>{t.queue_empty()}</p> }
+    html! { <EmptyState title={t.queue_empty()}>{""}</EmptyState> }
 }
 
 /// One decision: how it came back and how many, the item, when, its order and ledger (marketplace's
@@ -95,6 +90,7 @@ pub fn NoDecisions(t: Restock) -> impl Render {
 #[component(css)]
 pub fn DecisionCard<'a>(
     t: Restock,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     decision: &'a Decision,
@@ -119,7 +115,7 @@ pub fn DecisionCard<'a>(
                 if let Some(subtitle) = &decision.item_subtitle {
                     <p class={Muted}>{subtitle}</p>
                 }
-                <p class={(Muted, Small)}>{when(t, &decision.pending_at)}</p>
+                <p class={(Muted, Small)}>{clock.moment(&decision.pending_at)}</p>
             </div>
             <div class={Links}>
                 <a class={outline()} href={order} aria-describedby={DecisionItemId(id)}>{t.queue_view_order()}</a>
@@ -198,22 +194,5 @@ pub fn WriteOffForm<'a>(
             </label>
             <div class={Buttons}><button type="submit" class={outline()}>{t.queue_write_off()}</button></div>
         </WriteForm>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// Corten writes a time as Chase Sets' `formatDateTime` does in `en`, in UTC.
-    #[test]
-    fn a_time_is_written_as_chase_sets_writes_it() {
-        use corten::i18n::Messages as _;
-        let t = crate::text::Restock::for_locale("en");
-        let when = |at: &str| super::when(t, at);
-        assert_eq!(when("2026-03-22T12:00:00.000Z"), "Mar 22, 2026, 12:00 PM UTC");
-        assert_eq!(when("2026-02-23T21:26:00.000Z"), "Feb 23, 2026, 9:26 PM UTC", "formatDateTime's own test");
-        assert_eq!(when("2026-01-05T00:05:00Z"), "Jan 5, 2026, 12:05 AM UTC");
-        assert_eq!(when("2026-03-22 12:00:00+00"), "Mar 22, 2026, 12:00 PM UTC", "timestamptz text");
-        assert_eq!(when("2026-03-22T07:00:00-05:00"), "Mar 22, 2026, 12:00 PM UTC", "in UTC");
-        assert_eq!(when("not a time"), "not a time");
     }
 }

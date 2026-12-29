@@ -3,7 +3,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.admin.allRoles": "All roles",
   "publicPresence.admin.applyFilters": "Apply filters",
   "publicPresence.admin.campaignAnalytics.admissionBar.description":
-    "Recorded in advance (m104 #4061): the wave-1 pass/fail threshold that turns campaign success into a measurement.",
+    "The result the first invitation wave has to reach, set before the campaign began.",
   "publicPresence.admin.campaignAnalytics.admissionBar.progressValue": "{count} of {goal}",
   "publicPresence.admin.campaignAnalytics.admissionBar.qualifiedSellers": "Qualified sellers",
   "publicPresence.admin.campaignAnalytics.admissionBar.status.admitted": "Wave 1 bar met",
@@ -75,6 +75,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.api.promoBar.notFound": "Promo bar message was not found.",
   "publicPresence.api.rate.limited": "Too many waitlist requests. Try again in a few minutes.",
   "publicPresence.api.request.failed": "Public presence request failed.",
+  "publicPresence.api.waitlist.signup.not.found": "Waitlist signup was not found.",
   "publicPresence.appRoot.error.trustCue":
     "No payment, listing, account, or waitlist changes were made. You can return to the public waitlist safely.",
   "publicPresence.appRoot.goHome": "Go home",
@@ -479,6 +480,9 @@ export const publicPresenceEnglishTranslations = {
     "Review the single Chase Sets standard seller fee schedule, per-item cap, and listing-time fee confirmation.",
   "publicPresence.routes.sellerFees.meta.title": "Marketplace Seller Fees | Chase Sets",
   "publicPresence.routes.welcome.meta.title": "You're on the list | Chase Sets",
+  "publicPresence.waitlist.already.description":
+    "This address was already on the early access list, so your place and your answers stay as they were. Joining again doesn't turn on product updates. Access is by invitation.",
+  "publicPresence.waitlist.already.title": "You are already on the list",
   "publicPresence.waitlist.badge": "Early access",
   "publicPresence.waitlist.compactDescription": "Joining the list is free. Access is by invitation.",
   "publicPresence.waitlist.counter.label": "Join {count}+ collectors and sellers already on the list",

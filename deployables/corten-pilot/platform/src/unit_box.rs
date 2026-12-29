@@ -8,8 +8,8 @@
 //! </span>
 //! ```
 //!
-//! Use this rather than `InputGroup` on its own: the apps give every bare input a height, corners and a
-//! fill, which would cover the border the box draws. An app lists `UnitBox` after the kit's `InputGroup`.
+//! Use this rather than `InputGroup` on its own: every bare field has a height, corners and a fill
+//! (page_canvas.css), which would cover the border the box draws. An app lists `UnitBox` after the kit's `InputGroup`.
 use corten::prelude::*;
 
 use crate::ui::input_group::InputGroup;

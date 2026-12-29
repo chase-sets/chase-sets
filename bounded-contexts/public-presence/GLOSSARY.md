@@ -62,8 +62,22 @@ A **Waitlist Signup** is a request for Chase Sets early access, qualified by acc
 Notes:
 
 - Waitlist Signup is owned by Public Presence.
-- Duplicate normalized email submissions update the existing signup.
+- One normalized email address has one signup. Submitting it again changes no answers; leaving product updates unticked turns them off, and ticking them does not turn them on.
 - Waitlist Signup is not an Account, User, Buyer, or Seller.
+
+## Waitlist Address
+
+A **Waitlist Address** is the event-language noun for the normalized email address of a Waitlist Signup. Its first event reserves the address, by its SHA-256 digest, for one signup and records the digest of the key that saves the signup's optional answers.
+
+## Synthetic Waitlist Signup
+
+A **Synthetic Waitlist Signup** is a Waitlist Signup a Chase Sets release check made to prove that joining works, recognized by its tagged address of the `ops` mailbox.
+
+Notes:
+
+- The rule is `features/waitlist/domain/synthetic-signup.ts`; it reads the address, so it also covers signups recorded before the rule existed.
+- It counts toward no total, ranking, referral, or admission bar, and a Beta Admission refuses it.
+- The admin waitlist leaves it out of its list and export, and shows it only to a search for its whole address, which is how the release check confirms its own signup arrived.
 
 ## Public Referral Code
 
@@ -111,6 +125,7 @@ Notes:
 - Cohort Quality Signals are owned by Public Presence, stored on the Waitlist Signup read model.
 - Never a condition of joining the waitlist; every field is optional and defaults to "unset" rather than blocking signup.
 - Collected progressively: optionally at signup, and field-by-field from the post-signup welcome page's wave-placement step, where each answer saves individually (no submit wall).
+- Saved after signup only with the answers key that the first answer to the signup carried. An address that joins again gets no key.
 - Feeds the Wave-1 Admission Bar and the Campaign Analytics dashboard; not a Seller, Listing, or Inventory record in the Marketplace/Inventory bounded-context sense.
 
 ## Qualified Seller Signup
@@ -150,7 +165,7 @@ Notes:
 - Deterministic: a pure function of signup order and attributed referral counts, both replayable from recorded waitlist events. No randomness, no wall-clock reads.
 - Anti-gaming: self-referrals never record, duplicate emails collapse into one signup, and the cap keeps a late signup from leapfrogging genuine early signups entirely.
 - An invite-prioritization input, not guaranteed admission and not founder status -- wave placement still weighs Cohort Quality Signals and the Wave-1 Admission Bar.
-- Surfaced truthfully on the welcome page: the real position from the read model, or "updating" while the projection catches up, never a fake number.
+- Surfaced truthfully on the welcome page: the real position from the read model, or "updating" while the projection catches up, never a fake number. An id no Waitlist Signup was recorded for is not found.
 
 ## Waitlist Nurture Sequence
 

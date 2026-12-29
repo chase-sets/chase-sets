@@ -8,11 +8,14 @@ use corten::{
     prelude::*,
 };
 
+use platform::callout::Callout;
 use platform::{
     glyphs,
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle, SubTitle},
     surface::{Elevation, Surface},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         icon::Icon,
         motion::{Effect, Motion},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -25,7 +28,7 @@ use crate::{
         api::{Item, Queue, Severity, SourceHealth},
         open_href, url,
     },
-    text::{Ops, snake_case},
+    text::{Ops, Pilot, snake_case},
     views::{LiveStatus, LiveWords, toned},
 };
 
@@ -44,31 +47,27 @@ fn live_words(t: Ops) -> LiveWords {
 }
 
 #[component(css)]
-pub fn AttentionPage<'a>(t: Ops, queue: &'a Queue) -> impl Render {
+pub fn AttentionPage<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
     let words = live_words(t);
     let live = url::AttentionLive.href();
     let page = url::Attention.href();
     html! {
-        <header class={(Mast, Surface { elevation: Elevation::Editorial })}>
-            <p class={Eyebrow}>
-                <Icon glyph={glyphs::SHIELD} />
-                {t.attention_eyebrow()}
-            </p>
-            <h1>{t.attention_title()}</h1>
-            <div class={StackArt} aria-hidden="true"><Icon glyph={glyphs::BELL} /></div>
+        <header class={HeadStack {}}>
+            <p class={Eyebrow {}}>{t.attention_eyebrow()}</p>
+            <h1 class={PageTitle {}}>{t.attention_title()}</h1>
+            <p class={Intro}>{t.attention_description()}</p>
         </header>
         <LiveStatus words={&words} id={ids::LIVE} src={&live} reload={&page} kept={&[]}>
-            {queue_body(t, queue)}
+            {queue_body(t, p, queue)}
         </LiveStatus>
-        <p class={Intro}>{t.attention_description()}</p>
     }
 }
 
 /// The counts, the sources the API could not read, and the items: the part each change draws again.
-pub fn queue_body<'a>(t: Ops, queue: &'a Queue) -> impl Render + 'a {
+pub fn queue_body<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render + 'a {
     html! {
         <div id={ids::QUEUE}>
-            <QueueParts t={t} queue={queue} />
+            <QueueParts t={t} p={p} queue={queue} />
         </div>
     }
 }
@@ -83,16 +82,20 @@ fn source(t: Ops, id: &str) -> &str {
         "platform-feedback-unreviewed" => t.attention_source_platform_feedback_unreviewed(),
         "reported-content-response" => t.attention_source_reported_content_response(),
         "order-payment-overdue" => t.attention_source_order_payment_overdue(),
+        "payment-fraud-signal" => t.attention_source_payment_fraud_signal(),
         other => other,
     }
 }
 
-/// Why a source could not be read: the push-wake status in the words Projection Operations has for
-/// it, any other as the API says it.
-fn reason(t: Ops, health: &SourceHealth) -> &str {
-    match health.reason.as_deref().unwrap_or("") {
-        "wake status unavailable" => t.projections_wake_unavailable_description(),
-        other => other,
+/// Why a source could not be read, in words, and the API's own text when the page has no words for
+/// it: it can be any error's message, which an operator may need to pass on.
+fn reason(t: Ops, p: Pilot, health: &SourceHealth) -> (&'static str, Option<&str>) {
+    match health.reason.as_deref().unwrap_or("").trim() {
+        "wake status unavailable" => (t.projections_wake_unavailable_description(), None),
+        "source returned a non-conforming item" => (p.attention_reason_unreadable(), None),
+        "not-mounted" => (p.attention_reason_not_mounted(), None),
+        "source unavailable" | "" => (p.attention_reason_failed(), None),
+        other => (p.attention_reason_unknown(), Some(other)),
     }
 }
 
@@ -116,7 +119,7 @@ fn summary(t: Ops, item: &Item) -> String {
 }
 
 #[component(css = AttentionPage)]
-fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
+fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
     let counts = &queue.rollup;
     let stats = [
         (t.attention_stat_total(), counts.total, StatTone::Neutral),
@@ -142,15 +145,20 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
         let incomplete = queue.degraded || !unavailable.is_empty();
         if incomplete {
             <section class={Part} aria-labelledby="attention-degraded-title">
-                <div class={Degraded} role="status">
-                    <h2 class={Heading} id="attention-degraded-title">
+                <div class={(Callout::DANGER, Degraded)} role="status">
+                    <h2 class={(SubTitle {}, Heading)} id="attention-degraded-title">
                         <Icon glyph={glyphs::WARNING} />
                         {t.attention_degraded_title()}
                     </h2>
                     <p class={Muted}>{t.attention_degraded_description()}</p>
                     for health in &unavailable {
-                        <p class={Unavailable}>
-                            {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: reason(t, health) })}
+                        let (words, code) = reason(t, p, health);
+                        <p>
+                            {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: words })}
+                            if let Some(code) = code {
+                                " "
+                                <small class={Code}>{p.attention_reason_code(code)}</small>
+                            }
                         </p>
                     }
                 </div>
@@ -162,12 +170,11 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
                 data-surface-role="operations-queue"
                 aria-labelledby="attention-queue-title"
             >
-                <h2 class={Heading} id="attention-queue-title">{t.attention_queue_title()}</h2>
+                <h2 class={PartTitle {}} id="attention-queue-title">{t.attention_queue_title()}</h2>
                 if queue.items.is_empty() {
-                    <div class={Empty}>
-                        <p class={EmptyTitle}>{t.attention_empty_title()}</p>
-                        <p class={Muted}>{t.attention_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.attention_empty_title()}>
+                        <p>{t.attention_empty_description()}</p>
+                    </EmptyState>
                 } else {
                     <div class={Scroll}>
                         <table class={Table}>

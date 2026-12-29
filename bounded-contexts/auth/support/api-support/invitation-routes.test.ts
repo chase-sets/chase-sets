@@ -22,6 +22,7 @@ import {
 } from "@chase-sets/http/responses";
 import * as journey from "../../features/invitation-acceptance/api/journey";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
+import { WeakPasswordError } from "../../features/sign-in/domain/password-strength";
 import type { AuthServices, RegistrationAdmissionHostConfig } from "../runtime-support/services";
 import { createInvitationProjectionFreshnessWaiter } from "../runtime-support/invitation-projection-freshness";
 import { registerInvitationRoutes } from "./invitation-routes";
@@ -32,6 +33,7 @@ import {
   VALID_AUTH_PATHS,
 } from "../auth-support/same-site-path.test-support";
 import * as sameSitePaths from "../auth-support/same-site-path";
+import { queuedEmails } from "../auth-support/test-support";
 
 function invitationFreshWriteHeader(maxGlobalPosition: string): Record<string, string> {
   const receipt: FreshWriteReceipt = {
@@ -78,8 +80,10 @@ const {
   mockVerifyPasskeyRegistration: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeChallenge: mockConsumeChallenge,
+  listSecurityNoticeEmails: async (_db: unknown, userId: string) => [`${userId}@example.com`],
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
   upsertPasskeyCredential: mockUpsertPasskeyCredential,
   upsertPasswordCredential: mockUpsertPasswordCredential,
@@ -87,7 +91,8 @@ vi.mock("../auth-support/store", () => ({
 
 vi.mock("../auth-support/webauthn", () => ({ verifyPasskeyRegistration: mockVerifyPasskeyRegistration }));
 
-vi.mock("../runtime-support/services", () => ({
+vi.mock("../runtime-support/services", async (original) => ({
+  ...(await original<typeof import("../runtime-support/services")>()),
   startInteractiveAuth: mockStartInteractiveAuth,
 }));
 
@@ -122,10 +127,11 @@ function buildApp(services: unknown) {
 
 function createServices() {
   mockGetPasswordCredentialByUserId.mockResolvedValue(null);
+  const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
+  const db = { query, connect: async () => ({ query, release: vi.fn() }) };
   return {
-    db: {
-      query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     auth: {
       issueOpaqueToken: vi.fn(() => "invite_token"),
       hashSecret: vi.fn((value: string) => `hashed:${value}`),
@@ -150,8 +156,8 @@ function createServices() {
         invited_by_display_name: "Avery Collector",
         updated_at: new Date().toISOString(),
       })),
-      getUser: vi.fn(async () => ({ user_id: "usr_new" })),
-      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string } | null> => null),
+      getUser: vi.fn(async () => ({ user_id: "usr_new", status: "active" })),
+      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string; status: string } | null> => null),
     },
     notificationOutbox: {
       enqueueNotification: vi.fn(async (_input: { message: { templateData: Record<string, unknown> } }) => undefined),
@@ -186,6 +192,7 @@ function createIdentityMutations() {
       membershipId: "mbr_invited",
       snapshots: [],
     })),
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => ({
       ok: true,
       userId: "usr_new",
@@ -357,6 +364,35 @@ describe("invitation auth routes", () => {
       const response = await buildApp(createServices()).request("/invitations/accept", keyedRequest);
       expect(response.status).toBe(400);
       await expect(response.json()).resolves.toEqual({ error: rejection });
+    } finally {
+      accept.mockRestore();
+    }
+  });
+  it("does not count a keyed attempt refused for a password that is easy to guess", async () => {
+    const accept = vi
+      .spyOn(journey, "acceptInvitationAttempt")
+      .mockRejectedValue(new WeakPasswordError("password_too_short"));
+    try {
+      const app = buildApp(createServices());
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const response = await app.request("/invitations/accept", keyedRequest);
+        expect(response.status).toBe(400);
+        await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_short" } });
+      }
+    } finally {
+      accept.mockRestore();
+    }
+  });
+  it("counts one whose password was compared with the one set aside", async () => {
+    const accept = vi
+      .spyOn(journey, "acceptInvitationAttempt")
+      .mockRejectedValue(new WeakPasswordError("password_too_short", true));
+    try {
+      const app = buildApp(createServices());
+      const statuses: number[] = [];
+      for (let attempt = 0; attempt < 6; attempt++)
+        statuses.push((await app.request("/invitations/accept", keyedRequest)).status);
+      expect(statuses).toEqual([400, 400, 400, 400, 400, 429]);
     } finally {
       accept.mockRestore();
     }
@@ -536,6 +572,31 @@ describe("invitation auth routes", () => {
     );
     const message = services.notificationOutbox.enqueueNotification.mock.calls[0]?.[0].message;
     expect(String(message?.templateData.invitationLink)).toContain("invitationId=ivt_1");
+  });
+
+  it.each([
+    ["the marketplace", "https://marketplace.example", "https://marketplace.example"],
+    ["a local marketplace", "http://localhost:7791", "http://localhost:7791"],
+    ["the requesting site when the marketplace is not set", "", "https://admin.test"],
+    ["the requesting site when the marketplace is not https", "http://marketplace.example", "https://admin.test"],
+  ])("links an invitation requested from admin to %s", async (_name, configured, origin) => {
+    vi.stubEnv("CHASE_SETS_MARKETPLACE_ORIGIN", configured);
+    try {
+      const services = createServices();
+      mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+      const response = await buildApp(services).request("https://admin.test/invitations/acceptance-link/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitationId: "ivt_1", landingPath: "/invite/ivt_1" }),
+      });
+      expect(response.status).toBe(200);
+      const message = services.notificationOutbox.enqueueNotification.mock.calls[0]![0].message;
+      const url = new URL(String(message.templateData.invitationLink));
+      expect(`${url.origin}${url.pathname}`).toBe(`${origin}/invite/ivt_1`);
+      expect(url.searchParams.get("token")).toBe("invite_token");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("waits for the forwarded invitation projection version before reading, then emails", async () => {
@@ -873,7 +934,7 @@ describe("invitation auth routes", () => {
 
   it("verifies an existing user's password before consuming the invitation", async () => {
     const services = createServices();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
     const identityMutations = createIdentityMutations();
     mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
     mockGetPasswordCredentialByUserId.mockResolvedValue({
@@ -896,6 +957,90 @@ describe("invitation auth routes", () => {
     expect(identityMutations.acceptInvitationForUser).not.toHaveBeenCalled();
     expect(identityMutations.enablePasswordCredential).not.toHaveBeenCalled();
     expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "usr_existing"])(
+    "refuses a first password that is easy to guess before consuming the invitation: %s",
+    async (userId) => {
+      const services = createServices();
+      if (userId) services.identity.getUserByEmail.mockResolvedValue({ user_id: userId, status: "active" });
+      const identityMutations = createIdentityMutations();
+      mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
+
+      const response = await buildApp(services).request("/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.93" },
+        body: JSON.stringify({ invitationId: "ivt_easy_password", token: "invite_token", password: "Password1234" }),
+      });
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_common" } });
+      expect(identityMutations.createPersonalIdentity).not.toHaveBeenCalled();
+      expect(identityMutations.acceptInvitationForUser).not.toHaveBeenCalled();
+      expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not count a password that is easy to guess against the attempts at an invitation", async () => {
+    const services = createServices();
+    mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+    const app = buildApp(services);
+    const accept = (password: string) =>
+      app.request("/invitations/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.95" },
+        body: JSON.stringify({ invitationId: "ivt_many_easy_passwords", token: "invite_token", password }),
+      });
+
+    // More than the ten an address and the five an invitation may have in an hour.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const response = await accept("Password1234");
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "password_too_common" } });
+    }
+    expect((await accept("a passphrase nobody guesses")).status).toBe(200);
+  });
+
+  it("still takes an existing password that is shorter than a new one may be", async () => {
+    const services = createServices();
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
+    services.auth.verifyPassword.mockResolvedValue({ valid: true });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+    mockGetPasswordCredentialByUserId.mockResolvedValue({
+      credential_id: "crd_existing",
+      user_id: "usr_existing",
+      secret_hash: "password:short",
+    });
+    mockStartInteractiveAuth.mockResolvedValue({ type: "session-started" });
+
+    const response = await buildApp(services).request("/invitations/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.94" },
+      body: JSON.stringify({ invitationId: "ivt_short_password", token: "invite_token", password: "short" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["usr_existing", ["usr_existing@example.com: A password was added to your Chase Sets account"]],
+    [null, []],
+  ])("emails about a first password only for an account that was there already: %s", async (userId, emails) => {
+    const services = createServices();
+    if (userId) services.identity.getUserByEmail.mockResolvedValue({ user_id: userId, status: "active" });
+    mockCreateIdentityAuthRequestClient.mockReturnValue(createIdentityMutations());
+    mockStartInteractiveAuth.mockResolvedValue({ type: "session-started" });
+
+    const response = await buildApp(services).request("/invitations/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "203.0.113.92" },
+      body: JSON.stringify({ invitationId: "ivt_first_password", token: "invite_token", password: "a first password" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockUpsertPasswordCredential).toHaveBeenCalledOnce();
+    expect(queuedEmails(services.db.query.mock.calls)).toEqual(emails);
   });
 
   it("accepts a valid emailed token once and rejects replay", async () => {
@@ -1138,7 +1283,7 @@ describe("invitation auth routes", () => {
     it("never reads the wave for an existing User", async () => {
       const lookup = vi.fn<WaveLookup>(async () => admittedSignup);
       const { services, identityMutations } = arrange("invitation", lookup);
-      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
 
       const response = await accept(services, password);
 

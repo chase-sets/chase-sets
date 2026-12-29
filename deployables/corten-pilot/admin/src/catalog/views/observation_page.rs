@@ -1,6 +1,7 @@
 //! Catalog > a Source Observation (`SourceObservationDetailPage`): its image, its values as
 //! admin-web lists them, and the review form, which posts Promote or Reject to the page.
 use corten::prelude::*;
+use platform::buttons::{destructive, primary};
 
 use super::{DetailPage, Input, KeyValues, Toasts, ids};
 use crate::{
@@ -89,7 +90,7 @@ pub fn observation_page<'a>(
                     let (input, errors) = refused.unwrap_or((&fresh, &none));
                     <ReviewForm t={t} action={&action} input={input} errors={errors} />
                 }
-                if let Some(image) = o.normalized.image_urls.first() {
+                if let Some(image) = &o.picture_url {
                     <Picture src={image} alt={t.obs_card_image()} />
                 }
                 <KeyValues items={&values} />
@@ -105,7 +106,7 @@ pub fn ObservationPage<C: Render>(children: C) -> impl Render {
     html! { <div class={Observation}>{children}</div> }
 }
 
-/// The observation's first image, at most 180 pixels wide. It is at the top of the page, so it is
+/// The observation's picture, at most 180 pixels wide. It is at the top of the page, so it is
 /// not lazy: the browser fetches it with the page (`Image width={180} fit="contain"`).
 #[component(css = ObservationPage)]
 pub fn Picture<'a>(src: &'a str, alt: &'a str) -> impl Render {
@@ -127,10 +128,10 @@ pub fn ReviewForm<'a>(t: Cat, action: &'a str, input: &'a ReviewInput, errors: &
             }
             <div class={Actions}>
                 if promotable(&input.status) {
-                    <button type="submit" name={f.action} value="promote">{t.obs_promote()}</button>
+                    <button type="submit" class={primary()} name={f.action} value="promote">{t.obs_promote()}</button>
                 }
                 if rejectable(&input.status) {
-                    <button type="submit" class={Reject} name={f.action} value="reject">{t.obs_reject()}</button>
+                    <button type="submit" class={destructive()} name={f.action} value="reject">{t.obs_reject()}</button>
                 }
             </div>
         </form>

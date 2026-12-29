@@ -27,7 +27,6 @@ import {
   DELIVERY_LANES,
   laneForJob,
   parseCircuitMarker,
-  thresholdForObservations,
   failedDeployJobs,
   failureKey,
   unsettledDeployRuns,
@@ -93,7 +92,6 @@ const EPHEMERAL_FAILURE_PHASES = new Set([
   "trusted-default-branch-checkout",
   "release-commit-checkout",
   "release-workspace-install",
-  "terraform-setup",
   "doctl-setup",
   "promoted-release-image-resolution",
   "kubernetes-context",
@@ -741,6 +739,10 @@ async function collectStagingEvidence({
           run.status !== "completed"
         )
           throw new Error("run-invalid");
+        if (run.conclusion === "cancelled") {
+          reason(`${run.id}/${run.run_attempt}:cancelled`);
+          continue;
+        }
         const artifacts = await client.paginate(
           `/actions/runs/${run.id}/artifacts?per_page=100`,
           (payload) => payload?.artifacts,
@@ -1543,6 +1545,7 @@ function summarizeWindow(source, window, policy) {
   const failureSignatures = summarizeFailureSignatures(
     selectMetricSeries(circuits, window, circuitTimestamp),
     source.circuits,
+    selectMetricSeries(source.circuits, window, (circuit) => circuit.thresholdCrossing?.detectedAt),
   );
   const prs = summarizePullRequests(pulls, platformRuns, policy.collection.generatedPaths, window);
   for (const [group, event] of [
@@ -1946,12 +1949,12 @@ function isConcurrencyDisplaced(run, automaticRuns, conclusion) {
   });
 }
 
-function summarizeFailureSignatures(circuits, currentCircuits) {
+function summarizeFailureSignatures(circuits, currentCircuits, detectedCircuits) {
   const rootCauseDistribution = countBy(circuits, (circuit) => circuit.rootCauseCode ?? "unknown");
   const recovered = circuits.filter((circuit) => circuit.recoveredAt);
-  const detectionSeconds = circuits
-    .map((circuit) => detectionLatencySeconds(circuit))
-    .filter((value) => value !== null);
+  const detectionSeconds = detectedCircuits
+    .map(({ thresholdCrossing }) => durationSeconds(thresholdCrossing.observedAt, thresholdCrossing.detectedAt))
+    .filter(Number.isFinite);
   return {
     sourceCount: circuits.length,
     activeCount: circuits.filter((circuit) => ["observed", "holding", "repairing"].includes(circuit.state)).length,
@@ -1989,24 +1992,6 @@ function isOpenMutationCircuit(circuit) {
   return ["holding", "repairing"].includes(circuit.state) && ["staging", "production"].includes(circuit.lane);
 }
 
-function detectionLatencySeconds(circuit) {
-  const observations = [...(circuit.observations ?? [])].sort(
-    (left, right) => Date.parse(left.observedAt) - Date.parse(right.observedAt),
-  );
-  let thresholdAt = null;
-  for (let index = 1; index <= observations.length; index += 1) {
-    const subset = observations.slice(0, index);
-    if (thresholdForObservations(subset, subset.at(-1)?.observedAt).crossed) {
-      thresholdAt = subset.at(-1)?.observedAt;
-      break;
-    }
-  }
-  const publishedAt = circuit.canonicalIssueCreatedAt ?? circuit.checkedAt;
-  if (!thresholdAt || !publishedAt) return null;
-  const seconds = (Date.parse(publishedAt) - Date.parse(thresholdAt)) / 1000;
-  return Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : null;
-}
-
 export function evaluateSlis(record, policy) {
   const evaluations = [];
   for (const [id, target] of Object.entries(policy.targets)) {
@@ -2042,6 +2027,7 @@ const SLI_EVIDENCE = {
   "actual-release-success": "actualReleases",
   "creation-to-merge-p90": "mergeTime",
   "open-mutation-circuit": "mutationCircuits",
+  "repeated-failure-detection": "mutationCircuits",
 };
 
 function completenessForSli(record, id) {
@@ -3502,8 +3488,6 @@ function normalizeCircuitIssue(issue) {
   return {
     ...record,
     canonicalIssueNumber: record.canonicalIssueNumber ?? issue.number,
-    canonicalIssueCreatedAt: issue.created_at ?? null,
-    checkedAt: issue.updated_at ?? null,
   };
 }
 

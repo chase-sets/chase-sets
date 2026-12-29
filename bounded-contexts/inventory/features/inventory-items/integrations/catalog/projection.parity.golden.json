@@ -34,14 +34,15 @@
       "params": ["[{\"dimensionId\":\"dim_condition\"}]", "[\"dim_condition\"]", "dim_condition"]
     },
     {
-      "sql": "INSERT INTO inventory_catalog_dimension_options ( option_id, dimension_id, code, label_i18n, label, updated_at ) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (option_id) DO UPDATE SET dimension_id = EXCLUDED.dimension_id, code = EXCLUDED.code, label_i18n = EXCLUDED.label_i18n, label = EXCLUDED.label, updated_at = EXCLUDED.updated_at",
+      "sql": "INSERT INTO inventory_catalog_dimension_options ( option_id, dimension_id, code, label_i18n, label, updated_at, applies_when ) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::jsonb, '[]'::jsonb)) ON CONFLICT (option_id) DO UPDATE SET dimension_id = EXCLUDED.dimension_id, code = EXCLUDED.code, label_i18n = EXCLUDED.label_i18n, label = EXCLUDED.label, updated_at = EXCLUDED.updated_at, applies_when = COALESCE($7::jsonb, inventory_catalog_dimension_options.applies_when)",
       "params": [
         "opt_near_mint",
         "dim_condition",
         "NM",
         "{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint\",\"ja\":\"ほぼ新品\"}}",
         "Near Mint",
-        "2026-06-01T00:02:00.000Z"
+        "2026-06-01T00:02:00.000Z",
+        null
       ]
     },
     {
@@ -93,7 +94,7 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
@@ -120,7 +121,7 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
@@ -144,7 +145,7 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
@@ -171,7 +172,7 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
@@ -198,7 +199,7 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
@@ -209,14 +210,15 @@
       ]
     },
     {
-      "sql": "INSERT INTO inventory_catalog_dimension_options ( option_id, dimension_id, code, label_i18n, label, updated_at ) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (option_id) DO UPDATE SET dimension_id = EXCLUDED.dimension_id, code = EXCLUDED.code, label_i18n = EXCLUDED.label_i18n, label = EXCLUDED.label, updated_at = EXCLUDED.updated_at",
+      "sql": "INSERT INTO inventory_catalog_dimension_options ( option_id, dimension_id, code, label_i18n, label, updated_at, applies_when ) VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7::jsonb, '[]'::jsonb)) ON CONFLICT (option_id) DO UPDATE SET dimension_id = EXCLUDED.dimension_id, code = EXCLUDED.code, label_i18n = EXCLUDED.label_i18n, label = EXCLUDED.label, updated_at = EXCLUDED.updated_at, applies_when = COALESCE($7::jsonb, inventory_catalog_dimension_options.applies_when)",
       "params": [
         "opt_near_mint",
         "dim_condition",
         "NM",
         "{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}}",
         "Near Mint (revised)",
-        "2026-06-01T00:11:00.000Z"
+        "2026-06-01T00:11:00.000Z",
+        "[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]"
       ]
     },
     {
@@ -232,14 +234,14 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
       "sql": "UPDATE inventory_catalog_items SET product_schema = $2::jsonb, updated_at = inventory_catalog_items.updated_at WHERE blueprint_id = $1 AND product_schema IS DISTINCT FROM $2::jsonb",
       "params": [
         "bp_main",
-        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}"
+        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}"
       ]
     },
     {
@@ -255,14 +257,14 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
       "sql": "UPDATE inventory_catalog_items SET product_schema = $2::jsonb, updated_at = inventory_catalog_items.updated_at WHERE blueprint_id = $1 AND product_schema IS DISTINCT FROM $2::jsonb",
       "params": [
         "bp_main",
-        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}"
+        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}"
       ]
     },
     {
@@ -290,14 +292,14 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
       "sql": "UPDATE inventory_catalog_items SET product_schema = $2::jsonb, updated_at = inventory_catalog_items.updated_at WHERE blueprint_id = $1 AND product_schema IS DISTINCT FROM $2::jsonb",
       "params": [
         "bp_main",
-        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}"
+        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}"
       ]
     },
     {
@@ -317,14 +319,14 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
       "sql": "UPDATE inventory_catalog_items SET product_schema = $2, updated_at = $3 WHERE catalog_item_id = $1",
       "params": [
         "cat_alpha",
-        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
+        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
         "2026-06-01T00:16:00.000Z"
       ]
     },
@@ -357,14 +359,14 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
       "sql": "UPDATE inventory_catalog_items SET product_schema = $2, updated_at = $3 WHERE catalog_item_id = $1",
       "params": [
         "cat_alpha",
-        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
+        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
         "2026-06-01T00:18:00.000Z"
       ]
     },
@@ -399,14 +401,14 @@
       "params": [["dim_condition", "dim_language"]]
     },
     {
-      "sql": "SELECT option_id, code, label_i18n, label FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
+      "sql": "SELECT option_id, code, label_i18n, label, applies_when FROM inventory_catalog_dimension_options WHERE option_id = ANY($1)",
       "params": [["opt_near_mint", "opt_missing", "opt_english"]]
     },
     {
       "sql": "UPDATE inventory_catalog_items SET product_schema = $2, updated_at = $3 WHERE catalog_item_id = $1",
       "params": [
         "cat_alpha",
-        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
+        "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
         "2026-06-01T00:22:00.000Z"
       ]
     },
@@ -436,7 +438,7 @@
         "subtitle": "Upsert path",
         "blueprint_id": "bp_main",
         "status": "archived",
-        "product_schema": "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\"},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
+        "product_schema": "{\"canonicalDimensionOrder\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\"},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\"}],\"dimensions\":[{\"dimensionId\":\"dim_condition\",\"dimensionName\":\"Card Condition\",\"required\":true,\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}],\"allowedOptions\":[{\"optionId\":\"opt_near_mint\",\"code\":\"NM\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"Near Mint (revised)\"}},\"label\":\"Near Mint (revised)\",\"appliesWhen\":[{\"dimensionId\":\"dim_language\",\"optionIds\":[\"opt_english\"]}]},{\"optionId\":\"opt_missing\",\"code\":\"opt_missing\",\"label_i18n\":{\"defaultLocale\":\"en\",\"values\":{\"en\":\"opt_missing\"}},\"label\":\"opt_missing\"}]},{\"dimensionId\":\"dim_language\",\"dimensionName\":\"Language\",\"required\":false,\"appliesWhen\":[],\"allowedOptions\":[]}]}",
         "updated_at": "2026-06-01T00:26:00.000Z"
       },
       "cat_beta": {
@@ -508,7 +510,13 @@
           }
         },
         "label": "Near Mint (revised)",
-        "updated_at": "2026-06-01T00:11:00.000Z"
+        "updated_at": "2026-06-01T00:11:00.000Z",
+        "applies_when": [
+          {
+            "dimensionId": "dim_language",
+            "optionIds": ["opt_english"]
+          }
+        ]
       }
     }
   }

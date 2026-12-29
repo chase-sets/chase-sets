@@ -144,8 +144,15 @@ Known TCGdex variant keys are translated into official Pokemon set-bucket langua
 - `holo` -> `Standard Set Foil`
 - `reverse` -> `Parallel Set - Reverse Foil`
 - `firstEdition` / `1stEdition` -> `1st Edition`
+- `shadowless` -> `Shadowless`
 - `pokeBall` / `pokeball` -> `Premium Parallel Set - Poke Ball`
 - `masterBall` / `masterball` -> `Premium Parallel Set - Master Ball`
+
+Facts TCGdex records wrongly for whole sets are corrected before a card becomes an observation (`providers/tcgdex/card-corrections.ts`). Every card in a Black Star Promos set gets the publisher's rarity, `Promo`. In EX Delta Species to EX Power Keepers the version stamped with the set logo is the reverse foil. Where TCGdex marks a card as ordinary only, TCGplayer's prices can name the printings it leaves out; [Provider integration profiles](provider-integration-profiles.md) lists when. The expansions from Base Set to Neo Destiny were printed without reverse foils, so a `reverse` mark there creates no observation of its own; unless the card is a holo, it is read as the `Standard Set` printing, and so are the versions TCGdex details as reverse foils. The source payload keeps what TCGdex sent, without its prices.
+
+TCGdex's detailed list names every version of a card, with each version's own marketplace products. A variant takes the products of its most ordinary version: stamped, misprinted and oversized versions are separate products at TCGplayer and never stand for a printing, apart from the logo version above, which is the reverse foil. Shadowless and the Poke Ball and Master Ball foils appear only in that list and become variants of their own. A version that names several products links to none of them (`providers/tcgdex/card-variants.ts`). A finish that only a special copy has, such as a World Championship deck's copy or a prize pack's, is no variant at all; [Provider integration profiles](provider-integration-profiles.md) lists when.
+
+TCGplayer sells the Unlimited and 1st Edition prints of a card, and many reverse foils, under one product and tells them apart by the SKU's printing. The first variant in that order keeps the plain key `product:<id>`; the others get a key that also names the printing, such as `product:<id>:1st-edition`. Inventory looks for the key of the SKU's own printing first, so each SKU links to the Catalog Item of its printing.
 
 Unknown true variant keys are preserved as separate observations and humanized as `Unclassified Variant - <Label>` so imports remain forward-compatible while avoiding raw provider key casing and avoiding unsupported `parallel set` claims in Catalog titles, subtitles, and fields.
 
@@ -219,7 +226,7 @@ runtime branches.
 - Re-importing an unchanged observed card does not write Chase Sets asset objects; promotion writes deterministic source-hash object keys under the promoted Catalog Item path.
 - TCGdex pricing data must stay out of Catalog payload storage and promotion.
 - TCGplayer Product IDs link to Catalog Items; TCGplayer SKU IDs link to Products with selected Options.
-- If TCGdex repeats the same marketplace Product ID across multiple variants in one card response, promotion must skip that external reference until a more precise provider mapping is available.
+- If TCGdex repeats the same marketplace Product ID across variants that TCGplayer does not tell apart by printing, promotion must skip that external reference until a more precise provider mapping is available.
 - Promoting a Source Observation persists its accepted item aliases on the resolved Catalog Item and its accepted expansion/series aliases on the resolved Reference Records.
 - Re-promoting or reapplying a scope refreshes aliases without duplicating facts because each alias is keyed by its `alias_hash`.
 - Pending, generated, and rejected alias candidates never become publishable aliases through promotion.

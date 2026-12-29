@@ -124,7 +124,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -140,6 +141,7 @@
         "inventory.hold.extended",
         "inventory.hold.released",
         "inventory.hold.expired",
+        "inventory.hold.consumed",
         "inventory.storage-location.created",
         "inventory.storage-location.updated",
         "inventory.storage-location.archived"
@@ -658,7 +660,8 @@
         "inventory.hold.converted": "<function>",
         "inventory.hold.extended": "<function>",
         "inventory.hold.released": "<function>",
-        "inventory.hold.expired": "<function>"
+        "inventory.hold.expired": "<function>",
+        "inventory.hold.consumed": "<function>"
       },
       "eventTypes": [
         "inventory.item.created",
@@ -668,6 +671,7 @@
         "inventory.hold.extended",
         "inventory.hold.released",
         "inventory.hold.expired",
+        "inventory.hold.consumed",
         "inventory.storage-location.created",
         "inventory.storage-location.updated",
         "inventory.storage-location.archived"

@@ -23,6 +23,7 @@
 //! | `GET /catalog/jobs/{id}/live` | the job's status, again on each change until it is done (`<corten-live>`) |
 //! | `GET /catalog/scopes?search&status&product_domain&language&page` | the scopes list (`scopes`) |
 //! | `GET /catalog/scopes/{id}` and its writes | a scope's page (`scope`) |
+//! | `GET /catalog/scopes/proposed?...` and its write | the proposed sets, created in bulk (`scope_proposals`) |
 //! | `GET /catalog/categories?...` and its writes | the categories list and a category's page (`categories`) |
 //! | `GET /catalog/components?...` and its writes | the components list and a component's page with its rules (`components`) |
 //! | `GET /catalog/blueprints?...` and its writes | the blueprints list and a blueprint's page with its components and rules (`blueprints`) |
@@ -39,10 +40,18 @@
 //! A bulk change is admin-web's `BulkLifecycleActionBar`: the checked rows (or every record the
 //! filters match) and an action, previewed by the API, then confirmed; the API runs it as a job,
 //! whose progress the list's dialog follows from the job's own stream.
-use corten::{Fragment, LiveResponse, LiveSince, http::HeaderMap, prelude::*};
-use futures_util::StreamExt;
+use corten::{
+    Fragment, LiveResponse, LiveSince,
+    http::{HeaderMap, StatusCode},
+    prelude::*,
+};
+use futures_util::{
+    StreamExt,
+    future::{join, join_all},
+};
 use platform::{jobs::Update, receipt::Receipt};
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 
 pub mod api;
 pub mod attention;
@@ -64,6 +73,7 @@ pub mod provider;
 pub mod reference_records;
 pub mod reference_types;
 pub mod scope;
+pub mod scope_proposals;
 pub mod scopes;
 pub mod sections;
 pub mod sync_batches;
@@ -76,9 +86,9 @@ use crate::{
     auth::{CatalogAccess, CatalogManage, Staff, Viewer},
     text::{Cat, Pilot},
 };
-use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Preview, Written, under};
+use api::{Catalog as _, Dimension, DimensionDetail, Field, Job, Kind, List, Named, Preview, Written, under};
 use form::{ActionInput, BulkInput, DimensionInput, FieldInput, OptionInput, ReorderInput};
-use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, ids};
+use views::{Bulk, DimensionForms, Draft, FieldForms, Followed, ListScreen, Previewed, Records, RuleNames, ids};
 
 pub const VIEW: &str = "catalog.view";
 pub const MANAGE: &str = "catalog.manage";
@@ -101,14 +111,10 @@ pub mod url {
     #[route("/catalog", get = home)]
     pub struct Catalog;
 
-    /// What the write before left on a list: its receipt and notice, and the bulk change's job
-    /// the page follows after its confirm.
+    /// The bulk change's job a list follows after its confirm.
     #[derive(Clone, Debug, Default, Deserialize, Route)]
     #[route(query)]
     pub struct ListNotice {
-        #[serde(rename = "afterWrite")]
-        pub after_write: Option<String>,
-        pub done: Option<Done>,
         pub job: Option<String>,
     }
 
@@ -438,6 +444,7 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     let area = scopes::url::area(area, shared.clone());
     let area = scope::url::area(area, shared.clone());
     let area = coverage::url::area(area, shared.clone());
+    let area = scope_proposals::url::area(area, shared.clone());
     let area = observation::url::area(area, shared.clone());
     let area = integrations::url::area(area, shared.clone());
     let area = daily::url::area(area, shared.clone());
@@ -453,6 +460,43 @@ pub fn area(area: Area<url::Catalog>, shared: Shared) -> Area<url::Catalog> {
     let area = items::url::area(area, shared.clone());
     let area = previews::area(area, shared.clone());
     item::url::area(area, shared).components(views::COMPONENTS).components(crate::views::LIVE)
+}
+
+/// The records of `kind` a form offers by name: the active ones and the drafts, which say so. None
+/// when the API gives no list, or only the start of a long one, so that no record is out of
+/// reach: the form then takes a typed id.
+async fn records(caller: &Caller<'_>, kind: Kind, p: Pilot) -> Records {
+    let list = match caller.list::<Named>(kind, "limit=500").await {
+        Ok(list) if list.total as usize <= list.items.len() => list,
+        Ok(_) => return Records::new(),
+        Err(error) => {
+            tracing::warn!("a form's list of records could not be read: {error}");
+            return Records::new();
+        }
+    };
+    let label = |r: &Named| match r.status.as_str() {
+        "active" => Some(p.catalog_record(crate::text::pilot::CatalogRecord { name: &r.name, key: &r.key }).to_string()),
+        "draft" => {
+            Some(p.catalog_record_draft(crate::text::pilot::CatalogRecordDraft { name: &r.name, key: &r.key }).to_string())
+        }
+        _ => None,
+    };
+    list.items.into_iter().filter_map(|r| label(&r).map(|label| (r.id, label))).collect()
+}
+
+/// What the rules of dimension `id`'s options name: the dimensions one may depend on, and the
+/// `named` ones with their options. One that cannot be read goes by its id.
+async fn rule_names(caller: &Caller<'_>, p: Pilot, id: &str, named: BTreeSet<String>) -> RuleNames {
+    let read = async |dimension: String| match caller.get::<DimensionDetail>(Kind::Dimensions, &dimension).await {
+        Ok(detail) => Some(detail),
+        Err(error) => {
+            tracing::warn!("a dimension an option depends on could not be read: {error}");
+            None
+        }
+    };
+    let (mut choices, named) = join(records(caller, Kind::Dimensions, p), join_all(named.into_iter().map(read))).await;
+    choices.retain(|(dimension, _)| dimension != id);
+    RuleNames { choices, named: named.into_iter().flatten().collect() }
 }
 
 /// admin-web's catalog layout opens on the dimensions.
@@ -560,21 +604,19 @@ async fn dimension_list(
     create: Option<Draft<DimensionInput>>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let api = list_query(&[("search", &query.search), ("status", &query.status), ("valueKind", &query.value_kind)], page);
     let list = match caller.list::<Dimension>(Kind::Dimensions, &api).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen = screen(list, page);
     screen.preview = preview.and_then(|shown| shown.preview.cloned());
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::Dimensions, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.dimension(t));
-    let view = views::dimension_list(t, req.t(), query, &screen, create, notice, bulk);
+    let view = views::dimension_list(t, req.t(), query, &screen, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -625,8 +667,7 @@ async fn create_dimension(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Dimensions, "", Some(&input.body(true))).await {
         Sent::Written(written) => {
-            let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-            return req.redirect(&url::Dimensions { query, notice });
+            return to_dimension(&req, &input.dimension_id, &written, Done::Created);
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -670,7 +711,10 @@ async fn dimension_page(
     };
     let t: Cat = req.t();
     let notice = after.done.map(|done| done.dimension(t));
-    let view = views::dimension_page(t, req.t(), &detail, notice, forms);
+    let stored = detail.options.iter().flat_map(|option| &option.applies_when).map(|clause| clause.dimension_id.clone());
+    let named = stored.chain(forms.option_drafts().flat_map(|draft| draft.input.rule_dimension.clone())).collect();
+    let names = rule_names(&config.platform.caller(headers, config.proto, None), req.t(), id, named).await;
+    let view = views::dimension_page(t, req.t(), &detail, &names, notice, forms);
     req.screen(
         &detail,
         html! {
@@ -686,7 +730,8 @@ fn to_dimension(req: &Req, id: &str, written: &Written, done: Done) -> HtmlResul
     req.redirect(&url::Dimension { id, after_write: receipt(written), done: Some(done) })
 }
 
-/// A form of dimension `id` that came back: the form as a patch (422), or the page with it.
+/// A form of dimension `id` that came back: the form as a patch, or the page with it. It is a refusal
+/// (422), or without `errors` only drawn again (a label row added or removed, a rule to look at).
 #[expect(
     clippy::too_many_arguments,
     reason = "a page's inputs and who is asking (the handler's `Caller`), which its layout shows"
@@ -702,7 +747,13 @@ async fn dimension_invalid(
     forms: DimensionForms,
 ) -> HtmlResult {
     let after = url::After::default();
-    req.invalid(errors, form, || dimension_page(req, viewer, config, headers, id, &after, forms)).await
+    if !errors.is_empty() {
+        return req.invalid(errors, form, || dimension_page(req, viewer, config, headers, id, &after, forms)).await;
+    }
+    match req.action() {
+        Some(script) => script.patch(form),
+        None => dimension_page(req, viewer, config, headers, id, &after, forms).await,
+    }
 }
 
 async fn edit_dimension(
@@ -771,12 +822,8 @@ async fn add_option(
     Form(input): Form<OptionInput>,
 ) -> HtmlResult {
     let id = route.id;
-    let action = url::Dimension { id: &id, after_write: None, done: None }.href();
-    if let Some(next) = input.relabeled() {
-        let draft = Draft::new(next);
-        let form = views::OptionForm { t: req.t(), id: ids::ADD_OPTION, action: &action, add: true, form: &draft };
-        let forms = DimensionForms { add: Some(draft.clone()), ..Default::default() };
-        return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
+    if let Some(next) = input.relabeled().or_else(|| input.reruled()) {
+        return option_back(&req, &staff.viewer, &config, &headers, &id, None, Draft::new(next)).await;
     }
     let errors = match input.body(req.t(), true) {
         Ok(body) => {
@@ -789,10 +836,37 @@ async fn add_option(
         }
         Err(errors) => errors,
     };
-    let draft = Draft { input, errors };
-    let form = views::OptionForm { t: req.t(), id: ids::ADD_OPTION, action: &action, add: true, form: &draft };
-    let forms = DimensionForms { add: Some(draft.clone()), ..Default::default() };
-    dimension_invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
+    option_back(&req, &staff.viewer, &config, &headers, &id, None, Draft { input, errors }).await
+}
+
+/// An option's form (`option_id`'s, or the one that adds an option) that came back: refused, or drawn
+/// again without a write.
+async fn option_back(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    id: &str,
+    option_id: Option<&str>,
+    draft: Draft<OptionInput>,
+) -> HtmlResult {
+    let caller = config.platform.caller(headers, config.proto, None);
+    let names = rule_names(&caller, req.t(), id, draft.input.rule_dimension.iter().cloned().collect()).await;
+    let (t, p): (Cat, Pilot) = (req.t(), req.t());
+    match option_id {
+        Some(option_id) => {
+            let (form_id, action) = (ids::option_form(option_id), url::OptionEdit { id, option_id }.href());
+            let form = views::OptionForm { t, p, id: &form_id, action: &action, add: false, form: &draft, names: &names };
+            let forms = DimensionForms { option: Some((option_id.to_owned(), draft.clone())), ..Default::default() };
+            dimension_invalid(req, viewer, config, headers, id, &draft.errors, form, forms).await
+        }
+        None => {
+            let action = url::Dimension { id, after_write: None, done: None }.href();
+            let form = views::OptionForm { t, p, id: ids::ADD_OPTION, action: &action, add: true, form: &draft, names: &names };
+            let forms = DimensionForms { add: Some(draft.clone()), ..Default::default() };
+            dimension_invalid(req, viewer, config, headers, id, &draft.errors, form, forms).await
+        }
+    }
 }
 
 /// An option's edit dialog, open on the dimension's page with the option's stored values (one
@@ -818,47 +892,41 @@ async fn revise_option(
     Form(input): Form<OptionInput>,
 ) -> HtmlResult {
     let (id, option_id) = (route.id, route.option_id);
-    let action = url::OptionEdit { id: &id, option_id: &option_id }.href();
-    let form_id = ids::option_form(&option_id);
-    if let Some(next) = input.relabeled() {
-        let draft = Draft::new(next);
-        let form = views::OptionForm { t: req.t(), id: &form_id, action: &action, add: false, form: &draft };
-        let forms = DimensionForms { option: Some((option_id.clone(), draft.clone())), ..Default::default() };
-        return redraw(&req, &staff.viewer, &config, &headers, &id, form, forms).await;
+    let body = input.body(req.t(), false);
+    let again = input.relabeled().or_else(|| input.reruled()).or_else(|| body.as_ref().ok().and_then(|_| input.warned()));
+    if let Some(next) = again {
+        return option_back(&req, &staff.viewer, &config, &headers, &id, Some(&option_id), Draft::new(next)).await;
     }
-    let errors = match input.body(req.t(), false) {
+    let caller = config.platform.caller(&headers, config.proto, None);
+    let draft = match body {
         Ok(body) => {
-            let caller = config.platform.caller(&headers, config.proto, None);
-            match command(&caller, Method::PUT, Kind::Dimensions, &under(&id, &["options", &option_id]), Some(&body)).await {
-                Sent::Written(written) => return to_dimension(&req, &id, &written, Done::OptionRevised),
-                Sent::Refused(errors) => errors,
-                Sent::Denied(denied) => return denied.answer(&req),
+            match caller.command(Method::PUT, Kind::Dimensions, &under(&id, &["options", &option_id]), Some(&body)).await {
+                Ok(written) => return to_dimension(&req, &id, &written, Done::OptionRevised),
+                Err(error) if input.expects() && error.status() == Some(StatusCode::CONFLICT) => {
+                    let detail = match caller.get::<DimensionDetail>(Kind::Dimensions, &id).await {
+                        Ok(detail) => detail,
+                        Err(error) => return read_failed(&req, error, false),
+                    };
+                    option_changed(req.t(), &detail, &option_id, input)
+                }
+                Err(error) => match refused(error) {
+                    Ok(errors) => Draft { input, errors },
+                    Err(denied) => return denied.answer(&req),
+                },
             }
         }
-        Err(errors) => errors,
+        Err(errors) => Draft { input, errors },
     };
-    let draft = Draft { input, errors };
-    let form = views::OptionForm { t: req.t(), id: &form_id, action: &action, add: false, form: &draft };
-    let forms = DimensionForms { option: Some((option_id.clone(), draft.clone())), ..Default::default() };
-    dimension_invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, forms).await
+    option_back(&req, &staff.viewer, &config, &headers, &id, Some(&option_id), draft).await
 }
 
-/// A form drawn again without writing (a label row added or removed): the form as a patch, or
-/// the page with it open.
-async fn redraw(
-    req: &Req,
-    viewer: &Viewer,
-    config: &Shared,
-    headers: &HeaderMap,
-    id: &str,
-    form: impl Patch,
-    forms: DimensionForms,
-) -> HtmlResult {
-    if let Some(script) = req.action() {
-        return script.patch(form);
-    }
-    let after = url::After::default();
-    dimension_page(req, viewer, config, headers, id, &after, forms).await
+/// The form of an option that someone else changed since it was drawn: what the option says now, and
+/// that nothing was saved.
+fn option_changed(p: Pilot, detail: &DimensionDetail, option_id: &str, sent: OptionInput) -> Draft<OptionInput> {
+    let mut errors = Errors::new();
+    errors.refuse(corten::Refusal::Conflict, p.catalog_option_changed());
+    let now = detail.options.iter().find(|option| option.option_id == option_id);
+    Draft { input: now.map_or(sent, OptionInput::of), errors }
 }
 
 async fn option_lifecycle(
@@ -941,20 +1009,18 @@ async fn field_list(
     create: Option<Draft<FieldInput>>,
     preview: Option<Previewed<'_>>,
 ) -> HtmlResult {
-    let receipt = Receipt::from_param(notice.after_write.as_deref());
-    let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
+    let caller = config.platform.caller(headers, config.proto, None);
     let page = query.page.unwrap_or(1).max(1);
     let list = match caller.list::<Field>(Kind::Fields, &field_query(query, page)).await {
         Ok(list) => list,
-        Err(error) => return read_failed(req, error, receipt.is_some()),
+        Err(error) => return read_failed(req, error, false),
     };
     let mut screen = screen(list, page);
     screen.preview = preview.and_then(|shown| shown.preview.cloned());
     screen.job = follow(&caller, notice.job.as_deref()).await;
     let t: Cat = req.t();
     let bulk = bulk(viewer, t, Kind::Fields, notice.job.is_some(), preview, screen.job.as_ref());
-    let notice = notice.done.map(|done| done.field(t));
-    let view = views::field_list(t, req.t(), query, &screen, create, notice, bulk);
+    let view = views::field_list(t, req.t(), query, &screen, create, bulk);
     req.screen(
         &screen,
         html! {
@@ -1017,8 +1083,7 @@ async fn create_field(
     let caller = config.platform.caller(&headers, config.proto, None);
     let errors = match command(&caller, Method::POST, Kind::Fields, "", Some(&input.body(true))).await {
         Sent::Written(written) => {
-            let notice = url::ListNotice { after_write: receipt(&written), done: Some(Done::Created), job: None };
-            return req.redirect(&url::Fields { query, notice });
+            return to_field(&req, &input.field_id, &written, Done::Created);
         }
         Sent::Refused(errors) => errors,
         Sent::Denied(denied) => return denied.answer(&req),
@@ -1373,7 +1438,7 @@ async fn confirm_dimensions(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::Dimensions, &input, dimension_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::Dimensions { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),
@@ -1399,7 +1464,7 @@ async fn confirm_fields(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (errors, preview) = match confirm(&req, &caller, Kind::Fields, &input, field_filter(&query)).await {
         Confirming::Started(job) => {
-            let notice = url::ListNotice { job: Some(job.job_id), ..Default::default() };
+            let notice = url::ListNotice { job: Some(job.job_id) };
             return req.redirect(&url::Fields { query, notice });
         }
         Confirming::Refused(errors, preview) => (errors, preview),
@@ -1422,12 +1487,13 @@ async fn job_live(
     _: corten::Caller<Staff<CatalogAccess>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: LiveSince,
     Params(route): Params<crate::catalog::url::JobLive<'_>>,
 ) -> LiveResponse {
     let id = route.id;
     let (t, p): (Cat, Pilot) = (req.t(), req.t());
-    let caller = config.platform.caller(&headers, config.proto, None);
+    let caller = config.platform.caller(&headers, config.proto, None).client(client);
     let updates = caller.watch_job::<Job<Value>>(&api::job_events(&id), api::CONTEXT, since.0, Job::done);
     let fragments = updates.map(move |update| match update {
         Update::Job(job, Some(event)) => Fragment::new(views::job_status(t, p, Some(&job)).to_html()).cursor(event),

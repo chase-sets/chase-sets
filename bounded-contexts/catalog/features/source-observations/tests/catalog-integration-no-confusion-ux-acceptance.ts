@@ -442,13 +442,10 @@ const catalogNoConfusionUxNewIaProofTests = [
   // The alias-review workspace: candidate display, bulk accept/reject/revoke,
   // empty states, and generated/low-confidence warnings under the anti-confusion gate.
   "ui/admin-control-plane/alias-review/alias-review-workspace.test.tsx",
-  // The milestone end-to-end alias-equivalence proof: TCGdex Japanese
-  // scope -> import -> candidates -> review -> promotion -> published fact ->
-  // English search + display, with stage counts and the revocation scenario.
-  "scripts/check-structure/catalog-integration-alias-equivalence-e2e-proof.test.mjs",
-  // The DB-backed alias persistence acceptance suite that proves the same hops
-  // against Postgres, including the full-milestone-flow test.
-  "tests/catalog-authoring/acceptance/alias-persistence.test.ts",
+  // The alias persistence acceptance suite, which walks a Japanese TCGdex scope from
+  // import through review, promotion and publishing to English search and display,
+  // and then revokes the alias, against Postgres.
+  "tests/catalog-authoring/acceptance/alias-persistence.db.test.ts",
 ] as const;
 
 function buildDefaultWorkflowEvidence(evidenceBase: string): readonly CatalogNoConfusionUxWorkflowEvidence[] {

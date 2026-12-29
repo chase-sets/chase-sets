@@ -169,10 +169,10 @@ describe("Catalog armed destination admission", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(asset?.sourcePolicy).toMatchObject({
       sourceProviderKey: "scrydex",
-      sourceUrlHost: "synthetic-image.invalid",
+      sourceUrlHost: "images.scrydex.com",
     });
     expect(asset?.variants).toHaveLength(6);
-    expect(JSON.stringify(asset)).not.toContain("https://synthetic-image.invalid/");
+    expect(JSON.stringify(asset)).not.toContain("https://images.scrydex.com/");
     expect(fixture.row).toMatchObject({ state: "armed", refusal: null, used: 1 });
   });
 
@@ -200,12 +200,12 @@ describe("Catalog armed destination admission", () => {
   });
 
   it.each([
-    "https://synthetic-image.invalid/unknown",
-    "https://synthetic-image.invalid/lorcana/v1/cards",
-    "https://synthetic-image.invalid/api/card.png",
-    "https://api.synthetic-image.invalid/card.png",
-    "https://synthetic-user:synthetic-password@synthetic-image.invalid/card.png",
-    "https://synthetic-image.invalid/card.png?token=synthetic-token",
+    "https://images.scrydex.com/unknown",
+    "https://images.scrydex.com/lorcana/v1/cards",
+    "https://images.scrydex.com/api/card.png",
+    "https://api.images.scrydex.com/card.png",
+    "https://synthetic-user:synthetic-password@images.scrydex.com/card.png",
+    "https://images.scrydex.com/card.png?token=synthetic-token",
   ])("refuses unknown/API/credentialed image destination %s", async (sourceUrl) => {
     const fixture = installedLedger(1);
     const fetch = vi.fn<typeof globalThis.fetch>();
@@ -220,11 +220,9 @@ describe("Catalog armed destination admission", () => {
   });
 });
 
-function image(
-  fetcher: typeof globalThis.fetch,
-  sourceUrl = "https://synthetic-image.invalid/lorcana/synthetic-card.png",
-) {
+function image(fetcher: typeof globalThis.fetch, sourceUrl = "https://images.scrydex.com/lorcana/synthetic-card.png") {
   return normalizeLorcanaImageAsset({
+    shape: "pokemon-card",
     providerKey: "scrydex",
     imageUrls: [sourceUrl],
     observedAt: "2026-10-02T00:00:00.000Z",

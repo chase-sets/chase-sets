@@ -8,13 +8,7 @@
   padding: var(--space-4);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
-  background:
-    radial-gradient(
-      ellipse 90% 22rem at 100% 0,
-      color-mix(in srgb, var(--color-primary) 13%, transparent),
-      transparent 72%
-    ),
-    var(--color-surface);
+  background: var(--color-surface);
   font-variant-numeric: tabular-nums;
   box-shadow: var(--shadow-sm);
 }
@@ -29,9 +23,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  letter-spacing: -0.025em;
-  margin: 0;
-  font: 600 1.25rem/1.3 var(--font-display);
 }
 .title svg {
   width: 1.25rem;
@@ -77,7 +68,8 @@
   margin: 0;
 }
 .value {
-  font: 600 1.625rem/1.3 var(--font-display);
+  font: 600 1.625rem/1.3 var(--font-mono);
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .trend {
@@ -212,40 +204,8 @@
 .banner button {
   scroll-margin-block: 6rem;
 }
-.banner {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  margin-block-end: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid;
-  border-radius: var(--radius-lg);
-}
-.banner p,
-.unavailable p {
-  margin: 0;
-}
 .banner-title {
   font-weight: 600;
-}
-.done {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.failed,
-.unavailable {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.unavailable {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
 }
 .sheet {
   display: grid;

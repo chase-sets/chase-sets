@@ -9,7 +9,13 @@ import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { resolveClientAddress, resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { paymentWebhookErrorFromUnknown } from "./webhook-errors";
-import { PaymentDeclineLimitUnavailableError, PaymentsRateLimitExceededError, type PaymentServices } from "./runtime";
+import {
+  buyerPayment,
+  PaymentDeclineLimitUnavailableError,
+  PaymentsRateLimitExceededError,
+  startedPayment,
+  type PaymentServices,
+} from "./runtime";
 import { normalizeRequestedBalanceCreditAmount } from "./balance-credit-request";
 import type { AccountId, OrderId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { AgenticProcessorPaymentInput, PaymentProcessorPublicConfig } from "@chase-sets/payment-processing";
@@ -171,6 +177,12 @@ function errorCode(error: unknown) {
   return error instanceof Error && "code" in error && typeof error.code === "string" && error.code.trim()
     ? error.code
     : "validation_failed";
+}
+
+/** The refusal a read states on purpose. Any other failure is thrown on, so its own text never reaches the caller. */
+function statedRefusal(error: unknown) {
+  if (!(error instanceof PaymentsDomainError)) throw error;
+  return error;
 }
 
 /**
@@ -368,6 +380,7 @@ function savedCheckoutSetupSessionSnapshot(
   };
 }
 
+/** What a buyer reads about an order they are paying for. The seller's fees, terms and payout are not theirs. */
 function accountOrderInputSnapshot(order: AccountOrderInputForApi) {
   return {
     order_id: order.order_id,
@@ -377,18 +390,8 @@ function accountOrderInputSnapshot(order: AccountOrderInputForApi) {
     seller_account_id: order.seller_account_id,
     sales_tax_amount: order.sales_tax_amount,
     total_amount: order.total_amount,
-    marketplace_sales_fee_amount: order.marketplace_sales_fee_amount,
     marketplace_checkout_fee_amount: order.marketplace_checkout_fee_amount,
-    seller_net_amount: order.seller_net_amount,
-    seller_item_net_amount: order.seller_item_net_amount,
-    shipping_allowance_amount: order.shipping_allowance_amount,
     shipping_overage_amount: order.shipping_overage_amount,
-    seller_shipping_payout_amount: order.seller_shipping_payout_amount,
-    seller_payout_amount: order.seller_payout_amount,
-    shipping_allowance_percentage_bps: order.shipping_allowance_percentage_bps,
-    terms_schedule_id: order.terms_schedule_id,
-    terms_agreement_id: order.terms_agreement_id,
-    terms_resolved_at: order.terms_resolved_at,
     status: order.status,
     listing_evidence: order.listing_evidence,
   };
@@ -494,7 +497,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             context,
           );
 
-          return c.json(payment, 201);
+          return c.json(startedPayment(payment), 201);
         } catch (error) {
           const rateLimited = paymentRateLimitResponse(c, error);
           if (rateLimited) {
@@ -555,7 +558,8 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json(status);
       } catch (error) {
-        return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+        const { code, message } = statedRefusal(error);
+        return c.json({ error: { code, message } }, 400);
       }
     })
     .get("/order-inputs", async (c) => {
@@ -581,7 +585,8 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json({ orders: orders.map(accountOrderInputSnapshot) });
       } catch (error) {
-        return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 404);
+        const { code, message } = statedRefusal(error);
+        return c.json({ error: { code, message } }, 404);
       }
     })
     .get("/checkout/preview-status", async (c) => {
@@ -603,7 +608,8 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json(status);
       } catch (error) {
-        return c.json({ error: { code: errorCode(error), message: errorMessage(error) } }, 400);
+        const { code, message } = statedRefusal(error);
+        return c.json({ error: { code, message } }, 400);
       }
     })
     .get("/checkout/saved-instruments", async (c) => {
@@ -865,7 +871,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
             context,
           );
 
-          return c.json(payment, 201);
+          return c.json(buyerPayment(payment), 201);
         } catch (error) {
           const rateLimited = paymentRateLimitResponse(c, error);
           if (rateLimited) {
@@ -909,7 +915,7 @@ export function createAccountPaymentRoutes(services: PaymentServices, publicConf
 
         return c.json(recovery);
       } catch (error) {
-        return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+        return c.json({ error: { code: "validation_failed", message: statedRefusal(error).message } }, 400);
       }
     })
     .get("/checkout/payment-start/:sessionId", async (c) => {

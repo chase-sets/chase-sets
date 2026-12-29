@@ -23,6 +23,7 @@ import {
   type ReferenceTypeEvent,
   type ReferenceTypeState,
 } from "../domain/domain";
+import { assertReleaseDateExists } from "../domain/release-date";
 import {
   getReferenceRecord,
   getReferenceType,
@@ -36,10 +37,17 @@ import {
   type ReferenceTypeListParams,
 } from "../read-model/queries";
 import { buildReferenceDataProjectionHandlers } from "../read-model/projection";
+import { refuseHeldSetKeys } from "./set-keys";
 
 export type ReferenceDataServices = Readonly<{
   referenceTypeCommandHandler: CommandHandler<ReferenceTypeCommand, ReferenceTypeState, ReferenceTypeEvent>;
   referenceRecordCommandHandler: CommandHandler<ReferenceRecordCommand, ReferenceRecordState, ReferenceRecordEvent>;
+  /** For operators and agents: also refuses a set or expansion key another one holds. */
+  operatorReferenceRecordCommandHandler: CommandHandler<
+    ReferenceRecordCommand,
+    ReferenceRecordState,
+    ReferenceRecordEvent
+  >;
   listReferenceTypes: (params?: Parameters<typeof listReferenceTypes>[1]) => ReturnType<typeof listReferenceTypes>;
   getReferenceType: (referenceTypeId: string) => ReturnType<typeof getReferenceType>;
   listReferenceRecords: (
@@ -69,12 +77,16 @@ export function createReferenceDataRuntime(deps: CatalogRuntimeDeps): ReferenceD
     evolve: evolveReferenceType,
     decide: decideReferenceType,
   });
+  const decideRecord: typeof decideReferenceRecord = (state, command) => {
+    assertReleaseDateExists(command);
+    return decideReferenceRecord(state, command);
+  };
   const { commandHandler: referenceRecordCommandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<ReferenceRecordEvent>(),
     initialState: () => initialReferenceRecordState,
     evolve: evolveReferenceRecord,
-    decide: decideReferenceRecord,
+    decide: decideRecord,
   });
   const projectionHandlers = buildReferenceDataProjectionHandlers(deps.db);
 
@@ -179,6 +191,7 @@ export function createReferenceDataRuntime(deps: CatalogRuntimeDeps): ReferenceD
   return {
     referenceTypeCommandHandler,
     referenceRecordCommandHandler,
+    operatorReferenceRecordCommandHandler: refuseHeldSetKeys(deps, referenceRecordCommandHandler),
     listReferenceTypes: (params) => listReferenceTypes(deps.db, params),
     getReferenceType: (referenceTypeId) => getReferenceType(deps.db, referenceTypeId),
     listReferenceRecords: (params) => listReferenceRecords(deps.db, params),

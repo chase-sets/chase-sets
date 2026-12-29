@@ -10,7 +10,7 @@ import {
   type ListingStockRow,
 } from "../../listing-composition/read-model/queries";
 import type { ChannelStockAllocationBufferPolicyValue } from "../../listing-composition/domain/allocation";
-import { minimumPriceMinor, type NewListingFacts } from "../domain/new-listing";
+import { minimumPriceMinor, type ListedSlab, type NewListingFacts } from "../domain/new-listing";
 
 /**
  * Listings the seller asked for that eBay does not have yet. A row is waiting while `due_at` is set,
@@ -174,6 +174,18 @@ export async function postponeNewListing(
   );
 }
 
+/**
+ * Keeps a request until the seller's eBay setup works again. eBay has said there is no listing of an earlier try, so
+ * nothing is looked for until then, and the listing starts over with all its tries.
+ */
+export async function awaitSetup(db: PgQueryable, claim: Held, listingId: string, seconds: number) {
+  await db.query(
+    `UPDATE channels_ebay_new_listings SET lease_id=NULL,due_at=now()+make_interval(secs=>$4),attempts=0,publishing_at=NULL
+     WHERE connection_id=$1 AND listing_id=$2 AND lease_id=$3`,
+    [...held(claim, listingId), seconds],
+  );
+}
+
 /** Gives back everything this seller has waiting, because none of it can be sent yet. */
 export async function postponeConnection(db: PgQueryable, claim: Held, seconds: number) {
   await db.query(
@@ -201,6 +213,23 @@ export async function readListingCheckState(db: PgQueryable, bindingId: string) 
     [bindingId],
   );
   return rows[0]?.state ?? null;
+}
+
+/**
+ * The graded cards the last finished check saw for sale on eBay, whatever the seller answered about them.
+ * Null when there is no such check to read: none ran, or a confirmation that failed replaced its rows.
+ */
+export async function readListedSlabs(db: PgQueryable, bindingId: string): Promise<readonly ListedSlab[] | null> {
+  const { rows } = await db.query<{ listed: ListedSlab[] | null }>(
+    `SELECT CASE WHEN result ? 'rows' THEN COALESCE((
+       SELECT jsonb_agg(jsonb_build_object('certificate',seen->>'certificate','title',seen->>'title'))
+       FROM jsonb_array_elements((result->'rows')||COALESCE(result#>'{legacy,rows}','[]')) seen
+       WHERE seen->>'certificate' IS NOT NULL AND seen->>'quantity' IS DISTINCT FROM '0' AND NOT seen ? 'ended'
+     ),'[]') END AS listed
+     FROM channels_ebay_listing_checks WHERE binding_id=$1`,
+    [bindingId],
+  );
+  return rows[0]?.listed ?? null;
 }
 
 /** eBay stops naming an offer's SKU once it sells out, so the next check looks these up itself. */

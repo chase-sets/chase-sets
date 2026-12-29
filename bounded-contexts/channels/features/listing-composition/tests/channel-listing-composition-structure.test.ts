@@ -214,6 +214,11 @@ describe("channel-listing-composition-scope-fence", () => {
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
       },
       {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
+      },
+      {
         portName: "marketplaceChannelInboundClamp",
         providedBy: "platform-api, platform-worker",
         purpose:
@@ -244,6 +249,30 @@ describe("channel-listing-composition-scope-fence", () => {
           "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
       },
       {
+        portName: "ebayListingLabelsEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
+      },
+      {
+        portName: "ebayListingStockEnabled",
+        providedBy: "platform-api, platform-worker",
+        purpose:
+          "Let sellers add the graded cards in their eBay listings to inventory; absent or false, no listing is read for it and nothing is added.",
+      },
+      {
+        portName: "listedSlabs",
+        providedBy: "inventory",
+        purpose:
+          "Add one inventory item with its draft listing for each eBay listing a seller confirms; absent, sellers are offered nothing to add.",
+      },
+      {
+        portName: "ebayListingComparisonEnabled",
+        providedBy: "platform-worker",
+        purpose:
+          "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
+      },
+      {
         portName: "liveExportShadowImports",
         providedBy: "inventory",
         purpose:
@@ -256,11 +285,6 @@ describe("channel-listing-composition-scope-fence", () => {
           "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
       },
       {
-        portName: "readyToShipCanaryOwnerUserId",
-        providedBy: "platform-api",
-        purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
-      },
-      {
         portName: "readSoldStockCosts",
         providedBy: "inventory",
         purpose:
@@ -271,6 +295,12 @@ describe("channel-listing-composition-scope-fence", () => {
         providedBy: "fulfillment",
         purpose:
           "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
+      },
+      {
+        portName: "readChaseSetsSales",
+        providedBy: "platform-api",
+        purpose:
+          "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
       },
     ]);
   });

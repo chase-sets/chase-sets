@@ -1,7 +1,6 @@
-//! An account's public page (discovery's `routes/public-account.tsx`), to anyone:
-//! `/accounts/{slug}`, the account's standing, its feedback as a seller and as a buyer, a page of
-//! its reviews (by role), and a page of its active listings. Report review is the one form, and only an
-//! account may send it.
+//! An account's public page, to anyone: `/accounts/{slug}`, the account's standing, its feedback as
+//! a seller and as a buyer, a page of its reviews (by role), and a page of its active listings.
+//! Report review is the one form, and only an account may send it.
 //!
 //! | Form | Posts to | Then |
 //! |---|---|---|
@@ -26,12 +25,12 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::realtime::Tick;
 
 use crate::{
     api::{Caller, Discovery as _, ListingReport, Marketplace as _, MetricsChips, PublicAccount},
     app::{Shared, marketplace_origin, sign_in_at, url},
     auth::Session,
+    clock::Clock,
     items::Raw,
     marketplace_attempt::{self, Locked},
     reviews::ReportInput,
@@ -228,7 +227,7 @@ pub(crate) async fn page(
 }
 
 /// The page's parts for `<corten-live>` (discovery's `useRealtimePatchedSnapshot` on the account's
-/// topics): on each change to the account (`public-account:{id}`, which its listings' patches and
+/// topics): as the stream opens and on each change to the account (`public-account:{id}`, which its listings' patches and
 /// its own name), the account is read again and its standing and listings are drawn again. The
 /// feedback is not: its Report review dialogs hold what the user typed, and no patch changes it.
 /// The listings are the page the address names, and past the API's bound the count stays the one
@@ -242,23 +241,17 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::accounts::AccountLive<'_>>,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
     let (id, place) = (route.id.to_owned(), route.query);
     let topic = format!("public-account:{id}");
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                // The page was drawn just now; a reconnect resumes from its last cursor.
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers, id, place) = (config.clone(), headers.clone(), id.clone(), place.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
@@ -284,7 +277,7 @@ pub(crate) async fn live(
                     }
                 };
                 let ends = screen.as_ref().is_none_or(|s| s.account.status != "active");
-                let html = views::account_live_parts(t, p, screen.as_ref()).to_html();
+                let html = views::account_live_parts(clock, t, p, screen.as_ref()).to_html();
                 let part = match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -297,7 +290,7 @@ pub(crate) async fn live(
         .flat_map(|(part, ends)| futures_util::stream::iter(std::iter::once(Some(part)).chain(ends.then_some(None))))
         .take_while(|part| std::future::ready(part.is_some()))
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The API's query with the page of listings from `cursor`.
@@ -346,6 +339,7 @@ async fn chips(caller: &Caller<'_>, account: &PublicAccount) -> Option<MetricsCh
 
 /// The page, with what happened to a form it was sent from.
 fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: AccountMsg = req.t();
     let (p, reviews): (Pilot, ReviewsMsg) = (req.t(), req.t());
     let account = &screen.account;
@@ -376,7 +370,7 @@ fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: 
         status,
         html! {
             <views::Layout req={req} viewer={viewer} title={&title} head={head}>
-                <views::AccountPage t={t} reviews={reviews} p={p} screen={screen} />
+                <views::AccountPage t={t} reviews={reviews} p={p} clock={clock} screen={screen} />
             </views::Layout>
         },
     )

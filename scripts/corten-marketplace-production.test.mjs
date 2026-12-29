@@ -200,6 +200,7 @@ describe("production marketplace app", () => {
       NODE_ENV: "production",
       DEPLOYMENT_ENVIRONMENT: "production",
       MARKETPLACE_WEB_ORIGIN: "https://marketplace.chasesets.com",
+      PUBLIC_WEB_ORIGIN: "https://chasesets.com",
       // The same as marketplace-web's production value, so both answer crawlers alike.
       CHASE_SETS_MARKETPLACE_INDEXING: "false",
       OTEL_SERVICE_NAME: "marketplace-corten",
@@ -234,7 +235,7 @@ describe("Deploy Production wiring for the marketplace", () => {
     );
     expect(deploy.env.CORTEN_MARKETPLACE_IMAGE).toBe("${{ needs.deploy-staging.outputs.corten_marketplace_image }}");
     expect(deploy.run).toContain(
-      'if [ -n "${CORTEN_MARKETPLACE_IMAGE:-}" ]; then\n  corten_image_args+=(--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE")\nfi',
+      '${CORTEN_MARKETPLACE_IMAGE:+--corten-marketplace-image "$CORTEN_MARKETPLACE_IMAGE"} \\\n',
     );
   });
 
@@ -247,9 +248,8 @@ describe("Deploy Production wiring for the marketplace", () => {
     });
     expect(smoke.env).not.toHaveProperty("MARKETPLACE_APP");
     expect(smoke.env).not.toHaveProperty("SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN");
-    expect(smoke.run).toMatch(
-      /if \[ -n "\$marketplace_domain" \]; then\n[\s\S]*?smoke_urls\+=\("https:\/\/\$\{marketplace_domain\}"\)\n[\s\S]*?export SMOKE_REQUIRE_MARKETPLACE_SIGNED_IN="true"\nelse\n/,
-    );
+    // live-hosts.test.mjs covers that the script adds the marketplace host and requires the sign-in there.
+    expect(smoke.run).toContain('node scripts/live-hosts.mjs production smoke "$GITHUB_WORKSPACE"');
   });
 
   it("probes only paths the Corten marketplace answers", () => {
@@ -261,7 +261,8 @@ describe("Deploy Production wiring for the marketplace", () => {
     expect(steps["Stage 1 production canary"]).toContain('canary_urls+=("https://${marketplace_domain}")');
     // The served-marketplace gate reads the root's robots tag, the registration API and the invitation route;
     // the pilot renders the tag while CHASE_SETS_MARKETPLACE_INDEXING is off and passes the API through.
-    expect(steps["Smoke served marketplace invitation gate"]).toContain('content="noindex,nofollow"');
+    expect(steps["Smoke served marketplace invitation gate"]).toContain("scripts/served-marketplace-smoke.mjs");
+    expect(read("scripts/served-marketplace-smoke.mjs")).toContain('content="noindex,nofollow"');
     // The marketplace host's root answers no bare /health: no production step reads one.
     for (const run of Object.values(steps)) expect(run).not.toMatch(/marketplace_domain\}\/health(["' ]|$)/m);
     expect(read("scripts/platform-smoke.mjs")).toContain("`${origin}/api/health/ready`");

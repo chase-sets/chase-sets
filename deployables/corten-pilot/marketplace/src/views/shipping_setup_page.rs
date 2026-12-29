@@ -1,4 +1,4 @@
-//! Seller shipping setup (Fulfillment's `ShippingSetupPage`): the title, Back to Sell List, why the
+//! Seller shipping setup: the title, Back to Sell List, why the
 //! last save or read failed, and then either the request to open the Sell List first (no one's
 //! setup), Retry (the setup could not be read), or whether the platform supports the saved setup
 //! and the form.
@@ -7,17 +7,20 @@
 //! `Select`, each `required` but line 2, at most 200 long, as marketplace's are. One column on a
 //! phone; from 40rem the city, state, postal code and country two across.
 use corten::{form::Within, prelude::*};
-use platform::ui::{
-    alert::{Alert, AlertEmphasis, AlertVariant},
-    button::{Button, ButtonSize, ButtonVariant},
-    field::Field,
-    input::Input,
-    select::Select,
+use platform::{
+    heading::{BackLink, HeadStack, PageTitle},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        button::{Button, ButtonSize, ButtonVariant},
+        field::Field,
+        input::Input,
+        select::Select,
+    },
 };
 
 use crate::{
     app::url,
-    shipping_setup::{LATER, PREPAID, Screen, Values},
+    shipping_setup::{LATER, Owner, PREPAID, Screen, Values},
     text::ShippingSetupMsg,
 };
 
@@ -25,14 +28,20 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct ShippingSetupFormId;
 
-/// The saved setup's banner (`savedSupported` or `savedPending`), or the text for none.
+/// The saved setup's banner, or the text for none. A guest's is never turned on or copied to an account, so a
+/// guest is told where to save it. Only support can undo an account's that was turned off. One that is not on yet
+/// turns on by itself, unless the account is not active.
 fn saved(t: ShippingSetupMsg, screen: &Screen) -> Option<(AlertVariant, &'static str)> {
     let read = screen.read.as_ref()?;
     read.setup.as_ref()?;
     Some(if read.support_status == "enabled" {
         (AlertVariant::Success, t.saved_supported())
-    } else {
+    } else if matches!(screen.owner, Some(Owner::Guest(_))) {
+        (AlertVariant::Info, t.saved_guest())
+    } else if read.support_status == "revoked" {
         (AlertVariant::Warning, t.saved_pending())
+    } else {
+        (AlertVariant::Warning, t.saved_waiting())
     })
 }
 
@@ -42,15 +51,15 @@ pub fn ShippingSetupPage<'a>(t: ShippingSetupMsg, screen: &'a Screen) -> impl Re
     let f = Values::FIELDS;
     let e = Within::none(ShippingSetupFormId);
     let v = &screen.values;
-    let secondary = Button { variant: ButtonVariant::Secondary, size: ButtonSize::Md };
+    let secondary = Button { variant: ButtonVariant::Outline, size: ButtonSize::Md };
     let primary = Button { variant: ButtonVariant::Primary, size: ButtonSize::Md };
     let preferences = [(PREPAID, t.label_prepaid()), (LATER, t.label_later())];
     html! {
-        <header class={Header}>
-            <h1 class={Title}>{t.title()}</h1>
+        <header class={(HeadStack {}, Header)}>
+            <BackLink href={url::SellList::PATH} label={t.back()} />
+            <h1 class={PageTitle {}}>{t.title()}</h1>
             <p class={Muted}>{t.description()}</p>
         </header>
-        <p class={Actions}><a class={secondary} href={url::SellList::PATH}>{t.back()}</a></p>
         if let Some(error) = &screen.error {
             <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}><p>{error}</p></Alert>
         }

@@ -119,8 +119,9 @@ pub enum Stop {
     /// `event.data` is not a JSON object. The incumbent's page read refuses
     /// such a row before any handler runs, so its group stalls on it.
     Data,
-    /// The incumbent's recipient read throws: `orderIds` is absent or null,
-    /// so it has no `length` to read. That quarantines the stream.
+    /// The incumbent throws, which quarantines the stream: `orderIds` is
+    /// absent or null, so its recipient read has no `length` to read, or an
+    /// amount of a refund with a wallet part is no money it can subtract.
     Poison(&'static str),
     /// A value the incumbent renders into text this port does not build: an
     /// `orderIds` that is not an array of strings (node-postgres turns it
@@ -246,7 +247,7 @@ pub fn message(
         template(refund_id, "refundId")?
     );
     let correlation_id = row.trace_id.clone().unwrap_or_else(|| row.id.clone());
-    let template_data = object(&[
+    let mut template_fields = vec![
         ("refundId", json(refund_id, "refundId")?),
         ("paymentId", json(payment_id, "paymentId")?),
         ("orderIds", Some(text(&ids.join(", ")))),
@@ -255,7 +256,11 @@ pub fn message(
             "currencyCode",
             json(data.get("currencyCode"), "currencyCode")?,
         ),
-    ]);
+    ];
+    if row.kind == ISSUED {
+        template_fields.extend(parts(data)?);
+    }
+    let template_data = object(&template_fields);
     let subject_text = text(&subject);
     let template_id = text(template_id);
     let channel_json = object(&[
@@ -299,6 +304,49 @@ pub fn message(
         message_json,
         channel_json,
     })
+}
+
+/// The card's and the wallet's part of an issued refund, which only a refund
+/// with a wallet part names.
+fn parts(data: &Map<String, Value>) -> Result<Vec<(&'static str, Option<String>)>, Stop> {
+    const WALLET: &str = "balanceCreditRefundAmount";
+    let part = match data.get(WALLET) {
+        None | Some(Value::Null | Value::Bool(false)) => return Ok(Vec::new()),
+        Some(Value::Number(number)) if number.as_f64() == Some(0.0) => return Ok(Vec::new()),
+        Some(Value::String(text)) if text.is_empty() => return Ok(Vec::new()),
+        part => part,
+    };
+    let wallet = cents(part).ok_or(Stop::Poison(WALLET))?;
+    if wallet == 0 {
+        return Ok(Vec::new());
+    }
+    let amount = cents(data.get("amount")).ok_or(Stop::Poison("amount"))?;
+    let processor = amount - wallet;
+    // `centsToMoneyAmount` refuses less than nothing.
+    if processor < 0 {
+        return Err(Stop::Poison("amount"));
+    }
+    let processor = format!("{}.{:02}", processor / 100, processor % 100);
+    Ok(vec![
+        ("processorRefundAmount", Some(text(&processor))),
+        (WALLET, json(part, WALLET)?),
+    ])
+}
+
+/// `moneyToCents`: a decimal of at most two places from 0 to 9999999999.99, and
+/// `None` for anything else, which it throws for.
+fn cents(value: Option<&Value>) -> Option<i64> {
+    let text = js::trim(value?.as_str()?);
+    let (whole, places) = text.split_once('.').unwrap_or((text, "00"));
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(places) || places.len() > 2 {
+        return None;
+    }
+    let whole = whole.trim_start_matches('0');
+    if whole.len() > 10 {
+        return None;
+    }
+    format!("{whole}{places:0<2}").parse().ok()
 }
 
 /// A value the message renders: a member of the event's data.

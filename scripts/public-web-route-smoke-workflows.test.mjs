@@ -2,15 +2,17 @@ import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { classifyChanges } from "./change-scope.mjs";
 import { repoRoot } from "./lib/repo.mjs";
 import {
   ADMIN_DEPLOYED_API_SMOKE_PROBES,
   ADMIN_DEPLOYED_PAGE_SMOKE_ROWS,
+  ADMIN_DEPLOYED_SIGNED_IN_READS,
   selectAdminDeployedApiSmokeProbes,
   selectAdminDeployedPageSmokeRows,
 } from "./admin-shell-smoke-matrix.mjs";
@@ -20,9 +22,9 @@ const expectedCallerInventory = {
   ".github/workflows/platform-ephemeral-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-merge-gate-verification.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-pr.yml": { healthy: 1, no5xx: 0 },
-  ".github/workflows/platform-production.yml": { healthy: 2, no5xx: 0 },
   ".github/workflows/platform-staging-admin-smoke.yml": { healthy: 1, no5xx: 0 },
   ".github/workflows/platform-staging-rollback-drill.yml": { healthy: 2, no5xx: 0 },
+  "scripts/live-hosts.mjs": { healthy: 1, no5xx: 0 },
   "scripts/staging-bootstrap-hook-drill.mjs": { healthy: 1, no5xx: 0 },
 };
 
@@ -77,7 +79,7 @@ function withChangedFileEnvironmentCleared(action) {
   }
 }
 
-async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false } = {}) {
+async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false, waitlistAnswer = null } = {}) {
   const requests = [];
   const sockets = new Set();
   const server = createServer((request, response) => {
@@ -91,6 +93,11 @@ async function startCompositionServer({ deliberatelyBroken = true, adminSignIn =
     if (pathname === "/api/health/ready") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end('{"ready":true}');
+      return;
+    }
+    if (waitlistAnswer && pathname === "/api/public-presence/waitlist") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(waitlistAnswer));
       return;
     }
     if (adminSignIn && pathname === "/api/auth/password-sign-in") {
@@ -126,8 +133,30 @@ afterEach(async () => {
   }
 });
 
+// The CLI reads the sandbox settings, which starts one Node process per bounded context to evaluate its manifest. The
+// manifests do not change between cases, so the first case evaluates them and later cases read what it printed.
+const contextManifests = mkdtempSync(path.join(tmpdir(), "route-smoke-manifests-"));
+afterAll(() => rmSync(contextManifests, { recursive: true, force: true }));
+const reuseContextManifests = `
+  import childProcess from "node:child_process";
+  import { createHash } from "node:crypto";
+  import { existsSync, readFileSync, writeFileSync } from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  const evaluate = childProcess.execFileSync;
+  childProcess.execFileSync = (file, args, options) => {
+    if (!args?.at(-1)?.endsWith("/context.source.mjs")) return evaluate(file, args, options);
+    const name = createHash("sha256").update(args.join("\\n")).digest("hex");
+    const saved = ${JSON.stringify(contextManifests)} + "/" + name;
+    if (!existsSync(saved)) writeFileSync(saved, evaluate(file, args, options));
+    return readFileSync(saved, "utf8");
+  };
+  syncBuiltinESMExports();
+`;
+
 function runPlatformSmoke(baseUrl, { env = {}, observer = "" } = {}) {
-  const imports = observer ? ["--import", `data:text/javascript,${encodeURIComponent(observer)}`] : [];
+  const imports = [reuseContextManifests, observer]
+    .filter(Boolean)
+    .flatMap((source) => ["--import", `data:text/javascript,${encodeURIComponent(source)}`]);
   const child = spawn(process.execPath, [...imports, "./scripts/platform-smoke.mjs", baseUrl, baseUrl], {
     cwd: repoRoot,
     env: {
@@ -211,9 +240,13 @@ async function startAdminRetryServer(overrides = {}) {
     if (override?.transport === "timeout") return;
     let body;
     let contentType;
+    const signedInRead = ADMIN_DEPLOYED_SIGNED_IN_READS.find((read) => read.path === requestPath);
     if (requestPath === "/api/auth/password-sign-in") {
       contentType = "application/json";
       body = JSON.stringify({ type: "session-started", sessionToken: syntheticSessionToken });
+    } else if (signedInRead) {
+      contentType = "application/json";
+      body = JSON.stringify({ [signedInRead.answerKey]: [] });
     } else if (requestPath.startsWith("/api/")) {
       contentType = "application/json";
       body = "{}";
@@ -222,7 +255,7 @@ async function startAdminRetryServer(overrides = {}) {
       body = `<html><body>Commercial Terms Active and scheduled terms Access Catalog Commerce Growth Support Platform Account menu ${ADMIN_DEPLOYED_PAGE_SMOKE_ROWS.flatMap((row) => row.expectedText).join(" ")}</body></html>`;
     }
     if (override && Object.hasOwn(override, "contentType")) contentType = override.contentType;
-    response.writeHead(override?.status ?? 200, override?.statusText ?? "Synthetic response", {
+    response.writeHead(override?.status ?? signedInRead?.status ?? 200, override?.statusText ?? "Synthetic response", {
       ...(contentType ? { "Content-Type": contentType } : {}),
     });
     if (override?.incomplete) {
@@ -691,6 +724,89 @@ describe("admin API retry", () => {
     expect(result.events.some((event) => event.kind === "cancel-start" && event.path === pagePath)).toBe(false);
   });
 
+  it("asks for every signed-in read as the signed-in admin, after the probes", async () => {
+    const fixture = await startAdminRetryServer();
+    const result = await runAdminRetrySmoke(fixture);
+    expect(result.code, result.stderr).toBe(0);
+    expect(fixture.requests.slice(-ADMIN_DEPLOYED_SIGNED_IN_READS.length)).toEqual(
+      ADMIN_DEPLOYED_SIGNED_IN_READS.map((read) => ({
+        path: read.path,
+        method: "GET",
+        accept: "application/json",
+        authorization: `Bearer ${syntheticSessionToken}`,
+      })),
+    );
+  });
+
+  describe("when the platform admin belongs to more than one account", () => {
+    const signInPath = "/api/auth/password-sign-in";
+    const platformMembership = { accountId: "acc_platform", roleKey: "platform-admin", status: "active" };
+    const sellerMembership = { accountId: "acc_seller", roleKey: "owner", status: "active" };
+    const selectionRequired = (memberships) => ({
+      body: JSON.stringify({ type: "account-selection-required", selectionToken: "synthetic-selection", memberships }),
+    });
+
+    it("signs in to the platform-admin account", async () => {
+      const fixture = await startAdminRetryServer({
+        [signInPath]: (attempt) =>
+          attempt === 1 ? selectionRequired([sellerMembership, platformMembership]) : undefined,
+      });
+      const chosen = [];
+      fixture.server.prependListener("request", (request) => {
+        if (request.url !== signInPath) return;
+        let body = "";
+        request.on("data", (chunk) => (body += chunk));
+        request.on("end", () => chosen.push(JSON.parse(body).accountId));
+      });
+      const result = await runAdminRetrySmoke(fixture);
+      expect(result.code, result.stderr).toBe(0);
+      expect(chosen).toEqual([undefined, "acc_platform"]);
+      expect(fixture.requests.at(-1).authorization).toBe(`Bearer ${syntheticSessionToken}`);
+    });
+
+    it.each([
+      { count: 0, memberships: [sellerMembership] },
+      { count: 2, memberships: [platformMembership, { ...platformMembership, accountId: "acc_other" }] },
+    ])("fails without choosing when $count memberships are platform-admin", async ({ count, memberships }) => {
+      const fixture = await startAdminRetryServer({ [signInPath]: () => selectionRequired(memberships) });
+      const result = await runAdminRetrySmoke(fixture);
+      expectRetryCount(result, fixture, signInPath, 1, false);
+      expect(result.stderr).toContain(`${count} memberships are platform-admin, expected exactly 1.`);
+      expect(result.stderr).not.toContain("synthetic-selection");
+    });
+
+    it("fails when naming the account still starts no session", async () => {
+      const fixture = await startAdminRetryServer({ [signInPath]: () => selectionRequired([platformMembership]) });
+      const result = await runAdminRetrySmoke(fixture);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("admin sign-in did not return a session token.");
+      expect(fixture.requests.filter((request) => request.path === signInPath)).toHaveLength(2);
+    });
+  });
+
+  it("asks for no signed-in read where production has no marketplace platform", async () => {
+    const fixture = await startAdminRetryServer();
+    const result = await runAdminRetrySmoke(fixture, { topologyMode: "production-platform-disabled" });
+    expect(result.code, result.stderr).toBe(0);
+    const paths = new Set(fixture.requests.map((request) => request.path));
+    expect(ADMIN_DEPLOYED_SIGNED_IN_READS.filter((read) => paths.has(read.path))).toEqual([]);
+  });
+
+  it.each(ADMIN_DEPLOYED_SIGNED_IN_READS)("fails when $path does not recognize the session", async ({ id, path }) => {
+    const fixture = await startAdminRetryServer({ [path]: () => ({ status: 401, contentType: "application/json" }) });
+    const result = await runAdminRetrySmoke(fixture);
+    expectRetryCount(result, fixture, path, 3, false);
+    expect(result.stderr).toContain(`${id} ${path}`);
+  });
+
+  it("fails when a signed-in read succeeds without its answer", async () => {
+    const [{ id, path, answerKey }] = ADMIN_DEPLOYED_SIGNED_IN_READS;
+    const fixture = await startAdminRetryServer({ [path]: () => ({ body: "null" }) });
+    const result = await runAdminRetrySmoke(fixture);
+    expectRetryCount(result, fixture, path, 1, false);
+    expect(result.stderr).toContain(`${id} ${path} did not answer with '${answerKey}'.`);
+  });
+
   it("admin API retry: body disposal — cancellation rejection cannot yield success", async () => {
     const fixture = await startAdminRetryServer({
       [authProbePath]: (attempt) =>
@@ -849,7 +965,7 @@ describe("public route smoke workflow composition", () => {
     },
     {
       name: "non-platform workflow",
-      changedFiles: [".github/workflows/review-cadence-digest.yml"],
+      changedFiles: [".github/workflows/public-docs-stale-review.yml"],
       reached(scope) {
         return scope.workflowLintRequired;
       },
@@ -944,6 +1060,20 @@ describe("platform smoke landing web opt-out", () => {
     expect(fixture.requests).toEqual(["/api/health/ready", "/api/public-presence/waitlist"]);
     expect(result.stderr).toContain("waitlist signup did not return");
     expect(result.code).toBe(1);
+  });
+
+  it.each([
+    { status: "joined", code: 1 },
+    { status: "already-joined", code: 0 },
+  ])("ends with $code when a waitlist answer without a receipt says $status", async ({ status, code }) => {
+    const fixture = await startCompositionServer({ waitlistAnswer: { id: "wls_smoke", version: 1, status } });
+    const result = await runPlatformSmoke(fixture.baseUrl, {
+      env: { ...landingOnlyEnv, SMOKE_LANDING_WEB: "absent", SMOKE_WRITE_WAITLIST: "true" },
+    });
+
+    expect(fixture.requests).toEqual(["/api/health/ready", "/api/public-presence/waitlist"]);
+    expect(result.stderr.includes("waitlist signup did not return")).toBe(code === 1);
+    expect(result.code, result.stderr).toBe(code);
   });
 
   it("refuses any other SMOKE_LANDING_WEB value before requesting anything", async () => {

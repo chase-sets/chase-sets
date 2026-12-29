@@ -4,6 +4,7 @@ import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repository";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { withDraftArchiveCheck } from "../../../support/authoring-support/draft-archive";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import {
   CatalogDomainError,
@@ -112,8 +113,17 @@ export type CatalogItemPublicationReadinessDto = Readonly<{
   retryable: boolean;
 }>;
 
+/** What a draft still needs before its display identity matters. */
+export type CatalogItemPublicationPreconditionDto = Readonly<{
+  code: "blueprint-missing" | "blueprint-inactive" | "fields-missing";
+  missing_fields: readonly Readonly<{ field_id: string; name: string }>[];
+}>;
+
 export type CatalogItemDetailWithPublicationReadiness = CatalogItemDetailRow &
-  Readonly<{ display_identity_publication: CatalogItemPublicationReadinessDto }>;
+  Readonly<{
+    display_identity_publication: CatalogItemPublicationReadinessDto &
+      Readonly<{ precondition: CatalogItemPublicationPreconditionDto | null }>;
+  }>;
 
 export class CatalogItemPublicationError extends CatalogDomainError {
   public readonly code: Exclude<CatalogItemPublicationReasonCode, "publication-precondition">;
@@ -283,6 +293,9 @@ export type CatalogItemServices = Readonly<{
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
+// The attention queue names the fields a draft lacks with the check that publishing uses.
+export { fieldName as catalogItemPublicationFieldName, publicationPreconditionForRow };
+
 export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemServices {
   const aggregateRuntime = createAggregateCommandHandler({
     eventStore: deps.eventStore,
@@ -294,7 +307,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
   const commandHandler = createCatalogItemCommandHandler(
     deps,
     aggregateRuntime.repository,
-    aggregateRuntime.commandHandler,
+    withDraftArchiveCheck({ ...aggregateRuntime, db: deps.db, kind: "item", archive: "ArchiveCatalogItem" }),
   );
   const detachPromotionTargetReferences = async (input: {
     itemId: string;
@@ -330,7 +343,7 @@ export function createCatalogItemRuntime(deps: CatalogRuntimeDeps): CatalogItemS
         readyStatus: "active",
         command: { type: "ArchiveCatalogItem" },
         streamId: (id) => `catalog.item-${id}`,
-        blockedReason: (status) => `Only active Catalog Items can be archived. Current status: ${status}.`,
+        blockedReason: (status) => `Only active Catalog Items can be archived in bulk. Current status: ${status}.`,
       },
     ],
     commandHandler,
@@ -419,6 +432,7 @@ function createCatalogItemCommandHandler(
       blueprint_id: blueprintId,
       blueprint_status: blueprint?.blueprint_status ?? null,
       blueprint_field_rules: blueprint?.blueprint_field_rules ?? null,
+      blueprint_field_names: blueprint?.blueprint_field_names ?? null,
       field_values: loaded.state.fieldValues,
     });
     if (precondition) {
@@ -516,10 +530,42 @@ async function getCatalogItemDetailWithReadiness(
   const readiness = await publicationReadinessForRows(deps, rows)
     .then((result) => result.get(itemId))
     .catch(() => undefined);
+  const item: CatalogItemPublicationIdentityRow["item"] | undefined = rows.get(itemId)?.item;
+  const blueprint = item?.blueprint_id
+    ? await getCatalogItemPublicationBlueprint(deps.db, item.blueprint_id).catch(() => undefined)
+    : null;
+  const read = item !== undefined && blueprint !== undefined;
 
   return {
     ...detail,
-    display_identity_publication: readinessDto(readiness ?? unavailableReadiness()),
+    display_identity_publication: {
+      ...readinessDto((read && readiness) || unavailableReadiness()),
+      precondition:
+        read && detail.status === "draft"
+          ? preconditionDto({
+              status: detail.status,
+              blueprint_id: item.blueprint_id,
+              blueprint_status: blueprint?.blueprint_status ?? null,
+              blueprint_field_rules: blueprint?.blueprint_field_rules ?? null,
+              blueprint_field_names: blueprint?.blueprint_field_names ?? null,
+              field_values: item.field_values,
+            })
+          : null,
+    },
+  };
+}
+
+function preconditionDto(row: PublicationPreconditionRow): CatalogItemPublicationPreconditionDto | null {
+  const precondition = publicationPreconditionForRow(row);
+  if (!precondition || precondition.code === "not-draft") {
+    return null;
+  }
+  return {
+    code: precondition.code,
+    missing_fields: precondition.missingFieldIds.map((fieldId) => ({
+      field_id: fieldId,
+      name: fieldName(row.blueprint_field_names, fieldId),
+    })),
   };
 }
 
@@ -864,12 +910,16 @@ function classifyBulkPublishCandidate(
   };
 }
 
-function publicationPreconditionForRow(
-  row: Pick<
-    BulkPublishCatalogItemRow,
-    "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "field_values"
-  >,
-): Readonly<{ reason: string; missingFieldIds: readonly string[] }> | null {
+type PublicationPreconditionRow = Pick<
+  BulkPublishCatalogItemRow,
+  "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "blueprint_field_names" | "field_values"
+>;
+
+function publicationPreconditionForRow(row: PublicationPreconditionRow): Readonly<{
+  code: "not-draft" | CatalogItemPublicationPreconditionDto["code"];
+  reason: string;
+  missingFieldIds: readonly string[];
+}> | null {
   const requiredFieldIds = requiredFieldIdsFromBlueprint(row.blueprint_field_rules);
   const populatedFieldIds = new Set(
     asArray<FieldValue>(row.field_values)
@@ -879,18 +929,37 @@ function publicationPreconditionForRow(
   const missingFieldIds = requiredFieldIds.filter((fieldId) => !populatedFieldIds.has(fieldId));
 
   if (row.status !== "draft") {
-    return { reason: "Only draft Catalog Items can be bulk published.", missingFieldIds: [] };
+    return { code: "not-draft", reason: "Only draft Catalog Items can be bulk published.", missingFieldIds: [] };
   }
   if (!row.blueprint_id) {
-    return { reason: "Catalog Item requires a blueprint before publish.", missingFieldIds: [] };
+    return {
+      code: "blueprint-missing",
+      reason: "Catalog Item requires a blueprint before publish.",
+      missingFieldIds: [],
+    };
   }
   if (row.blueprint_status !== "active") {
-    return { reason: "Catalog Item blueprint must be active before publish.", missingFieldIds: [] };
+    return {
+      code: "blueprint-inactive",
+      reason: "Catalog Item blueprint must be active before publish.",
+      missingFieldIds: [],
+    };
   }
   if (missingFieldIds.length > 0) {
-    return { reason: `Missing required field values: ${missingFieldIds.join(", ")}.`, missingFieldIds };
+    const missingFields = missingFieldIds.map((fieldId) => fieldName(row.blueprint_field_names, fieldId));
+    return {
+      code: "fields-missing",
+      reason: `Missing required field values: ${missingFields.join(", ")}.`,
+      missingFieldIds,
+    };
   }
   return null;
+}
+
+/** What a person calls a field. One that has no name, or is gone, keeps its id. */
+function fieldName(names: unknown, fieldId: string): string {
+  const name = (names as Readonly<Record<string, unknown>> | null)?.[fieldId];
+  return (typeof name === "string" && name.trim()) || `unnamed field (${fieldId})`;
 }
 
 function requiredFieldIdsFromBlueprint(fieldRules: unknown): string[] {
@@ -1070,7 +1139,7 @@ async function editBulk(
       candidates.push({
         ...candidate,
         outcome: "failed",
-        reason: error instanceof Error ? error.message : "Bulk edit failed.",
+        reason: error instanceof CatalogDomainError ? error.message : "Bulk edit failed.",
       });
       completed += 1;
       await options.onProgress?.({
@@ -1207,8 +1276,10 @@ function commandForBulkEdit(
         type: "RemoveCatalogItemFromCategory",
         categoryId: operation.categoryId as CategoryId,
       };
-    case "setTags":
     case "mergeTags":
+      // Merged with the tags the item has when it is written, not those read when the job began.
+      return { type: "MergeCatalogItemTags", tags: operation.tags };
+    case "setTags":
     case "clearTags":
       return {
         type: "SetCatalogItemTags",

@@ -71,17 +71,22 @@ pub type Event = (&'static str, Value);
 pub struct Sold<'a> {
     pub shipment: &'a str,
     pub label: &'a str,
-    pub tracking: &'a str,
+    /// None for a label that got no number.
+    pub tracking: Option<&'a str>,
 }
 
 impl<'a> Sold<'a> {
     /// From a purchase's stored answer or an unused label's void, which name it alike.
     pub fn read(of: &'a Value) -> Option<Self> {
         let named = |field: &str| of.get(field).and_then(Value::as_str);
+        let tracking = of.get("trackingIdentifier").filter(|of| !of.is_null());
         Some(Self {
             shipment: named("providerShipmentId")?,
             label: named("providerLabelId")?,
-            tracking: named("trackingIdentifier")?,
+            tracking: match tracking {
+                Some(tracking) => Some(tracking.as_str()?),
+                None => None,
+            },
         })
     }
 }
@@ -211,12 +216,17 @@ impl Shipment {
             let kept = tracking.chars().filter(|c| !js::is_whitespace(*c));
             kept.collect::<String>().to_uppercase()
         };
-        let tracking = plain(sold.tracking);
+        let tracking = sold.tracking.map(plain).filter(|own| !own.is_empty());
         self.parcel.as_deref() == Some(sold.shipment)
             || self.label.as_deref() == Some(sold.label)
             || self.labels.iter().any(|own| own == sold.label)
-            || (!tracking.is_empty()
-                && self.tracking.as_deref().map(plain).as_ref() == Some(&tracking))
+            || (tracking.is_some() && self.tracking.as_deref().map(plain) == tracking)
+    }
+
+    /// Whether it says already how the refund of its label ended, as the carrier's own
+    /// message about it does.
+    pub fn refund_decided(&self) -> bool {
+        matches!(self.standing, Standing::Voided | Standing::Rejected)
     }
 
     /// What a bought label records, from the answer stored with its operation, and when
@@ -228,7 +238,8 @@ impl Shipment {
         bought: &Value,
     ) -> Result<Option<(Vec<Event>, String)>, Halt> {
         let at = bought.get("purchasedAt").and_then(Value::as_str);
-        let (Some(sold), Some(at)) = (Sold::read(bought), at) else {
+        let sold = Sold::read(bought).filter(|sold| sold.tracking.is_some());
+        let (Some(sold), Some(at)) = (sold, at) else {
             return Err(Halt::Poisoned);
         };
         if self.knows(&sold) {
@@ -327,7 +338,7 @@ impl Shipment {
         let status = answer.get("refundStatus").and_then(Value::as_str);
         let status = status.filter(|status| *status == "submitted" || decided(status));
         let status = status.ok_or(Halt::Poisoned)?;
-        if matches!(self.standing, Standing::Voided | Standing::Rejected) {
+        if self.refund_decided() {
             return Ok(Vec::new());
         }
         let label = voided_label(request, label)?;

@@ -15,6 +15,12 @@ import {
 } from "../../features/payments/api/webhook-transaction";
 import { createCardDeclineStore } from "../../features/payments/api/card-decline-store";
 import { createRefundRuntime } from "../../features/refunds/api/runtime";
+import { createPaymentsOrderCancellationRefundEffectDecider } from "../../features/refunds/integrations/ordering/order-cancellation-refund-effect-projection";
+import { createPaymentsSupportRefundEffectDecider } from "../../features/refunds/integrations/support/support-refund-effect-projection";
+import {
+  listOverdueWaitingRefundEffects,
+  takeUpWaitingRefundEffects,
+} from "../../features/refunds/integrations/refund-effect-waits";
 import type { PaymentProcessorGateway, PaymentProcessorPublicConfig } from "@chase-sets/payment-processing";
 import type { BalanceCreditResolver } from "../../features/payments/api/balance-credit-resolver";
 import type { CheckoutProcessingFeePolicyResolver } from "../../features/payments/api/checkout-processing-fee-policy-resolver";
@@ -23,6 +29,7 @@ import type { ProviderModeObservation } from "../../features/payments/api/contra
 import type { ListingPhotoDelivery } from "../request-support/listing-evidence";
 import {
   createWalletFundingRuntime,
+  type PrepaidBalanceSwitch,
   type WalletFundingEligibilityResolver,
   type WalletFundingServices,
 } from "../../features/wallet-funding/api/runtime";
@@ -37,6 +44,7 @@ import {
 
 export type PaymentsServiceOptions = Readonly<{
   prepaidRefundAuthority?: PrepaidRefundAuthority;
+  prepaidBalanceSwitch?: PrepaidBalanceSwitch;
   walletFundingEligibilityResolver?: WalletFundingEligibilityResolver;
   evidenceWindowDisposition?: Pick<
     EvidenceWindowDispositionOptions,
@@ -61,6 +69,8 @@ export type PaymentsServices = Readonly<{
   evidenceWindowCorrelation?: import("@chase-sets/evidence-window-provider-write").ProviderWriteCorrelation;
   payments: ReturnType<typeof createPaymentRuntime>;
   refunds: ReturnType<typeof createRefundRuntime>;
+  /** Decides the refunds that waited on a read model, and says how many it looked at. */
+  takeUpWaitingRefundDecisions: () => Promise<number>;
   publicConfig: PaymentProcessorPublicConfig;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
@@ -115,6 +125,7 @@ export function createPaymentsServices(
     pool,
     processorGateway,
     prepaidRefundAuthority: options.prepaidRefundAuthority,
+    prepaidBalanceSwitch: options.prepaidBalanceSwitch,
     walletFundingEligibilityResolver: options.walletFundingEligibilityResolver,
     checkoutProcessingFeePolicyResolver: options.checkoutProcessingFeePolicyResolver,
     resolveLimits: async () => (await policies.resolvePolicy(walletFundingLimitsPolicy)).value,
@@ -128,7 +139,12 @@ export function createPaymentsServices(
     processorGateway,
     notificationOutbox,
     runPaymentTransaction,
+    pool,
   });
+  const refundEffectDeciders = [
+    createPaymentsOrderCancellationRefundEffectDecider(db, refunds),
+    createPaymentsSupportRefundEffectDecider(db, refunds),
+  ];
   const payments = createPaymentRuntime({
     cardDeclineStore: createCardDeclineStore(pool),
     runWebhookTransaction: createPaymentWebhookRunner(pool, eventStore),
@@ -146,6 +162,7 @@ export function createPaymentsServices(
     notificationOutbox,
     webhookTelemetry: options.webhookTelemetry,
     listingPhotoDelivery: options.listingPhotoDelivery,
+    refundEffectWaits: { listOverdue: () => listOverdueWaitingRefundEffects(db) },
   });
 
   return {
@@ -159,6 +176,7 @@ export function createPaymentsServices(
     }),
     payments,
     refunds,
+    takeUpWaitingRefundDecisions: () => takeUpWaitingRefundEffects(pool, refundEffectDeciders),
     publicConfig: processorGateway.getPublicConfiguration(),
     projectors: [...payments.projectors, ...refunds.projectors, ...walletFunding.projectors, ...policies.projectors],
     evidenceWindowCorrelation: options.evidenceWindowCorrelation,

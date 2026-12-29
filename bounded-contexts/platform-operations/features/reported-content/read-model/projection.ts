@@ -22,6 +22,19 @@ type ReportSummary = {
 };
 
 /**
+ * Applies the queue's facts one transaction at a time. The worker runs the three subscriptions
+ * together, and a refresh reads and writes every target of one owner. Row locks do not cover a
+ * target another transaction has not committed yet, so two reports could each miss the other's
+ * earlier decisions, and each transaction also holds the realtime outbox's lock while it waits
+ * for the other's pages. Taken before any page, this lock rules out both.
+ */
+async function lockQueue(db: PgQueryable) {
+  await db.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended('platform-operations:reported-content-queue-projection', 0))",
+  );
+}
+
+/**
  * Queues one report against its target. Redelivery of a known report id is a no-op.
  * A row that so far holds
  * only an early-delivered action takes its report times from its first report.
@@ -32,6 +45,7 @@ async function projectReport(
   report: ReportSummary,
   recordedAt: string,
 ) {
+  await lockQueue(db);
   await db.query(
     `INSERT INTO platform_operations_reported_content_queue_pages (
        target_type,
@@ -136,6 +150,7 @@ export function buildMarketplaceReportedContentProjectionHandlers(db: PgQueryabl
     "marketplace.listing.operator-unlisted": async (event) => {
       const listingId = event.streamId.replace("marketplace.listing-", "");
       const { listingEnforcement } = parseMarketplaceListingOperatorUnlistedPayload(event.data);
+      await lockQueue(db);
       await db.query(
         `UPDATE platform_operations_reported_content_queue_pages
          SET status = CASE WHEN last_action_at IS NULL OR last_action_at <= $2::timestamptz THEN 'manually-unlisted' ELSE status END,
@@ -154,6 +169,7 @@ export function buildMarketplaceReportedContentProjectionHandlers(db: PgQueryabl
       const listingId = event.streamId.replace("marketplace.listing-", "");
       const data = parseMarketplaceListingAutoUnlistedPayload(event.data);
 
+      await lockQueue(db);
       // Provenance always records; the status yields to an operator action recorded later.
       await db.query(
         `UPDATE platform_operations_reported_content_queue_pages
@@ -200,6 +216,7 @@ export function buildPlatformOperationsReportedContentProjectionHandlers(db: PgQ
   return {
     "platform-operations.reported-content.acknowledged": async (event) => {
       const data = parseReportedContentAcknowledgement(event.data);
+      await lockQueue(db);
       await db.query(
         `INSERT INTO platform_operations_reported_content_queue_pages
         (target_type, target_id, status, report_count, first_reported_at, last_reported_at, updated_at, response_acknowledgements)
@@ -223,6 +240,7 @@ export function buildPlatformOperationsReportedContentProjectionHandlers(db: PgQ
     "platform-operations.reported-content.action-recorded": async (event) => {
       const data = parsePlatformOperationsReportedContentActionRecordedPayload(event.data);
 
+      await lockQueue(db);
       // An action that replays before its target's first report holds a report-less row
       // (never a queue item) until the report lands. An older action never overwrites a
       // newer one, and its status never overwrites a later automatic unlisting.

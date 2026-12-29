@@ -1,15 +1,8 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { SellerCheckoutReadinessOwner } from "../domain/contract";
 import { parseShippingOwner, SellerShippingError } from "../domain/shipping-setup";
-import type { SellerShippingSetupServices } from "./runtime";
-
-const anonymousContext: EventStoreContext = {
-  tenantId: "tnt_fulfillment" as TenantId,
-  audit: { performedByUserId: "usr_fulfillment_system" as UserId, forAccountId: "acc_fulfillment_system" as AccountId },
-};
+import { fulfillmentSystemContext, type SellerShippingSetupServices } from "./runtime";
 
 export function createSellerShippingSetupRoutes(services: SellerShippingSetupServices) {
   const app = new Hono<AuthenticatedApiEnv>();
@@ -21,6 +14,7 @@ export function createSellerShippingSetupRoutes(services: SellerShippingSetupSer
     "/account/seller-shipping-setup",
     "/guest/seller-shipping-setup",
     "/operations/seller-shipping-support",
+    "/operations/accounts/:accountId/seller-shipping-support",
   ])
     app.use(path, noStore);
   app.onError((error, c) => {
@@ -58,7 +52,7 @@ export function createSellerShippingSetupRoutes(services: SellerShippingSetupSer
       } catch {
         throw new SellerShippingError("invalid-input");
       }
-      const context = mode === "guest" ? anonymousContext : c.get("context");
+      const context = mode === "guest" ? fulfillmentSystemContext : c.get("context");
       if (!context) throw new SellerShippingError("forbidden");
       return c.json(await services.saveSetup(key, input, context));
     };
@@ -68,6 +62,9 @@ export function createSellerShippingSetupRoutes(services: SellerShippingSetupSer
   app.put("/account/seller-shipping-setup", save("account"));
   app.put("/guest/seller-shipping-setup", save("guest"));
 
+  app.get("/operations/accounts/:accountId/seller-shipping-support", async (c) =>
+    c.json(await services.readSupport(c.get("actor"), c.req.param("accountId"))),
+  );
   app.post("/operations/seller-shipping-support", async (c) => {
     const context = c.get("context");
     if (!context || !c.get("actor")) throw new SellerShippingError("forbidden");

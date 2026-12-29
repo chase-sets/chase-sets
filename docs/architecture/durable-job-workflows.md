@@ -56,6 +56,8 @@ Replayable create-style jobs must also store the deterministic target id they wi
 
 Large single-parent jobs should use context-owned work-unit tables when one runner turn cannot use available worker capacity. The parent durable job remains the public SSE/status aggregate. Work units store deterministic unit ids, small private payloads, claim owner, fencing token, claim expiry, attempt count, and terminal outcome. Lane runners claim units with `FOR UPDATE SKIP LOCKED`; parent progress and event append are recorded in the same transaction as the unit terminal transition.
 
+Keep what one unit writes to its parent the same size however many units there are. While another unit is open, add one to the stored count under the parent's row lock, and store no result. The unit that leaves none open reads them all once and stores the complete result. Progress events carry counts, and only the final event carries the result.
+
 Same-job parallelism must have two budgets:
 
 - Workflow active-claim cap: limits total active units for one durable workflow so it cannot consume the worker job group.
@@ -79,7 +81,7 @@ Event streams must use `text/event-stream`, must honor `Last-Event-ID`, and must
 
 Bounded-context job SSE routes must pass the store `waitForEvents` hook into `createDurableJobEventStream`; the structure check rejects new bounded-context durable job routes that omit this hook.
 
-Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. The Postgres limiter maintains bounded counter rows for global and per-key counts; production can use the Redis limiter when stream churn is high.
+Every durable job SSE stream is subject to the shared stream limiter. Routes should pass a stable authenticated account or actor key as `streamLimitKey`; proxy IP headers are only a fallback. When the limiter is exhausted the route returns `429 too_many_durable_job_streams`; clients should retry with backoff and reconnect with the last received event id. A stream whose lease could not be renewed before it expired ends, because it is no longer counted; clients reconnect the same way. The Postgres limiter counts the unexpired leases, in total and per key, while it holds a lock on the global counter row; production can use the Redis limiter when stream churn is high.
 
 ## Worker Shape
 
@@ -104,6 +106,17 @@ Retention belongs outside hot execution. Workers run the `durable-jobs.retention
 The native projection host can run the same job, off unless `WORKER_NATIVE_JOBS` names `durable-jobs.retention` (see [Projection operations](../runbooks/projection-operations.md)). It runs each table's cleanup as a task in a transaction of its own (Inventory's two import ledgers are one task with two statements), so a failed one leaves the others to run, where the TypeScript job starts every context's cleanup at once. A statement may take 10 seconds, and no task starts once the pass has used 20. The next pass starts with a different task, so what one pass left is reached. A failed task leaves the run uncompleted, and the pass names it in the worker's log. `deployables/platform-worker/native/src/projections/durable_jobs.rs` lists the tables, which `deployables/platform-worker/__tests__/native-durable-job-retention.test.ts` holds to the contexts' own cleanup.
 
 Scheduled jobs can remain scheduled triggers, but a manual operator trigger should enqueue a durable job when it needs visible progress or provider durability.
+
+A lane can also run natively, on `postgres::lane` in `infrastructure/bounded-context-runtime/native-projection-runner`. Discovery's three Google Shopping lanes, Catalog's bulk authoring and source observation lanes, Inventory's import lane and Pricing's recommendation lane can, off unless `WORKER_NATIVE_JOBS` names them (see [Projection operations](../runbooks/projection-operations.md)). Such a lane takes the same lane lease and claims from the same tables, so the two workers take turns while both know the lane. A native lane works in passes of a few seconds instead of staying with a job until it ends:
+
+- Every transaction renews the claim before it writes, and saves how far the job has come together with what it did.
+- A job that outlasts a pass keeps its claim and its attempt for the next one. Its `claim_owner_id` then starts with `parked:`. The work must therefore resume from what it saved. On its last attempt the owner also ends in `~last` and `attempt_count` reads 9 until that pass, so that a lane that finds its claim run out claims the job instead of failing it.
+- A worker that is told to stop gives its claims back, and once its last passes have ended also what a pass had kept for the next one. A job claimed whole gets its attempt back with that. A unit does not, as in the TypeScript store. Without that (a host that failed, or ran out of its 5 seconds for it) such a claim goes on at the lane's next native pass, or is free to the TypeScript lane after 2 minutes, with one more attempt counted.
+- After a lost claim or a crash nothing more is written, and the attempt counts. After a lost lease only what a call outside the database did is still recorded.
+- An error that may pass puts the work back with the store's backoff. One that will not fails it in the lane's own words, never in the database's.
+- A job claimed whole has 10 attempts, errors that may pass included. A unit's store sets no limit, and while a unit waits so does the rest of its job, because units are worked in their order. So the native lane sets one: an error that may pass fails the unit on its 100th attempt, after about an hour and a half, and so does a claim that was lost ten times in a row. Only an open repricing request never fails it.
+- A write that an open repricing request has reserved rolls back, the reservation is settled and the write runs once more, on the same attempt.
+- A pass that finds nothing to claim ends the open jobs whose units have all ended, for the kinds its workflow names and with the outcome it gives (`Lane::reconcile`).
 
 ## Current Durable Job Surfaces
 

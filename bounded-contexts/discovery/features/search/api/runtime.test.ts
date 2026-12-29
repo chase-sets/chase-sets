@@ -18,7 +18,7 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     let lexicalReads = 0;
     const db = interpretationDb((sql) => {
-      if (sql.startsWith("SELECT * FROM (")) {
+      if (sql.startsWith("SELECT *, (")) {
         lexicalReads++;
         return Array.from({ length: count }, (_, i) => ({
           catalog_item_id: `synthetic-lexical-${i}`,
@@ -63,7 +63,7 @@ describe("Discovery search runtime telemetry", () => {
   it.each([false, true])("bounded recovery outcomes: corrected, interpreted=%s", async (interpreted) => {
     const recordSearchQuery = vi.fn();
     const db = interpretationDb((sql, values) => {
-      if (sql.startsWith("SELECT * FROM") && values.some((value) => String(value).includes("| charizard")))
+      if (sql.startsWith("SELECT *, (") && values.some((value) => String(value).includes("| charizard")))
         return [{ catalog_item_id: "synthetic-corrected" }];
       return [];
     });
@@ -105,7 +105,7 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     const listReads: string[] = [];
     const db = interpretationDb((sql) => {
-      if (sql.startsWith("SELECT * FROM (")) {
+      if (sql.startsWith("SELECT *, (")) {
         listReads.push(sql);
         return sql.includes("OFFSET $") ? [] : [{ catalog_item_id: "synthetic-fresh" }];
       }
@@ -153,7 +153,7 @@ describe("Discovery search runtime telemetry", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const db = interpretationDb((sql) =>
-        sql.startsWith("SELECT * FROM (")
+        sql.startsWith("SELECT *, (")
           ? [{ catalog_item_id: "PRIVATE_ITEM_SENTINEL", title: "PRIVATE_TITLE_SENTINEL" }]
           : [],
       );
@@ -196,7 +196,7 @@ describe("Discovery search runtime telemetry", () => {
             }
             return { rows: [{ literal: false, prefix: false, candidates: ["charizard"] }] as Row[], rowCount: 1 };
           }
-          if (sql.startsWith("SELECT * FROM") && values.includes("(chraizard | charizard)")) {
+          if (sql.startsWith("SELECT *, (") && values.includes("(chraizard | charizard)")) {
             if (fault === "corrected-row-query") {
               faultCalls++;
               throw failure;
@@ -277,7 +277,7 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     const embed = vi.fn(async () => ({ vectors: [[1]], totalTokens: 1 }));
     const db = interpretationDb((sql, values) =>
-      sql.startsWith("SELECT * FROM") && values.includes("dim_seed_grade") ? [{ catalog_item_id: "zard-psa-10" }] : [],
+      sql.startsWith("SELECT *, (") && values.includes("dim_seed_grade") ? [{ catalog_item_id: "zard-psa-10" }] : [],
     );
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db },
@@ -583,6 +583,32 @@ describe("Discovery search runtime telemetry", () => {
       expect(services.searchEmbeddings).toBeDefined();
     },
   );
+  it("answers every different search with text results while asking the provider within its limit", async () => {
+    const fetchRequest = vi.fn<typeof fetch>(async () =>
+      Response.json({ data: [{ index: 0, embedding: Array.from({ length: 1_024 }, () => 1) }] }),
+    );
+    vi.stubGlobal("fetch", fetchRequest);
+    const recordSearchQuery = vi.fn();
+    const services = createDiscoveryServices(deps().db as never, {
+      notificationOutbox: {} as never,
+      searchEmbeddingConfig: { apiKey: "fake-key", rolloutValue: "on", rescueValue: "on" },
+      searchTelemetry: { recordSearchQuery },
+    });
+    const { searchItems } = services.items.search;
+    for (let i = 0; i < 100; i++) {
+      await expect(searchItems({ search: `nothing like ${"x".repeat(i + 1)}` })).resolves.toMatchObject({
+        retrievalMode: "lexical",
+      });
+    }
+    await Promise.all(Array.from({ length: 50 }, (_, i) => searchItems({ search: `at once ${"y".repeat(i + 1)}` })));
+    expect(fetchRequest).toHaveBeenCalledTimes(60);
+    const outcomes = recordSearchQuery.mock.calls.map(([signal]) => signal.queryEmbeddingOutcome);
+    expect(outcomes.filter((outcome) => outcome === "loaded")).toHaveLength(60);
+    expect(outcomes.filter((outcome) => outcome === "over-limit")).toHaveLength(90);
+    expect(recordSearchQuery).toHaveBeenLastCalledWith(
+      expect.objectContaining({ outcome: "success", queryEmbeddingWaiterDurationMs: 0 }),
+    );
+  });
   it.each([
     ["fresh", undefined, "fresh"],
     [
@@ -679,7 +705,7 @@ describe("Discovery search runtime Query Vocabulary", () => {
     const db: PgQueryable = {
       query: async <Row>(sql: string, values: readonly unknown[] = []) => {
         bindings.push(...values);
-        const page = sql.startsWith("SELECT * FROM (") ? rows(sql) : [];
+        const page = sql.startsWith("SELECT *, (") ? rows(sql) : [];
         return { rows: page as Row[], rowCount: page.length };
       },
     };

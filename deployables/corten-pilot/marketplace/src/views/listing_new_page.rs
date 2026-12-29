@@ -1,6 +1,6 @@
 //! Create listing's page (marketplace's `MarketplaceListingCreatePage`): the header with Back to
-//! listings, then one form. Its left column is the product (the catalog search and its matches,
-//! or the chosen item and its options), the price, the quantity and, for an account without its
+//! listings, then one form. Its left column is the product (the seller's stock as it is, the catalog
+//! search and its matches, or the chosen item and its options), the price, the quantity and, for an account without its
 //! Listing stock, the ship-from address; the right is the photos and the ones the item still
 //! needs. The seller's own stock and the buyer limits fold under them, then the three buttons and
 //! what the price would pay.
@@ -10,15 +10,25 @@
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
-use platform::buttons::{ghost, outline, primary};
+use platform::{
+    buttons::{ghost, outline, primary},
+    callout::Callout,
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
+};
 
-use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{
+    Fold, on_public,
+    photo_checks::PhotoChecks,
+    printing_line::PrintingLine,
+    product_options::{named_options, options_text},
+    take_home_line::TakeHomeLine,
+};
 use crate::{
-    api::{SupplyItem, TermsPreview},
+    api::{Dimension, SupplyItem, TermsPreview},
     app::url,
-    items,
-    listing_new::{Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
-    text::{ListingNewMsg, Pilot},
+    items::{self, Picks},
+    listing_new::{self, Catalog, Intent, ListingFields, NewListingScreen, OPTION, PICTURES, STOCK, USD},
+    text::{InventoryMsg, ListingNewMsg, Pilot},
 };
 
 corten::script::script!(pub mod handlers = "listing_new.js");
@@ -45,6 +55,9 @@ pub struct ProductId;
 /// The photos the inventory item needs.
 #[derive(Id)]
 pub struct ReadinessId;
+/// What a refused form says of an option that was not chosen, by its dimension.
+#[derive(Id)]
+struct MissingOptionId<'a>(&'a str);
 /// What the price would pay.
 #[derive(Id)]
 pub struct FeesId;
@@ -86,17 +99,16 @@ fn inventory_label(t: ListingNewMsg, item: &SupplyItem) -> String {
 
 /// The page: the header, then the form.
 #[component(css)]
-pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Render {
+pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
     let f = ListingFields::FIELDS;
     let back = url::SellerListings::default().href();
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.page_seller()}</p>
-                <h1 class={Title}>{t.page_create_listing()}</h1>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={&back} label={t.page_back_to_listings()} />
+                <h1 class={PageTitle {}}>{t.page_create_listing()}</h1>
                 <p class={Muted}>{t.page_choose_a_product_price_and_quantity()} " " {t.page_list_without_managing_inventory()}</p>
             </div>
-            <a class={outline()} href={&back}>{t.page_back_to_listings()}</a>
         </header>
         <form
             id={ListingFormId}
@@ -128,7 +140,7 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                 </div>
             </div>
             <div class={Columns}>
-                <ProductPart t={t} p={p} screen={screen} />
+                <ProductPart t={t} p={p} m={m} screen={screen} />
                 <div class={Column}>
                     <PhotosPart t={t} screen={screen} />
                     <ReadinessPart t={t} p={p} screen={screen} />
@@ -137,10 +149,10 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
             <div class={Guidance}>
                 <p class={Muted}>{t.guidance_description()}</p>
                 <p class={Links}>
-                    <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
+                    <a href={&on_public("/help/buying/community-guidelines-and-enforcement")}>
                         {t.guidance_community_guidelines()}
                     </a>
-                    <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
+                    <a href={&on_public("/contact")}>{t.guidance_contact_support()}</a>
                 </p>
             </div>
             // What the price pays is read before the buttons that create the listing, not under them.
@@ -154,11 +166,11 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
 
 /// The parts a `GET` of the form or a refused create redraws in place, as a patch.
 #[component(css = NewListingPage)]
-pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
+pub fn NewListingParts<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Patch {
     html! {
         <FormRefusalPart t={t} p={p} screen={screen} />
         <NoticePart t={t} p={p} screen={screen} />
-        <ProductPart t={t} p={p} screen={screen} />
+        <ProductPart t={t} p={p} m={m} screen={screen} />
         <PhotosPart t={t} screen={screen} />
         <ReadinessPart t={t} p={p} screen={screen} />
         <ActionsPart t={t} screen={screen} />
@@ -190,14 +202,15 @@ fn PhotosPart<'a>(t: ListingNewMsg, screen: &'a NewListingScreen) -> impl Patch 
     }
 }
 
-/// A refusal and the recovery steps. The form error supplies its own alert.
+/// A refusal and the recovery steps. The form error supplies its own alert, and takes the focus as
+/// no field does.
 #[component(css = NewListingPage)]
 fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
     let draft = screen.draft_saved.as_deref().map(|id| crate::seller_listing::at(id, None, None).href());
     html! {
         <div id={ListingFormRefusalId} class={FormRefusal}>
             if !screen.errors.is_empty() {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1" autofocus={screen.errors.form().is_some()}>
                     <p class={Strong}>
                         {if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}
                     </p>
@@ -222,20 +235,20 @@ fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> i
     html! {
         <div id={NoticeMessageId} class={NoticeMessage}>
             if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="danger">
+                <div class={Callout::DANGER}>
                     <p class={Strong}>{p.listing_new_check_title()}</p>
                     <p>{notice}</p>
                 </div>
             }
             if let Some(item) = selected {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_advanced_inventory_selected()}</p>
                     <p>{inventory_label(t, item)}</p>
                     <p>{t.page_the_listing_will_use_this_inventory()}</p>
                 </div>
             }
             if screen.blocks_creation() {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={Strong}>{t.page_shipping_measure_missing()}</p>
                     <p>{t.error_shipping_measure_missing()}</p>
                 </div>
@@ -246,14 +259,19 @@ fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> i
 
 /// The product, price, quantity, ship-from, and the advanced inventory and limits.
 #[component(css = NewListingPage)]
-fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Patch {
+fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Patch {
     let f = ListingFields::FIELDS;
     let e = screen.errors.within(ListingFormId);
     let d = &screen.draft;
     let stocked = !d.inventory_item_id.is_empty();
     html! {
         <div id={ProductId} class={Column}>
-            <CatalogPicker t={t} p={p} screen={screen} />
+            <input type="hidden" name={f.stock_shown} value={screen.selected().map_or("", |item| item.item_id.as_str())}>
+            if let Some(item) = screen.selected() {
+                <ChosenStock p={p} screen={screen} item={item} />
+            } else {
+                <CatalogPicker t={t} p={p} m={m} screen={screen} />
+            }
             <div class={Grid}>
                 <label class={Field}>
                     <span class={Label}>{p.listing_new_price()}</span>
@@ -404,9 +422,49 @@ fn ProductPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> 
     }
 }
 
+/// The seller's stock the listing is made from: its options are what it is, not a choice. An item
+/// chosen before it goes along unseen, for a seller who leaves the stock again.
+#[component(css = NewListingPage)]
+fn ChosenStock<'a>(p: Pilot, screen: &'a NewListingScreen, item: &'a SupplyItem) -> impl Render {
+    let f = ListingFields::FIELDS;
+    let d = &screen.draft;
+    let facts = if item.selected_options.is_empty() { Vec::new() } else { named_options(item.product_summary.as_deref()) };
+    html! {
+        <div class={Picker}>
+            if !d.catalog_item_id.is_empty() {
+                <input type="hidden" name={f.catalog_item_id} value={&d.catalog_item_id}>
+                for (dimension, option) in &d.options {
+                    <input type="hidden" name={format!("{OPTION}{dimension}")} value={option}>
+                }
+            }
+            <div class={Chosen}>
+                <div>
+                    <p class={Strong}>{item.item_title.as_deref().unwrap_or(&item.catalog_catalog_item_id)}</p>
+                    if let Some(subtitle) = item.item_subtitle.as_ref().filter(|s| !s.trim().is_empty()) {
+                        <p class={Muted}>{subtitle}</p>
+                    }
+                    if !facts.is_empty() {
+                        <dl class={Facts}>
+                            for (name, value) in facts {
+                                <div>
+                                    <dt>{name.unwrap_or(p.inventory_options())}</dt>
+                                    <dd>{value}</dd>
+                                </div>
+                            }
+                        </dl>
+                    }
+                </div>
+                <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
+                    {p.listing_new_change_item()}
+                </button>
+            </div>
+        </div>
+    }
+}
+
 /// The catalog search and its matches, or the chosen item and its options.
 #[component(css = NewListingPage)]
-fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> impl Render {
+fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, m: InventoryMsg, screen: &'a NewListingScreen) -> impl Render {
     let f = ListingFields::FIELDS;
     let d = &screen.draft;
     let status = match &screen.catalog {
@@ -416,6 +474,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
         Catalog::Failed => Some(t.page_catalog_item_lookup_failed()),
         Catalog::Chosen { .. } => None,
     };
+    let missing = |dimension: &Dimension, picks: &Picks| screen.refused && listing_new::unchosen(dimension, picks);
     html! {
         <div class={Picker}>
             if let Catalog::Chosen { item, picks, reset } = &screen.catalog {
@@ -426,37 +485,51 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                         if let Some(subtitle) = &item.subtitle {
                             <p class={Muted}>{subtitle}</p>
                         }
+                        <PrintingLine printing={item.printing()} said={item.subtitle.as_deref()} lead={false} />
                     </div>
                     <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
                         {p.listing_new_change_item()}
                     </button>
                 </div>
+                // Not twice: a listing refused for this says it at the top of the form.
+                if screen.catalog.inactive() && screen.errors.form() != Some(m.list_catalog_item_not_active()) {
+                    <div class={Callout::WARNING}><p>{m.list_catalog_item_not_active()}</p></div>
+                }
                 if *reset {
-                    <div class={Banner} data-tone="warning"><p>{t.page_product_options_changed()}</p></div>
+                    <div class={Callout::WARNING}><p>{t.page_product_options_changed()}</p></div>
                 }
                 if let Some(schema) = &item.product_schema {
                     <div class={Grid}>
                         for dimension in items::active_dimensions(schema, picks) {
-                            <label class={Field}>
-                                <span class={Label}>{&dimension.dimension_name}</span>
-                                <select
-                                    name={format!("{OPTION}{}", dimension.dimension_id)}
-                                    data-redraw
-                                    required={dimension.required}
-                                >
-                                    if !picks.contains_key(&dimension.dimension_id) {
-                                        <option value="" selected>{t.page_choose_product_option()}</option>
-                                    }
-                                    for option in items::ordered_options(dimension) {
-                                        <option
-                                            value={&option.option_id}
-                                            selected={picks.get(&dimension.dimension_id) == Some(&option.option_id)}
-                                        >
-                                            {items::option_label(option)}
-                                        </option>
-                                    }
-                                </select>
-                            </label>
+                            <div class={Field}>
+                                <label class={Field}>
+                                    <span class={Label}>{&dimension.dimension_name}</span>
+                                    <select
+                                        name={format!("{OPTION}{}", dimension.dimension_id)}
+                                        data-redraw
+                                        required={dimension.required}
+                                        aria-invalid={missing(dimension, picks).then_some("true")}
+                                        aria-describedby={missing(dimension, picks).then_some(MissingOptionId(&dimension.dimension_id))}
+                                    >
+                                        if !picks.contains_key(&dimension.dimension_id) {
+                                            <option value="" selected>{t.page_choose_product_option()}</option>
+                                        }
+                                        for option in items::ordered_options(dimension, picks) {
+                                            <option
+                                                value={&option.option_id}
+                                                selected={picks.get(&dimension.dimension_id) == Some(&option.option_id)}
+                                            >
+                                                {items::option_label(option)}
+                                            </option>
+                                        }
+                                    </select>
+                                </label>
+                                if missing(dimension, picks) {
+                                    <p id={MissingOptionId(&dimension.dimension_id)} class="field-error">
+                                        {p.listing_new_choose_option(&dimension.dimension_name)}
+                                    </p>
+                                }
+                            </div>
                         }
                     </div>
                     <p>
@@ -511,6 +584,11 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                                     if let Some(about) = item.subtitle.as_ref().filter(|s| !s.trim().is_empty()).or(item.category.as_ref()) {
                                         <p class={Muted}>{about}</p>
                                     }
+                                    <PrintingLine
+                                        printing={item.card_variant.as_deref()}
+                                        said={item.subtitle.as_deref()}
+                                        lead={false}
+                                    />
                                 </div>
                                 <button
                                     class={outline()}
@@ -519,6 +597,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                                     value={&item.catalog_item_id}
                                     formmethod="get"
                                     formnovalidate
+                                    aria-label={&format!("{}: {}", p.listing_new_choose(), item.identity())}
                                 >
                                     {p.listing_new_choose()}
                                 </button>
@@ -537,7 +616,7 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
     html! {
         <div id={ReadinessId} class={Column}>
             if let Some(readiness) = &screen.readiness {
-                <div class={Banner} data-tone={if readiness.ready { "success" } else { "warning" }}>
+                <div class={if readiness.ready { Callout::SUCCESS } else { Callout::WARNING }}>
                     if readiness.ready {
                         <p class={Strong}>{t.evidence_ready_title()}</p>
                         <p>{t.evidence_ready_description()}</p>
@@ -552,7 +631,7 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                 </div>
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             } else {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     if screen.draft.inventory_item_id.is_empty() {
                         <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
                         <p>{t.evidence_readiness_select_inventory()}</p>
@@ -649,15 +728,15 @@ fn Fees<'a>(t: ListingNewMsg, p: Pilot, preview: &'a TermsPreview) -> impl Rende
 pub fn ListingAccessRequired<'a>(t: ListingNewMsg, back: &'a str) -> impl Render {
     let sign_in = url::SignIn { ask: crate::sign_in::Ask::back_to(back) };
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.route_account_access()}</p>
-                <h1 class={Title}>{t.route_account_access_required_title()}</h1>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.route_account_access()}</p>
+                <h1 class={PageTitle {}}>{t.route_account_access_required_title()}</h1>
                 <p class={Muted}>{t.route_account_access_required_description()}</p>
             </div>
         </header>
         <section class={Group} aria-labelledby="next-step-title">
-            <h2 id="next-step-title" class={PartTitle}>{t.route_next_step()}</h2>
+            <h2 id="next-step-title" class={PartTitle {}}>{t.route_next_step()}</h2>
             <p>{t.route_use_an_account_with_listing_access()}</p>
             <p class={Actions}>
                 <a class={primary()} href={&sign_in}>{t.route_use_a_different_account()}</a>

@@ -776,11 +776,15 @@ const marketplaceReportSubmittedKeys = [
 
 /**
  * Reads a stored Marketplace Report. The record is closed to the twelve keys every
- * historical report carries; the reason vocabulary stays Marketplace-owned, so any
- * nonempty reason is returned unchanged.
+ * historical report carries and the `recovery` record Marketplace adds for its own
+ * use to a report sent as an attempt, which is not returned; the reason vocabulary
+ * stays Marketplace-owned, so any nonempty reason is returned unchanged.
  */
 export function parseMarketplaceReportSubmittedPayload(value: unknown): MarketplaceReportSubmittedPayload {
-  const input = listingEnforcementRecord(value, "Marketplace Report");
+  const { recovery, ...input } = listingEnforcementRecord(value, "Marketplace Report");
+  if (recovery !== undefined) {
+    listingEnforcementRecord(recovery, "Marketplace Report recovery");
+  }
   if (
     Reflect.ownKeys(input).length !== marketplaceReportSubmittedKeys.length ||
     marketplaceReportSubmittedKeys.some((key) => !Object.hasOwn(input, key))

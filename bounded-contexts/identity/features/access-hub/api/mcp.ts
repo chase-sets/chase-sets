@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   readMcpStringArgument,
@@ -5,8 +6,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
-import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
-import { accountAccessHubFocus, type AccessHubServices } from "./runtime";
+import { accountAccessHubFocus, accountAccessHubReader, type AccessHubServices } from "./runtime";
 
 export type AccessHubMcpHandlers = Readonly<{
   toolHandlers: Readonly<Record<string, McpToolHandler>>;
@@ -20,7 +20,7 @@ function requireOperator(actor: ResolvedActor | null): ResolvedActor {
 }
 
 function requireAccountAccess(actor: ResolvedActor, accountId: string) {
-  if (actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY && actor.accountId !== accountId) {
+  if (!actsAsPlatformAdmin(actor) && actor.accountId !== accountId) {
     throw new Error("The authenticated actor cannot manage this account.");
   }
 }
@@ -39,7 +39,7 @@ export function createAccessHubMcpHandlers(services: AccessHubServices): AccessH
       },
       scopedActor.userId,
     );
-    const hub = await services.getAccount(accountId, focus);
+    const hub = await services.getAccount(accountId, accountAccessHubReader(scopedActor), focus);
     if (!hub) throw new Error("Account not found.");
     return hub;
   };
@@ -47,7 +47,7 @@ export function createAccessHubMcpHandlers(services: AccessHubServices): AccessH
   const getUserAccountLink: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireOperator(actor);
     const userId = readMcpTypedIdArgument(args, "userId", "usr");
-    if (scopedActor.roleKey !== PLATFORM_ADMIN_ROLE_KEY && scopedActor.userId !== userId) {
+    if (!actsAsPlatformAdmin(scopedActor) && scopedActor.userId !== userId) {
       throw new Error("The authenticated actor cannot manage this user.");
     }
     return services.getUserAccountLink(userId);

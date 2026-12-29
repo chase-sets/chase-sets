@@ -3,10 +3,12 @@
 //! each, with their role and what it lets them do, Change role (folded) and Remove (a dialog that asks
 //! first); those removed, with Add back; the invitations still open, with Send again and Cancel; and
 //! the past ones, folded. An invitation the last write saved but could not email is named in a warning
-//! that points to its Send again. What the reader's own role may not do is not offered.
+//! that points to its Send again. What the reader's own role may not do is not offered, and who may
+//! not manage the team is told what is left out for them.
 use corten::{form::Within, prelude::*};
 use platform::{
     buttons::{outline, primary},
+    heading::SubTitle,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -14,11 +16,11 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, day, outcome, role_does, role_name, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome, role_does, role_name, to_account,
     },
     account_home_page::humanized,
-    fold::Fold,
     form_fields::{FormBody, FormChoice, FormField, FormFields, FormRefusal, Kind},
     record_card::{RecordCard, RecordList},
 };
@@ -27,6 +29,7 @@ use crate::{
     api::{AccountAction, Invitation, Membership},
     app::{MEMBERSHIPS_MANAGE, url},
     auth::Viewer,
+    clock::Clock,
     team::{Draft, Place, ROLES, TeamInput, TeamScreen, grantable},
     text::{Pilot, TeamMsg},
 };
@@ -64,7 +67,7 @@ impl<'a> May<'a> {
 
 /// The page.
 #[component(css)]
-pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamScreen) -> impl Render {
+pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a TeamScreen) -> impl Render {
     let may = May::of(viewer);
     let unsent = screen.unsent.as_deref().and_then(|id| unsent_words(p, &screen.invitations, id));
     let again = match &screen.said {
@@ -115,7 +118,11 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamSc
             </Fold>
         }
         if !people.is_empty() {
-            <RecordList id="team-people" title={p.account_pages_team_people()} about={None}>
+            <RecordList
+                id="team-people"
+                title={p.account_pages_team_people()}
+                about={(!may.manage).then(|| p.account_pages_team_left_out())}
+            >
                 for member in &people {
                     <MemberCard
                         p={p}
@@ -131,7 +138,7 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamSc
         if !pending.is_empty() {
             <RecordList id="team-invitations" title={p.account_pages_team_invitations()} about={None}>
                 for invitation in &pending {
-                    <InvitationCard p={p} invitation={invitation} may={may} said={&screen.said} />
+                    <InvitationCard p={p} clock={clock} invitation={invitation} may={may} said={&screen.said} />
                 }
             </RecordList>
         }
@@ -143,7 +150,8 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamSc
             </RecordList>
         }
         if !past.is_empty() {
-            <Fold title={p.account_pages_team_past()} note={None} open={false}>
+            let count = p.account_pages_team_past_count(past.len()).to_string();
+            <Fold title={p.account_pages_team_past()} note={Some(count.as_str())} open={false}>
                 <ul class={Past}>
                     for invitation in &past {
                         <li>
@@ -219,7 +227,7 @@ fn InviteForm<'a>(p: Pilot, roles: &'a [&'static str], draft: &'a Draft, held: b
                     <RoleChoice p={p} roles={roles} chosen={&i.role_key} errors={&e} />
                 </FormFields>
                 <section class={Roles} aria-labelledby="team-roles">
-                    <h3 id="team-roles">{p.account_pages_team_roles()}</h3>
+                    <h3 class={SubTitle {}} id="team-roles">{p.account_pages_team_roles()}</h3>
                     <dl>
                         for role in roles {
                             <div>
@@ -285,7 +293,7 @@ fn MemberCard<'a>(p: Pilot, member: &'a Membership, you: bool, only_owner: bool,
                     </form>
                 </Fold>
                 <RecordActions>
-                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} removes={true} />
+                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}
@@ -333,7 +341,7 @@ fn RemovedCard<'a>(p: Pilot, member: &'a Membership, may: May<'a>, said: &'a Sai
 /// Cancel. One past its expiry has neither: Identity refuses both, and takes a new invitation to the
 /// same email.
 #[component(css = TeamPage)]
-fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: &'a Said) -> impl Render {
+fn InvitationCard<'a>(p: Pilot, clock: Clock, invitation: &'a Invitation, may: May<'a>, said: &'a Said) -> impl Render {
     let f = TeamInput::FIELDS;
     let id = invitation.invitation_id.as_str();
     let open = invitation.open();
@@ -354,7 +362,7 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
         <RecordCard name={&invitation.email} retired={false} badges={badges}>
             <p class={About}>
                 if open {
-                    {p.account_pages_team_expires(&day(p, &invitation.expires_at))}
+                    {p.account_pages_team_expires(&clock.recorded_day(&invitation.expires_at))}
                 } else {
                     {p.account_pages_team_expired_about()}
                 }
@@ -373,7 +381,7 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
                             {p.account_pages_team_send_again()}
                         </button>
                     </form>
-                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} removes={true} />
+                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

@@ -4,6 +4,9 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { looseFolds } from "./closed-folds.mjs";
+import { plainFigures } from "./figures.mjs";
+import { rivalActions } from "./leading-actions.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -61,6 +64,16 @@ const PAGES = [
   ["projections", "/platform/projections", "projections-operator"],
   ["projections-operation", "/platform/projections?selected=op_run", "projections-operator"],
   ["projections-poison", "/platform/projections?selected=poison-event%3Aevt_1", "projections-operator"],
+  [
+    "projections-group",
+    "/platform/projections?selected=settlement%3Asettlement-fulfillment-source-projection",
+    "projections-operator",
+  ],
+  [
+    "projections-blocked",
+    "/platform/projections?selected=settlement-fulfillment-source-projection%3Afulfillment%3Av2%3Afulfillment.shipment-shp_1",
+    "projections-operator",
+  ],
   ["projections-reference", "/platform/projections/reference", "ops"],
   ["provider-connections", "/platform/provider-connections", "providers-admin"],
 
@@ -105,15 +118,22 @@ const PAGES = [
   ["items", "/catalog/catalog-items", "staff"],
   ["items-job", "/catalog/catalog-items?job=job_edit", "staff"],
   ["item", "/catalog/catalog-items/cat_box", "staff"],
+  ["item-full", "/catalog/catalog-items/cat_full", "staff"],
+  ["item-bare", "/catalog/catalog-items/cat_named_bare", "staff"],
+  ["item-bare-publish", "/catalog/catalog-items/cat_named_bare/publish", "staff"],
+  ["item-filling", "/catalog/catalog-items/cat_named_filling", "staff"],
+  ["item-filling-publish", "/catalog/catalog-items/cat_named_filling/publish", "staff"],
   ["coverage", "/catalog/scope-coverage", "staff"],
   ["coverage-scope", "/catalog/scope-coverage/scp_paf", "staff"],
   ["scopes", "/catalog/scopes", "staff"],
   ["scope", "/catalog/scopes/scp_paf", "staff"],
+  ["proposed-sets", "/catalog/scopes/proposed", "staff"],
   ["sync-batches", "/catalog/scopes/sync-batches", "staff"],
   ["sync-batch", "/catalog/scopes/sync-batches?batchId=ssb_1", "staff"],
   ["observation", "/catalog/source-observations/obs_card", "staff"],
   ["provider", "/catalog/providers/tcgplayer", "catalog-admin"],
   ["health", "/catalog/integrations/health", "staff"],
+  ["health-unread", "/catalog/integrations/health?providerKey=down", "staff"],
 ];
 
 const folder = new URL("../../../artifacts/corten-pilot/", import.meta.url);
@@ -122,9 +142,11 @@ const recorder = createVisualEvidenceRecorder({
   producer: "smoke-operator-pages",
 });
 const problems = [];
+const NARROWEST = 320;
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
- * edge of the box that scrolls or clips them, tables wider than their box, uneven rows. */
+ * edge of the box that scrolls or clips them, words broken in two, menu entries off the screen,
+ * parts in the page's margin, tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -159,6 +181,27 @@ function measure({ phone, scope }) {
       if (cut || Math.max(...spills) > 1) found.push(`cut or spilling words: ${name(el)}`);
     }
   }
+  const entries = phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : [];
+  // The bar is fixed, so an entry past the screen's edge makes nothing scroll.
+  for (const el of entries) {
+    const { left, right } = el.getBoundingClientRect();
+    if (left < -1 || right > document.documentElement.clientWidth + 1)
+      found.push(`a menu entry off the screen: ${name(el)}`);
+  }
+  const whole = [...root.querySelectorAll('h1, [class*="badge__badge"]')].filter(visible);
+  for (const el of [...entries, ...whole]) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      // An email address or an id has to break somewhere, and a hyphen is a place to.
+      for (const word of walker.currentNode.data.matchAll(/(?<!\S)[^\s@]{1,20}(?!\S)/g)) {
+        if (word[0].includes("-")) continue;
+        const range = document.createRange();
+        range.setStart(walker.currentNode, word.index);
+        range.setEnd(walker.currentNode, word.index + word[0].length);
+        if (range.getClientRects().length > 1) found.push(`a word broken in two: ${word[0]}`);
+      }
+    }
+  }
   const inRows = [...root.querySelectorAll("td a, td select")].filter(visible);
   for (const el of new Set([...buttons, ...inRows])) {
     if (el.matches('[role="tab"]')) continue;
@@ -167,6 +210,26 @@ function measure({ phone, scope }) {
     if (!box || box === document.body || box === document.documentElement) continue;
     const [own, edge] = [el.getBoundingClientRect(), box.getBoundingClientRect()];
     if (own.right > edge.right + 1 || own.left < edge.left - 1) found.push(`past its box's edge: ${name(el)}`);
+  }
+  // The page's margin takes up to its own width of too much, so nothing scrolls and only the eye sees it.
+  const main = root.querySelector("main");
+  if (main) {
+    const [box, style] = [main.getBoundingClientRect(), getComputedStyle(main)];
+    const [start, end] = [box.left + parseFloat(style.paddingLeft), box.right - parseFloat(style.paddingRight)];
+    const parts =
+      "section, form, fieldset, header, footer, nav, aside, article, figure, details, div, dl, ul, ol, p, pre, table";
+    for (const el of [...main.querySelectorAll(parts)].filter(visible)) {
+      let held = el.parentElement;
+      while (held !== main && getComputedStyle(held).overflowX === "visible") held = held.parentElement;
+      if (held !== main || el.closest("dialog, [popover]")) continue;
+      // A message over the page, such as a toast, has no margin to keep.
+      let over = el;
+      while (over !== main && getComputedStyle(over).position !== "fixed") over = over.parentElement;
+      if (over !== main) continue;
+      const { left, right } = el.getBoundingClientRect();
+      if (right > end + 1 || left < start - 1)
+        found.push(`in the page's margin by ${Math.round(Math.max(right - end, start - left))}px: ${name(el)}`);
+    }
   }
   for (const table of [...root.querySelectorAll("table")].filter(visible)) {
     let box = table;
@@ -217,6 +280,11 @@ async function review(browser, width, theme) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth);
     if (wide > width + 1) problems.push(`${at}: scrolls sideways to ${wide}`);
     for (const found of await page.evaluate(measure, { phone, scope })) problems.push(`${at}: ${found}`);
+    const rivals = await rivalActions(page, scope === "body" ? "main" : scope);
+    if (rivals.length) problems.push(`${at}: more than one filled button: ${rivals.join(" | ")}`);
+    for (const figure of await plainFigures(page, scope)) problems.push(`${at}: not in the figures' face: ${figure}`);
+    for (const [title, spare] of await looseFolds(page.locator(scope)))
+      problems.push(`${at}: ${spare}px left under a closed fold: ${title}`);
     const picture = fileURLToPath(new URL(`operator-page-${name}-${theme}-${width}.png`, folder));
     // A picture of the whole page would draw the phone's fixed bar across its middle.
     const fullPage = scope === "body";
@@ -246,8 +314,8 @@ async function review(browser, width, theme) {
     }
     await page.evaluate(() => document.fonts.ready);
     await inspect(name, "body");
-    // A dialog is drawn alike in both themes, so each width opens it in one.
-    if (theme !== (phone ? "light" : "dark")) continue;
+    // A dialog is drawn alike in both themes, so each width opens it in one. The narrowest has only dark.
+    if (width !== NARROWEST && theme !== (phone ? "light" : "dark")) continue;
     if (await page.locator("dialog:modal").count()) continue;
     const dialogs = await page
       .locator('main button[command="show-modal"]:not([disabled])')
@@ -268,9 +336,45 @@ async function review(browser, width, theme) {
   console.log("Operator pages:", width, theme, PAGES.length);
 }
 
+/**
+ * Publish refused without a script: the page is drawn again from its top, and the form is far down
+ * it, so the browser has to go to the refusal by itself.
+ */
+async function refusedPublish(browser, width) {
+  const phone = width < 600;
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: phone ? 844 : 940 },
+    hasTouch: phone,
+    isMobile: phone,
+    colorScheme: "light",
+    reducedMotion: "reduce",
+    javaScriptEnabled: false,
+  });
+  await context.addCookies([
+    { name: "chase_sets_color_mode", value: "light", url: origin },
+    { name: "chase_sets_session", value: "staff", url: origin },
+  ]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto("/catalog/catalog-items/cat_named_untemplated");
+  await page.getByRole("button", { name: "Publish", exact: true }).first().click();
+  const publish = page.getByRole("dialog").getByRole("button", { name: "Publish", exact: true });
+  await Promise.all([page.waitForURL("**/publish"), publish.click()]);
+  const refusal = page.getByRole("alert").filter({ hasText: "the name buyers see" });
+  await expect(refusal, `the refused publish at ${width}`).toBeInViewport({ ratio: 1 });
+  const picture = fileURLToPath(new URL(`operator-page-refused-publish-light-${width}.png`, folder));
+  await page.screenshot({ path: picture });
+  await context.close();
+  console.log("Refused publish in view without a script:", width);
+}
+
 const browser = await chromium.launch();
 try {
+  for (const width of [390, 1280]) await refusedPublish(browser, width);
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
+  // The narrowest phone, once: what stacks, and the bar at the bottom.
+  await review(browser, NARROWEST, "dark");
   await recorder.write();
   for (const problem of problems) console.log("Problem:", problem);
   console.log("Operator pages drawn:", recorder.entries.length, "problems:", problems.length);

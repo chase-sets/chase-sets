@@ -43,19 +43,21 @@ mod reference_records;
 mod reference_types;
 mod scope_list;
 mod scope_page;
+mod scope_proposals;
 mod status_pill;
 mod sync_batches;
 mod validation;
 
+pub use crate::views::Pager;
 pub use attention_panel::{AttentionBanner, AttentionPanel, AttentionSheet, park_form};
 pub use blueprints::{
-    BlueprintForms, DimensionRulesDialog, FieldRulesDialog, OrderDialog, Set, SetRules, blueprint_actions, blueprint_list,
-    blueprint_page, blueprint_rows, blueprint_transitions,
+    AttachDialog, BlueprintForms, DimensionRulesDialog, FieldRulesDialog, OrderDialog, Set, SetRules, blueprint_actions,
+    blueprint_list, blueprint_page, blueprint_rows, blueprint_transitions,
 };
 pub use bulk_dialogs::{Candidates, JobDialog, PreviewDialog, Previewed, job_status};
-pub use bulk_rows::{Bar, BulkRows, SelectAll, SelectRow};
+pub use bulk_rows::{Bar, BulkRows, Create, PickRow, SelectAll, SelectRow};
 pub use categories::{CategoryForms, category_actions, category_list, category_page, category_rows, category_transitions};
-pub use components::{ComponentForms, component_list, component_page, component_rows};
+pub use components::{ComponentForms, DimensionRuleDialog, FieldRuleDialog, component_list, component_page, component_rows};
 pub use coverage::{coverage_inbox, coverage_page};
 pub use daily_page::{DailyPage, DailyRefusal, DailyRefusalId, EvidenceSheet, ImportPreflight, Signals, Stages};
 pub use detail_page::{
@@ -63,8 +65,8 @@ pub use detail_page::{
 };
 pub use dialog::{
     AttachForm, BlueprintForm, CatalogDialog, CategoryForm, ComponentForm, DimensionForm, DimensionRuleForm, DimensionRulesForm,
-    FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, RefRecordForm, RefTypeForm, ReorderForm,
-    TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
+    FieldForm, FieldRuleForm, FieldRulesForm, Input, Opens, OptionForm, OrderForm, Records, RefRecordForm, RefTypeForm,
+    ReorderForm, RuleNames, TemplateForm, Toasts, Trigger, option_matching, value_kinds, value_types,
 };
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
 pub use import_context::ImportContext;
@@ -75,14 +77,14 @@ pub use item_list::{
     item_list, item_live, item_operations, item_rows,
 };
 pub use item_page::{
-    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, Fold,
-    IdForm, ItemBack, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
-    item_page, item_transitions,
+    Assign, AssignDialog, AssignForm, ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices,
+    FieldDialog, FieldValueForm, ItemBack, ItemFold, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm,
+    ReferenceForm, RowForm, choice_label, item_page, item_transitions,
 };
 pub use job_status_filter::JobStatusFilter;
 pub use list_page::{
-    BlueprintRow, CategoryRow, ComponentRow, DimensionRow, Empty, FieldRow, Filters, ListPage, MoreFilters, Pager, Pick,
-    RefRecordRow, RefTypeRow, Search, Table, TemplateRow, TextFilter,
+    BlueprintRow, CategoryRow, ComponentRow, DimensionRow, Empty, FieldRow, Filters, ListPage, MoreFilters, Pick, RefRecordRow,
+    RefTypeRow, Search, Table, TemplateRow, TextFilter,
 };
 pub use observation_page::{ObservationPage, ReviewForm, observation_page};
 pub use operator_session::OperatorSession;
@@ -94,7 +96,8 @@ pub use reference_records::{
 };
 pub use reference_types::{RefTypeForms, ref_type_actions, ref_type_list, ref_type_page, ref_type_rows, ref_type_transitions};
 pub use scope_list::{ScopeRowView, scope_list};
-pub use scope_page::{AliasReviewPart, CoveragePart, InboxHeader, InboxRow, InboxTone, Refused, Rows, ScopePage, scope_page};
+pub use scope_page::{AliasReviewPart, CoveragePart, InboxHeader, InboxRow, InboxTone, Refused, ScopePage, scope_page};
+pub use scope_proposals::{ProposedSets, proposed_sets};
 pub use status_pill::{StatusPill, Tone, TonePill};
 pub use sync_batches::{SyncBatchPage, sync_batch_page};
 pub use validation::Validation;
@@ -109,6 +112,7 @@ pub const COMPONENTS: &[Component] = &[
     BulkRows,
     ScopeRowView,
     ScopePage,
+    ProposedSets,
     SyncBatchPage,
     ObservationPage,
     IntegrationsPage,
@@ -124,8 +128,8 @@ pub const COMPONENTS: &[Component] = &[
     PreviewDialog,
     ItemForm,
     ItemPage,
+    platform::fold::Fold,
     platform::ui::accordion::Accordion,
-    platform::ui::alert::Alert,
     platform::ui::card::Card,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,
@@ -236,12 +240,12 @@ pub mod ids {
         #[derive(Id, Clone, Copy)]
         pub struct ItemPublishDialogId;
         pub const PUBLISH_DIALOG: ItemPublishDialogId = ItemPublishDialogId;
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemBlueprintId;
-        pub const BLUEPRINT: ItemBlueprintId = ItemBlueprintId; // item-blueprint
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemBlueprintDialogId;
-        pub const BLUEPRINT_DIALOG: ItemBlueprintDialogId = ItemBlueprintDialogId;
+        /// Assign Blueprint and Assign Category (one type, since one form draws either): drawn by
+        /// the server when they are opened.
+        pub const BLUEPRINT: ItemId<'static> = ItemId("blueprint");
+        pub const BLUEPRINT_DIALOG: ItemId<'static> = ItemId("blueprint-dialog");
+        pub const CATEGORY: ItemId<'static> = ItemId("category");
+        pub const CATEGORY_DIALOG: ItemId<'static> = ItemId("category-dialog");
         /// Set Field Value: drawn by the server when it is opened (its lists are long).
         #[derive(Id, Clone, Copy)]
         pub struct ItemFieldId;
@@ -249,12 +253,6 @@ pub mod ids {
         #[derive(Id, Clone, Copy)]
         pub struct ItemFieldDialogId;
         pub const FIELD_DIALOG: ItemFieldDialogId = ItemFieldDialogId;
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemCategoryId;
-        pub const CATEGORY: ItemCategoryId = ItemCategoryId; // item-category
-        #[derive(Id, Clone, Copy)]
-        pub struct ItemCategoryDialogId;
-        pub const CATEGORY_DIALOG: ItemCategoryDialogId = ItemCategoryDialogId;
         #[derive(Id, Clone, Copy)]
         pub struct ItemMetadataId;
         pub const METADATA: ItemMetadataId = ItemMetadataId; // item-metadata
@@ -448,6 +446,13 @@ pub struct DimensionForms {
     pub open_option: Option<String>,
 }
 
+impl DimensionForms {
+    /// The options' forms that came back.
+    pub fn option_drafts(&self) -> impl Iterator<Item = &Draft<OptionInput>> {
+        self.add.iter().chain(self.option.iter().map(|(_, draft)| draft))
+    }
+}
+
 #[derive(Default)]
 pub struct FieldForms {
     pub edit: Option<Draft<FieldInput>>,
@@ -493,7 +498,6 @@ pub fn dimension_list<'a>(
     query: &'a url::DimensionQuery,
     screen: &'a ListScreen<Dimension>,
     create: Option<Draft<DimensionInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -538,7 +542,7 @@ pub fn dimension_list<'a>(
             <DimensionForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -549,7 +553,6 @@ pub fn field_list<'a>(
     query: &'a url::FieldQuery,
     screen: &'a ListScreen<Field>,
     create: Option<Draft<FieldInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -616,7 +619,7 @@ pub fn field_list<'a>(
             <FieldForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -671,7 +674,6 @@ pub fn dimension_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -682,7 +684,7 @@ pub fn dimension_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -728,7 +730,6 @@ pub fn field_rows<'a>(
                     }
                 </Table>
                 <Pager
-                    t={t}
                     p={p}
                     page={screen.page}
                     pages={screen.pages}
@@ -739,7 +740,7 @@ pub fn field_rows<'a>(
         };
         if manage {
             let bar = Bar { entity: title, action: &preview, total: screen.total, actions: &actions };
-            <BulkRows t={t} p={p} bar={bar} fields={()} more={()}>{body}</BulkRows>
+            <BulkRows t={t} p={p} bar={bar.into()} fields={()} more={()}>{body}</BulkRows>
         } else {
             <div id={ids::ROWS}>{body}</div>
         }
@@ -751,6 +752,7 @@ pub fn dimension_page<'a>(
     t: Cat,
     p: Pilot,
     d: &'a DimensionDetail,
+    names: &'a RuleNames,
     notice: Option<String>,
     forms: DimensionForms,
 ) -> impl Render + 'a {
@@ -775,7 +777,7 @@ pub fn dimension_page<'a>(
         (t.dimension_status(), dimension.status.clone()),
         (t.dimension_updated(), when(t, &dimension.updated_at)),
     ];
-    let count = t.dimension_option_count(d.options.len()).to_string();
+    let count = p.catalog_options(d.options.len()).to_string();
     let list = url::Dimensions::default().href();
     let (edit_action, lifecycle_action) = (url::DimensionEdit { id }.href(), url::DimensionLifecycle { id }.href());
     let (add_action, reorder_action) =
@@ -799,7 +801,7 @@ pub fn dimension_page<'a>(
             <Part title={t.dimension_options()} description={&count}>
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_OPTION_DIALOG} label={t.dimension_add_option()} secondary={false} />
+                        <Trigger dialog={ids::ADD_OPTION_DIALOG} label={t.dimension_add_option()} secondary />
                         if d.options.len() > 1 {
                             <Trigger dialog={ids::REORDER_DIALOG} label={t.dimension_reorder()} secondary />
                         }
@@ -809,6 +811,7 @@ pub fn dimension_page<'a>(
                     t={t}
                     p={p}
                     dimension={d}
+                    names={names}
                     editing={option.as_ref()}
                     refused={option_lifecycle.as_ref()}
                     open={open_option.as_deref()}
@@ -834,7 +837,7 @@ pub fn dimension_page<'a>(
                 open={add_open}
                 close={p.catalog_close()}
             >
-                <OptionForm t={t} id={ids::ADD_OPTION} action={&add_action} add form={&add} />
+                <OptionForm t={t} p={p} id={ids::ADD_OPTION} action={&add_action} add form={&add} names={names} />
             </CatalogDialog>
             <CatalogDialog
                 p={p}

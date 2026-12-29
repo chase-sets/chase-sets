@@ -483,6 +483,125 @@ describe("delegated projection wakes", () => {
       await pump.stop();
       expect(f.onFailure).not.toHaveBeenCalled();
     });
+    describe("with the native host's idle check", () => {
+      // What the check would read of the fixture's group, which vouches for it while that is so.
+      function vouched() {
+        const f = quietGroup();
+        const seen: { lines: readonly string[]; forMs: number }[] = [];
+        let vouches = true;
+        let askedAt = Number.NEGATIVE_INFINITY;
+        const stored = () => [
+          `group checkout ${f.binding.projectionName} 1 active ${f.state.generation} -`,
+          `head checkout ${f.state.head}`,
+          `member checkout ${f.binding.checkpointKey} ${f.state.position} ${f.state.marker} ${f.state.token} ${f.state.blocked} 0`,
+        ];
+        const unchanged = vi.fn(async (rest: (typeof seen)[number]) => {
+          seen.push(rest);
+          await new Promise((resolve) => setTimeout(resolve, Math.max(0, askedAt + 1_000 - Date.now())));
+          askedAt = Date.now();
+          return vouches && rest.lines.every((line) => stored().includes(line));
+        });
+        const start = (more: Partial<Parameters<typeof startProjectionDispatchPump>[0]> = {}) =>
+          startProjectionDispatchPump({
+            dispatch: f.dispatch,
+            workSignalStore: f.store.store,
+            pollIntervalMs: 1000,
+            onFailure: f.onFailure,
+            random: () => 0,
+            now: () => Date.now(),
+            idle: { unchanged },
+            ...more,
+          });
+        return { ...f, seen, stored, unchanged, start, vouch: (value: boolean) => (vouches = value) };
+      }
+      it("neither passes nor reads while the check vouches for the group, until its host is due a pass", async () => {
+        const f = vouched();
+        // The dispatcher's clock stands at 0, so its host is always due in five minutes.
+        const pump = f.start();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(f.passes()).toBe(2);
+        await vi.advanceTimersByTimeAsync(299_000);
+        expect([f.passes(), f.readHead.mock.calls.length]).toEqual([2, 0]);
+        expect(f.unchanged.mock.calls.length).toBeGreaterThan(290);
+        expect(f.unchanged.mock.calls.length).toBeLessThan(305);
+        expect(f.seen[0]).toEqual({ lines: f.stored(), forMs: IDLE_HOST_PASS_INTERVAL_MS });
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect([f.passes(), f.readHead.mock.calls.length]).toEqual([3, 0]);
+        expect(await pump.stop()).toBe(true);
+        expect(f.onFailure).not.toHaveBeenCalled();
+      });
+      it("applies a fact that sent no wake within the second", async () => {
+        const f = vouched();
+        const pump = f.start();
+        await vi.advanceTimersByTimeAsync(20_500);
+        f.state.head = 12n;
+        f.port.run.mockImplementationOnce(async () => f.applied(12n, 3));
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(f.port.run).toHaveBeenCalledTimes(2);
+        await pump.stop();
+        expect(f.onFailure).not.toHaveBeenCalled();
+      });
+      it("finds a group that changed while its sources are quiet as soon as without the check", async () => {
+        const f = vouched();
+        const recover = vi.fn(async () => {
+          f.state.recovery = false;
+          f.state.generation = "2";
+          return true;
+        });
+        const pump = f.start({ recover });
+        await vi.advanceTimersByTimeAsync(20_500);
+        f.state.recovery = true;
+        f.state.generation = "0";
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(recover).toHaveBeenCalledTimes(1);
+        await pump.stop();
+      });
+      it("reads the sources each second and passes every five while the check vouches for nothing", async () => {
+        const f = vouched();
+        f.vouch(false);
+        const pump = f.start();
+        // As the first test here counts them without the check.
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect([f.passes(), f.readHead.mock.calls.length]).toEqual([4, 8]);
+        await pump.stop();
+        expect(f.onFailure).not.toHaveBeenCalled();
+      });
+      it("keeps repeating the status it read while the check vouches for its counts", async () => {
+        const f = vouched();
+        const seen: number[] = [];
+        const pump = f.start({ onStatus: () => seen.push(Date.now()) });
+        await vi.advanceTimersByTimeAsync(1_000);
+        const start = seen.length;
+        await vi.advanceTimersByTimeAsync(298_000);
+        expect(f.passes()).toBe(2);
+        expect(seen.length - start).toBeGreaterThanOrEqual(9);
+        await pump.stop();
+      });
+      it("stops while the check does not answer, and polls on when it fails", async () => {
+        const f = vouched();
+        f.unchanged.mockRejectedValueOnce(new Error("down")).mockImplementation(() => new Promise<never>(() => {}));
+        const pump = f.start();
+        await vi.advanceTimersByTimeAsync(1_000);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(f.unchanged).toHaveBeenCalledTimes(2);
+        expect(f.readHead).toHaveBeenCalledTimes(1);
+        expect(await pump.stop()).toBe(true);
+        expect(f.onFailure).not.toHaveBeenCalled();
+      });
+      it("does not ask about a rebuild that a blocked stream holds open", async () => {
+        const f = vouched();
+        f.state.recovery = true;
+        const status = f.group.getStatus();
+        const recover = vi.fn(async (): Promise<boolean> => {
+          throw new ProjectionRebuildBlockedError(status);
+        });
+        const pump = f.start({ recover });
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(recover).toHaveBeenCalled();
+        expect(f.unchanged).not.toHaveBeenCalled();
+        await pump.stop();
+      });
+    });
     it("passes every second while any source of the group is past its checkpoint", async () => {
       const f = quietGroup();
       f.port.run.mockResolvedValue({ kind: "contended" });
@@ -994,6 +1113,8 @@ describe("delegated projection wakes", () => {
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("did not reset");
     f.port.recover.mockResolvedValueOnce({ kind: "failed" });
     await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("step failed");
+    f.port.recover.mockResolvedValueOnce({ kind: "failed", overran: true });
+    await expect(rebuild(new AbortController().signal, "rebuild")).rejects.toThrow("ran out of time on its host");
     // Once the rebuild started, a failed step fails the call but records the
     // start, so the caller's retry continues it as a recovery.
     const failed = { started: false };
@@ -1222,18 +1343,75 @@ describe("delegated projection wakes", () => {
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
+        random: () => 0,
         onFailure,
         recover,
         onRecovery: (outcome) => outcomes.push(outcome),
         onPass: (step) => steps.push(step),
       });
-      // Contended and failed attempts back off (1 s, then 2 s); a recovery polls at once.
+      // A contended attempt pauses for 2 polls or more, a failed one backs off (1 s); a recovery polls at once.
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
       expect(outcomes).toEqual(["contended", "failed", "recovered"]);
       expect(steps.slice(0, 2)).toEqual(["failed", "completed"]);
       expect(f.port.run).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("keeps asking for a contended recovery every few polls instead of backing off", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      f.state.recovery = true;
+      const asked: number[] = [];
+      let spread = 0;
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        random: () => spread,
+        onFailure: vi.fn(),
+        recover: async () => {
+          asked.push(Date.now() / 1_000);
+          if (asked.length === 6) spread = 1;
+          return false;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(22_500);
+      await pump.stop();
+      expect(asked).toEqual([0, 2, 4, 6, 8, 10, 16, 22]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("forgets the failures of an outage once a recovery finds the host only busy", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      const attest = f.port.attest.getMockImplementation()!;
+      f.port.attest.mockRejectedValue(new Error("connection refused"));
+      const failed: number[] = [];
+      const asked: number[] = [];
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        random: () => 0,
+        onFailure: () => failed.push(Date.now() / 1_000),
+        recover: async () => {
+          asked.push(Date.now() / 1_000);
+          return false;
+        },
+      });
+      await vi.advanceTimersByTimeAsync(64_000);
+      expect(failed).toEqual([0, 1, 3, 7, 15, 31, 63]);
+      f.port.attest.mockImplementation(attest);
+      f.state.recovery = true;
+      await vi.advanceTimersByTimeAsync(64_500);
+      await pump.stop();
+      expect(asked).toEqual([123, 125, 127]);
     } finally {
       vi.useRealTimers();
     }

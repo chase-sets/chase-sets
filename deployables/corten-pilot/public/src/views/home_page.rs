@@ -11,12 +11,14 @@
 //! Buy, the two forms' choices kept in step, the promo bar's turns, the sticky bars, the referrer
 //! in the forms, and the analytics events.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::{
     brand_mark::BrandMark,
     buttons::{outline, primary},
     glyphs,
     surface::{Elevation, Surface},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button as KitButton, ButtonSize, ButtonVariant},
         icon::Icon as KitIcon,
         motion::{Effect, Motion},
@@ -319,7 +321,9 @@ fn SampleOrder(t: HomeMsg) -> impl Render {
                         <th scope="row">{t.home_collection_total()}</th>
                         <td>{&split}</td>
                         <td>
-                            <span class={(Badge, Solid)} data-tone="success">{&together}</span>
+                            <span class={(Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }, Kept)}>
+                                {&together}
+                            </span>
                         </td>
                     </tr>
                 </tbody>
@@ -370,7 +374,7 @@ fn HeroCopy(t: HomeMsg, p: Pilot, variant: Variant, shown: bool) -> impl Render 
             <div class={Highlights} role="group" aria-label={p.home_highlights()}>
                 for (glyph, label, value) in highlights {
                     <div class={Highlight}>
-                        <span class={Chip}><KitIcon glyph={glyph} /></span>
+                        <span class={Mark}><KitIcon glyph={glyph} /></span>
                         <div class={HighlightLabel}>{label}</div>
                         <div class={HighlightValue}>{value}</div>
                     </div>
@@ -405,14 +409,14 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
         <div class={(Panel, hero.then_some(PanelHero))} id={id} data-panel={panel.as_str()}>
             if let Some(game) = prefill.filter(|_| hero) {
                 <p class={Prefill}>
-                    <span class={Badge} data-tone="info">{game}</span>
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                     <span class={Note}>{t.waitlist_game_prefill()}</span>
                 </p>
             }
             if let Some(sent) = sent {
-                <div class={Banner} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={BannerTitle}>{t.waitlist_error_title()}</p>
-                    <p class={BannerText}>{&sent.message}</p>
+                    <p>{&sent.message}</p>
                 </div>
             }
             <form
@@ -421,6 +425,7 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 action={&source.page_path}
                 aria-label={(!hero).then_some(t.waitlist_form_title())}
                 data-section={panel.section()}
+                data-repeat="waitlist"
                 on:formdata={handlers::fill(event, target)}
             >
                 <input type="hidden" name="panel" value={panel.as_str()}>
@@ -660,7 +665,7 @@ fn Fees(t: HomeMsg) -> impl Render {
                         <tr>
                             <th scope="row">{t.home_seller_economics_comparison_row_you_keep_label()}</th>
                             <td>
-                                <span class={(Badge, Solid)} data-tone="success">
+                                <span class={(Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }, Kept)}>
                                     {t.home_seller_economics_comparison_row_you_keep_chase_sets()}
                                 </span>
                             </td>
@@ -671,7 +676,12 @@ fn Fees(t: HomeMsg) -> impl Render {
                 </table>
             </div>
             <section class={Draft} data-section="founders_offer" aria-labelledby="founders-offer">
-                <h3 class={(Badge, DraftTitle)} data-tone="info" id="founders-offer">{t.home_founders_offer_title()}</h3>
+                <h3
+                    class={(Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }, DraftTitle)}
+                    id="founders-offer"
+                >
+                    {t.home_founders_offer_title()}
+                </h3>
                 <p class={Note}>{t.home_founders_offer_description()}</p>
                 <a
                     class={KitButton { variant: ButtonVariant::Link, size: ButtonSize::Sm }}

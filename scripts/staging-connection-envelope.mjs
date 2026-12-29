@@ -24,6 +24,7 @@ import {
 import {
   loadNativeJobs,
   nativeJobFurtherContexts,
+  nativeJobKeepsContextsOpen,
   nativeJobRunsApart,
 } from "../deployables/platform-worker/src/native-jobs.ts";
 
@@ -133,23 +134,32 @@ export function deriveWorkerWakeListeners({ baseValues, environmentValues, regis
  * search and picker projections and a single-source shared group (a source, the
  * target and control), and for a multi-source shared group one per source plus the
  * target and control. A group that opens further contexts' databases opens one of
- * them at a time, so it counts one more. Groups are parsed as the worker parses them, so an unknown,
- * repeated or host-less group is refused rather than counted as three.
+ * them at a time, so it counts one more. A listed job that shares their admission does
+ * the same, which makes three, unless it keeps its contexts open: then its own, the
+ * control plane and each further one until the pass ends. Groups and jobs are parsed as
+ * the worker parses them, so an unknown, repeated or host-less one is refused rather than
+ * counted as three.
  */
-export function nativeHostPassSessions(groups, native) {
-  const names = loadNativeProjectionGroups(groups, native ? "native" : "off");
+export function nativeHostPassSessions(groups, native, jobs = "") {
+  const host = native ? "native" : "off";
+  const keeping = loadNativeJobs(jobs, host).filter(
+    (name) => nativeJobKeepsContextsOpen(name) && !nativeJobRunsApart(name),
+  );
   return Math.max(
     3,
-    ...names.map((name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0)),
+    ...loadNativeProjectionGroups(groups, host).map(
+      (name) => sharedGroupSources(name).length + 2 + (sharedGroupFurtherContexts(name).length ? 1 : 0),
+    ),
+    ...keeping.map((name) => 2 + nativeJobFurtherContexts(name).length),
   );
 }
 
 /**
- * The direct sessions one admitted pass opens of a native job that runs apart (a
- * notification dispatcher, one that asks EasyPost or Voyage, or a long one), or none when
- * no job listed is one: its own context, the control plane and each further context, all
- * kept until the pass ends. These jobs hold an admission of their own beside the host's,
- * so this adds to it. Jobs are parsed as the worker parses them.
+ * The direct sessions one admitted pass opens of a native job that runs apart (one that
+ * waits on a server outside our databases, a lane of durable work or any other long one),
+ * or none when no job listed is one: its own context, the control plane and each further
+ * context, all kept until the pass ends. These jobs hold an admission of their own beside
+ * the host's, so this adds to it. Jobs are parsed as the worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
   const names = loadNativeJobs(jobs, native ? "native" : "off").filter(nativeJobRunsApart);
@@ -190,6 +200,14 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       databasePoolMax: Number(effectiveComponentEnv(values, environmentValues, "platform-api", "DATABASE_POOL_MAX")),
     });
   const workerStartupSource = readFileSync(resolve(repoRoot, "deployables/platform-worker/src/main.ts"), "utf8");
+  const nativeAdmissionSource = readFileSync(
+    resolve(repoRoot, "infrastructure/platform-runtime/native-projection-schedule/src/admission.rs"),
+    "utf8",
+  );
+  const nativeHostSource = readFileSync(
+    resolve(repoRoot, "deployables/platform-worker/native/src/bin/discovery-projections.rs"),
+    "utf8",
+  ).replace(/\s+/gu, " ");
   const categoryHostSource = readFileSync(
     resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
     "utf8",
@@ -210,10 +228,13 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
   );
   const advisorySteps = advisory.jobs["staging-advisory-evidence"].steps;
   const awaitStep = advisorySteps.find((step) => step.name === "Await staging scenario-seed Job termination");
-  const awaitRun = String(awaitStep?.run ?? "");
+  // staging-scenario-seed-cleanup.test.mjs covers what the script does with the Job, its pods and the worker.
+  const seedCleanup = "scripts/staging-scenario-seed-cleanup.mjs";
+  const seedCleanupSource = readFileSync(resolve(repoRoot, seedCleanup), "utf8");
   const advisoryResumesWorkerBeforeRbacRemoval =
-    awaitRun.includes("scenario-seed-release") &&
-    awaitRun.indexOf("scenario-seed-release") < awaitRun.indexOf("kubectl delete rolebinding,role,serviceaccount");
+    seedCleanupSource.includes('"scenario-seed-release"') &&
+    seedCleanupSource.indexOf('"scenario-seed-release"') <
+      seedCleanupSource.indexOf('"rolebinding,role,serviceaccount"');
   const seedEnv = manifest.spec.template.spec.containers[0].env;
   const groupFor = (workflow, job) => workflow.jobs[job]?.concurrency?.group ?? workflow.concurrency?.group;
   const doesNotCancel = (workflow, job) =>
@@ -326,27 +347,38 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
         'export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE = "projection-host-admission:"',
       ) &&
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, ),",
+        'port: admittedHostPort( timedHostPort( createCategoryProjectionSocket(() => input.host.socket), observe, ), input.admission, "category", ),',
       ) &&
       // The search projection, when the host serves it, holds the same admission.
       categoryHostSource.includes(
-        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, ),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => search.socket, "search"), observe, ), input.admission, "search", ),',
       ) &&
       // So does the Saved List picker projection.
       categoryHostSource.includes(
-        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, ),',
+        'port: admittedHostPort( timedHostPort( createProjectionSocket(() => picker.socket, "picker"), observe, ), input.admission, "picker", ),',
       ) &&
       // And every shared group, single- or multi-source.
       categoryHostSource.includes(
-        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
+        "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, name, ),",
       ) &&
       categoryHostSource.includes(
-        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, ),",
+        "port: admittedGroupPort( timedGroupPort( createGroupProjectionSocket( () => served.socket, name, binding.members.length, binding.members.map((member) => member.cascadeBudget ?? 0), ), observe, ), input.admission, name, ),",
       ) &&
       // The host's own start and restarts hold it too.
       categoryHostSource.includes("logger: input.logger, admission: { ...admission,") &&
       // The pass of a job that runs apart holds the second admission, every other job's the first.
-      categoryHostSource.includes("admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,") &&
+      categoryHostSource.includes(
+        'admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
+      ) &&
+      // A host that schedules its own groups takes the first admission itself, by the same lease
+      // name, for every group, step and job but those. Otherwise this worker takes it.
+      categoryHostSource.includes(
+        "scheduling ? { admission: HOST_ADMITS, hold: scheduling.hold(name) } : { admission, logger: input.logger };",
+      ) &&
+      nativeAdmissionSource.includes('format!("projection-host-admission:{runner}")') &&
+      nativeHostSource.includes("let runner = hosted[0].runner_name();") &&
+      nativeHostSource.includes("apart: false,") &&
+      nativeHostSource.includes("apart: host.apart,") &&
       categoryHostSource.includes(
         "const dispatchAdmission = createHostAdmission(leases, input.ownerId, { leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,",
       ) &&
@@ -386,14 +418,8 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       advisorySteps.indexOf(awaitStep) === advisorySteps.indexOf(seedStep) + 1 &&
       String(awaitStep.if ?? "").includes("always()") &&
       String(awaitStep.if ?? "").includes("steps.scenario_seed.outcome != 'skipped'") &&
-      awaitRun.includes("app.kubernetes.io/component=scenario-seed") &&
-      awaitRun.includes("kubectl get job") &&
-      awaitRun.includes("kubectl get pods") &&
-      awaitRun.includes('[ -z "$active" ]') &&
-      awaitRun.includes("--cascade=foreground --wait=true") &&
-      advisoryResumesWorkerBeforeRbacRemoval &&
-      awaitRun.includes("chase-sets.com/scenario-seed-job=${job}") &&
-      awaitRun.includes("kubectl delete rolebinding,role,serviceaccount"),
+      String(awaitStep.run ?? "").includes(`node ${seedCleanup} "$GITHUB_WORKSPACE"`) &&
+      advisoryResumesWorkerBeforeRbacRemoval,
     bootstrapQuiescesWorkers:
       bootstrap.job?.quiesce?.enabled === true && bootstrap.job.quiesce.targetComponents?.includes("platform-worker"),
     bootstrapBeforeRollout: bootstrap.job?.hook?.events?.includes("pre-upgrade"),
@@ -566,14 +592,20 @@ export function enforceStagingConnectionEnvelope(input) {
     steady: input.productionDispatchersPerWorker * input.productionWorkerPods,
     rolling: 2 * input.productionDispatchersPerWorker * input.productionWorkerPods,
   };
-  // One admitted holder across the fleet: a host pass (three sessions, or a
-  // multi-source shared group's sources plus target and control) or a starting
-  // worker's direct Settlement bootstrap pool. Workers are quiesced in bootstrap
-  // and advisory phases. A listed job that runs apart adds a second holder.
-  const hostPass = nativeHostPassSessions(input.nativeProjectionGroups ?? "", input.nativeCategoryHost);
+  // One admitted holder across the fleet: a host pass (three sessions, a
+  // multi-source shared group's sources plus target and control, or the contexts a
+  // listed job keeps open plus control) or a starting worker's direct Settlement
+  // bootstrap pool. Workers are quiesced in bootstrap and advisory phases. A listed
+  // job that runs apart adds a second holder.
+  const hostPass = nativeHostPassSessions(
+    input.nativeProjectionGroups ?? "",
+    input.nativeCategoryHost,
+    input.nativeJobs ?? "",
+  );
   const productionHostPass = nativeHostPassSessions(
     input.productionNativeProjectionGroups ?? "",
     input.productionNativeCategoryHost,
+    input.productionNativeJobs ?? "",
   );
   const dispatchPass = nativeDispatchPassSessions(input.nativeJobs ?? "", input.nativeCategoryHost);
   const productionDispatchPass = nativeDispatchPassSessions(

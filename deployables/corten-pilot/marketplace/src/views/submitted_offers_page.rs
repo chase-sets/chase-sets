@@ -9,15 +9,18 @@
 //!
 //! An offer's page: where it stands and the next step, then what was offered.
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
     buttons::{destructive, ghost, outline, primary},
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+    numeric_value::{MoneyDisplay, NumericValue},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         card::{CardPanel, CardSize, CardSurface},
+        chip::{Chip, Chips},
         dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
         empty_state::EmptyState,
     },
@@ -27,12 +30,15 @@ use super::{
     MarketFollowing,
     account_frame::{AccountHeader, Fact, FactList, LastWrite, RecordActions},
     market_following::{AutomaticPricesId, On},
+    printing_line::PrintingLine,
     product_options::options,
     record_card::{RecordCard, RecordList},
 };
 use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,
+    clock::Clock,
+    printing::named,
     submitted_offers::{LifecycleForm, OfferPlace, OfferScreen, OffersScreen, Place, STATUSES, actions},
     text::{Pilot, SubmittedOffersMsg, pilot},
 };
@@ -72,10 +78,10 @@ pub(super) fn money(p: Pilot, amount: &str, currency: &str) -> String {
 }
 
 /// What the buyer offered for each, or that it is not known.
-fn price(p: Pilot, offer: &SubmittedOffer) -> String {
+fn price(p: Pilot, offer: &SubmittedOffer) -> MoneyDisplay {
     match offer.price_currency_code.as_deref() {
-        Some(currency) if !offer.price_amount.is_empty() => money(p, &offer.price_amount, currency),
-        _ => p.submitted_offers_price_missing().to_owned(),
+        Some(currency) if !offer.price_amount.is_empty() => money(p, &offer.price_amount, currency).into(),
+        _ => MoneyDisplay::Fallback(p.submitted_offers_price_missing().to_owned()),
     }
 }
 
@@ -85,10 +91,6 @@ fn item_total(p: Pilot, offer: &SubmittedOffer) -> Option<String> {
     let each = platform::money::cents(&offer.price_amount)?;
     let quantity = i64::try_from(offer.quantity_requested).ok().filter(|q| *q > 1)?;
     Some(p.money(Decimal::new(i128::from(each.checked_mul(quantity)?), 2), currency).to_string())
-}
-
-fn date(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date(at, DateStyle::Medium).to_string())
 }
 
 /// A status's word; an unknown one as the API sent it.
@@ -162,17 +164,28 @@ impl Standing {
         }
     }
 
-    /// What a card says beyond the status, when the buyer needs to know more.
-    fn note(self, p: Pilot) -> Option<&'static str> {
+    /// What a card says beyond the status, when the buyer needs to know more. `ordered` is whether its
+    /// order is linked beside it.
+    fn note(self, p: Pilot, ordered: bool) -> Option<&'static str> {
         Some(match self {
             Standing::Following => p.submitted_offers_follows(),
             Standing::HeldPaused => p.submitted_offers_hold_paused(),
             Standing::HeldStopped => p.submitted_offers_hold_stopped(),
             Standing::Paused => p.submitted_offers_paused_about(),
-            Standing::Accepted => p.submitted_offers_accepted_about(),
+            Standing::Accepted => accepted_about(p, ordered),
             Standing::Open | Standing::Away | Standing::Withdrawn | Standing::Other => return None,
         })
     }
+}
+
+/// What an accepted offer needs next, with its order linked beside it or not.
+fn accepted_about(p: Pilot, ordered: bool) -> &'static str {
+    if ordered { p.submitted_offers_accepted_order_about() } else { p.submitted_offers_accepted_about() }
+}
+
+/// An order an accepted offer became.
+fn order_href(id: &str) -> String {
+    url::Purchase { id, after: Default::default() }.href()
 }
 
 /// The list. `back` is the way to the account's page, for who may open it.
@@ -180,6 +193,7 @@ impl Standing {
 pub fn SubmittedOffersPage<'a>(
     t: SubmittedOffersMsg,
     p: Pilot,
+    clock: Clock,
     screen: &'a OffersScreen,
     back: Option<(String, &'static str)>,
 ) -> impl Render {
@@ -196,9 +210,9 @@ pub fn SubmittedOffersPage<'a>(
         }
         <Filters t={t} screen={screen} />
         if screen.change {
-            <OffersForm t={t} p={p} screen={screen} />
+            <OffersForm t={t} p={p} clock={clock} screen={screen} />
         } else {
-            <Rows t={t} p={p} screen={screen} />
+            <Rows t={t} p={p} clock={clock} screen={screen} />
         }
         if let Some(following) = &screen.following {
             <MarketFollowing
@@ -211,20 +225,24 @@ pub fn SubmittedOffersPage<'a>(
         }
         // The counts and the rows again on each change to the account's offers
         // (`submitted_offers::live`).
-        <corten-live src={url::SubmittedOffersLive { place: screen.place.clone() }}></corten-live>
+        <corten-live src={&clock.keep(url::SubmittedOffersLive { place: screen.place.clone() }.href())}></corten-live>
     }
 }
 
+/// The item an offer is for, in words.
+pub fn item(offer: &SubmittedOffer) -> String {
+    named(&offer.item_title, offer.card_variant.as_deref())
+}
+
 /// The item a changed offer is for.
-fn title_of<'a>(screen: &'a OffersScreen, id: &str) -> Option<&'a str> {
-    let listed = screen.offers.items.iter().find(|o| o.offer_id == id).map(|o| o.item_title.as_str());
-    listed.or_else(|| screen.elsewhere.get(id).map(String::as_str))
+fn title_of(screen: &OffersScreen, id: &str) -> Option<String> {
+    screen.offers.items.iter().chain(&screen.elsewhere).find(|o| o.offer_id == id).map(item)
 }
 
 /// The offers in the form the bar and every card's change post, and the bar: how many are chosen
 /// (with the script), Pause, Resume, Withdraw (asked first) and Clear (the form's reset).
 #[component(css = SubmittedOffersPage)]
-fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Render {
+fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScreen) -> impl Render {
     let f = LifecycleForm::FIELDS;
     let here = url::SubmittedOffers { place: screen.place.clone() };
     let (form, count) = refs();
@@ -242,7 +260,7 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
         >
             // Enter in a box submits a form's first button: this one, which is off, not a card's Pause.
             <button type="submit" hidden disabled></button>
-            <Rows t={t} p={p} screen={screen} />
+            <Rows t={t} p={p} clock={clock} screen={screen} />
             <div class={Bar}>
                 <output ref={count} class={Count}></output>
                 <button class={(ghost(), Clear)} type="reset">{p.submitted_offers_clear()}</button>
@@ -282,10 +300,15 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
 }
 
 /// The parts of the list `<corten-live>` draws again.
-pub fn submitted_offers_live_parts<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Render + 'a {
+pub fn submitted_offers_live_parts<'a>(
+    clock: Clock,
+    t: SubmittedOffersMsg,
+    p: Pilot,
+    screen: &'a OffersScreen,
+) -> impl Render + 'a {
     html! {
         <Filters t={t} screen={screen} />
-        <Rows t={t} p={p} screen={screen} />
+        <Rows t={t} p={p} clock={clock} screen={screen} />
     }
 }
 
@@ -314,10 +337,10 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
     html! {
         <div id={OfferFiltersId}>
             if let Some(counts) = counts {
-                <nav class={Filter} aria-label={t.lifecycle_status_filter()} data-keep-place>
+                <nav class={Chips {}} aria-label={t.lifecycle_status_filter()} data-keep-place>
                     for status in statuses {
                         <a
-                            class={Choice}
+                            class={Chip {}}
                             id={OfferFilterId(status.unwrap_or("all"))}
                             href={url::SubmittedOffers { place: Place::of(status) }}
                             aria-current={if status == current { Some("page") } else { None }}
@@ -333,7 +356,7 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
 
 /// The offers under their status, or that there are none.
 #[component(css = SubmittedOffersPage)]
-fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Patch {
+fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScreen) -> impl Patch {
     let items = &screen.offers.items;
     // What a buyer can still act on comes first, then what became an order, then what is over.
     let order = ["submitted", "paused", "accepted", "withdrawn"];
@@ -350,7 +373,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
     html! {
         <div id={SubmittedRowsId}>
             if away {
-                <div class={Hidden}>
+                <div class={Apart}>
                     <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                         <strong>{p.submitted_offers_away_all()}</strong>
                         if screen.time_away {
@@ -362,15 +385,19 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
             if items.is_empty() {
                 match screen.place.status() {
                     None => {
-                        <EmptyState title={p.submitted_offers_empty_title()}>
-                            <p>{p.submitted_offers_empty_about()}</p>
-                            <p><a class={primary()} href={url::Home::default()}>{p.submitted_offers_empty_browse()}</a></p>
-                        </EmptyState>
+                        <div class={Apart}>
+                            <EmptyState title={p.submitted_offers_empty_title()}>
+                                <p>{p.submitted_offers_empty_about()}</p>
+                                <p><a class={primary()} href={url::Home::default()}>{p.submitted_offers_empty_browse()}</a></p>
+                            </EmptyState>
+                        </div>
                     }
                     Some(status) => {
-                        <EmptyState title={empty_title(p, status)}>
-                            <p>{p.submitted_offers_empty_filter_about()}</p>
-                        </EmptyState>
+                        <div class={Apart}>
+                            <EmptyState title={empty_title(p, status)}>
+                                <p>{p.submitted_offers_empty_filter_about()}</p>
+                            </EmptyState>
+                        </div>
                     }
                 }
             } else {
@@ -380,8 +407,10 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
                             <OfferCard
                                 t={t}
                                 p={p}
+                                clock={clock}
                                 offer={offer}
                                 managed={screen.managed.get(&offer.offer_id).map(String::as_str)}
+                                order={screen.orders.get(&offer.offer_id).map(String::as_str)}
                                 change={screen.change}
                             />
                         }
@@ -426,19 +455,31 @@ fn Tags<'a>(summary: Option<&'a str>) -> impl Render {
 fn OfferCard<'a>(
     t: SubmittedOffersMsg,
     p: Pilot,
+    clock: Clock,
     offer: &'a SubmittedOffer,
     managed: Option<&'a str>,
+    order: Option<&'a str>,
     change: bool,
 ) -> impl Render {
     let f = LifecycleForm::FIELDS;
-    let (title, id) = (offer.item_title.as_str(), offer.offer_id.as_str());
+    let (name, id) = (item(offer), offer.offer_id.as_str());
+    let link = (name != offer.item_title).then(|| name.clone());
+    let pick = p.submitted_offers_select(&name).to_string();
     let standing = standing(&offer.status, managed, offer.offers_away);
     let can: &[&str] = if change { actions(&offer.status) } else { &[] };
     let label = standing.badge(t, p, &offer.status);
     let rating = rating(p, offer);
     html! {
         <RecordCard
-            name={html! { <a class={ItemLink} href={url::SubmittedOffer { id, place: OfferPlace::default() }}>{title}</a> }}
+            name={html! {
+                <a
+                    class={ItemLink}
+                    href={url::SubmittedOffer { id, place: OfferPlace::default() }}
+                    aria-label={link.as_deref()}
+                >
+                    {&offer.item_title}
+                </a>
+            }}
             retired={standing == Standing::Withdrawn}
             badges={html! {
                 <span class={Badge { tone: standing.tone(), emphasis: BadgeEmphasis::Soft }}>{label}</span>
@@ -449,7 +490,7 @@ fn OfferCard<'a>(
                             type="checkbox"
                             name={f.offer_ids}
                             value={id}
-                            aria-label={p.submitted_offers_select(title).to_string()}
+                            aria-label={pick.as_str()}
                         >
                     </label>
                 }
@@ -458,16 +499,17 @@ fn OfferCard<'a>(
             if let Some(subtitle) = &offer.item_subtitle {
                 <p class={Muted}>{subtitle}</p>
             }
+            <PrintingLine printing={offer.card_variant.as_deref()} said={offer.item_subtitle.as_deref()} lead={false} />
             <Tags summary={offer.product_summary.as_deref()} />
             <FactList>
-                <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
+                <Fact name={p.submitted_offers_price_each()} value={price(p, offer)} />
                 <Fact name={p.submitted_offers_quantity()} value={&offer.quantity_requested.to_string()} />
                 if let Some(rating) = &rating {
                     <Fact name={p.submitted_offers_seller()} value={rating} />
                 }
-                <Fact name={p.submitted_offers_updated()} value={&date(p, &offer.updated_at)} />
+                <Fact name={p.submitted_offers_updated()} value={&clock.day(&offer.updated_at)} />
             </FactList>
-            if let Some(note) = standing.note(p) {
+            if let Some(note) = standing.note(p, order.is_some()) {
                 <p class={Note}>
                     {note}
                     if standing.automatic() {
@@ -480,11 +522,21 @@ fn OfferCard<'a>(
             }
             if standing == Standing::Accepted {
                 <RecordActions>
-                    <a class={outline()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                    if let Some(order) = order {
+                        <a
+                            class={outline()}
+                            href={&order_href(order)}
+                            aria-label={p.submitted_offers_open_order_for(&name).to_string()}
+                        >
+                            {p.submitted_offers_open_order()}
+                        </a>
+                    } else {
+                        <a class={outline()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                    }
                 </RecordActions>
             }
             if !can.is_empty() {
-                <OfferActions p={p} id={id} title={title} can={can} first={false} />
+                <OfferActions p={p} id={id} title={&name} can={can} first={false} />
             }
         </RecordCard>
     }
@@ -575,7 +627,7 @@ fn rating(p: Pilot, offer: &SubmittedOffer) -> Option<String> {
 /// What the change did, read first when the page comes back from one: a sentence for one offer, a
 /// list for several.
 #[component(css = SubmittedOffersPage)]
-fn Outcomes<'a, T: Fn(&str) -> Option<&'a str>>(p: Pilot, outcomes: &'a [LifecycleOutcome], title: T) -> impl Render {
+fn Outcomes<'a, T: Fn(&str) -> Option<String>>(p: Pilot, outcomes: &'a [LifecycleOutcome], title: T) -> impl Render {
     let count = |kind: &str| outcomes.iter().filter(|o| o.outcome == kind).count();
     let (changed, unchanged) = (count("changed"), count("unchanged"));
     let refused = outcomes.len() - changed - unchanged;
@@ -590,7 +642,7 @@ fn Outcomes<'a, T: Fn(&str) -> Option<&'a str>>(p: Pilot, outcomes: &'a [Lifecyc
     let lines: Vec<String> = if closed {
         vec![p.submitted_offers_refused_closed().to_owned()]
     } else {
-        outcomes.iter().map(|o| outcome_line(p, o, title(&o.offer_id))).collect()
+        outcomes.iter().map(|o| outcome_line(p, o, title(&o.offer_id).as_deref())).collect()
     };
     html! {
         <div class={Status} tabindex="-1" autofocus>
@@ -635,9 +687,9 @@ fn outcome_line(p: Pilot, outcome: &LifecycleOutcome, title: Option<&str>) -> St
 
 /// One offer's page: where it stands and the next step, what was offered, and its automatic price.
 #[component(css = SubmittedOffersPage)]
-pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render {
+pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
-    let (id, title) = (offer.offer_id.as_str(), offer.item_title.as_str());
+    let (id, name) = (offer.offer_id.as_str(), item(offer));
     let standing = standing(&offer.status, screen.managed.as_deref(), offer.offers_away);
     let (heading, about) = match standing {
         Standing::Open => (p.submitted_offers_open_title(), p.submitted_offers_open_about()),
@@ -646,18 +698,23 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
         Standing::HeldPaused => (p.submitted_offers_hold_title(), p.submitted_offers_hold_paused()),
         Standing::HeldStopped => (p.submitted_offers_hold_title(), p.submitted_offers_hold_stopped()),
         Standing::Paused => (p.submitted_offers_paused_title(), p.submitted_offers_paused_about()),
-        Standing::Accepted => (p.submitted_offers_accepted_title(), p.submitted_offers_accepted_about()),
+        Standing::Accepted => (p.submitted_offers_accepted_title(), accepted_about(p, screen.order.is_some())),
         Standing::Withdrawn => (p.submitted_offers_withdrawn_title(), p.submitted_offers_withdrawn_about()),
         Standing::Other => (offer.status.as_str(), ""),
     };
     let can: &[&str] = if screen.change { actions(&offer.status) } else { &[] };
     let options = super::product_options::options_text(offer.product_summary.as_deref());
     let (total, rating) = (item_total(p, offer), rating(p, offer));
-    let back = (url::SubmittedOffers::default().href(), p.submitted_offers_back());
-    let subtitle = offer.item_subtitle.as_deref().unwrap_or_default();
     let panel = || CardPanel { size: CardSize::Md, surface: CardSurface::Outline };
     html! {
-        <AccountHeader p={p} title={title} description={subtitle} back={Some(back)} />
+        <header class={(HeadStack {}, OfferHead)}>
+            <BackLink href={&url::SubmittedOffers::default().href()} label={p.submitted_offers_back()} />
+            <h1 class={PageTitle {}}>{&offer.item_title}</h1>
+            if let Some(subtitle) = &offer.item_subtitle {
+                <p class={Muted}>{subtitle}</p>
+            }
+            <PrintingLine printing={offer.card_variant.as_deref()} said={offer.item_subtitle.as_deref()} lead={true} />
+        </header>
         <LastWrite
             p={p}
             outcome={screen.refusal.map(|said| (AlertVariant::Destructive, said))}
@@ -665,11 +722,11 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
             pending={None}
         />
         if let Some(outcomes) = &screen.outcomes {
-            <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then_some(title)} />
+            <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then(|| name.clone())} />
         }
         <div class={Overview}>
             <section class={(panel(), Part)} aria-labelledby="offer-standing" data-standing={standing.hidden().then_some("held")}>
-                <h2 id="offer-standing" class={PartTitle}>{heading}</h2>
+                <h2 id="offer-standing" class={PartTitle {}}>{heading}</h2>
                 if !about.is_empty() {
                     <p>{about}</p>
                 }
@@ -678,22 +735,26 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
                 }
                 if standing == Standing::Accepted {
                     <RecordActions>
-                        <a class={primary()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                        if let Some(order) = &screen.order {
+                            <a class={primary()} href={&order_href(order)}>{p.submitted_offers_open_order()}</a>
+                        } else {
+                            <a class={primary()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                        }
                     </RecordActions>
                 }
                 if !can.is_empty() {
                     <form method="post" action={url::SubmittedOffer { id, place: OfferPlace::default() }}>
-                        <OfferActions p={p} id={id} title={title} can={can} first={true} />
+                        <OfferActions p={p} id={id} title={&name} can={can} first={true} />
                     </form>
                 }
             </section>
             <section class={(panel(), Part)} aria-labelledby="offer-facts">
-                <h2 id="offer-facts" class={PartTitle}>{p.submitted_offers_what_offered()}</h2>
+                <h2 id="offer-facts" class={PartTitle {}}>{p.submitted_offers_what_offered()}</h2>
                 <FactList>
-                    <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
+                    <Fact name={p.submitted_offers_price_each()} value={price(p, offer)} />
                     <Fact name={p.submitted_offers_quantity()} value={&offer.quantity_requested.to_string()} />
                     if let Some(total) = &total {
-                        <Fact name={p.submitted_offers_item_total()} value={total} />
+                        <Fact name={p.submitted_offers_item_total()} value={html! { <NumericValue value={total} /> }} />
                     }
                     if let Some(options) = &options {
                         <Fact name={p.submitted_offers_options()} value={options} />
@@ -701,7 +762,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
                     if let Some(rating) = &rating {
                         <Fact name={p.submitted_offers_seller()} value={rating} />
                     }
-                    <Fact name={p.submitted_offers_updated()} value={&date(p, &offer.updated_at)} />
+                    <Fact name={p.submitted_offers_updated()} value={&clock.day(&offer.updated_at)} />
                 </FactList>
                 <RecordActions>
                     <a

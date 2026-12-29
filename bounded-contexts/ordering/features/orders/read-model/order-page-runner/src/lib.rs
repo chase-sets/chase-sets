@@ -247,9 +247,10 @@ pub const LINE_SQL: &str = r#"INSERT INTO ordering_order_line_pages (
              marketplace_sales_fee_total_amount,
              seller_net_unit_amount,
              seller_net_total_amount,
-             listing_evidence_snapshot
+             listing_evidence_snapshot,
+             card_variant
            ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23
            )
            ON CONFLICT (order_id, line_id) DO UPDATE
            SET line_index = EXCLUDED.line_index,
@@ -271,7 +272,8 @@ pub const LINE_SQL: &str = r#"INSERT INTO ordering_order_line_pages (
                marketplace_sales_fee_total_amount = EXCLUDED.marketplace_sales_fee_total_amount,
                seller_net_unit_amount = EXCLUDED.seller_net_unit_amount,
                seller_net_total_amount = EXCLUDED.seller_net_total_amount,
-               listing_evidence_snapshot = EXCLUDED.listing_evidence_snapshot"#;
+               listing_evidence_snapshot = EXCLUDED.listing_evidence_snapshot,
+               card_variant = EXCLUDED.card_variant"#;
 /// A reservation the seller's inventory holds.
 pub const HOLD_SQL: &str = r#"INSERT INTO ordering_order_hold_pages (
            hold_id,
@@ -733,6 +735,7 @@ fn created(data: &Map<String, Value>, recorded_at: &str) -> Result<Vec<Statement
                 line.text("sellerNetUnitAmount")?,
                 line.text("sellerNetTotalAmount")?,
                 evidence.filter(|_| truthy(evidence)).map(js::stringify),
+                line.text("cardVariant")?,
             ],
         });
     }

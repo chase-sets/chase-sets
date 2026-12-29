@@ -3,7 +3,10 @@
 //! the ids the addition is made with. Its own stylesheet, so a page that patches it in from another
 //! area's handler (search, from `POST /items/{slug}`) has its rules.
 use corten::prelude::*;
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 
 use crate::{
     saving::{self, SaveInput, SaveState},
@@ -47,6 +50,7 @@ pub fn SaveDialog<'a>(
     let typed_title = input.map_or("", |i| i.title.as_str());
     let typed_quantity = input.map(|i| i.quantity.as_str()).filter(|q| !q.is_empty()).unwrap_or("1");
     let from = input.map_or("", |i| i.from.as_str());
+    let claim = input.map_or("", |i| i.claim.as_str());
     html! {
         match save {
             None => <dialog id={SaveToListId} class={Dialog}></dialog>,
@@ -79,9 +83,12 @@ pub fn SaveDialog<'a>(
                                 if !from.is_empty() {
                                     <input type="hidden" name={saving::field::FROM} value={from}>
                                 }
+                                if !claim.is_empty() {
+                                    <input type="hidden" name={saving::field::CLAIM} value={claim}>
+                                }
                                 if let Some(message) = message {
-                                    <div class={Banner} role="alert">
-                                        <p class={(Strong, Error)}>{t.saved_error_title()}</p>
+                                    <div class={Callout::DANGER} role="alert">
+                                        <p class={Strong}>{t.saved_error_title()}</p>
                                         <p>{message}</p>
                                     </div>
                                 }
@@ -102,7 +109,7 @@ pub fn SaveDialog<'a>(
                                             <span>
                                                 <span class={Strong}>{&list.title}</span>
                                                 <span class={Muted}>
-                                                    {t.saved_list_summary(SavedListSummary { lines: list.line_count, quantity: list.tracked_unit_count })}
+                                                    {t.saved_list_summary(SavedListSummary { count: list.line_count, quantity: list.tracked_unit_count })}
                                                 </span>
                                             </span>
                                         </label>
@@ -157,8 +164,8 @@ pub fn SaveDialog<'a>(
                             </form>
                         }
                         _ => {
-                            <div class={Banner} role="alert">
-                                <p class={(Strong, Error)}>{t.saved_error_title()}</p>
+                            <div class={Callout::WARNING} role="alert">
+                                <p class={Strong}>{t.saved_error_title()}</p>
                                 <p>{t.saved_error_description()}</p>
                             </div>
                         }

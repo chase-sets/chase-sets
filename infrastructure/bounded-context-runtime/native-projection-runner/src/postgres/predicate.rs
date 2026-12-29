@@ -1,21 +1,22 @@
 //! The owner keys a write must close first: the predicate Marketplace's event
-//! store closes before it writes a listing, the predicate and owner streams
-//! Inventory's closes before it writes an item's stock, and any predicate a
-//! handler names for a write of its own (`Handler::predicate_write`). An exact
-//! repricing request reserves what it decided on, and a write that changes it
-//! must first settle that reservation: the request either committed already or
-//! never will.
+//! store closes before it writes a listing, those Catalog's closes before an item
+//! joins or leaves a category, the predicate and owner streams Inventory's closes
+//! before it writes an item's stock, and any predicate a handler names for a write
+//! of its own (`Handler::predicate_write`). An exact repricing request reserves
+//! what it decided on, and a write that changes it must first settle that
+//! reservation: the request either committed already or never will.
 //!
 //! The incumbent's `withOwnerPredicateWrite` rolls the write back, settles, and
 //! writes once more. Here the fact rolls back, `settle` runs for each key that
 //! was still reserved, and the fact is applied again (see `Error::Unsettled`).
 //!
 //! A request's terminal is looked for where the projection says it is
-//! (`Projection::TERMINALS`). The predicates the Catalog and Pricing event
-//! stores enrol are not ported: an append that needs one is refused.
+//! (`Projection::TERMINALS`). The predicate Pricing's event store enrols is not
+//! ported: an append that needs it is refused.
 use super::{
     Error, Handler,
     append::{Append, Decided},
+    job::end,
 };
 use crate::{
     js,
@@ -23,6 +24,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::Duration;
 use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 const LISTING_STREAM: &str = "marketplace.listing-";
@@ -59,6 +61,7 @@ const ENROLLED_POLICY: &str = "pricing.repricing-engine";
 /// `boundStep`, for the rest of the open transaction.
 pub(super) const BOUND: &str =
     "SELECT set_config('statement_timeout', '5s', true), set_config('lock_timeout', '5s', true)";
+const BOUND_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const OWNER_LOCK: &str =
     "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
 /// `beginOwnerStreamInvalidationInTransaction`: an unfinished generation stays
@@ -86,19 +89,32 @@ const SAFE_INTEGER_MAX: f64 = 9_007_199_254_740_991.0;
 /// The longest window an exact preparation may span.
 const WINDOW_MS: i64 = 60_000;
 
-/// The predicate an append closes, if its event store enrols one for it.
-pub(super) fn key(stream: &str, events: &[Decided]) -> Result<Option<String>, Error> {
-    let writes = |kinds: &[&str]| events.iter().any(|event| kinds.contains(&event.kind));
+/// The predicates an append closes, if its event store enrols any for it. A
+/// category event that names no category is the permanent failure the incumbent
+/// throws.
+pub(super) fn keys(stream: &str, events: &[Decided]) -> Result<Vec<String>, Error> {
     let policy = events.iter().any(|event| {
         POLICY_EVENTS.contains(&event.kind) && event.payload["policyKey"] == ENROLLED_POLICY
     });
-    if (stream.starts_with(ITEM_STREAM) && writes(&ITEM_EVENTS)) || policy {
+    if policy {
         return Err(Error::State);
     }
-    Ok(stream
-        .strip_prefix(LISTING_STREAM)
-        .filter(|_| writes(&LISTING_EVENTS))
-        .map(|listing| named("repricing-listing", &[listing])))
+    if let Some(item) = stream.strip_prefix(ITEM_STREAM) {
+        let moved = events
+            .iter()
+            .filter(|event| ITEM_EVENTS.contains(&event.kind));
+        let category = |event: &Decided| {
+            let category = event.payload["categoryId"].as_str().ok_or(Error::Handler)?;
+            Ok(named("repricing-catalog-category", &[item, category]))
+        };
+        return moved.map(category).collect();
+    }
+    let listed = events
+        .iter()
+        .any(|event| LISTING_EVENTS.contains(&event.kind));
+    let listing = stream.strip_prefix(LISTING_STREAM).filter(|_| listed);
+    let key = listing.map(|listing| named("repricing-listing", &[listing]));
+    Ok(key.into_iter().collect())
 }
 
 /// `ownerPredicateKey`.
@@ -151,7 +167,7 @@ impl Handler<'_> {
         let [mut predicates, mut streams] = [BTreeSet::new(), BTreeSet::new()];
         let mut accounts: HashMap<String, String> = HashMap::new();
         for Append { stream, events, .. } in writes {
-            predicates.extend(key(stream, events)?);
+            predicates.extend(keys(stream, events)?);
             if !stocked(stream) {
                 continue;
             }
@@ -196,6 +212,7 @@ impl Handler<'_> {
         let mut pending = Vec::new();
         for keys in sets.iter().filter(|keys| !keys.is_empty()) {
             self.rows(BOUND, &[]).await?;
+            self.bounded(BOUND_TIMEOUT);
             for key in keys {
                 self.rows(OWNER_LOCK, &[key]).await?;
             }
@@ -277,13 +294,6 @@ async fn begin(client: &Client, active: &dyn Fn() -> bool) -> Result<(), Error> 
         return Err(Error::Lease);
     }
     client.batch_execute(BEGIN).await.map_err(|_| Error::Drain)
-}
-
-/// Commits a step that succeeded and rolls back one that failed.
-async fn end<T>(client: &Client, step: Result<T, Error>) -> Result<T, Error> {
-    let sql = if step.is_ok() { "COMMIT" } else { "ROLLBACK" };
-    client.batch_execute(sql).await.map_err(|_| Error::Drain)?;
-    step
 }
 
 /// Records the closed generation and reads the reservations it still waits on.

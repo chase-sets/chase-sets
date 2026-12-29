@@ -9,7 +9,7 @@ import {
   type CatalogPrimaryWorkbenchReadModel,
   type CatalogPrimaryWorkbenchRouteContext,
 } from "../api/primary-workbench-admin-contracts";
-import type { CatalogIntegrationControlPlaneOverview } from "./contracts";
+import type { CatalogIntegrationControlPlaneOverview, CatalogIntegrationRolloutControl } from "./contracts";
 import {
   catalogPrimaryWorkbenchReturnPath,
   catalogPrimaryWorkbenchSupportingHref,
@@ -35,13 +35,15 @@ export function governanceControlsFor(input: {
   healthTriage: CatalogPrimaryWorkbenchHealthTriageReadModel;
   importJobs: CatalogPrimaryWorkbenchReadModel["importJobs"]["jobs"];
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
-  rolloutEnabled: boolean;
+  rolloutStops: readonly CatalogIntegrationRolloutControl[];
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   sourceObservationReview: CatalogPrimaryWorkbenchReadModel["sourceObservationReview"];
 }): GovernanceControls {
   const auditEvidenceUrl = catalogPrimaryWorkbenchSupportingHref(input.routeContext, "audit-evidence");
   const rolloutControls = input.controlPlaneOverview?.readiness.rolloutControls.controls ?? [];
   const activeRolloutStops = rolloutControls.filter((control) => control.status === "blocked").length;
+  // Stops on other units are counted and listed, but do not stop this page's selection or the workers.
+  const stopped = input.rolloutStops.length > 0;
   const controls = [
     ...rolloutControls.map((control) =>
       governanceRolloutControlFor(control, {
@@ -49,7 +51,7 @@ export function governanceControlsFor(input: {
       }),
     ),
     governanceWorkerControlFor({
-      activeRolloutStops,
+      paused: stopped,
       auditEvidenceUrl,
       importJobs: input.importJobs,
     }),
@@ -77,9 +79,9 @@ export function governanceControlsFor(input: {
   const status: GovernanceControls["status"] =
     !input.controlPlaneOverview && degradedSignals > 0
       ? "degraded"
-      : activeRolloutStops > 0 || deniedCommands > 0 || blockedCommands > 0
+      : stopped || deniedCommands > 0 || blockedCommands > 0
         ? "blocked"
-        : degradedSignals > 0
+        : activeRolloutStops > 0 || degradedSignals > 0
           ? "degraded"
           : "ready";
 
@@ -98,26 +100,24 @@ export function governanceControlsFor(input: {
       deletionEvidenceCount: legacyRemovalEvidence.evidence.length,
     },
     rolloutMode: {
-      label:
-        activeRolloutStops > 0
-          ? "Staged rollout stopped"
+      label: stopped
+        ? "Staged rollout stopped"
+        : rolloutControls.length > 0
+          ? "Staged rollout open"
+          : "Launch rollout open",
+      state: stopped
+        ? "stopped"
+        : rolloutControls.some((control) => control.status !== "open")
+          ? "degraded"
           : rolloutControls.length > 0
-            ? "Staged rollout open"
-            : "Launch rollout open",
-      state:
-        activeRolloutStops > 0
-          ? "stopped"
-          : rolloutControls.some((control) => control.status === "degraded")
-            ? "degraded"
-            : rolloutControls.length > 0
-              ? "staged"
-              : "open",
-      rolloutEnabled: input.rolloutEnabled,
-      workerState: activeRolloutStops > 0 ? "paused" : input.controlPlaneOverview ? "running" : "unknown",
+            ? "staged"
+            : "open",
+      rolloutEnabled: !stopped,
+      workerState: stopped ? "paused" : input.controlPlaneOverview ? "running" : "unknown",
       providerEmergencyStopCount: rolloutControls.filter((control) => control.defaultState === "quarantined").length,
-      importKillSwitchActive: hasCapabilityStop(rolloutControls, "import"),
-      promotionKillSwitchActive: hasCapabilityStop(rolloutControls, "promotion"),
-      reapplyKillSwitchActive: hasCapabilityStop(rolloutControls, "reapply"),
+      importKillSwitchActive: hasCapabilityStop(input.rolloutStops, "import"),
+      promotionKillSwitchActive: hasCapabilityStop(input.rolloutStops, "promotion"),
+      reapplyKillSwitchActive: hasCapabilityStop(input.rolloutStops, "reapply"),
     },
     controls,
     rbacMatrix,
@@ -149,12 +149,12 @@ function governanceRolloutControlFor(
 }
 
 function governanceWorkerControlFor(input: {
-  activeRolloutStops: number;
+  paused: boolean;
   auditEvidenceUrl: string;
   importJobs: CatalogPrimaryWorkbenchReadModel["importJobs"]["jobs"];
 }): GovernanceControlRow {
   const activeJobs = input.importJobs.filter((job) => job.state === "queued" || job.state === "running").length;
-  const paused = input.activeRolloutStops > 0;
+  const { paused } = input;
 
   return {
     controlId: "catalog-import-worker-state",
@@ -381,7 +381,7 @@ function governanceObservabilityFor(input: {
       key: "source-observation-quarantine",
       label: t("catalog.features.sourceObservations.ui.governanceControls.readModel.signal.sourceQuarantine"),
       status: sourceQuarantineCount > 0 ? "degraded" : "ready",
-      value: `${sourceQuarantineCount} quarantined or blocked source signal(s)`,
+      value: `Quarantined or blocked source signals: ${sourceQuarantineCount}`,
       threshold: "0 unresolved quarantine blockers",
       ownerMetricKey: "catalog.integration.source_observation.quarantine",
       auditEvidenceUrl: input.auditEvidenceUrl,
@@ -391,7 +391,7 @@ function governanceObservabilityFor(input: {
       key: "data-quarantine",
       label: t("catalog.features.sourceObservations.ui.governanceControls.readModel.signal.dataQuarantine"),
       status: dataQuarantineCount > 0 ? "blocked" : "ready",
-      value: `${dataQuarantineCount} security/privacy quarantine blocker(s)`,
+      value: `Security and privacy quarantine blockers: ${dataQuarantineCount}`,
       threshold: "0 unsafe data blockers",
       ownerMetricKey: "catalog.integration.data_quarantine.count",
       auditEvidenceUrl: input.auditEvidenceUrl,
@@ -402,7 +402,7 @@ function governanceObservabilityFor(input: {
       label: t("catalog.features.sourceObservations.ui.governanceControls.readModel.signal.conflictSpike"),
       status:
         conflictSpikeCount > 0 ? "blocked" : input.conflictResolution.summary.conflictCount > 0 ? "degraded" : "ready",
-      value: `${input.conflictResolution.summary.conflictCount} conflict(s), ${conflictSpikeCount} blocking`,
+      value: `Conflicts: ${input.conflictResolution.summary.conflictCount}. Blocking: ${conflictSpikeCount}.`,
       threshold: "0 blocking promotion conflicts",
       ownerMetricKey: "catalog.integration.conflicts.spike",
       auditEvidenceUrl: input.auditEvidenceUrl,

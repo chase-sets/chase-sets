@@ -1,0 +1,285 @@
+//! One attempt at a command: the ids and the metadata its events carry, by which
+//! another send of it finds what the first one did (`listing-attempt.ts`).
+use crate::{
+    Creation, Decision, Price, Stock,
+    create::{self, CREATED},
+    engine, hash,
+    price::UPDATED,
+};
+use chase_sets_marketplace_inventory_supply_runner::{
+    listing::{PAUSED, PUBLISHED},
+    truthy,
+};
+use chase_sets_projection_runner::{Fact, Stamped, js};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+/// What a send is known by. One a job makes is only ever a hash, so it is none of the
+/// keys Marketplace gives a meaning of their own: a browser's recovery command ends in
+/// that command's name, and a price of the repricing engine begins with `repricing:`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key(String);
+
+impl Key {
+    /// `<prefix>_` and the first 48 digits of the hash of `parts`.
+    pub fn of(prefix: &str, parts: &[&str]) -> Self {
+        Self::stringified(prefix, &json!(parts))
+    }
+
+    /// `of` for parts that are not all texts, in one list.
+    pub fn stringified(prefix: &str, parts: &Value) -> Self {
+        let digest = hash(&js::stringify(parts));
+        Self(format!("{prefix}_{}", &digest[..48]))
+    }
+
+    /// The hash of `parts`, whole.
+    pub fn hashed(parts: &[&str]) -> Self {
+        Self(hash(&js::stringify(&json!(parts))))
+    }
+
+    /// The repricing engine's own.
+    pub fn engine(key: String) -> Self {
+        Self(key)
+    }
+
+    /// `isRepricingEngineKey`.
+    fn prices(&self) -> bool {
+        self.0.starts_with("repricing:")
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A kind of command.
+struct Mutation {
+    kind: &'static str,
+    /// What it is for.
+    target: &'static str,
+    /// The event without which none of its events count.
+    terminal: &'static str,
+}
+
+const UPDATE_PRICE: Mutation = Mutation {
+    kind: "listing.update-price",
+    target: "listing",
+    terminal: UPDATED,
+};
+const CREATE: Mutation = Mutation {
+    kind: "listing.create",
+    target: "inventory-item",
+    terminal: CREATED,
+};
+const PAUSE: Mutation = Mutation {
+    kind: "listing.pause",
+    target: "listing",
+    terminal: PAUSED,
+};
+const PUBLISH: Mutation = Mutation {
+    kind: "listing.publish",
+    target: "listing",
+    terminal: PUBLISHED,
+};
+
+/// `attemptKeyFingerprint` of `marketplaceAttemptBinding`, for a command of one of
+/// Marketplace's kinds at a target of the kind `of`.
+pub fn fingerprint(account: &str, kind: &str, of: &str, target: &str, key: &str) -> String {
+    let target = json!({ "kind": of, "id": target });
+    hash(&js::identity(&json!([account, kind, target, key])))
+}
+
+/// `ListingAttempt`.
+pub struct Attempt {
+    mutation: &'static Mutation,
+    account: String,
+    pub(crate) fingerprint: String,
+    pub(crate) request: String,
+    /// The key and the price of a price the engine planned. Its events have the
+    /// key's own ids, and the oldest record nothing else of the attempt.
+    engine: Option<(String, Price)>,
+}
+
+impl Attempt {
+    pub fn price(account: &str, key: &Key, price: &Price) -> Option<Self> {
+        let request = json!({
+            "listingId": price.listing,
+            "priceAmount": shortest(&price.amount),
+            "priceCurrencyCode": price.currency,
+        });
+        Self::of(&UPDATE_PRICE, account, key, &price.listing, &request)
+    }
+
+    pub fn create(account: &str, key: &Key, asked: &Creation) -> Option<Self> {
+        let request = json!({
+            "inventoryItemId": asked.item,
+            "listingIdOverride": asked.listing,
+            "publicationScope": "native",
+            "priceAmount": shortest(&asked.amount),
+            "priceCurrencyCode": asked.currency,
+            "quantityCap": asked.cap,
+            "purchaseLimits": create::limits(),
+        });
+        Self::of(&CREATE, account, key, &asked.item, &request)
+    }
+
+    /// Of a listing that follows its item's stock, at the attempt's own id
+    /// (`listing_id`).
+    pub fn stock(account: &str, key: &Key, asked: &Stock) -> Option<Self> {
+        let request = json!({
+            "inventoryItemId": asked.item,
+            "listingIdOverride": null,
+            "publicationScope": "native",
+            "priceAmount": shortest(&asked.amount),
+            "priceCurrencyCode": asked.currency,
+            "quantityCap": null,
+            "purchaseLimits": create::limits(),
+        });
+        Self::of(&CREATE, account, key, &asked.item, &request)
+    }
+
+    /// `None` also for a key that is not one of the engine's prices.
+    pub fn reprice(account: &str, key: &Key, price: &Price) -> Option<Self> {
+        if !key.prices() || js::length(key.as_str()) > 512 {
+            return None;
+        }
+        let named = Key(format!("repricing_{}", hash(key.as_str())));
+        Some(Self {
+            engine: Some((key.0.clone(), price.clone())),
+            ..Self::price(account, &named, price)?
+        })
+    }
+
+    /// `None` also for a key of one of the engine's prices.
+    pub fn pause(account: &str, key: &Key, listing: &str) -> Option<Self> {
+        let request = json!({ "listingId": listing, "reason": engine::MISSING });
+        let attempt = Self::of(&PAUSE, account, key, listing, &request);
+        attempt.filter(|_| !key.prices())
+    }
+
+    /// `None` also for a key of one of the engine's prices.
+    pub fn publish(account: &str, key: &Key, listing: &str) -> Option<Self> {
+        let request = json!({ "listingId": listing });
+        let attempt = Self::of(&PUBLISH, account, key, listing, &request);
+        attempt.filter(|_| !key.prices())
+    }
+
+    /// `None` for a target no attempt can name.
+    fn of(
+        mutation: &'static Mutation,
+        account: &str,
+        key: &Key,
+        target: &str,
+        request: &Value,
+    ) -> Option<Self> {
+        let named = |b: u8| b.is_ascii_alphanumeric() || b"_:.,=|%-".contains(&b);
+        if !(1..=1024).contains(&target.len()) || !target.bytes().all(named) {
+            return None;
+        }
+        let Mutation {
+            kind, target: of, ..
+        } = mutation;
+        Some(Self {
+            mutation,
+            account: account.to_owned(),
+            fingerprint: fingerprint(account, kind, of, target, key.as_str()),
+            request: hash(&js::identity(request)),
+            engine: None,
+        })
+    }
+
+    /// What the ids of its events begin with, before a colon and their index.
+    pub fn prefix(&self) -> String {
+        match &self.engine {
+            Some((key, _)) => key.clone(),
+            None => format!("mla_{}", self.fingerprint),
+        }
+    }
+
+    /// `listingAttemptMetadata`.
+    pub fn metadata(&self) -> Value {
+        json!({
+            "marketplaceAttempt": {
+                "schemaVersion": 1,
+                "mutationKind": self.mutation.kind,
+                "attemptKeyFingerprint": self.fingerprint,
+                "requestHash": self.request,
+            },
+        })
+    }
+
+    /// `readListingAttemptReceipt`: what an earlier send did, by the events of the
+    /// stream that carry its ids. `None` where there are none.
+    pub fn receipt(&self, history: &[Fact], stamped: &[Stamped]) -> Option<Decision> {
+        let prefix = format!("{}:", self.prefix());
+        let own = |event: &&Fact| event.id.starts_with(&prefix);
+        let own: Vec<_> = history.iter().filter(own).collect();
+        let last = own.last()?;
+        let expected = self.metadata();
+        let same = |(event, stored): (&Stamped, &&Fact)| {
+            let member = |of: &Value, name: &str| of["marketplaceAttempt"][name].clone();
+            let recorded = truthy(&event.metadata["marketplaceAttempt"]);
+            event.account == self.account
+                && match recorded {
+                    true => ["mutationKind", "attemptKeyFingerprint", "requestHash"]
+                        .iter()
+                        .all(|name| member(&event.metadata, name) == member(&expected, name)),
+                    false => self.unrecorded(stored),
+                }
+        };
+        if stamped.len() != own.len() {
+            return Some(Decision::Unknown);
+        }
+        if !stamped.iter().zip(&own).all(same) {
+            let words = "Marketplace attempt identity was already used for a different command.";
+            return Some(Decision::Conflict(words.into()));
+        }
+        let terminal = |event: &Stamped| event.kind == self.mutation.terminal;
+        if !stamped.iter().any(terminal) {
+            return Some(Decision::Unknown);
+        }
+        Some(Decision::Succeeded {
+            version: last.version,
+            no_op: false,
+        })
+    }
+
+    /// Whether an event is this attempt's that has its id and says no more of it, as
+    /// a price of the engine did before its events recorded what was asked.
+    fn unrecorded(&self, event: &Fact) -> bool {
+        let Some((key, price)) = &self.engine else {
+            return false;
+        };
+        let data = &event.payload;
+        let amount = data["priceAmount"].as_str().map(shortest);
+        event.id != format!("{key}:0")
+            || (event.kind == UPDATED
+                && amount == Some(shortest(&price.amount))
+                && data["priceCurrencyCode"] == price.currency.as_str())
+    }
+}
+
+/// `attemptListingId`: the one listing that an attempt to create one can make, where it
+/// names none itself.
+pub fn listing_id(account: &str, key: &Key) -> String {
+    const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let bound = json!([CREATE.kind, account, key.as_str()]);
+    let digest = Sha256::digest(js::stringify(&bound).as_bytes());
+    let digits = digest.iter().take(26).enumerate().map(|(at, byte)| {
+        let kept = if at == 0 { byte & 7 } else { byte & 31 };
+        char::from(DIGITS[usize::from(kept)])
+    });
+    digits.fold("lst_".to_owned(), |id, digit| {
+        id + digit.encode_utf8(&mut [0; 4])
+    })
+}
+
+/// `canonicalMarketplaceMoneyAmount` of an amount with two decimals: none of the
+/// zeros it ends in. Any other text stays as it is.
+fn shortest(amount: &str) -> &str {
+    let decimal = |b: u8| b.is_ascii_digit() || b == b'.';
+    if !amount.contains('.') || !amount.bytes().all(decimal) {
+        return amount;
+    }
+    amount.trim_end_matches('0').trim_end_matches('.')
+}

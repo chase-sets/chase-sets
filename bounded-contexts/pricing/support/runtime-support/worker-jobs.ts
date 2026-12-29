@@ -263,6 +263,10 @@ export function createPricingJobRunners({
                 claimOwnerId: `${input.workerId}:${lane.laneName}`,
                 claimTtlMs: input.leaseTtlMs * 4,
                 marketplaceGatewayForAccount: (accountId) => ({
+                  readListing: async (listingId) => {
+                    const listing = await marketplace.listings!.loadOwnedListing!({ listingId, accountId });
+                    return listing && { ...listing.state, version: listing.version };
+                  },
                   applyBulkListingPriceUpdates: async (body) => ({
                     items: await marketplace.listings!.applyBulkListingPriceUpdates!(
                       {
@@ -361,6 +365,13 @@ export function createBulkRepriceIngestionJobRunners({
         }),
         onJobFailed: (error, { jobId }) =>
           logger.error("A Pricing bulk price job failed.", { type: "pricing.bulk-reprice-jobs", jobId, error }),
+        onJobRetried: (error, { jobId, attempt }) =>
+          logger.warn("A Pricing bulk price job will be tried again.", {
+            type: "pricing.bulk-reprice-jobs",
+            jobId,
+            attempt,
+            error,
+          }),
         signal: lane.runnerContext?.signal,
         throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
       }),

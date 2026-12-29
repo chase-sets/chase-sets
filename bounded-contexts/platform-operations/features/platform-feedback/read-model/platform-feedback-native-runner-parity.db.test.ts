@@ -605,9 +605,10 @@ it.skipIf(!config)(
 
         // PostgreSQL's rejections, each on its own stream: missing related
         // entities (deferring a later review), a fractional rating, an
-        // unparsable time, a second submission for one entity, a prompt with
-        // no snooze, a note with an unparsable time and a review with one.
-        // Each quarantines its stream while pfb_e keeps moving.
+        // unparsable time, a prompt with no snooze, a note with an unparsable
+        // time and a review with one. Each quarantines its stream while pfb_e
+        // keeps moving. A second submission for one entity (q4) is left out
+        // without a quarantine.
         await submit("q1", { relatedEntities: undefined });
         await review("q1");
         await submit("q2", { rating: 4.5 });
@@ -736,10 +737,10 @@ const RECEIPTS = [
   "f-after=applied 20 0",
   "g-steps=reset,completed",
   "g-after=applied 20 0",
-  // Seven PostgreSQL rejections and a moving stream; q1's review is
+  // Six PostgreSQL rejections and a moving stream; q1's review is
   // deferred behind its refusal.
   "d=applied 29 9",
-  'd-blocked=[["platform-operations.platform-feedback-prompt-q5",0],["platform-operations.platform-feedback-q1",1],["platform-operations.platform-feedback-q2",0],["platform-operations.platform-feedback-q3",0],["platform-operations.platform-feedback-q4",0],["platform-operations.platform-feedback-q6",0],["platform-operations.platform-feedback-q7",0]]',
+  'd-blocked=[["platform-operations.platform-feedback-prompt-q5",0],["platform-operations.platform-feedback-q1",1],["platform-operations.platform-feedback-q2",0],["platform-operations.platform-feedback-q3",0],["platform-operations.platform-feedback-q6",0],["platform-operations.platform-feedback-q7",0]]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",

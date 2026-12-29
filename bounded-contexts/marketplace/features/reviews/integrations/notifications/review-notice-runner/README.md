@@ -6,8 +6,8 @@ A native Rust port of Marketplace's review reveal notices
 can now read it: the notification `mapReviewRevealedToNotification` builds,
 enqueued in Marketplace's Postgres notification outbox with one row for each of
 its channels. The worker's native host runs it as group `review-notice` when
-`WORKER_NATIVE_PROJECTION_GROUPS` lists it; nothing does by default, so the
-TypeScript incumbent keeps running.
+`WORKER_NATIVE_PROJECTION_GROUPS` lists it; only staging does, so the
+TypeScript incumbent keeps running elsewhere.
 
 The pass, its recovery and the operator's blocked-stream retry go through the
 shared projection runner with the incumbent's subscription, checkpoint key,

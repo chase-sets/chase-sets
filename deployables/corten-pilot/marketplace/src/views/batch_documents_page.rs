@@ -13,6 +13,13 @@
 //! link and on its slip.
 //! A label the seller will not use can be given back from its place in that list, folded under
 //! `Void label`; the package then says how that stands and where to buy a new one.
+//! One more label for the same order is asked for there too, folded under `Buy another label`: the
+//! seller says why, to replace this label or to send a second box, and is taken to its review, which
+//! shows the price and is confirmed on its own. It says that the new label goes to the order's address.
+//! An eBay order is not offered a second box, and the action says why where that choice would be.
+//! A label that a newer one replaced, or that a purchase not yet settled is replacing, says so, links
+//! to that purchase and is not offered to mark shipped. The slip of a label for a second box lists
+//! no cards and says so.
 //!
 //! Last comes Mark as shipped, while a package with a real label is not: one button for all of them,
 //! with the packages to choose from folded above it, all chosen. One package has its own button in
@@ -24,7 +31,11 @@
 //! or `@page batch-documents-page-thermal`).
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+    heading::{BackLink, HeadStack, PageTitle, PartTitle},
+};
 
 use super::{Fold, channels_page::provider_word, pick_page::card_details};
 use crate::{
@@ -33,6 +44,7 @@ use crate::{
         ChannelState, Documents, FromMissing, LeftReason, Notice, Sheet, ShipInput, Slip, SlipLine, SlipOrder, SlipOrderChannel,
     },
     packing_slips::Format,
+    postage::PostageInput,
     text::{ChannelsMsg, Pilot, pilot},
 };
 
@@ -141,8 +153,10 @@ pub fn BatchDocumentsPage<'a>(
     html! {
         <div class={Page}>
             <div class={Screen}>
-                <a href={url::Postage{batch:Some(&documents.attempt)}}>{t.postage_docs_back()}</a>
-                <h1 class={Title}>{t.postage_docs_title()}</h1>
+                <header class={HeadStack {}}>
+                    <BackLink href={&url::Postage{batch:Some(&documents.attempt)}.href()} label={t.postage_docs_back()} />
+                    <h1 class={PageTitle {}}>{t.postage_docs_title()}</h1>
+                </header>
                 if let Some(notice) = notice { <ShipNotice t={t} documents={documents} notice={notice} /> }
                 <p role="status">{status}</p>
                 if shipped > 0 {
@@ -158,7 +172,7 @@ pub fn BatchDocumentsPage<'a>(
                     <p class={Muted}>{t.postage_docs_omitted(documents.omitted_count)}</p>
                 }
                 <section class={Panel}>
-                    <h2>{t.postage_docs_labels()}</h2>
+                    <h2 class={PartTitle {}}>{t.postage_docs_labels()}</h2>
                     if !documents.sheets.is_empty() {
                         <div class={Actions}>
                             for link in &sheets {
@@ -182,12 +196,35 @@ pub fn BatchDocumentsPage<'a>(
                         note={None}
                         open={documents.sheets.is_empty()
                             || documents.to_mark_shipped_count > 0
-                            || documents.packages.iter().any(|slip| slip.void_note.is_some())}
+                            || documents.packages.iter().any(|slip| slip.void_note.is_some() || slip.replaced || slip.replacing)}
                     >
                         <ol class={Labels}>
                             for slip in &documents.packages {
-                                <li id={slip.package_id.as_deref().map(LabelRowId)}>
+                                <li id={slip.label_id().map(LabelRowId)}>
                                     <span>{package_name(t, slip, documents.package_count)}</span>
+                                    if let Some(reason) = &slip.another {
+                                        <span class={Muted}>
+                                            {if reason == "replacement" {
+                                                t.postage_docs_another_is_replacement()
+                                            } else {
+                                                t.postage_docs_another_is_box()
+                                            }}
+                                        </span>
+                                    }
+                                    if slip.replaced || slip.replacing {
+                                        <p class={Note}>
+                                            {if slip.replaced {
+                                                t.postage_docs_replaced()
+                                            } else if slip.replacement_unstarted {
+                                                t.postage_docs_replacement_unstarted()
+                                            } else {
+                                                t.postage_docs_replacing()
+                                            }}
+                                        </p>
+                                        if let Some(by) = slip.replaced_by.as_deref() {
+                                            <a href={url::Postage{batch:Some(by)}}>{t.postage_docs_replaced_open()}</a>
+                                        }
+                                    }
                                     if let Some(note) = &slip.void_note { <p class={Note}>{note}</p> }
                                     if let Some(href) = &slip.label_url {
                                         if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
@@ -235,7 +272,7 @@ pub fn BatchDocumentsPage<'a>(
                                                         </p>
                                                         <form
                                                             method="post"
-                                                            action={url::PostageDocumentAction { package: package_id, action: "void" }}
+                                                            action={url::PostageDocumentAction { package: slip.label_id().unwrap_or(package_id), action: "void" }}
                                                         >
                                                             <input type="hidden" name="batch" value={&documents.attempt}>
                                                             if slip.void_without_refund {
@@ -257,13 +294,23 @@ pub fn BatchDocumentsPage<'a>(
                                             </div>
                                         }
                                     }
+                                    if let Some(record) = slip.record_id.as_deref().filter(|_| can_ship && slip.can_buy_another) {
+                                        <AnotherLabel t={t} record={record} reasons={slip.another_reasons.as_deref()} />
+                                    }
+                                    for order in slip.orders.iter().filter(|_| can_ship) {
+                                        if let Some(record) = order.return_record_id.as_deref() {
+                                            <a href={url::ReturnLabel { order: Some(record), number: None }}>
+                                                {t.postage_return_for(&order.external_order_reference)}
+                                            </a>
+                                        }
+                                    }
                                 </li>
                             }
                         </ol>
                     </Fold>
                 </section>
                 <section class={Panel}>
-                    <h2>{t.postage_docs_slips()}</h2>
+                    <h2 class={PartTitle {}}>{t.postage_docs_slips()}</h2>
                     if documents.card_details_incomplete {
                         <p class={Attention}>{t.postage_docs_cards_missing()}</p>
                     }
@@ -296,7 +343,7 @@ pub fn BatchDocumentsPage<'a>(
                 </section>
                 if !to_ship.is_empty() {
                     <section id={ShipPackagesId} class={(Panel, Ship)}>
-                        <h2>{t.postage_docs_ship()}</h2>
+                        <h2 class={PartTitle {}}>{t.postage_docs_ship()}</h2>
                         <p>{t.postage_docs_ship_ready(to_ship.len() as u64)}</p>
                         <p class={Muted}>{t.postage_docs_ship_hint()}</p>
                         <form class={ShipForm} method="post" action={&here}>
@@ -332,6 +379,49 @@ pub fn BatchDocumentsPage<'a>(
     }
 }
 
+/// Asks for one more label for an order whose label is bought, folded until the seller wants it.
+/// It buys nothing: the seller says why and is taken to the label's review, which shows its price
+/// and what the sales channel is told, and is confirmed there on its own.
+#[component(css = BatchDocumentsPage)]
+fn AnotherLabel<'a>(t: Pilot, record: &'a str, reasons: Option<&'a [String]>) -> impl Render {
+    let f = PostageInput::FIELDS;
+    let offered = |reason: &str| reasons.is_none_or(|reasons| reasons.iter().any(|offered| offered == reason));
+    html! {
+        <div class={Void}>
+            <Fold title={t.postage_docs_another()} note={None} open={false}>
+                <div class={VoidBody}>
+                    <p class={Muted}>{t.postage_docs_another_hint()}</p>
+                    <form method="post" action={url::Postage{batch:None}}>
+                        <input type="hidden" name={f.order} value={record}>
+                        <input type="hidden" name={f.step} value="review">
+                        <fieldset class={Reasons}>
+                            <legend>{t.postage_docs_another_why()}</legend>
+                            if offered("replacement") {
+                                <label class={Choice}>
+                                    <input type="radio" name={f.another} value="replacement" required>
+                                    <span>{t.postage_docs_another_replacement()}</span>
+                                </label>
+                            }
+                            if offered("second-box") {
+                                <label class={Choice}>
+                                    <input type="radio" name={f.another} value="second-box" required>
+                                    <span>{t.postage_docs_another_box()}</span>
+                                </label>
+                            } else {
+                                <p class={Muted}>{t.postage_docs_another_no_box()}</p>
+                            }
+                        </fieldset>
+                        <p class={Muted}>{t.postage_docs_another_address()}</p>
+                        <button class={outline()} type="submit">
+                            {t.postage_docs_another_review()}
+                        </button>
+                    </form>
+                </div>
+            </Fold>
+        </div>
+    }
+}
+
 /// What did not happen when the seller marked packages shipped, each package by name with why.
 #[component(css = BatchDocumentsPage)]
 fn ShipNotice<'a>(t: Pilot, documents: &'a Documents, notice: &'a Notice) -> impl Render {
@@ -349,7 +439,7 @@ fn ShipNotice<'a>(t: Pilot, documents: &'a Documents, notice: &'a Notice) -> imp
         LeftReason::NoTracking => t.postage_docs_left_tracking(package).to_string(),
     };
     html! {
-        <div class={Warning} role="alert" tabindex="-1" autofocus>
+        <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
             match notice {
                 Notice::NoneChosen => { <p>{t.postage_docs_ship_none()}</p> }
                 Notice::Unconfirmed => { <p>{t.postage_docs_ship_unconfirmed()}</p> }
@@ -451,7 +541,7 @@ fn slip_details(t: Pilot, line: &SlipLine) -> Option<String> {
 #[component(css = BatchDocumentsPage)]
 fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
     html! {
-        <article class={Sheet}>
+        <article class={Sheet} data-theme="light">
             <header class={SheetHeader}>
                 <h2 class={SheetTitle}>{t.postage_docs_packing_slip()}</h2>
                 <div class={Reference}>{package_title(t, slip.number, total)}</div>
@@ -471,7 +561,13 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
                     </div>
                 }
             </section>
-            for order in &slip.orders {
+            if slip.contents_not_listed {
+                for order in &slip.orders {
+                    <section><h3 class={SectionTitle}>{order_heading(t, order, slip.number, total)}</h3></section>
+                }
+                <p class={Line}>{t.postage_docs_box_contents()}</p>
+            }
+            for order in slip.orders.iter().filter(|_| !slip.contents_not_listed) {
                 <section>
                     <table class={Items}>
                         <thead>

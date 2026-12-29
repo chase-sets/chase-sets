@@ -2,6 +2,7 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { EventStreamInvalidHistoryError } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -24,7 +25,12 @@ import {
   type InventoryGradedClassification,
 } from "../integrations/catalog/graded-selection";
 import type { InventoryRuntimeDeps } from "../../../support/runtime-support";
-import { assert, InventoryDomainError, normalizeOptionalText } from "../../../support/runtime-support/common";
+import {
+  assert,
+  InventoryDomainError,
+  normalizeOptionalText,
+  StockHistoryUnreadableError,
+} from "../../../support/runtime-support/common";
 import { parseReceiptCost, type ReceiptCost, type ReceiptEntry } from "../domain/receipt-cost";
 import { correctReceiptCost, readReceiptHistory } from "./receipt-history";
 import {
@@ -47,6 +53,7 @@ import {
   decideInventoryItem,
   evolveInventoryItem,
   initialInventoryItemState,
+  normalizeGradedCardDetails,
   type GradedCardDetails,
   type InventoryItemCommand,
   type InventoryItemEvent,
@@ -171,6 +178,10 @@ export type InventoryItemServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
+  /** One item's stock from its own events, for a caller that can't wait for the stock list to show it. */
+  readCurrentStock: (
+    params: Readonly<{ accountId: AccountId; itemId: string }>,
+  ) => Promise<Readonly<{ totalQuantity: number; certificationNumber: string | null }>>;
   getItem: (
     itemId: string,
     accountId: string,
@@ -298,6 +309,7 @@ export function createInventoryItemRuntime(
         };
       }
 
+      // Storing the item refuses a certificate that another item in stock has.
       const result = await commandHandler({
         streamId,
         command: {
@@ -421,6 +433,7 @@ export function createInventoryItemRuntime(
             itemId: params.itemId,
             accountId: params.accountId as AccountId,
             context,
+            itemAggregate: await loadItemStock(repository, params.itemId),
           });
           const result = await commandHandler({
             streamId: `inventory.item-${params.itemId}`,
@@ -471,6 +484,14 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
+    readCurrentStock: async ({ accountId, itemId }) => {
+      const { state } = await loadItemStock(repository, itemId);
+      if (state.id !== itemId || state.accountId !== accountId) throw new StockHistoryUnreadableError();
+      return {
+        totalQuantity: state.totalQuantity,
+        certificationNumber: state.gradedCard?.certificationNumber ?? null,
+      };
+    },
     getItem: async (itemId, accountId) => {
       const item = await getInventoryItem(deps.db, itemId, accountId);
       if (!item) return null;
@@ -503,7 +524,9 @@ export function createInventoryItemRuntime(
       }
 
       // The selection already names the grading company and grade; the certificate is optional, as for an item.
-      const gradedCard = createListingStockGradedCard(graded, params.gradedCard);
+      const evidence = createListingStockGradedCard(graded, params.gradedCard);
+      // As the item stores it, so a later request finds the item by it.
+      const gradedCard = normalizeGradedCardDetails(evidence);
 
       let location = await findDefaultListingStockLocation(params.accountId);
       let createdStorageLocation = false;
@@ -537,15 +560,20 @@ export function createInventoryItemRuntime(
         throw new InventoryDomainError("Listing stock location could not be loaded.");
       }
 
-      const existingItem = await getInventoryItemForListingStock(deps.db, {
-        itemId: createListingStockInventoryItemId({
+      const storageLocationId = location.storage_location_id;
+      const itemIdFor = (card: GradedCardDetails | null) =>
+        createListingStockInventoryItemId({
           accountId: params.accountId,
           catalogItemId: params.catalogItemId,
           productId: catalogVersion.productId,
           selectedOptions: catalogVersion.selection,
-          gradedCard,
-          storageLocationId: location.storage_location_id,
-        }),
+          gradedCard: card,
+          storageLocationId,
+        });
+      const itemId = itemIdFor(gradedCard);
+      const existingItem = await getInventoryItemForListingStock(deps.db, {
+        // Items used to be named after the evidence as it was sent.
+        itemIds: [itemId, itemIdFor(evidence)],
         accountId: params.accountId,
         catalogItemId: params.catalogItemId,
         productId: catalogVersion.productId,
@@ -575,14 +603,6 @@ export function createInventoryItemRuntime(
       }
 
       if (!inventoryItemId) {
-        const itemId = createListingStockInventoryItemId({
-          accountId: params.accountId,
-          catalogItemId: params.catalogItemId,
-          productId: catalogVersion.productId,
-          selectedOptions: catalogVersion.selection,
-          gradedCard,
-          storageLocationId: location.storage_location_id,
-        });
         await child(
           "listing-item",
           "item-create",
@@ -711,6 +731,16 @@ export function createInventoryItemRuntime(
   };
 }
 
+/** The item as its own events say it is. Events that can't be read are told apart from a read that failed. */
+async function loadItemStock(repository: InventoryItemRepository, itemId: string) {
+  try {
+    return await repository.load(`inventory.item-${itemId}`);
+  } catch (error) {
+    const unreadable = error instanceof EventStreamInvalidHistoryError || error instanceof InventoryDomainError;
+    throw unreadable ? new StockHistoryUnreadableError() : error;
+  }
+}
+
 async function appendAuthoritativeNegativeAdjustment(
   input: Readonly<{
     deps: InventoryRuntimeDeps;
@@ -730,7 +760,7 @@ async function appendAuthoritativeNegativeAdjustment(
   }>,
 ): Promise<number> {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const aggregate = await input.repository.load(`inventory.item-${input.params.itemId}`);
+    const aggregate = await loadItemStock(input.repository, input.params.itemId);
     const stock = await loadAuthoritativeInventoryStockSnapshot({
       db: input.deps.db,
       eventStore: input.deps.eventStore,

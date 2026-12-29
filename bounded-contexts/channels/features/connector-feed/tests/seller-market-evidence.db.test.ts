@@ -1,5 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { createPostgresEventStore, withPgTransaction } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
+  withPgTransaction,
+} from "@chase-sets/event-core-postgres";
+import type { ChannelSellerMarketEvidenceAdmittedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { executeRetentionSweepBatch } from "@chase-sets/platform-runtime/retention-sweep";
 import type { TcgplayerMarketObservationRequest } from "@chase-sets/tcgplayer-market-observations";
 import {
@@ -8,7 +13,12 @@ import {
   resolveSellerMarketEvidenceSubject,
 } from "../read-model/seller-market-evidence";
 import { readMarketCoverage } from "../read-model/market-coverage";
-import { sellerMarketEvidencePosture } from "../domain/seller-market-evidence";
+import {
+  fullMarketRead,
+  marketRefreshAfterMs,
+  newestSalesMarketEvidencePosture,
+  sellerMarketEvidencePosture,
+} from "../domain/seller-market-evidence-pace";
 import { parseSellerMarketEvidenceWork } from "../domain/seller-market-evidence-work";
 import { tcgplayerExternalListingId } from "../../tcgplayer-csv/domain/composition";
 import { tcgplayerSellerBindingBackfill } from "../../tcgplayer-orders/read-model/seller-binding";
@@ -18,18 +28,27 @@ import { claimHistory, settleHistory } from "../../tcgplayer-orders/read-model/h
 import { historySummary } from "../../tcgplayer-orders/read-model/history-summary";
 import { describeDb, target, transportContext, transportDatabase } from "./transport-test-support";
 import {
+  evidenceAsks,
   evidenceBatch,
   evidencePosture,
   evidenceProducts,
+  evidenceSales,
   evidenceSubmission,
   otherSellerDigest,
   sellerDigest,
+  unavailableAsks,
 } from "./seller-market-evidence-test-support";
 
 // Issue: https://github.com/chase-sets/chase-sets/issues/12496
 describeDb("seller market evidence admission", () => {
   const h = transportDatabase("seller_market_evidence_12496");
-  async function issue(connectionId = target.connectionId) {
+  async function issue(
+    connectionId = target.connectionId,
+    input: Parameters<typeof issueSellerMarketEvidenceRequest>[2] = {
+      products: evidenceProducts,
+      posture: evidencePosture,
+    },
+  ) {
     const [pairing] = (
       await h.db.query<{ pairing_id: string; grant_id: string }>(
         "SELECT pairing_id,grant_id FROM channel_connector_pairings WHERE connection_id=$1 AND state='paired'",
@@ -41,7 +60,7 @@ describeDb("seller market evidence admission", () => {
       issueSellerMarketEvidenceRequest(
         tx,
         { connectionId, accountId: target.accountId, pairingId: pairing!.pairing_id, grantId: pairing!.grant_id },
-        { products: evidenceProducts, posture: evidencePosture },
+        input,
         new Date(),
       ),
     );
@@ -152,6 +171,44 @@ describeDb("seller market evidence admission", () => {
     expect(await subjects()).toEqual([subject]);
   });
 
+  it("publishes an answer too large for one event as several, once, without losing a card", async () => {
+    // The previous release asks for three cards and up to 100 sales each in one request.
+    const request = await issue(target.connectionId, {
+      products: [101, 202, 303].map((id) => ({ catalogItemId: "cat_" + id, providerProductId: id, skuIds: [id] })),
+      posture: sellerMarketEvidencePosture,
+    });
+    const soldAt = Array.from({ length: 100 }, (_, index) => Date.now() - (index + 1) * 86_400_000);
+    const submission = evidenceSubmission(request, {
+      batch: evidenceBatch(request, {
+        override: () => ({ sales: evidenceSales(soldAt), listings: evidenceAsks(100) }),
+      }),
+    });
+    expect((await ingest(submission)).status).toBe(202);
+    const events = await facts(request);
+    expect(events.length).toBeGreaterThan(1);
+    const payloads = events.map((event) => event.payload as ChannelSellerMarketEvidenceAdmittedPayload);
+    for (const payload of payloads) {
+      expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(EVENT_STORE_MAX_PAYLOAD_BYTES);
+      expect(payload.requestId).toBe(request.requestId);
+    }
+    expect(
+      payloads.flatMap((payload) =>
+        payload.products.map((product) => [
+          product.providerProductId,
+          product.sales.rows.length,
+          product.listings.rows.length,
+        ]),
+      ),
+    ).toEqual([
+      [101, 100, 100],
+      [202, 100, 100],
+      [303, 100, 100],
+    ]);
+    // A retry after a lost answer adds nothing.
+    expect((await ingest(submission)).status).toBe(202);
+    expect(await facts(request)).toHaveLength(events.length);
+  });
+
   it("refuses replays, unrequested work and answers outside the request", async () => {
     const request = await issue();
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
@@ -243,8 +300,10 @@ describeDb("seller market evidence admission", () => {
     expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     await historyPage(sellerDigest, minutes(1));
     const [subject] = await subjects();
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_products")).rows).toHaveLength(2);
     await h.services.connections.disconnectChannelConnection(target, transportContext);
     expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_requests")).rows).toEqual([]);
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_products")).rows).toEqual([]);
     expect(await binding()).toEqual([]);
     expect(await subjects()).toEqual([]);
     expect(await scanSellers()).toEqual([{ connection_id: target.connectionId, seller: null }]);
@@ -292,6 +351,7 @@ describeDb("seller market evidence admission", () => {
     await closeAccount(target.accountId);
     expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_requests")).rows).toEqual([]);
     expect(await subjects()).toEqual([]);
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_products")).rows).toEqual([]);
     expect(await resolveSellerMarketEvidenceSubject(h.db, subject!.subject)).toBeNull();
     expect(
       (await h.db.query("SELECT connection_id FROM channel_tcgplayer_seller_bindings")).rows.map(
@@ -529,6 +589,37 @@ describeDb("seller market evidence admission", () => {
   }
   const productIds = (request: TcgplayerMarketObservationRequest) =>
     request.products.map((product) => product.productId);
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  /** A day on, with the access token the connector would have renewed meanwhile. */
+  async function nextDay() {
+    later(marketRefreshAfterMs);
+    await h.refresh();
+  }
+  type Override = NonNullable<Parameters<typeof evidenceBatch>[1]>["override"];
+  /** Claims the next request, answers it and waits as long as its answer asks for. */
+  async function read(override?: Override) {
+    const { request } = (await claim("granted")).work!;
+    const batch = evidenceBatch(request, override && { override });
+    expect((await ingest(evidenceSubmission(request, { batch }))).status).toBe(202);
+    const { rows } = await h.db.query<{ next_request_at: Date }>(
+      "SELECT next_request_at FROM channel_seller_market_evidence_requests WHERE request_id=$1",
+      [request.requestId],
+    );
+    vi.setSystemTime(rows[0]!.next_request_at);
+    return request;
+  }
+  const changed = (catalogItemId: string, at = new Date()) =>
+    h.db.query("UPDATE channels_inventory_item_facts SET updated_at=$2 WHERE item_id=$1", [
+      "item_" + catalogItemId,
+      at,
+    ]);
+  async function storedSales(request: TcgplayerMarketObservationRequest) {
+    return (await facts(request)).flatMap((event) =>
+      (event.payload as ChannelSellerMarketEvidenceAdmittedPayload).products.map((product) =>
+        product.sales.rows.map((sale) => Date.parse(sale.soldAt)),
+      ),
+    );
+  }
 
   it("counts distinct in-stock products with checks admitted on this connection for the last day only", async () => {
     const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
@@ -571,7 +662,7 @@ describeDb("seller market evidence admission", () => {
     expect(await coverage()).toEqual({ ...none, notChecked: 0, unmatched: 3 });
   });
 
-  it("issues requests from the claim for in-stock linked products, rotating and pacing them", async () => {
+  it("issues the next request once the last one is answered, at the pace of the pages it read", async () => {
     await stock("cat_claim_a", 101, [1012, 1011]);
     await stock("cat_claim_b", 202, [2021]);
     await stock("cat_claim_c", 303, [3031]);
@@ -579,26 +670,229 @@ describeDb("seller market evidence admission", () => {
     // Sold out, and linked to a product with no linked SKU: neither is read.
     await stock("cat_claim_e", 505, [5051], 0);
     await stock("cat_claim_f", 606, []);
+    for (const id of ["a", "b", "c", "d", "f"]) await changed("cat_claim_" + id);
     const first = (await claim("granted")).work!;
     expect(first.seller).toBeNull();
     expect(first.request.posture).toEqual(sellerMarketEvidencePosture);
-    expect(first.request.products).toEqual([
-      { productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 },
-      { productId: 202, skuIds: [2021], skuTargetCount: 1 },
-      { productId: 303, skuIds: [3031], skuTargetCount: 1 },
-    ]);
+    // A first read names one card, so no request holds the browser longer than four pages of sales.
+    expect(first.request.products).toEqual([{ productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 }]);
+    expect(first.request.products).toHaveLength(fullMarketRead.products);
     // An answerable request is outstanding: nothing new.
+    later(60_000);
     expect((await claim("granted")).work).toBeNull();
     expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
-    // Answered, but the interval has not passed.
+    // One page of sales takes 10 seconds at the extension's starting pace. Twice that must pass after the answer.
+    later(19_999);
     expect((await claim("granted")).work).toBeNull();
-    vi.setSystemTime(Date.now() + 15 * 60_000);
+    later(1);
     const second = (await claim("granted")).work!;
-    // The product never requested goes first, then the least recently requested.
-    expect(productIds(second.request)).toEqual([101, 202, 404]);
+    expect(productIds(second.request)).toEqual([202]);
     // The answer bound the seller, so the connector can stop before reading as anyone else.
     expect(second.seller).toBe(sellerDigest);
-    expect(await requestCount()).toBe(2);
+    // Four pages take 40 seconds.
+    const soldAt = Array.from({ length: 100 }, (_, index) => Date.now() - (index + 1) * 86_400_000);
+    const batch = evidenceBatch(second.request, { override: () => ({ sales: evidenceSales(soldAt) }) });
+    expect((await ingest(evidenceSubmission(second.request, { batch }))).status).toBe(202);
+    later(79_999);
+    expect((await claim("granted")).work).toBeNull();
+    later(1);
+    expect(productIds((await claim("granted")).work!.request)).toEqual([303]);
+    expect(await requestCount()).toBe(3);
+  });
+
+  it("waits the whole interval after an answer TCGplayer did not give in full", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    await stock("cat_claim_b", 202, [2021]);
+    const { request } = (await claim("granted")).work!;
+    const batch = evidenceBatch(request, { override: () => ({ listings: unavailableAsks }) });
+    expect((await ingest(evidenceSubmission(request, { batch }))).status).toBe(202);
+    later(15 * 60_000 - 1);
+    expect((await claim("granted")).work).toBeNull();
+    later(1);
+    expect(productIds((await claim("granted")).work!.request)).not.toEqual(productIds(request));
+  });
+
+  it("counts the wait from the answer, however late the browser gave it", async () => {
+    for (const id of [101, 202, 303, 404]) await stock("cat_" + id, id, [id * 10]);
+    const minute = 60_000;
+    /** Claims, answers `after` the claim, and expects nothing new until `wait` after the answer. */
+    async function answerLate(after: number, wait: number, override?: Override, settled?: () => Promise<unknown>) {
+      await h.refresh();
+      const { request } = (await claim("granted")).work!;
+      later(after);
+      const batch = evidenceBatch(request, override && { override });
+      expect((await ingest(evidenceSubmission(request, { batch }))).status).toBe(202);
+      await settled?.();
+      await h.refresh();
+      later(wait - 1);
+      expect((await claim("granted")).work).toBeNull();
+      later(1);
+    }
+    // The browser may have read the page just before it answered, so the time since the request is no wait.
+    await answerLate(13 * minute, 20_000);
+    // An answer with gaps is followed by the whole interval, also when it comes just before the request expires.
+    await answerLate(14 * minute, 15 * minute, () => ({ listings: unavailableAsks }));
+    // The previous release records no next time.
+    await answerLate(14 * minute, 15 * minute, undefined, () =>
+      h.db.query("UPDATE channel_seller_market_evidence_requests SET next_request_at=NULL, first_read=NULL"),
+    );
+    expect((await claim("granted")).work).not.toBeNull();
+  });
+
+  it("does not count an answer that contradicts itself as a read of the card", async () => {
+    for (const id of [101, 202]) {
+      await stock("cat_" + id, id, [id * 10]);
+      await changed("cat_" + id);
+    }
+    const { request } = (await claim("granted")).work!;
+    expect(productIds(request)).toEqual([101]);
+    // TCGplayer reported another number of asks than it listed.
+    const batch = evidenceBatch(request, {
+      override: () => ({ listings: { coverage: "inconsistent", reportedTotal: 9 } }),
+    });
+    expect((await ingest(evidenceSubmission(request, { batch }))).status).toBe(202);
+    expect((await h.db.query("SELECT 1 FROM channel_seller_market_evidence_products")).rows).toEqual([]);
+    later(15 * 60_000 - 1);
+    expect((await claim("granted")).work).toBeNull();
+    later(1);
+    // The other card goes first, then this one again: it is still unread.
+    expect(productIds(await read())).toEqual([202]);
+    expect(productIds(await read())).toEqual([101]);
+  });
+
+  it("waits the whole interval after a request the previous release answered", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    await stock("cat_claim_b", 202, [2021]);
+    const { request } = (await claim("granted")).work!;
+    expect((await ingest(evidenceSubmission(request))).status).toBe(202);
+    // It knows neither column.
+    await h.db.query("UPDATE channel_seller_market_evidence_requests SET next_request_at=NULL, first_read=NULL");
+    later(15 * 60_000 - 1);
+    expect((await claim("granted")).work).toBeNull();
+    later(1);
+    expect((await claim("granted")).work).not.toBeNull();
+  });
+
+  it("reads every card once before any card again, also after its first requests were swept", async () => {
+    for (const id of [101, 202, 303]) {
+      await stock("cat_" + id, id, [id * 10]);
+      await changed("cat_" + id);
+    }
+    const seen = [productIds(await read()), productIds(await read())];
+    await h.db.query("DELETE FROM channel_seller_market_evidence_requests");
+    seen.push(productIds(await read()));
+    expect(seen.flat().sort()).toEqual([101, 202, 303]);
+    // Every card was read today. Nothing is asked for that no price needs.
+    expect((await claim("granted")).work).toBeNull();
+    expect((await claim("required")).access).toBeNull();
+  });
+
+  it("reads first the cards on sale, then the ones whose stock changed last", async () => {
+    const hour = 3_600_000;
+    for (const [id, age] of [
+      [101, 5],
+      [202, 1],
+      [303, 3],
+      [404, 9],
+    ] as const) {
+      await stock("cat_" + id, id, [id * 10]);
+      await changed("cat_" + id, new Date(Date.now() - age * hour));
+    }
+    await listed("on_sale", "cat_404", 4040);
+    const order = [];
+    for (let turn = 0; turn < 4; turn++) order.push(...productIds(await read()));
+    expect(order).toEqual([404, 202, 303, 101]);
+  });
+
+  it("takes turns between first and later reads, and reads a card that sold before older ones", async () => {
+    for (const id of [101, 202, 303, 404, 505]) {
+      await stock("cat_" + id, id, [id * 10]);
+      await changed("cat_" + id);
+    }
+    for (let turn = 0; turn < 5; turn++) await read();
+    await nextDay();
+    // A new delivery that would take hours to read once. It is on sale, so nothing there comes sooner.
+    for (let id = 1_001; id <= 1_009; id++) {
+      await stock("cat_" + id, id, [id * 10]);
+      await listed("new_" + id, "cat_" + id, id * 10);
+    }
+    await changed("cat_505");
+    // The last read was a first read, so the cards that are due again have the next turn.
+    const turns = [await read(), await read(), await read(), await read()];
+    expect(turns.map((request) => request.posture!.salesPageBudget)).toEqual([1, 4, 1, 4]);
+    // Three known cards share a request: the one that sold and the two longest unread.
+    expect(productIds(turns[0]!)).toEqual([101, 202, 505]);
+    expect(productIds(turns[2]!)).toEqual([303, 404]);
+    expect(turns[0]!.posture).toEqual(newestSalesMarketEvidencePosture);
+    for (const turn of [turns[1]!, turns[3]!]) expect(turn.products[0]!.productId).toBeGreaterThan(1_000);
+  });
+
+  it("stores only the sales a later read adds, and reads in full again when a page misses some", async () => {
+    await stock("cat_a", 101, [1011]);
+    await changed("cat_a");
+    const hour = 3_600_000;
+    const start = Date.now();
+    const old = [start - 10 * hour, start - 50 * hour, start - 90 * hour];
+    await read(() => ({ sales: evidenceSales(old) }));
+    await nextDay();
+    // The page still lists the old sales. Only the day before the newest known one is kept with the new.
+    const added = Date.now() - 2 * hour;
+    const second = await read(() => ({ sales: evidenceSales([added, ...old]) }));
+    expect(second.posture!.salesPageBudget).toBe(1);
+    expect(await storedSales(second)).toEqual([[added, old[0]]]);
+    await nextDay();
+    // Twenty-five sales in an hour: the page ends before the newest known sale, so some were not seen.
+    const busy = Array.from({ length: 25 }, (_, index) => Date.now() - (index + 1) * 60_000);
+    const third = await read(() => ({ sales: evidenceSales(busy, "page-budget-truncated") }));
+    expect(third.posture!.salesPageBudget).toBe(1);
+    await nextDay();
+    const fourth = await read(() => ({ sales: evidenceSales([Date.now() - hour]) }));
+    expect(fourth.posture!.salesPageBudget).toBe(4);
+    await nextDay();
+    expect((await claim("granted")).work!.request.posture!.salesPageBudget).toBe(1);
+  });
+
+  it("hands out a waiting listing change or order before a price read, also while one is unanswered", async () => {
+    await stock("cat_claim_a", 101, [1011]);
+    const claimAll = async () => {
+      const response = await h.request("claim", {
+        marketEvidence: "granted",
+        history: "granted",
+        capabilities: ["publish"],
+      });
+      const { reservation } = (await response.json()) as { reservation: unknown };
+      return {
+        change: reservation !== null,
+        order: response.headers.has("X-Channel-History"),
+        price: response.headers.has("X-Channel-Market-Evidence"),
+      };
+    };
+    await h.enqueue("price_change");
+    expect(await claimAll()).toEqual({ change: true, order: false, price: false });
+    // The first look at the seller's orders is due.
+    expect(await claimAll()).toEqual({ change: false, order: true, price: false });
+    expect(await requestCount()).toBe(0);
+    expect((await claim("granted")).work).not.toBeNull();
+    await h.enqueue("second_change");
+    expect(await claimAll()).toMatchObject({ change: true, price: false });
+  });
+
+  it("lets every other card go before one whose last request got no usable answer", async () => {
+    for (const id of [101, 202, 303]) {
+      await stock("cat_" + id, id, [id * 10]);
+      await changed("cat_" + id);
+    }
+    // Refused for its content, so the request stays unanswered until it expires.
+    const refused = (await claim("granted")).work!.request;
+    expect(productIds(refused)).toEqual([101]);
+    expect(
+      (await ingest(evidenceSubmission(refused, { batch: evidenceBatch(refused, { productIds: [999] }) }))).status,
+    ).toBe(400);
+    expect((await claim("granted")).work).toBeNull();
+    later(15 * 60_000);
+    expect(productIds(await read())).toEqual([202]);
+    expect(productIds(await read())).toEqual([303]);
+    expect(productIds(await read())).toEqual([101]);
   });
 
   it("reads the SKUs the seller's own listings carry, with or without a Catalog SKU", async () => {
@@ -620,12 +914,13 @@ describeDb("seller market evidence admission", () => {
       "UPDATE channels_channel_listing_links SET last_desired_intent='delist',publish_state='delisted' WHERE listing_id='played'",
     );
     expect(await coverage()).toMatchObject({ total: 2, notChecked: 2, unmatched: 0 });
-    const { request } = (await claim("granted")).work!;
-    expect(request.products).toEqual([
+    await changed("cat_own");
+    await changed("cat_both");
+    const requests = [await read(), await read()];
+    expect(requests.flatMap((request) => request.products)).toEqual([
       { productId: 101, skuIds: [1011, 1012], skuTargetCount: 2 },
       { productId: 202, skuIds: [2021, 2022, 2023], skuTargetCount: 3 },
     ]);
-    expect((await ingest(evidenceSubmission(request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ fresh: 2, notChecked: 0 });
   });
 
@@ -633,21 +928,40 @@ describeDb("seller market evidence admission", () => {
     const coverage = (at = new Date()) => readMarketCoverage(h.db, target.accountId, target.connectionId, at);
     await stock("cat_nonfoil", 101, [1011]);
     await stock("cat_foil", "101:foil", [1012]);
+    await changed("cat_nonfoil");
+    await changed("cat_foil");
     expect(await coverage()).toMatchObject({ total: 2, fresh: 0, notChecked: 2, unmatched: 0 });
     // One request names a product once, so it carries only one of the two cards' SKUs.
     const first = (await claim("granted")).work!;
     expect(first.request.products).toEqual([{ productId: 101, skuIds: [1012], skuTargetCount: 1 }]);
     expect((await ingest(evidenceSubmission(first.request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ total: 2, fresh: 1, notChecked: 1 });
-    vi.setSystemTime(Date.now() + 15 * 60_000);
+    later(60_000);
     const second = (await claim("granted")).work!;
     expect(second.request.products).toEqual([{ productId: 101, skuIds: [1011], skuTargetCount: 1 }]);
     expect((await ingest(evidenceSubmission(second.request))).status).toBe(202);
     expect(await coverage()).toMatchObject({ total: 2, fresh: 2, notChecked: 0 });
-    vi.setSystemTime(Date.now() + 15 * 60_000);
-    // Half an hour in, the access token no longer outlives a lease, so the connector renews it.
-    await h.refresh();
+    await nextDay();
+    // Both are due again. The request still names the product once, for the card read longest ago.
     expect((await claim("granted")).work!.request.products).toEqual(first.request.products);
+  });
+
+  it("reads every printing listed under another printing's product, and no other product key", async () => {
+    await stock("cat_first", "101:1st-edition", [1011]);
+    await stock("cat_reverse", "102:reverse-holofoil", [1021]);
+    await stock("cat_other", "103:shadowless", [1031]);
+    expect(await readMarketCoverage(h.db, target.accountId, target.connectionId, new Date())).toMatchObject({
+      total: 3,
+      notChecked: 2,
+      unmatched: 1,
+    });
+    await changed("cat_first");
+    await changed("cat_reverse");
+    expect([await read(), await read()].flatMap((request) => request.products)).toEqual([
+      { productId: 101, skuIds: [1011], skuTargetCount: 1 },
+      { productId: 102, skuIds: [1021], skuTargetCount: 1 },
+    ]);
+    expect((await claim("granted")).work).toBeNull();
   });
 
   it("issues again after an unanswered request expires", async () => {

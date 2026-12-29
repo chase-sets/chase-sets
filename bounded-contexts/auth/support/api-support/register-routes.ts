@@ -3,7 +3,6 @@ import {
   publicClientRequestKey,
   rateLimitExceededJsonResponse,
 } from "@chase-sets/http/rate-limit";
-import { t } from "@chase-sets/localization";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import {
@@ -11,15 +10,23 @@ import {
   upsertActiveAuthIdentityMembershipMirror,
   upsertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
-import { upsertPasswordCredential } from "../auth-support/store";
+import { passwordWeakness } from "../../features/sign-in/domain/password-strength";
+import {
+  getPasswordCredentialByUserId,
+  readSignInClock,
+  upsertPasswordCredential,
+  writeSignInCredential,
+} from "../auth-support/store";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import {
   createIdentityMutations,
+  emailAlreadyTaken,
   getBootstrapContext,
   jsonWithMutationReceipts,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
+  weakPassword,
   type AuthApiApp,
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
@@ -31,12 +38,16 @@ const registrationIpRateLimiter = createConfiguredInMemoryRateLimiter("auth.regi
 
 export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/register", async (c) => {
+    const body = await c.req.json();
+    // Refused before the limit counts it: three tries an hour are few for someone choosing a password.
+    const weakness = body.password ? passwordWeakness(String(body.password)) : null;
+    if (weakness) return c.json(weakPassword(weakness), 400);
+
     const rateLimitDecision = registrationIpRateLimiter.check(publicClientRequestKey(c.req.raw));
     if (rateLimitDecision.limited) {
       return rateLimitExceededJsonResponse("auth.register.ip", rateLimitDecision);
     }
 
-    const body = await c.req.json();
     const email = services.identity.normalizeEmail(String(body.email ?? ""));
     const admission = await requireRegistrationAdmission(services, email);
     if (!admission.ok) {
@@ -49,16 +60,9 @@ export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServic
       // The one conflict this route owns: the server-normalized email already
       // belongs to an account. Identity's display-name, operation and mutation
       // conflicts below keep their own codes.
-      return c.json(
-        {
-          error: {
-            code: "email_already_taken",
-            message: t("auth.support.apiSupport.registerRoutes.a.user.already.exists.for.that"),
-          },
-        },
-        409,
-      );
+      return c.json(emailAlreadyTaken(), 409);
     }
+    const evidence = { since: await readSignInClock(services.db) };
 
     let identity: Awaited<ReturnType<typeof identityMutations.createPersonalIdentity>>;
     try {
@@ -93,17 +97,26 @@ export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServic
 
     let passwordCredentialId: string | null = null;
     let passwordCredentialResult: Awaited<ReturnType<typeof identityMutations.enablePasswordCredential>> | null = null;
-    if (body.password) {
+    if (identity.userExisted) {
+      // Somebody registered this email a moment ago. Only the password they chose shows that it is the same person.
+      const stored = await getPasswordCredentialByUserId(services.db, identity.userId);
+      const { valid } = await services.auth.verifyPassword(String(body.password ?? ""), stored?.secret_hash ?? null);
+      if (!stored || stored.set_aside_at || !valid) return c.json(emailAlreadyTaken(), 409);
+      passwordCredentialId = stored.credential_id;
+    } else if (body.password) {
       passwordCredentialId = createId("crd");
       passwordCredentialResult = await identityMutations.enablePasswordCredential({
         userId: identity.userId,
         credentialId: passwordCredentialId,
       });
-      await upsertPasswordCredential(services.db, {
+      const credential = {
         credentialId: passwordCredentialId,
         userId: identity.userId,
         secretHash: await services.auth.hashPassword(String(body.password)),
-      });
+      };
+      await writeSignInCredential(services.pool, { userId: identity.userId, evidence }, (db) =>
+        upsertPasswordCredential(db, credential),
+      );
     }
 
     const registeredAt = new Date().toISOString();
@@ -132,6 +145,7 @@ export function registerRegistrationRoutes(app: AuthApiApp, services: AuthServic
 
     const authResult = await startInteractiveAuth(services, {
       userId: identity.userId,
+      evidence,
       accountId: identity.accountId,
       authenticationMethod: body.password ? "password" : "magic-link",
       context: getBootstrapContext(c),

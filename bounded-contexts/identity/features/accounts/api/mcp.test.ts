@@ -38,6 +38,8 @@ function mcpRequest(arguments_: Record<string, unknown>, requestActor: ResolvedA
   };
 }
 
+const emptyWallet = { currencyCode: "usd", available: "0.00", pending: "0.00", prepaid: "0.00", unfinished: false };
+
 function services(): AccountServices {
   const commandHandler = vi.fn(async ({ command }: { command: { type: string } }) => ({
     version: 2,
@@ -45,6 +47,7 @@ function services(): AccountServices {
   }));
   return {
     commandHandler,
+    wallet: { read: vi.fn(async () => emptyWallet) },
     listAccounts: vi.fn(async () => ({ items: [{ account_id: "acc_1" }], total: 1 })),
     getAccountForRead: vi.fn(async (accountId) => ({
       account_id: accountId,
@@ -128,6 +131,25 @@ describe("identity account MCP handlers", () => {
     );
   });
 
+  it.each(["sup_9f86d081884c7d659a2feaa0c5", "sup_seed_active_product_not_received"])(
+    "lets an operator's agent cite support request %s",
+    async (supportRequestId) => {
+      const fakeServices = services();
+      const handlers = createAccountMcpHandlers(fakeServices).toolHandlers;
+      const reference = { kind: "support-request", supportRequestId };
+
+      for (const tool of ["identity.suspend-account", "identity.reactivate-account", "identity.close-account"]) {
+        await handlers[tool]!(mcpRequest({ accountId: "acc_1", reason: "operator-other", reference }, operatorActor));
+        expect(fakeServices.commandHandler).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            command: expect.objectContaining({ enforcement: expect.objectContaining({ reference }) }),
+          }),
+        );
+      }
+      expect(fakeServices.commandHandler).toHaveBeenCalledTimes(3);
+    },
+  );
+
   it("rejects malformed and unauthorized enforcement input before effects", async () => {
     const fakeServices = services();
     const handler = createAccountMcpHandlers(fakeServices).toolHandlers["identity.suspend-account"];
@@ -146,6 +168,18 @@ describe("identity account MCP handlers", () => {
       "Missing required permission: accounts.manage.",
     );
     expect(fakeServices.commandHandler).not.toHaveBeenCalled();
+  });
+
+  it("closes an account with money in its wallet only for an enforcement reason", async () => {
+    const wallet = { read: vi.fn(async () => ({ ...emptyWallet, prepaid: "20.00" })) };
+    const fakeServices = { ...services(), wallet };
+    const handler = createAccountMcpHandlers(fakeServices).toolHandlers["identity.close-account"]!;
+    const close = (reason: string) =>
+      handler(mcpRequest({ accountId: "acc_1", reason, reference: null }, operatorActor));
+
+    await expect(close("seller-requested")).rejects.toThrow("$20.00 was added by card.");
+    expect(fakeServices.commandHandler).not.toHaveBeenCalled();
+    await expect(close("policy-violation")).resolves.toMatchObject({ status: "closed" });
   });
 
   it("reads the authenticated account profile", async () => {

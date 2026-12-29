@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { createActorEventStoreContext, type ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import {
   ensureMcpActorAccount,
@@ -7,9 +8,9 @@ import {
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
 import { accountEnforcementReasonCodes, accountEnforcementReversalReasonCodes } from "@chase-sets/event-core";
-import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
 import { accountBadgeKeys } from "../domain/domain";
 import type { AccountServices } from "./runtime";
+import { closeAccount as closeAccountCommand } from "./account-closure";
 import { readAccountEnforcementReference, submitAccountEnforcement } from "./account-enforcement";
 
 export type AccountMcpHandlers = Readonly<{
@@ -26,7 +27,7 @@ function accountUriParts(uri: string): Readonly<{ accountId: string }> | null {
 function requireOperator(actor: ResolvedActor | null, permission: string): ResolvedActor {
   if (!actor) throw new Error("An authenticated operator is required.");
   if (!actor.permissions.includes(permission)) throw new Error(`Missing required permission: ${permission}.`);
-  if (actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY) throw new Error("Platform-admin authority is required.");
+  if (!actsAsPlatformAdmin(actor)) throw new Error("Platform-admin authority is required.");
   return actor;
 }
 
@@ -60,7 +61,10 @@ function mutationResult(id: string, result: { version: number; state: Readonly<{
   return { id, version: result.version, status: result.state.status };
 }
 
-function enforcementRequest(args: Readonly<Record<string, unknown>>, reasons: readonly string[]) {
+function enforcementRequest<Reason extends string>(
+  args: Readonly<Record<string, unknown>>,
+  reasons: readonly Reason[],
+) {
   return {
     reason: enumString(args, "reason", reasons),
     reference: readAccountEnforcementReference(args.reference),
@@ -131,11 +135,9 @@ export function createAccountMcpHandlers(services: AccountServices): AccountMcpH
   const closeAccount: McpToolHandler = async ({ actor, arguments: args }) => {
     const scopedActor = requireOperator(actor, "accounts.manage");
     const accountId = readMcpTypedIdArgument(args, "accountId", "acc");
-    const result = await submitAccountEnforcement(
+    const result = await closeAccountCommand(
       services,
-      accountId,
-      "close",
-      enforcementRequest(args, accountEnforcementReasonCodes),
+      { accountId, request: enforcementRequest(args, accountEnforcementReasonCodes), operator: true },
       createActorEventStoreContext(scopedActor),
     );
     return mutationResult(accountId, result);

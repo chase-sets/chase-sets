@@ -1,88 +1,22 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#9",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#9",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#9",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Resolve staging drill domains#8",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Resolve staging drill domains#8",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Run staging wake drill#12",
-      "secretName": "MARKETPLACE_E2E_PASSWORD",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Run staging wake drill#12",
-      "secretName": "PLATFORM_ADMIN_EMAIL",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "name:Run staging wake drill#12",
-      "secretName": "PLATFORM_ADMIN_PASSWORD",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "uses:./.github/actions/export-managed-postgres-authority",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "managed-postgres-boundary"
-    },
-    {
-      "file": ".github/workflows/platform-staging-wake-drills.yml",
-      "jobId": "staging-wake-drill",
-      "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    }
-  ]
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Configure staging Kubernetes context": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "uses:./.github/actions/export-managed-postgres-authority": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "managed-postgres-boundary",
+    "SPACES_ACCESS_ID": "managed-postgres-boundary",
+    "SPACES_SECRET_KEY": "managed-postgres-boundary"
+  },
+  "name:Resolve staging drill domains": {
+    "SPACES_ACCESS_ID": "spaces-evidence",
+    "SPACES_SECRET_KEY": "spaces-evidence"
+  },
+  "name:Run staging wake drill": {
+    "MARKETPLACE_E2E_PASSWORD": "application-runtime",
+    "PLATFORM_ADMIN_EMAIL": "application-runtime",
+    "PLATFORM_ADMIN_PASSWORD": "application-runtime"
+  }
 }

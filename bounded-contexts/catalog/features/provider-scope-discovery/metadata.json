@@ -31,7 +31,8 @@
     { "name": "catalog.pause-provider-refresh", "ownerSlice": "provider-scope-discovery" },
     { "name": "catalog.resume-provider-refresh", "ownerSlice": "provider-scope-discovery" },
     { "name": "catalog.list-scope-observations", "ownerSlice": "provider-scope-discovery" },
-    { "name": "catalog.list-scope-record-proposals", "ownerSlice": "provider-scope-discovery" }
+    { "name": "catalog.list-scope-record-proposals", "ownerSlice": "provider-scope-discovery" },
+    { "name": "catalog.create-scopes-from-proposals", "ownerSlice": "provider-scope-discovery" }
   ],
   "mutationConsistencyInventory": [
     {
@@ -42,9 +43,7 @@
       "surfaces": [
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/pause",
         "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/resume",
-        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run",
-        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hf75161b3140f#1",
-        "api-client:bounded-contexts/catalog/features/provider-scope-discovery/ui/client.ts:POST Hc9bd09455201#1"
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /refresh-schedule/:providerKey/run"
       ],
       "visibleDestination": {
         "description": "Provider refresh schedule pause/resume return the updated schedule row and run-now returns the per-provider run result; the providers surface then reloads the schedule read directly from the same catalog_provider_refresh_schedule table the command mutated, so no projection lag exists on the visible destination."
@@ -60,10 +59,11 @@
       "risk": "important",
       "strategy": "snapshot-return",
       "surfaces": [
-        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /canonical-scope-record-proposals/:proposalId/accept"
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /canonical-scope-record-proposals/:proposalId/accept",
+        "api-route:bounded-contexts/catalog/features/provider-scope-discovery/api/route.ts:POST /canonical-scope-record-proposals/create"
       ],
       "visibleDestination": {
-        "description": "Accepting a canonical Scope Record proposal returns the accepted proposal row, the Scope Record id it resolved to, any Reference Record it created and published, and the per-unit mapping re-point summary. The proposal list reads the same catalog_scope_record_proposals table the command updated; the created Scope Record and the re-pointed mappings reach their read models through the Scope Registry and Provider Scope Mapping projections."
+        "description": "Accepting a canonical Scope Record proposal returns the accepted proposal row, the Scope Record id it resolved to, any Reference Record it created and published, and the per-unit mapping re-point summary; creating several at once returns the outcome of each. The proposal list reads the same catalog_scope_record_proposals table the command updated; the created Scope Record and the re-pointed mappings reach their read models through the Scope Registry and Provider Scope Mapping projections."
       },
       "proof": {
         "authoritativeResponse": "The response carries the proposal row from the conditional UPDATE ... RETURNING (or its reread when a retry finds it already accepted) and ids decided from the Reference Record and Provider Scope Mapping streams, never from a projection. bounded-contexts/catalog/features/provider-scope-discovery/api/proposal-acceptance.db.test.ts proves the accepted proposal is visible on the next list read and that the created Scope Record projects active after a drain; runtime.db.test.ts proves the re-pointed mappings land on the accepted id.",

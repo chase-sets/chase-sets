@@ -44,10 +44,10 @@ async function proveNativeSuggestionStallRecovery(
   expected: unknown,
   connections: () => number,
 ) {
+  // Not wait_event_type: it is empty for a moment each time PostgreSQL wakes a waiting session.
   async function observe(statement: string, blocker: number) {
     const { rows } = await setup.query<{ pid: number; state: string; blocked: boolean }>(
-      `SELECT pid, state, COALESCE(wait_event_type = 'Lock'
-         AND $3::integer = ANY(pg_blocking_pids(pid))
+      `SELECT pid, state, COALESCE($3::integer = ANY(pg_blocking_pids(pid))
          AND strpos(query, $2::text) > 0, false) AS blocked
        FROM pg_stat_activity
        WHERE datname = current_database() AND usename = $1::text AND backend_type = 'client backend'`,
@@ -176,10 +176,17 @@ async function proveNativeSuggestionStallRecovery(
       }
     });
 
-    // Compare on the database's clock at full precision, after the lock is released.
-    const { rows } = await setup.query<{ after_release: string }>("SELECT clock_timestamp()::text AS after_release");
-    const afterRelease = rows[0]!.after_release;
-    expect(await observeRecovery(afterRelease)).toMatchObject({ pid: reader.pid, fresh_ranking_read: false });
+    // The abandoned statement may still run once its lock is released, so the session settles first.
+    // Compare on the database's clock at full precision.
+    let afterRelease = "";
+    const settled = async () => {
+      const { rows } = await setup.query<{ now: string }>("SELECT clock_timestamp()::text AS now");
+      afterRelease = rows[0]!.now;
+      return await observeRecovery(afterRelease);
+    };
+    await expect
+      .poll(settled, { interval: 20, timeout: 4_000 })
+      .toEqual({ pid: reader.pid, state: "idle", fresh_ranking_read: false });
     const recovered = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(3_000) });
     expect(recovered.status).toBe(200);
     expect(await recovered.json()).toEqual(expected);

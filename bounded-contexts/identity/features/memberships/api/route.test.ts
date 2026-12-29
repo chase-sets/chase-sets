@@ -1,3 +1,4 @@
+import { resolveRolePermissions } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -18,10 +19,15 @@ const actor: ResolvedActor = {
   permissions: ["memberships.manage", "memberships.view"],
 };
 
-function buildApp(services: MembershipServices, accounts: MembershipAccountReader, roleKey = actor.roleKey) {
+function buildApp(
+  services: MembershipServices,
+  accounts: MembershipAccountReader,
+  roleKey = actor.roleKey,
+  as: Partial<ResolvedActor> = {},
+) {
   const app = new Hono<IdentityApiEnv>();
   app.use("*", async (c, next) => {
-    c.set("actor", { ...actor, roleKey });
+    c.set("actor", { ...actor, roleKey, ...as });
     c.set("context", {
       tenantId: actor.tenantId,
       audit: {
@@ -88,6 +94,7 @@ describe("membership list", () => {
       status: undefined,
       limit: 5,
       offset: undefined,
+      reader: { userId: "usr_owner", people: true, formerMembers: false },
     });
   });
 
@@ -109,9 +116,67 @@ describe("membership list", () => {
       status: undefined,
       limit: undefined,
       offset: 50,
+      reader: { userId: "usr_owner", people: true, formerMembers: true },
     });
     await admin.request("/memberships?accountId=");
     expect(services.listMemberships).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: undefined }));
+  });
+});
+
+const agentGrant = {
+  grantId: "agr_1",
+  platformProfileUrl: "https://agent.example",
+  scopes: [],
+  rolePermissions: [],
+} as unknown as ResolvedActor["agentGrant"];
+const as = (roleKey: string, more: Partial<ResolvedActor> = {}) => ({
+  userId: "usr_reader",
+  roleKey,
+  permissions: resolveRolePermissions(roleKey),
+  ...more,
+});
+
+describe("what a reader sees of the people on a team", () => {
+  it.each([
+    ["a platform admin", as("platform-admin"), true, true],
+    ["a platform admin's agent", as("platform-admin", { agentGrant }), true, false],
+    ["an owner", as("owner"), true, false],
+    ["a manager", as("manager"), true, false],
+    ["fulfillment", as("fulfillment"), false, false],
+    ["a viewer", as("viewer"), false, false],
+  ] as const)("lists as far as %s may see, and says what is left out", async (_who, who, people, formerMembers) => {
+    const { services, accounts } = createServices();
+    vi.mocked(services.listMemberships).mockResolvedValue({ items: [], total: 0, withheld: ["former_members"] });
+    const response = await buildApp(services, accounts, who.roleKey, who).request("/memberships");
+    expect(services.listMemberships).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ reader: { userId: "usr_reader", people, formerMembers } }),
+    );
+    await expect(response.json()).resolves.toEqual({ items: [], total: 0, count: 0, withheld: ["former_members"] });
+  });
+
+  const email = "owner@example.com";
+  it.each([
+    ["a platform admin", as("platform-admin"), "active", 200, email],
+    ["a platform admin", as("platform-admin"), "revoked", 200, email],
+    ["a manager", as("manager"), "active", 200, email],
+    ["a manager", as("manager"), "revoked", 200, null],
+    ["a viewer", as("viewer"), "active", 200, null],
+    ["a viewer", as("viewer", { userId: "usr_owner" }), "active", 200, email],
+    ["a viewer", as("viewer"), "revoked", 403, null],
+  ] as const)("reads one for %s: %#", async (_who, who, state, status, shown) => {
+    const { services, accounts } = createServices();
+    const row = await services.getMembership("mbr_owner");
+    vi.mocked(services.getMembership).mockResolvedValue({ ...row!, status: state });
+    const response = await buildApp(services, accounts, who.roleKey, who).request("/memberships/mbr_owner");
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    if (status !== 200) return expect(JSON.stringify(body)).not.toMatch(/Owner|example/);
+    expect(body).toEqual({
+      ...row,
+      status: state,
+      user_primary_email: shown,
+      withheld: shown ? [] : ["member_contacts"],
+    });
   });
 });
 

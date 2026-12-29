@@ -10,6 +10,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{LeadTitle, PartTitle},
     ui::table::{CellLabel, Table as KitTable, TableLayout},
 };
 use serde_json::Value;
@@ -26,6 +27,7 @@ use crate::{
         url,
     },
     text::Ops,
+    views::{RecordId, RecordIdText, TableSheet, text_key},
 };
 
 /// The sheet's title, which names it.
@@ -84,9 +86,14 @@ fn find<'a>(console: &'a Snapshot, selected: &str) -> Option<Record<'a>> {
     console.runners.iter().chain(&console.workers).find(|w| worker_id(w) == selected).map(Record::Worker)
 }
 
+/// A runner's name. A worker has none, only its id.
+pub(crate) fn runner_name(entry: &serde_json::Map<String, Value>) -> Option<&Value> {
+    entry.get("runner_name").filter(|v| !v.is_null())
+}
+
 /// A runner's or a worker's id (admin-web's `workerId`).
 pub(crate) fn worker_id(entry: &serde_json::Map<String, Value>) -> String {
-    match entry.get("runner_name").filter(|v| !v.is_null()).or_else(|| entry.get("worker_id")) {
+    match runner_name(entry).or_else(|| entry.get("worker_id")) {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Null) | None => String::new(),
         Some(other) => other.to_string(),
@@ -115,9 +122,10 @@ fn lag(t: Ops, value: Option<&Count>) -> String {
     }
 }
 
-/// What a sheet draws: its title, its rows, its error, and the poison events it lists.
+/// What a sheet draws: its title, its ids, its rows, its error, and the poison events it lists.
 struct Detail<'a> {
     title: String,
+    ids: Vec<(&'static str, String)>,
     rows: Vec<(&'static str, String)>,
     error: Option<String>,
     poison: Vec<&'a PoisonEvent>,
@@ -133,8 +141,8 @@ fn detail<'a>(t: Ops, console: &'a Snapshot, record: &Record<'a>) -> Detail<'a> 
                     state: &o.state,
                 })
                 .to_string(),
+            ids: vec![(t.projections_operation_id(), o.operation_id.clone())],
             rows: vec![
-                (t.projections_operation_id(), o.operation_id.clone()),
                 (t.projections_context(), o.context_name.clone()),
                 (t.projections_target(), o.target().unwrap_or(t.projections_all()).to_owned()),
                 (t.projections_requested_by(), o.requested_by_user_id.clone().unwrap_or_else(none)),
@@ -153,6 +161,7 @@ fn detail<'a>(t: Ops, console: &'a Snapshot, record: &Record<'a>) -> Detail<'a> 
                     projection: &g.projection_name,
                 })
                 .to_string(),
+            ids: Vec::new(),
             rows: vec![
                 (t.projections_state(), g.state.clone()),
                 (t.projections_required_during_bootstrap(), yes_no(t, g.required_during_bootstrap).to_owned()),
@@ -179,7 +188,13 @@ fn detail<'a>(t: Ops, console: &'a Snapshot, record: &Record<'a>) -> Detail<'a> 
             poison: Vec::new(),
         },
         Record::Subscription(g, s) => Detail {
-            title: s.checkpoint_key.clone(),
+            title: t
+                .projections_subscription_detail_title(crate::text::ops::ProjectionsSubscriptionDetailTitle {
+                    projection: &g.projection_name,
+                    source: &s.source_context_name,
+                })
+                .to_string(),
+            ids: vec![(t.projections_projection_key(), s.checkpoint_key.clone())],
             rows: vec![
                 (t.projections_state(), operator_state(console, g, s).to_owned()),
                 (t.projections_source_context(), s.source_context_name.clone()),
@@ -203,9 +218,11 @@ fn detail<'a>(t: Ops, console: &'a Snapshot, record: &Record<'a>) -> Detail<'a> 
         },
         Record::Poison { projection_key, event, .. } => Detail {
             title: event.event_type.clone(),
-            rows: vec![
-                (t.projections_projection_key(), (*projection_key).to_owned()),
+            ids: vec![
                 (t.projections_stream(), event.stream_id.clone()),
+                (t.projections_projection_key(), (*projection_key).to_owned()),
+            ],
+            rows: vec![
                 (t.projections_version(), event.stream_version.to_string()),
                 (t.projections_position(), event.global_position.0.clone()),
                 (t.projections_retry_count(), event.retry_count.to_string()),
@@ -216,15 +233,13 @@ fn detail<'a>(t: Ops, console: &'a Snapshot, record: &Record<'a>) -> Detail<'a> 
             poison: vec![*event],
         },
         Record::Blocked { projection_key, stream, events } => Detail {
-            title: t
-                .projections_blocked_stream_detail_title(crate::text::ops::ProjectionsBlockedStreamDetailTitle {
-                    projection: *projection_key,
-                    stream: &stream.stream_id,
-                })
-                .to_string(),
+            title: t.projections_blocked_stream().to_owned(),
+            ids: vec![
+                (t.projections_stream(), stream.stream_id.clone()),
+                (t.projections_projection_key(), (*projection_key).to_owned()),
+            ],
             rows: vec![
                 (t.projections_state(), stream.state.clone()),
-                (t.projections_stream(), stream.stream_id.clone()),
                 (t.projections_first_version(), stream.first_blocked_stream_version.to_string()),
                 (
                     t.projections_positions(),
@@ -239,15 +254,26 @@ fn detail<'a>(t: Ops, console: &'a Snapshot, record: &Record<'a>) -> Detail<'a> 
             error: None,
             poison: events.clone(),
         },
-        Record::Worker(entry) => Detail { title: worker_id(entry), rows: Vec::new(), error: None, poison: Vec::new() },
+        Record::Worker(entry) => {
+            let id = worker_id(entry);
+            let (title, ids) = match runner_name(entry) {
+                Some(_) => (id, Vec::new()),
+                None => (t.projections_worker().to_owned(), vec![(WORKER_ID, id)]),
+            };
+            Detail { title, ids, rows: Vec::new(), error: None, poison: Vec::new() }
+        }
     }
 }
 
-/// A worker's first twelve recorded values, as admin-web lists them (its keys are the API's).
+/// The read's key for a worker's id, which the sheet lists as it does the read's other keys.
+const WORKER_ID: &str = "worker_id";
+
+/// A worker's first twelve other recorded values, as admin-web lists them (its keys are the API's).
 fn worker_rows(entry: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    let runner = runner_name(entry).is_some();
     entry
         .iter()
-        .filter(|(_, v)| !v.is_null())
+        .filter(|(k, v)| !v.is_null() && (runner || *k != WORKER_ID))
         .take(12)
         .map(|(k, v)| {
             (
@@ -261,26 +287,44 @@ fn worker_rows(entry: &serde_json::Map<String, Value>) -> Vec<(String, String)> 
         .collect()
 }
 
+/// A blocked stream or a poison event of a group: the record it opens, its name, the stream's id when
+/// that is what tells it from the others, and its state.
+struct Problem<'a> {
+    record: String,
+    name: &'a str,
+    stream: Option<&'a str>,
+    state: &'a str,
+}
+
 /// A group's blocked streams and poison events, each a link to its own sheet. The console's read
 /// does not list them anywhere else (chase-sets/chase-sets#10710), so this is how an operator
 /// reaches Retry; remove it once the repair queue lists them.
-fn group_problems<'a>(console: &'a Snapshot, group: &Group) -> Vec<(String, String, &'a str)> {
+fn group_problems<'a>(t: Ops, console: &'a Snapshot, group: &Group) -> Vec<Problem<'a>> {
     let keys: Vec<&str> = group.subscriptions.iter().map(|s| s.checkpoint_key.as_str()).collect();
     let mut out = Vec::new();
     for projection in console.blocked_projections.iter().filter(|b| keys.contains(&b.projection_key.as_str())) {
         for stream in &projection.blocked_streams {
-            out.push((
-                format!("{}:{}", projection.projection_key, stream.stream_id),
-                stream.stream_id.clone(),
-                stream.state.as_str(),
-            ));
+            out.push(Problem {
+                record: format!("{}:{}", projection.projection_key, stream.stream_id),
+                name: t.projections_blocked_stream(),
+                stream: Some(&stream.stream_id),
+                state: &stream.state,
+            });
         }
         for event in &projection.poison_events {
-            out.push((format!("poison-event:{}", event.event_id), event.event_type.clone(), event.state.as_str()));
+            out.push(Problem {
+                record: format!("poison-event:{}", event.event_id),
+                name: &event.event_type,
+                stream: None,
+                state: &event.state,
+            });
         }
     }
     out
 }
+
+/// Where a group's blocked streams' ids are, for `RecordId`.
+const PROBLEM: &str = "problem";
 
 /// The selected record's sheet, or nothing when nothing (or a record that is gone) is selected.
 /// `via` is the page it is drawn on, which its links and writes come back to.
@@ -322,31 +366,35 @@ pub(crate) fn DetailSheet<'a>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={ProjectionSheetTitleId}>{&shown.title}</h2>
+                    <h2 class={LeadTitle {}} id={ProjectionSheetTitleId}>{&shown.title}</h2>
                     <p>{t.projections_drawer_description()}</p>
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.projections_close_detail()}>"×"</a>
             </header>
             <Repairs t={t} record={record} filters={filters} operate={operate} rebuild={rebuild} via={via} />
-            if let Record::Worker(entry) = record {
-                <dl class={Rows}>
+            <dl class={Rows}>
+                for (key, id) in &shown.ids {
+                    <div>
+                        <dt>{*key}</dt>
+                        <dd><RecordId t={t} place="sheet" row={id} id={id} /></dd>
+                    </div>
+                }
+                if let Record::Worker(entry) = record {
                     for (key, value) in &worker_rows(entry) {
                         <div>
                             <dt>{key}</dt>
                             <dd>{value}</dd>
                         </div>
                     }
-                </dl>
-            } else {
-                <dl class={Rows}>
+                } else {
                     for (key, value) in &shown.rows {
                         <div>
                             <dt>{*key}</dt>
                             <dd>{value}</dd>
                         </div>
                     }
-                </dl>
-            }
+                }
+            </dl>
             if let Some(error) = &shown.error {
                 <p class={Error}>{error}</p>
             }
@@ -354,18 +402,23 @@ pub(crate) fn DetailSheet<'a>(
                 <PoisonTable t={t} events={&shown.poison} />
             }
             if let Record::Group(group) = record {
-                let problems = group_problems(console, group);
+                let problems = group_problems(t, console, group);
                 if !problems.is_empty() {
                     <section class={Problems} aria-labelledby="projections-group-problems">
-                        <h3 id="projections-group-problems">
+                        <h3 class={PartTitle {}} id="projections-group-problems">
                             {t.projections_blocked_streams()}" / "{t.projections_poison_events()}
                         </h3>
                         <ul>
-                            for (id, label, state) in &problems {
-                                let href = filters.select(Some(id)).on(via);
+                            for problem in &problems {
+                                let href = filters.select(Some(&problem.record)).on(via);
+                                let stream_id = text_key(PROBLEM, &problem.record);
+                                let described = problem.stream.map(|_| RecordIdText(&stream_id));
                                 <li>
-                                    <Pill hue={state_hue(state)} label={state} />
-                                    <a href={&href}>{label}</a>
+                                    <Pill hue={state_hue(problem.state)} label={problem.state} />
+                                    <a href={&href} aria-describedby={described}>{problem.name}</a>
+                                    if let Some(stream) = problem.stream {
+                                        <RecordId t={t} place={PROBLEM} row={&problem.record} id={stream} />
+                                    }
                                 </li>
                             }
                         </ul>
@@ -414,7 +467,9 @@ fn Repairs<'a>(
                     </button>
                 </div>
                 <dialog id={RebuildGroupId} class={Confirm} aria-labelledby="projections-rebuild-group-title">
-                    <h3 id="projections-rebuild-group-title">{t.projections_confirm_rebuild_group_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-group-title">
+                        {t.projections_confirm_rebuild_group_title()}
+                    </h3>
                     <p>
                         {t.projections_confirm_rebuild_group_description(crate::text::ops::ProjectionsConfirmRebuildGroupDescription { context: &g.target_context_name, projection: &g.projection_name })}
                     </p>
@@ -431,7 +486,9 @@ fn Repairs<'a>(
                     </form>
                 </dialog>
                 <dialog id={RebuildContextId} class={Confirm} aria-labelledby="projections-rebuild-context-title">
-                    <h3 id="projections-rebuild-context-title">{t.projections_confirm_rebuild_context_title()}</h3>
+                    <h3 class={PartTitle {}} id="projections-rebuild-context-title">
+                        {t.projections_confirm_rebuild_context_title()}
+                    </h3>
                     <p>{t.projections_confirm_rebuild_context_description(&g.target_context_name)}</p>
                     <p class={Muted}>{t.projections_confirm_rebuild_context_impact()}</p>
                     <form method="post" action={&rebuild_context}>
@@ -472,39 +529,41 @@ fn Repairs<'a>(
 #[component(css = DetailSheet)]
 fn PoisonTable<'a>(t: Ops, events: &'a [&'a PoisonEvent]) -> impl Render {
     html! {
-        <KitTable layout={TableLayout::Stack}>
-            <table class={Table}>
-                <thead>
-                    <tr>
-                        <th scope="col">{t.projections_event_type()}</th>
-                        <th scope="col">{t.projections_state()}</th>
-                        <th scope="col">{t.projections_position()}</th>
-                        <th scope="col">{t.projections_error()}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    for event in events {
+        <div class={TableSheet::PLAIN.tight()}>
+            <KitTable layout={TableLayout::Stack}>
+                <table class={Table}>
+                    <thead>
                         <tr>
-                            <td>
-                                <CellLabel>{t.projections_event_type()}</CellLabel>
-                                {&event.event_type}
-                            </td>
-                            <td>
-                                <CellLabel>{t.projections_state()}</CellLabel>
-                                <Pill hue={state_hue(&event.state)} label={&event.state} />
-                            </td>
-                            <td class={Number}>
-                                <CellLabel>{t.projections_position()}</CellLabel>
-                                {&event.global_position.0}
-                            </td>
-                            <td>
-                                <CellLabel>{t.projections_error()}</CellLabel>
-                                {&event.error_message}
-                            </td>
+                            <th scope="col">{t.projections_event_type()}</th>
+                            <th scope="col">{t.projections_state()}</th>
+                            <th scope="col">{t.projections_position()}</th>
+                            <th scope="col">{t.projections_error()}</th>
                         </tr>
-                    }
-                </tbody>
-            </table>
-        </KitTable>
+                    </thead>
+                    <tbody>
+                        for event in events {
+                            <tr>
+                                <td>
+                                    <CellLabel>{t.projections_event_type()}</CellLabel>
+                                    {&event.event_type}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.projections_state()}</CellLabel>
+                                    <Pill hue={state_hue(&event.state)} label={&event.state} />
+                                </td>
+                                <td class={Number}>
+                                    <CellLabel>{t.projections_position()}</CellLabel>
+                                    {&event.global_position.0}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.projections_error()}</CellLabel>
+                                    {&event.error_message}
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </KitTable>
+        </div>
     }
 }

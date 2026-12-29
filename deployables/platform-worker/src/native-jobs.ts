@@ -1,4 +1,19 @@
+import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
+import {
+  ebayListingChecksWaitingSql,
+  ebayListingLabelsWaitingSql,
+  outboundWorkWaitingSql,
+  parseChannelCredentialKeyring,
+  parseEbayOAuthConfiguration,
+  type ChannelCredentialKeyring,
+  type EbayOAuthConfiguration,
+} from "@chase-sets/channels/server";
+import { normalizePrivateKey, readServiceAccountCredentials } from "@chase-sets/google-merchant/auth";
+import { loadGoogleMerchantConfig } from "@chase-sets/google-merchant/config";
 import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets/notifications/server";
+import type { SupportEvidenceCleanupCapability } from "@chase-sets/platform-operations/server";
+import type { PlatformCatalogAssetStorageConfig } from "@chase-sets/platform-runtime/config-schema";
+import { createPrivateKey } from "node:crypto";
 
 /**
  * The scheduled jobs the native host can run in place of their TypeScript
@@ -11,17 +26,32 @@ import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets
  * only beside the account the worker itself moves money on, one that asks EasyPost
  * only beside the account the worker buys labels on, one that asks Voyage only beside
  * the account the worker embeds with, one that queues work for Google only with what
- * the worker would queue, and one that sends notifications only once the host knows how
- * the worker sends email. One that looks for something wrong acts only when it finds
- * it, so its pass is then a warning. A long one works through many products or cards one
- * at a time, for seconds where the others take milliseconds. One whose TypeScript runner
- * is a lane of durable work rather than a schedule says so.
+ * the worker would queue, one that asks Google only beside the merchant account the
+ * worker syncs with, and one that sends notifications only once the host knows how the
+ * worker sends email. The one that asks Catalog's providers comes with every stop an
+ * operator can set on asking them. The one that promotes their records comes with every stop on
+ * that, and is served only beside the bucket the worker keeps the cards' pictures in. The one that settles wallet fundings comes with whether
+ * this worker holds added funds as Prepaid Balance. One that deletes evidence files is served only beside
+ * what allows the worker to delete them and the bucket they are in. One that works with
+ * sellers' eBay accounts comes with the worker's application at eBay and its keyring, or
+ * with word that it has none; the one that gives eBay listings custom labels comes with
+ * whether sellers may ask for them too. Any other that waits
+ * on a server outside our databases says that it asks outside. One that looks for
+ * something wrong acts only when it finds it, so its pass is then a warning. One that counts
+ * what waits for a person warns of it on its own, whatever else its pass did. A long one
+ * works through many products, cards or connections one at a time, for seconds where the
+ * others take milliseconds. One that keeps its contexts open holds a session on each
+ * until its pass ends, where the others that share the projections' admission open one
+ * further context at a time. A lane of durable work has its TypeScript runner's name,
+ * `job:<workflow>.lane-<n>`, is long and due every second, and asks `durableLaneWork`, or its
+ * own context's question if its work is in no table of durable jobs; one that says `lane`
+ * instead has a name of its own and stands in for its workflow's only lane.
  *
- * Both runtimes take the same lease and claim the same schedule row, so while a
- * job moves between them only one runs it for each interval. A notification
- * dispatcher is the exception: its TypeScript runner takes neither, and each
- * delivery is claimed in the outbox instead. So is a lane: its TypeScript runner
- * holds the lane's lease, and each row is claimed on its own.
+ * Both runtimes take the lease `job:<name>`, so while a job moves between them only one
+ * of them works at a time. A scheduled one also claims the same schedule row, so only one
+ * runs it for each interval; the TypeScript runner of a lane, of a dispatcher or of the
+ * revocation recovery claims none. A job that says `lane` is the exception: its lease is
+ * another than its TypeScript runner's, and each row is claimed on its own.
  */
 /** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
 function notificationDispatcher<
@@ -39,6 +69,83 @@ function notificationDispatcher<
       " AND attempt_count < max_attempts)" +
       " OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1",
     sends: true,
+  });
+}
+
+/**
+ * What a lane of durable work asks before it takes the host: whether its claim would find a
+ * job of `kinds`, or a unit of a job of `units.kinds`. That is one that waits, one whose
+ * worker stopped renewing it, or one the lane itself parked at the end of its last pass, which
+ * only a lane of this name goes on with. A job out of attempts counts, since a pass fails it.
+ * With `units.backoff`, a job under way does not count while one of its units waits to be tried
+ * again, as the claim takes none of its units until then.
+ * `also` are the lane's further questions, each a SELECT, for work it finds outside its tables.
+ */
+export function durableLaneWork(
+  lane: string,
+  tables: Readonly<{
+    jobs: string;
+    kinds?: readonly string[];
+    units?: Readonly<{ table: string; kinds: readonly string[]; backoff?: true }>;
+    also?: readonly string[];
+  }>,
+) {
+  const { jobs, kinds = [], units, also = [] } = tables;
+  const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
+  const parked = `parked:${lane}`;
+  const open = "(unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now()))";
+  const questions = [
+    ...(kinds.length > 0
+      ? [
+          // Its owner's name also says when a job was parked on its last attempt.
+          `SELECT 1 FROM ${jobs} WHERE job_kind IN (${listed(kinds)})` +
+            ` AND ((status = 'running' AND claim_owner_id IN (${listed([parked, `${parked}~last`])}))` +
+            ` OR ((status = 'queued' OR (status = 'running' AND claimed_until <= now())) AND next_eligible_at <= now()))`,
+        ]
+      : []),
+    ...(units
+      ? [
+          `SELECT 1 FROM ${units.table} AS unit JOIN ${jobs} AS job ON job.job_id = unit.job_id` +
+            ` WHERE job.status IN ('queued', 'running') AND job.job_kind IN (${listed(units.kinds)})` +
+            ` AND ((unit.state = 'running' AND unit.claim_owner_id = '${parked}')` +
+            (units.backoff
+              ? ` OR (${open} AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id FROM ${units.table}` +
+                " WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now()" +
+                " - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1 millisecond'))))"
+              : ` OR ${open})`),
+        ]
+      : []),
+    ...also,
+  ];
+  return `SELECT 1 WHERE ${questions.map((question) => `EXISTS (${question})`).join(" OR ")}`;
+}
+
+/** Every kind of job that makes an import's batch, and the one that puts its rows into stock. */
+const IMPORT_JOB_KINDS = ["create", "create-snapshot-v1", "create-connector-shadow-v1", "commit"] as const;
+
+/** Every kind of job over the providers' records: what is reviewed, promoted or brought up to date. */
+const REVIEW_JOB_KINDS = [
+  "reject",
+  "defer",
+  "promote",
+  "reapply",
+  "merge-candidate-promote",
+  "merge-candidate-defer",
+  "merge-candidate-promote-application-v1",
+] as const;
+
+/** The lane that works through one kind of Discovery's Google Shopping jobs. */
+function googleShoppingLane(kind: string, workflow: string, also: readonly string[] = []) {
+  return Object.freeze({
+    targetContextName: "discovery",
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork(`job:${workflow}.lane-1`, {
+      jobs: "discovery_google_shopping_sync_jobs",
+      kinds: [kind],
+      also,
+    }),
+    long: true,
+    asksGoogle: true,
   });
 }
 
@@ -90,14 +197,28 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 60_000,
   }),
+  // Marketplace: works out what a seller's stock that nobody has listed would be listed at and, once the seller has
+  // confirmed it, puts it on sale.
+  "marketplace.unlisted-stock-work": Object.freeze({
+    targetContextName: "marketplace",
+    // The prices, the fees, the names of a seller's own market, and a seller Commercial Terms does not have yet.
+    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM marketplace_unlisted_stock_reviews" +
+      " WHERE status IN ('pricing', 'listing') AND available_at <= now() LIMIT 1",
+    long: true,
+  }),
   // Settlement: returns the credit an expired spend hold reserved.
   "settlement.spend-hold-sweep": Object.freeze({
     targetContextName: "settlement",
     intervalKey: "spendHoldSweepIntervalMs",
   }),
-  // Settlement: makes a seller's pending proceeds available once their clearance window has passed.
+  // Settlement: makes a seller's pending proceeds available once their clearance window has passed. It waits
+  // while the support hold projection has an event to apply, so it also reads that projection's other sources.
   "settlement.seller-funds-release": Object.freeze({
     targetContextName: "settlement",
+    furtherContextNames: Object.freeze(["payments", "platform-operations"] as const),
     intervalKey: "sellerFundsReleaseIntervalMs",
   }),
   // Settlement: publishes which accounts share a payment instrument or an address.
@@ -111,6 +232,43 @@ export const NATIVE_JOBS = Object.freeze({
     intervalKey: "liabilityReconciliationIntervalMs",
     asksStripe: true,
     alarms: true,
+  }),
+  // Ordering: cancels the orders nobody paid in time, once neither Payments nor Stripe knows of a capture.
+  "ordering.payment-deadline-sweep": Object.freeze({
+    targetContextName: "ordering",
+    furtherContextNames: Object.freeze(["payments"] as const),
+    intervalKey: "paymentDeadlineSweepIntervalMs",
+    asksStripe: true,
+    long: true,
+  }),
+  // Payments: decides the refunds that had to wait until Payments had read their order or payment.
+  "payments.refund-decisions": Object.freeze({
+    targetContextName: "payments",
+    intervalKey: "paymentReconciliationIntervalMs",
+    long: true,
+  }),
+  // Payments: settles with Stripe whatever nobody has finished: payments that were announced, asked for or wait
+  // for their buyer, refunds that were reserved, and cards an agent may not use any more.
+  "payments.reconciliation": Object.freeze({
+    targetContextName: "payments",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalKey: "paymentReconciliationIntervalMs",
+    asksStripe: true,
+    long: true,
+  }),
+  // Payments: finds out from Stripe what became of the wallet fundings and refunds that are not settled, and
+  // has Settlement hold, credit or give back their money.
+  "payments.wallet-funding-reconciliation": Object.freeze({
+    targetContextName: "payments",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalKey: "paymentReconciliationIntervalMs",
+    asksStripe: true,
+    readsPrepaidSetting: true,
+    warnsOf: Object.freeze({
+      type: "payments.wallet-funding-refund-attention",
+      message: "Wallet funding refunds need a person to look.",
+    }),
+    long: true,
   }),
   // Pricing: derives daily rollups, market states and product aggregates from the Trades Tape.
   "pricing.market-rollups-closer": Object.freeze({
@@ -155,6 +313,53 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["catalog", "inventory", "marketplace"] as const),
     intervalMs: 60_000,
   }),
+  // Pricing: recommends prices and new listings to a seller, and has Marketplace make those the seller
+  // chose, on the fees Commercial Terms has for them.
+  "job:pricing.recommendation-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.recommendation-jobs.lane-1", {
+      jobs: "pricing_recommendation_jobs",
+      kinds: ["refresh", "apply", "apply-approved"],
+      units: { table: "pricing_recommendation_work_units", kinds: ["dismiss"] },
+    }),
+    long: true,
+  }),
+  // Pricing: sets a product's prices again for every repricing policy on it, and has Marketplace change,
+  // pause or publish the listings.
+  "job:pricing.repricing-evaluation-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.repricing-evaluation-jobs.lane-1", {
+      jobs: "pricing_repricing_evaluation_jobs",
+      kinds: ["repricing-evaluation"],
+    }),
+    long: true,
+  }),
+  // Pricing: has Marketplace give a seller's listings the prices of an upload, and stores what became of each row.
+  "job:pricing.bulk-reprice-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.bulk-reprice-jobs.lane-1", {
+      jobs: "pricing_bulk_reprice_jobs",
+      kinds: ["bulk-reprice"],
+    }),
+    long: true,
+  }),
+  // Pricing: stores what a repricing policy that is not saved would do to each listing of its seller. It changes none.
+  "job:pricing.repricing-dry-run-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.repricing-dry-run-jobs.lane-1", {
+      jobs: "pricing_repricing_dry_run_jobs",
+      kinds: ["repricing-dry-run"],
+    }),
+    long: true,
+  }),
   // Customer Feedback: tells each owner, and the team, which feedback cases need attention.
   "customer-feedback.attention-digest": Object.freeze({
     targetContextName: "customer-feedback",
@@ -176,6 +381,13 @@ export const NATIVE_JOBS = Object.freeze({
   "platform-operations.seller-compliance-cohort-sweep": Object.freeze({
     targetContextName: "platform-operations",
     intervalMs: 60_000,
+  }),
+  // Platform Operations: deletes the evidence files that no support case names.
+  "support-evidence-operation-cleanup": Object.freeze({
+    targetContextName: "platform-operations",
+    intervalKey: "supportEvidenceCleanupIntervalMs",
+    asksOutside: true,
+    deletesEvidence: true,
   }),
   // Fulfillment: expires returns nobody shipped in time, once EasyPost took back the label.
   "fulfillment.return-shipment-deadline-sweep": Object.freeze({
@@ -248,10 +460,119 @@ export const NATIVE_JOBS = Object.freeze({
     intervalKey: "googleShoppingDiagnosticsIntervalMs",
     queuesForGoogle: true,
   }),
+  // Discovery: tells Google of every row of its feed that changed since Google last heard of it.
+  "job:discovery.google-shopping-full-sync-jobs.lane-1": googleShoppingLane(
+    "full-sync",
+    "discovery.google-shopping-full-sync-jobs",
+  ),
+  // Discovery: likewise of the listings a job names, and queues one for the changes that are due.
+  "job:discovery.google-shopping-incremental-sync-jobs.lane-1": googleShoppingLane(
+    "incremental-sync",
+    "discovery.google-shopping-incremental-sync-jobs",
+    ["SELECT 1 FROM discovery_google_shopping_incremental_sync_requests WHERE not_before <= now()"],
+  ),
+  // Discovery: asks what Google made of each row it was sent.
+  "job:discovery.google-shopping-diagnostics-jobs.lane-1": googleShoppingLane(
+    "diagnostics-refresh",
+    "discovery.google-shopping-diagnostics-jobs",
+  ),
   // Channels: takes in what sellers' TCGplayer orders say and accepts those whose cards were never matched to stock.
   "channels-order-fulfillment-observations": Object.freeze({
     targetContextName: "channels",
     intervalMs: 60_000,
+  }),
+  // Channels: takes the orders sellers' connectors read from TCGplayer out of the sellers' stock.
+  "channels-tcgplayer-orders": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
+  // Channels: works on the TCGplayer Live exports sellers' connectors sent, and on what waits for one.
+  "channels-live-export-snapshots": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+    long: true,
+  }),
+  // Channels: compares what each seller's channel shows with what Chase Sets wants of the listings it put there.
+  "channels-drift-reconciliation": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+    long: true,
+  }),
+  // Channels: renews sellers' eBay credentials before they end.
+  "channels.ebay-credential-refresh": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 450_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: asks eBay once a day for the policies and locations each seller chose there, and holds new listings while
+  // one of them is broken.
+  "channels.ebay-seller-setup-reconciliation": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 5_000,
+    // The check a pass takes up, in either eBay environment.
+    pendingSql:
+      "SELECT 1 FROM channels_ebay_setup_cycles cycle JOIN channels_ebay_seller_bindings binding" +
+      " ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id" +
+      " WHERE NOT cycle.retired AND cycle.due_at IS NOT NULL AND COALESCE(cycle.lease_until,cycle.due_at)<=now() LIMIT 1",
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: ends the connection of an eBay account whose deletion eBay announced, and erases its credential.
+  "channels.ebay-account-deletion-consumer": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["marketplace", "auth"] as const),
+    intervalMs: 3_600_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: takes the orders sellers have on eBay out of the sellers' stock.
+  "channels-ebay-orders": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory", "marketplace"] as const),
+    intervalMs: 60_000,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: sends the listing changes a seller's channel is owed, and settles what a stopped worker or a
+  // seller's extension left open. It changes listings on eBay.
+  "job:channels.outbound-operations.lane-1": Object.freeze({
+    targetContextName: "channels",
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: outboundWorkWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: compares what a seller has on eBay with their stock here, moves the listings they chose to where eBay
+  // lets us change them, and lists what they asked for. It makes and moves listings on eBay.
+  "job:channels.ebay-listing-checks.lane-1": Object.freeze({
+    targetContextName: "channels",
+    // Whether the seller is switching over.
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: ebayListingChecksWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+  }),
+  // Channels: gives a seller's eBay listings the custom labels that tie them to their stock here, once the seller
+  // confirmed each. It changes listings on eBay.
+  "job:channels.ebay-listing-labels.lane-1": Object.freeze({
+    targetContextName: "channels",
+    // Whether the seller is switching over.
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    // Its parameter is whether labels are turned on.
+    pendingSql: ebayListingLabelsWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    readsLabelsSetting: true,
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
@@ -263,6 +584,91 @@ export const NATIVE_JOBS = Object.freeze({
       " AND next_attempt_at <= statement_timestamp() LIMIT 1",
     lane: true,
     long: true,
+  }),
+  // Inventory: works through the imports sellers ask for, a row at a time, and hands Marketplace the draft
+  // listings they make.
+  "job:inventory.import-batch-jobs.lane-1": Object.freeze({
+    targetContextName: "inventory",
+    // Marketplace also says how a repricing that holds an item's stock ended. The others know a draft's seller.
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "identity"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:inventory.import-batch-jobs.lane-1", {
+      jobs: "inventory_import_batch_jobs",
+      kinds: IMPORT_JOB_KINDS,
+      units: { table: "inventory_import_batch_work_units", kinds: IMPORT_JOB_KINDS },
+      also: [
+        "SELECT 1 FROM inventory_import_draft_listing_outbox WHERE next_attempt_at <= now()" +
+          " AND (state = 'pending' OR (state = 'sending' AND claimed_until <= now()))",
+        // A job no unit is left to end. One that is queued or claimed is found above.
+        "SELECT 1 FROM inventory_import_batch_jobs AS job WHERE job.status = 'running' AND job.claimed_until IS NULL" +
+          ` AND job.job_kind IN (${IMPORT_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND NOT EXISTS (SELECT 1 FROM inventory_import_batch_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+  }),
+  // Catalog: asks each provider whose turn it is which sets it has, and proposes which of Catalog's each one is.
+  "catalog.provider-scope-refresh": Object.freeze({
+    targetContextName: "catalog",
+    intervalKey: "catalogProviderScopeRefreshIntervalMs",
+    asksCatalogProviders: true,
+    long: true,
+  }),
+  // Catalog: works through the jobs operators queue to publish, retire, edit or remove many records at once.
+  "job:catalog.authoring-bulk-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.authoring-bulk-jobs.lane-1", {
+      jobs: "catalog_authoring_bulk_jobs",
+      kinds: [
+        "catalog.authoring.dimensions.lifecycle",
+        "catalog.authoring.fields.lifecycle",
+        "catalog.authoring.components.lifecycle",
+        "catalog.authoring.blueprints.lifecycle",
+        "catalog.authoring.categories.lifecycle",
+        "catalog.authoring.reference-types.lifecycle",
+        "catalog.authoring.reference-records.lifecycle",
+        "catalog.authoring.items.lifecycle",
+        "catalog.authoring.items.edit",
+      ],
+      units: {
+        table: "catalog_authoring_bulk_work_units",
+        kinds: ["catalog.authoring.items.publish", "catalog.authoring.items.remove-drafts"],
+      },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_authoring_bulk_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          " AND job.job_kind IN ('catalog.authoring.items.publish', 'catalog.authoring.items.remove-drafts')" +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+  }),
+  // Catalog: works through the jobs operators queue to reject, defer or promote many of the providers' records.
+  "job:catalog.source-observation-bulk-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.source-observation-bulk-jobs.lane-1", {
+      jobs: "catalog_source_observation_bulk_review_jobs",
+      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+    promotesCatalog: true,
   }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
@@ -303,6 +709,30 @@ export const NATIVE_JOBS = Object.freeze({
   "work-signals.cleanup": Object.freeze({
     targetContextName: "catalog",
     intervalKey: "workSignalCleanupIntervalMs",
+  }),
+  // Identity: finishes the revocation of an agent's grant in Auth, Marketplace and Payments. Nothing is
+  // asked for before the record that turns the recovery on.
+  "auth.agent-grant-revocation-recovery": Object.freeze({
+    targetContextName: "identity",
+    furtherContextNames: Object.freeze(["auth", "marketplace", "payments"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM identity_agent_grant_revocation_work WHERE completed = false AND next_attempt_at <= now()" +
+      " AND EXISTS (SELECT 1 FROM event_store_events" +
+      " WHERE stream_id = 'identity.agent-grant-revocation-release-v1') LIMIT 1",
+    keepsContextsOpen: true,
+  }),
+  // Auth: sends agents the order updates that wait for them, each while Identity has its grant active.
+  "auth.agent-webhook-dispatcher": Object.freeze({
+    targetContextName: "auth",
+    furtherContextNames: Object.freeze(["identity"] as const),
+    intervalMs: 1_000,
+    // Also one whose last attempt was cut short, which a pass ends.
+    pendingSql:
+      "SELECT 1 FROM identity_agent_webhook_deliveries WHERE (status = 'pending' AND next_attempt_at <= now()" +
+      " AND attempt_count < max_attempts)" +
+      " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
+    asksOutside: true,
   }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
@@ -361,6 +791,34 @@ export type NativeGoogleShopping = Readonly<{
   diagnosticsBatchSize: number;
 }>;
 
+/**
+ * The merchant account the lanes that ask Google use, and how far they may go with it: they
+ * ask nothing while the sync is off, a dry run only prepares what it would send, and a live
+ * sync has the record of its approval and the service account it signs in with.
+ */
+export type NativeGoogleMerchant =
+  | Readonly<{ reach: "off" }>
+  | (NativeGoogleMerchantAccount & Readonly<{ reach: "dry-run"; approvalReference: string | null }>)
+  | (NativeGoogleMerchantAccount & Readonly<{ reach: "live"; approvalReference: string; credential: string }>);
+type NativeGoogleMerchantAccount = Readonly<{
+  accountId: string;
+  dataSourceId: string;
+  country: string;
+  language: string;
+  feedLabel: string;
+  secretName: string;
+}>;
+
+/**
+ * What the jobs that work with sellers' eBay accounts use, as this worker has it: its
+ * application at eBay and the keys that sellers' credentials are sealed with. A job does
+ * without either what its TypeScript runner does.
+ */
+export type NativeEbay = Readonly<{
+  application: EbayOAuthConfiguration | null;
+  keyring: ChannelCredentialKeyring | null;
+}>;
+
 /** How a job that sends notifications sends email: not at all, or from one SES account. */
 export type NativeEmail =
   | Readonly<{ provider: "noop" }>
@@ -373,6 +831,22 @@ export type NativeEmail =
       configurationSetName: string;
       sourceArn: string;
     }>;
+
+/**
+ * What allows the job that deletes evidence files to do so, as the worker's cleanup has it, and
+ * the bucket the files are in.
+ */
+export type NativeEvidence = Readonly<{
+  binding: Extract<SupportEvidenceCleanupCapability, { kind: "available" }>["binding"];
+  bucket: string;
+  region: string;
+  /** For another address than the region's own at AWS. */
+  endpoint?: string | undefined;
+  accessKeyId: string;
+  secretAccessKey: string;
+  /** Names the bucket in the path rather than in the host. */
+  pathStyle: boolean;
+}>;
 
 // The schedule row's interval is a Postgres integer.
 const MAX_INTERVAL_MS = 2_147_483_647;
@@ -408,19 +882,52 @@ export function nativeJobQueuesForGoogle(name: NativeJobName) {
   return "queuesForGoogle" in NATIVE_JOBS[name];
 }
 
+export function nativeJobAsksGoogle(name: NativeJobName) {
+  return "asksGoogle" in NATIVE_JOBS[name];
+}
+
+export function nativeJobAsksCatalogProviders(name: NativeJobName) {
+  return "asksCatalogProviders" in NATIVE_JOBS[name];
+}
+
+export function nativeJobPromotesCatalog(name: NativeJobName) {
+  return "promotesCatalog" in NATIVE_JOBS[name];
+}
+
 export function nativeJobSends(name: NativeJobName) {
   return "sends" in NATIVE_JOBS[name];
 }
 
+export function nativeJobUsesEbay(name: NativeJobName) {
+  return "usesEbay" in NATIVE_JOBS[name];
+}
+
+export function nativeJobAsksOutside(name: NativeJobName) {
+  return "asksOutside" in NATIVE_JOBS[name];
+}
+
+export function nativeJobDeletesEvidence(name: NativeJobName) {
+  return "deletesEvidence" in NATIVE_JOBS[name];
+}
+
+/** Whether a pass of this job holds a session on every context it works on until it ends. */
+export function nativeJobKeepsContextsOpen(name: NativeJobName) {
+  return "keepsContextsOpen" in NATIVE_JOBS[name];
+}
+
 /**
  * Whether a pass of this job can take from seconds to a minute, because it is long or
- * waits on another company's service. It then runs beside the host's other passes,
+ * waits on a server outside our databases. It then runs beside the host's other passes,
  * under an admission it shares only with the others that do, so it holds back no
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
   return (
-    "long" in NATIVE_JOBS[name] || nativeJobSends(name) || nativeJobAsksEasyPost(name) || nativeJobAsksVoyage(name)
+    "long" in NATIVE_JOBS[name] ||
+    nativeJobSends(name) ||
+    nativeJobAsksEasyPost(name) ||
+    nativeJobAsksVoyage(name) ||
+    nativeJobAsksOutside(name)
   );
 }
 
@@ -437,6 +944,65 @@ export function nativeJobIncumbent(name: string) {
   return isNativeJobName(name) && "lane" in NATIVE_JOBS[name] ? `job:${name}.lane-1` : name;
 }
 
+/** The jobs a worker composed, by the group each runs in. */
+type JobGroups<Runner> = Readonly<Record<ScheduledJobDeclaration["group"], readonly Runner[]>>;
+type Named = Readonly<{ name: string }>;
+
+function takesAPlace(name: string, composed: readonly (readonly Named[])[]) {
+  return composed.flat().some((runner) => runner.name === nativeJobIncumbent(name));
+}
+
+/**
+ * The jobs the host is to serve: those whose TypeScript runner this worker composed. One it
+ * leaves out, for a flag that is off, a key it lacks or its runtime profile, the host never runs
+ * for it either.
+ */
+export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], composed: JobGroups<Named>) {
+  return jobs.filter(({ name }) => takesAPlace(name, Object.values(composed)));
+}
+
+/**
+ * Gives each job the host took over the place of its TypeScript runner, whichever group that
+ * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
+ * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
+ * Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not run.
+ */
+export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
+  const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
+  const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const dispatch = composed.dispatch.flatMap((incumbent) => {
+    const runner = native(incumbent) ?? incumbent;
+    return runner === incumbent || stays(runner) ? [runner] : [];
+  });
+  return {
+    groups: {
+      jobs: remaining(composed.jobs),
+      "inventory-jobs": remaining(composed["inventory-jobs"]),
+      scheduled: remaining(composed.scheduled),
+      dispatch,
+    } satisfies JobGroups<Runner>,
+    native: hosted.filter((runner) => takesAPlace(runner.name, Object.values(composed)) && !dispatch.includes(runner)),
+  };
+}
+
+/** Whether this job works by whether the worker holds added funds as Prepaid Balance. */
+export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
+  return "readsPrepaidSetting" in NATIVE_JOBS[name];
+}
+
+/** Whether this job works by whether sellers may ask for custom labels on their eBay listings. */
+export function nativeJobReadsLabelsSetting(name: NativeJobName) {
+  return "readsLabelsSetting" in NATIVE_JOBS[name];
+}
+
+/** What this job warns of when a pass counts anything that waits for a person. */
+export function nativeJobWarning(name: NativeJobName) {
+  const job = NATIVE_JOBS[name];
+  return "warnsOf" in job ? job.warnsOf : undefined;
+}
+
 /** Whether a pass of this job that acted found something wrong. */
 export function nativeJobAlarms(name: NativeJobName) {
   return "alarms" in NATIVE_JOBS[name];
@@ -448,11 +1014,7 @@ export function nativeJobAlarms(name: NativeJobName) {
  * for a stand-in. It refuses its whole configuration over any other.
  */
 export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripeAccount) {
-  if (!/^[!-9;-~]+$/u.test(secretKey)) return false;
-  if (apiBaseUrl === undefined) return true;
-  const url = URL.parse(apiBaseUrl);
-  if (!url || url.href !== `${url.origin}/`) return false;
-  return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
+  return /^[!-9;-~]+$/u.test(secretKey) && (apiBaseUrl === undefined || isServerOrigin(apiBaseUrl));
 }
 
 /**
@@ -462,9 +1024,20 @@ export function validNativeStripeAccount({ secretKey, apiBaseUrl }: NativeStripe
  */
 export function validNativeEasyPostAccount({ apiKey, apiBaseUrl }: NativeEasyPostAccount) {
   if (!/^[!-9;-~]+$/u.test(apiKey)) return false;
-  if (apiBaseUrl === undefined) return true;
-  const url = URL.parse(apiBaseUrl);
+  return apiBaseUrl === undefined || plainAddress(apiBaseUrl);
+}
+
+/** An HTTPS address with no more than a path, or an HTTP one on this machine for a stand-in. */
+function plainAddress(address: string) {
+  const url = URL.parse(address);
   if (!url || url.username || url.password || /[?#]/u.test(url.href)) return false;
+  return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
+}
+
+/** An HTTPS origin and nothing after it, or an HTTP one on this machine for a stand-in. */
+function isServerOrigin(text: string) {
+  const url = URL.parse(text);
+  if (!url || url.href !== `${url.origin}/`) return false;
   return url.protocol === "https:" || (url.protocol === "http:" && onThisMachine(url));
 }
 
@@ -520,6 +1093,109 @@ export function nativeGoogleShoppingEnvironment(settings: NativeGoogleShopping):
 }
 
 /**
+ * Whether the host takes this account (chase_sets_google_merchant's `Merchant`): one the
+ * worker's own configuration accepts, a live sync's approval included, with names an address
+ * can carry, and for a live sync a service account that can sign in. It refuses its whole
+ * configuration over any other.
+ */
+export function validNativeGoogleMerchant(merchant: NativeGoogleMerchant) {
+  if (merchant.reach === "off") return true;
+  const { accountId, dataSourceId, feedLabel } = merchant;
+  if (![accountId, dataSourceId, feedLabel].every((id) => /^[A-Za-z0-9_-]{1,64}$/u.test(id))) return false;
+  try {
+    loadGoogleMerchantConfig({
+      syncEnabled: true,
+      dryRun: merchant.reach !== "live",
+      merchantAccountId: accountId,
+      apiDataSourceId: dataSourceId,
+      targetCountry: merchant.country,
+      contentLanguage: merchant.language,
+      feedLabel,
+      credentialSecretName: merchant.secretName,
+      productionSyncApprovalReference: merchant.approvalReference,
+    });
+    return merchant.reach !== "live" || signsIn(merchant.credential);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the host can sign with this service account's key, and may send that where it says. It throws for no JSON. */
+function signsIn(credential: string) {
+  const account = readServiceAccountCredentials("", () => credential);
+  const pem = /-----BEGIN PRIVATE KEY-----([^-]*)-----END PRIVATE KEY-----/u;
+  const encoded = pem.exec(normalizePrivateKey(account.private_key))?.[1]?.replaceAll(/\s/gu, "");
+  if (!encoded) return false;
+  const der = Buffer.from(encoded, "base64");
+  const key = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
+  const { modulusLength, publicExponent } = key.asymmetricKeyDetails ?? {};
+  return (
+    der.toString("base64") === encoded &&
+    key.asymmetricKeyType === "rsa" &&
+    [2_048, 3_072, 4_096].includes(modulusLength ?? 0) &&
+    publicExponent === 65_537n &&
+    (!account.token_uri || plainAddress(account.token_uri))
+  );
+}
+
+/** The host's settings for how far its lanes may go with Google, and with which account. */
+export function nativeGoogleMerchantEnvironment(merchant: NativeGoogleMerchant): Readonly<Record<string, string>> {
+  if (merchant.reach === "off") return { NATIVE_GOOGLE_MERCHANT_REACH: "off" };
+  const approvalReference = merchant.approvalReference?.trim();
+  return {
+    NATIVE_GOOGLE_MERCHANT_REACH: merchant.reach,
+    NATIVE_GOOGLE_MERCHANT_ACCOUNT_ID: merchant.accountId,
+    NATIVE_GOOGLE_MERCHANT_DATA_SOURCE_ID: merchant.dataSourceId,
+    NATIVE_GOOGLE_MERCHANT_COUNTRY: merchant.country,
+    NATIVE_GOOGLE_MERCHANT_LANGUAGE: merchant.language,
+    NATIVE_GOOGLE_MERCHANT_FEED_LABEL: merchant.feedLabel,
+    NATIVE_GOOGLE_MERCHANT_SECRET_NAME: merchant.secretName,
+    ...(approvalReference ? { NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE: approvalReference } : {}),
+    ...(merchant.reach === "live" ? { NATIVE_GOOGLE_MERCHANT_CREDENTIAL: merchant.credential } : {}),
+  };
+}
+
+/** A keyring as the worker's own setting writes it; nothing for none. */
+function keyringSetting(keyring: ChannelCredentialKeyring | null) {
+  if (!keyring) return "";
+  const keys = [...keyring.keys].map(([keyId, key]) => ({ keyId, keyBase64: Buffer.from(key).toString("base64") }));
+  return JSON.stringify({ activeKeyId: keyring.activeKeyId, keys });
+}
+
+/**
+ * Whether the host takes this custody (chase_sets_channels_ebay's `Ebay::read` and
+ * `Keyring::read`): what the worker's own configuration would accept again. It refuses its
+ * whole configuration over any other.
+ */
+export function validNativeEbay({ application, keyring }: NativeEbay) {
+  try {
+    const setting = keyringSetting(keyring);
+    parseChannelCredentialKeyring(setting);
+    if (Buffer.byteLength(setting) > 16_384) return false;
+    if (!application) return true;
+    const { environment, clientId, clientSecret, ruName } = application;
+    return parseEbayOAuthConfiguration(environment, clientId, clientSecret, ruName, true) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The host's settings for its application at eBay and for the keys of sellers' credentials. */
+export function nativeEbayEnvironment({ application, keyring }: NativeEbay): Readonly<Record<string, string>> {
+  return {
+    NATIVE_EBAY_ENVIRONMENT: application?.environment ?? "off",
+    ...(application
+      ? {
+          NATIVE_EBAY_CLIENT_ID: application.clientId,
+          NATIVE_EBAY_CLIENT_SECRET: application.clientSecret,
+          NATIVE_EBAY_RUNAME: application.ruName,
+        }
+      : {}),
+    NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: keyringSetting(keyring),
+  };
+}
+
+/**
  * Whether the host takes this account (chase_sets_ses_email's `Ses::new`). It refuses
  * its whole configuration over any other.
  */
@@ -566,6 +1242,72 @@ export function nativeEmailEnvironment(email: NativeEmail): Readonly<Record<stri
   };
 }
 
+/** Whether the host takes this bucket. It takes every binding that allows this worker's own cleanup. */
+export function validNativeEvidence(evidence: NativeEvidence) {
+  return validNativeBucket(evidence);
+}
+
+/**
+ * Whether the host takes this bucket (chase_sets_object_storage's `Bucket::new`): a bucket and a
+ * region that can be part of a host name, credentials a header can carry, and an HTTPS origin, or
+ * an HTTP one on this machine for a stand-in. It refuses its whole configuration over any other.
+ */
+export function validNativeBucket({
+  bucket,
+  region,
+  endpoint,
+  accessKeyId,
+  secretAccessKey,
+}: Pick<NativeEvidence, "bucket" | "region" | "endpoint" | "accessKeyId" | "secretAccessKey">) {
+  return (
+    bucket.length >= 3 &&
+    bucket.length <= 63 &&
+    [bucket, region].every((name) => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(name)) &&
+    [accessKeyId, secretAccessKey].every((text) => /^[!-~]+$/u.test(text)) &&
+    (endpoint === undefined || isServerOrigin(endpoint))
+  );
+}
+
+/**
+ * How the host is to delete evidence files in this worker's place, or undefined when it could not
+ * do the same: nothing allows this worker's own cleanup, or the files are not in a bucket whose
+ * credentials the worker was given.
+ */
+export function nativeEvidence(
+  cleanup: SupportEvidenceCleanupCapability,
+  storage: PlatformCatalogAssetStorageConfig,
+): NativeEvidence | undefined {
+  if (cleanup.kind !== "available" || storage.kind !== "s3") return undefined;
+  const { bucket, region, endpoint, accessKeyId, secretAccessKey, forcePathStyle: pathStyle = false } = storage;
+  if (!accessKeyId || !secretAccessKey) return undefined;
+  return { binding: cleanup.binding, bucket, region, endpoint, accessKeyId, secretAccessKey, pathStyle };
+}
+
+/** The host's settings for what allows it to delete evidence files and for the bucket they are in. */
+export function nativeEvidenceEnvironment(evidence: NativeEvidence): Readonly<Record<string, string>> {
+  const { version, environment, deploymentInstance, bindingId, revision, active, implementationSha } = evidence.binding;
+  return {
+    // As an operator declares it. The host reads it for the deployment beside it, as the worker did.
+    NATIVE_EVIDENCE_BINDING_JSON: JSON.stringify({
+      version,
+      environment,
+      deploymentInstance,
+      bindingId,
+      revision,
+      active,
+    }),
+    NATIVE_EVIDENCE_ENVIRONMENT: environment,
+    NATIVE_EVIDENCE_INSTANCE: deploymentInstance,
+    NATIVE_EVIDENCE_IMPLEMENTATION: implementationSha,
+    NATIVE_EVIDENCE_BUCKET: evidence.bucket,
+    NATIVE_EVIDENCE_REGION: evidence.region,
+    NATIVE_EVIDENCE_ACCESS_KEY_ID: evidence.accessKeyId,
+    NATIVE_EVIDENCE_SECRET_ACCESS_KEY: evidence.secretAccessKey,
+    NATIVE_EVIDENCE_PATH_STYLE: evidence.pathStyle ? "on" : "off",
+    ...(evidence.endpoint === undefined ? {} : { NATIVE_EVIDENCE_ENDPOINT: evidence.endpoint }),
+  };
+}
+
 /** The contexts a job works on beyond its target and the control plane, in the order the host attests them. */
 export function nativeJobFurtherContexts(name: NativeJobName): readonly string[] {
   const job = NATIVE_JOBS[name];
@@ -574,7 +1316,7 @@ export function nativeJobFurtherContexts(name: NativeJobName): readonly string[]
 
 /** The host's environment variable for one of a job's settings. */
 export function nativeJobVariable(name: NativeJobName, setting: "SOCKET" | "INTERVAL_MS" | "WAKES" | "RECIPIENTS") {
-  return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[.-]/gu, "_")}_${setting}`;
+  return `NATIVE_JOB_${name.toUpperCase().replaceAll(/[:.-]/gu, "_")}_${setting}`;
 }
 
 /**

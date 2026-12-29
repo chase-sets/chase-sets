@@ -12,11 +12,13 @@
 //! One column on a phone with the expected payout and Continue in a bar at the bottom; the cards
 //! two across from 40rem, the summary beside them from 64rem.
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::{Callout, CalloutBeside},
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -27,12 +29,14 @@ use platform::{
     },
 };
 
-use super::{photo_checks::PhotoChecks, product_options::options_text};
+use super::{photo_checks::PhotoChecks, printing_line::PrintingLine, product_options::options_text};
 use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
     cart_attempt::State as Attempted,
+    clock::Clock,
     listing_new::USD,
+    printing::named,
     sell_list::{
         AttemptNotice, Declined, Line, LineForm, LineReadiness, Merged, Pick, ReadinessDetail, ReadinessLabel, Recovery,
         RecoveryLabel, SellListScreen, Surface, support_reference,
@@ -43,6 +47,10 @@ use crate::{
 /// Continue to seller checkout's form, which every line's fields belong to.
 #[derive(Id, Clone, Copy)]
 pub struct SellListFormId;
+
+/// A line's place on the page, which the way to fix it leads to.
+#[derive(Id, Clone, Copy)]
+pub struct SellListEntryId<'a>(pub &'a str);
 /// Decline selected's dialog.
 #[derive(Id, Clone, Copy)]
 pub struct DeclineDialogId;
@@ -203,31 +211,27 @@ pub(crate) fn status(t: SellListMsg, status: &str) -> String {
         .join(" ")
 }
 
-fn date_time(t: SellListMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
 /// The page.
 #[component(css)]
-pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) -> impl Render {
+pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen) -> impl Render {
     let desk = screen.surface == Surface::DeskOffers;
     let back = format!("{}?registrationReturn=seller-checkout", url::SellList::PATH);
     let register = crate::register::href(&back);
     let sign_in = crate::app::sign_in_back_to(&back).map(|u| u.to_string()).unwrap_or_default();
     let continue_label = if screen.account { t.page_continue_to_seller_checkout() } else { t.page_create_account_to_continue() };
     html! {
-        <header class={Header}>
-            <div class={Heading}>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
                 if desk {
-                    <p class={Eyebrow}>{t.page_seller_desk()}</p>
+                    <p class={Eyebrow {}}>{t.page_seller_desk()}</p>
                 }
-                <h1 class={Title}>{if desk { t.page_offers_and_sell_list() } else { t.page_sell_list() }}</h1>
+                <h1 class={PageTitle {}}>{if desk { t.page_offers_and_sell_list() } else { t.page_sell_list() }}</h1>
                 <p class={Muted}>{t.page_simple_review_description()}</p>
             </div>
         </header>
         <div class={Notices}>
-            if !screen.account {
-                <div class={Banner} data-tone="info">
+            if !screen.account && !screen.lines.is_empty() {
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_account_gate_title()}</p>
                     <p>{t.page_account_gate_description()}</p>
                     <p class={Row}>
@@ -238,24 +242,24 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
             }
             if screen.registration {
                 if screen.merged == Some(Merged::Failed) {
-                    <div class={Banner} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         <p class={Strong}>{t.page_registration_return_merge_issue_title()}</p>
                         <p>{t.route_sell_list_request_failed()}</p>
                     </div>
                 } else if let Some(Merged::Lines(count)) = screen.merged.filter(|m| matches!(m, Merged::Lines(n) if *n > 0)) {
-                    <div class={Banner} data-tone="success">
+                    <div class={Callout::SUCCESS}>
                         <p class={Strong}>{t.page_registration_return_merged_title()}</p>
                         <p>{t.page_registration_return_merged_description(count)}</p>
                     </div>
                 } else {
-                    <div class={Banner} data-tone="info">
+                    <div class={Callout::INFO}>
                         <p class={Strong}>{t.page_registration_return_review_title()}</p>
                         <p>{t.page_registration_return_review_description()}</p>
                     </div>
                 }
             }
             if let Some(message) = &screen.notice {
-                <div class={Banner} data-tone="warning" role="alert" tabindex="-1" autofocus>
+                <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                     <p class={Strong}>{t.page_checkout_issue()}</p>
                     <p>{message}</p>
                 </div>
@@ -263,6 +267,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
             if let Some(attempt) = &screen.attempt {
                 <AttemptBanner t={t} p={p} screen={screen} attempt={attempt} />
             }
+            <super::AtOrderLimit p={p} limit={screen.order_limit} />
         </div>
         if matches!(screen.recovery, Some(Recovery::Pending | Recovery::ConfirmationPending)) {
             <div class={(Card, Tinted)} role="status">
@@ -300,10 +305,10 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 <p class={Row}><a class={primary()} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
             </EmptyState>
         } else {
-            <Review t={t} p={p} screen={screen} continue_label={continue_label} />
+            <Review t={t} p={p} clock={clock} screen={screen} continue_label={continue_label} />
         }
         if let Some(confirmation) = &screen.confirmation {
-            <ConfirmationPanel t={t} confirmation={confirmation} />
+            <ConfirmationPanel t={t} clock={clock} confirmation={confirmation} />
         }
     }
 }
@@ -314,11 +319,12 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
 #[component(css = SellListPage)]
 fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attempt: &'a AttemptNotice) -> impl Render {
     let title = if attempt.state == Attempted::Partial { t.attempt_partial() } else { t.attempt_ambiguous() };
-    let offer = |id: &'a str| -> &'a str {
-        screen.lines.iter().find(|l| l.row.offer_id.as_deref() == Some(id)).map_or(id, |l| l.row.item_title.as_str())
+    let offer = |id: &str| {
+        let line = screen.lines.iter().find(|l| l.row.offer_id.as_deref() == Some(id));
+        line.map_or_else(|| id.to_owned(), |l| named(&l.row.item_title, l.row.card_variant.as_deref()))
     };
     html! {
-        <div class={Banner} data-tone="warning" role="alert" tabindex="-1" autofocus>
+        <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
             <p class={Strong}>{title}</p>
             if let Some(message) = &attempt.message {
                 <p>{message}</p>
@@ -354,10 +360,11 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
 
 /// The lines, the readiness and the summary.
 #[component(css = SellListPage)]
-fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
+fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
+    let renewable = screen.renewable().filter(|_| recovery == RecoveryLabel::Resolve);
     let recovery_label = match recovery {
         RecoveryLabel::SetUpPayouts => t.page_set_up_payouts(),
         RecoveryLabel::Resolve => t.page_resolve_items(),
@@ -409,7 +416,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                     />
                 </PhoneSummary>
                 if held_back {
-                    <div class={Banner} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         if blocked == 1 {
                             <p class={Strong}>{t.page_some_items_need_action()}</p>
                             <p>{t.page_resolve_one_before_seller_checkout(1u64)}</p>
@@ -423,7 +430,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                     </div>
                 }
                 if screen.account && !payout_ready {
-                    <div class={(Banner, Spread)} data-tone="warning">
+                    <div class={(Callout::WARNING, CalloutBeside {})}>
                         <div class={Tight}>
                             <p class={Strong}>{t.page_payout_setup_required()}</p>
                             <p>
@@ -445,10 +452,18 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                     </div>
                 }
                 <section class={Section} aria-labelledby="sell-list-items-title">
-                    <h2 id="sell-list-items-title" class={PartTitle}>{t.page_review_items()}</h2>
+                    <h2 id="sell-list-items-title" class={PartTitle {}}>{t.page_review_items()}</h2>
                     <ul class={Cards}>
                         for line in &screen.lines {
-                            <LineCard t={t} p={p} line={line} surface={screen.surface} selectable={screen.account} held={held} />
+                            <LineCard
+                                t={t}
+                                p={p}
+                                clock={clock}
+                                line={line}
+                                surface={screen.surface}
+                                selectable={screen.account}
+                                held={held}
+                            />
                         }
                     </ul>
                 </section>
@@ -481,7 +496,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                                 </button>
                             </p>
                             <dialog id={DeclineDialogId} class={Dialog} aria-labelledby="decline-title">
-                                <h2 id="decline-title" class={PartTitle}>{t.page_decline_selected_title()}</h2>
+                                <h2 id="decline-title" class={PartTitle {}}>{t.page_decline_selected_title()}</h2>
                                 <p class={Muted}>{t.page_decline_selected_description()}</p>
                                 <p class={Row}>
                                     <button
@@ -523,14 +538,14 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                         </button>
                         // A phone has no summary column, so the way forward sits under the button it explains.
                         if !can {
-                            <a class={outline()} href={&recovery_href} data-sell-list-recovery>{recovery_label}</a>
+                            <RecoveryLink line={renewable} href={&recovery_href} label={recovery_label} dock={true} />
                         }
                     </div>
                 </div>
             </div>
             <aside class={Aside} aria-label={t.page_sale_checkout_summary()}>
                 <div class={Card}>
-                    <h2 class={PartTitle}>{t.page_sale_checkout_summary()}</h2>
+                    <h2 class={PartTitle {}}>{t.page_sale_checkout_summary()}</h2>
                     <Summary
                         t={t}
                         p={p}
@@ -550,10 +565,24 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                     >
                         {continue_label}
                     </button>
-                    <a class={outline()} href={&recovery_href}>{recovery_label}</a>
+                    <RecoveryLink line={renewable} href={&recovery_href} label={recovery_label} dock={false} />
                 </div>
             </aside>
         </div>
+    }
+}
+
+/// The other way forward: to `line` when it is put right on this page, else to `href`. The phone's
+/// is in the dock.
+#[component(css = SellListPage)]
+fn RecoveryLink<'a>(line: Option<&'a Line>, href: &'a str, label: &'a str, dock: bool) -> impl Render {
+    let mark = dock.then_some("");
+    html! {
+        if let Some(line) = line {
+            <a class={outline()} href={SellListEntryId(&line.row.line_id).fragment()} data-sell-list-recovery={mark}>{label}</a>
+        } else {
+            <a class={outline()} href={href} data-sell-list-recovery={mark}>{label}</a>
+        }
     }
 }
 
@@ -618,7 +647,15 @@ fn Summary<'a>(
 
 /// A line's card: what it is, what it needs, and its actions: its offers and terms folded, then Remove.
 #[component(css = SellListPage)]
-fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
+fn LineCard<'a>(
+    t: SellListMsg,
+    p: Pilot,
+    clock: Clock,
+    line: &'a Line,
+    surface: Surface,
+    selectable: bool,
+    held: bool,
+) -> impl Render {
     let row = &line.row;
     let ready = &line.readiness;
     let best = line.best();
@@ -635,11 +672,17 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
         "final-unavailable" => Some(t.page_terms_comparison_final_unavailable_inline()),
         _ => None,
     });
-    let review_label = t.page_review_item_offers_and_terms(&row.item_title).to_string();
+    let name = named(&row.item_title, row.card_variant.as_deref());
+    let review_label = t.page_review_item_offers_and_terms(&name).to_string();
     html! {
-        <li class={Entry} data-ready={if ready.ready { "true" } else { "false" }}>
+        <li
+            id={SellListEntryId(&row.line_id)}
+            class={Entry}
+            tabindex={(!ready.ready).then_some("-1")}
+            data-ready={if ready.ready { "true" } else { "false" }}
+        >
             <div class={Top}>
-                // The title beside it says what it is, so a photo that fails to load leaves a plain space.
+                // The title beside it says what it is, so the photo adds no words.
                 if let Some(src) = line.thumbnail() {
                     <img class={Thumb} src={src} alt="" width="96" height="96" loading="lazy" decoding="async">
                 }
@@ -660,6 +703,7 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
                     if let Some(subtitle) = &subtitle {
                         <p class={Hint}>{subtitle}</p>
                     }
+                    <PrintingLine printing={row.card_variant.as_deref()} said={subtitle.as_deref()} lead={false} />
                 </div>
             </div>
             <p class={Big}>
@@ -753,7 +797,16 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
                 >
             }
             <div class={Actions}>
-                if !ready.ready && row.is_offer() {
+                if let Some(other) = line.renewable() {
+                    <form method="post" action={surface.path()}>
+                        <input type="hidden" name="intent" value="add-selected-offer">
+                        <input type="hidden" name="offerId" value={row.offer_id.as_deref()}>
+                        {SubmitKey::field(LineForm::FIELDS.attempt_id)}
+                        <button class={outline()} type="submit" disabled={held}>
+                            {if other { p.sell_list_use_listing() } else { p.sell_list_use_changed_offer() }}
+                        </button>
+                    </form>
+                } else if !ready.ready && row.is_offer() {
                     if let Some(setup) = line.setup_href() {
                         <a class={outline()} href={setup}>{t.page_create_matching_listing()}</a>
                     }
@@ -780,7 +833,7 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
                             </ul>
                         }
                         if let Some(review) = &line.offer_review {
-                            <OfferTerms t={t} p={p} review={review} quantity={row.quantity} />
+                            <OfferTerms t={t} p={p} clock={clock} review={review} quantity={row.quantity} />
                             if let Some(evidence) = &review.evidence {
                                 <Evidence t={t} p={p} evidence={evidence.as_ref()} surface={surface} held={held} />
                             }
@@ -794,7 +847,14 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
                     <input type="hidden" name="intent" value="remove-sell-list-line">
                     <input type="hidden" name="lineId" value={&row.line_id}>
                     {SubmitKey::field(LineForm::FIELDS.attempt_id)}
-                    <button class={ghost()} type="submit" disabled={held}>{t.page_remove()}</button>
+                    <button
+                        class={ghost()}
+                        type="submit"
+                        disabled={held}
+                        aria-label={format!("{}: {name}", t.page_remove())}
+                    >
+                        {t.page_remove()}
+                    </button>
                 </form>
             </div>
         </li>
@@ -853,7 +913,7 @@ fn PickOption<'a>(t: SellListMsg, pick: &'a Pick, selectable: bool) -> impl Rend
 /// A selected offer's terms: the standard terms beside the seller's, and the estimated payout's
 /// facts (marketplace's `TermsComparison` and `SellListTermsReferenceInfo`).
 #[component(css = SellListPage)]
-fn OfferTerms<'a>(t: SellListMsg, p: Pilot, review: &'a OfferReview, quantity: u64) -> impl Render {
+fn OfferTerms<'a>(t: SellListMsg, p: Pilot, clock: Clock, review: &'a OfferReview, quantity: u64) -> impl Render {
     let standard = review.comparison.as_ref().and_then(|c| c.standard_preview.as_ref());
     let shown = review.terms.as_ref().or(standard);
     html! {
@@ -885,7 +945,7 @@ fn OfferTerms<'a>(t: SellListMsg, p: Pilot, review: &'a OfferReview, quantity: u
                     }
                 </div>
             </div>
-            <Payout t={t} p={p} review={review} terms={terms} quantity={quantity} />
+            <Payout t={t} p={p} clock={clock} review={review} terms={terms} quantity={quantity} />
         }
     }
 }
@@ -913,12 +973,19 @@ fn TermsFacts<'a>(t: SellListMsg, terms: &'a SellTerms) -> impl Render {
 /// What the seller gets for the line's quantity, with its facts, and the comparison with the
 /// standard estimate after registration.
 #[component(css = SellListPage)]
-fn Payout<'a>(t: SellListMsg, p: Pilot, review: &'a OfferReview, terms: &'a SellTerms, quantity: u64) -> impl Render {
+fn Payout<'a>(
+    t: SellListMsg,
+    p: Pilot,
+    clock: Clock,
+    review: &'a OfferReview,
+    terms: &'a SellTerms,
+    quantity: u64,
+) -> impl Render {
     let source = terms.source_label.clone().unwrap_or_else(|| {
         if terms.agreement_id.is_some() { t.page_seller_specific_terms() } else { t.page_standard_terms() }.to_owned()
     });
     let basis = times(Some(&terms.basis_amount), quantity);
-    let quoted = terms.resolved_at.as_deref().map_or_else(|| t.page_just_now().to_owned(), |at| date_time(t, at));
+    let quoted = terms.resolved_at.as_deref().map_or_else(|| t.page_just_now().to_owned(), |at| clock.moment(at));
     let comparison = review.comparison.as_ref();
     let standard = comparison.and_then(|c| c.standard_preview.as_ref());
     let final_terms = review.terms.as_ref();
@@ -1193,7 +1260,7 @@ fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface,
 /// did not finish, and where to follow the sale. What happens after it (labels, payout) is the
 /// sale's own page's to say: the statuses recorded with it are never updated.
 #[component(css = SellListPage)]
-fn ConfirmationPanel<'a>(t: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
+fn ConfirmationPanel<'a>(t: SellListMsg, clock: Clock, confirmation: &'a SellListConfirmation) -> impl Render {
     let summary = &confirmation.handoff_summary;
     let counts = [
         (t.page_latest_confirmation_accepted_offers(), summary.accepted_offer_count),
@@ -1203,9 +1270,9 @@ fn ConfirmationPanel<'a>(t: SellListMsg, confirmation: &'a SellListConfirmation)
     html! {
         <section class={(Card, Latest)} aria-labelledby="sell-list-confirmation-title">
             <div class={Tight}>
-                <h2 id="sell-list-confirmation-title" class={PartTitle}>{t.page_latest_confirmation_title()}</h2>
+                <h2 id="sell-list-confirmation-title" class={PartTitle {}}>{t.page_latest_confirmation_title()}</h2>
                 <p class={Hint}>
-                    {support_reference(&confirmation.confirmation_id)} " · " {date_time(t, &confirmation.confirmed_at)}
+                    {support_reference(&confirmation.confirmation_id)} " · " {clock.moment(&confirmation.confirmed_at)}
                 </p>
             </div>
             <dl class={Facts}>

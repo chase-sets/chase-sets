@@ -1,0 +1,30 @@
+import type { Subject } from "./bench";
+import { seedMarketplace } from "./marketplace-fixtures";
+
+export const marketplace: Subject = {
+  context: "marketplace",
+  // What it follows: a TypeScript host asks them how far they are.
+  others: ["catalog", "inventory", "ordering", "fulfillment", "settlement", "pricing", "payments"],
+  grants: {
+    marketplace: [
+      `SELECT ON marketplace_listing_pages, marketplace_account_pages,
+        marketplace_seller_listing_availability_pages, marketplace_seller_order_capacity_pages`,
+      "SELECT ON marketplace_supply_items, marketplace_supply_holds, marketplace_supply_locations",
+      `SELECT ON marketplace_catalog_items, marketplace_catalog_item_pictures, marketplace_catalog_blueprints,
+        marketplace_catalog_categories, marketplace_catalog_dimensions, marketplace_catalog_dimension_options`,
+      `SELECT ON marketplace_offer_pages, marketplace_offer_seller_declines, marketplace_buyer_offer_policy_pages,
+        marketplace_buyer_offer_policy_memberships, marketplace_managed_offer_audit`,
+      "SELECT ON marketplace_offer_payment_authorizations, marketplace_buyer_payment_instruments",
+      `SELECT ON marketplace_review_pages, marketplace_review_account_sources, marketplace_review_summary_pages,
+        marketplace_review_eligibility_pages, marketplace_review_order_sources`,
+      `SELECT ON marketplace_seller_metrics_summary_pages, marketplace_seller_metrics_order_sources,
+        marketplace_seller_metrics_shipment_sources, marketplace_seller_metrics_support_request_sources`,
+      "SELECT ON marketplace_unlisted_stock_reviews, marketplace_unlisted_stock_review_items",
+      "SELECT ON platform_policy_documents, platform_policy_document_history",
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+        event_store_events, event_store_streams, event_subscription_applications, event_subscription_checkpoints`,
+    ],
+  },
+  seed: seedMarketplace,
+};

@@ -2,6 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
+import { OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE } from "../source-observation-runtime-contracts";
 import type { SourceObservationBulkJobReader } from "./bulk-review-job-routes";
 import { bulkStatusProbePath, executeBulkProbe, mountBulkStatus } from "./bulk-review-status-parity.test-support";
 import { context, viewOnlyActor } from "./route-test-harness";
@@ -50,6 +51,12 @@ const failedLegacyCandidate = {
   job_id: "job_old",
   job_kind: "merge-candidate-promote",
   payload: { scopeRecordId: "scope_fixture", reason: null },
+};
+const cancelledCandidate = {
+  ...failedCandidate,
+  job_id: "job_cancelled",
+  progress: { phase: "cancelled", completed: 1, total: 3, currentName: null, status: null },
+  error_message: OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
 };
 const foreign = {
   ...observation,
@@ -100,6 +107,12 @@ const cases: Scenario[] = [
   { name: "owned opaque ID", suffix: "job%2F%25+", replies: [[observation]], status: 200 },
   { name: "owned HEAD", suffix: "job%2F%25+", method: "HEAD", replies: [[observation]], status: 200 },
   { name: "two-stage versioned status", suffix: "job_candidate", replies: [[candidate], [candidate]], status: 200 },
+  {
+    name: "status of a candidate job an operator cancelled",
+    suffix: "job_cancelled",
+    replies: [[cancelledCandidate], [cancelledCandidate]],
+    status: 200,
+  },
   { name: "foreign status equals absent", suffix: "job%2F%25+", replies: [[foreign], [foreign]], status: 404 },
   { name: "absent status", suffix: "job_missing", replies: [[], []], status: 404 },
   { name: "failed first storage read never falls back", suffix: "job_candidate", replies: [null], status: 500 },
@@ -155,39 +168,35 @@ const cases: Scenario[] = [
     status: 404,
   },
   {
-    name: "active is an opaque outcome ID and an empty event page is pending",
+    name: "active is an opaque outcome ID and a job without events is pending",
     suffix: "active/outcome",
     replies: [[{ ...observation, job_id: "active" }], []],
     status: 202,
     outcome: null,
   },
   {
-    name: "one bounded event page with no terminal promotion remains pending even if the job row is terminal",
+    name: "a last event that is not terminal remains pending even if the job row is terminal",
     suffix: outcomePath,
-    replies: [
-      [{ ...observation, status: "completed" }],
-      Array.from({ length: 100 }, (_, index) => event(index + 1, { action: "promote", status: "running" })),
-    ],
+    replies: [[{ ...observation, status: "completed" }], [event(101, { ...partialSnapshot, status: "running" })]],
     status: 202,
     outcome: null,
   },
   {
-    name: "latest terminal promotion wins by sequence from the actual stored event snapshot",
+    name: "a last event of another action has no promotion outcome",
     suffix: outcomePath,
-    replies: [
-      [observation],
-      [
-        event(1, { ...partialSnapshot, status: "failed", errorMessage: "older terminal" }),
-        event("2", JSON.stringify(partialSnapshot)),
-        event(3, { ...partialSnapshot, action: "reject" }),
-        event(4, { ...partialSnapshot, status: "running" }),
-      ],
-    ],
+    replies: [[observation], [event(3, { ...partialSnapshot, action: "reject" })]],
+    status: 202,
+    outcome: null,
+  },
+  {
+    name: "the outcome comes from the last stored event, not from the job row",
+    suffix: outcomePath,
+    replies: [[observation], [event("4001", JSON.stringify(partialSnapshot))]],
     status: 200,
     outcome: {
-      outcomeId: "job/%+:2",
+      outcomeId: "job/%+:4001",
       jobId: "job/%+",
-      eventSequence: 2,
+      eventSequence: 4001,
       terminalState: "partial",
       requested: 7,
       promoted: 2,
@@ -220,9 +229,9 @@ const cases: Scenario[] = [
     status: 200,
   },
   {
-    name: "bad JSON in a superseded snapshot still fails page decoding",
+    name: "a last event with bad JSON fails",
     suffix: outcomePath,
-    replies: [[observation], [event(1, "{"), event(2, partialSnapshot)]],
+    replies: [[observation], [event(2, "{")]],
     status: 500,
   },
   {
@@ -239,6 +248,13 @@ const cases: Scenario[] = [
     status: 200,
   },
   {
+    name: "failed list tells an operator's cancel from a failure",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    replies: [[cancelledCandidate, failedCandidate]],
+    status: 200,
+  },
+  {
     name: "failed list accepts an encoded scope key and returns an empty envelope",
     failedCandidates: true,
     suffix: "?scopeRecord%49d=scope_fixture",
@@ -246,16 +262,23 @@ const cases: Scenario[] = [
     status: 200,
   },
   {
-    name: "failed list prefers the literal scope key over an earlier encoded spelling",
+    name: "failed list reads an encoded scope key before a later literal one",
     failedCandidates: true,
-    suffix: "?scopeRecord%49d=foreign&scopeRecordId=scope_fixture",
+    suffix: "?scopeRecord%49d=scope_fixture&scopeRecordId=foreign",
     replies: [[]],
     status: 200,
   },
   {
-    name: "failed list does not substitute an encoded scope for a bare literal key",
+    name: "failed list reads an encoded scope key before a later bare one",
     failedCandidates: true,
     suffix: "?scopeRecord%49d=scope_fixture&scopeRecordId",
+    replies: [[]],
+    status: 200,
+  },
+  {
+    name: "failed list does not substitute a later encoded scope for a bare literal key",
+    failedCandidates: true,
+    suffix: "?scopeRecordId&scopeRecord%49d=scope_fixture",
     replies: [],
     status: 400,
   },

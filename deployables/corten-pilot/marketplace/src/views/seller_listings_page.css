@@ -2,39 +2,7 @@
    from 64rem. Every control is at least --control-height tall, and nothing is wider than the
    screen. */
 .header {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  align-items: flex-start;
-  justify-content: space-between;
   margin-block-end: var(--space-5);
-}
-.heading {
-  display: grid;
-  gap: var(--space-1);
-  max-width: 48rem;
-  min-width: 0;
-}
-.eyebrow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--color-primary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.title {
-  letter-spacing: -0.04em;
-  margin: 0;
-  font: 600 1.875rem/1.2 var(--font-display);
-  overflow-wrap: anywhere;
-}
-.part-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -55,14 +23,8 @@
 }
 .big {
   margin: 0;
-  font: 600 clamp(1.5rem, 3vw, 2rem)/1.1 var(--font-display);
-  letter-spacing: -0.04em;
+  font: 600 clamp(1.5rem, 3vw, 2rem)/1.1 var(--font-mono);
   font-variant-numeric: tabular-nums;
-}
-.eyebrow svg {
-  flex: none;
-  width: 1rem;
-  color: var(--color-primary);
 }
 .controls {
   margin-bottom: var(--space-4);
@@ -70,9 +32,6 @@
 .panel:has(.status-rail) {
   gap: var(--space-2);
   margin-block-end: var(--space-4);
-  background:
-    radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--color-primary) 13%, transparent), transparent 65%),
-    var(--color-surface-elevated);
 }
 .status-rail > div {
   position: relative;
@@ -111,10 +70,13 @@
   color: var(--color-text-secondary);
 }
 @media (hover: hover) {
-  .status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
+  .status-rail > div:hover {
     border-color: var(--color-primary);
-    background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
   }
+}
+.status-rail > div:has([aria-current]) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
 }
 .status-rail .hint {
   grid-column: 1 / -1;
@@ -147,10 +109,30 @@
 .tight {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
 }
 .tight > p {
   margin: 0;
+}
+/* The listings' side of time away and the offers', beside each other where both fit. */
+.sides {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.effects {
+  align-content: start;
+  align-self: start;
+}
+.effects ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
 }
 .notes {
   display: grid;
@@ -162,34 +144,12 @@
 }
 .actions,
 .row,
-.chips,
 .pages {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
   margin: 0;
-}
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-  margin-block-end: var(--space-6);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 .card {
   display: grid;
@@ -232,6 +192,8 @@
   margin: 0;
 }
 .form {
+  /* A choice's row is already as tall as a finger needs. */
+  --choice-list-gap: 0;
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -246,41 +208,18 @@
 .field {
   display: grid;
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
 }
 .label {
   font-size: 0.875rem;
   font-weight: 600;
 }
-.field input,
-.field select {
-  min-width: 0;
-  width: 100%;
-  min-height: var(--control-height);
-}
-.field [aria-invalid="true"] {
-  border-color: var(--color-danger);
-}
 .grid,
 .grid3 {
   display: grid;
   gap: var(--space-3);
   grid-template-columns: minmax(0, 1fr);
-}
-.chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-height);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-full);
-  color: var(--color-text);
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.chip::after {
-  content: "\00d7";
-  margin-inline-start: var(--space-2);
 }
 .listings {
   display: grid;
@@ -361,6 +300,37 @@
   height: 1.375rem;
   margin: 0;
 }
+/* The picture beside what the listing is. */
+.pictured {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+  min-width: 0;
+}
+.media {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.thumb {
+  aspect-ratio: 5 / 7;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-2);
+}
+.thumb > * {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.caption {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  text-align: center;
+}
 .main {
   display: flex;
   flex-wrap: wrap;
@@ -373,11 +343,12 @@
 .main .tags {
   min-width: 0;
 }
-.main .badges {
-  margin-inline-end: auto;
-}
-.main .badges + .hint {
-  flex-basis: 100%;
+/* The title, its set and its printing, above the badges. */
+.name {
+  display: grid;
+  flex: 1 0 100%;
+  gap: var(--space-1);
+  min-width: 0;
 }
 .listing > .lines,
 .listing > .open {
@@ -418,7 +389,7 @@
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: 0 -0.25rem 1rem rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-md);
 }
 .bar output:empty {
   display: none;
@@ -440,13 +411,7 @@
     gap: var(--space-2);
     margin-block-end: var(--space-3);
   }
-  .header .heading {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .heading > .muted,
+  .header .muted,
   .panel:has(.status-rail) .muted,
   .status-rail .hint,
   .status-rail svg {
@@ -632,4 +597,7 @@
   .lines > div {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.apart {
+  margin-block-end: var(--space-6);
 }

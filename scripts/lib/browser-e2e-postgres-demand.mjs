@@ -12,6 +12,7 @@ import {
   doksWorkerCategoryHostEnv,
   doksWorkerSearchHostEnv,
   isDatabaseSecretKey,
+  nativeApiPreviewHost,
   platformHelmPreviewPostgresName,
   runtimeValuesRelativePath,
 } from "../render-platform-helm-values.mjs";
@@ -20,6 +21,7 @@ const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
 const runtimeLifecyclePath = "infrastructure/platform-runtime/runtime-lifecycle.ts";
+const nativeApiPoolsPath = "deployables/platform-api/native/src/native.rs";
 const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
@@ -319,7 +321,6 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const supplemental = new Map([
     ["deployables/platform-api/src/preview-postgres.ts", { process: "api-bootstrap", phase: "bootstrap" }],
     ["deployables/platform-worker/src/main.ts", { process: "platform-worker", copies: workerContexts.length }],
-    ["infrastructure/platform-runtime/post-write-token-store.ts", { process: "api/admin token stores", copies: 2 }],
     ...playwrightClientSources.map((file) => [file, { process: "playwright" }]),
     [recoveryPoolsPath, { process: "playwright", copies: 3 }],
   ]);
@@ -343,38 +344,14 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
       }
     }
     for (const constructor of found) {
-      if (file === "infrastructure/platform-runtime/post-write-token-store.ts") {
-        const tokenModule = module(file, {
-          "node:crypto": {
-            randomBytes: () => {
-              throw new Error("Unexpected token allocation.");
-            },
-          },
-          "@chase-sets/http/responses": {},
-          "@chase-sets/event-core-postgres": postgresFactory,
-        });
-        phase = "runtime/test/teardown";
-        for (const [name, maximum] of [
-          ["platform-api tokens", config("api").pool.max],
-          ["admin tokens", null],
-        ]) {
-          processName = name;
-          tokenModule.resetDefaultPostWriteTokenStoreForTests();
-          tokenModule.getDefaultPostWriteTokenStore({
-            PLATFORM_CONTROL_DATABASE_URL: sandbox.controlDatabaseUrl,
-            ...(maximum ? { DATABASE_POOL_MAX: String(maximum) } : {}),
-          });
-        }
-      } else {
-        add(
-          holder.process,
-          holder.phase ?? "runtime/test/teardown",
-          file,
-          literalMaximum(constructor),
-          holder.copies,
-          `${file}:${constructor.line}`,
-        );
-      }
+      add(
+        holder.process,
+        holder.phase ?? "runtime/test/teardown",
+        file,
+        literalMaximum(constructor),
+        holder.copies,
+        `${file}:${constructor.line}`,
+      );
     }
   }
   for (const file of supplemental.keys()) {
@@ -435,12 +412,12 @@ const previewWorkflowPaths = [
 ];
 const previewProcesses = new Map([
   ["pnpm --filter @chase-sets/app-platform-api run start:production", "api"],
+  ["cd deployables/platform-api && exec node --enable-source-maps dist/main.js", "api"],
   ["cd deployables/platform-worker && exec node --enable-source-maps dist/main.js", "worker"],
   ["pnpm --filter @chase-sets/app-platform-api run bootstrap:production", "api-bootstrap"],
 ]);
 // Commands a preview workflow `kubectl exec`s inside a runtime pod, mapped to that pod's component.
 const previewInPodCommands = new Map([["representative-commerce-state:production", "platform-api"]]);
-const tokenStorePath = "infrastructure/platform-runtime/post-write-token-store.ts";
 const previewAdminPoolPath = "deployables/platform-api/src/preview-postgres.ts";
 const relayListenerPath = "deployables/platform-worker/src/main.ts";
 const previewDemandEnvNames = new Set(["DATABASE_POOL_MAX", "WORKER_PROJECTION_WAKE_RELAY_ENABLED"]);
@@ -519,18 +496,15 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   const sources = new Map();
   for (const { file, found } of clientConstructorSources(readSource)) {
     if (dbTestOnlyClientSources.has(file) || playwrightClientSources.includes(file) || file.includes("/e2e/")) continue;
-    if (
-      !forwardedClientSources.has(file) &&
-      ![tokenStorePath, previewAdminPoolPath, relayListenerPath].includes(file)
-    ) {
+    if (!forwardedClientSources.has(file) && ![previewAdminPoolPath, relayListenerPath].includes(file)) {
       throw new Error(`Unaccounted preview Postgres client constructor: ${file}:${found[0].line}`);
     }
     sources.set(file, found);
   }
-  for (const file of [...forwardedClientSources, tokenStorePath, previewAdminPoolPath, relayListenerPath]) {
+  for (const file of [...forwardedClientSources, previewAdminPoolPath, relayListenerPath]) {
     if (!sources.has(file)) throw new Error(`Missing preview Postgres client source: ${file}`);
   }
-  for (const file of [tokenStorePath, previewAdminPoolPath, relayListenerPath]) {
+  for (const file of [previewAdminPoolPath, relayListenerPath]) {
     if (sources.get(file).length !== 1) throw new Error(`Re-inventory preview Postgres client holdings: ${file}`);
   }
   const at = (file, text) => {
@@ -603,15 +577,6 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       },
     }),
   );
-  const tokenStore = load(tokenStorePath, {
-    "node:crypto": {
-      randomBytes: () => {
-        throw new Error("Unexpected token allocation.");
-      },
-    },
-    "@chase-sets/http/responses": {},
-    "@chase-sets/event-core-postgres": postgresFactory,
-  });
   // The real env parsing (loadPlatformDatabaseConfig/loadPoolConfig) over one component's rendered env.
   const configFor = (env, contextNames) => {
     useEnv(env);
@@ -644,6 +609,15 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       );
       if (pendingRegistrationLocks) {
         Object.assign(pendingRegistrationLocks, { source: lockPoolAt, reason: "Pending Registration lock pool" });
+      }
+      // The native host beside it keeps a pool of the same size for each database it opens.
+      for (const setting of nativeApiPreviewHost.nativeHost.componentEnv.filter((key) =>
+        key.startsWith("DATABASE_URL_"),
+      )) {
+        if (!env[setting]) throw new Error(`Preview native API host has no ${setting}.`);
+        hold(`${name}-native`, "runtime", nativeApiPoolsPath, "native API host pools", () =>
+          createPgPool(env[setting], { max: Number(env.DATABASE_POOL_MAX) }),
+        );
       }
     } else if (kind === "worker") {
       const config = configFor(env, workerContexts);
@@ -712,14 +686,6 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
       }
       hold(name, phase, seedPoolsAt, "schema bootstrap + seed pools", () =>
         api.createSeedCommandPools(configFor(env, apiContexts)),
-      );
-    }
-    if (component.kind === "service" && env.PLATFORM_CONTROL_DATABASE_URL) {
-      // The pool seam admits a URL against its own pod's environment.
-      useEnv(env);
-      tokenStore.resetDefaultPostWriteTokenStoreForTests();
-      hold(name, "runtime", constructedAt(tokenStorePath), "default post-write token store", () =>
-        tokenStore.getDefaultPostWriteTokenStore(env),
       );
     }
     const opensDatabase = Object.entries(env).some(

@@ -65,20 +65,22 @@ const messageSource = {
 };
 
 describe("notification outbox", () => {
+  it.each(["push", "ops-alert"])(
+    "refuses a message on %s, which nothing sends, before storing any delivery",
+    async (channel) => {
+      const db = { query: vi.fn(async () => ({ rows: [], rowCount: 1 })) };
+      const outbox = createPostgresNotificationOutbox({ db });
+      await expect(
+        outbox.enqueueNotification({
+          message: { ...message, channels: [...message.channels, { channel, payload: { orderId: "ord_1" } }] },
+          source: messageSource,
+        }),
+      ).rejects.toThrow(`No notification sender exists for channel '${channel}'`);
+      expect(db.query).not.toHaveBeenCalled();
+    },
+  );
+
   it("records one delivery per requested channel", async () => {
-    const expandedChannelMessage: NotificationMessage = {
-      ...message,
-      channels: [
-        ...message.channels,
-        {
-          channel: "push",
-          recipient: { accountId: "acc_buyer" as never },
-          title: "Order confirmed",
-          body: "Order ord_1 is confirmed.",
-          actionHref: "/account/purchases/ord_1",
-        },
-      ],
-    };
     const queries: unknown[][] = [];
     const db = {
       query: vi.fn(async (_sql: string, values?: readonly unknown[]) => {
@@ -92,7 +94,7 @@ describe("notification outbox", () => {
     });
 
     await outbox.enqueueNotification({
-      message: expandedChannelMessage,
+      message,
       source: {
         sourceEventId: "evt_1",
         sourceGlobalPosition: "12",
@@ -101,12 +103,11 @@ describe("notification outbox", () => {
       },
     });
 
-    expect(db.query).toHaveBeenCalledTimes(5);
+    expect(db.query).toHaveBeenCalledTimes(4);
     expect(queries[0]?.[0]).toBe("notification-delivery:v1:ordering%3Aorder_confirmed%3Aord_1:email:1");
     expect(queries[1]?.[0]).toBe("notification-delivery:v1:ordering%3Aorder_confirmed%3Aord_1:sms:2");
     expect(queries[2]?.[0]).toBe("notification-delivery:v1:ordering%3Aorder_confirmed%3Aord_1:rcs:3");
     expect(queries[3]?.[0]).toBe("notification-delivery:v1:ordering%3Aorder_confirmed%3Aord_1:web:4");
-    expect(queries[4]?.[0]).toBe("notification-delivery:v1:ordering%3Aorder_confirmed%3Aord_1:push:5");
     expect(notificationOutboxSchemaSql).toContain("notification_outbox");
     expect(notificationOutboxSchemaSql).toContain("notification_outbox_terminal_retention_idx");
     expect(notificationOutboxSchemaSql).not.toContain("channel IN ('email', 'web')");

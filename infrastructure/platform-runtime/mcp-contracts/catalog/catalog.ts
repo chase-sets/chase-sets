@@ -37,6 +37,10 @@ const opRead = (
   ),
   availability: "available" as const,
 });
+// The same choice on preview and confirm: the plan fingerprint covers it.
+const importAgainProperty = booleanProperty(
+  "True to ask the providers again for sets that are already imported. Without it those sets are skipped and no provider is called. Scrydex spends credits for each set it is asked for again, so check the preview's estimates first.",
+);
 const writeFields = {
   idempotencyKey: idempotencyKeyProperty(),
   confirmationText: stringProperty("Confirmation text."),
@@ -773,9 +777,35 @@ const tools: readonly McpToolDescriptor[] = [
     {
       reviewStatus: stringProperty("Proposal review status."),
       productDomain: stringProperty("Product domain."),
-      limit: integerProperty("Result limit."),
+      scopeKind: stringProperty("Scope kind."),
+      search: stringProperty("Words that must all be in the name or the set code."),
+      limit: integerProperty("Page size."),
+      offset: integerProperty("Page offset."),
     },
     [],
+    "scope-record-proposal",
+  ),
+  opWrite(
+    "create-scopes-from-proposals",
+    "Create Scopes From Proposals",
+    "catalog.manage",
+    {
+      proposals: arrayProperty("1 to 50 different proposals to create Scope Records from.", {
+        ...objectSchema(
+          {
+            proposalId: stringProperty("Scope Record proposal identifier."),
+            officialSetCode: stringProperty("Official set code, only when the proposal has none. Replaces TCGdex's."),
+            releaseDate: stringProperty(
+              "Release date (YYYY-MM-DD), only when the proposal has none. Replaces TCGdex's.",
+            ),
+          },
+          ["proposalId"],
+        ),
+        description: "A proposal and the facts it lacks.",
+      }),
+      ...writeFields,
+    },
+    ["proposals", ...writeRequired],
     "scope-record-proposal",
   ),
   opWrite(
@@ -877,7 +907,11 @@ const tools: readonly McpToolDescriptor[] = [
     "preview-scope-sync-batch",
     "Preview Scope Sync Batch",
     "catalog.manage",
-    { selection: unknownObject("Scope Sync selection."), budget: unknownObject("Scope Sync budget.") },
+    {
+      selection: unknownObject("Scope Sync selection."),
+      budget: unknownObject("Scope Sync budget."),
+      importAgain: importAgainProperty,
+    },
     ["selection"],
     "scope-sync-batch-preview",
   ),
@@ -889,7 +923,11 @@ const tools: readonly McpToolDescriptor[] = [
       {
         selection: unknownObject("Scope Sync selection."),
         budget: unknownObject("Scope Sync budget."),
+        importAgain: importAgainProperty,
         planFingerprint: stringProperty("Exact preview plan fingerprint."),
+        previewedAt: stringProperty(
+          "The preview's resolvedAt, unchanged. Required with importAgain: one preview starts at most one batch, so a repeated confirm returns that batch. To import again once more, preview again.",
+        ),
         ...writeFields,
         confirmationText: stringProperty("Must equal planFingerprint."),
       },
@@ -983,6 +1021,8 @@ const tools: readonly McpToolDescriptor[] = [
 const workflowGuidance: Readonly<Record<string, string>> = {
   "catalog.publish-reference-record":
     "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
+  "catalog.create-scopes-from-proposals":
+    "Create and publish a Scope Record from each proposal and accept its own provider mappings. TCGdex is asked for a Pokemon set's missing date and code. The answer names what happened to each; send the same proposals again with a new idempotencyKey to finish any that failed or did not start. New Scope Records appear after projection.",
   "catalog.propose-scope-mapping":
     "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
   "catalog.cancel-scope-sync-batch":

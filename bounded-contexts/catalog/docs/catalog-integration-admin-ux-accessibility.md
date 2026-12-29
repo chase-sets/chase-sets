@@ -53,4 +53,4 @@ Retire, deprecate, remove legacy, and cleanup mean complete deletion of all asso
 - [Admin Control Plane Query Contracts](./admin-control-plane-query-contracts.md)
 - [Admin Control Plane Read-Model SLOs](./admin-control-plane-read-model-slos.md)
 - [Catalog Integration Diagnostic Taxonomy](./catalog-integration-diagnostic-taxonomy.md)
-- [Operational Workflow Patterns](../../../packages/design-system/OPERATIONAL_WORKFLOWS.md)
+- [Panel Interaction Patterns](../../../packages/design-system/PANEL_INTERACTIONS.md)

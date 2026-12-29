@@ -53,8 +53,11 @@ describe("Catalog authoring workbench composition", () => {
           throw new Error("Unexpected command");
         },
         listScopeObservations: async () => [],
-        listCanonicalScopeRecordProposals: async () => [],
+        listCanonicalScopeRecordProposals: async () => ({ items: [], total: 0 }),
         acceptCanonicalScopeRecordProposal: async () => {
+          throw new Error("Unexpected command");
+        },
+        createScopesFromProposals: async () => {
           throw new Error("Unexpected command");
         },
       },

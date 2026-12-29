@@ -10,6 +10,7 @@ import {
   publicReferralCodeDigest,
   publicReferralCodeReservationStreamId,
 } from "../domain/public-referral-code";
+import { waitlistAddressStreamId } from "../domain/signup-address";
 
 const context: EventStoreContext = {
   tenantId: "tnt_test" as TenantId,
@@ -27,10 +28,11 @@ const source = {
 
 /**
  * The exact events one first-time signup commits, in the order its atomic
- * two-stream append writes them: the digest reservation, then the signup
+ * three-stream append writes them: the address, the digest reservation, then the signup
  * stream's recorded and issued pair.
  */
 const FIRST_WRITE_EVENT_TYPES = [
+  "public-presence.waitlist-address.reserved",
   "public-presence.waitlist-referral-code.reserved",
   "public-presence.waitlist-signup.recorded",
   "public-presence.waitlist-referral-code.issued",
@@ -111,6 +113,20 @@ function signup(email: string) {
     source,
   };
 }
+
+describe("Waitlist Signup referral summary", () => {
+  it("answers a signup the projection has not reached, and none for an id that was never recorded", async () => {
+    // The fake database has no rows, which is what a lagging projection looks like.
+    const services = runtime(createInMemoryEventStore().eventStore);
+    const { signupId } = await services.submitWaitlistSignup(signup("fresh@example.com"), context);
+
+    await expect(services.getWaitlistReferralSummary(signupId)).resolves.toMatchObject({
+      referralCount: 0,
+      queuePosition: null,
+    });
+    await expect(services.getWaitlistReferralSummary("wls_unknown")).resolves.toBeNull();
+  });
+});
 
 describe("Public Referral Code runtime", () => {
   it("atomically records a new signup with one digest reservation and immutable issued code", async () => {
@@ -267,7 +283,8 @@ describe("Public Referral Code runtime", () => {
 
     const mark = recording.appendCount;
     const first = await runWithEventCommitMetadata(async () => {
-      const result = await services.submitWaitlistSignup(signup("receipt@example.com"), context);
+      const joining = { ...signup("receipt@example.com"), marketingConsent: true };
+      const result = await services.submitWaitlistSignup(joining, context);
       return { result, metadata: getEventCommitMetadata() };
     });
 
@@ -326,6 +343,7 @@ describe("Public Referral Code runtime", () => {
     );
     expect(new Set(sourceEventIds.map((eventId) => streamByEventId.get(eventId)))).toEqual(
       new Set([
+        waitlistAddressStreamId("receipt@example.com"),
         publicReferralCodeReservationStreamId(issuedCode),
         `public-presence.waitlist-signup-${first.result.signupId}`,
       ]),
@@ -337,7 +355,7 @@ describe("Public Referral Code runtime", () => {
     // therefore proves that satisfying "a receipt exists" is not satisfying the
     // first-write assertion above.
     const repeat = await runWithEventCommitMetadata(async () => {
-      await services.submitWaitlistSignup(signup("receipt@example.com"), context);
+      await services.submitWaitlistSignup({ ...signup("receipt@example.com"), marketingConsent: false }, context);
       return getEventCommitMetadata();
     });
     const repeatSource = repeat.sources.find((entry) => entry.sourceContextName === "public-presence");

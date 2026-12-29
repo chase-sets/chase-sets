@@ -1,0 +1,32 @@
+[package]
+name = "chase-sets-marketplace-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-event-store = { path = "../../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-marketplace-inventory-supply-runner = { path = "../../integrations/supply/inventory-supply-runner" }
+chase-sets-marketplace-listing-command-runner = { path = "../listing-command-runner" }
+chase-sets-marketplace-listing-runner = { path = "../../read-model/listing-runner" }
+chase-sets-marketplace-managed-offer-work-runner = { path = "../../../offers/integrations/managed-work-runner" }
+chase-sets-marketplace-offer-payment-authorization-runner = { path = "../../../offer-payment-authorization/read-model/offer-payment-authorization-runner" }
+chase-sets-marketplace-offer-policy-runner = { path = "../../../offer-policy/read-model/offer-policy-runner" }
+chase-sets-marketplace-offer-runner = { path = "../../../offers/read-model/offer-runner" }
+chase-sets-marketplace-public-gallery = { path = "../../domain/native-public-gallery" }
+chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics/integrations/source/seller-metrics-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+http = "1"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

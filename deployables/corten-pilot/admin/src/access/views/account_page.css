@@ -22,60 +22,22 @@
   align-items: start;
   justify-content: space-between;
 }
+.head > h1 {
+  margin: 0 0 var(--space-2);
+  line-height: 1.2;
+}
 .pills {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
 }
-.alert {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  font-weight: 600;
-}
-.note {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-  color: var(--color-text);
-}
-.tabs [role="tablist"] {
-  display: flex;
-  gap: var(--space-1);
-  margin-block-end: var(--space-4);
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-border);
-}
-.tabs [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border-bottom: 2px solid transparent;
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--color-primary);
-  color: var(--color-text);
-}
-.tabs [role="tabpanel"] {
+.panels [role="tabpanel"] {
   display: grid;
   gap: var(--space-4);
+  font-size: 1rem;
 }
-.tabs [role="tabpanel"][hidden] {
-  display: none;
-}
-.card,
-.secret {
+.card {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -84,17 +46,12 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
 }
+.secret {
+  gap: var(--space-3);
+}
 /* A tab's panel spaces its cards; a session's stand in the page. */
 :not([role="tabpanel"]) > .card + .card {
   margin-block-start: var(--space-4);
-}
-.secret {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.card-title {
-  margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
 }
 .muted {
   margin: 0;
@@ -144,6 +101,9 @@
   font-weight: 600;
   color: var(--color-text-secondary);
 }
+.field + .muted {
+  margin-top: var(--space-1);
+}
 .field input,
 .field select,
 .inline select {
@@ -163,45 +123,15 @@
   align-items: center;
   margin: 0;
 }
-.empty {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.scroll {
-  overflow-x: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9375rem;
-}
-.table th,
-.table td {
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-  text-align: start;
-  vertical-align: middle;
-}
-.table th {
-  font-size: 0.8125rem;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
 /* A row's actions share one line where the table has columns; stacked on a phone, they wrap. */
 @media (--md) {
   .table .actions,
   .table .inline {
     flex-wrap: nowrap;
   }
-}
-.table .inline button {
-  white-space: nowrap;
+  .table .inline button {
+    white-space: nowrap;
+  }
 }
 .table .inline select {
   min-inline-size: 7rem;
@@ -213,9 +143,6 @@
   .table .inline select {
     flex: 1 1 7rem;
   }
-}
-.table tbody tr:last-child td {
-  border-bottom: 0;
 }
 .methods {
   display: grid;
@@ -254,9 +181,9 @@
 }
 .confirm h3 {
   margin: 0 0 var(--space-2);
-  font: 600 1.125rem/1.4 var(--font-display);
 }
-.confirm p {
+/* No more weight than the class, so a notice in the dialog keeps its own color and spacing. */
+.confirm :where(p) {
   margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
 }
@@ -278,16 +205,4 @@
   display: grid;
   gap: var(--space-1);
   overflow-wrap: anywhere;
-}
-
-/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
-@media not (--md) {
-  .table tbody :is(th, td) {
-    padding-block: var(--space-1);
-    border-bottom: 0;
-    white-space: normal;
-  }
-  .table tbody tr:not(:last-child) {
-    border-bottom: 1px solid var(--color-border);
-  }
 }

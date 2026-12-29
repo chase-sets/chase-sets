@@ -13,11 +13,10 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
-import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
-  onlySelectedBrowserStepsChanged,
   platformPrChangeDoesNotAffectDb,
+  platformPrChangeDoesNotAffectPreview,
   platformPrWorkflow,
   setupPnpmAction,
 } from "./lib/platform-pr-db-scope.mjs";
@@ -212,16 +211,18 @@ const cortenPublicBrowserPatterns = [
 ];
 const boundedContextManifest = /^bounded-contexts\/[^/]+\/context\.json$/;
 // The served Corten images build with the pilot workspace lock, which resolves these local
-// dependency manifests even though the Discovery service is packaged separately.
-const cortenReleaseCargoManifestPatterns = [
+// dependency manifests even though the Discovery service is packaged separately. The marketplace's
+// image also compiles the telemetry crate.
+const cortenReleaseCargoPatterns = [
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/Cargo\.toml$/,
   /^infrastructure\/event-core-postgres\/native\/Cargo\.toml$/,
+  /^infrastructure\/observability\/native\/(?:Cargo\.toml|src\/.*\.rs)$/,
 ];
 // The Corten pilot check is required for the apps, their build and export files, the action,
 // and the sources that feed the marketplace route and analytics exports.
 const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/(?:admin|discovery-api|marketplace|platform|public)\/(?!.*\.md$)/,
-  ...cortenReleaseCargoManifestPatterns,
+  ...cortenReleaseCargoPatterns,
   /^bounded-contexts\/discovery\/features\/search\/read-model\/suggestion-backend\/src\/.*\.rs$/,
   /^bounded-contexts\/discovery\/features\/search\/domain\/query-vocabulary-default\.json$/,
   /^infrastructure\/event-core-postgres\/native\/src\/.*\.rs$/,
@@ -234,6 +235,8 @@ const cortenPilotCheckPatterns = [
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   // The marketplace's option labels are tested against Catalog's list.
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  // Its printings are tested against Catalog's field and card Blueprint ids.
+  /^contracts\/catalog-seed\/ids\.ts$/,
   // Its connected agent page is tested to have a sentence for every reason in this list.
   /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
@@ -250,262 +253,28 @@ const contextMetadataRoutePatterns = [
 ];
 
 const workflowPatterns = [/^\.github\/workflows\//, /^\.github\/actions\//];
-const terraformPatterns = [/^infrastructure\/digitalocean\//];
-const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//];
+const terraformPatterns = [/^infrastructure\/digitalocean\//, /^scripts\/terraform-offline-plan\.sh$/];
+const planOnlyTerraformPatterns = [/^infrastructure\/digitalocean\/doks\//, /^scripts\/terraform-offline-plan\.sh$/];
 const helmPatterns = [/^infrastructure\/helm\//];
 const dockerPatterns = [/^Dockerfile$/, /^deployables\/[^/]+\/Dockerfile$/];
-// The root Dockerfile's category-host stage builds the native Discovery category host from
-// exactly these crates: the platform worker's native crate and its Cargo path closure, which the
-// category-host-sources stage projects (scripts/native-host-sources.mjs). Their sources ship in
-// the platform image.
-export const categoryHostImageCrates = Object.freeze([
-  "bounded-contexts/auth/features/sessions/read-model/session-runner",
-  "bounded-contexts/auth/support/auth-support/identity-account-capability-runner",
-  "bounded-contexts/auth/support/auth-support/identity-account-runner",
-  "bounded-contexts/auth/support/auth-support/identity-invitation-runner",
-  "bounded-contexts/auth/support/auth-support/identity-membership-runner",
-  "bounded-contexts/auth/support/auth-support/identity-user-runner",
-  "bounded-contexts/authenticity/features/cases/read-model/authenticity-case-runner",
-  "bounded-contexts/catalog/features/alias-equivalence/read-model/alias-runner",
-  "bounded-contexts/catalog/features/attention-queue/read-model/attention-dismissal-runner",
-  "bounded-contexts/catalog/features/blueprints/read-model/admin-blueprint-runner",
-  "bounded-contexts/catalog/features/blueprints/read-model/blueprint-runner",
-  "bounded-contexts/catalog/features/catalog-items/read-model/admin-catalog-item-runner",
-  "bounded-contexts/catalog/features/catalog-items/read-model/catalog-item-runner",
-  "bounded-contexts/catalog/features/categories/read-model/admin-category-runner",
-  "bounded-contexts/catalog/features/categories/read-model/category-runner",
-  "bounded-contexts/catalog/features/components/read-model/admin-component-runner",
-  "bounded-contexts/catalog/features/components/read-model/component-runner",
-  "bounded-contexts/catalog/features/dimensions/read-model/dimension-runner",
-  "bounded-contexts/catalog/features/display-templates/read-model/display-template-runner",
-  "bounded-contexts/catalog/features/fields/read-model/field-runner",
-  "bounded-contexts/catalog/features/product-contents/read-model/product-contents-runner",
-  "bounded-contexts/catalog/features/product-measures/read-model/measure-resolution-runner",
-  "bounded-contexts/catalog/features/product-measures/read-model/measures-runner",
-  "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
-  "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
-  "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
-  "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
-  "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
-  "bounded-contexts/channels/features/connections/read-model/connection-runner",
-  "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
-  "bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner",
-  "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
-  "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
-  "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
-  "bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner",
-  "bounded-contexts/channels/features/order-fulfillment-observations/read-model/item-facts-runner",
-  "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
-  "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
-  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
-  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner",
-  "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
-  "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
-  "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
-  "bounded-contexts/checkout/features/cart/read-model/cart-runner",
-  "bounded-contexts/checkout/features/sell-list/integrations/marketplace/offer-standing-runner",
-  "bounded-contexts/checkout/features/sell-list/read-model/sell-list-runner",
-  "bounded-contexts/checkout/features/sessions/integrations/payments/payment-affordance-runner",
-  "bounded-contexts/checkout/features/sessions/integrations/payments/payment-summary-runner",
-  "bounded-contexts/checkout/features/sessions/read-model/session-runner",
-  "bounded-contexts/collections/features/saved-list-valuation/read-model/valuation-runner",
-  "bounded-contexts/collections/features/saved-lists/integrations/catalog/catalog-product-runner",
-  "bounded-contexts/collections/features/saved-lists/read-model/picker-runner",
-  "bounded-contexts/collections/features/saved-lists/read-model/saved-list-runner",
-  "bounded-contexts/collections/features/saved-lists/read-model/shared-page-runner",
-  "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-runner",
-  "bounded-contexts/commercial-terms/features/resolutions/integrations/account-source/account-runner",
-  "bounded-contexts/customer-feedback/features/csat/read-model/csat-invitation-runner",
-  "bounded-contexts/customer-feedback/features/cases/integrations/case-reaction-runner",
-  "bounded-contexts/customer-feedback/features/cases/read-model/feedback-case-runner",
-  "bounded-contexts/customer-feedback/features/attention/read-model/case-attention-runner",
-  "bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runner",
-  "bounded-contexts/customer-feedback/features/csat/read-model/csat-outcome-fact-runner",
-  "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
-  "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
-  "bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner",
-  "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend",
-  "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner",
-  "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner",
-  "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-runner",
-  "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner",
-  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection",
-  "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
-  "bounded-contexts/discovery/features/search/integrations/voyage-embeddings",
-  "bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner",
-  "bounded-contexts/discovery/features/search/read-model/search-projection-backend",
-  "bounded-contexts/discovery/features/search/read-model/search-projection-runner",
-  "bounded-contexts/discovery/support/market-support/listing-photo-runner",
-  "bounded-contexts/discovery/support/market-support/market-projection-runner",
-  "bounded-contexts/discovery/support/market-support/offer-standing-native",
-  "bounded-contexts/discovery/support/market-support/offer-standing-runner",
-  "bounded-contexts/discovery/support/runtime-support/slug-backend",
-  "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner",
-  "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
-  "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
-  "bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner",
-  "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner",
-  "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
-  "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
-  "bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner",
-  "bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner",
-  "bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner",
-  "bounded-contexts/fulfillment/features/shipments/read-model/shipment-page-runner",
-  "bounded-contexts/fulfillment/features/shipments/integrations/source/account-runner",
-  "bounded-contexts/fulfillment/features/shipments/integrations/transactional-email/shipment-email-runner",
-  "bounded-contexts/identity/features/account-profile-reports/integrations/moderation/profile-redaction-runner",
-  "bounded-contexts/identity/features/accounts/domain/native-account-state",
-  "bounded-contexts/identity/features/accounts/read-model/account-runner",
-  "bounded-contexts/identity/features/api-keys/read-model/api-key-runner",
-  "bounded-contexts/identity/features/consents/read-model/consent-runner",
-  "bounded-contexts/identity/features/founders-cohort/integrations/marketplace/founder-number-runner",
-  "bounded-contexts/identity/features/founders-cohort/read-model/founder-claim-runner",
-  "bounded-contexts/identity/features/founders-cohort/read-model/founders-cohort-worker",
-  "bounded-contexts/identity/features/invitations/read-model/invitation-runner",
-  "bounded-contexts/identity/features/memberships/read-model/membership-runner",
-  "bounded-contexts/identity/features/preferences/read-model/user-preferences-runner",
-  "bounded-contexts/identity/features/shipping-addresses/read-model/shipping-address-runner",
-  "bounded-contexts/identity/features/users/read-model/user-runner",
-  "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
-  "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
-  "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner",
-  "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
-  "bounded-contexts/inventory/features/holds/read-model/hold-runner",
-  "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",
-  "bounded-contexts/inventory/features/inventory-items/integrations/catalog/catalog-item-runner",
-  "bounded-contexts/inventory/features/inventory-items/read-model/item-ledger-runner",
-  "bounded-contexts/inventory/features/inventory-items/read-model/item-runner",
-  "bounded-contexts/inventory/features/recovered-items/read-model/recovered-item-runner",
-  "bounded-contexts/inventory/features/reservations/integrations/order-reservation-runner",
-  "bounded-contexts/inventory/features/reservations/read-model/reservation-runner",
-  "bounded-contexts/inventory/features/restock-decisions/integrations/fulfillment-workflow-runner",
-  "bounded-contexts/inventory/features/restock-decisions/read-model/restock-decision-runner",
-  "bounded-contexts/inventory/features/storage-locations/read-model/storage-location-runner",
-  "bounded-contexts/inventory/features/turnaround/read-model/turnaround-publication-runner",
-  "bounded-contexts/inventory/features/turnaround/read-model/turnaround-runner",
-  "bounded-contexts/marketplace/features/listings/api/seller-availability-sweeps-runner",
-  "bounded-contexts/marketplace/features/listings/integrations/moderation/listing-moderation-runner",
-  "bounded-contexts/marketplace/features/listings/integrations/settlement/collections-pause-runner",
-  "bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner",
-  "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
-  "bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner",
-  "bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner",
-  "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
-  "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
-  "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
-  "bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner",
-  "bounded-contexts/marketplace/features/offers/integrations/managed-work-runner",
-  "bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner",
-  "bounded-contexts/marketplace/features/offers/read-model/offer-runner",
-  "bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner",
-  "bounded-contexts/marketplace/features/reviews/integrations/moderation/review-moderation-runner",
-  "bounded-contexts/marketplace/features/reviews/integrations/notifications/review-notice-runner",
-  "bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner",
-  "bounded-contexts/marketplace/features/reviews/integrations/source/review-account-runner",
-  "bounded-contexts/marketplace/features/reviews/integrations/source/review-source-runner",
-  "bounded-contexts/marketplace/features/reviews/integrations/support/review-support-runner",
-  "bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner",
-  "bounded-contexts/marketplace/features/reviews/read-model/review-runner",
-  "bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner",
-  "bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner",
-  "bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner",
-  "bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner",
-  "bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner",
-  "bounded-contexts/ordering/features/orders/integrations/supply/inventory-supply-runner",
-  "bounded-contexts/ordering/features/orders/integrations/supply/marketplace-supply-runner",
-  "bounded-contexts/ordering/features/orders/integrations/transactional-email/order-email-runner",
-  "bounded-contexts/ordering/features/orders/integrations/order-outcomes/order-outcome-runner",
-  "bounded-contexts/ordering/features/orders/integrations/offer-acceptance/offer-acceptance-runner",
-  "bounded-contexts/ordering/features/orders/integrations/support-cancellation/support-cancellation-runner",
-  "bounded-contexts/ordering/features/orders/read-model/order-page-runner",
-  "bounded-contexts/ordering/features/postage-policies/read-model/postage-policy-runner",
-  "bounded-contexts/ordering/support/account-support/account-runner",
-  "bounded-contexts/payments/features/payments/integrations/account-risk-source/account-risk-runner",
-  "bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-evidence-runner",
-  "bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-runner",
-  "bounded-contexts/payments/features/payments/integrations/order-input/order-input-runner",
-  "bounded-contexts/payments/features/payments/integrations/transactional-email/payment-email-runner",
-  "bounded-contexts/payments/features/payments/read-model/payment-runner",
-  "bounded-contexts/payments/features/refunds/integrations/transactional-email/refund-email-runner",
-  "bounded-contexts/payments/features/refunds/read-model/refund-runner",
-  "bounded-contexts/payments/features/wallet-funding/read-model/wallet-funding-runner",
-  "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-interest-runner",
-  "bounded-contexts/platform-operations/features/account-appeals/read-model/appeal-runner",
-  "bounded-contexts/platform-operations/features/insights-dashboards/read-model/gmv-reconciliation-runner",
-  "bounded-contexts/platform-operations/features/public-doc-reviews/read-model/doc-review-runner",
-  "bounded-contexts/platform-operations/features/commercial-terms-attention/read-model/attention-runner",
-  "bounded-contexts/platform-operations/features/platform-feedback/read-model/platform-feedback-runner",
-  "bounded-contexts/platform-operations/features/support-requests/integrations/inventory-collision/hold-collision-runner",
-  "bounded-contexts/platform-operations/features/support-requests/integrations/source/shipment-source-runner",
-  "bounded-contexts/platform-operations/features/support-requests/read-model/cleanup-locator-runner",
-  "bounded-contexts/platform-operations/features/reported-content/read-model/reported-content-runner",
-  "bounded-contexts/platform-operations/features/risk-alerts/read-model/risk-alert-runner",
-  "bounded-contexts/platform-operations/features/seller-compliance-cohorts/read-model/cohort-sweep-runner",
-  "bounded-contexts/platform-operations/features/seller-compliance-sales/read-model/seller-compliance-sales-runner",
-  "bounded-contexts/platform-operations/features/support-requests/integrations/source/affected-line-amount-runner",
-  "bounded-contexts/platform-operations/features/support-requests/integrations/source/order-source-runner",
-  "bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner",
-  "bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner",
-  "bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner",
-  "bounded-contexts/pricing/features/economics/read-model/economics-override-runner",
-  "bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner",
-  "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
-  "bounded-contexts/pricing/features/market-rollups/read-model/market-rollups-runner",
-  "bounded-contexts/pricing/features/market-trades/integrations/source/market-trades-runner",
-  "bounded-contexts/pricing/features/market-trades/integrations/source/shipping-evidence-runner",
-  "bounded-contexts/pricing/features/recommendations/integrations/source/catalog-input-runner",
-  "bounded-contexts/pricing/features/recommendations/integrations/source/fulfillment-input-runner",
-  "bounded-contexts/pricing/features/recommendations/integrations/source/inventory-input-runner",
-  "bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner",
-  "bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner",
-  "bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner",
-  "bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner",
-  "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
-  "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
-  "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
-  "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
-  "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
-  "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
-  "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
-  "bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner",
-  "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
-  "bounded-contexts/settlement/features/payouts/integrations/transactional-email/payout-email-runner",
-  "bounded-contexts/settlement/features/payouts/read-model/payout-runner",
-  "bounded-contexts/settlement/features/wallets/api/wallet-sweeps-runner",
-  "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/account-risk-runner",
-  "bounded-contexts/settlement/features/wallets/integrations/account-risk-source/payout-hold-migration-runner",
-  "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner",
-  "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-runner",
-  "bounded-contexts/settlement/features/wallets/integrations/support-hold-lifecycle/support-hold-facts-runner",
-  "bounded-contexts/settlement/features/wallets/integrations/support-source/support-hold-runner",
-  "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
-  "infrastructure/bounded-context-runtime/native",
-  "infrastructure/bounded-context-runtime/native-projection-runner",
-  "infrastructure/easypost-postage/native",
-  "infrastructure/event-core-postgres/native",
-  "infrastructure/event-core-postgres/native-catalog-mirror",
-  "infrastructure/event-core-postgres/native-read-model",
-  "infrastructure/event-core-postgres/native-reported-content",
-  "infrastructure/event-core-postgres/native-review-scoring",
-  "infrastructure/google-merchant/native",
-  "infrastructure/platform-policy/native-fresh-window",
-  "infrastructure/platform-policy/native-projection-runner",
-  "infrastructure/platform-runtime/native",
-  "deployables/platform-worker/native",
-  "infrastructure/ses-email/native",
-  "infrastructure/stripe-connect/native",
-]);
-// Any file in those crates except build output under a target directory.
-const categoryHostImagePatterns = categoryHostImageCrates.map(
-  (dir) => new RegExp("^" + dir.replaceAll("/", "\\/") + "\\/(?!(?:[^/]+\\/)*target\\/)"),
-);
-// Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
+// The root Dockerfile compiles the native hosts from Rust crates under these two roots, beside the
+// hosts' own crates. scripts/native-host-sources.mjs copies the crates a host needs, so a crate no
+// host uses yet costs one image build here and nothing in the image. The files a crate compiles in,
+// such as SQL and JSON, are runtime files of their workspace.
+const nativeHostImagePatterns = [
+  /^(?:bounded-contexts|infrastructure)\/(?!(?:[^/]+\/)*target\/)(?:[^/]+\/)*(?:[^/]+\.rs|Cargo\.(?:toml|lock))$/,
+  /^deployables\/platform-(?:api|worker)\/native\/(?!(?:[^/]+\/)*target\/)/,
+];
+// Rust does not change what the TypeScript workspaces run.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+  /^deployables\/platform-api\/native\//,
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,
   /^scripts\/native-host-sources\.mjs$/,
+  // Not in the image, but it checks one: a change to it must run against a real image before a release uses it.
+  /^scripts\/platform-image-boot-smoke\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
   /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
@@ -554,6 +323,8 @@ const workflowLintScriptPatterns = [
 // "will this promote to staging/production" release-status signal), which
 // must not widen just because the cluster-preview surface widens.
 const clusterPreviewScriptPatterns = [
+  // Only the preview runs the first; it shares its registry commands and build cache with the second.
+  /^scripts\/build-(?:preview|release)-image\.mjs$/,
   /^scripts\/doks-(?!.*\.(?:test|spec)\.[^/]+$)/,
   /^scripts\/digitalocean-(?!.*\.(?:test|spec)\.[^/]+$)/,
   /^scripts\/platform-kubernetes-deployment\.mjs$/,
@@ -565,27 +336,10 @@ const clusterPreviewScriptPatterns = [
   /^scripts\/render-platform-helm-values\.mjs$/,
   /^scripts\/stripe-money-smoke-test/,
   /^scripts\/apply-digitalocean-database-grant\.mjs$/,
+  /^scripts\/(?:deployment-configuration|managed-registry-readiness)\.mjs$/,
+  /^scripts\/use-staging-cluster\.sh$/,
 ];
 const clusterPreviewWorkflowPatterns = [/^\.github\/workflows\/platform-pr\.yml$/];
-// The native-crate test job is CI-only. Keep its selector and tests out of the
-// disposable cluster-preview lane, while leaving every other platform-pr edit
-// on the conservative preview path. Requiring the selector or its test makes a
-// classifier-only edit unable to opt itself out accidentally.
-const nativeCrateCiOnlyFiles = new Set([
-  ".github/workflows/platform-pr.yml",
-  "scripts/lib/native-crate-test-scope.mjs",
-  "scripts/native-crate-test-scope.test.mjs",
-  "scripts/change-scope.mjs",
-  "scripts/change-scope.test.mjs",
-]);
-const nativeCrateCiSelectorFiles = new Set([
-  "scripts/lib/native-crate-test-scope.mjs",
-  "scripts/native-crate-test-scope.test.mjs",
-]);
-const nativeCrateSourcePatterns = [
-  /^bounded-contexts\/(?:.+\/)?(?:native|[^/]+-native)(?:\/|$)/,
-  /^infrastructure\/(?:.+\/)?native(?:\/|$)/,
-];
 const exposurePosturePatterns = {
   "public-marketplace-launch": [
     /^scripts\/marketplace-(?:launch|production|promotion|public-presence)/,
@@ -746,7 +500,7 @@ export function classifyChanges({
   let previewDeployTerraformChanged = false;
   let helmChanged = false;
   let dockerChanged = false;
-  let categoryHostChanged = false;
+  let nativeHostChanged = false;
   let imageAssetChanged = false;
   let rootRuntimeChanged = false;
   let rootTestTypecheckChanged = false;
@@ -765,9 +519,7 @@ export function classifyChanges({
     ? normalizedFiles.filter((file) => file !== platformPrWorkflow)
     : normalizedFiles;
   const discoverySuggestionParityRequired = touchesDiscoverySuggestionParity(parityFiles);
-  const cortenReleaseCargoManifestChanged = normalizedFiles.some((file) =>
-    matchesAny(file, cortenReleaseCargoManifestPatterns),
-  );
+  const cortenReleaseCargoChanged = normalizedFiles.some((file) => matchesAny(file, cortenReleaseCargoPatterns));
   const selectedE2eSuiteIds = new Set();
   const exposurePostureCategories = new Set();
   const integrationRisk = classifyIntegrationRisk({ changedFiles: normalizedFiles });
@@ -778,14 +530,6 @@ export function classifyChanges({
   const publicPresenceWorkspace = workspaces.find(
     (workspace) => workspace.root === "bounded-contexts" && workspace.dirName === "public-presence",
   )?.name;
-
-  const nativeCrateCiOnly =
-    normalizedFiles.includes(".github/workflows/platform-pr.yml") &&
-    normalizedFiles.some((filePath) => nativeCrateCiSelectorFiles.has(filePath)) &&
-    normalizedFiles.every(
-      (filePath) =>
-        nativeCrateCiOnlyFiles.has(filePath) || nativeCrateSourcePatterns.some((pattern) => pattern.test(filePath)),
-    );
 
   for (const filePath of normalizedFiles) {
     catalogUatSyntheticChanged ||= matchesAny(filePath, catalogUatSyntheticPatterns);
@@ -832,8 +576,8 @@ export function classifyChanges({
       );
     }
 
-    // A category host input rebuilds the platform image even where the workspace excludes Rust.
-    categoryHostChanged ||= matchesAny(filePath, categoryHostImagePatterns);
+    // A native host input rebuilds the platform image even where the workspace excludes Rust.
+    nativeHostChanged ||= matchesAny(filePath, nativeHostImagePatterns);
     const workspace = workspaceForFile(filePath, workspaces, baseDir);
     if (workspace) {
       nonDocumentationChanged = true;
@@ -867,7 +611,7 @@ export function classifyChanges({
     schedulerOwnedArtifactChanged ||= schedulerOwnedArtifacts.has(filePath);
     deploymentScriptChanged ||= matchesAny(filePath, deploymentScriptPatterns);
     clusterPreviewScriptChanged ||= matchesAny(filePath, clusterPreviewScriptPatterns);
-    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns) && !nativeCrateCiOnly;
+    clusterPreviewWorkflowChanged ||= matchesAny(filePath, clusterPreviewWorkflowPatterns);
     workflowChanged ||= matchesAny(filePath, workflowLintScriptPatterns);
     scriptOrConfigChanged ||=
       filePath.startsWith("scripts/") || rootRuntimeChanged || rootTestTypecheckChanged || rootTestConfigChanged;
@@ -920,11 +664,11 @@ export function classifyChanges({
     .filter((workspaceName) => runtimeAffectedWorkspaceSet.has(workspaceName));
 
   const runtimeChanged = runtimeAffectedWorkspaces.length > 0 || rootRuntimeChanged;
-  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || categoryHostChanged;
+  const dockerImageRequired = runtimeChanged || dockerChanged || imageAssetChanged || nativeHostChanged;
   const terraformRequired = terraformChanged || deploymentScriptChanged;
   const deployRequired =
     dockerImageRequired ||
-    cortenReleaseCargoManifestChanged ||
+    cortenReleaseCargoChanged ||
     deploymentScriptChanged ||
     previewDeployTerraformChanged ||
     helmChanged;
@@ -965,10 +709,8 @@ export function classifyChanges({
       return true;
     }
 
-    const workspaceDir = normalizePath(path.relative(baseDir, workspace.dir));
-    return (testOnlyFilesByWorkspace.get(workspaceName) ?? [])
-      .map((filePath) => filePath.slice(`${workspaceDir}/`.length))
-      .some((relativeFilePath) => testDbScripts.some((script) => script.includes(relativeFilePath)));
+    // The test:db scripts select these files by name.
+    return (testOnlyFilesByWorkspace.get(workspaceName) ?? []).some((filePath) => /\.db\.test\.tsx?$/.test(filePath));
   }
 
   // A scheduler-owned artifact is the process that selects, orders, times, and
@@ -1031,7 +773,6 @@ export function classifyChanges({
     composeSmokeRequired,
     exposurePostureChanged: exposurePostureCategories.size > 0,
     exposurePostureCategories: [...exposurePostureCategories].sort(),
-    requiredProofPaths: resolveRequiredProofPaths({ changedFiles: normalizedFiles, baseDir }),
     catalogUatSyntheticRequired: catalogUatSyntheticChanged,
     cortenMarketplaceBrowserRequired: cortenMarketplaceBrowserChanged,
     cortenAdminBrowserRequired: cortenAdminBrowserChanged,
@@ -1101,26 +842,36 @@ function readChangeSet(base, head, options) {
   return { changedFiles, comparisonBase: mergeBase };
 }
 
-function checkPlatformPrChange(comparisonBase, head, options, changedFiles, check) {
+/**
+ * Reads both versions of the workflow, or returns undefined when it was not simply modified. The hosted
+ * checkout downloads old file contents on demand. A failed download throws, so that Change Scope fails:
+ * carrying on would leave out unit tests, and the full scope has no changed-file list for the guards.
+ */
+function readPlatformPrChange(comparisonBase, head, options, changedFiles) {
+  if (!changedFiles.includes(platformPrWorkflow)) return undefined;
   const exec = options.execFileSync ?? execFileSync;
-  const gitOptions = { cwd: options.cwd ?? repoRoot, encoding: "utf8" };
+  const git = (...args) =>
+    exec("git", args, { cwd: options.cwd ?? repoRoot, encoding: "utf8", maxBuffer: 1024 * 1024 });
+  const diffRef = `${comparisonBase}...${head}`;
+  // Refuse a narrower selection if Git quoted or split any path.
+  const names = git("diff", "--no-renames", "--name-only", "-z", diffRef);
+  if (names !== `${changedFiles.join("\0")}\0`) return undefined;
+  const status = git("diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow).trim();
+  if (status !== `M\t${platformPrWorkflow}`) return undefined;
+  return {
+    before: git("show", `${comparisonBase}:${platformPrWorkflow}`),
+    after: git("show", `${head}:${platformPrWorkflow}`),
+    readSetupAction: () => {
+      const before = git("show", `${comparisonBase}:${setupPnpmAction}`);
+      return before === git("show", `${head}:${setupPnpmAction}`) ? before : undefined;
+    },
+  };
+}
+
+function checkPlatformPrChange(change, check) {
+  if (!change) return false;
   try {
-    const diffRef = `${comparisonBase}...${head}`;
-    // Refuse a narrower selection if Git quoted or split any path.
-    const names = exec("git", ["diff", "--no-renames", "--name-only", "-z", diffRef], gitOptions);
-    if (names !== `${changedFiles.join("\0")}\0`) return false;
-    const status = exec(
-      "git",
-      ["diff", "--no-renames", "--name-status", diffRef, "--", platformPrWorkflow],
-      gitOptions,
-    ).trim();
-    if (status !== `M\t${platformPrWorkflow}`) return false;
-    const readBlob = (ref, file) => exec("git", ["show", `${ref}:${file}`], { ...gitOptions, maxBuffer: 1024 * 1024 });
-    const readSetupAction = () => {
-      const before = readBlob(comparisonBase, setupPnpmAction);
-      return before === readBlob(head, setupPnpmAction) ? before : undefined;
-    };
-    return check(readBlob(comparisonBase, platformPrWorkflow), readBlob(head, platformPrWorkflow), { readSetupAction });
+    return check(change.before, change.after, { readSetupAction: change.readSetupAction });
   } catch {
     return false;
   }
@@ -1134,7 +885,7 @@ class ScopeDerivationError extends Error {
   }
 }
 
-function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
+function fullScopeForUnavailableChangeSet(workspaces, reason) {
   const workspaceNames = workspaces.map((workspace) => workspace.name).sort();
   return {
     changedFiles: [],
@@ -1161,12 +912,6 @@ function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
     composeSmokeRequired: true,
     exposurePostureChanged: true,
     exposurePostureCategories: Object.keys(exposurePosturePatterns).sort(),
-    requiredProofPaths: resolveRequiredProofPaths({
-      changedFiles: [],
-      selectionMode: unavailableChangeSetSelectionMode,
-      baseDir,
-    }),
-    requiredProofSelectionMode: unavailableChangeSetSelectionMode,
     catalogUatSyntheticRequired: true,
     cortenMarketplaceBrowserRequired: true,
     cortenAdminBrowserRequired: true,
@@ -1197,31 +942,19 @@ export function resolveChangeScope(base, head, options = {}) {
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
-      scope: fullScopeForUnavailableChangeSet(workspaces, reason, baseDir),
+      scope: fullScopeForUnavailableChangeSet(workspaces, reason),
       fallbackReason: reason,
     };
   }
+  const platformPrChange = readPlatformPrChange(comparisonBase, head, options, changedFiles);
   const input = { changedFiles, workspaces, baseDir };
   const scope = classifyChanges(input);
-  // Selected browser steps run in their own jobs. Let the remaining paths
-  // select cluster, Compose or neither, without changing any other gate.
-  if (
-    inventoryComplete &&
-    changedFiles.includes(platformPrWorkflow) &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, (before, after) =>
-      onlySelectedBrowserStepsChanged(before, after, scope),
-    )
-  ) {
+  // A workflow edit outside the preview's own setup leaves the choice of cluster, Compose or neither to the other files.
+  let selectSmoke = (selected) => selected;
+  if (inventoryComplete && checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectPreview)) {
     const otherFiles = changedFiles.filter((file) => file !== platformPrWorkflow);
-    const other = classifyChanges({ ...input, changedFiles: otherFiles });
-    return {
-      scope: {
-        ...scope,
-        clusterPreviewRequired: other.clusterPreviewRequired,
-        composeSmokeRequired: other.composeSmokeRequired,
-      },
-      fallbackReason: null,
-    };
+    const { clusterPreviewRequired, composeSmokeRequired } = classifyChanges({ ...input, changedFiles: otherFiles });
+    selectSmoke = (selected) => ({ ...selected, clusterPreviewRequired, composeSmokeRequired });
   }
   const hasDbCapability = (name) =>
     workspaces.some(
@@ -1237,15 +970,15 @@ export function resolveChangeScope(base, head, options = {}) {
     inventoryComplete &&
     hasDbCapability("@chase-sets/discovery") &&
     hasDbCapability("@chase-sets/app-platform-api") &&
-    checkPlatformPrChange(comparisonBase, head, options, changedFiles, platformPrChangeDoesNotAffectDb)
+    checkPlatformPrChange(platformPrChange, platformPrChangeDoesNotAffectDb)
   ) {
     const withoutWorkflowDbTrigger = classifyChanges({ ...input, unrelatedPlatformPrChange: true });
     // Preserve the entire existing DB profile when any other input selects it.
     if (!withoutWorkflowDbTrigger.dbTestsRequired) {
-      return { scope: withoutWorkflowDbTrigger, fallbackReason: null };
+      return { scope: selectSmoke(withoutWorkflowDbTrigger), fallbackReason: null };
     }
   }
-  return { scope, fallbackReason: null };
+  return { scope: selectSmoke(scope), fallbackReason: null };
 }
 
 function parseArgs(argv) {
@@ -1330,7 +1063,6 @@ export function toOutputMap(scope) {
     exposure_posture_changed: String(scope.exposurePostureChanged),
     exposure_posture_categories: scope.exposurePostureCategories.join(","),
     exposure_posture_categories_json: JSON.stringify(scope.exposurePostureCategories),
-    required_proof_paths_json: JSON.stringify(scope.requiredProofPaths),
   };
 }
 

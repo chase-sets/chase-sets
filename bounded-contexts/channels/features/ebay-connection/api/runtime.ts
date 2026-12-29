@@ -3,7 +3,6 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
-  createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -26,7 +25,11 @@ import {
 } from "../../connections/domain/domain";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
 import { assertOpaqueId } from "../../connections/domain/validation";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import { ebayHosts, type EbayOAuthConfiguration } from "../domain/configuration";
 import {
   capabilitiesForConsent,
@@ -36,13 +39,14 @@ import {
   scopesForCapabilities,
 } from "../domain/oauth";
 import { lockEbayConnectionBinding, type EbaySellerBinding } from "../read-model/binding";
+import { ebayAccountClosed, lockEbayAccount } from "../read-model/closed-account";
 import { createEbayOAuthProvider, revokeCurrentGrant, sendRevocation, type EbayOAuthProvider } from "./provider";
 import {
   createEbayCredentialRefresh,
   type CurrentEbayCredential,
   type CurrentEbayEnvelope,
 } from "./credential-refresh";
-import { retireCredentialRefresh } from "../read-model/refresh-schedule";
+import { credentialRenewalStopped, retireCredentialRefresh } from "../read-model/refresh-schedule";
 import { createConnectionHealthRuntime } from "../../connection-health/api/runtime";
 import { resolveChannelHealthPolicy } from "../../connection-health/api/policy";
 import { createConnectorLivenessReader } from "../../connector-feed/read-model/liveness";
@@ -101,7 +105,7 @@ export function createEbayConnectionRuntime(deps: {
   async function connection(db: PgQueryable, connectionId: string) {
     const streamId = `channels.connection-${connectionId}`;
     await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id=$1 FOR UPDATE", [streamId]);
-    const reader = createPostgresEventStore({
+    const reader = createChannelsEventStore({
       pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
     });
     const events = await readCompleteStream(reader, { streamId });
@@ -288,6 +292,8 @@ export function createEbayConnectionRuntime(deps: {
       const state = createOAuthState();
       await withPgTransaction(deps.db, async (db) => {
         await db.query("LOCK TABLE channels_ebay_oauth_attempts IN ROW EXCLUSIVE MODE");
+        await lockEbayAccount(db, accountId);
+        if (await ebayAccountClosed(db, accountId)) throw new EbayConnectionError("stale-authorization");
         const at = now();
         const expected = connectionId ? await current(db, { accountId, connectionId }) : null;
         await db.query(
@@ -341,9 +347,12 @@ export function createEbayConnectionRuntime(deps: {
       const fingerprint = cipher.fingerprint(subject);
       const creationKey = `connection/${attempt.candidate_connection_id}`;
       return connectionEpochs.transaction([creationKey], async (db: PgQueryable) => {
-        // Local admission order: attempts table, exact attempt, seller binding.
-        // Completion takes the exclusive table lock and removes even consumed attempts.
+        // Local admission order: attempts table, Chase Sets account, exact attempt, seller binding.
+        // Completion takes the exclusive table lock and removes even consumed attempts. Chase Sets account closure
+        // removes the account's attempts, but a process of an older release can still add one afterwards.
         await db.query("LOCK TABLE channels_ebay_oauth_attempts IN ROW EXCLUSIVE MODE");
+        await lockEbayAccount(db, accountId);
+        if (await ebayAccountClosed(db, accountId)) throw new EbayConnectionError("stale-authorization");
         const valid = await db.query(
           `SELECT 1 FROM channels_ebay_oauth_attempts
           WHERE state_hash=$1 AND account_id=$2 AND candidate_connection_id=$3
@@ -509,7 +518,12 @@ export function createEbayConnectionRuntime(deps: {
         );
         const loaded = await connection(db, target.connectionId);
         if (!result.rows[0] || loaded.state.accountId !== target.accountId) return null;
-        return { ...result.rows[0], environment: binding.environment, status: loaded.state.status };
+        return {
+          ...result.rows[0],
+          environment: binding.environment,
+          status: loaded.state.status,
+          renewalNeeded: await credentialRenewalStopped(db, target.connectionId),
+        };
       });
     },
     withCurrentCredential,

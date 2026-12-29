@@ -1,7 +1,8 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  isTcgplayerFoilPrinting,
-  tcgplayerSharedFoilProductKey,
+  catalogCardVariantProvesPrinting,
+  tcgplayerSharedPrinting,
+  tcgplayerSharedProductKey,
 } from "@chase-sets/tcgplayer-market-observations/option-vocabulary";
 import type { TcgplayerSkuFacts } from "@chase-sets/tcgplayer-market-observations/sku-facts";
 import type { InventorySelectedOptionEntry } from "../../inventory-items/integrations/catalog/versioning";
@@ -986,35 +987,56 @@ export async function reopenChannelSkuLinksForCatalogItem(
 }
 
 /**
- * Reopens the account's foil SKUs that were held out against a card's nonfoil Item once Catalog has
- * an active foil Item for the same TCGplayer product. Their known facts then match without another
- * TCGplayer read. A SKU held out against the foil Item itself stays as it is.
+ * Reopens the account's SKUs held out for their printing that Catalog can place now: their TCGplayer
+ * product names another active Item than the one they were held out against, or that Item's Card
+ * Variant proves their printing. Their known facts then match without another TCGplayer read. An
+ * Item that models its printing is not judged by its Card Variant, so such a SKU is not reopened by
+ * every export.
  */
-export async function reopenFoilChannelSkuLinks(
+export async function reopenHeldOutChannelSkuPrintings(
   pool: PgTransactionalPool,
   input: Readonly<{ accountId: string; now: string }>,
 ): Promise<number> {
-  const held = await pool.query<{ sku_id: string; facts: TcgplayerSkuFacts; catalog_item_id: string }>(
-    `SELECT sku_id, facts, catalog_item_id FROM inventory_channel_sku_links
-     WHERE account_id = $1 AND provider_key = 'tcgplayer' AND state = 'excluded'
-       AND reason = 'printing-not-in-catalog' AND facts IS NOT NULL AND catalog_item_id IS NOT NULL`,
+  const held = await pool.query<{
+    sku_id: string;
+    facts: TcgplayerSkuFacts;
+    catalog_item_id: string;
+    card_variant: string | null;
+  }>(
+    `SELECT link.sku_id, link.facts, link.catalog_item_id,
+       CASE WHEN NOT EXISTS (
+         SELECT 1 FROM jsonb_path_query(card.product_schema, '$.dimensions[*]') AS dimension,
+           unnest(ARRAY[dimension->>'dimensionName', dimension->>'dimensionId']) AS name
+         WHERE regexp_replace(lower(name), '[^a-z0-9]', '', 'g') IN ('printing', 'finish')
+       ) THEN card.card_variant END AS card_variant
+     FROM inventory_channel_sku_links AS link
+     LEFT JOIN inventory_catalog_items AS card
+       ON card.catalog_item_id = link.catalog_item_id AND card.status = 'active'
+     WHERE link.account_id = $1 AND link.provider_key = 'tcgplayer' AND link.state = 'excluded'
+       AND link.reason = 'printing-not-in-catalog' AND link.facts IS NOT NULL AND link.catalog_item_id IS NOT NULL`,
     [input.accountId],
   );
-  const foils = held.rows.filter((row) => isTcgplayerFoilPrinting(row.facts.printing));
-  if (foils.length === 0) return 0;
+  if (held.rows.length === 0) return 0;
+  // The keys a SKU's product can have in Catalog, its own printing's first.
+  const keysFor = (facts: TcgplayerSkuFacts): readonly string[] => {
+    const printing = tcgplayerSharedPrinting(facts.printing);
+    const plain = `product:${facts.productId}`;
+    return printing === null ? [plain] : [tcgplayerSharedProductKey(facts.productId, printing), plain];
+  };
   const added = await pool.query<{ external_key: string; catalog_item_id: string }>(
     `SELECT reference.external_key, reference.catalog_item_id
      FROM inventory_catalog_external_catalog_item_references AS reference
      JOIN inventory_catalog_items AS card ON card.catalog_item_id = reference.catalog_item_id AND card.status = 'active'
      WHERE reference.provider_key = 'tcgplayer' AND reference.external_key = ANY($1::text[])`,
-    [[...new Set(foils.map((row) => tcgplayerSharedFoilProductKey(row.facts.productId)))]],
+    [[...new Set(held.rows.flatMap((row) => keysFor(row.facts)))]],
   );
-  const foilItems = new Map(added.rows.map((row) => [row.external_key, row.catalog_item_id]));
+  const items = new Map(added.rows.map((row) => [row.external_key, row.catalog_item_id]));
   const skuIds = sortedSkuIds(
-    foils
+    held.rows
       .filter((row) => {
-        const foilItem = foilItems.get(tcgplayerSharedFoilProductKey(row.facts.productId));
-        return foilItem !== undefined && foilItem !== row.catalog_item_id;
+        const key = keysFor(row.facts).find((candidate) => items.has(candidate));
+        const moved = key !== undefined && items.get(key) !== row.catalog_item_id;
+        return moved || catalogCardVariantProvesPrinting(row.card_variant, row.facts.printing);
       })
       .map((row) => row.sku_id),
   );

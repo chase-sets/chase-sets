@@ -98,12 +98,12 @@ The producer registry is closed and owned here:
 - External Channel Sale reductions use the producer-only `sold-external-channel`.
 - Cards counted in together, listing-stock top-ups and positive additive imports use `intake`.
 - Replace imports and negative additive imports use `correction`.
-- Restocked return decisions use `return-restocked`.
+- Restocked return decisions use the producer-only `return-restocked` and name the order and reservation the stock came from.
 - Inventory seed corrections use `correction`.
 
 The separate Restock Decision Outcome `written-off` records the seller's decision without changing quantity, so it emits no inventory adjustment.
 
-Connected channel sales use the producer-only `sold-external-channel` reason. Caller-facing adjustment APIs and MCP tools cannot choose it.
+Caller-facing adjustment APIs and MCP tools cannot choose a producer-only reason, nor give `return-restocked` as the free-text reason. Earlier releases let a seller do so; those entries have a null `sourceRef`, and a Restock Decision passes over them.
 
 ## Receipt Lots
 

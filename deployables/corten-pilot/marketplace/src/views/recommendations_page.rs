@@ -8,6 +8,8 @@
 use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::Callout,
+    heading::{Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -122,7 +124,7 @@ fn Notice<'a>(t: RepricingMsg, job: Option<&'a RecommendationJob>) -> impl Rende
     html! {
         <div id={RecommendationsNoticeId} data-recommendations-job={job.map(|job| job.status.as_str()).unwrap_or("none")}>
             if let Some(message) = message {
-                <div class={Banner} data-tone={if failed { "danger" } else { "success" }} role="status">
+                <div class={if failed { Callout::DANGER } else { Callout::SUCCESS }} role="status">
                     <p class={Strong}>{t.recs_pricing()}</p>
                     <p>{message}</p>
                 </div>
@@ -149,10 +151,12 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
     ];
     html! {
         <div id={RecommendationsPartId} class={Part} data-recommendations-busy={if busy { "true" } else { "false" }}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.recs_seller()}</p>
-                <h1 class={Title}>{t.recs_recommendations()}</h1>
-                <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
+            <header class={HeadRow {}}>
+                <div class={HeadStack {}}>
+                    <p class={Eyebrow {}}>{t.recs_seller()}</p>
+                    <h1 class={PageTitle {}}>{t.recs_recommendations()}</h1>
+                    <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
+                </div>
                 <nav class={Row} aria-label={p.recommendations_pages()}>
                     <a class={outline()} href={url::Repricing::default()}>{t.list_caption()}</a>
                     if screen.manage {
@@ -177,7 +181,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
             </header>
             <section class={(Card, Section)} aria-labelledby="recs-signals-title">
                 <div class={Tight}>
-                    <h2 id="recs-signals-title" class={PartTitle}>{t.recs_market_signals()}</h2>
+                    <h2 id="recs-signals-title" class={PartTitle {}}>{t.recs_market_signals()}</h2>
                     <p class={Muted}>{t.recs_pricing_is_advisory()}</p>
                 </div>
                 <dl class={KitStats { surface: StatsSurface::Plain }}>
@@ -188,13 +192,13 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
             </section>
             <Notice t={t} job={screen.job.as_ref()} />
             if let Some(error) = &screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.recs_pricing()}</p>
                     <p>{error}</p>
                 </div>
             }
             <section class={Section} aria-labelledby="recs-list-title">
-                <h2 id="recs-list-title" class={PartTitle}>{t.recs_recommendations()}</h2>
+                <h2 id="recs-list-title" class={PartTitle {}}>{t.recs_recommendations()}</h2>
                 <form class={Tight} method="post" action={&action_url}>
                     if screen.manage {
                         <div class={(Row, Batch)}>
@@ -274,7 +278,7 @@ fn Row<'a>(
     field: FieldName<String>,
     price: FieldName<String>,
 ) -> impl Render {
-    let title = row.catalog_item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
+    let title = row.catalog_item_title.as_deref().unwrap_or(t.activity_listing_unnamed());
     let cur = row.market_currency.as_str();
     let done = row.settled();
     let gone = row.catalog_item_status.as_deref().is_some_and(|status| status != "active");

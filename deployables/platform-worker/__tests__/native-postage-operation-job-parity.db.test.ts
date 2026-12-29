@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -287,13 +287,17 @@ async function incumbent(mode: Mode, { control, services }: Side) {
 
 const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
+/** What the incumbent says of a label that came without its insurance. */
+const UNINSURED = "A label was sold without the insurance asked for.";
+type Uninsured = Readonly<Record<"shipmentId" | "operationId" | "providerShipmentId", string>>;
 /** Who both jobs act as. */
 const BY = "performed_by_user_id='usr_fulfillment_system'";
 const TIMES = "ARRAY['attachedAt','voidedAt','resolvedAt','failedAt']";
 /** The incumbent names what a request lacks, or calls it unanswered; the native job has one message for all. */
 const OWN_WORDS = "CASE WHEN stream_id='fulfillment.shipment-shp_senderless' THEN 'errorMessage' ELSE '' END";
 // Every column of the facts the job recorded but their ids, positions and times, which must be the store's own and
-// recent. The time a fact names is the one kept with its operation's answer.
+// recent. The time a fact names is the one kept with its operation's answer. That a label came without its insurance
+// is recorded when its purchase ends or just after.
 const facts = (db: PgQueryable) =>
   all(
     db,
@@ -303,7 +307,9 @@ const facts = (db: PgQueryable) =>
         EXISTS (SELECT FROM fulfillment_postage_label_operations o
           WHERE COALESCE(o.provider_result_json->>'purchasedAt',o.provider_result_json->>'voidedAt')=
             COALESCE(payload->>'attachedAt',payload->>'voidedAt',payload->>'resolvedAt')
-            OR o.completed_at=(payload->>'failedAt')::timestamptz) AS timed
+            OR o.completed_at=(payload->>'failedAt')::timestamptz
+            OR o.closed_reason='label-uninsured' AND 'fulfillment.shipment-'||o.subject_id=e.stream_id
+              AND (payload->>'failedAt')::timestamptz-o.completed_at BETWEEN interval '0' AND interval '5 seconds') AS timed
         FROM event_store_events e WHERE ${BY} ORDER BY stream_id,stream_version`,
   );
 const heads = (db: PgQueryable) =>
@@ -314,7 +320,7 @@ const heads = (db: PgQueryable) =>
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
 // Every column of the operations but their times and claims, of which only whether they are there and new can agree,
-// and the id of a void that a job reserved itself.
+// and the id of a void that a job reserved itself. A purchase whose label goes back ends some time after its answer.
 const operations = (db: PgQueryable) =>
   all(
     db,
@@ -322,12 +328,13 @@ const operations = (db: PgQueryable) =>
           -CASE WHEN operation_kind='orphan-label-void' THEN 'operation_id' ELSE '' END AS kept,
         operation_id ~ '^pop_' AS named,created_at>now()-interval '10 minutes' AS fresh,provider_result_json-ARRAY['purchasedAt','voidedAt'] AS answer,claim_token IS NULL AS free,claim_expires_at IS NULL AS unclaimed,
         claim_expires_at>now() AS held,updated_at>now()-interval '2 minutes' AS moved,completed_at IS NULL AS open,
-        completed_at=COALESCE(provider_result_json->>'purchasedAt',provider_result_json->>'voidedAt')::timestamptz AS completed_with_answer,
+        CASE WHEN closed_reason IS DISTINCT FROM 'label-voided' THEN
+          completed_at=COALESCE(provider_result_json->>'purchasedAt',provider_result_json->>'voidedAt')::timestamptz END AS completed_with_answer,
         COALESCE(provider_result_json->>'purchasedAt',provider_result_json->>'voidedAt') ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$' AS timed
         FROM fulfillment_postage_label_operations o ORDER BY operation_key`,
   );
-// Operations moved at a time that JavaScript, which keeps no microseconds, would not find again.
-const unfindable = (db: PgQueryable) =>
+// Operations moved at a time that is not one of the worker's, which has no microseconds.
+const mistimed = (db: PgQueryable) =>
   all(
     db,
     `SELECT operation_id FROM fulfillment_postage_label_operations
@@ -419,7 +426,8 @@ async function withProbe(
         );
         if (!(await done)) throw new Error("postage operation runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
-        if (typeof receipt !== "string" || !/^[a-z0-9 :_-]+$/u.test(receipt)) throw new Error("invalid runner receipt");
+        if (typeof receipt !== "string" || !/^[a-z0-9 .:_-]+$/u.test(receipt))
+          throw new Error("invalid runner receipt");
         return receipt.replaceAll("pop_", "");
       };
       // An endpoint signed by an untrusted authority is refused before any session.
@@ -442,6 +450,7 @@ it.skipIf(!config)(
     if (!config) throw new Error("missing postage operation fixture");
     const pools = createMultiContextTestPools({ admin: config.url.href });
     const easypost = await startEasyPost();
+    const warned = vi.spyOn(console, "warn");
     try {
       const { native, control, inc, otherControl, passwords } = await setup(pools.admin, config.marker, config.major);
       const ours = side(native, control, easypost);
@@ -644,7 +653,7 @@ it.skipIf(!config)(
           expect(fact).toMatchObject({ minted: true, one_time: true, recent: true, timed: true });
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await operations(native)).toEqual(await operations(inc));
-        expect(await unfindable(native)).toEqual([]);
+        expect(await mistimed(native)).toEqual([]);
         expect(await tenants(native)).toEqual(await tenants(inc));
         expect(await counts(native)).toEqual(await counts(inc));
         expect(await schedules(control)).toEqual(await schedules(otherControl));
@@ -696,8 +705,21 @@ it.skipIf(!config)(
           if (!inOrder) ran = [...ran.split(" ").slice(0, 4), ...ran.split(" ").slice(4).sort()].join(" ");
           const asked = sorted(easypost.asked());
           running = theirs;
+          warned.mockClear();
           const counted = await incumbent(mode, theirs);
           expect(sorted(easypost.asked()), tag).toEqual(asked);
+          // The native job names each label without its insurance that the incumbent warns of, and keeps EasyPost's
+          // name for it with the void.
+          const uninsured = warned.mock.calls.filter(([said]) => said === UNINSURED).map(([, of]) => of as Uninsured);
+          const named = uninsured.map((of) => `${of.shipmentId}.${of.operationId.replace("pop_", "")}`);
+          expect((ran.match(/\S+(?=:label-uninsured)/gu) ?? []).sort(), tag).toEqual(named.sort());
+          for (const { operationId, providerShipmentId, ...of } of uninsured) {
+            expect(Object.keys(of)).toEqual(["shipmentId"]);
+            const known = "SELECT provider_shipment_id AS id FROM fulfillment_postage_label_operations";
+            expect(await all(native, known + " WHERE request_json->>'purchaseOperationId'=$1", [operationId])).toEqual([
+              { id: providerShipmentId },
+            ]);
+          }
           note(tag, ran, counted, asked.map(({ about }) => about).join(", "), await news());
           await parity();
         };
@@ -771,7 +793,8 @@ it.skipIf(!config)(
         console.info("b: purchases");
 
         // A purchase that ends before the label is asked for is closed, and its shipment says why. One that ends after,
-        // without an answer that can be read, may have bought a label and is never asked for again.
+        // without an answer that can be read, may have bought a label and is never asked for again. A label without the
+        // insurance asked for is given back, and its shipment says why.
         for (const id of ["dear", "refused", "down", "hung", "uninsured", "untracked", "unlabelled"])
           await buys(id, id === "uninsured" ? { request: { insuranceAmount: "250" } } : {});
         await buys("senderless", { request: { sender: null } });
@@ -784,12 +807,18 @@ it.skipIf(!config)(
           ...sells("hung"),
           "eps_hung/buy": { hangsUp: true },
           ...sells("uninsured", { insurance: "100.00" }),
+          ...stands("uninsured", null),
+          ...refund("uninsured", "submitted"),
           ...sells("untracked", { tracking_code: null }),
           ...sells("unlabelled", { postage_label: null }),
           ...sells("fine"),
         });
         await again("c-unanswered");
         await again("c-none");
+        // Then its shipment takes another label.
+        await purchase("insured", { subject_id: "shp_uninsured", request: { insuranceAmount: "250" } });
+        easypost.says(sells("insured", { insurance: "250.00" }));
+        await again("c-insured");
         console.info("c: unknown outcomes");
 
         // What became of those is looked for by their keys, among the account's latest shipments too.
@@ -799,7 +828,7 @@ it.skipIf(!config)(
           closed_reason: "invocation-outcome-unknown",
           ...(minutes ? { minutes } : {}),
         });
-        await age("down", "hung", "uninsured", "untracked", "unlabelled");
+        await age("down", "hung", "untracked", "unlabelled");
         await buys("latest", unknown());
         await buys("young", unknown(20));
         await buys("overdue", unknown(40));
@@ -808,6 +837,11 @@ it.skipIf(!config)(
         await buys("claimed", { ...unknown(), claimed: 5 });
         await buys("contested", unknown());
         await buys("silent", unknown());
+        const insured: Row = { ...unknown(), request: { insuranceAmount: "250" } };
+        await buys("underinsured", insured);
+        await buys("unnumbered", insured);
+        await buys("dropped-underinsured", insured, cancel("dropped-underinsured"));
+        await buys("covered", insured);
         await buys("elsewhere", { ...unknown(), provider_mode: "production" });
         await buys("keyless", { ...unknown(), provider_idempotency_key: "" });
         const none: Reply = { status: 404, body: { error: { message: "Not found." } } };
@@ -815,7 +849,6 @@ it.skipIf(!config)(
         easypost.says({
           key_down: bought("down"),
           key_hung: none,
-          key_uninsured: bought("uninsured", { insurance: "100.00" }),
           key_untracked: bought("untracked", { tracking_code: null }),
           key_unlabelled: bought("unlabelled", { postage_label: null }),
           key_latest: none,
@@ -837,6 +870,17 @@ it.skipIf(!config)(
           // Its shipment was cancelled meanwhile, so the label goes back.
           ...stands("dropped-bought", null),
           ...refund("dropped-bought", "submitted"),
+          key_covered: bought("covered", { insurance: "250.00" }),
+          // So does one without the insurance asked for, whatever became of its shipment.
+          key_underinsured: bought("underinsured", { insurance: "100.00" }),
+          ...stands("underinsured", null),
+          ...refund("underinsured", "submitted"),
+          "key_dropped-underinsured": bought("dropped-underinsured"),
+          ...stands("dropped-underinsured", null),
+          "eps_dropped-underinsured/refund": { status: 422, body: refusal },
+          // The carrier does not say how this one's refund stands, so its void waits.
+          key_unnumbered: bought("unnumbered", { insurance: null, tracking_code: null }),
+          eps_unnumbered: { status: 500, body: refusal },
           "?page_size=100": { body: { shipments: [{ id: "eps_other", reference: null }, latest], has_more: true } },
         });
         await again("k-looked", "test", false);
@@ -844,6 +888,17 @@ it.skipIf(!config)(
           await db.query(
             "UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE status='ambiguous'",
           );
+        const ageUnused = async (...ids: string[]) => {
+          for (const { db } of sides)
+            await db.query(
+              `UPDATE fulfillment_postage_label_operations SET updated_at=now()-interval '10 minutes'
+                  WHERE operation_kind='orphan-label-void' AND subject_id=ANY($1::text[])`,
+              [ids.map((id) => "shp_" + id)],
+            );
+        };
+        await ageUnused("unnumbered");
+        easypost.says({ ...stands("unnumbered", null), ...refund("unnumbered", "submitted") });
+        await again("k-again");
         console.info("k: purchases looked for");
 
         // Voids of labels, by what the carrier says and how each shipment stands.
@@ -905,14 +960,6 @@ it.skipIf(!config)(
             },
             ...row,
           });
-        };
-        const ageUnused = async (...ids: string[]) => {
-          for (const { db } of sides)
-            await db.query(
-              `UPDATE fulfillment_postage_label_operations SET updated_at=now()-interval '10 minutes'
-                  WHERE operation_kind='orphan-label-void' AND subject_id=ANY($1::text[])`,
-              [ids.map((id) => "shp_" + id)],
-            );
         };
         const twoDays = 48 * 60;
         await ageUnused("gone");
@@ -976,6 +1023,63 @@ it.skipIf(!config)(
           );
         console.info("l: labels nobody used");
 
+        // Voids of shipments' own labels whose answer was lost. The carrier says how the refund stands before it is
+        // asked for one, and the shipment records the answer.
+        const lost = (id: string, row?: Row, then?: readonly object[]) => gives(id, { ...unknown(), ...row }, then);
+        const told = (id: string, refundStatus: string) => ({
+          type: "VoidShipmentLabel",
+          postageProviderLabelId: "pl_" + id,
+          refundStatus,
+          voidedAt: at(8),
+        });
+        await lost("unasked");
+        await lost("asked-before");
+        await lost("repaid-before");
+        await lost("denied-later");
+        await lost("unheard");
+        // The carrier's own message can reach the shipment before the void is settled.
+        await lost("told-first", {}, [told("told-first", "refunded")]);
+        await lost("told-half", {}, [told("told-half", "submitted")]);
+        await lost("told-replaced", {}, [told("told-replaced", "submitted"), attach("replacement")]);
+        await lost("sent-off", {}, [{ type: "DispatchShipment", dispatchedAt: at(9) }]);
+        await lost("misnamed", { request: { providerLabelId: "pl_elsewhere" } });
+        await lost("unnamed", { request: { providerLabelId: null } });
+        await lost("held-void", { claimed: 5 });
+        await lost("contested-void");
+        // Another account's waits for that account for two days, and is closed then without being asked for.
+        await lost("away-void", { provider_mode: "production", minutes: twoDays - 60 });
+        await lost("gone-void", { provider_mode: "production", minutes: twoDays + 60 });
+        await lost("gone-told", { provider_name: "another", minutes: twoDays + 61 }, [told("gone-told", "refunded")]);
+        easypost.says({
+          ...stands("unasked", null),
+          ...refund("unasked", "submitted"),
+          ...stands("asked-before", "submitted"),
+          ...stands("repaid-before", "refunded"),
+          ...stands("denied-later", null),
+          "eps_denied-later/refund": { status: 422, body: refusal },
+          eps_unheard: { hangsUp: true },
+          ...stands("told-first", "refunded"),
+          ...stands("told-half", "refunded"),
+          ...stands("told-replaced", "refunded"),
+          "eps_contested-void": {
+            ...stands("contested-void", "submitted")["eps_contested-void"],
+            first: async () => {
+              await running.db.query(
+                "UPDATE fulfillment_postage_label_operations SET claim_token='another-claim',claim_expires_at=now()+interval '5 minutes' WHERE operation_id='pop_contested-void'",
+              );
+            },
+          },
+        });
+        await again("m-lost", "test", false);
+        await age("unheard");
+        easypost.says({ ...stands("unheard", null), ...refund("unheard", "submitted") });
+        await again("m-again", "test", false);
+        for (const { db } of sides)
+          await db.query(
+            "UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE operation_id=ANY(ARRAY['pop_away-void','pop_held-void'])",
+          );
+        console.info("m: voids whose answer was lost");
+
         // Records that contradict each other set the shipment's tenant binding aside, and nothing is asked.
         await buys("answerless", answered(null));
         await buys("odd", answered({ providerLabelId: "pl_odd" }));
@@ -999,8 +1103,9 @@ it.skipIf(!config)(
         await again("f-none");
         console.info("f: quarantine");
 
-        // A claim that lapses while the carrier answers stores nothing, and the operation is left for an operator.
+        // A claim that lapses while the carrier answers stores nothing. The outcome is unknown then.
         await buys("slow");
+        await buys("slow-uninsured", { request: { insuranceAmount: "250" } });
         await buys("raced");
         await buys("after");
         await buys("locked");
@@ -1018,16 +1123,17 @@ it.skipIf(!config)(
               .then(() => holder.release()),
           );
         };
+        const lapses = (id: string) => async () => {
+          await running.db.query(
+            "UPDATE fulfillment_postage_label_operations SET claim_expires_at=now()-interval '1 minute' WHERE operation_id=$1",
+            ["pop_" + id],
+          );
+        };
         easypost.says({
           ...sells("slow"),
-          "eps_slow/buy": {
-            ...bought("slow"),
-            first: async () => {
-              await running.db.query(
-                "UPDATE fulfillment_postage_label_operations SET claim_expires_at=now()-interval '1 minute' WHERE operation_id='pop_slow'",
-              );
-            },
-          },
+          "eps_slow/buy": { ...bought("slow"), first: lapses("slow") },
+          ...sells("slow-uninsured"),
+          "eps_slow-uninsured/buy": { ...bought("slow-uninsured"), first: lapses("slow-uninsured") },
           ...sells("raced"),
           // The shipment is cancelled while its label is bought. The label goes back, and nothing is recorded.
           "eps_raced/buy": { ...bought("raced"), first: () => commands(running, "raced", ...cancel("raced")) },
@@ -1038,10 +1144,18 @@ it.skipIf(!config)(
         });
         await again("g-raced");
         await Promise.all(holds);
-        await age("slow");
+        await age("slow", "slow-uninsured");
         await buys("later");
         easypost.says(sells("later"));
         await again("g-later");
+        // A look finds the label again.
+        await age("slow-uninsured");
+        easypost.says({
+          "key_slow-uninsured": bought("slow-uninsured"),
+          ...stands("slow-uninsured", null),
+          ...refund("slow-uninsured", "submitted"),
+        });
+        await again("g-found");
         console.info("g: races");
 
         // Real labels, with the account that pays for them.
@@ -1087,6 +1201,7 @@ it.skipIf(!config)(
       expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
       expect(receipts).toEqual(RECEIPTS);
     } finally {
+      warned.mockRestore();
       await easypost.close();
       await closeMultiContextTestPools(pools);
     }
@@ -1103,17 +1218,22 @@ const RECEIPTS: readonly string[] = [
   "a-shorter=not due",
   "b-not-yet=not due | not due |  | ",
   "b-bought=ran 11 11 10 | 11 0 0 4 | new plain, eps_plain/buy, new signed, eps_signed/buy, new moved, eps_moved/buy, new sent, eps_sent/buy, new swapped, eps_swapped/buy, new lapsed, eps_lapsed/buy | shp_lapsed+label-attached shp_moved+label-attached shp_plain+label-attached shp_sent+label-attached shp_signed+label-attached shp_swapped+label-attached account+failed-safe/postage-account-changed cancelled+failed-safe/shipment-refuses-postage-operation labelled+failed-safe/shipment-refuses-postage-operation lapsed+effect-applied moved+effect-applied plain+effect-applied provider+failed-safe/postage-account-changed sent+effect-applied signed+effect-applied swapped+effect-applied",
-  "c-unanswered=ran 10 5 4 down:carrier-refused-500 hung:carrier-unreachable uninsured:carrier-unreadable untracked:carrier-unreadable unlabelled:carrier-unreadable | 10 0 0 3 | new dear, new refused, new down, eps_down/buy, new hung, eps_hung/buy, new uninsured, eps_uninsured/buy, new untracked, eps_untracked/buy, new unlabelled, eps_unlabelled/buy, new fine, eps_fine/buy | shp_dear+label-purchase-failed shp_fine+label-attached shp_refused+label-purchase-failed shp_senderless+label-purchase-failed dear+failed-safe/refused-before-buying down+ambiguous/invocation-outcome-unknown fine+effect-applied hung+ambiguous/invocation-outcome-unknown refused+failed-safe/refused-before-buying senderless+failed-safe/refused-before-buying uninsured+ambiguous/invocation-outcome-unknown unlabelled+ambiguous/invocation-outcome-unknown untracked+ambiguous/invocation-outcome-unknown",
+  "c-unanswered=ran 10 5 4 shp_uninsured.uninsured:label-uninsured down:carrier-refused-500 hung:carrier-unreachable untracked:carrier-unreadable unlabelled:carrier-unreadable | 10 0 0 4 | new dear, new refused, new down, eps_down/buy, new hung, eps_hung/buy, new uninsured, eps_uninsured/buy, eps_uninsured, eps_uninsured/refund, new untracked, eps_untracked/buy, new unlabelled, eps_unlabelled/buy, new fine, eps_fine/buy | shp_dear+label-purchase-failed shp_fine+label-attached shp_refused+label-purchase-failed shp_senderless+label-purchase-failed shp_uninsured+label-purchase-failed dear+failed-safe/refused-before-buying down+ambiguous/invocation-outcome-unknown fine+effect-applied hung+ambiguous/invocation-outcome-unknown refused+failed-safe/refused-before-buying senderless+failed-safe/refused-before-buying uninsured+failed-safe/label-uninsured unlabelled+ambiguous/invocation-outcome-unknown untracked+ambiguous/invocation-outcome-unknown unused:uninsured+effect-applied",
   "c-none=ran 1 1 0 | 1 0 0 0 |  | ",
-  "k-looked=ran 14 11 7 silent:carrier-unreachable uninsured:carrier-unreadable untracked:carrier-unreadable | 16 3 0 5 | ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, eps_dropped-bought, eps_dropped-bought/refund, key_claimed, key_contested, key_down, key_dropped, key_dropped-bought, key_hung, key_latest, key_overdue, key_silent, key_uninsured, key_unlabelled, key_untracked, key_young | shp_down+label-attached shp_hung+label-purchase-failed shp_latest+label-attached shp_overdue+label-purchase-failed shp_unlabelled+label-purchase-failed down+effect-applied/invocation-outcome-unknown dropped+failed-safe/provider-not-purchased dropped-bought+failed-safe/label-voided hung+failed-safe/provider-not-purchased latest+effect-applied/invocation-outcome-unknown overdue+failed-safe/provider-not-purchased unlabelled+failed-safe/provider-not-purchased unused:dropped-bought+effect-applied",
+  "c-insured=ran 2 2 1 | 2 0 0 0 | new insured, eps_insured/buy | shp_uninsured+label-attached insured+effect-applied",
+  "k-looked=ran 17 12 8 shp_dropped-underinsured.dropped-underinsured:label-uninsured shp_underinsured.underinsured:label-uninsured shp_unnumbered.unnumbered:label-uninsured silent:carrier-unreachable untracked:carrier-unreadable | 19 2 0 8 | ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, ?page_size=100, eps_dropped-bought, eps_dropped-bought/refund, eps_dropped-underinsured, eps_dropped-underinsured, eps_dropped-underinsured/refund, eps_underinsured, eps_underinsured/refund, eps_unnumbered, key_claimed, key_contested, key_covered, key_down, key_dropped, key_dropped-bought, key_dropped-underinsured, key_hung, key_latest, key_overdue, key_silent, key_underinsured, key_unlabelled, key_unnumbered, key_untracked, key_young | shp_covered+label-attached shp_down+label-attached shp_hung+label-purchase-failed shp_latest+label-attached shp_overdue+label-purchase-failed shp_underinsured+label-purchase-failed shp_unlabelled+label-purchase-failed shp_unnumbered+label-purchase-failed covered+effect-applied/invocation-outcome-unknown down+effect-applied/invocation-outcome-unknown dropped+failed-safe/provider-not-purchased dropped-bought+failed-safe/label-voided dropped-underinsured+failed-safe/label-uninsured hung+failed-safe/provider-not-purchased latest+effect-applied/invocation-outcome-unknown overdue+failed-safe/provider-not-purchased underinsured+failed-safe/label-uninsured unlabelled+failed-safe/provider-not-purchased unnumbered+failed-safe/label-uninsured unused:dropped-bought+effect-applied unused:dropped-underinsured+failed-safe/provider-refund-rejected unused:underinsured+effect-applied unused:unnumbered+reserved",
+  "k-again=ran 2 2 1 | 2 0 0 0 | eps_unnumbered, eps_unnumbered/refund | unused:unnumbered+effect-applied",
   "d-voids=ran 9 6 5 never:postage-operation-authority-mismatch unvoided:carrier-refused-422 nameless:postage-operation-authority-mismatch | 9 0 2 2 | eps_asked/refund, eps_repaid/refund, eps_denied/refund, eps_never/refund, eps_unvoided/refund | shp_asked+label-voided shp_denied+label-voided shp_denied+label-refund-status-recorded shp_repaid+label-voided shp_repaid+label-refund-status-recorded asked+effect-applied denied+effect-applied left+failed-safe/shipment-refuses-postage-operation never+provider-succeeded other+failed-safe/shipment-refuses-postage-operation repaid+effect-applied unvoided+ambiguous/invocation-outcome-unknown shp_nameless+quarantined shp_never+quarantined",
   "e-answered=ran 11 9 6 gone:carrier-refused-418 stopped:invocation-outcome-unknown | 11 1 0 0 | eps_gone | shp_bought+label-attached shp_bought-moved+label-attached shp_taken+label-voided shp_taken-back+label-voided shp_taken-back+label-refund-status-recorded bought+effect-applied bought-moved+effect-applied gone+failed-safe/label-voided known+effect-applied stopped+ambiguous/invocation-outcome-unknown taken+effect-applied taken-back+effect-applied voided+effect-applied unused:gone+reserved",
   "l-unused=ran 20 18 12 outage:carrier-refused-500 cut-off:invocation-outcome-unknown | 20 1 0 5 | eps_returned, eps_submitted, eps_submitted/refund, eps_kept, eps_kept/refund, eps_kept, eps_outage, eps_surplus, eps_gone, eps_unsettled | renumbered+effect-applied replaced+effect-applied surplus+failed-safe/label-voided surplus-again+failed-safe/label-voided unused:cut-off+ambiguous/invocation-outcome-unknown unused:gone+effect-applied unused:kept+failed-safe/provider-refund-rejected unused:moved-off+failed-safe/postage-account-changed unused:moved-out+failed-safe/postage-account-changed unused:returned+effect-applied unused:submitted+effect-applied unused:surplus+failed-safe/provider-refund-rejected unused:told+effect-applied unused:unsettled+effect-applied/invocation-outcome-unknown unused:used+failed-safe/label-in-use",
   "l-again=ran 7 7 2 | 7 0 0 0 | eps_outage, eps_cut-off | unused:cut-off+effect-applied/invocation-outcome-unknown unused:outage+effect-applied",
+  "m-lost=ran 19 17 11 unheard:carrier-unreachable unnamed:postage-operation-authority-mismatch | 19 1 1 4 | eps_asked-before, eps_contested-void, eps_denied-later, eps_denied-later, eps_denied-later/refund, eps_repaid-before, eps_told-first, eps_told-half, eps_told-replaced, eps_unasked, eps_unasked/refund, eps_unheard | shp_asked-before+label-voided shp_denied-later+label-voided shp_denied-later+label-refund-status-recorded shp_repaid-before+label-voided shp_repaid-before+label-refund-status-recorded shp_told-half+label-refund-status-recorded shp_told-replaced+label-refund-status-recorded shp_unasked+label-voided asked-before+effect-applied/invocation-outcome-unknown denied-later+effect-applied/invocation-outcome-unknown gone-told+failed-safe/postage-account-changed gone-void+failed-safe/postage-account-changed misnamed+failed-safe/shipment-refuses-postage-operation repaid-before+effect-applied/invocation-outcome-unknown sent-off+failed-safe/shipment-refuses-postage-operation told-first+effect-applied/invocation-outcome-unknown told-half+effect-applied/invocation-outcome-unknown told-replaced+effect-applied/invocation-outcome-unknown unasked+effect-applied/invocation-outcome-unknown shp_unnamed+quarantined",
+  "m-again=ran 6 6 1 | 6 0 0 0 | eps_unheard, eps_unheard/refund | shp_unheard+label-voided unheard+effect-applied/invocation-outcome-unknown",
   "f-contradictions=ran 9 3 0 answerless:postage-operation-authority-mismatch odd:postage-operation-authority-mismatch unsaid:postage-operation-authority-mismatch stranger:postage-operation-authority-mismatch missing:postage-operation-authority-mismatch foreign:postage-operation-authority-mismatch | 9 0 6 0 |  | shp_answerless+quarantined shp_foreign+quarantined shp_missing+quarantined shp_odd+quarantined shp_stranger+quarantined shp_unsaid+quarantined",
   "f-none=ran 3 3 0 | 3 0 0 0 |  | ",
-  "g-raced=ran 7 6 3 slow:answer-unrecorded | 7 0 0 1 | new slow, eps_slow/buy, new raced, eps_raced/buy, eps_raced, new after, eps_after/buy, new locked, eps_locked/buy | shp_after+label-attached shp_locked+label-attached after+effect-applied locked+effect-applied raced+failed-safe/label-voided slow+invoking unused:raced+effect-applied",
-  "g-later=ran 5 4 1 slow:invocation-outcome-unknown | 5 0 0 0 | new later, eps_later/buy | shp_later+label-attached later+effect-applied slow+ambiguous/invocation-outcome-unknown",
+  "g-raced=ran 8 6 3 slow:answer-unrecorded slow-uninsured:answer-unrecorded | 8 0 0 1 | new slow, eps_slow/buy, new slow-uninsured, eps_slow-uninsured/buy, new raced, eps_raced/buy, eps_raced, new after, eps_after/buy, new locked, eps_locked/buy | shp_after+label-attached shp_locked+label-attached after+effect-applied locked+effect-applied raced+failed-safe/label-voided slow+invoking slow-uninsured+invoking unused:raced+effect-applied",
+  "g-later=ran 6 4 1 slow:invocation-outcome-unknown slow-uninsured:invocation-outcome-unknown | 6 0 0 0 | new later, eps_later/buy | shp_later+label-attached later+effect-applied slow+ambiguous/invocation-outcome-unknown slow-uninsured+ambiguous/invocation-outcome-unknown",
+  "g-found=ran 4 3 0 shp_slow-uninsured.slow-uninsured:label-uninsured | 4 0 0 1 | key_slow-uninsured, eps_slow-uninsured, eps_slow-uninsured/refund | shp_slow-uninsured+label-purchase-failed slow-uninsured+failed-safe/label-uninsured unused:slow-uninsured+effect-applied",
   "h-real=ran 5 5 2 | 5 0 0 1 | new real, eps_real/buy | shp_real+label-attached mock+failed-safe/postage-account-changed real+effect-applied",
   "i-no-operations=database refused | failed | 0",
   "i-back=ran 4 4 1 | 4 0 0 0 | new last, eps_last/buy | shp_last+label-attached last+effect-applied",

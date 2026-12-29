@@ -1,0 +1,30 @@
+{
+  "dir": "bounded-contexts/identity/features/accounts/api/identity-api",
+  "holds": "The native Identity routes hold the append of a person's name, of an account's names, of the address it usually uses or gives up, of an invitation that is made, sent again or cancelled, and of the receipt of each, and read what a person is called and prefers, what they agreed to, their account and where it has things sent, who belongs to it or is asked to, which keys they have and who has access, and how many founder numbers are taken.",
+  "manifest": "07a0b6e57b3637b7f7d6f4ff26cdf74e41587ad4fe133cee7f0fce67c0c464a5",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/accounts.rs": "3d9c30a92d81d81b9fc930f6b11c986fceb0e56daeb42027b0255eec8b852097",
+    "src/addresses.rs": "3b9f2dc179fcc62127d3f72060b726c0e93891ff719b8970aba71b40a4bd7447",
+    "src/api_keys.rs": "510b0ca5110b6e14a3c4e542cacbadd6b38a4e4dea33c4a4ad231e818cb239f4",
+    "src/attempts.rs": "2e4e1a069d4c27ebd0cc715321affd0be5db978e910b399a6e75fa2c64a7248a",
+    "src/books.rs": "279bff955ce1f7d0783aab8302156c8c2f11238d8a6b5e850e829f3e12925d7d",
+    "src/changes.rs": "7f559f0765b1f1764a9eb9b40334050d72c60b6d0ffb6be13824ac0dd56cc9f8",
+    "src/cohort.rs": "17ca4d1daa432d00799c805688a2ee615673fb9a1f9cdef7eb9f72cc73a04134",
+    "src/consents.rs": "7ae473e24749941dee4b76e80455779654d30904cef49fc5d7d8fa78f90db649",
+    "src/display.rs": "96455e68c7b832fb566674aedc16deeb4a5276091817845ff6c25400eb61ca91",
+    "src/history.rs": "4b9e528fe3b313e02d0970bb8399deeeff9d96cb075856fc7f5c26e2706e2ab5",
+    "src/hub.rs": "4a9bd3e0122558e7ad00395606da50b98a8ce565ebb9bb1bd625874dc1e51340",
+    "src/incumbent_tests.rs": "df20166c788dd9fec7c254275db7c74ad791ad29cac10533b3a09d1643538577",
+    "src/invitations.rs": "1a6b656362817f538fd031ca0413209ee706530acbd64d8378a7917c54232c10",
+    "src/lib.rs": "b5e6e2e03cf9106f235de6bd3cc988b7dc59a27fa51b0763143fee55cb49eda7",
+    "src/list.rs": "41bf237fc32844082c3ae3161b485847108b901282164b6342c5b942329443b4",
+    "src/memberships.rs": "67dccc628847d7d10490cea63f6698104d6217d413d6e3dde9bc208ef6777c95",
+    "src/names.rs": "798c9f4c486c920f84a7ed607918b154df15fc08a9332408b45892b2165c099e",
+    "src/owners.rs": "eb4979fac73ff49452d3dc79afb57988d1ce72172246a15cf48573246e81a20b",
+    "src/preferences.rs": "aac094515350cb4ef62e7a25c1e7c37a2fd39f88cea46dccc347f890292b9771",
+    "src/routes.rs": "3586c7c14693627b9b1f97fe73d8dee479811812adea5ef8f27b9e18e5a6e9b8",
+    "src/shapes.rs": "818acf521cccdf4c66eb06afa702b13dad340f77d3961e32694a62225e15d618",
+    "src/users.rs": "e2874fb52442ad10b3680b9a5f250e3c12a5f3c0fc2b4d343aa682cefd58c84d"
+  }
+}

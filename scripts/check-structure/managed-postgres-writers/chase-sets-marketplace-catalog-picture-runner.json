@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/marketplace/features/listings/integrations/catalog/catalog-picture-runner",
+  "holds": "The Marketplace catalog picture runner holds Marketplace's three catalog picture upserts and the truncating reset, and reads the shared Fact.",
+  "manifest": "a339b612c67774c182ca16edea7807f4a80587d4a0285b6218cbce44463b970c",
+  "consumers": {
+    "examples/catalog_picture_runner_parity.rs": "e7cf1d635d763c6e3009e1185c98693cc73432ee4fd9f71a57e0ccb0063952ac",
+    "src/lib.rs": "0815462ababf6aea70dca397b8ebb431c3719892e2e6db1821838d341ab7719d",
+    "src/postgres.rs": "b13f6c8eaebcd94440d0f116e292db3ae04450d60c70a928d0a5835d5df555f9",
+    "src/tests.rs": "1afd612b8077df45dca9c775a87e4a4d11cdf758f286fc44705b937a3bc0cfdf"
+  }
+}

@@ -6,6 +6,8 @@
 //! what is being bought first; from 60rem it sits beside the step.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
+    heading::{HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -14,6 +16,7 @@ use platform::{
     },
 };
 
+use super::printing_line::PrintingLine;
 use crate::{
     app::url,
     checkout_start::{Recovery, Said, Source, StartScreen, Who},
@@ -116,8 +119,8 @@ pub fn CheckoutStartPage<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) 
     let (heading, about) = header(t, p, screen);
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <h1 class={Title}>{heading}</h1>
+            <header class={HeadStack {}}>
+                <h1 class={PageTitle {}}>{heading}</h1>
                 <p class={Muted}>{about}</p>
             </header>
             <div class={Flow}>
@@ -147,7 +150,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
             }
             Some(Said::Recovery(kind)) => {
                 let (title, words, (first_href, first_label), second) = recovery(t, kind, screen);
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
                     <p>{words}</p>
                     <div class={Row}>
@@ -158,10 +161,10 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{label}</a>
                         }
                     </div>
-                </Alert>
+                </div>
             }
             Some(Said::EntryAmbiguous) => {
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{t.start_entry_ambiguous_title()}</strong>
                     <p>{t.start_entry_ambiguous_description()}</p>
                     <div class={Row}>
@@ -169,7 +172,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             {p.start_review_cart()}
                         </a>
                     </div>
-                </Alert>
+                </div>
             }
             Some(Said::SignInRequired) => {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
@@ -179,7 +182,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
             }
             None => {
                 if screen.cart_needs_review() {
-                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <div class={Callout::WARNING} role="alert">
                         <strong>{t.start_cart_needs_review()}</strong>
                         <p>
                             {screen.cart.as_ref().and_then(|c| c.fact.as_deref()).unwrap_or(t.start_cart_needs_review_description())}
@@ -189,7 +192,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 {p.start_review_cart()}
                             </a>
                         </div>
-                    </Alert>
+                    </div>
                 }
             }
         }
@@ -285,7 +288,7 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                 aria-label={label}
                 data-surface-role="checkout-summary"
             >
-                <h2 class={PartTitle}>{label}</h2>
+                <h2 class={PartTitle {}}>{label}</h2>
                 match &screen.source {
                     Some(source) => {
                         if !source.title().is_empty() {
@@ -294,6 +297,11 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 if let Some(subtitle) = source.subtitle() {
                                     <p class={Muted}>{subtitle}</p>
                                 }
+                                <PrintingLine
+                                    printing={source.card_variant.as_deref()}
+                                    said={source.subtitle()}
+                                    lead={false}
+                                />
                             </div>
                         }
                         <dl class={Lines}>

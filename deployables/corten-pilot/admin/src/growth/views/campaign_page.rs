@@ -2,11 +2,15 @@
 //! its progress, the cohort's figures, game coverage, inventory sizes, channel attribution and the
 //! funnel dashboard's link. The tables stack on a phone, a row a block of labelled lines.
 use corten::prelude::*;
-use platform::ui::{
-    badge::BadgeTone,
-    progress::{Progress as KitProgress, ProgressSize, ProgressTone},
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    table::{CellLabel, Table as KitTable, TableLayout},
+use platform::{
+    heading::{Eyebrow, HeadStack, PageTitle, PartTitle},
+    ui::{
+        badge::BadgeTone,
+        empty_state::EmptyState,
+        progress::{Progress as KitProgress, ProgressSize, ProgressTone},
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        table::{CellLabel, Table as KitTable, TableLayout},
+    },
 };
 
 use crate::{
@@ -37,7 +41,7 @@ fn size(t: Gro, value: &str) -> String {
     }
 }
 
-/// Progress toward a goal (`TaskProgress`): its label, a native progress bar and "{count} of {goal}".
+/// Progress toward a goal: its label, a native progress bar and "{count} of {goal}".
 #[component(css = CampaignPage)]
 fn Progress<'a>(t: Gro, label: &'a str, count: u64, goal: u64, met: bool) -> impl Render {
     html! {
@@ -68,10 +72,9 @@ fn Figure<'a>(label: &'a str, value: String) -> impl Render {
 #[component(css = CampaignPage)]
 fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Nothing}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
+        <EmptyState title={title}>
+            <p>{description}</p>
+        </EmptyState>
     }
 }
 
@@ -82,14 +85,14 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
     let funnel = crate::views::admin_web(FUNNEL_DASHBOARD).map(|u| u.to_string()).unwrap_or_else(|| FUNNEL_DASHBOARD.to_owned());
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.admin_eyebrow()}</p>
-                <h1>{t.admin_campaign_analytics_title()}</h1>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.admin_eyebrow()}</p>
+                <h1 class={PageTitle {}}>{t.admin_campaign_analytics_title()}</h1>
                 <p class={Muted}>{t.admin_campaign_analytics_description()}</p>
             </header>
             <section class={Card} aria-labelledby="ca-bar">
                 <div>
-                    <h2 class={Heading} id="ca-bar">{t.admin_campaign_analytics_admission_bar_title()}</h2>
+                    <h2 class={PartTitle {}} id="ca-bar">{t.admin_campaign_analytics_admission_bar_title()}</h2>
                     <p class={Muted}>{t.admin_campaign_analytics_admission_bar_description()}</p>
                 </div>
                 <span class={toned(if bar.admitted { BadgeTone::Success } else { BadgeTone::Neutral })}>
@@ -131,7 +134,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
             </dl>
             <section class={Card} aria-labelledby="ca-games">
                 <div>
-                    <h2 class={Heading} id="ca-games">{t.admin_campaign_analytics_game_coverage_title()}</h2>
+                    <h2 class={PartTitle {}} id="ca-games">{t.admin_campaign_analytics_game_coverage_title()}</h2>
                     <p class={Muted}>{t.admin_campaign_analytics_game_coverage_description()}</p>
                 </div>
                 if bar.game_coverage.is_empty() {
@@ -140,7 +143,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                         description={t.admin_campaign_analytics_game_coverage_empty_description()}
                     />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -184,7 +187,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                 }
             </section>
             <section class={Card} aria-labelledby="ca-sizes">
-                <h2 class={Heading} id="ca-sizes">{t.admin_campaign_analytics_inventory_size_title()}</h2>
+                <h2 class={PartTitle {}} id="ca-sizes">{t.admin_campaign_analytics_inventory_size_title()}</h2>
                 <dl class={KitStats { surface: StatsSurface::Cards }}>
                     for key in INVENTORY_SIZES {
                         <Figure
@@ -196,7 +199,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
             </section>
             <section class={Card} aria-labelledby="ca-channels">
                 <div>
-                    <h2 class={Heading} id="ca-channels">{t.admin_campaign_analytics_channel_attribution_title()}</h2>
+                    <h2 class={PartTitle {}} id="ca-channels">{t.admin_campaign_analytics_channel_attribution_title()}</h2>
                     <p class={Muted}>{t.admin_campaign_analytics_channel_attribution_description()}</p>
                 </div>
                 if analytics.channel_attribution.is_empty() {
@@ -205,7 +208,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                         description={t.admin_campaign_analytics_channel_attribution_empty_description()}
                     />
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -249,7 +252,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
             </section>
             <section class={Card} aria-labelledby="ca-funnel">
                 <div>
-                    <h2 class={Heading} id="ca-funnel">{t.admin_campaign_analytics_funnel_title()}</h2>
+                    <h2 class={PartTitle {}} id="ca-funnel">{t.admin_campaign_analytics_funnel_title()}</h2>
                     <p class={Muted}>{t.admin_campaign_analytics_funnel_description()}</p>
                 </div>
                 <p>

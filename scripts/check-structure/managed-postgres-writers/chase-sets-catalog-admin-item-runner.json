@@ -5,11 +5,11 @@
   "consumers": {
     "examples/catalog_admin_item_runner_parity.rs": "054fb85819f3b88d1e8da15d14167e734d9b889bad534bd48e8dae70f3c9d300",
     "src/history.rs": "6249ef294977a79965f0cda2b311f3e1490ab55f5c0d63e223196248ac9dbf74",
-    "src/identity.rs": "c36d9035156a5a1308b5e865f09028b085eaa90736386bab9e13dd23df43e667",
-    "src/lib.rs": "cdf50efb4ef8a977e359455d786d8987d2a4a007784969545918ccb5d05cbec0",
+    "src/identity.rs": "2d6da36726039176d9aeaa1891c2728e235a5a1697977a85a3c027adb021eb6b",
+    "src/lib.rs": "649cbe0c89f102d5e9bc84b64013696760f4ea12d3bd55271c2f15f0417b64e7",
     "src/pages.rs": "48e7af5cd22c7b9fcc85a2817f39798e0c567e1728afc0fe1548cf6777630076",
-    "src/postgres.rs": "d44e416b44a4a0edce6f8f118f053a87350632c0e5454b3fd1112b3e8691f185",
-    "src/sql.rs": "f6d978df6e574438e31fd0c2551843dfd0f8ea7ad616ac0eb31c71f5de4a610b",
-    "src/tests.rs": "8df874bf46d0b4359eb8fb833077b9403ba32caf69db5de56c8d172e863a2c45"
+    "src/postgres.rs": "ec9decf605e04e530c810074356df6345e4467c09ef88132996eb7c303aa935e",
+    "src/sql.rs": "73cce8424611cacfe185eea140b4af0101cf4912ab3b777ca0eead48cf50815a",
+    "src/tests.rs": "b086e15ff3cafa78cd0e1faa8092c64d1931b20cc30f99825b18f5a7b3f7f263"
   }
 }

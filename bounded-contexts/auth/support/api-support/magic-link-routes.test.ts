@@ -61,7 +61,8 @@ const {
   mockStartOrResumeReservedAuth: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeMagicLinkToken: mockConsumeMagicLinkToken,
   finishPendingMagicLinkRegistration: mockFinishPendingMagicLinkRegistration,
   hasPendingMagicLinkRegistration: mockHasPendingMagicLinkRegistration,
@@ -81,7 +82,8 @@ vi.mock("../auth-support/identity-projection", async () => ({
   insertRegisteredAuthIdentityUserMirror: mockInsertRegisteredAuthIdentityUserMirror,
 }));
 
-vi.mock("../runtime-support/services", () => ({
+vi.mock("../runtime-support/services", async (original) => ({
+  ...(await original<typeof import("../runtime-support/services")>()),
   startInteractiveAuth: mockStartInteractiveAuth,
   startOrResumeReservedAuth: mockStartOrResumeReservedAuth,
 }));
@@ -135,8 +137,18 @@ function createServices() {
     },
     identity: {
       normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
-      getUser: vi.fn(async (): Promise<{ user_id: string } | null> => ({ user_id: "usr_existing" })),
-      getUserByEmail: vi.fn(async (): Promise<{ user_id: string } | null> => ({ user_id: "usr_existing" })),
+      getUser: vi.fn(
+        async (): Promise<{ user_id: string; status: string } | null> => ({
+          user_id: "usr_existing",
+          status: "active",
+        }),
+      ),
+      getUserByEmail: vi.fn(
+        async (): Promise<{ user_id: string; status: string } | null> => ({
+          user_id: "usr_existing",
+          status: "active",
+        }),
+      ),
       findPendingInvitationByEmail: vi.fn(async (_email: string): Promise<AuthIdentityInvitationRow | null> => null),
     },
     registrationAdmission,
@@ -244,6 +256,7 @@ describe("magic link auth routes", () => {
       createPersonalIdentity: vi.fn(async () => {
         throw identityError(status, body);
       }),
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_contract", snapshots: [] })),
     });
     return buildApp(services).request("/magic-link/consume", {
@@ -405,6 +418,7 @@ describe("magic link auth routes", () => {
     });
     const verifyEmailContactMethod = vi.fn(async () => ({ ok: true, userId: "usr_existing", snapshots: [] }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod,
     });
     mockStartInteractiveAuth.mockResolvedValue({
@@ -471,6 +485,7 @@ describe("magic link auth routes", () => {
     }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_wave", snapshots: [] })),
     });
     mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
@@ -534,6 +549,7 @@ describe("magic link auth routes", () => {
     }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_support_invite", snapshots: [] })),
     });
     mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
@@ -590,6 +606,7 @@ describe("magic link auth routes", () => {
     }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_consent", snapshots: [] })),
     });
     mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
@@ -733,6 +750,7 @@ describe("Pending Registration magic-link consume", () => {
         accountId: "acc_reserved",
         membershipId: "mbr_reserved",
       })),
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async (input: { userId: string }) => ({
         ok: true,
         userId: input.userId,
@@ -805,7 +823,7 @@ describe("Pending Registration magic-link consume", () => {
       credentialId: "pwd_reserved",
     });
     // The staged hash is stored as-is under its reserved id: never rehashed, never replaced.
-    expect(mockInsertPasswordCredentialIfAbsent).toHaveBeenCalledWith(services.db, {
+    expect(mockInsertPasswordCredentialIfAbsent).toHaveBeenCalledWith(services.pool, {
       credentialId: "pwd_reserved",
       secretHash: STAGED_HASH,
       userId: RESERVED_USER,
@@ -814,7 +832,7 @@ describe("Pending Registration magic-link consume", () => {
       userId: RESERVED_USER,
       credentialId: "pk_reserved",
     });
-    expect(mockInsertPasskeyCredentialIfAbsent).toHaveBeenCalledWith(services.db, {
+    expect(mockInsertPasskeyCredentialIfAbsent).toHaveBeenCalledWith(services.pool, {
       ...pendingRegistration().passkey,
       userId: RESERVED_USER,
     });
@@ -889,7 +907,7 @@ describe("Pending Registration magic-link consume", () => {
 
   it.each([
     ["Auth's projection still shows no User", null],
-    ["the reserved User is already visible", { user_id: RESERVED_USER }],
+    ["the reserved User is already visible", { user_id: RESERVED_USER, status: "active" }],
   ] as const)(
     "reuses the link's recorded admission on a retry when %s, even though admission would now refuse",
     async (_label, visibleUser) => {
@@ -937,7 +955,7 @@ describe("Pending Registration magic-link consume", () => {
 
   it("signs a different existing User in normally, without the staged details, credentials or mirrors", async () => {
     const { services, log, client, mutations } = setup();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
 
     const response = await consume(services, { accountId: "acc_existing" });
 
@@ -964,7 +982,7 @@ describe("Pending Registration magic-link consume", () => {
 
   it("returns an existing User's account selection, issued on the lock client, and consumes the link", async () => {
     const { services, log, client } = setup();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
     mockStartOrResumeReservedAuth.mockResolvedValue({
       type: "account-selection-required",
       userId: "usr_existing",
@@ -988,7 +1006,7 @@ describe("Pending Registration magic-link consume", () => {
     services.identity.getUserByEmail
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ user_id: "usr_winner" });
+      .mockResolvedValueOnce({ user_id: "usr_winner", status: "active" });
     mutations.createPersonalIdentity.mockRejectedValue(
       identityError(409, { error: { code: "conflict", message: "Conflict." } }),
     );

@@ -54,6 +54,7 @@ const LISTINGS: &str = r#"SELECT
          COALESCE(account.badges, '[]'::jsonb) AS seller_badges,
          account.founder_number AS seller_founder_number,
          NULL::jsonb AS google_shopping_structured_data_payload,
+         (SELECT CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END FROM discovery_search_items AS printed WHERE printed.catalog_item_id = listing.catalog_catalog_item_id) AS card_variant,
          concat_ws('~', (extract(epoch FROM listing.updated_at) * 1000000)::bigint,
            listing.price_currency_code, listing.price_amount, listing.listing_id) AS listing_cursor
        FROM discovery_market_accounts AS account
@@ -207,6 +208,7 @@ pub struct PublicListing {
     product_id: String,
     item_title: Option<String>,
     item_subtitle: Option<String>,
+    card_variant: Option<String>,
     selected_options: Value,
     product_summary: Option<String>,
     graded_card: Value,
@@ -250,12 +252,12 @@ pub struct Review {
 #[derive(Deserialize)]
 pub struct Request {
     // The host supplies the already decoded path parameter and first query values.
-    reference: String,
-    role: Option<String>,
-    limit: Option<String>,
-    offset: Option<String>,
-    listings_after: Option<String>,
-    listing_count: Option<String>,
+    pub reference: String,
+    pub role: Option<String>,
+    pub limit: Option<String>,
+    pub offset: Option<String>,
+    pub listings_after: Option<String>,
+    pub listing_count: Option<String>,
 }
 
 /// A page cursor's update time in microseconds, currency, price and Listing id; anything else is
@@ -344,6 +346,17 @@ fn binding(n: f64) -> Value {
 pub struct Statement {
     sql: String,
     params: Vec<Value>,
+}
+
+impl Statement {
+    pub fn sql(&self) -> &str {
+        &self.sql
+    }
+
+    /// Texts, and the whole numbers of a page.
+    pub fn params(&self) -> &[Value] {
+        &self.params
+    }
 }
 
 fn statement(sql: &str, params: Vec<Value>) -> Statement {

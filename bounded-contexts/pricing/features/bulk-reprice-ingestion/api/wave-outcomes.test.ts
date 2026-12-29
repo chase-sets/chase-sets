@@ -85,10 +85,7 @@ describe("bulk reprice row decision", () => {
     expect(bulkRepriceRowDecision({ listingId: "lst_1", outcome, message: "Marketplace reason" })).toEqual(expected);
   });
 
-  it("preserves the existing failure for a missing result", () => {
-    expect(bulkRepriceRowDecision(undefined)).toEqual({
-      outcome: "failed",
-      errorMessage: "Marketplace did not apply this price update.",
-    });
+  it("does not call an update failed when its result is missing", () => {
+    expect(bulkRepriceRowDecision(undefined)).toBeNull();
   });
 });

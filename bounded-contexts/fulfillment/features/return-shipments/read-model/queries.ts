@@ -137,6 +137,8 @@ export type ExpectedReturnItemSummary = Readonly<{
   item_title: string;
   item_subtitle: string | null;
   product_summary: string | null;
+  // The printing kept on the order line when it was sold; null when it has none.
+  card_variant: string | null;
   quantity: number;
 }>;
 
@@ -260,16 +262,20 @@ export async function resolveOperatorReturnShipmentForIntake(
     `SELECT ${operatorColumns},
        COALESCE((
          SELECT jsonb_agg(jsonb_build_object(
-           'line_id', line_id,
-           'order_line_id', order_line_id,
-           'item_title', item_title,
-           'item_subtitle', item_subtitle,
-           'product_summary', product_summary,
-           'quantity', quantity
-         ) ORDER BY line_index ASC, line_id ASC)
-         FROM fulfillment_shipment_line_pages
-         WHERE shipment_id = outbound_shipment_id
-           AND order_line_id IN (
+           'line_id', line.line_id,
+           'order_line_id', line.order_line_id,
+           'item_title', line.item_title,
+           'item_subtitle', line.item_subtitle,
+           'product_summary', line.product_summary,
+           'card_variant', sold.card_variant,
+           'quantity', line.quantity
+         ) ORDER BY line.line_index ASC, line.line_id ASC)
+         FROM fulfillment_shipment_line_pages AS line
+         LEFT JOIN fulfillment_order_source_lines AS sold
+           ON sold.order_id = fulfillment_return_shipment_operator_pages.order_id
+             AND sold.line_id = line.order_line_id
+         WHERE line.shipment_id = outbound_shipment_id
+           AND line.order_line_id IN (
              SELECT jsonb_array_elements_text(affected_order_line_ids)
            )
        ), '[]'::jsonb) AS expected_items

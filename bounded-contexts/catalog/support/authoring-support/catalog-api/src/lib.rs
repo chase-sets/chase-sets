@@ -1,0 +1,102 @@
+//! The routes operators author the Catalog's Dimensions, Fields, Components, Blueprints, Categories,
+//! items, display templates, reference data and product contents with, and those they follow the
+//! Catalog's sets, other names and bulk changes with, for the platform API's native host. README.md
+//! lists them and the database access they need.
+
+mod aliases;
+mod authored;
+mod blueprints;
+mod bulk;
+mod categories;
+mod command;
+mod components;
+mod contents;
+pub mod dates;
+mod dimensions;
+mod discoveries;
+mod fields;
+#[cfg(test)]
+mod incumbent_tests;
+mod item;
+mod items;
+mod jobs;
+mod keys;
+mod lines;
+mod mappings;
+mod order;
+mod publishing;
+mod references;
+mod routes;
+mod scopes;
+mod sent;
+mod structure;
+mod table;
+mod templates;
+mod text;
+mod uses;
+
+pub use routes::CONTEXT;
+
+/// What a job of Catalog that writes items and reference data without a request decides with.
+pub mod decisions {
+    pub use crate::{
+        Refused,
+        command::{Event, Record},
+        item::{About, Command, Fallback, Item, Key},
+        order::{compare, sorted_unique},
+        references::{record_created, type_created},
+        text::{locale, localized},
+    };
+}
+
+use chase_sets_api_mounts::{Answer, Failed};
+use chase_sets_event_store::{DbError, StoreError};
+use http::StatusCode;
+
+/// The context, as events, databases and counters name it.
+const NAME: &str = "catalog";
+
+/// A request that asks for what cannot be done, and what its caller is told about it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Refused(pub String);
+
+impl Refused {
+    fn answer(&self) -> Answer {
+        Answer::error(StatusCode::BAD_REQUEST, "validation_failed", &self.0)
+    }
+}
+
+fn must(holds: bool, told: &str) -> Result<(), Refused> {
+    holds.then_some(()).ok_or_else(|| Refused(told.to_owned()))
+}
+
+/// Why a request was not carried out: what its caller is told, or a failure that is only logged.
+#[derive(Debug)]
+enum Stop {
+    Told(Answer),
+    Failed(Failed),
+}
+
+impl From<Refused> for Stop {
+    fn from(refused: Refused) -> Self {
+        Self::Told(refused.answer())
+    }
+}
+
+impl From<Failed> for Stop {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
+    }
+}
+
+impl From<StoreError> for Stop {
+    fn from(error: StoreError) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<DbError> for Stop {
+    fn from(error: DbError) -> Self {
+        Self::Failed(error.into())
+    }
+}

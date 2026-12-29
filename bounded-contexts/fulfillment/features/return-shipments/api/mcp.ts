@@ -5,6 +5,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { ReturnIntakeEvidenceAttachment, ReturnIntakeDiscrepancy } from "../domain/facility-intake";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 import { unidentifiedReturnPackageStreamId } from "./runtime";
@@ -95,6 +96,7 @@ export function createFulfillmentReturnIntakeMcpHandlers(
       context: createActorEventStoreContext(operator),
       command: {
         type: "CompleteReturnShipmentFacilityIntake",
+        completedAt: new Date().toISOString(),
         intake: {
           facilityId,
           stationId: requiredString(args, "stationId"),
@@ -134,7 +136,8 @@ export function createFulfillmentReturnIntakeMcpHandlers(
     const returnShipmentId = requiredId(args, "returnShipmentId", "rsh");
     const resolved = await services.resolveForIntake(returnShipmentId, facilityId);
     if (resolved.outcome !== "resolved") throw new Error("Return shipment was not found.");
-    const correctionId = requiredString(args, "correctionId");
+    const { key: correctionId, error: keyError } = readCommandKey(args.correctionId, { name: "The correction id" });
+    if (keyError !== null) throw new Error(keyError);
     const result = await services.commandHandler({
       streamId: services.streamIdFor(returnShipmentId),
       context: createActorEventStoreContext(operator),
@@ -178,6 +181,7 @@ export function createFulfillmentReturnIntakeMcpHandlers(
         stationId: requiredString(args, "stationId"),
         operatorUserId: operator.userId,
         receivedAt: requiredString(args, "receivedAt"),
+        recordedAt: new Date().toISOString(),
         packageCondition: requiredString(args, "packageCondition"),
         sealCondition: requiredString(args, "sealCondition"),
         measuredWeightOunces: optionalNumber(args, "measuredWeightOunces"),

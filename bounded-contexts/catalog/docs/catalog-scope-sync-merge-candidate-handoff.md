@@ -232,7 +232,18 @@ planner and the shared executor:
 2. Acquire the target through the exclusion port. A retained member target counts
    only with its member's recorded completion, a reference owner or bound target
    is reused (a create intent becomes `refresh`), and a partial, ambiguous or
-   unknown target refuses rather than counting as no match. Only when no owner
+   unknown target refuses rather than counting as no match. An item id that one
+   provider gives to different cards (records that both state a collector number,
+   language or variant, and differ in it) identifies neither: it finds and claims
+   no target, and the plan does not link it while the provider's latest records
+   still share it. The matcher leaves such an id off the candidate with a
+   `shared-external-catalog-item-reference` warning; the exclusion port also
+   catches one shared across scopes. An Item that already holds the id keeps it until
+   an operator detaches it. When the provider later leaves the id on one card only,
+   that card is blocked (`ambiguous-target`) while another Item still holds it. The
+   single-observation promotion links every id its record carries, so it refuses a
+   shared one (`promotion-target-shared-reference`); promote such a card through its
+   candidate. Two providers disagreeing about an id still block. Only when no owner
    exists is `cat_candidate_<sha256(candidateId)>` allocated.
 3. Approve at the checked version (ready candidates), then append
    `catalog.merge-candidate.promotion-planned` at the checked version before any
@@ -241,8 +252,10 @@ planner and the shared executor:
    Reference Record and asset inputs, exact commands and fingerprint. One plan
    binds per approval.
 4. Execute through the session, which folds the complete target stream and runs
-   only the commands its exact suffix has not committed, in every mode. Draft
-   targets count as existing; read models never authorize replay writes.
+   only the commands its exact suffix has not committed, in every mode. Their
+   events commit in one append with one check of every guarded stream, so a moved
+   guard or a crash leaves all of them or none. Draft targets count as existing;
+   read models never authorize replay writes.
 5. Prove the complete event sequence from the target stream, then append
    `catalog.merge-candidate.promotion-applied` once, attributed to the plan's
    initiator.

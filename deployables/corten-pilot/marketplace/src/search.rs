@@ -1,8 +1,8 @@
-//! Marketplace search (discovery's `routes/search.tsx`): `/search` and `/categories/{slug}`, to
-//! anyone. Every choice is in the address: the words (`q`), the category (the path), the
-//! filters and the sort are one GET form, each filter chip is a link without its filter, and Load
-//! more is a link that shows more of the same results. The page works without a script; with
-//! one, a filter applies as soon as it changes (`search.js`).
+//! Marketplace search: `/search` and `/categories/{slug}`, to anyone. Every choice is in the
+//! address: the words (`q`), the category (the path), the filters and the sort are one GET form,
+//! each filter chip is a link without its filter, and Load more is a link that shows more of the
+//! same results. The page works without a script; with one, a filter applies as soon as it changes
+//! (`search.js`).
 //!
 //! As marketplace's loader does, the page moves an old address for good: `page` is dropped, and
 //! `category=..` or a category's id, key, name or old slug moves to `/categories/{slug}`. A name
@@ -22,7 +22,8 @@
 //!
 //! A result's Add to List posts to the item's own page (`/items/{slug}`) with `prepare` (`saving`), which
 //! answers the dialog this page has empty, or the item page to choose the options the filters do
-//! not name.
+//! not name. A guest who pressed it comes back from registering with their product in the address
+//! (`saving::CLAIM`), and the page opens that dialog for it.
 //!
 //! Add matching products to Buy Cart previews and adds every match of the search (`bulk_cart`).
 //!
@@ -51,7 +52,8 @@ use crate::{
     app::{Config, Shared, marketplace_origin, url},
     auth::Session,
     category_names::{self, NamedCategory},
-    items::Raw,
+    items::{Market, Raw},
+    printing, saving,
     text::{ItemMsg, Pilot, SearchMsg},
     views,
 };
@@ -179,6 +181,12 @@ impl Activity {
             "offers" => Activity::Offers,
             _ => Activity::Any,
         }
+    }
+
+    /// The side of its market a result opens on and offers first. Only the search for open offers is a
+    /// seller's: they are what a seller accepts.
+    pub fn leads_to(self) -> Market {
+        if self == Activity::Offers { Market::Sell } else { Market::Buy }
     }
 
     pub fn as_str(self) -> &'static str {
@@ -649,6 +657,7 @@ pub(crate) async fn live(
     req: Req,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     since: corten::LiveSince,
     Params(route): Params<url::SearchLive>,
 ) -> LiveResponse {
@@ -659,7 +668,7 @@ pub(crate) async fn live(
     let limit = PAGE_SIZE + shown.terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = shown.terms.api_query(&slug, limit);
     let (terms, drawn) = (shown.terms, shown.item);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[PUBLIC_MARKET], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).client(client).changes(&[PUBLIC_MARKET], since.0);
     let fragments = changes
         .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
         .filter_map(move |tick| {
@@ -672,7 +681,8 @@ pub(crate) async fn live(
                     };
                     (!named.is_empty()).then_some((cursor, named))
                 }
-                // The page was drawn just now; a reconnect resumes from its last cursor.
+                // Not a read of its own, unlike a page of one item or one account (`Caller::redraws`): every visit to
+                // Browse would search twice, and a price that changed in that second is right on the item's page.
                 Tick::Opened(_) | Tick::Refused(_) => None,
             })
         })
@@ -706,7 +716,7 @@ pub(crate) async fn live(
             }
         })
         .filter_map(std::future::ready);
-    corten::live(fragments)
+    corten::live(fragments).ends_with_client()
 }
 
 /// The most of its words the header search sends (`truncateDiscoverySearchSuggestionQuery`), in
@@ -721,7 +731,7 @@ pub struct SuggestWords {
 }
 
 /// A catalog item the header search lists: its title, the line under it (its subtitle, else its
-/// category, else "Catalog item", as `HeaderSearch` writes it) and its page.
+/// category, then its printing; "Catalog item" for none of them) and its page.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Suggested {
     pub title: String,
@@ -761,8 +771,10 @@ pub(crate) async fn suggest(
         .into_iter()
         .filter_map(|item| {
             let slug = item.slug.filter(|slug| !slug.trim().is_empty())?;
-            let subtitle = item.subtitle.filter(|s| !s.trim().is_empty()).map(|s| s.trim().to_owned());
-            let description = subtitle.or(item.category).unwrap_or_else(|| t.header_catalog_item().to_string());
+            let subtitle = item.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let printing = printing::unsaid(item.card_variant.as_deref(), subtitle);
+            let said: Vec<&str> = subtitle.or(item.category.as_deref()).into_iter().chain(printing).collect();
+            let description = if said.is_empty() { t.header_catalog_item().to_string() } else { said.join(" \u{b7} ") };
             let href = url::Item { slug: &slug, state: crate::items::Address::default(), after: Default::default() }.href();
             Some(Suggested { title: item.title, description, href })
         })
@@ -803,6 +815,8 @@ pub struct SearchScreen {
     /// Add matching products to Buy Cart's sheet, open (without JavaScript); `None` draws it empty
     /// for a script to fill.
     pub bulk: Option<crate::bulk_cart::Sheet>,
+    /// The product a guest picked here before they had an account, its Add to List dialog open.
+    pub kept: Option<saving::Kept>,
 }
 
 impl SearchScreen {
@@ -944,6 +958,29 @@ async fn show(
         category_names::Asked::Unknown => asked.clone(),
     };
     let home = uri.path() == "/";
+    // A guest who pressed Add to List here is back with an account: the dialog opens for the product
+    // they picked. One that is on a list already, or gone, leaves the search's own address.
+    let here = match (&slug, home) {
+        (Some(_), _) => Place::Category(&category),
+        (None, true) => Place::Home,
+        (None, false) => Place::Search,
+    };
+    let here = here.href(&terms);
+    let kept = match saving::returned(session.as_deref(), &caller, &headers, &raw, &here).await {
+        None => None,
+        Some(saving::Returned::Waiting(kept)) => Some(*kept),
+        Some(saving::Returned::Added) => {
+            let to: Uri = here.parse().map_err(corten::Error::new)?;
+            return req.redirect(&to);
+        }
+        Some(saving::Returned::Lost) => {
+            let p: Pilot = req.t();
+            let Some(to) = corten::Local::parse(&here) else {
+                return Err(corten::Error::status(StatusCode::INTERNAL_SERVER_ERROR));
+            };
+            return req.redirect_with_notice(&to, p.item_saved_lost());
+        }
+    };
     let landing = home && !terms.focused(&category);
     let limit = PAGE_SIZE + terms.more.min(MOST_SHOWN - PAGE_SIZE);
     let query = terms.api_query(&category, limit);
@@ -996,7 +1033,7 @@ async fn show(
         HomeShelf { featured, arrivals }
     });
     let shelf = shelf.filter(|s| !s.featured.is_empty() || !s.arrivals.is_empty());
-    let screen = SearchScreen { terms, category, categories, results, shelf, home, bulk: None };
+    let screen = SearchScreen { terms, category, categories, results, shelf, home, bulk: None, kept };
     let status = if failed { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
     render(&req, viewer, &screen, failed, status)
 }
@@ -1024,13 +1061,13 @@ pub(crate) async fn with_sheet(
     }));
     let failed = results.is_none();
     let status = if failed { StatusCode::BAD_GATEWAY } else { status };
-    let screen = SearchScreen { terms, category, categories, results, shelf: None, home, bulk: Some(sheet) };
+    let screen = SearchScreen { terms, category, categories, results, shelf: None, home, bulk: Some(sheet), kept: None };
     render(req, session.and_then(Session::viewer), &screen, failed, status)
 }
 
 /// The address that draws `rows` results here: the whole pages beyond the first that hold them,
 /// up to the most one address shows. A Load more patch puts it in the history entry's place, since a
-/// `data-patch` GET leaves the address it was sent from (corten-run/corten#1406).
+/// `data-patch` GET leaves the address it was sent from.
 pub(crate) fn kept_address(place: Place<'_>, terms: &Terms, rows: usize) -> String {
     let beyond = rows.saturating_sub(PAGE_SIZE).div_ceil(PAGE_SIZE) * PAGE_SIZE;
     place.href(&Terms { more: beyond.min(MOST_SHOWN - PAGE_SIZE), ..terms.clone() })

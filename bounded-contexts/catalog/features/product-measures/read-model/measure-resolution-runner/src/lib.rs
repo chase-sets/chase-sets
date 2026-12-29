@@ -1,10 +1,10 @@
 //! The leased passes of Catalog's Product Measure resolution reaction, its
 //! replay-only recovery and the operator's blocked-stream retry. No bootstrap,
 //! readiness or serving change. When a Catalog Item is published or its
-//! Categories change, the reaction resolves the measures of every Product the
-//! item's Blueprint allows and appends them to the item's Product Measure
-//! Publication stream, unless its latest complete publication already says the
-//! same. See the README for what it does not cover.
+//! Categories or Field values change, the reaction resolves the measures of
+//! every Product the item's Blueprint allows and appends them to the item's
+//! Product Measure Publication stream, unless its latest complete publication
+//! already says the same. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay, js, measures};
 use serde_json::{Map, Value, json};
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -15,10 +15,12 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-pub const EVENT_TYPES: [&str; 3] = [
+pub const EVENT_TYPES: [&str; 5] = [
     "catalog.catalog-item.published",
     "catalog.catalog-item.category-assigned",
     "catalog.catalog-item.category-removed",
+    "catalog.catalog-item.field-value-set",
+    "catalog.catalog-item.field-value-cleared",
 ];
 /// The checkpoint of the projection that writes the item rows this reads.
 pub const ITEM_PROJECTION_KEY: &str = "catalog-item-projection:catalog:v1";
@@ -91,6 +93,9 @@ pub struct Item {
     pub fields: Value,
     pub rules: Value,
     pub order: Value,
+    /// The Options of the Blueprint's Dimensions that apply only with certain
+    /// other Options.
+    pub applicability: Value,
 }
 
 /// One Product Measure Profile, in the order the resolver tries them.
@@ -187,13 +192,34 @@ fn truthy(value: Option<&Value>) -> bool {
     }
 }
 
+/// A Dimension and the Options of it that make the clause hold.
+type Clause = (String, Vec<String>);
+
+/// `applicabilityClauses` of `value.appliesWhen`.
+fn clauses(value: &Value) -> Result<Vec<Clause>, Stop> {
+    each(list(value, "appliesWhen")?.iter().map(|clause| {
+        let options = each(list(clause, "optionIds")?.iter().map(string))?;
+        Ok((text(clause, "dimensionId")?, options))
+    }))
+}
+
+/// `everyClauseHolds`.
+fn every_clause_holds(clauses: &[Clause], selected: &[Selected]) -> bool {
+    clauses.iter().all(|(dimension, options)| {
+        selected
+            .iter()
+            .find(|(id, _)| id == dimension)
+            .is_some_and(|(_, option)| !option.is_empty() && options.contains(option))
+    })
+}
+
 #[derive(Debug)]
 struct Dimension {
     id: String,
     required: bool,
     /// Each Option once, in stored order.
     options: Vec<String>,
-    applies_when: Vec<(String, Vec<String>)>,
+    applies_when: Vec<Clause>,
 }
 
 impl Dimension {
@@ -201,10 +227,7 @@ impl Dimension {
         let named = list(rule, "allowedOptions")?.iter();
         let named = each(named.map(|option| text(option, "optionId")));
         let ids = each(list(rule, "allowedOptionIds")?.iter().map(string));
-        let applies_when = each(list(rule, "appliesWhen")?.iter().map(|clause| {
-            let options = each(list(clause, "optionIds")?.iter().map(string))?;
-            Ok((text(clause, "dimensionId")?, options))
-        }));
+        let applies_when = clauses(rule);
         if [named.as_ref().err(), applies_when.as_ref().err()].contains(&Some(&Stop::Poison)) {
             return Err(Stop::Poison);
         }
@@ -220,21 +243,22 @@ impl Dimension {
             applies_when: applies_when?,
         })
     }
-
-    /// `dimensionActive`.
-    fn active(&self, selected: &[Selected]) -> bool {
-        self.applies_when.iter().all(|(dimension, options)| {
-            selected
-                .iter()
-                .find(|(id, _)| id == dimension)
-                .is_some_and(|(_, option)| !option.is_empty() && options.contains(option))
-        })
-    }
 }
 
-/// `enumerateProducts`: every Product the Blueprint's rules allow, the ones
-/// that leave an optional Dimension out included.
+/// `enumerateProducts`: every Product the Blueprint's rules allow whose Options
+/// all apply, the ones that leave an optional Dimension out included.
 fn products(item: &Item) -> Result<Vec<Product>, Stop> {
+    let restricted = item.applicability.as_array().map_or(&[][..], Vec::as_slice);
+    let restricted = each(restricted.iter().map(|option| {
+        let clauses = clauses(option)?;
+        Ok((
+            (text(option, "dimensionId")?, text(option, "optionId")?),
+            clauses,
+        ))
+    }));
+    if restricted.as_ref().err() == Some(&Stop::Poison) {
+        return Err(Stop::Poison);
+    }
     let empty = Value::Object(Map::new());
     let rules = item.rules.as_array().map_or(&[][..], Vec::as_slice);
     let rules = rules
@@ -251,6 +275,14 @@ fn products(item: &Item) -> Result<Vec<Product>, Stop> {
     dimensions.retain(|dimension| !dimension.id.is_empty());
     let mut found = Vec::new();
     visit(item, &dimensions, &order, 0, &mut Vec::new(), &mut found);
+    // An Option's clauses can name a Dimension that comes after its own, so
+    // they are read against whole selections.
+    let restricted = restricted?;
+    found.retain(|product| {
+        restricted.iter().all(|(option, clauses)| {
+            !product.selected.contains(option) || every_clause_holds(clauses, &product.selected)
+        })
+    });
     Ok(found)
 }
 
@@ -267,7 +299,8 @@ fn visit(
         return;
     };
     let dimension = dimensions.iter().find(|dimension| dimension.id == *id);
-    let Some(dimension) = dimension.filter(|dimension| dimension.active(selected)) else {
+    let Some(dimension) = dimension.filter(|d| every_clause_holds(&d.applies_when, selected))
+    else {
         return visit(item, dimensions, order, index + 1, selected, found);
     };
     for option in &dimension.options {
@@ -428,7 +461,7 @@ fn published(history: &[Fact], stream: &str, item: &str) -> Option<Value> {
     Some(json!({ "catalogItemId": item, "products": products }))
 }
 
-/// `jsonValuesEqual`: numbers are doubles and key order does not count.
+/// `isDeepStrictEqual` of two payloads: numbers are doubles and key order does not count.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),

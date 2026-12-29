@@ -31,8 +31,8 @@ function withDimensions() {
       type: "catalog.blueprint.dimensions-set",
       data: {
         dimensionRules: [
-          { dimensionId: dimA, required: true, allowedOptionIds: [], appliesWhen: [] },
-          { dimensionId: dimB, required: true, allowedOptionIds: [], appliesWhen: [] },
+          { dimensionId: dimA, required: true, allowedOptionIds: ["chc_a"], appliesWhen: [] },
+          { dimensionId: dimB, required: true, allowedOptionIds: ["chc_b"], appliesWhen: [] },
         ],
       },
     },
@@ -189,6 +189,31 @@ describe("Blueprint aggregate", () => {
       );
     });
 
+    it("rejects publishing while a dimension allows no option", () => {
+      const state = givenEvents(withDimensions(), evolveBlueprint, [
+        {
+          type: "catalog.blueprint.dimensions-set",
+          data: {
+            dimensionRules: [
+              { dimensionId: dimA, required: true, allowedOptionIds: ["chc_a"], appliesWhen: [] },
+              { dimensionId: dimB, required: false, allowedOptionIds: [], appliesWhen: [] },
+            ],
+          },
+        },
+      ] as BlueprintEvent[]);
+
+      expectDomainError(
+        () => decide(decideBlueprint, state, { type: "PublishBlueprint" as const }),
+        "Published blueprints require at least one allowed option for every dimension.",
+      );
+    });
+
+    it("publishes a blueprint without dimensions", () => {
+      const events = decide(decideBlueprint, createdState(), { type: "PublishBlueprint" as const });
+
+      expect(events[0].type).toBe("catalog.blueprint.published");
+    });
+
     it("rejects structural changes to active blueprints", () => {
       expectDomainError(
         () => decide(decideBlueprint, activeState(), { type: "SetBlueprintFields" as const, fieldRules: [] }),
@@ -260,6 +285,105 @@ describe("Blueprint aggregate", () => {
       });
     });
 
+    describe("dimension rules of a published blueprint", () => {
+      const [raw, near, graded, ten] = ["chc_raw", "chc_near", "chc_graded", "chc_ten"] as OptionId[];
+      const finish = "dim_c" as DimensionId;
+      const appliesWhen = [{ dimensionId: dimA, optionIds: [raw] }];
+      const form = { dimensionId: dimA, required: true, allowedOptionIds: [raw], appliesWhen: [] };
+      const condition = { dimensionId: dimB, required: true, allowedOptionIds: [near], appliesWhen };
+      const anyFinish = { dimensionId: finish, required: false, allowedOptionIds: [] as OptionId[], appliesWhen: [] };
+      const published = (...after: BlueprintEvent[]) =>
+        givenEvents(createdState(), evolveBlueprint, [
+          { type: "catalog.blueprint.dimensions-set", data: { dimensionRules: [form, condition, anyFinish] } },
+          {
+            type: "catalog.blueprint.product-resolution-rules-set",
+            data: { canonicalDimensionOrder: [finish, dimA, dimB] },
+          },
+          { type: "catalog.blueprint.published", data: {} },
+          ...after,
+        ] as BlueprintEvent[]);
+      const more = [anyFinish, { ...condition, allowedOptionIds: [ten, near] }, form];
+
+      it("takes one more allowed option and keeps the order products are identified by", () => {
+        const events = decide(decideBlueprint, published(), {
+          type: "SetBlueprintDimensions" as const,
+          dimensionRules: more,
+        });
+
+        const dimensionRules = [form, { ...condition, allowedOptionIds: [near, ten] }, anyFinish];
+        expect(events).toEqual([{ type: "catalog.blueprint.dimensions-set", data: { dimensionRules } }]);
+        expect(evolveBlueprint(published(), events[0])).toMatchObject({
+          status: "active",
+          dimensionRules,
+          canonicalDimensionOrder: [finish, dimA, dimB],
+        });
+      });
+
+      it("takes one more option on a rule that never said whether it is required", () => {
+        const older = givenEvents(createdState(), evolveBlueprint, [
+          {
+            type: "catalog.blueprint.dimensions-set",
+            data: { dimensionRules: [{ dimensionId: dimA, allowedOptionIds: [raw], appliesWhen: null }] },
+          },
+          { type: "catalog.blueprint.published", data: {} },
+        ] as unknown as BlueprintEvent[]);
+        const set =
+          (required?: boolean, allowedOptionIds = [raw, graded]) =>
+          () =>
+            decide(decideBlueprint, older, {
+              type: "SetBlueprintDimensions" as const,
+              dimensionRules: [{ dimensionId: dimA, required: required!, allowedOptionIds }],
+            });
+
+        expect(set(false)()).toHaveLength(1);
+        for (const other of [set(true), set(undefined), set(false, [raw])]) {
+          expectDomainError(other, "An active blueprint can only allow more options of its dimensions.");
+        }
+      });
+
+      it.each([
+        ["repeats the same rules", [form, condition, anyFinish]],
+        ["swaps an option", [form, { ...condition, allowedOptionIds: [ten] }, anyFinish]],
+        [
+          "adds one option and drops another",
+          [{ ...form, allowedOptionIds: [raw, graded] }, { ...condition, allowedOptionIds: [ten] }, anyFinish],
+        ],
+        ["empties a list", [form, { ...condition, allowedOptionIds: [] }, anyFinish]],
+        ["names options where all were allowed", [form, condition, { ...anyFinish, allowedOptionIds: [ten] }]],
+        ["drops a dimension", [form, { ...condition, allowedOptionIds: [near, ten] }]],
+        ["adds a dimension", [...more, { ...form, dimensionId: "dim_d" as DimensionId }]],
+        ["swaps a dimension", [{ ...form, dimensionId: "dim_d" as DimensionId }, more[1], anyFinish]],
+        ["makes a dimension optional", [form, { ...more[1], required: false }, anyFinish]],
+        ["makes a dimension required", [form, more[1], { ...anyFinish, required: true }]],
+        ["changes when a dimension applies", [form, { ...more[1], appliesWhen: [] }, anyFinish]],
+      ])("refuses a change that %s", (_case, dimensionRules) => {
+        expectDomainError(
+          () => decide(decideBlueprint, published(), { type: "SetBlueprintDimensions" as const, dimensionRules }),
+          "An active blueprint can only allow more options of its dimensions.",
+        );
+      });
+
+      it.each([
+        ["deprecated", [{ type: "catalog.blueprint.deprecated", data: {} }]],
+        [
+          "archived",
+          [
+            { type: "catalog.blueprint.deprecated", data: {} },
+            { type: "catalog.blueprint.archived", data: {} },
+          ],
+        ],
+      ])("refuses any change once %s", (_status, after) => {
+        expectDomainError(
+          () =>
+            decide(decideBlueprint, published(...(after as BlueprintEvent[])), {
+              type: "SetBlueprintDimensions" as const,
+              dimensionRules: more,
+            }),
+          "Only draft blueprints can change identity-bearing structure.",
+        );
+      });
+    });
+
     it("lifecycle: active -> deprecated -> archived", () => {
       const events = decide(decideBlueprint, activeState(), { type: "DeprecateBlueprint" as const });
 
@@ -272,6 +396,25 @@ describe("Blueprint aggregate", () => {
       const archiveEvents = decide(decideBlueprint, deprecatedState, { type: "ArchiveBlueprint" as const });
 
       expect(archiveEvents[0].type).toBe("catalog.blueprint.archived");
+    });
+
+    it("archives a draft", () => {
+      const events = decide(decideBlueprint, createdState(), { type: "ArchiveBlueprint" as const });
+
+      expect(events).toEqual([{ type: "catalog.blueprint.archived", data: {} }]);
+    });
+
+    it("rejects archiving an active or an archived blueprint", () => {
+      const archived = givenEvents(createdState(), evolveBlueprint, [
+        { type: "catalog.blueprint.archived", data: {} },
+      ] as BlueprintEvent[]);
+
+      for (const state of [activeState(), archived]) {
+        expectDomainError(
+          () => decide(decideBlueprint, state, { type: "ArchiveBlueprint" as const }),
+          "Only draft or deprecated blueprints can be archived.",
+        );
+      }
     });
   });
 

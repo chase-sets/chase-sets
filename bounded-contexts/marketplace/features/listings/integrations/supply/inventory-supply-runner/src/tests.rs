@@ -1,6 +1,6 @@
 use super::*;
 use crate::listing::{Listing, Status};
-use crate::policy::{Document, Facts, Policy, Snapshot};
+use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
 const AT: &str = "2026-12-01T00:00:00.000Z";
@@ -125,6 +125,39 @@ fn each_statement_is_the_incumbents() {
     }
 }
 
+/// The tenant and user decide who may change the listing afterwards.
+#[cfg(feature = "native-postgres")]
+#[test]
+fn marketplace_changes_a_listing_as_the_incumbent_does() {
+    let context = crate::postgres::system("acc_seller");
+    let audit = &context.audit;
+    assert_eq!(audit.for_account_id, "acc_seller");
+    assert!(context.trace_id.is_none() && context.span_id.is_none());
+    let runtime = include_str!("../../../../api/runtime.ts");
+    for line in [
+        format!(
+            "const SELLER_LISTING_TENANT_ID = \"{}\" as TenantId;\n",
+            audit.tenant_id
+        ),
+        format!(
+            "const MARKETPLACE_SYSTEM_USER_ID = \"{}\" as UserId;\n",
+            audit.performed_by_user_id
+        ),
+        "function createMarketplaceSystemContext(accountId: string): EventStoreContext {
+  return {
+    tenantId: SELLER_LISTING_TENANT_ID,
+    audit: {
+      performedByUserId: MARKETPLACE_SYSTEM_USER_ID,
+      forAccountId: accountId as AccountId,
+    },
+  };
+}
+"
+        .into(),
+    ] {
+        assert!(runtime.contains(&line));
+    }
+}
 #[test]
 fn a_location_is_written_with_its_address_as_json() {
     let data = json!({
@@ -186,6 +219,24 @@ fn an_item_is_reconciled_once_it_is_written() {
 }
 
 #[test]
+fn shipped_units_reconcile_when_their_hold_ends() {
+    let shipped = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": "sale-consumed" });
+    let shipped = planned("inventory.item.adjusted", shipped);
+    assert_eq!(shipped.first.values, some(&["inv_1", "-2", AT, "7"]));
+    assert_eq!(shipped.then, Then::Nothing);
+    for reason in [
+        json!(null),
+        json!(5),
+        json!(["sale-consumed"]),
+        json!("count"),
+    ] {
+        let other = json!({ "itemId": "inv_1", "quantityDelta": -2, "reasonCode": reason });
+        let other = planned("inventory.item.adjusted", other);
+        assert_eq!(other.then, Then::Reconcile(Some("inv_1".into())));
+    }
+}
+
+#[test]
 fn a_hold_without_a_purpose_has_one_from_its_reason() {
     let data = json!({
         "holdId": "hold_1", "accountId": "acc_1", "itemId": "inv_1", "quantity": 2,
@@ -219,19 +270,26 @@ fn a_hold_without_a_purpose_has_one_from_its_reason() {
 
 #[test]
 fn an_ended_hold_reconciles_the_item_it_held() {
-    let data =
-        json!({ "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "releaseReason": "why" });
+    let data = json!({
+        "holdId": "hold_1", "releasedAt": "r", "expiredAt": "e", "consumedAt": "c",
+        "releaseReason": "why",
+    });
     let released = planned("inventory.hold.released", data.clone());
     assert_eq!(
         released.first.values,
         some(&["hold_1", "released", "r", "why", AT, "7"])
     );
-    let expired = planned("inventory.hold.expired", data);
+    let expired = planned("inventory.hold.expired", data.clone());
     assert_eq!(
         expired.first.values,
         some(&["hold_1", "expired", "e", "checkout-expired", AT, "7"])
     );
-    for plan in [released, expired] {
+    let consumed = planned("inventory.hold.consumed", data);
+    let mut values = some(&["hold_1", "consumed", "c"]);
+    values.push(None);
+    values.extend(some(&[AT, "7"]));
+    assert_eq!(consumed.first.values, values);
+    for plan in [released, expired, consumed] {
         assert_eq!(plan.first.sql, HOLD_TERMINAL);
         assert_eq!(plan.then, Then::ReconcileReturned);
     }
@@ -679,6 +737,32 @@ fn rules_that_share_a_slot_ask_for_the_stricter() {
     assert_eq!(snapshot.stored["explanationCodes"], json!(["why"]));
 }
 
+/// Every rule that matches has its say, and none of it is in what is stored.
+#[test]
+fn a_graded_card_takes_each_matching_rules_certificate_format() {
+    let digits = |least, most| json!({ "minimumDigits": least, "maximumDigits": most });
+    let policy = policy(json!([
+        { "outcome": { "certificateNumber": digits(8, 10) } },
+        { "selector": { "gradedItem": false }, "outcome": { "certificateNumber": digits(1, 2) } },
+        { "outcome": { "minimumPhotoCount": 1 } },
+        { "outcome": { "certificateNumber": digits(8, 10) } },
+        { "outcome": { "certificateNumber": digits(7, 9) } },
+    ]))
+    .unwrap();
+    let graded = Facts {
+        graded: true,
+        ..facts()
+    };
+    let snapshot = asked(&policy, &graded);
+    let format = |minimum_digits, maximum_digits| Digits {
+        minimum_digits,
+        maximum_digits,
+    };
+    let formats = [format(8, 10), format(8, 10), format(7, 9)];
+    assert_eq!(snapshot.certificates, formats);
+    assert!(!snapshot.stored.to_string().contains("Digits"));
+}
+
 #[test]
 fn a_policy_the_incumbent_would_rewrite_is_refused() {
     let named = |selector: Value| policy(json!([{ "selector": selector }]));
@@ -746,6 +830,102 @@ fn photos_follow_the_listings_history() {
     assert!(proves(front(), &[one(), event("photos-added", added)], -1));
     let odd = created(json!({ "evidence": [{ "photoId": "a" }] }));
     assert_eq!(readiness::photos(&[odd]), Err(Stop::Stall));
+}
+
+#[test]
+fn a_slot_says_which_photo_fills_it_or_why_none_does() {
+    use readiness::Unmet::*;
+    let told = |slots: Value, least: u32, photos: Value, now: Option<i64>| {
+        let outcome = json!({ "requiredSlots": slots, "minimumPhotoCount": least });
+        let policy = policy(json!([{ "outcome": outcome }])).unwrap();
+        let snapshot = asked(&policy, &facts());
+        let photos = readiness::photos(&[created(json!({ "evidence": photos }))]).unwrap();
+        let told = readiness::coverage(&snapshot.requirements, &photos, now).unwrap();
+        let slots: Vec<_> = told
+            .slots
+            .iter()
+            .map(|filled| filled.photo.map(str::to_owned))
+            .collect();
+        (slots, Vec::from_iter(told.unmet), told.active)
+    };
+    let front = |extra: Value| json!([slot(extra)]);
+    let other = |id: &str, extra: Value| photo(id, extra);
+    let removed = other("r", json!({ "status": "removed" }));
+    assert_eq!(
+        told(
+            front(json!({})),
+            1,
+            json!([removed, photo("a", json!({}))]),
+            Some(AT_MS)
+        ),
+        (vec![Ok("a".into())], vec![], 1)
+    );
+    assert_eq!(
+        told(front(json!({})), 2, json!([]), Some(AT_MS)),
+        (
+            vec![Err(SlotMissing)],
+            vec![MinPhotoCountUnmet, SlotMissing],
+            0
+        )
+    );
+    // The first photo of the slot says why, unless a later one fills it.
+    let back = other("b", json!({ "viewKind": "back" }));
+    let small = || front(json!({ "minimumWidthPixels": 101 }));
+    let wide = json!({ "sourceHash": "w", "source": { "width": 101, "height": 1 } });
+    let wide = other("w", json!({ "assetSet": wide }));
+    assert_eq!(
+        told(small(), 0, json!([photo("a", json!({})), back]), None).0,
+        [Err(SlotDimensionsTooSmall)]
+    );
+    assert_eq!(
+        told(small(), 0, json!([back, wide]), None).0,
+        [Ok("w".into())]
+    );
+    // Nothing is too old where no moment is named.
+    let old = || {
+        json!([other(
+            "a",
+            json!({ "capturedAt": "2020-01-01T00:00:00.000Z" })
+        )])
+    };
+    let day = || front(json!({ "maximumAgeHours": 24 }));
+    assert_eq!(told(day(), 0, old(), Some(AT_MS)).1, [SlotExpired]);
+    assert_eq!(told(day(), 0, old(), None).1, []);
+    // One image fills the first of two slots.
+    let two = json!([
+        slot(json!({ "slotId": "back", "viewKind": "back" })),
+        slot(json!({}))
+    ]);
+    let same = json!({ "sourceHash": "a", "source": { "width": 1, "height": 1 } });
+    let same = other(
+        "b",
+        json!({ "slotId": "back", "viewKind": "back", "assetSet": same }),
+    );
+    assert_eq!(
+        told(two, 0, json!([photo("a", json!({})), same]), None),
+        (
+            vec![Ok("b".into()), Err(DuplicateSource)],
+            vec![DuplicateSource],
+            2
+        )
+    );
+    let codes = json!([
+        DuplicateSource,
+        MinPhotoCountUnmet,
+        SlotDimensionsTooSmall,
+        SlotExpired,
+        SlotMissing,
+        SlotViewMismatch,
+    ]);
+    let words = [
+        "duplicate-source",
+        "min-photo-count-unmet",
+        "slot-dimensions-too-small",
+        "slot-expired",
+        "slot-missing",
+        "slot-view-mismatch",
+    ];
+    assert_eq!(codes, json!(words));
 }
 
 #[test]

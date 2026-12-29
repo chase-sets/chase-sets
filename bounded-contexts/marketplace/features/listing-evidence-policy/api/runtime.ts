@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import {
   decodeListingEvidencePolicyValue,
@@ -553,8 +554,17 @@ export function createListingEvidencePolicyRuntime(
       }>,
       context: EventStoreContext,
     ) {
-      if (!input.effectiveFrom || Number.isNaN(Date.parse(input.effectiveFrom)))
-        throw new Error("An explicit effective time is required before activation.");
+      const { effectiveFrom, effectiveUntil } = input;
+      if (!isIsoInstant(effectiveFrom))
+        throw new Error("An explicit effective time is required before activation, for example 2026-12-28T00:00:00Z.");
+      // Checked before anything is written: the version in force is ended before the new one is created.
+      if (
+        effectiveUntil !== null &&
+        !(isIsoInstant(effectiveUntil) && Date.parse(effectiveUntil) > Date.parse(effectiveFrom))
+      )
+        throw new Error(
+          "effectiveUntil must be a time after effectiveFrom, for example 2026-12-28T00:00:00Z. Leave it out for no end.",
+        );
       const document = await getDocument(documentId);
       const draft = policyFromDocument(document);
       if (document.status !== "inactive" || draft.lifecycle !== "validated" || !draft.validation) {

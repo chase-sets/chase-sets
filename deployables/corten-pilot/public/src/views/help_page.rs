@@ -2,7 +2,11 @@
 //! the article cards. No script: the contents are links, and the article's sticky contents column
 //! is CSS.
 use corten::prelude::*;
-use platform::buttons::outline;
+use platform::callout::Callout;
+use platform::{
+    buttons::outline,
+    heading::{Eyebrow, LeadTitle, PartTitle, ReadingTitle},
+};
 
 use crate::{
     app::url,
@@ -19,20 +23,20 @@ pub fn HelpHub(t: HelpMsg) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{t.eyebrow()}</p>
-                <h1 class={Title}>{t.title()}</h1>
+                <p class={Eyebrow {}}>{t.eyebrow()}</p>
+                <h1 class={ReadingTitle {}}>{t.title()}</h1>
                 <p class={Muted}>{t.description()}</p>
             </header>
             for (audience, categories) in &groups {
                 <section class={Section} aria-label={audience.title(t)}>
                     <div class={SectionHead}>
-                        <h2 class={SectionTitle}>{audience.title(t)}</h2>
+                        <h2 class={LeadTitle {}}>{audience.title(t)}</h2>
                         <p class={Muted}>{audience.description(t)}</p>
                     </div>
                     <div class={(Grid, Three)}>
                         for category in categories {
                             <div class={Card}>
-                                <h3 class={CardTitle}>{category.title(t)}</h3>
+                                <h3 class={PartTitle {}}>{category.title(t)}</h3>
                                 <p class={Muted}>{category.description(t)}</p>
                                 <p class={Note}>{t.article_count(&help::in_category(*category).len().to_string())}</p>
                                 <p>
@@ -76,8 +80,8 @@ pub fn HelpCategoryPage(t: HelpMsg, category: Category) -> impl Render {
         <div class={Page}>
             <Trail t={t} category={category} article={None} />
             <header class={Header}>
-                <p class={Eyebrow}>{t.category_eyebrow()}</p>
-                <h1 class={Title}>{category.title(t)}</h1>
+                <p class={Eyebrow {}}>{t.category_eyebrow()}</p>
+                <h1 class={ReadingTitle {}}>{category.title(t)}</h1>
                 <p class={Muted}>{category.description(t)}</p>
             </header>
             <div class={(Grid, Two)}>
@@ -95,7 +99,7 @@ fn ArticleCard<'a>(t: HelpMsg, article: &'a Article) -> impl Render + 'a {
     html! {
         <article class={Card}>
             <p class={Note}>{article.audience.title(t)}</p>
-            <h2 class={CardTitle}>{&article.title}</h2>
+            <h2 class={PartTitle {}}>{&article.title}</h2>
             <p class={Muted}>{&article.description}</p>
             <p><a class={outline()} href={&article.href}>{t.read_article()}</a></p>
         </article>
@@ -122,13 +126,13 @@ pub fn HelpArticlePage<'a>(
                 <Trail t={t} category={article.category} article={Some(article.title.as_str())} />
             }
             <header class={Header}>
-                <p class={Eyebrow}>{article.audience.title(t)}</p>
-                <h1 class={Title}>{&article.title}</h1>
+                <p class={Eyebrow {}}>{article.audience.title(t)}</p>
+                <h1 class={ReadingTitle {}}>{&article.title}</h1>
                 <p class={Muted}>{&article.description}</p>
             </header>
             <p class={Note}>{t.last_reviewed(&help::long_date(t, &article.reviewed_at))}</p>
             for change in &values.changes {
-                <div class={Banner} role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={BannerTitle}>{t.changing_on(&help::long_date(t, change))}</p>
                     <p>{p.help_change()}</p>
                 </div>
@@ -137,7 +141,7 @@ pub fn HelpArticlePage<'a>(
             if !related.is_empty() {
                 <section class={Section} aria-labelledby="help-related">
                     <div class={SectionHead}>
-                        <h2 class={SectionTitle} id="help-related">{t.related_title()}</h2>
+                        <h2 class={LeadTitle {}} id="help-related">{t.related_title()}</h2>
                         <p class={Muted}>{t.related_description()}</p>
                     </div>
                     <div class={(Grid, Three)}>
@@ -176,11 +180,11 @@ pub fn ArticleBody<'a>(
                     match block {
                         Block::Heading { level, id, content } => {
                             if *level == 3 {
-                                <h3 class={H3} id={id}>
+                                <h3 class={(PartTitle {}, H3)} id={id}>
                                     <Inlines t={t} req={req} content={content} values={values} marketplace={marketplace} />
                                 </h3>
                             } else {
-                                <h2 class={H2} id={id}>
+                                <h2 class={(LeadTitle {}, H2)} id={id}>
                                     <Inlines t={t} req={req} content={content} values={values} marketplace={marketplace} />
                                 </h2>
                             }
@@ -226,7 +230,7 @@ pub fn ArticleBody<'a>(
             </article>
             if contents {
                 <nav class={(Card, Contents)} aria-label={t.toc_title()}>
-                    <h2 class={CardTitle}>{t.toc_title()}</h2>
+                    <h2 class={PartTitle {}}>{t.toc_title()}</h2>
                     <ul>
                         for heading in &article.headings {
                             <li><a href={format!("#{}", heading.id)}>{&heading.text}</a></li>
@@ -282,14 +286,14 @@ pub fn DeveloperPortal(d: DevelopersMsg) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
-                <p class={Eyebrow}>{d.eyebrow()}</p>
-                <h1 class={Title}>{d.title()}</h1>
+                <p class={Eyebrow {}}>{d.eyebrow()}</p>
+                <h1 class={ReadingTitle {}}>{d.title()}</h1>
                 <p class={Muted}>{d.description()}</p>
             </header>
             <div class={(Grid, Two)}>
                 for article in crate::developers::articles() {
                     <article class={Card}>
-                        <h2 class={CardTitle}>{&article.title}</h2>
+                        <h2 class={PartTitle {}}>{&article.title}</h2>
                         <p class={Muted}>{&article.description}</p>
                         <p><a class={outline()} href={&article.href}>{d.read_article()}</a></p>
                     </article>
@@ -297,7 +301,7 @@ pub fn DeveloperPortal(d: DevelopersMsg) -> impl Render {
             </div>
             <section class={Section} aria-labelledby="developers-machine">
                 <div class={SectionHead}>
-                    <h2 class={SectionTitle} id="developers-machine">{d.machine_title()}</h2>
+                    <h2 class={LeadTitle {}} id="developers-machine">{d.machine_title()}</h2>
                     <p class={Muted}>{d.machine_description()}</p>
                 </div>
                 <div class={Links}>
@@ -329,8 +333,8 @@ pub fn DeveloperArticle<'a>(
                 </ol>
             </nav>
             <header class={Header}>
-                <p class={Eyebrow}>{d.eyebrow()}</p>
-                <h1 class={Title}>{&article.title}</h1>
+                <p class={Eyebrow {}}>{d.eyebrow()}</p>
+                <h1 class={ReadingTitle {}}>{&article.title}</h1>
                 <p class={Muted}>{&article.description}</p>
             </header>
             <p class={Note}>{h.last_reviewed(&help::long_date(h, &article.reviewed_at))}</p>
@@ -349,7 +353,7 @@ fn ToolCatalog(d: DevelopersMsg) -> impl Render {
     html! {
         <section class={Section} aria-labelledby="developers-catalog">
             <div class={SectionHead}>
-                <h2 class={SectionTitle} id="developers-catalog">{d.catalog_title()}</h2>
+                <h2 class={LeadTitle {}} id="developers-catalog">{d.catalog_title()}</h2>
                 <p class={Muted}>
                     {d.catalog_description(crate::text::developers_msg::CatalogDescription { available: available.len(), planned: planned.len() })}
                 </p>
@@ -364,7 +368,7 @@ fn ToolCatalog(d: DevelopersMsg) -> impl Render {
 fn ToolGroup<'a>(d: DevelopersMsg, title: &'a str, description: &'a str, tools: &'a [&'a Tool]) -> impl Render + 'a {
     html! {
         <div class={Section}>
-            <h3 class={H3}>{title}</h3>
+            <h3 class={(PartTitle {}, H3)}>{title}</h3>
             <p class={Muted}>{description}</p>
             for tool in tools {
                 <ToolDescriptor d={d} tool={tool} />
@@ -383,7 +387,7 @@ fn ToolDescriptor<'a>(d: DevelopersMsg, tool: &'a Tool) -> impl Render + 'a {
     let dry_run = if tool.dry_run { d.catalog_supported() } else { d.catalog_not_supported() };
     html! {
         <article class={(Card, Tool)}>
-            <h4 class={CardTitle}>{&tool.title}</h4>
+            <h4 class={PartTitle {}}>{&tool.title}</h4>
             <p class={Note}><code>{&tool.name}</code></p>
             <p class={Muted}>{&tool.description}</p>
             <p class={Note}>

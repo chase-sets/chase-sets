@@ -2,8 +2,8 @@ import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 import { refreshProjectionGroupStatuses } from "@chase-sets/bounded-context-runtime";
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker-jobs";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import type { AliasRecomputeHealth } from "../../features/alias-equivalence/read-model/alias-recompute";
 import { DISPLAY_IDENTITY_SOURCE_PROJECTIONS } from "../../features/catalog-items/read-model/display-identity";
-import type { DisplayIdentityRecomputeHealth } from "../../features/catalog-items/read-model/display-identity-recompute";
 import type { CatalogServices } from "../authoring-support/services";
 
 export function createCatalogDurableJobRetentionTasks(
@@ -41,10 +41,12 @@ export function readCatalogDurableWorkflowStatuses(services: unknown) {
       workflowName: "catalog.authoring-bulk",
       summary,
     })),
-    catalog?.items?.getDisplayIdentityRecomputeHealth?.().then((health) => ({
-      workflowName: DISPLAY_IDENTITY_RECOMPUTE_JOB,
-      summary: displayIdentityJobHealth(catalog.items, health),
-    })),
+    catalog?.items && catalog.catalogAliases
+      ? readDisplayIdentityJobHealth(catalog).then((summary) => ({
+          workflowName: DISPLAY_IDENTITY_RECOMPUTE_JOB,
+          summary,
+        }))
+      : undefined,
   ];
 }
 
@@ -109,6 +111,7 @@ const DISPLAY_IDENTITY_RECOMPUTE_JOB = "catalog.display-identity-recompute";
 // one slot. Small, time-limited passes with a pause between them leave room for both.
 const DISPLAY_IDENTITY_RECOMPUTE_INTERVAL_MS = 60_000;
 const DISPLAY_IDENTITY_RECOMPUTE_PASS = { limit: 50, maxDurationMs: 5_000 };
+const ALIAS_RECOMPUTE_PASS = { limit: 50, maxDurationMs: 2_000 };
 const MAX_FAILURE_MESSAGE_LENGTH = 500;
 
 type DisplayIdentityJobHold = Readonly<{
@@ -122,27 +125,43 @@ type DisplayIdentityJobHold = Readonly<{
 // status page share. A restart starts the count again.
 const displayIdentityJobHolds = new WeakMap<object, DisplayIdentityJobHold>();
 
-function displayIdentityJobHealth(items: CatalogServices["items"], health: DisplayIdentityRecomputeHealth) {
+type DisplayIdentityJobServices = Pick<CatalogServices, "items" | "catalogAliases">;
+
+async function readDisplayIdentityJobHealth({ items, catalogAliases }: DisplayIdentityJobServices) {
+  const [health, itemAliases, referenceRecordAliases] = await Promise.all([
+    items.getDisplayIdentityRecomputeHealth(),
+    catalogAliases.getCatalogItemAliasRecomputeHealth(),
+    catalogAliases.getReferenceRecordAliasRecomputeHealth(),
+  ]);
   return {
-    ...health,
-    latestFailureMessage: health.latestFailureMessage?.slice(0, MAX_FAILURE_MESSAGE_LENGTH) ?? null,
+    ...withBoundedFailureMessage(health),
+    itemAliases: withBoundedFailureMessage(itemAliases),
+    referenceRecordAliases: withBoundedFailureMessage(referenceRecordAliases),
     held: displayIdentityJobHolds.get(items) ?? null,
   };
 }
 
-// The job publishes what these projections' rows say. While one replays or is
-// behind, its rows can hold old words, and a published fact cannot be taken back.
-async function readDisplayIdentityHoldReason(
+function withBoundedFailureMessage<THealth extends Pick<AliasRecomputeHealth, "latestFailureMessage">>(
+  health: THealth,
+): THealth {
+  return {
+    ...health,
+    latestFailureMessage: health.latestFailureMessage?.slice(0, MAX_FAILURE_MESSAGE_LENGTH) ?? null,
+  };
+}
+
+// A job publishes what these projections' rows say. While one replays or is
+// behind, its rows can hold old values, and a published fact cannot be taken back.
+async function readSourceHoldReason(
   runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">,
+  sourceProjections: readonly string[],
 ): Promise<string | null> {
   const statuses = await refreshProjectionGroupStatuses({
     projectionGroups: runtime.projectionGroups.filter(
-      (group) =>
-        group.targetContextName === "catalog" &&
-        DISPLAY_IDENTITY_SOURCE_PROJECTIONS.some((projectionName) => projectionName === group.projectionName),
+      (group) => group.targetContextName === "catalog" && sourceProjections.includes(group.projectionName),
     ),
   });
-  const reasons = DISPLAY_IDENTITY_SOURCE_PROJECTIONS.flatMap((projectionName) => {
+  const reasons = sourceProjections.flatMap((projectionName) => {
     const status = statuses.find((candidate) => candidate.projectionName === projectionName);
     if (!status) return [`${projectionName}: not mounted in this worker`];
     if (status.caughtUp && !status.revisionStale) return [];
@@ -167,15 +186,16 @@ export function createCatalogDisplayIdentityRecomputeRunners({
   WorkerJobInput<CreateCatalogDisplayIdentityRecomputeRunnersConfig>,
   "services" | "config" | "controlPlane" | "logger" | "runtime"
 >): readonly WorkerRunner[] {
-  const items = (services.catalog as CatalogServices | undefined)?.items;
-  if (!items || !input.catalogDisplayIdentityRecomputeEnabled) {
+  const catalog = services.catalog as CatalogServices | undefined;
+  if (!catalog?.items || !catalog.catalogAliases || !input.catalogDisplayIdentityRecomputeEnabled) {
     return [];
   }
+  const { items, catalogAliases } = catalog;
   const type = DISPLAY_IDENTITY_RECOMPUTE_JOB;
-  const readHealth = async () => displayIdentityJobHealth(items, await items.getDisplayIdentityRecomputeHealth());
+  const readHealth = () => readDisplayIdentityJobHealth(catalog);
   let firstPass = true;
   const sourcesAreCurrent = async () => {
-    const reason = await readDisplayIdentityHoldReason(runtime);
+    const reason = await readSourceHoldReason(runtime, DISPLAY_IDENTITY_SOURCE_PROJECTIONS);
     if (reason !== null) {
       const checkedAt = new Date().toISOString();
       const since = displayIdentityJobHolds.get(items)?.since ?? checkedAt;
@@ -198,21 +218,89 @@ export function createCatalogDisplayIdentityRecomputeRunners({
         ...DISPLAY_IDENTITY_RECOMPUTE_PASS,
         sourcesAreCurrent,
       });
-      const health = await readHealth();
-      if (health.held) {
-        logger.info("Catalog display identity recompute held: a projection it reads is not current.", { type, health });
+      if (displayIdentityJobHolds.has(items)) {
+        logger.info("Catalog display identity recompute held: a projection it reads is not current.", {
+          type,
+          health: await readHealth(),
+        });
         return 0;
       }
-      logger.info("Catalog display identity recompute sweep completed.", { type, result, health });
+      // An alias change queues its target in the transaction that stores it, so the
+      // check above covers these two as well.
+      const itemAliases = await catalogAliases.processCatalogItemAliasRecomputeBatch(
+        SYSTEM_CONTEXT,
+        ALIAS_RECOMPUTE_PASS,
+      );
+      const referenceRecordAliases = await catalogAliases.processReferenceRecordAliasRecomputeBatch(
+        SYSTEM_CONTEXT,
+        ALIAS_RECOMPUTE_PASS,
+      );
+      const health = await readHealth();
+      logger.info("Catalog display identity recompute sweep completed.", {
+        type,
+        result: { ...result, itemAliases, referenceRecordAliases },
+        health,
+      });
       // Failed items are already queued for a retry. Failing the runner as well
       // makes the worker log an error, so they cannot pass unnoticed. An item that
       // fails again with the same error stays visible in `pendingWithError`.
-      if (result.newFailures > 0) {
+      const failures = [
+        { name: "display identity", batch: result, queue: health },
+        { name: "item alias", batch: itemAliases, queue: health.itemAliases },
+        { name: "reference record alias", batch: referenceRecordAliases, queue: health.referenceRecordAliases },
+      ].filter(({ batch }) => batch.newFailures > 0);
+      if (failures.length > 0) {
         throw new Error(
-          `Catalog display identity recompute has ${result.newFailures} new failure(s). Latest failure: ${health.latestFailureMessage ?? "unknown error"}`,
+          failures
+            .map(
+              ({ name, batch, queue }) =>
+                `Catalog ${name} recompute has ${batch.newFailures} new failure(s). Latest failure: ${queue.latestFailureMessage ?? "unknown error"}`,
+            )
+            .join(" "),
         );
       }
-      return result.processed + result.missing;
+      return [result, itemAliases, referenceRecordAliases].reduce(
+        (total, batch) => total + batch.processed + batch.missing,
+        0,
+      );
+    }),
+  ];
+}
+
+const PRODUCT_MEASURE_SWEEP_JOB = "catalog.product-measure-sweep";
+
+export function createCatalogProductMeasureSweepRunners({
+  services,
+  controlPlane,
+  logger,
+  runtime,
+}: Pick<WorkerJobInput<unknown>, "services" | "controlPlane" | "logger" | "runtime">): readonly WorkerRunner[] {
+  const productMeasures = (services.catalog as CatalogServices | undefined)?.productMeasures;
+  if (!productMeasures) return [];
+  const type = PRODUCT_MEASURE_SWEEP_JOB;
+  return [
+    createScheduledJobRunner(type, 60_000, controlPlane, async () => {
+      let held: string | null = null;
+      const result = await productMeasures.sweepProductMeasures(SYSTEM_CONTEXT, {
+        maxDurationMs: 5_000,
+        sourcesAreCurrent: async () => {
+          held = await readSourceHoldReason(runtime, [
+            "catalog-item-projection",
+            "catalog-blueprint-projection",
+            "catalog-dimension-projection",
+          ]);
+          return held === null;
+        },
+      });
+      if (held !== null || result.checked > 0) {
+        logger.info("Catalog product measure sweep pass completed.", { type, result, held });
+      }
+      if (result.failed > 0) {
+        throw new Error(
+          `Catalog product measure sweep could not publish ${result.failed} item(s). Latest: ${result.lastError}`,
+        );
+      }
+      return result.checked;
     }),
   ];
 }

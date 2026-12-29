@@ -1,11 +1,12 @@
-//! A listing's public page, after discovery's `routes/public-listing.tsx`: the status, the item,
-//! its product's options and price; the purchase panel (`ListingPurchasePanel`) with Buy this
-//! listing and Compare market; the seller (`AccountTrustCard`); and Report Listing, folded until
-//! it is wanted. One column, two from 64rem. A seller away or at capacity shows a warning, and the
-//! page offers no Buy.
+//! A listing's public page: the status, the item, its product's options and price; the purchase
+//! panel (`ListingPurchasePanel`) with Buy this listing and Compare market; the seller
+//! (`AccountTrustCard`); and Report Listing, folded until it is wanted. One column, two from 64rem.
+//! A seller away or at capacity shows a warning, and the page offers no Buy.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
+    heading::{PageTitle, PartTitle},
     ink_foil::{Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
     ui::{
@@ -17,11 +18,13 @@ use platform::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{item_detail::production, product_options::options, purchase_limit, set_page::long_date};
+use super::{
+    item_detail::production, printing_line::PrintingLine, product_options::options, purchase_limit, set_page::long_date,
+};
 use crate::{
     api::PublicListing,
     app::url,
-    items::{Address, available},
+    items::{Address, MarketParts, MarketRedraw, available},
     marketplace_attempt::Locked,
     public_listing::{ListingFields, MOST_DETAILS, REASONS, can_purchase},
     text::{ListingMsg, Pilot},
@@ -225,10 +228,11 @@ impl<'a> Shown<'a> {
 pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, notice: Option<&'a ListingNotice>) -> impl Render {
     let report = url::PublicListingReport { slug: &listing.listing_slug }.href();
     let live = url::PublicListingLive { slug: &listing.listing_slug, id: &listing.listing.listing_id }.href();
+    let live = MarketRedraw::keep(&live, &listing_kept_parts(t, p, listing));
     html! {
         <div class={Page}>
             if let Some(ListingNotice::BuyRefused(message)) = notice {
-                <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{message}</p></div>
             }
             <div class={Columns}>
                 <Head t={t} p={p} listing={listing} />
@@ -243,15 +247,15 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
     }
 }
 
+/// The parts left alone while they stay the same: the header, with the photos, and the seller's card.
+fn listing_kept_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> Vec<String> {
+    vec![html! { <Head t={t} p={p} listing={listing} /> }.to_html(), html! { <Seller t={t} listing={listing} /> }.to_html()]
+}
+
 /// Keep the inspected header independent of the purchase form's fresh submit key.
-pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> (String, String) {
-    let gallery = html! { <Head t={t} p={p} listing={listing} /> }.to_html();
-    let controls = html! {
-        <Buy t={t} p={p} listing={listing} />
-        <Seller t={t} listing={listing} />
-    }
-    .to_html();
-    (gallery, controls)
+pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> MarketParts {
+    let fresh = html! { <Buy t={t} p={p} listing={listing} /> }.to_html();
+    MarketParts { kept: listing_kept_parts(t, p, listing), fresh }
 }
 
 /// What `<corten-live>` draws when the listing is gone (marketplace's patch removes it and its page
@@ -260,7 +264,7 @@ pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> (
 pub fn ListingGone(t: ListingMsg) -> impl Render {
     html! {
         <header id={ListingHeadId} class={Head}>
-            <h1 class={Title}>{t.page_listing_not_found()}</h1>
+            <h1 class={PageTitle {}}>{t.page_listing_not_found()}</h1>
             <p class={Muted}>{t.page_this_listing_is_not_available_right()}</p>
         </header>
         <div id={ListingBuyId} class={Column} hidden></div>
@@ -278,7 +282,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
     html! {
         <header id={ListingHeadId} class={Head}>
             <div class={Identity}>
-                <h1 class={Title}>{title}</h1>
+                <h1 class={PageTitle {}}>{title}</h1>
                 if !s.can {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
                         {t.page_unavailable()}
@@ -286,6 +290,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
                 }
             </div>
             <p class={Subtitle}>{subtitle}</p>
+            <PrintingLine printing={listing.card_variant.as_deref()} said={Some(subtitle)} lead={true} />
             <Options t={t} chips={&s.chips} />
             <div class={(Offer, Motion { effect: Effect::Controls })}>
                 <p class={Attribution}>{&s.price}" from "{s.seller}</p>
@@ -297,7 +302,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
                 }
             </div>
             if let Some((heading, description)) = &s.unbuyable {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={BannerTitle}>{heading}</p>
                     <p>{description}</p>
                 </div>
@@ -323,7 +328,9 @@ fn Buy<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render {
     html! {
         <div id={ListingBuyId} class={Column}>
             <section class={FoilPanel { density: Density::Browse }} aria-labelledby={ListingBuyHeadingId}>
-                <h2 id={ListingBuyHeadingId} tabindex="-1" class={CardTitle}>{t.page_ready_to_buy_this_listing()}</h2>
+                <h2 id={ListingBuyHeadingId} tabindex="-1" class={(PartTitle {}, CardTitle)}>
+                    {t.page_ready_to_buy_this_listing()}
+                </h2>
                 <p class={Muted}>{t.page_secure_checkout_reassurance()}</p>
                 <div>
                     <p class={PriceLabel}>{p.listing_price()}</p>
@@ -392,7 +399,7 @@ fn Seller<'a>(t: ListingMsg, listing: &'a PublicListing) -> impl Render {
         <section id={ListingSellerId} class={FoilPanel { density: Density::Browse }} aria-labelledby="listing-seller-heading">
             <div class={SellerHead}>
                 <div class={SellerName}>
-                    <h2 id="listing-seller-heading" class={CardTitle}>{s.seller}</h2>
+                    <h2 id="listing-seller-heading" class={(PartTitle {}, CardTitle)}>{s.seller}</h2>
                     <Rating
                         name=""
                         href={None}
@@ -490,21 +497,21 @@ fn ReportForm<'a>(t: ListingMsg, p: Pilot, action: &'a str, notice: Option<&'a L
         <section class={Report} aria-label={t.page_report_title()}>
             match notice {
                 Some(ListingNotice::Received) => {
-                    <div class={Banner} data-tone="success" role="status"><p>{t.page_report_received()}</p></div>
+                    <div class={Callout::SUCCESS} role="status"><p>{t.page_report_received()}</p></div>
                 }
                 Some(ListingNotice::Repeat) => {
-                    <div class={Banner} data-tone="info" role="status"><p>{t.page_report_repeat()}</p></div>
+                    <div class={Callout::INFO} role="status"><p>{t.page_report_repeat()}</p></div>
                 }
                 _ => {
                     <super::Fold title={p.listing_report_open()} note={None} open={open}>
                         if let Some(ListingNotice::Limited) = notice {
-                            <div class={Banner} data-tone="warning" role="alert"><p>{t.attempt_report_limited()}</p></div>
+                            <div class={Callout::WARNING} role="alert"><p>{t.attempt_report_limited()}</p></div>
                         }
                         if let Some(ListingNotice::ReportRefused { message, .. }) = notice {
-                            <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
+                            <div class={Callout::DANGER} role="alert"><p>{message}</p></div>
                         }
                         if let Some((title, description)) = locked {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{title}</p>
                                 <p>{description}</p>
                             </div>

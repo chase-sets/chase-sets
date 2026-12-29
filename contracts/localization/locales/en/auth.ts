@@ -340,11 +340,36 @@ export const authEnglishTranslations = {
     "Passkey does not match the requested account.",
   "auth.support.apiSupport.passkeyRoutes.passkey.registration.requires.a.user": "Passkey registration requires a user.",
   "auth.support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to": "Passkeys can only be linked to your user.",
+  "auth.support.apiSupport.passkeyRoutes.add.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.add.recentRequired": "Sign in again, then add your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.add.sessionRequired": "Only the person signed in can add a passkey.",
+  "auth.support.apiSupport.passkeyRoutes.remove.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passkeyRoutes.remove.onlyWay":
+    "This passkey is the only way you can sign in. Set a password, add another passkey, or sign in once with an email link first.",
+  "auth.support.apiSupport.passkeyRoutes.remove.recentRequired": "Sign in again, then remove your passkey right after.",
+  "auth.support.apiSupport.passkeyRoutes.remove.sessionRequired":
+    "Only the person signed in can see or remove their passkeys.",
   "auth.support.apiSupport.passkeyRoutes.sign.in.before.adding.a.passkey":
     "Sign in before adding a passkey to an existing account.",
   "auth.support.apiSupport.passkeyRoutes.unknown.passkey.credential": "Unknown passkey credential.",
+  "auth.support.apiSupport.passwordRoutes.change.conflict":
+    "Your password was changed somewhere else just now. Check it, then try again.",
+  "auth.support.apiSupport.passwordRoutes.change.crossSite": "This request didn't come from Chase Sets.",
+  "auth.support.apiSupport.passwordRoutes.change.currentIncorrect": "That isn't your current password.",
+  "auth.support.apiSupport.passwordRoutes.change.currentRequired":
+    "Enter your current password, or sign in again and change it right after.",
+  "auth.support.apiSupport.passwordRoutes.change.newRequired": "Enter a new password.",
+  "auth.support.apiSupport.passwordRoutes.change.recentRequired": "Sign in again, then set your password right after.",
+  "auth.support.apiSupport.passwordRoutes.change.sessionRequired":
+    "Only the person signed in can change their password.",
+  "auth.support.apiSupport.passwordRoutes.change.unchanged": "Choose a password that isn't your current one.",
+  "auth.support.apiSupport.passwordRoutes.needsConfirmation":
+    "You confirmed your email or phone after you set this password. Sign in with a link or a code, then confirm the password or choose a new one.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password": "Invalid email or password.",
   "auth.support.apiSupport.passwordRoutes.invalid.email.or.password.2": "Invalid email or password.",
+  "auth.support.apiSupport.passwordRules.tooCommon":
+    "That password is too easy to guess. Choose one other people wouldn't think of.",
+  "auth.support.apiSupport.passwordRules.tooShort": "Use at least 12 characters for your password.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required": "Phone and code are required.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.code.is.invalid.or.has": "Phone code is invalid or has expired.",
   "auth.support.apiSupport.phoneCodeRoutes.phone.is.required": "Phone is required.",
@@ -375,6 +400,7 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.socialLoginRoutes.user.unavailable": "This user cannot sign in right now.",
   "auth.support.apiSupport.socialLoginRoutes.verified.email.required":
     "This provider did not return a verified email. Use another sign-in method.",
+  "auth.support.apiSupport.support.signInEnded": "This sign-in is no longer valid. Sign in again.",
   "auth.support.apiSupport.support.authentication.required": "Authentication required.",
   "auth.support.apiSupport.support.forbidden": "Forbidden.",
   "auth.support.apiSupport.support.missing.auth.actor": "Missing auth actor.",
@@ -406,7 +432,7 @@ export const authEnglishTranslations = {
   "auth.routes.marketplace.guestPaymentClaim.back.to.purchases": "Back to purchases",
   "auth.routes.marketplace.guestPaymentClaim.payment.marketplace": "Payment | Marketplace",
   "auth.routes.marketplace.guestPaymentClaim.payment.has.not.started": "Your payment has not started.",
-  "auth.routes.marketplace.guestPaymentClaim.payment.not.found": "Payment not found.",
+  "auth.routes.marketplace.guestPaymentClaim.payment.not.found": "Payment not found",
   "auth.routes.marketplace.guestPaymentClaim.payment.not.found.description":
     "We could not find this payment. It may have expired, moved to another account, or already been replaced.",
   "auth.routes.marketplace.guestPaymentClaim.payment.preparing": "Preparing payment",

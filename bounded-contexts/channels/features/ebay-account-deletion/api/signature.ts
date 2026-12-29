@@ -1,6 +1,6 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import type { EbayApplicationKeyAuthorityConfiguration } from "../domain/configuration";
-import type { ProviderKeyAuthorityOutcome } from "@chase-sets/http/provider-errors";
+import type { ProviderKeyAuthorityOutcome, ProviderSignatureRefusal } from "@chase-sets/http/provider-errors";
 
 const EBAY_OAUTH_GRANT_TYPE = "client_credentials";
 const EBAY_OAUTH_SCOPE = "https://api.ebay.com/oauth/api_scope";
@@ -79,15 +79,24 @@ function normalizeAlgorithm(value: unknown) {
   return normalized === "ECDSA" || normalized === "EC" ? "ECDSA" : null;
 }
 
-function normalizeDigest(value: unknown) {
+type EbaySignatureDigest = "sha1" | "sha256";
+
+// eBay signs these notices with ECDSA over SHA1. The fetched key names the digest, so the header can't choose it.
+function normalizeDigest(value: unknown): EbaySignatureDigest | null {
   if (typeof value !== "string") return null;
   const normalized = value.toUpperCase();
+  if (normalized === "SHA1" || normalized === "SHA-1") return "sha1";
   return normalized === "SHA256" || normalized === "SHA-256" ? "sha256" : null;
 }
 
-export function parseEbayDeletionSignature(header: string | undefined) {
+export type EbayDeletionSignature = Readonly<{ kid: string; digest: EbaySignatureDigest; signature: Buffer }>;
+
+export function parseEbayDeletionSignature(
+  header: string | undefined,
+): EbayDeletionSignature | Readonly<{ refusal: ProviderSignatureRefusal }> {
+  if (!header) return { refusal: "header-missing" };
   try {
-    if (!header || Buffer.byteLength(header) > 8 * 1024) return null;
+    if (Buffer.byteLength(header) > 8 * 1024) return { refusal: "header-invalid" };
     const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(base64(header)));
     if (
       !value ||
@@ -95,18 +104,21 @@ export function parseEbayDeletionSignature(header: string | undefined) {
       Array.isArray(value) ||
       Object.keys(value).sort().join(",") !== "alg,digest,kid,signature" ||
       normalizeAlgorithm(value.alg) === null ||
-      normalizeDigest(value.digest) === null ||
       typeof value.kid !== "string" ||
       value.kid === "." ||
       value.kid === ".." ||
       !/^[\x21-\x7e]{1,256}$/.test(value.kid)
     )
-      return null;
-    return { kid: value.kid as string, signature: base64(value.signature) };
+      return { refusal: "header-invalid" };
+    const digest = normalizeDigest(value.digest);
+    if (!digest) return { refusal: "digest-unsupported" };
+    return { kid: value.kid, digest, signature: base64(value.signature) };
   } catch {
-    return null;
+    return { refusal: "header-invalid" };
   }
 }
+
+type EbayNotificationKey = Readonly<{ key: KeyObject; digest: EbaySignatureDigest }>;
 
 export function createEbayDeletionKeyAuthority(
   config: EbayApplicationKeyAuthorityConfiguration | null,
@@ -115,8 +127,8 @@ export function createEbayDeletionKeyAuthority(
 ) {
   let token: { value: string; refreshAt: number } | undefined;
   let tokenFlight: Promise<string> | undefined;
-  const keys = new Map<string, { key: KeyObject; expiresAt: number }>();
-  const flights = new Map<string, Promise<KeyObject>>();
+  const keys = new Map<string, EbayNotificationKey & { expiresAt: number }>();
+  const flights = new Map<string, Promise<EbayNotificationKey>>();
   const host = config?.environment === "production" ? "https://api.ebay.com" : "https://api.sandbox.ebay.com";
 
   async function request(path: string, init: RequestInit) {
@@ -129,20 +141,20 @@ export function createEbayDeletionKeyAuthority(
   }
 
   return {
-    async verify(value: unknown, signature: NonNullable<ReturnType<typeof parseEbayDeletionSignature>>) {
+    async verify(value: unknown, signature: EbayDeletionSignature) {
       const outcomes: { tokenMint: ProviderKeyAuthorityOutcome; keyFetch: ProviderKeyAuthorityOutcome } = {
         tokenMint: "not-attempted",
         keyFetch: "not-attempted",
       };
       if (!config) return { status: "unavailable" as const, ...outcomes };
-      let key = keys.get(signature.kid);
-      if (key && key.expiresAt <= now()) {
+      let cached = keys.get(signature.kid);
+      if (cached && cached.expiresAt <= now()) {
         keys.delete(signature.kid);
-        key = undefined;
+        cached = undefined;
       }
-      let publicKey: KeyObject;
+      let authority: EbayNotificationKey;
       try {
-        if (key) publicKey = key.key;
+        if (cached) authority = cached;
         else {
           let flight = flights.get(signature.kid);
           if (!flight) {
@@ -187,25 +199,22 @@ export function createEbayDeletionKeyAuthority(
                   headers: { Authorization: `Bearer ${accessToken}` },
                 },
               );
-              if (
-                normalizeAlgorithm(result.algorithm) === null ||
-                normalizeDigest(result.digest) === null ||
-                typeof result.key !== "string"
-              )
+              const digest = normalizeDigest(result.digest);
+              if (normalizeAlgorithm(result.algorithm) === null || !digest || typeof result.key !== "string")
                 throw new Error();
               const der = base64(result.key.replace(/-----BEGIN PUBLIC KEY-----|-----END PUBLIC KEY-----|\s/g, ""));
               const fetched = createPublicKey({ key: der, format: "der", type: "spki" });
               if (fetched.asymmetricKeyType !== "ec") throw new Error();
               outcomes.keyFetch = "succeeded";
               if (keys.size >= 128) keys.delete(keys.keys().next().value!);
-              keys.set(signature.kid, { key: fetched, expiresAt: now() + 3_600_000 });
-              return fetched;
+              keys.set(signature.kid, { key: fetched, digest, expiresAt: now() + 3_600_000 });
+              return { key: fetched, digest };
             })().finally(() => {
               flights.delete(signature.kid);
             });
             flights.set(signature.kid, flight);
           }
-          publicKey = await flight;
+          authority = await flight;
         }
       } catch (error) {
         if (error instanceof Error && error.message === "authority_refused") {
@@ -214,17 +223,20 @@ export function createEbayDeletionKeyAuthority(
         }
         return { status: "unavailable" as const, ...outcomes };
       }
+      if (authority.digest !== signature.digest)
+        return { status: "invalid" as const, refusal: "digest-mismatch" as const, ...outcomes };
       try {
         const valid = verify(
-          "sha256",
+          authority.digest,
           Buffer.from(JSON.stringify(value), "utf8"),
-          { key: publicKey, dsaEncoding: "der" },
+          { key: authority.key, dsaEncoding: "der" },
           signature.signature,
         );
-        return { status: valid ? ("verified" as const) : ("invalid" as const), ...outcomes };
+        if (valid) return { status: "verified" as const, ...outcomes };
       } catch {
-        return { status: "invalid" as const, ...outcomes };
+        /* A signature that cannot be read is refused like one that does not match. */
       }
+      return { status: "invalid" as const, refusal: "signature-mismatch" as const, ...outcomes };
     },
   };
 }

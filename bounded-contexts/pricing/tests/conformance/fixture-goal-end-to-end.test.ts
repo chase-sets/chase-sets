@@ -110,7 +110,7 @@ function round(rules: readonly RepricingRule[]): RepricingRoundInputs {
     ],
     competingAsks: [],
     marketEstimate: { amount: "10.00", currencyCode: "USD", freshUntil },
-    lastSold: null,
+    recentSales: [],
     demandCurve: {
       catalogItemId: "cat_goal",
       productId: "cat_goal::",

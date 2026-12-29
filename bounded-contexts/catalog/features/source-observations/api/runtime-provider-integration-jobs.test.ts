@@ -367,7 +367,7 @@ function createClaimExhaustionHarness() {
             return { rowCount: 1, rows: [] as T[] };
           }
           if (sql.includes("FROM catalog_scope_sync_state")) {
-            return result(coverage.scope_key === values[0] ? [coverage] : []);
+            return result([values[0]].flat().includes(coverage.scope_key) ? [coverage] : []);
           }
           return harness.deps.db.query<T>(sql, values);
         },
@@ -820,6 +820,41 @@ describe("source observation runtime: provider integration jobs", () => {
         }),
       ],
     });
+  });
+
+  it("refuses a first Catalog sync run of a set that would spend provider credits, and leaves no run or job", async () => {
+    const unitKey = "scrydex:one-piece:single-card:source-observation-import";
+    const harness = createIntegrationJobDedupeHarness({
+      acceptedScopeMappings: [
+        acceptedScopeMappingRow({ providerKey: "scrydex", unitKey, setId: "OP01", setName: "Romance Dawn" }),
+      ],
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+      sharedScrydexProfileVersions(),
+    );
+    const start = (choice: { creditLimitApplied?: true } = {}) =>
+      services.enqueueCatalogSyncRun({
+        scope: {
+          scopeVersion: "catalog-sync-scope-v2",
+          productDomain: "one-piece",
+          productForm: "single-card",
+          languageCode: "en",
+          reference: { kind: "set", scopeRecordId: BASE_SET_SCOPE_RECORD_ID },
+          providerParticipation: { selectedUnitKeys: [unitKey] },
+        },
+        context,
+        ...choice,
+      });
+
+    await expect(start()).rejects.toThrow("needs a Scope Sync Batch");
+    expect(harness.insertedJobs).toEqual([]);
+
+    const run = await start({ creditLimitApplied: true });
+    expect(run.childJobs).toMatchObject([{ unitKey, syncRunLinkState: "attached-to-child-payload" }]);
+    expect(harness.insertedJobs.map((job) => job.job_kind)).toEqual(["catalog-sync-scope", "import"]);
   });
 
   it("keeps parent Catalog sync run partial-failure visibility when a child provider job cannot enqueue", async () => {
@@ -1664,7 +1699,7 @@ describe("source observation runtime: provider integration jobs", () => {
 
   it.each([
     ["complete", null, null],
-    ["missing-member", null, null],
+    ["members-not-projected", null, null],
     ["metadata-only", "mtgjson", "promoted"],
     ["identical-payload", "scryfall", "promoted"],
     ["metadata-only", "mtgjson", "rejected"],
@@ -1812,7 +1847,7 @@ describe("source observation runtime: provider integration jobs", () => {
           // Prior units may be queryable, but the current import is never
           // projected. Candidate discovery stays empty across both units.
           readableRows.clear();
-          if (scenario !== "missing-member") {
+          if (scenario !== "members-not-projected") {
             for (const [id, row] of storedRows) {
               readableRows.set(id, { ...row, observed_at: row.observed_at.replace("Z", "000Z") });
             }
@@ -1912,16 +1947,6 @@ describe("source observation runtime: provider integration jobs", () => {
             expect(
               [...streams.values()].filter((events) => events[0]?.eventType === "catalog.merge-candidate.created"),
             ).toHaveLength(1);
-          } else if (scenario === "missing-member" && provider === "mtgjson") {
-            expect(outcome).toMatchObject({
-              status: "failed",
-              reason: expect.stringContaining("could not prove every existing member row"),
-            });
-            expect(
-              [...streams.values()]
-                .filter((events) => events[0]?.eventType === "catalog.merge-candidate.created")
-                .flat(),
-            ).toHaveLength(1);
           } else {
             expect(outcome, outcome.reason ?? "import outcome").toMatchObject({ status: "imported", observed: 1 });
             snapshots.splice(0, snapshots.length, ...storedRows.values());
@@ -2019,7 +2044,8 @@ describe("source observation runtime: provider integration jobs", () => {
     );
   });
 
-  it("processes queued YGOJSON Beginner's Edition 2 imports through the durable integration worker with complete normalized evidence", async () => {
+  // Set discovery stores the set id a provider lists as the set name.
+  it.each(["setId", "setName"])("imports queued YGOJSON sets by %s with complete evidence", async (coordinate) => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = ygojsonBeginnerEditionTwoFetch();
     const harness = createIntegrationJobClaimHandoffHarness({
@@ -2027,7 +2053,7 @@ describe("source observation runtime: provider integration jobs", () => {
         provider: "ygojson",
         profileKey: "yugioh-set-reference-data",
         language: "en",
-        setId: "000f0093-1847-4db7-a315-5bd07f055c7a",
+        [coordinate]: "000f0093-1847-4db7-a315-5bd07f055c7a",
       },
       acceptedScopeRecordId: "scope_yugioh_official_card_game",
       acceptedUnitKey: YGOJSON_YUGIOH_SET_REFERENCE_DATA_UNIT_KEY,

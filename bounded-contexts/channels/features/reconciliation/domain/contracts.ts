@@ -181,6 +181,16 @@ export type ListingDifference = Readonly<{
   inChaseSets: Readonly<{ price: string; quantity: number }>;
   /** Fewer for sale on the channel: a sale there may not have been recorded here yet. */
   maybeSold: boolean;
+  /** The listing in Chase Sets, where the seller can change it for good. */
+  listingId?: string;
+}>;
+
+/** A listing that ended on the channel while it is still for sale here. `keep` with its key says the seller has seen it. */
+export type EndedChannelListing = Readonly<{
+  key: string;
+  title: string | null;
+  detail: string | null;
+  endedAt: string;
 }>;
 
 export type ListingDifferences = Readonly<{
@@ -192,6 +202,8 @@ export type ListingDifferences = Readonly<{
   /** The newest run has not finished, or could not check everything: a listing, a page of them, or the sales behind a lower quantity. */
   incomplete: boolean;
   rows: readonly ListingDifference[];
+  /** Absent for a channel whose ended listings show up another way. */
+  ended?: Readonly<{ total: number; rows: readonly EndedChannelListing[] }>;
 }>;
 
 export type SettleListingDifferences = Readonly<{
@@ -202,7 +214,12 @@ export type SettleListingDifferences = Readonly<{
 }>;
 
 /** `changed` counts differences that were no longer as the seller saw them, so nothing was done to them. */
-export type SettledListingDifferences = Readonly<{ settled: number; changed: number }>;
+export type SettledListingDifferences = Readonly<{
+  settled: number;
+  changed: number;
+  /** Chase Sets sends its values by itself. Absent where they go with the seller's next sync. */
+  sending?: true;
+}>;
 
 export type ChannelOutboundHoldSource = "seller-pause" | "health" | "operator-kill";
 export type ChannelOutboundHold = Readonly<{

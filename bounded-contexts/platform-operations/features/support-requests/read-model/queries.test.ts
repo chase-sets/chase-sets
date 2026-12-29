@@ -559,7 +559,7 @@ describe("what each party reads of a support case", () => {
 
   /** A case with a value in every column the query selects, so a new column shows up here. */
   function fullRow(sql: string, overrides: Record<string, unknown> = {}) {
-    const returnShippingColumns = [...sql.matchAll(/'(\w+)', source\./g)].map((match) => match[1] ?? "");
+    const returnShippingColumns = [...sql.matchAll(/'(\w+)', (?:source\.|\()/g)].map((match) => match[1] ?? "");
     const values: Record<string, unknown> = {
       ...Object.fromEntries(selectedColumns(sql).map((name) => [name, `the ${name}`])),
       buyer_account_id: "acc_buyer",
@@ -678,6 +678,7 @@ describe("what each party reads of a support case", () => {
     "return_refund_gate_status",
     "return_refund_release_due_at",
     "return_shipping",
+    "returnEnding",
     "seller_account_id",
     "seller_condition_attestation_due_at",
     "seller_response_due_at",

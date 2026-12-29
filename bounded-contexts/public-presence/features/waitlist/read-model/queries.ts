@@ -1,5 +1,10 @@
 import { escapeLikePattern, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { WAITLIST_GAMES, WAITLIST_INVENTORY_SIZES, WAITLIST_REFERRAL_GOAL } from "../domain/common";
+import {
+  isSyntheticWaitlistEmail,
+  SYNTHETIC_WAITLIST_EMAIL_DOMAINS,
+  SYNTHETIC_WAITLIST_EMAIL_PREFIX,
+} from "../domain/synthetic-signup";
 import { computeWaitlistQueuePlacements, resolveWaitlistQueueStanding } from "./referral-queue-policy";
 import type { WaveCandidate } from "./wave-cohort-policy";
 import type { BetaWave } from "../domain/wave-policy";
@@ -10,6 +15,20 @@ import type {
   WaitlistReferralSummary,
   WaitlistSignupListItem,
 } from "../api/contracts";
+
+const everySignupSql = "public_presence_waitlist_signups";
+
+/**
+ * The signups people made: every row {@link isSyntheticWaitlistEmail} does not claim (stored
+ * addresses are already normalized). Anything that counts, ranks or selects signups reads this and
+ * not the table, on both sides of a referral.
+ */
+const realSignupsSql = `(
+  SELECT * FROM ${everySignupSql}
+  WHERE NOT (${SYNTHETIC_WAITLIST_EMAIL_DOMAINS.map(
+    (domain) => `email LIKE '${SYNTHETIC_WAITLIST_EMAIL_PREFIX}%@${domain}'`,
+  ).join(" OR ")})
+)`;
 
 function normalizePageParams(params: Readonly<{ limit?: number; offset?: number }>) {
   return {
@@ -44,7 +63,10 @@ function waitlistFilters(
     clauses.push(`interests @> $${values.length}::jsonb`);
   }
 
-  if (params.search) {
+  if (params.search && isSyntheticWaitlistEmail(params.search)) {
+    values.push(params.search.trim().toLowerCase());
+    clauses.push(`email = $${values.length}`);
+  } else if (params.search) {
     values.push(`%${escapeLikePattern(params.search.trim().toLowerCase())}%`);
     clauses.push(`LOWER(email) LIKE $${values.length} ESCAPE '\\'`);
   }
@@ -68,9 +90,12 @@ export async function listWaitlistSignups(
 ): Promise<{ items: WaitlistSignupListItem[]; total: number }> {
   const { limit, offset } = normalizePageParams(params);
   const filters = waitlistFilters(params);
+  // Naming a release check's whole address is the one way to look its signup up, which is how the
+  // check itself confirms that a signup reaches this list. It finds that address and no other.
+  const signups = isSyntheticWaitlistEmail(params.search ?? "") ? everySignupSql : realSignupsSql;
   const countResult = await db.query<{ count: string }>(
     `SELECT COUNT(*) AS count
-     FROM public_presence_waitlist_signups
+     FROM ${signups} AS signups
      ${filters.where}`,
     filters.values,
   );
@@ -97,10 +122,10 @@ export async function listWaitlistSignups(
        s.submitted_at::text AS submitted_at,
        s.updated_at::text AS updated_at,
        COALESCE(r.referral_count, 0)::int AS referral_count
-     FROM public_presence_waitlist_signups s
+     FROM ${signups} s
      LEFT JOIN (
        SELECT referred_by_signup_id, COUNT(*) AS referral_count
-       FROM public_presence_waitlist_signups
+       FROM ${realSignupsSql} AS signups
        WHERE referred_by_signup_id IS NOT NULL
        GROUP BY referred_by_signup_id
      ) r ON r.referred_by_signup_id = s.signup_id
@@ -119,7 +144,7 @@ export async function listWaitlistSignups(
 export async function getWaitlistReferralSummary(db: PgQueryable, signupId: string): Promise<WaitlistReferralSummary> {
   const result = await db.query<{ referral_count: string }>(
     `SELECT COUNT(*) AS referral_count
-     FROM public_presence_waitlist_signups
+     FROM ${realSignupsSql} AS signups
      WHERE referred_by_signup_id = $1`,
     [signupId],
   );
@@ -134,10 +159,10 @@ export async function getWaitlistReferralSummary(db: PgQueryable, signupId: stri
        s.signup_id,
        s.submitted_at::text AS submitted_at,
        COALESCE(r.referral_count, 0)::int AS referral_count
-     FROM public_presence_waitlist_signups s
+     FROM ${realSignupsSql} s
      LEFT JOIN (
        SELECT referred_by_signup_id, COUNT(*) AS referral_count
-       FROM public_presence_waitlist_signups
+       FROM ${realSignupsSql} AS signups
        WHERE referred_by_signup_id IS NOT NULL
        GROUP BY referred_by_signup_id
      ) r ON r.referred_by_signup_id = s.signup_id`,
@@ -184,10 +209,10 @@ export async function listWaveAdmissionCandidates(
             s.has_store_link,
             s.submitted_at::text AS submitted_at,
             COALESCE(r.referral_count, 0)::int AS referral_count
-     FROM public_presence_waitlist_signups s
+     FROM ${realSignupsSql} s
      LEFT JOIN (
        SELECT referred_by_signup_id, COUNT(*) AS referral_count
-       FROM public_presence_waitlist_signups
+       FROM ${realSignupsSql} AS signups
        WHERE referred_by_signup_id IS NOT NULL
        GROUP BY referred_by_signup_id
      ) r ON r.referred_by_signup_id = s.signup_id
@@ -239,7 +264,7 @@ async function findAdmittedWaitlistSignupByEmail(db: PgQueryable, email: string)
  * than the one number it displays.
  */
 export async function getWaitlistSignupCount(db: PgQueryable): Promise<number> {
-  const result = await db.query<{ count: string }>(`SELECT COUNT(*) AS count FROM public_presence_waitlist_signups`);
+  const result = await db.query<{ count: string }>(`SELECT COUNT(*) AS count FROM ${realSignupsSql} AS signups`);
   return Number(result.rows[0]?.count ?? 0);
 }
 
@@ -264,7 +289,7 @@ export async function getWaitlistMetrics(
        COUNT(*) FILTER (WHERE admitted_wave = 1) AS wave_1_admitted_count,
        COUNT(*) FILTER (WHERE admitted_wave = 2) AS wave_2_admitted_count,
        COUNT(*) FILTER (WHERE admitted_wave = 3) AS wave_3_admitted_count
-     FROM public_presence_waitlist_signups`,
+     FROM ${realSignupsSql} AS signups`,
   );
   const row = result.rows[0];
   const admittedByWave = {
@@ -307,7 +332,7 @@ export async function getCampaignQualityMetrics(db: PgQueryable): Promise<Campai
        COUNT(*) FILTER (WHERE role IN ('sell', 'both')) AS seller_signup_count,
        COUNT(*) FILTER (WHERE ${qualifiedSellerFilterSql}) AS qualified_seller_count,
        COUNT(*) FILTER (WHERE role IN ('sell', 'both') AND has_store_link) AS store_link_count
-     FROM public_presence_waitlist_signups`,
+     FROM ${realSignupsSql} AS signups`,
   );
   const totals = totalsResult.rows[0];
   const sellerSignupCount = Number(totals?.seller_signup_count ?? 0);
@@ -315,7 +340,7 @@ export async function getCampaignQualityMetrics(db: PgQueryable): Promise<Campai
 
   const inventoryResult = await db.query<{ inventory_size: string; count: string }>(
     `SELECT inventory_size, COUNT(*) AS count
-     FROM public_presence_waitlist_signups
+     FROM ${realSignupsSql} AS signups
      WHERE role IN ('sell', 'both') AND inventory_size IS NOT NULL
      GROUP BY inventory_size`,
   );
@@ -332,7 +357,7 @@ export async function getCampaignQualityMetrics(db: PgQueryable): Promise<Campai
     WAITLIST_GAMES.map((game) =>
       db.query<{ count: string }>(
         `SELECT COUNT(*) AS count
-         FROM public_presence_waitlist_signups
+         FROM ${realSignupsSql} AS signups
          WHERE ${qualifiedSellerFilterSql} AND games @> $1::jsonb`,
         [JSON.stringify([game])],
       ),
@@ -379,7 +404,7 @@ export async function getCampaignChannelAttribution(
        COUNT(*) AS signup_count,
        COUNT(*) FILTER (WHERE role IN ('sell', 'both')) AS seller_signup_count,
        COUNT(*) FILTER (WHERE ${qualifiedSellerFilterSql}) AS qualified_seller_count
-     FROM public_presence_waitlist_signups
+     FROM ${realSignupsSql} AS signups
      GROUP BY utm_source, utm_medium, utm_campaign
      ORDER BY signup_count DESC, utm_source NULLS LAST, utm_medium NULLS LAST, utm_campaign NULLS LAST
      LIMIT $1`,

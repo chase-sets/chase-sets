@@ -21,10 +21,46 @@ export type MembershipRow = Readonly<{
   updated_at: string;
 }>;
 
-/** `accountId` lists exactly that account's memberships; `search` is a staff search across them. */
-export type MembershipListParams = ListParams & Readonly<{ accountId?: string }>;
+/** What somebody reading an account's team may see of the people on it. */
+export type MembershipReader = Readonly<{
+  userId: string;
+  /** Members' emails and phones, and who was removed from the team, to reinstate them. */
+  people: boolean;
+  /** The contact details of people whose membership is revoked. */
+  formerMembers: boolean;
+}>;
+
+/**
+ * What a membership read leaves out for its reader. `member_contacts`: the emails of everybody but the reader;
+ * `former_members`: the emails of people whose membership is revoked, or, along with `member_contacts`, those people
+ * altogether.
+ */
+export type MembershipWithheld = "member_contacts" | "former_members";
+
+/** The membership without its email, unless it is the reader's own or they may see it. */
+export function withholdMemberContacts<Row extends Readonly<{ user_id: string; status: string }>>(
+  reader: MembershipReader,
+  membership: Row,
+) {
+  const shown =
+    (reader.people || membership.user_id === reader.userId) &&
+    (reader.formerMembers || membership.status !== "revoked");
+  return shown ? membership : { ...membership, user_primary_email: null };
+}
+
+/** Whether the reader finds revoked memberships at all. */
+export function seesFormerMembers(reader: MembershipReader) {
+  return reader.people || reader.formerMembers;
+}
+
+/**
+ * `accountId` lists exactly that account's memberships; `search` is a staff search across them. What `reader` may not
+ * see is left out and named in `withheld`.
+ */
+export type MembershipListParams = ListParams & Readonly<{ accountId?: string; reader?: MembershipReader }>;
 
 export async function listMemberships(db: PgQueryable, params: MembershipListParams = {}) {
+  const { reader } = params;
   const conditions: string[] = [];
   const values: unknown[] = [];
   let paramIndex = 1;
@@ -39,6 +75,10 @@ export async function listMemberships(db: PgQueryable, params: MembershipListPar
     conditions.push(`memberships.status = $${paramIndex}`);
     values.push(params.status);
     paramIndex += 1;
+  }
+
+  if (reader && !seesFormerMembers(reader)) {
+    conditions.push("memberships.status <> 'revoked'");
   }
 
   if (params.search) {
@@ -62,7 +102,7 @@ export async function listMemberships(db: PgQueryable, params: MembershipListPar
      LEFT JOIN identity_accounts AS accounts ON accounts.account_id = memberships.account_id`;
   const pagination = buildPaginationClause(params, paramIndex);
 
-  return executeListQuery<MembershipRow>(
+  const result = await executeListQuery<MembershipRow>(
     db,
     `SELECT COUNT(*) AS count ${from} ${where}`,
     `SELECT memberships.membership_id,
@@ -83,6 +123,14 @@ export async function listMemberships(db: PgQueryable, params: MembershipListPar
     values,
     [...values, ...pagination.values],
   );
+  const withheld: MembershipWithheld[] = [];
+  if (reader && !reader.people) withheld.push("member_contacts");
+  if (reader && !reader.formerMembers) withheld.push("former_members");
+  return {
+    items: reader ? result.items.map((row) => withholdMemberContacts(reader, row)) : result.items,
+    total: result.total,
+    withheld,
+  };
 }
 
 export async function getMembership(db: PgQueryable, membershipId: string) {

@@ -1,4 +1,4 @@
-import type { JsonValue } from "@chase-sets/primitives/json";
+import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import mtgjsonCardFixture from "../api/__fixtures__/mtgjson-card-reference/normal.json";
 import mtgjsonSetFixture from "../api/__fixtures__/mtgjson-set-reference/normal.json";
 import scryfallCardFixture from "../api/__fixtures__/scryfall-card-print/normal.json";
@@ -66,6 +66,8 @@ export type MagicCard = Readonly<{
    * same printing. `null` keeps the fixture as checked in.
    */
   scryfallRarity?: string | null;
+  /** Scryfall only: more facts of the card, such as its language and the name printed on it. */
+  scryfallCard?: JsonObject;
 }>;
 
 /** One Source Observation recorded through the unit's registered executable mapper. */
@@ -110,6 +112,7 @@ function scryfallPayload(card: MagicCard): JsonValue {
       ...scryfallCardFixture.card,
       ...(real ? {} : { id: syntheticScryfallId(number), name: syntheticName(number), collector_number: number }),
       ...(rarity === null ? {} : { rarity }),
+      ...card.scryfallCard,
     },
   };
 }

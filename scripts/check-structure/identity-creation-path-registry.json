@@ -102,9 +102,9 @@
       "reason": "The product register form posts through this server-side route action, making it the only non-synthetic HTTP client of the register route; it resolves a registration consent resolution and submits the value it was handed.",
       "sites": [
         {
-          "file": "bounded-contexts/auth/support/route-support/auth-host.ts",
-          "symbol": "defineAuthHost > createRegisterAction",
-          "content": "api.register"
+          "file": "deployables/corten-pilot/marketplace/src/register.rs",
+          "symbol": "write",
+          "content": "call_written"
         }
       ]
     },

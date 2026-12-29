@@ -8,10 +8,17 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{PartTitle, SubTitle},
+    numeric_value::{MoneyDisplay, StatValue},
     ui::{
         badge::BadgeTone,
+        button::Button,
+        chip::{Chip, Chips},
+        empty_state::EmptyState,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         table::{CellLabel, Table as KitTable, TableLayout, TableNumeric},
     },
 };
@@ -102,7 +109,7 @@ fn Refused<'a>(t: Com, refusal: &'a Refusal, sign_in: &'a str) -> impl Render {
     let (title, warning) = refusal_title(t, refusal.kind);
     let again = matches!(refusal.kind, Kind::StepUpRequired | Kind::AuthenticationRequired);
     html! {
-        <div class={(Banner, if warning { Warning } else { Danger })} role="alert">
+        <div class={if warning { Callout::WARNING } else { Callout::DANGER }} role="alert">
             <p class={Strong}>{title}</p>
             <p>{&refusal.message}</p>
             if !refusal.fields.is_empty() {
@@ -121,22 +128,20 @@ fn Refused<'a>(t: Com, refusal: &'a Refusal, sign_in: &'a str) -> impl Render {
     }
 }
 
-#[component(css = WalletPage)]
-fn Figure<'a, V: Render>(label: &'a str, value: V) -> impl Render {
-    html! {
-        <div class={Figure}>
-            <span class={Muted}>{label}</span>
-            <span class={Amount}>{value}</span>
-        </div>
-    }
+/// One of the balance's amounts, a term of the `Stats` list it is in.
+#[component]
+fn Balance<'a>(label: &'a str, value: MoneyDisplay) -> impl Render {
+    html! { <Stat label={label} value={html! { <StatValue value={value} /> }} note="" tone={StatTone::Neutral} /> }
 }
 
 /// A command that asks first: the button opens a dialog that says what will happen and sends the
-/// form, with the fields the command takes.
+/// form, with the fields the command takes. `opener` is that button's look; red is for the
+/// confirmation.
 #[component(css = WalletPage)]
 fn Ask<'a, C: Render>(
     id: &'a str,
     label: &'a str,
+    opener: Button,
     danger: bool,
     title: &'a str,
     description: &'a str,
@@ -151,14 +156,14 @@ fn Ask<'a, C: Render>(
     let f = CommandForm::FIELDS;
     let tone = if danger { destructive() } else { primary() };
     html! {
-        <button type="button" class={tone} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
+        <button type="button" class={opener} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
         <dialog class={Confirm} id={id} role="alertdialog" aria-label={title}>
             <form method="post" action={action}>
                 <input type="hidden" name={f.intent} value={intent}>
                 if !adjustment.is_empty() {
                     <input type="hidden" name={f.adjustment_id} value={adjustment}>
                 }
-                <h3>{title}</h3>
+                <h3 class={PartTitle {}}>{title}</h3>
                 <p class={Muted}>{description}</p>
                 {children}
                 <div class={Buttons}>
@@ -190,7 +195,7 @@ fn Approval<'a>(
         let reject = dialog_id("reject", &row.adjustment_id);
         let description = t.wa_approval_approve_description(crate::text::com::WaApprovalApproveDescription { amount: &amount, account: label }).to_string();
         if own {
-            <div class={(Banner, Warning)}>
+            <div class={Callout::WARNING}>
                 <p class={Strong}>{t.wa_approval_you_requested_this_adjustment()}</p>
                 <p>{t.wa_approval_another_platform_admin_must_approve()}</p>
             </div>
@@ -199,6 +204,7 @@ fn Approval<'a>(
             <Ask
                 id={&approve}
                 label={t.wa_approval_approve()}
+                opener={outline()}
                 danger={false}
                 title={t.wa_approval_approve_title()}
                 description={&description}
@@ -226,6 +232,7 @@ fn Approval<'a>(
             <Ask
                 id={&reject}
                 label={t.wa_approval_reject()}
+                opener={outline()}
                 danger={true}
                 title={t.wa_approval_reject_title()}
                 description={t.wa_approval_reject_description()}
@@ -257,6 +264,7 @@ fn Reversal<'a>(t: Com, screen: &'a WalletScreen, row: &'a Adjustment, label: &'
         <Ask
             id={&id}
             label={t.wa_reversal_reverse()}
+            opener={outline()}
             danger={true}
             title={t.wa_reversal_confirm_title()}
             description={&description}
@@ -306,11 +314,11 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
         let reasons = REASONS.map(|r| (r, reason_label(t, r)));
         let explanation = if form.reason() == DETAIL_REQUIRED { t.wa_flow_explanation_required() } else { t.wa_flow_explanation_optional() };
         <section class={Card} aria-labelledby="wallet-request">
-            <h2 class={Heading} id="wallet-request">{t.ww_request_adjustment()}</h2>
+            <h2 class={PartTitle {}} id="wallet-request">{t.ww_request_adjustment()}</h2>
             <ol class={Steps}>
                 for (number, (step, description, state)) in steps.iter().enumerate() {
                     if *state == "current" {
-                        <li class={(Step, Current)} aria-current="step">
+                        <li class={Step} aria-current="step">
                             <span class={Number}>{number + 1}</span>
                             <span><span class={Strong}>{*step}</span><span class={Muted}>{*description}</span></span>
                         </li>
@@ -379,7 +387,7 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                 let elevation: Vec<&str> = preview.elevation_reasons.iter().map(|r| elevation_label(t, r)).collect();
                 let confirm = t.wa_flow_confirm_description(crate::text::com::WaFlowConfirmDescription { direction: &direction, amount: &amount, account: label, after: after.text() }).to_string();
                 <div class={(Card, Raised)}>
-                    <h3 class={Strong}>{t.wa_flow_preview_title()}</h3>
+                    <h3 class={SubTitle {}}>{t.wa_flow_preview_title()}</h3>
                     <dl class={Pairs}>
                         <dt>{t.wa_flow_target_account()}</dt>
                         <dd class={Words}>{label}</dd>
@@ -393,19 +401,19 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                         <dd>{yes_no(preview.payoutable)}</dd>
                     </dl>
                     if preview.creates_or_increases_negative_balance {
-                        <div class={(Banner, Warning)}>
+                        <div class={Callout::WARNING}>
                             <p class={Strong}>{t.wa_flow_negative_balance_title()}</p>
                             <p>{t.wa_flow_negative_balance_description()}</p>
                         </div>
                     }
                     if preview.requires_second_approval {
-                        <div class={(Banner, Warning)}>
+                        <div class={Callout::WARNING}>
                             <p class={Strong}>{t.wa_flow_second_approval_title()}</p>
                             <p>{elevation.join("; ")}</p>
                         </div>
                     }
                     if preview.blocked_reason.is_some() {
-                        <div class={(Banner, Danger)} role="alert">
+                        <div class={Callout::DANGER} role="alert">
                             <p class={Strong}>{t.wa_flow_self_benefiting_title()}</p>
                             <p>{t.wa_flow_self_benefiting_description()}</p>
                         </div>
@@ -414,6 +422,7 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                             <Ask
                                 id="wallet-confirm"
                                 label={t.wa_flow_confirm_and_submit()}
+                                opener={primary()}
                                 danger={debit}
                                 title={t.wa_flow_confirm_title()}
                                 description={&confirm}
@@ -462,9 +471,9 @@ pub fn WalletMissing<'a>(t: Com, title: &'a str, description: &'a str) -> impl R
     html! {
         <div class={Page}>
             <crate::views::PageHeader eyebrow={t.ww_settlement()} title={t.ww_wallet_workbench()} description="" />
-            <div class={Empty}>
-                <p class={Strong}>{title}</p>
-                <p class={Muted}>{description}</p>
+            <div class={Callout::WARNING} role="alert">
+                <strong>{title}</strong>
+                <p>{description}</p>
             </div>
         </div>
     }
@@ -485,8 +494,8 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
             _ => (t.ww_standing_good(), BadgeTone::Success),
         };
         let restricted = match w.negative_balance_status.as_str() {
-            "collections" => Some((Danger, t.ww_payout_restricted_collections_description())),
-            "negative" => Some((Warning, t.ww_payout_restricted_negative_description())),
+            "collections" => Some((Callout::DANGER, t.ww_payout_restricted_collections_description())),
+            "negative" => Some((Callout::WARNING, t.ww_payout_restricted_negative_description())),
             _ => None,
         };
         let reference = t.ww_account_id_reference(id).to_string();
@@ -523,22 +532,22 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
         <div class={Page}>
             <crate::views::PageHeader eyebrow={t.ww_settlement()} title={title} description={&reference} />
             <section class={Card} aria-labelledby="wallet-balance">
-                <h2 class={Heading} id="wallet-balance">{t.ww_balance()}</h2>
-                <div class={Figures}>
-                    <Figure label={t.ww_available()} value={money_display(t, &w.available_balance_amount, &w.currency_code)} />
-                    <Figure label={t.ww_pending()} value={money_display(t, &w.pending_balance_amount, &w.currency_code)} />
-                    <Figure
+                <h2 class={PartTitle {}} id="wallet-balance">{t.ww_balance()}</h2>
+                <dl class={KitStats { surface: StatsSurface::Plain }}>
+                    <Balance label={t.ww_available()} value={money_display(t, &w.available_balance_amount, &w.currency_code)} />
+                    <Balance label={t.ww_pending()} value={money_display(t, &w.pending_balance_amount, &w.currency_code)} />
+                    <Balance
                         label={t.ww_lifetime_credits()}
                         value={money_display(t, &w.total_credited_amount, &w.currency_code)}
                     />
-                    <Figure label={t.ww_lifetime_debits()} value={money_display(t, &w.total_debited_amount, &w.currency_code)} />
-                </div>
+                    <Balance label={t.ww_lifetime_debits()} value={money_display(t, &w.total_debited_amount, &w.currency_code)} />
+                </dl>
                 <p class={Line}>
                     <span class={toned(standing_tone)}>{standing}</span>
                     <span class={Muted}>{&updated}</span>
                 </p>
                 if let Some((tone, description)) = restricted {
-                    <div class={(Banner, tone)}>
+                    <div class={tone}>
                         <p class={Strong}>{t.ww_payout_restricted_title()}</p>
                         <p>{description}</p>
                     </div>
@@ -548,9 +557,9 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 <Request t={t} screen={screen} sign_in={&sign_in} />
             }
             <section class={Card} aria-labelledby="wallet-history">
-                <h2 class={Heading} id="wallet-history">{t.ww_adjustment_history()}</h2>
+                <h2 class={PartTitle {}} id="wallet-history">{t.ww_adjustment_history()}</h2>
                 if screen.catching_up {
-                    <div class={(Banner, Info)} role="status">
+                    <div class={Callout::INFO} role="status">
                         <p class={Strong}>{t.ww_projection_catching_up_title()}</p>
                         <p>{t.ww_projection_catching_up_description()}</p>
                     </div>
@@ -558,22 +567,17 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 if let Some(refusal) = unlisted {
                     <Refused t={t} refusal={refusal} sign_in={&sign_in} />
                 }
-                <nav class={Filters} aria-label={t.ww_status()}>
+                <nav class={Chips {}} aria-label={t.ww_status()}>
                     for (status, href, on) in &filters {
-                        if *on {
-                            <a class={small::primary()} href={href} aria-current="page">{status_label(t, status)}</a>
-                        } else {
-                            <a class={small::outline()} href={href}>{status_label(t, status)}</a>
-                        }
+                        <a class={Chip {}} href={href} aria-current={on.then_some("page")}>{status_label(t, status)}</a>
                     }
                 </nav>
                 if screen.adjustments.is_empty() {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.ww_no_adjustments_title()}</p>
-                        <p class={Muted}>{t.ww_no_adjustments_description()}</p>
-                    </div>
+                    <EmptyState title={t.ww_no_adjustments_title()}>
+                        <p>{t.ww_no_adjustments_description()}</p>
+                    </EmptyState>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -679,14 +683,13 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                 <Pager t={t} label={t.ww_adjustment_history()} previous={previous} next={next} />
             </section>
             <section class={Card} aria-labelledby="wallet-ledger">
-                <h2 class={Heading} id="wallet-ledger">{t.ww_ledger()}</h2>
+                <h2 class={PartTitle {}} id="wallet-ledger">{t.ww_ledger()}</h2>
                 if screen.ledger.is_empty() {
-                    <div class={Empty}>
-                        <p class={Strong}>{t.ww_no_ledger_title()}</p>
-                        <p class={Muted}>{t.ww_no_ledger_description()}</p>
-                    </div>
+                    <EmptyState title={t.ww_no_ledger_title()}>
+                        <p>{t.ww_no_ledger_description()}</p>
+                    </EmptyState>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN.tight()}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>

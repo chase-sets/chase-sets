@@ -203,7 +203,15 @@ fn the_statements_are_the_incumbent_text() {
 
       await db.query(
         `{ISSUED_SQL}`,
-        [data.refundId, data.processorRefundReference, data.processorStatus, data.issuedAt, event.streamVersion],
+        [
+          data.refundId,
+          data.processorRefundReference,
+          data.processorStatus,
+          data.issuedAt,
+          event.streamVersion,
+          // Null when the processor returned the whole refund.
+          data.balanceCreditRefundAmount ?? null,
+        ],
       );
     }},
 "##
@@ -359,22 +367,28 @@ fn order_ids_are_their_json_text() {
 
 #[test]
 fn issued_and_failed_bind_their_members() {
-    let issued = plan(&fact(
-        ISSUED,
-        json!({
-            "refundId": "rfd_1",
-            "processorRefundReference": "re_1",
-            "processorStatus": "succeeded",
-            "issuedAt": AT,
-        }),
-    ))
-    .unwrap()
-    .unwrap();
-    assert_eq!(issued.sql, ISSUED_SQL);
-    assert_eq!(
-        issued.values,
-        vec![s("rfd_1"), s("re_1"), s("succeeded"), s(AT), s("4")]
-    );
+    let mut payload = json!({
+        "refundId": "rfd_1",
+        "processorRefundReference": "re_1",
+        "processorStatus": "succeeded",
+        "issuedAt": AT,
+    });
+    // Without a wallet part, with a null one and with one.
+    for (part, stored) in [
+        (None, None),
+        (Some(json!(null)), None),
+        (Some(json!("4.50")), s("4.50")),
+    ] {
+        if let Some(part) = part {
+            payload["balanceCreditRefundAmount"] = part;
+        }
+        let issued = plan(&fact(ISSUED, payload.clone())).unwrap().unwrap();
+        assert_eq!(issued.sql, ISSUED_SQL);
+        assert_eq!(
+            issued.values,
+            vec![s("rfd_1"), s("re_1"), s("succeeded"), s(AT), s("4"), stored]
+        );
+    }
     let failed = plan(&fact(
         FAILED,
         json!({"refundId": "rfd_1", "processorStatus": "failed", "failureCode": null, "failedAt": AT}),

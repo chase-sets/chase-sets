@@ -4,14 +4,16 @@
 //! moves to the next one. One cost for all the cards is checked on a page of its own before they are added.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
+    heading::{BackLink, PageTitle},
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
     },
 };
 
-use super::{Fold, item_detail::similar_image};
+use super::{Fold, item_detail::similar_image, printing_line::PrintingLine};
 use crate::{
     api::segment,
     app::url,
@@ -58,15 +60,12 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
     html! {
         <section id={StockIntakeId} class={Page}>
             <header class={Intro}>
-                <a class={Back} href={url::Inventory::default()}>
-                    <Icon glyph={glyphs::CHEVRON_LEFT} />
-                    {p.stock_intake_back()}
-                </a>
-                <h1 class={Title}>{p.stock_intake_title()}</h1>
+                <BackLink href={&url::Inventory::default().href()} label={p.stock_intake_back()} />
+                <h1 class={PageTitle {}}>{p.stock_intake_title()}</h1>
                 <p class={Muted}>{p.stock_intake_hint()}</p>
             </header>
             <div role="status">
-                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Warning}>{said}</p> }
+                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Callout::WARNING}>{said}</p> }
             </div>
             if screen.sell {
                 <p>
@@ -114,13 +113,13 @@ pub fn StockIntakeReview<'a>(p: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     html! {
         <section id={StockIntakeId} class={Page}>
             <header class={Intro}>
-                <h1 class={Title} tabindex="-1" autofocus>{p.stock_intake_review()}</h1>
+                <h1 class={PageTitle {}} tabindex="-1" autofocus>{p.stock_intake_review()}</h1>
                 <p>{how}</p>
                 if by == CostBy::Market && unvalued > 0 { <p>{p.stock_intake_unvalued(unvalued)}</p> }
                 if screen.unsure.is_empty() { <p class={Muted}>{p.stock_intake_not_yet()}</p> }
             </header>
             <div role="status">
-                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Warning}>{said}</p> }
+                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Callout::WARNING}>{said}</p> }
             </div>
             <form class={Form} method="post" action={url::AddStock::default()} data-patch>
                 {SubmitKey::field(f.key)}
@@ -344,7 +343,14 @@ fn Options<'a>(picks: &'a [Pick]) -> impl Render {
 fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) -> impl Render {
     let item = &card.item.card;
     let image = similar_image(item);
-    let badges = card.item.display_badges.iter().filter(|badge| badge.kind == "variant" || badge.kind == "rarity");
+    let name = crate::printing::named(&item.title, item.card_variant.as_deref());
+    // The printing has its own line, or the subtitle says it.
+    let badges = card
+        .item
+        .display_badges
+        .iter()
+        .filter(|badge| badge.kind == "variant" || badge.kind == "rarity")
+        .filter(|badge| item.card_variant.as_deref() != Some(badge.label.as_str()));
     let about: Vec<&str> = item
         .subtitle
         .as_deref()
@@ -384,6 +390,7 @@ fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) 
             <div class={About}>
                 <p class={Name}>{&item.title}</p>
                 if !about.is_empty() { <p class={Muted}>{about.join(" \u{b7} ")}</p> }
+                <PrintingLine printing={item.card_variant.as_deref()} said={item.subtitle.as_deref()} lead={false} />
                 if !stock.is_empty() { <p class={Stock}>{stock.join(" \u{b7} ")}</p> }
             </div>
             if card.choices.is_empty() {
@@ -392,10 +399,10 @@ fn CardRow<'a>(p: Pilot, card: &'a Card, typed: Option<&'a Counted>, at: usize) 
                     href={format!("{}?catalogItemId={}", url::Inventory::default().href(), segment(&item.catalog_item_id))}
                 >
                     {p.stock_intake_alone()}
-                    <span class={Hidden}>{&item.title}</span>
+                    <span class={Hidden}>{&name}</span>
                 </a>
             } else {
-                <Count p={p} card={&item.catalog_item_id} name={&item.title} typed={typed} at={&at.to_string()} />
+                <Count p={p} card={&item.catalog_item_id} name={&name} typed={typed} at={&at.to_string()} />
             }
         </li>
     }

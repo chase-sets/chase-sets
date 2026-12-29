@@ -19,6 +19,7 @@ import type {
 } from "../../domain/domain";
 import type { SourceObservationListRow } from "../../read-model/queries";
 import type { ProviderScopeMappingRow } from "../../../provider-scope-mapping/read-model/queries";
+import { releaseDateSource } from "../providers/release-date-source";
 
 export type CatalogMergeCandidateMatchResult = Readonly<{
   candidateId: string;
@@ -171,6 +172,26 @@ export function mergeCandidateFieldValuesEqual(left: JsonValue, right: JsonValue
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
+/**
+ * The entries whose values must agree. A set's release date or year gives way to a different one
+ * that is the card's own; every other value competes.
+ */
+export function competingMergeCandidateFieldEntries<
+  T extends Readonly<{
+    providerKey: string;
+    row: Pick<SourceObservationListRow, "normalized">;
+    value: JsonValue;
+  }>,
+>(factKey: string, entries: readonly T[]): readonly T[] {
+  if (factKey !== "releaseDate" && factKey !== "releaseYear") return entries;
+  const sourceOf = (entry: T) => releaseDateSource(entry.providerKey, entry.row.normalized.kind);
+  const own = entries.filter((entry) => sourceOf(entry) === "own");
+  if (own.length === 0) return entries;
+  return entries.filter(
+    (entry) => sourceOf(entry) !== "set" || own.some(({ value }) => mergeCandidateFieldValuesEqual(value, entry.value)),
+  );
+}
+
 export function buildCatalogMergeCandidatesFromObservations(
   observations: readonly SourceObservationListRow[],
   input: {
@@ -197,7 +218,7 @@ export function buildCatalogMergeCandidatesFromObservations(
   }
 
   return {
-    candidates: connectedGroups(eligible)
+    candidates: connectedGroups(setAsideSharedReferences(eligible))
       .map((group) => candidateFromGroup(group, input.addedAt))
       .sort((left, right) => left.candidateId.localeCompare(right.candidateId)),
     exclusions,
@@ -209,8 +230,31 @@ type MatchableObservation = Readonly<{
   identity: CatalogMergeCandidateIdentity;
   identityFingerprint: string;
   externalCatalogItemReferences: readonly CatalogMergeCandidateExternalCatalogItemReference[];
+  /** Ids a provider gives to different cards. They only warn; matching and proposals leave them out. */
+  sharedCatalogItemReferences: readonly CatalogMergeCandidateExternalCatalogItemReference[];
   externalProductReferences: readonly CatalogMergeCandidateExternalProductReference[];
 }>;
+
+function setAsideSharedReferences(observations: readonly MatchableObservation[]): readonly MatchableObservation[] {
+  const carriersByReference = new Map<string, Map<string, SourceObservationNormalized[]>>();
+  for (const { row, externalCatalogItemReferences } of observations) {
+    const providerKey = row.provider_key.trim().toLowerCase();
+    for (const reference of externalCatalogItemReferences) {
+      const byProvider = carriersByReference.get(catalogItemReferenceKey(reference)) ?? new Map();
+      byProvider.set(providerKey, [...(byProvider.get(providerKey) ?? []), row.normalized]);
+      carriersByReference.set(catalogItemReferenceKey(reference), byProvider);
+    }
+  }
+  const isShared = (reference: CatalogMergeCandidateExternalCatalogItemReference) =>
+    [...carriersByReference.get(catalogItemReferenceKey(reference))!.values()].some(describesDifferentCards);
+  return observations.map((observation) => ({
+    ...observation,
+    externalCatalogItemReferences: observation.externalCatalogItemReferences.filter(
+      (reference) => !isShared(reference),
+    ),
+    sharedCatalogItemReferences: observation.externalCatalogItemReferences.filter(isShared),
+  }));
+}
 
 function toMatchableObservation(
   row: SourceObservationListRow,
@@ -247,6 +291,7 @@ function toMatchableObservation(
       externalCatalogItemReferences: normalizeExternalCatalogItemReferences(
         row.normalized.externalCatalogItemReferences,
       ),
+      sharedCatalogItemReferences: [],
       externalProductReferences: normalizeExternalProductReferences([
         ...(row.normalized.externalProductReferences ?? []),
         ...((row.normalized.kind === "provider-product" ? row.normalized.skuReferences : []) ?? []),
@@ -317,7 +362,7 @@ function candidateFromGroup(group: readonly MatchableObservation[], addedAt: str
     proposedExternalCatalogItemReferences: externalCatalogItemReferences,
     proposedExternalProductReferences: externalProductReferences,
     conflicts: [...identityConflicts, ...fieldProjection.conflicts, ...referenceConflicts, ...matchConflicts],
-    warnings: fieldProjection.warnings,
+    warnings: [...fieldProjection.warnings, ...sharedReferenceWarnings(group)],
     fieldProvenance: fieldProjection.provenance,
     promotionIntent: matchedCatalogItemIds.length === 1 ? "update-catalog-item" : "create-catalog-item",
   };
@@ -337,9 +382,7 @@ function connectedGroups(observations: readonly MatchableObservation[]): readonl
 
   connectByKey(observations, parent, (observation) => [`identity:${observation.identityFingerprint}`]);
   connectByKey(observations, parent, (observation) =>
-    observation.externalCatalogItemReferences.map(
-      (reference) => `external:${reference.providerKey}:${reference.externalKey.toLowerCase()}`,
-    ),
+    observation.externalCatalogItemReferences.map((reference) => `external:${catalogItemReferenceKey(reference)}`),
   );
 
   const groups = new Map<string, MatchableObservation[]>();
@@ -388,19 +431,16 @@ function projectCandidateFields(
   for (const spec of CANDIDATE_FIELD_SPECS) {
     const entries = group.flatMap((entry) => {
       const extracted = extractMergeCandidateFieldValue(spec.factKey, entry.row, identity);
-      return !extracted ? [] : [{ entry, value: extracted.value }];
+      return !extracted ? [] : [{ entry, row: entry.row, providerKey: entry.row.provider_key, value: extracted.value }];
     });
-    if (entries.length === 0) {
-      continue;
-    }
-
-    const first = entries[0];
+    const competing = competingMergeCandidateFieldEntries(spec.factKey, entries);
+    const first = competing[0];
     if (!first) {
       continue;
     }
     facts[spec.factKey] = first.value;
     provenance.push(provenanceEntry(spec.fieldPath, first.value, first.entry, entries.length === 1 ? "exact" : "high"));
-    const distinctValues = uniqueJsonValues(entries.map((entry) => entry.value));
+    const distinctValues = uniqueJsonValues(competing.map((entry) => entry.value));
     if (distinctValues.length > 1) {
       conflicts.push(
         conflict({
@@ -409,14 +449,17 @@ function projectCandidateFields(
             field: spec.factKey,
           }),
           fieldPath: spec.fieldPath,
-          observationIds: entries.map((entry) => entry.entry.row.observation_id),
+          observationIds: competing.map((entry) => entry.entry.row.observation_id),
           existingValue: distinctValues.slice(1),
           proposedValue: first.value,
         }),
       );
-      for (const entry of entries.slice(1)) {
-        provenance.push(provenanceEntry(spec.fieldPath, entry.value, entry.entry, "candidate"));
-      }
+    }
+    const alternatives = entries.filter(
+      (entry) => entry !== first && (distinctValues.length > 1 || !competing.includes(entry)),
+    );
+    for (const entry of alternatives) {
+      provenance.push(provenanceEntry(spec.fieldPath, entry.value, entry.entry, "candidate"));
     }
   }
 
@@ -614,7 +657,7 @@ function repeatedExternalCatalogReferences(
   const byReference = new Map<string, MatchableObservation[]>();
   for (const entry of group) {
     for (const reference of entry.externalCatalogItemReferences) {
-      const key = `${reference.providerKey}:${reference.externalKey.toLowerCase()}`;
+      const key = catalogItemReferenceKey(reference);
       byReference.set(key, [...(byReference.get(key) ?? []), entry]);
     }
   }
@@ -637,6 +680,32 @@ function repeatedExternalCatalogReferences(
       }),
     ];
   });
+}
+
+function sharedReferenceWarnings(group: readonly MatchableObservation[]): readonly CatalogMergeCandidateWarning[] {
+  const references = uniqueBy(
+    group.flatMap((entry) => entry.sharedCatalogItemReferences),
+    catalogItemReferenceKey,
+  );
+  return references.map((reference) => ({
+    code: "shared-external-catalog-item-reference",
+    message: t(
+      "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference",
+      { providerKey: reference.providerKey, externalKey: reference.externalKey },
+    ),
+    fieldPath: "externalCatalogItemReferences",
+    observationIds: group
+      .filter((entry) =>
+        entry.sharedCatalogItemReferences.some(
+          (shared) => catalogItemReferenceKey(shared) === catalogItemReferenceKey(reference),
+        ),
+      )
+      .map((entry) => entry.row.observation_id),
+  }));
+}
+
+function catalogItemReferenceKey(reference: CatalogMergeCandidateExternalCatalogItemReference): string {
+  return `${reference.providerKey}:${reference.externalKey.toLowerCase()}`;
 }
 
 function normalizeExternalCatalogItemReferences(
@@ -764,6 +833,17 @@ export function identifiesSameProduct(
   };
   const approvedFingerprint = fingerprint(approved);
   return approvedFingerprint !== null && approvedFingerprint === fingerprint(current);
+}
+
+/**
+ * Whether one provider's records describe more than one card. Only a collector number, language or
+ * variant that two records both state can tell them apart; a set or name can be a respelling.
+ */
+export function describesDifferentCards(records: readonly SourceObservationNormalized[]): boolean {
+  const identities = records.flatMap((normalized) => candidateIdentityFor(normalized, "") ?? []);
+  return (["collectorNumber", "languageCode", "variantKey"] as const).some(
+    (fact) => new Set(identities.flatMap((identity) => canonicalText(identity[fact]) ?? [])).size > 1,
+  );
 }
 
 /** The stream ID a matcher-generated candidate takes for its identity fingerprint. */

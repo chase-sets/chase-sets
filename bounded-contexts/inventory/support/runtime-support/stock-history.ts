@@ -1,11 +1,15 @@
-import { readCompleteStream, type CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
+import {
+  EventStreamInvalidHistoryError,
+  readCompleteStream,
+  type CompleteStreamReader,
+} from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   inventoryHoldReleaseReasons,
   type InventoryHoldOrderSourceRef,
 } from "@chase-sets/event-core/public-event-payloads";
-import { InventoryDomainError } from "./common";
+import { InventoryDomainError, StockHistoryUnreadableError } from "./common";
 
 export type InventoryStockHold = Readonly<{
   holdId: string;
@@ -22,13 +26,14 @@ type HoldStreamRow = { stream_id: string; total: string; current_version: string
 const pageSize = 250;
 
 function requireHistory(condition: unknown): asserts condition {
-  if (!condition) throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
+  if (!condition) throw new StockHistoryUnreadableError();
 }
 
 export async function readInventoryStockHistory(eventStore: CompleteStreamReader, streamId: string) {
   try {
     return await readCompleteStream(eventStore, { streamId });
-  } catch {
+  } catch (error) {
+    if (error instanceof EventStreamInvalidHistoryError) throw new StockHistoryUnreadableError();
     throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
   }
 }
@@ -45,6 +50,11 @@ function closed(value: Record<string, unknown>, keys: readonly string[]) {
 function text(value: unknown): string {
   requireHistory(typeof value === "string" && value.trim().length > 0);
   return value;
+}
+
+/** A reason says why and decides nothing. Earlier releases stored changes and holds with a blank one. */
+function reason(value: unknown) {
+  requireHistory(typeof value === "string");
 }
 
 function quantity(value: unknown): number {
@@ -116,7 +126,7 @@ export function validateInventoryItemStockHistory(input: {
       switch (event.eventType) {
         case "inventory.item.adjusted":
           requireHistory(typeof payload.quantityDelta === "number" && Number.isSafeInteger(payload.quantityDelta));
-          text(payload.reason);
+          reason(payload.reason);
           total += payload.quantityDelta;
           break;
         case "inventory.item.stock-authority-claimed":
@@ -151,7 +161,7 @@ export function foldInventoryStockHold(input: {
   requireHistory(input.streamId === `inventory.hold-${holdId}` && first.eventType === "inventory.hold.placed");
   requireHistory(placed.accountId === input.accountId && placed.itemId === input.itemId);
   const heldQuantity = quantity(placed.quantity);
-  text(placed.reason);
+  reason(placed.reason);
   requireHistory(placed.notes === null || placed.notes === undefined || typeof placed.notes === "string");
   const initialPurpose = placed.purpose;
   requireHistory(initialPurpose === "manual" || initialPurpose === "checkout" || initialPurpose === "order");

@@ -23,12 +23,17 @@ export type OpeningPrices = (
     }>[];
   }>,
 ) => Promise<
-  readonly (Readonly<{ listingId: string }> &
-    (
-      | Readonly<{ amount: string; currencyCode: string; basis: "rules" | "market" }>
-      | Readonly<{ amount: null; currencyCode: string | null; reason: "no-market-price" | "rules-set-no-price" }>
-    ))[]
+  | readonly (Readonly<{ listingId: string }> &
+      (
+        | Readonly<{ amount: string; currencyCode: string; basis: "rules" | "market" }>
+        | Readonly<{ amount: null; currencyCode: string | null; reason: "no-market-price" | "rules-set-no-price" }>
+      ))[]
+  /** Nothing can be priced yet: what the seller is charged is not recorded, and their rules need it. */
+  | Readonly<{ waitsFor: string }>
 >;
+
+/** A review that is priced later, because what the named record says is not known yet. */
+export type UnlistedStockWait = Readonly<{ accountId: string; waitsFor: string }>;
 
 export const unlistedStockViews = ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"] as const;
 export type UnlistedStockView = (typeof unlistedStockViews)[number];
@@ -327,7 +332,7 @@ export function createUnlistedStockRuntime(
    * One page of prices or one page of Listings, for the review that has waited longest. Every seller shares the
    * worker's one run a second, so a page is kept small (`PRICING_PAGE`, `LISTING_PAGE`).
    */
-  async function run(): Promise<number> {
+  async function run(onWait: (wait: UnlistedStockWait) => void = () => {}): Promise<number> {
     if (!openingPrices) return 0;
     const due = await db.query<Work>(
       `SELECT account_id, pricing_id, status, after_item_id, event_context
@@ -338,19 +343,27 @@ export function createUnlistedStockRuntime(
     const work = due.rows[0];
     if (!work) return 0;
     try {
-      return work.status === "pricing" ? await pricePage(work, openingPrices) : await listPage(work);
+      return work.status === "pricing" ? await pricePage(work, openingPrices, onWait) : await listPage(work);
     } catch (error) {
-      await db.query(
-        `UPDATE marketplace_unlisted_stock_reviews
-         SET available_at = now() + interval '30 seconds', updated_at = now()
-         WHERE account_id = $1 AND pricing_id = $2`,
-        [work.account_id, work.pricing_id],
-      );
+      await tryLater(work);
       throw error;
     }
   }
 
-  async function pricePage(work: Work, priceStock: OpeningPrices): Promise<number> {
+  async function tryLater(work: Work): Promise<void> {
+    await db.query(
+      `UPDATE marketplace_unlisted_stock_reviews
+       SET available_at = now() + interval '30 seconds', updated_at = now()
+       WHERE account_id = $1 AND pricing_id = $2`,
+      [work.account_id, work.pricing_id],
+    );
+  }
+
+  async function pricePage(
+    work: Work,
+    priceStock: OpeningPrices,
+    onWait: (wait: UnlistedStockWait) => void,
+  ): Promise<number> {
     const stock = await listUnlistedStock(db, {
       accountId: work.account_id,
       afterItemId: work.after_item_id,
@@ -360,8 +373,8 @@ export function createUnlistedStockRuntime(
       item,
       listingId: attemptListingId(work.account_id, itemAttemptKey(work.pricing_id, item.item_id)),
     }));
-    const prices = new Map(
-      (items.length === 0
+    const answer =
+      items.length === 0
         ? []
         : await priceStock({
             sellerAccountId: work.account_id,
@@ -373,9 +386,13 @@ export function createUnlistedStockRuntime(
               grading: item.is_graded ? "graded" : "raw",
               quantity: item.available_quantity,
             })),
-          })
-      ).map((price) => [price.listingId, price]),
-    );
+          });
+    if ("waitsFor" in answer) {
+      await tryLater(work);
+      onWait({ accountId: work.account_id, waitsFor: answer.waitsFor });
+      return 0;
+    }
+    const prices = new Map(answer.map((price) => [price.listingId, price]));
     const rows = items.map(({ item, listingId }) => {
       const price = prices.get(listingId);
       if (!price) throw new Error("Pricing did not answer for every item.");

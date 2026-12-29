@@ -1,0 +1,195 @@
+# Inventory API
+
+Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
+of where it is kept and two of how much there is, under `/api/inventory`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
+same tables, so requests may be split between them, and either answers a change the other made. Nothing
+here sends a file or asks for work.
+
+| Route | Handler |
+| --- | --- |
+| `GET /items` | `items.rs` |
+| `GET /items/{id}` | `items.rs`, `receipts.rs` |
+| `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
+| `POST /items/{id}/offline-sales` | `offline_sales.rs` |
+| `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
+| `GET /catalog-items/{id}` | `cards.rs` |
+| `GET /stock-intake/cards` | `cards.rs` |
+| `GET /storage-locations` | `locations.rs` |
+| `POST /storage-locations` | `location_changes.rs` |
+| `PATCH /storage-locations/{id}` | `location_changes.rs` |
+| `GET /restock-decisions` | `restock.rs` |
+| `GET /recovered-items` | `recovered.rs` |
+| `GET /recovered-items/metrics` | `recovered.rs` |
+| `GET /recovered-items/{id}` | `recovered.rs` |
+| `GET /mutation-attempts/{id}` | `attempts.rs` |
+| `GET /import-batches` | `imports.rs` |
+| `GET /import-batches/sources` | `imports.rs` |
+| `GET /import-batches/{id}` | `imports.rs` |
+| `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `GET /switching-tools` | `switching.rs`, `comparison.rs` |
+| `GET /channel-skus` | `channel_skus.rs` |
+| `GET /channel-skus/items` | `channel_skus.rs` |
+| `GET /turnaround` | `turnaround.rs` |
+
+The host relays the rest:
+
+1. Every other change. A test names each of them, and fails when a route is neither here nor there.
+2. `GET /channel-skus/items?group=awaiting-form`: it keeps what its reader was shown.
+3. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
+   `GET /switching-tools/template.csv`.
+4. The stream `GET /import-batches/jobs/{jobId}/events`.
+
+`selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
+still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
+them. A test compares both with the TypeScript text they follow.
+
+## Who may do what
+
+1. A read needs `inventory.view`, and a change `inventory.manage`. What came back needs `recovered-inventory.view`, and its evidence,
+   its history and what it was worth also need `recovered-inventory.evidence`. Without that the item is
+   told and those parts are empty.
+2. The result of a change is told to whoever has `inventory.view`, `orders.manage` or
+   `guest-checkout.manage`, and only to the user and the account that asked for the change. Anything
+   else is one 404, which never says why, and the answer is never stored.
+3. Stock, places, decisions, files, records, links and money are of the session's account. Another
+   account's are not found. A card is of the catalog and is told to every seller. What came back is the
+   facility's, and is told to its operators whichever account it was sold from.
+4. Work on a file is told only to the user, the account and the tenant that asked for it, and to nobody
+   where it does not say who did.
+5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
+   shared with every channel.
+
+## How a change is made
+
+1. `mutations.rs` is the way of every change that has a name. Its caller names the attempt in
+   `Inventory-Mutation-Attempt`, and what the change stores, its events and the receipt in
+   `inventory_mutation_attempts` are one transaction.
+2. The same attempt again gets the stored answer and stores nothing. For anything else, or anybody else,
+   it is 400 `validation_failed`, and so is a receipt that does not agree with itself. The key and the
+   fingerprints are made of the same bytes as in `mutation-attempt.ts` and `mutation-intent.ts`.
+3. A place that is put away is told anew first. Each of the two has a receipt of its own, below that of
+   the whole.
+4. A body or an address with a field nobody knows, and an attempt that is no name of one, are 400
+   `inventory_mutation_refused`, with one text for all of them.
+5. The row of a place is written with its event. The worker writes it again from the event, with the same
+   values.
+6. A change that waits 5 seconds for another one, or finds that another was first, is 409 `conflict` and
+   can be sent again.
+7. Where the answer to the commit is lost it is 500, and the same attempt says what became of it.
+
+## How stock changes
+
+1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
+   there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
+   by the rules the native order reservations go by. A history that does not hold together is refused.
+2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`). An owner, a
+   manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
+   give way, each hold and its reservation in the same transaction, and each release has a receipt below
+   that of the change. What a seller or a checkout set aside never gives way.
+3. A price or an offer of Marketplace's may rest on the stock. Before it changes, its place in the
+   seller's stock and its two streams are closed, as `stock-reservations.ts` does, with
+   [`chase-sets-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md).
+   A request that is still open is ended first, in Marketplace's database, and the change is made anew. One
+   whose end nobody can tell keeps the change from being made: 409 or 400, and nothing is stored.
+4. A graded card is in stock on one item (`certificates.rs`). An item with nothing in stock takes its
+   certificate in the transaction that adds to it, or is refused.
+5. Where another change of the item was first, taking away is tried twice more on what there is then.
+   Adding and correcting are 409 and can be sent again.
+
+## How a sale is recorded
+
+1. `POST /items/{id}/offline-sales` records a sale outside Chase Sets, at a price or at none. Stock goes
+   by the rules above. When orders keep all of it nothing is sold, and no sale is stored.
+2. The seller's form names the sale by `idempotencyKey`. The key, the events and what the sale came to
+   are one transaction, in `inventory_item_adjustment_idempotency`. The same sale again is told the
+   stored result, whichever API recorded it.
+3. A form takes a new key after a 400. So only what the sale itself refuses is 400: every copy of it is
+   refused alike. All else is 503 `offline_sale_unconfirmed`, whose text says what the seller can do: the
+   sale may be recorded, the stock was still changing, or the key was used with other details.
+4. Nothing is committed more than 60 seconds after the sale arrived. What the seller is told about
+   entering a sale anew rests on that limit.
+5. The log says why a sale could not be confirmed, and nothing of the sale.
+
+## Database access
+
+The host reads `DATABASE_URL_INVENTORY` and `DATABASE_URL_MARKETPLACE`, besides what every context
+needs. Its login needs `SELECT` on:
+
+1. `inventory_items`, `inventory_holds`, `inventory_item_ledger`, `inventory_storage_locations`,
+   `inventory_channel_stock_allocations`, `inventory_restock_decisions` and
+   `inventory_mutation_attempts`.
+2. `inventory_recovered_items`, `inventory_recovered_item_audit` and `inventory_recovered_item_values`.
+3. `inventory_catalog_items`, `inventory_catalog_dimension_options`,
+   `inventory_catalog_external_product_references` and
+   `inventory_catalog_external_catalog_item_references`.
+4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`,
+   `inventory_import_connector_shadows`, `inventory_import_draft_listing_outbox` and
+   `inventory_import_account_sku_mappings`.
+5. `inventory_switch_runs`, `inventory_switch_members`, `inventory_switch_revisions` and
+   `inventory_switch_cutover_baselines`.
+6. `inventory_channel_sku_links` and `inventory_channel_sku_form_assertions`.
+7. `inventory_turnaround_items`, `inventory_turnaround_sales`, `inventory_turnaround_receipt_entries`,
+   `inventory_turnaround_listings` and `inventory_turnaround_listing_states`.
+8. `event_projection_blocked_streams`, `event_projection_group_generations`,
+   `event_projection_group_revisions`, `event_projection_poison_events`,
+   `event_projection_recovery_markers`, `event_store_events`, `event_store_streams`,
+   `event_subscription_applications` and `event_subscription_checkpoints`.
+
+For its changes it also needs:
+
+1. `INSERT` and `UPDATE` on `inventory_mutation_attempts`, `inventory_storage_locations` and
+   `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
+   `event_store_events_global_position_seq`.
+2. `SELECT`, `INSERT` and `UPDATE` on `inventory_certificate_holders`,
+   `inventory_item_adjustment_idempotency` and `event_owner_stream_invalidations`, and `SELECT` and `UPDATE` on `event_owner_stream_reservations`.
+3. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
+   `UPDATE` on `event_request_terminals`.
+
+## What it refuses and what it keeps
+
+1. Stock and what came back have 1 to 250 rows a page, 50 unless asked, files 1 to 100, 25 unless
+   asked, and the listings of a channel 1 to 100, 20 unless asked. A whole number out of range is held
+   within it. Anything else is 400 `invalid_query`.
+2. The other pages refuse what is out of range: decisions and places `validation_failed` and
+   `invalid-request`, the rows of a file `invalid_page`, and a record `invalid-page`.
+3. A total is of everything that was asked about, on a page past the last one and on a page of places
+   that leaves some out as well.
+4. A stored option that cannot be read is left out of its item, and the item is told with the others. A
+   card whose choices cannot be read costs its items their summary, has no way to be counted in, and
+   leaves a listing of it only to be ignored. The export marks such an option and logs how many there
+   are, in the TypeScript alone, to which it is left.
+5. An item tells what was paid for each of its lots from its own events, which are read whole. Where they
+   do not agree with each other or with the item it is 400 `validation_failed`, and tells nothing.
+6. A record is compared with the stock as it is at one moment: every statement of
+   `GET /switching-tools` runs in one read-only transaction.
+7. Money is counted in whole cents without a loss, whatever its size.
+8. A read that names the writes it must see waits for the projections in `routes.rs`, which are all
+   Inventory's. An item, the places and the decisions wait for those they are made of alone. The
+   TypeScript API waits for the same ones, unless `Chase-Sets-Read-Target-Context` names another
+   context: then it waits for that context's.
+9. Any other stored value that cannot be read is 500, and so are a time that is stored as `infinity`,
+   which the TypeScript routes tell as none, and one before the year 100. Nothing writes either. Such an
+   answer to `GET /switching-tools` is `private, no-cache`, where the TypeScript route says `no-store`.
+10. A route asks for the permission of its own pattern. The TypeScript asks for
+    `recovered-inventory.view` wherever a path holds `/recovered-items`, so for an item or a card whose
+    id begins with it as well. No id does.
+11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
+    says that it took too long. Both are 409 `conflict`.
+12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
+    here, and so is a sale in a body that is no JSON. A place with more than 10,000 events is 500 here.
+13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
+    a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
+    is 400 `validation_failed`. Events that were stored with a blank reason are still read.
+14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
+15. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
+    for its event first. No sale leaves such a key: it is taken and ended in one transaction.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-inventory-parity.test.ts` sends the same requests to the
+TypeScript API and to this host in front of a second one, on two copies of the same databases. It
+compares the status, headers and body of each answer. It is run like the one for
+[Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
+on a cluster of its own.

@@ -33,6 +33,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.listingRecovery.outcome.succeeded": "changed",
   "marketplace.listingRecovery.outcome.conflict": "not changed, it conflicts with an earlier change",
   "marketplace.listingRecovery.outcome.error": "not changed",
+  "marketplace.listingRecovery.outcome.pauseRefused":
+    "not changed. Only a listing that's on sale can be paused, so check its status.",
   "marketplace.listingRecovery.outcome.unknown": "not confirmed, you can try it again",
   "marketplace.listingRecovery.outcome.ambiguous": "not confirmed",
   "marketplace.listingRecovery.reenter":
@@ -44,8 +46,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.listingRecovery.failedSafe": "Your change wasn't saved. Check what you entered, then try again.",
   "marketplace.listingRecovery.ambiguous":
     "We couldn't confirm your change yet. Until we can, you can't make another, so nothing is done twice.",
-  "marketplace.listingRecovery.partial":
-    "{succeeded} of {total} listings changed. Trying again sends only the ones we couldn't confirm.",
+  "marketplace.listingRecovery.partial": "{succeeded} of {total} listings changed.",
+  "marketplace.listingRecovery.retryNote": "Trying again sends only the ones we couldn't confirm.",
   "marketplace.listingRecovery.retryUnknown": "Try the unconfirmed ones again",
   "marketplace.listingRecovery.attemptInvalid": "Something was missing from this form. Reload the page and try again.",
   "marketplace.listingRecovery.attemptConflict":
@@ -132,6 +134,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.route.error.photoMultipartRequired": "Upload listing photos using the photo form.",
   "marketplace.features.listings.api.route.error.photoReplacementRequired": "Choose a replacement photo.",
   "marketplace.features.listings.api.route.error.idInvalid": "Check the ID and try again.",
+  "marketplace.features.listings.api.route.error.queryInvalid":
+    "Use whole numbers for the page, and a full date and time with its time zone.",
   "marketplace.features.listings.api.route.error.inventorySnapshotInvalid":
     "Check the inventory details and try again.",
   "marketplace.features.listings.api.route.error.listingNotFound": "Listing not found.",
@@ -142,11 +146,17 @@ export const marketplaceEnglishTranslations = {
     "Add a certification number before publishing this Listing.",
   "marketplace.features.listings.api.route.error.certificationNumberInvalid":
     "Enter a certification number in the format Chase Sets accepts for this grading company.",
+  "marketplace.features.listings.api.route.error.quantityExceedsStock":
+    "You don't have enough stock for this. Active listings of the same item can't offer more than you have in total. Lower the quantity or add stock, then try again.",
   "marketplace.features.listings.api.route.error.commandRejected":
     "This listing change is not available. Check the listing details and try again.",
   "marketplace.features.listings.api.route.error.bulkPriceUpdateInvalid":
     "Bulk price updates are not available with the current settings.",
   "marketplace.features.listings.api.route.error.evidenceInvalid": "Check the listing photos and try again.",
+  "marketplace.features.listings.api.route.error.photosBusy":
+    "Too many photos are being processed right now. Try again in a minute.",
+  "marketplace.features.listings.api.route.error.photosTooSlow":
+    "The photos took too long to process. Try again in a minute. If you added several, add fewer at once.",
   "marketplace.features.listings.api.listingBatch.target.recorded":
     "The batch already recorded this target as {outcome}.",
   "marketplace.features.listings.api.listingBatch.target.unknown": "The target's outcome is unknown; retry the batch.",
@@ -321,8 +331,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.ui.evidence.readiness.refreshing": "Checking which photos this item needs.",
   "marketplace.features.listings.ui.evidence.readiness.select.inventory":
     "Choose stock to see what this item needs now, or save a draft and add photos next.",
-  "marketplace.features.listings.ui.evidence.ready.description": "This item can go on sale without photos.",
-  "marketplace.features.listings.ui.evidence.ready.title": "No photos needed",
+  "marketplace.features.listings.ui.evidence.ready.description": "You can add some to show buyers the exact item.",
+  "marketplace.features.listings.ui.evidence.ready.title": "Photos are optional",
   "marketplace.features.listings.ui.evidence.remove": "Remove",
   "marketplace.features.listings.ui.evidence.replace": "Replace",
   "marketplace.features.listings.ui.evidence.replace.photo": "Replace this photo",
@@ -717,6 +727,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.routes.accountListingsNew.view.account": "View account",
   "marketplace.routes.accountListings.bulk.action.listing.label": "Listing {listingId}",
   "marketplace.routes.accountListings.bulk.action.request.failed": "Bulk listing action failed.",
+  "marketplace.features.offers.api.route.account.registration.required":
+    "Register or sign in before submitting an offer.",
   "marketplace.features.offers.api.route.authentication.context.missing": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.2": "Authentication context missing.",
   "marketplace.features.offers.api.route.authentication.context.missing.3": "Authentication context missing.",
@@ -746,6 +758,12 @@ export const marketplaceEnglishTranslations = {
     "Offer product id does not match the selected options.",
   "marketplace.features.offers.api.runtime.offers.may.only.reference.active.catalog":
     "Offers may only reference active catalog items.",
+  "marketplace.features.offers.api.runtime.offer.order.admission.unavailable":
+    "We can't accept offers right now. Try again in a few minutes.",
+  "marketplace.features.offers.api.runtime.seller.order.capacity.reached":
+    "This would take you past your open order limit ({limit}), counting sales still in progress. Ship an order or raise your limit, then try again.",
+  "marketplace.features.offers.api.runtime.seller.order.capacity.reached.sale":
+    "This sale needs {needed} open orders. Your limit ({limit}) leaves room for {fits}, counting sales still in progress. Ship orders or raise your limit, then try again.",
   "marketplace.features.offers.api.runtime.seller.does.not.have.enough.active":
     "Seller does not have enough active supply to accept this offer.",
   "marketplace.features.offers.readModel.queries.offer.buyer.display.name.as.buyer":
@@ -802,8 +820,6 @@ export const marketplaceEnglishTranslations = {
     "Turn your listings back on to accept offers.",
   "marketplace.features.offers.ui.offerMatchListPage.accept.sell.list": "Accept Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.active.matches": "Offers",
-  "marketplace.features.offers.ui.offerMatchListPage.add.selected.offers.then.review":
-    "Add the offers you want to your Sell List, then review fees, payout and shipping before you confirm the sale.",
   "marketplace.features.offers.ui.offerMatchListPage.add.to.sell.list": "Add to Sell List",
   "marketplace.features.offers.ui.offerMatchListPage.actions": "Actions",
   "marketplace.features.offers.ui.offerMatchListPage.at.or.above.ask": "At or above your price",

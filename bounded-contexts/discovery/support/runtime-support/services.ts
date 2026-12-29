@@ -25,6 +25,7 @@ import {
   discoverySearchEmbeddingEnrichmentEnabled,
   discoverySearchRescueEnabled,
 } from "../../features/search/domain/embedding-rollout";
+import { createQueryEmbeddingBudget } from "../../features/search/domain/query-embedding-budget";
 import { createQueryEmbeddingCache } from "../../features/search/domain/query-embedding-cache";
 import { queryVocabularyPolicy } from "../../features/search/domain/query-vocabulary-policy";
 import {
@@ -64,6 +65,7 @@ export type DiscoveryHostPorts = Readonly<{
     DiscoverySearchRetrievalOptions,
     "recordSearchQuery" | "recordQueryEmbeddingLoad" | "recordSearchRetrievalFailure"
   >;
+  searchFacetCache?: DiscoverySearchRetrievalOptions["facetCache"];
   rateLimitPolicyResolver?: RateLimitRuleResolver;
 }>;
 
@@ -141,6 +143,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
           maxEntries: embeddingConfig?.queryCacheMaxEntries,
           ttlMs: embeddingConfig?.queryCacheTtlMs,
           timeoutMs: embeddingConfig?.queryTimeoutMs,
+          budget: createQueryEmbeddingBudget(),
         })
       : undefined,
     rescueEnabled:
@@ -148,6 +151,7 @@ export function createDiscoveryServices(pool: PgTransactionalPool, ports: Discov
       discoverySearchRescueEnabled({
         [DISCOVERY_SEARCH_RESCUE_ENV_VAR]: embeddingConfig?.rescueValue ?? undefined,
       }),
+    facetCache: ports.searchFacetCache,
     recordSearchQuery: ports.searchTelemetry?.recordSearchQuery,
     recordQueryEmbeddingLoad: ports.searchTelemetry?.recordQueryEmbeddingLoad,
     recordSearchRetrievalFailure: ports.searchTelemetry?.recordSearchRetrievalFailure,

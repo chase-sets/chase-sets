@@ -2,7 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { inventoryMutationFingerprint } from "../../../support/runtime-support/mutation-intent";
 import { parseImportCsv, type ImportCsvRow } from "../domain/csv";
-import { checkEbayImportConflicts } from "../domain/ebay-import-conflicts";
+import { checkEbayImportConflicts, rowSlab } from "../domain/ebay-import-conflicts";
 import {
   getInventoryImportSourceAdapter,
   hasTcgplayerLiveColumns,
@@ -33,7 +33,12 @@ const valueKeys = new Set([
   "sourcePriceAmount",
   "sourceQuantity",
   "storageLocation",
+  "namesOneCard",
+  "ebayGrader",
+  "ebayCertificate",
 ]);
+/** Read from a stored row, but not written yet: a release before this one refuses a row that has them. */
+const certificateKeys = new Set(["ebayGrader", "ebayCertificate"]);
 const liveEvidenceKeys = new Set([
   "tcgplayerSku",
   "tcgplayerProductId",
@@ -225,9 +230,12 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
     (row.externalReference?.providerKey === "tcgplayer" || row.values.importSkipReason !== undefined);
   const values = Object.fromEntries(
     Object.entries({ ...row.rawRow, ...row.values })
-      .filter(([key]) => isValueKey(key, live))
+      .filter(([key]) => isValueKey(key, live) && !certificateKeys.has(key))
       .map(([key, text]) => [key, safeText(text)]),
   );
+  // The grader and certificate number are not kept, only that this row had both. A file can't say so itself.
+  if (rowSlab(row.values)) values.namesOneCard = "true";
+  else delete values.namesOneCard;
   const externalReferences = row.externalReferences.map((reference) => ({
     providerKey: safeText(reference.providerKey),
     externalKey: safeText(reference.externalKey),
@@ -240,12 +248,6 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
   }));
   for (const [key, text] of Object.entries(row.rawRow)) {
     const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (
-      ["storagelocation", "storagelocationname", "location", "locationname"].includes(normalized) &&
-      !values.storageLocation
-    ) {
-      values.storageLocation = safeText(text);
-    }
     if (
       ["condition", "form"].includes(normalized) &&
       text.trim() &&
@@ -274,6 +276,17 @@ export function sanitizeInventoryImportLegacyRow(sourceKey: InventoryImportSourc
   return readInventoryImportSnapshotRow(safeRow(normalized)).rawRow;
 }
 
+/** Rows an old adapter normalized kept a location's name only in their raw columns. */
+function retainedLocationName(rawRow: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  const named = Object.entries(rawRow).find(
+    ([key, text]) =>
+      ["storagelocation", "storagelocationname", "location", "locationname"].includes(
+        key.toLowerCase().replace(/[^a-z0-9]/g, ""),
+      ) && text.trim(),
+  );
+  return named ? { storageLocation: named[1] } : {};
+}
+
 export function prepareInventoryImportLegacySnapshot(
   input: InventoryImportSnapshotInput,
   normalizedRows?: readonly NormalizedInventoryImportRow[],
@@ -293,6 +306,7 @@ export function prepareInventoryImportLegacySnapshot(
     const rows = normalizedRows.map((row) =>
       safeRow({
         ...row,
+        values: { ...retainedLocationName(row.rawRow ?? row.values), ...row.values },
         rawRow: row.rawRow ?? row.values,
         externalReferences: row.externalReferences ?? (row.externalReference ? [row.externalReference] : []),
         selectedOptionCandidates: row.selectedOptionCandidates ?? [],

@@ -28,23 +28,6 @@
 .field {
   gap: var(--space-1);
 }
-.back {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  gap: var(--space-1);
-  min-height: var(--control-height);
-  font-size: 0.875rem;
-  font-weight: 600;
-  text-decoration: none;
-}
-.back svg {
-  width: 1rem;
-}
-.title {
-  font: 600 clamp(1.625rem, 4vw, 2.25rem) / 1.15 var(--font-display);
-  letter-spacing: -0.04em;
-}
 .muted {
   color: var(--color-text-secondary);
   font-size: 0.9375rem;
@@ -52,11 +35,6 @@
 .stock {
   font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
-}
-.warning {
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
 }
 /* What is wrong with a count has the whole row to say it in, under the row. */
 .wrong {
@@ -185,7 +163,7 @@
   box-shadow: var(--shadow-sm);
 }
 /* A field reached by keyboard is never under that bar, nor a fold's title brought into view. */
-.form :is(input, select, summary, summary *, a, .pager button) {
+.form :is(input, select, summary, summary *, a, .find button, .pager button) {
   scroll-margin-block-end: calc(
     var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--control-height) + 2 * var(--space-4)
   );

@@ -5,7 +5,7 @@ use corten::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use platform::receipt::Receipt;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::api::{ApiError, Caller, Method, segment};
 
@@ -16,6 +16,11 @@ pub const CONTEXT: &str = "identity";
 pub struct List<T> {
     pub items: Vec<T>,
     pub total: u64,
+    /// What Identity left out of a list of memberships for the viewer: `member_contacts` (other
+    /// people's emails, and with `former_members` the people who were removed) and `former_members`
+    /// (at least their emails).
+    #[serde(default)]
+    pub withheld: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
@@ -212,9 +217,18 @@ pub struct Hub {
     pub api_key_total: Option<u64>,
     #[serde(default)]
     pub active_api_key_total: Option<u64>,
+    /// The parts Identity left out because the viewer may not see them: `member_contacts`,
+    /// `invitations`, `api_keys`, `former_members`.
+    #[serde(default)]
+    pub withheld: Vec<String>,
 }
 
 impl Hub {
+    /// Whether Identity left `part` out for this viewer, so an empty list says nothing about the account.
+    pub fn withholds(&self, part: &str) -> bool {
+        self.withheld.iter().any(|named| named == part)
+    }
+
     /// How many people are on the team: the memberships and the pending invitations.
     pub fn team_count(&self) -> u64 {
         let pending = self.invitations.iter().filter(|i| i.status == "pending").count() as u64;
@@ -231,6 +245,22 @@ impl Hub {
 /// How many there are in all when a list shows only some of them.
 pub fn beyond(shown: usize, total: Option<u64>) -> Option<u64> {
     total.filter(|total| *total > shown as u64)
+}
+
+/// What a seller still has to ship (Fulfillment's `UnshippedOrders`): counts only.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct Unshipped {
+    /// Each channel with orders to ship.
+    pub channels: Vec<ChannelOrders>,
+    /// Shipments of Chase Sets orders that have not left.
+    pub shipments: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ChannelOrders {
+    pub provider_key: String,
+    pub orders: u64,
 }
 
 /// The records a workspace read includes even beyond its first page (`AccountAccessHubFocus`):
@@ -318,6 +348,56 @@ pub async fn hub(caller: &Caller<'_>, id: &str, focus: &Focus) -> Result<Hub, Ap
     caller.read(&format!("/api/identity/access-hub/accounts/{}{}", segment(id), focus.query()), CONTEXT).await
 }
 
+/// What the account still has to ship, for a platform admin about to close it
+/// (`GET /api/marketplace/operations/accounts/{id}/unshipped-orders`).
+pub async fn unshipped(caller: &Caller<'_>, id: &str) -> Result<Unshipped, ApiError> {
+    caller.read(&format!("/api/marketplace/operations/accounts/{}/unshipped-orders", segment(id)), "fulfillment").await
+}
+
+/// Whether a seller can confirm a sale from their Sell List: the label choice in the shipping setup
+/// they saved, and which choices are on.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct Shipping {
+    /// `prepaid-label` or `seller-label-later`, or none before the seller saves a setup.
+    pub label_preference: Option<String>,
+    /// None until shipping is first turned on, for both choices: by itself when an active account's
+    /// seller saves a setup, or by an admin.
+    pub support: Option<ShippingSupport>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "kebab-case")]
+pub struct ShippingSupport {
+    pub prepaid_label: String,
+    pub seller_label_later: String,
+}
+
+impl Shipping {
+    /// Whether this label choice is on.
+    pub fn is_on(&self, choice: &str) -> bool {
+        self.support.as_ref().is_some_and(|support| {
+            let state = if choice == "prepaid-label" { &support.prepaid_label } else { &support.seller_label_later };
+            state == "enabled"
+        })
+    }
+}
+
+/// An account's shipping, for a platform admin
+/// (`GET /api/marketplace/operations/accounts/{id}/seller-shipping-support`). It is read from the
+/// record itself, so it needs no receipt after a change.
+pub async fn shipping(caller: &Caller<'_>, id: &str) -> Result<Shipping, ApiError> {
+    caller.read(&format!("/api/marketplace/operations/accounts/{}/seller-shipping-support", segment(id)), "fulfillment").await
+}
+
+/// Turns shipping on, or one label choice on or off, with the reason it is audited with
+/// (`POST /api/marketplace/operations/seller-shipping-support`).
+pub async fn change_shipping(caller: &Caller<'_>, body: &Value) -> Result<(), ApiError> {
+    let req = caller.request(Method::POST, "/api/marketplace/operations/seller-shipping-support", "fulfillment").json(body);
+    let (_, _): (Value, _) = caller.write(req).await?;
+    Ok(())
+}
+
 /// A write under `/api/identity` (`rest`, its segments already escaped): its receipt.
 pub async fn write(caller: &Caller<'_>, method: Method, rest: &str, body: Option<&Value>) -> Result<Option<Receipt>, ApiError> {
     let mut req = caller.request(method, &format!("/api/identity{rest}"), CONTEXT);
@@ -326,6 +406,17 @@ pub async fn write(caller: &Caller<'_>, method: Method, rest: &str, body: Option
     }
     let (_, receipt): (Value, _) = caller.write(req).await?;
     Ok(receipt)
+}
+
+/// Ask Auth to email an invitation's acceptance link
+/// (`POST /api/auth/invitations/acceptance-link/request`). `caller` carries the receipt of the
+/// write that saved the invitation, which Auth waits for, and the browser's address, which Auth
+/// limits these by.
+pub async fn invitation_link(caller: &Caller<'_>, invitation: &str) -> Result<(), ApiError> {
+    let body = json!({ "invitationId": invitation, "landingPath": format!("/invite/{}", segment(invitation)) });
+    let req = caller.request(Method::POST, "/api/auth/invitations/acceptance-link/request", "auth").json(&body);
+    let (_, _): (Value, _) = caller.write(req).await?;
+    Ok(())
 }
 
 /// A key's create or rotate: its one-time secret and the receipt. An answer without the secret

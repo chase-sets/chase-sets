@@ -1,7 +1,8 @@
 /* A label batch's labels and packing slips. On screen: what is ready, each package's label in
    package order, the slip size and Print, then each slip as a white sheet the shape of its paper.
    On a phone the sheets fill the width and the addresses stack. Printed, only the slips are left,
-   each a page of its own size: US letter or a 4x6 thermal label. Sheet colors are the paper's. */
+   each a page of its own size: US letter or a 4x6 thermal label. Sheet colors are the paper's: its
+   `data-theme="light"` gives a sheet the light palette on screen too. */
 .page,
 .screen,
 .panel {
@@ -10,10 +11,6 @@
   min-width: 0;
   align-content: start;
   overflow-wrap: anywhere;
-}
-.title {
-  margin: 0;
-  font: 600 1.75rem/1.2 var(--font-display);
 }
 .screen p {
   margin: 0;
@@ -28,10 +25,6 @@
   border-radius: var(--radius-lg);
   padding: var(--space-4);
   background: var(--color-surface);
-}
-.panel h2 {
-  margin: 0;
-  font: 600 1.15rem/1.4 var(--font-display);
 }
 .test {
   margin: 0;
@@ -76,6 +69,16 @@
 }
 .void {
   padding-block-end: var(--space-2);
+}
+.reasons {
+  display: grid;
+  margin: 0 0 var(--space-3);
+  border: 0;
+  padding: 0;
+}
+.reasons legend {
+  padding: 0;
+  font-weight: 600;
 }
 .void-body {
   display: grid;
@@ -200,19 +203,6 @@
   display: grid;
   gap: var(--space-2);
   flex-basis: 100%;
-}
-.warning {
-  display: grid;
-  gap: var(--space-2);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  background: var(--color-warning-soft);
-}
-.warning ul {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding-inline-start: 1.25rem;
 }
 .ship {
   scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));

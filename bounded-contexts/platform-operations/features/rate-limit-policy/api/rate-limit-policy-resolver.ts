@@ -33,8 +33,3 @@ export function createRateLimitPolicyResolver(
     return applyRateLimitPolicy(resolved.value, surface, defaults);
   };
 }
-
-/** Used by consuming contexts' standalone/test composition when Platform Operations is not mounted. */
-export function createNoopRateLimitPolicyResolver(): RateLimitRuleResolver {
-  return async (_surface: string, defaults: RateLimitRule): Promise<RateLimitRule> => defaults;
-}

@@ -24,6 +24,11 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.route.integration.job.invalid.action": "Unknown integration job action.",
   "catalog.features.sourceObservations.api.route.sync.run.busy":
     "Another request is starting this sync. Try again shortly.",
+  "catalog.features.sourceObservations.api.route.import.again.invalid": "importAgain must be true or false.",
+  "catalog.features.sourceObservations.api.route.import.again.credit.limit.required":
+    "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.",
+  "catalog.features.sourceObservations.api.route.previewed.at.required":
+    "previewedAt is required to import again. Send the time the set was read.",
   "catalog.features.sourceObservations.api.route.integration.job.lifecycle.unsupported":
     "Integration job lifecycle command is not available for this job state.",
   "catalog.features.sourceObservations.api.route.integration.job.not.found": "Integration job was not found.",
@@ -55,7 +60,7 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.setNamesProductLineMismatch":
     "The accepted mapping does not match the qualified TCGplayer product line.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.sealedCoordinatesUnavailable":
-    "The accepted sealed mapping does not resolve to one qualified TCGplayer set.",
+    "The accepted mapping does not resolve to one qualified TCGplayer set.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.providerAdapterMissing":
     "No provider adapter is registered for {providerKey}.",
   "catalog.features.sourceObservations.api.catalogSyncScopePlanner.credentialReadinessUnavailable":
@@ -80,6 +85,8 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
     "Provider observations disagree about {field}.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.imageSourceDiffers":
     "Provider image URLs differ; keep image choice reviewable before promotion.",
+  "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.warning.sharedExternalCatalogItemReference":
+    "The provider gives {providerKey} id {externalKey} to more than one card, so it is left off this candidate.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.mergeIdentityMismatch":
     "Exact external reference matched observations with different merge identities.",
   "catalog.features.sourceObservations.api.catalogMergeCandidateMatcher.conflict.repeatedExternalCatalogItemReference":

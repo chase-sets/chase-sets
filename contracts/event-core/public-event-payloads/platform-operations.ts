@@ -5,11 +5,13 @@
 // Operations hosts that aggregate), and the `experience.platform-feedback.*` map.
 import type { JsonValue } from "../../primitives/json";
 import {
+  parseAccountId,
+  parseListingId,
   parseStrictTypedUlid,
+  parseUserId,
   type AccountId,
   type ListingId,
   type ReportedContentActionId,
-  type TypedUlid,
   type UserId,
   type OrderId,
   type SupportRequestId,
@@ -115,7 +117,7 @@ export function parsePlatformOperationsReportedContentActionRecordedPayload(
   ) {
     throw new Error(`Reported Content action audit requires exactly: ${reportedContentActionRecordedKeys.join(", ")}.`);
   }
-  const actionId = reportedContentTypedUlid(input.actionId, "rca", "action id");
+  const actionId = reportedContentId(input.actionId, (id) => parseStrictTypedUlid(id, "rca"), "action id");
   const targetType = input.targetType;
   if (!isPlatformOperationsReportedContentTargetType(targetType)) {
     throw new Error("Reported Content action target type is not supported.");
@@ -124,7 +126,7 @@ export function parsePlatformOperationsReportedContentActionRecordedPayload(
     throw new Error("Reported Content action target id must be a nonempty, unpadded string.");
   }
   const targetId =
-    targetType === "account-profile" ? reportedContentTypedUlid(input.targetId, "acc", "target id") : input.targetId;
+    targetType === "account-profile" ? reportedContentId(input.targetId, parseAccountId, "target id") : input.targetId;
   if (!isPlatformOperationsReportedContentActionFor(targetType, input.action)) {
     throw new Error("Reported Content action is not valid for its target type.");
   }
@@ -152,16 +154,12 @@ export function parsePlatformOperationsReportedContentActionRecordedPayload(
   } as PlatformOperationsReportedContentActionRecordedPayload;
 }
 
-function reportedContentTypedUlid<Prefix extends string>(
-  value: unknown,
-  prefix: Prefix,
-  label: string,
-): TypedUlid<Prefix> {
+function reportedContentId<Id extends string>(value: unknown, parse: (value: string) => Id, label: string): Id {
   try {
     if (typeof value !== "string") throw new Error();
-    return parseStrictTypedUlid(value, prefix);
+    return parse(value);
   } catch {
-    throw new Error(`Reported Content action ${label} must be a canonical '${prefix}_' ULID.`);
+    throw new Error(`Reported Content action ${label} is not one its owner can hold.`);
   }
 }
 
@@ -220,8 +218,8 @@ export function parsePlatformOperationsListingRemovalDirectedPayload(
   }
   return {
     actionId: parseStrictTypedUlid(input.actionId, "rca"),
-    listingId: parseStrictTypedUlid(input.listingId, "lst"),
-    operatorUserId: input.operatorUserId === null ? null : parseStrictTypedUlid(input.operatorUserId, "usr"),
+    listingId: parseListingId(input.listingId),
+    operatorUserId: input.operatorUserId === null ? null : parseUserId(input.operatorUserId),
     directedAt: input.directedAt,
   };
 }

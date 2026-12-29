@@ -164,7 +164,7 @@
         "marketplace.listing.operator-unlisted"
       ],
       "streamPrefixes": "<undefined>",
-      "order": 60
+      "order": 59
     },
     {
       "subscriptionName": "platform-operations.reported-content-queue-projection",
@@ -189,7 +189,7 @@
         "platform-operations.reported-content.acknowledged"
       ],
       "streamPrefixes": "<undefined>",
-      "order": 61
+      "order": 59
     },
     {
       "subscriptionName": "platform-operations.risk-alert-queue-projection",
@@ -809,7 +809,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 60
+      "order": 59
     },
     {
       "subscriptionName": "platform-operations.reported-content-queue-projection",
@@ -833,7 +833,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 61
+      "order": 59
     },
     {
       "subscriptionName": "platform-operations.risk-alert-queue-projection",

@@ -1,9 +1,12 @@
 use corten::{prelude::*, view::AttrValue};
-use platform::ui::table::{CellLabel, TableLayout};
+use platform::{
+    heading::{PageTitle, PartTitle},
+    ui::table::{CellLabel, TableLayout},
+};
 
 use super::{
     Draft, StatusPill,
-    dialog::{CatalogDialog, OptionForm, Trigger},
+    dialog::{CatalogDialog, OptionForm, Refusal, RuleNames, Trigger, applies},
     ids,
     list_page::{Empty, Table},
 };
@@ -27,7 +30,7 @@ pub fn DetailPage<'a, C: Render>(p: Pilot, list: &'a str, list_label: &'a str, n
                 <li aria-current="page">{name}</li>
             </ol>
         </nav>
-        <h1 class={Title}>{name}</h1>
+        <h1 class={(PageTitle {}, Apart)}>{name}</h1>
         {children}
     }
 }
@@ -58,14 +61,16 @@ pub fn KeyValues<'a>(items: &'a [(&'a str, String)]) -> impl Render {
 pub fn Part<'a, C: Render>(title: &'a str, description: &'a str, children: C) -> impl Render {
     html! {
         <section class={Part}>
-            <h2 class={PartTitle}>{title}</h2>
-            <p class={Muted}>{description}</p>
+            <h2 class={PartTitle {}}>{title}</h2>
+            if !description.is_empty() {
+                <p class={Muted}>{description}</p>
+            }
             {children}
         </section>
     }
 }
 
-/// A status change the record's status allows (`Transition` in lifecycle-controls.tsx).
+/// A status change the record's status allows.
 #[derive(Clone, Copy)]
 pub struct Transition {
     pub action: &'static str,
@@ -88,19 +93,25 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
     let f = ActionInput::FIELDS;
     html! {
         <form class={Lifecycle} id={id} method="post" action={action} data-patch>
-            {errors.form_message()}
+            <Refusal errors={errors} />
             <input type="hidden" name={f.status} value={status}>
             <StatusPill status={status} toned />
             for step in transitions {
                 if step.confirm {
                     let dialog = super::id_with(&id, &format!("-{}", step.action));
                     let title = t.lifecycle_confirm_action_title(step.label).to_string();
-                    <button type="button" class={small::destructive()} command="show-modal" commandfor={&dialog}>
+                    // Only a draft can be archived without ever having been published.
+                    let draft = status == "draft" && step.action == "archive";
+                    <button type="button" class={small::outline()} command="show-modal" commandfor={&dialog}>
                         {step.label}
                     </button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
-                        <h3>{&title}</h3>
-                        <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
+                        <h3 class={PartTitle {}}>{&title}</h3>
+                        if draft {
+                            <p>{t.lifecycle_confirm_archive_draft()}</p>
+                        } else {
+                            <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
+                        }
                         <div class={Buttons}>
                             <button type="button" class={small::outline()} command="close" commandfor={&dialog}>
                                 {t.lifecycle_cancel()}
@@ -153,7 +164,7 @@ pub fn RemoveForm<'a, I: Id + AttrValue + Copy>(id: I, action: &'a str, label: &
     html! {
         <form class={Inline} id={id} method="post" action={action} data-patch>
             {errors.form_message()}
-            <button type="submit" class={small::destructive()}>{label}</button>
+            <button type="submit" class={small::outline()}>{label}</button>
         </form>
     }
 }
@@ -169,7 +180,7 @@ pub fn Opener<'a>(action: &'a str, after_write: Option<&'a str>, label: &'a str)
             if let Some(after_write) = after_write {
                 <input type="hidden" name={f.after_write} value={after_write}>
             }
-            <button type="submit" class={small::primary()}>{label}</button>
+            <button type="submit" class={small::outline()}>{label}</button>
         </form>
     }
 }
@@ -179,6 +190,7 @@ pub fn OptionTable<'a>(
     t: Cat,
     p: Pilot,
     dimension: &'a DimensionDetail,
+    names: &'a RuleNames,
     editing: Option<&'a (String, Draft<OptionInput>)>,
     refused: Option<&'a (String, Errors)>,
     open: Option<&'a str>,
@@ -188,6 +200,7 @@ pub fn OptionTable<'a>(
         t.dimension_label(),
         t.dimension_numeric_value(),
         t.dimension_order(),
+        p.catalog_applies(),
         t.dimension_status(),
         t.dimension_actions(),
     ];
@@ -198,11 +211,19 @@ pub fn OptionTable<'a>(
         } else {
             <Table label={&label} head={&head} all={None} layout={TableLayout::Stack}>
                 for option in &dimension.options {
-                    <OptionRow t={t} dimension={dimension} option={option} refused={refused} />
+                    <OptionRow t={t} p={p} dimension={dimension} option={option} names={names} refused={refused} />
                 }
             </Table>
             for option in &dimension.options {
-                <OptionDialog p={p} t={t} dimension={dimension} option={option} editing={editing} open={open} />
+                <OptionDialog
+                    p={p}
+                    t={t}
+                    dimension={dimension}
+                    option={option}
+                    names={names}
+                    editing={editing}
+                    open={open}
+                />
             }
         }
     }
@@ -218,6 +239,7 @@ pub fn OptionDialog<'a>(
     p: Pilot,
     dimension: &'a DimensionDetail,
     option: &'a DimensionOption,
+    names: &'a RuleNames,
     editing: Option<&'a (String, Draft<OptionInput>)>,
     open: Option<&'a str>,
 ) -> impl Render {
@@ -237,7 +259,15 @@ pub fn OptionDialog<'a>(
                 open={came_back.is_some() || open == Some(option_id)}
                 close={p.catalog_close()}
             >
-                <OptionForm t={t} id={&ids::option_form(option_id)} action={&edit} add={false} form={&draft} />
+                <OptionForm
+                    t={t}
+                    p={p}
+                    id={&ids::option_form(option_id)}
+                    action={&edit}
+                    add={false}
+                    form={&draft}
+                    names={names}
+                />
             </CatalogDialog>
         }
     }
@@ -247,8 +277,10 @@ pub fn OptionDialog<'a>(
 #[component(css = DetailPage)]
 pub fn OptionRow<'a>(
     t: Cat,
+    p: Pilot,
     dimension: &'a DimensionDetail,
     option: &'a DimensionOption,
+    names: &'a RuleNames,
     refused: Option<&'a (String, Errors)>,
 ) -> impl Render {
     let id = dimension.dimension.dimension_id.as_str();
@@ -274,6 +306,10 @@ pub fn OptionRow<'a>(
             <td>
                 <CellLabel>{t.dimension_order()}</CellLabel>
                 {option.display_order}
+            </td>
+            <td>
+                <CellLabel>{p.catalog_applies()}</CellLabel>
+                {applies(p, names, &option.applies_when)}
             </td>
             <td>
                 <CellLabel>{t.dimension_status()}</CellLabel>

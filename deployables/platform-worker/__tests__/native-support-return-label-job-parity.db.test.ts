@@ -561,21 +561,24 @@ it.skipIf(!config)(
             } as never,
           });
       };
+      const labelled = (mode: string) => (id: string) => ({
+        type: "MarkReturnShipmentLabelReady",
+        carrierName: "USPS",
+        trackingIdentifier: "9400" + id,
+        labelProviderReference: "pl_" + id,
+        labelDocumentUrl: "https://labels.example.test/1.pdf",
+        postageProviderName: "easypost",
+        postageProviderMode: mode,
+        postageProviderShipmentId: "eps_" + id,
+        postageProviderLabelId: "pl_" + id,
+        postageAmountCents: 499,
+        postageCurrency: "USD",
+        readyAt: at,
+      });
       const steps = {
-        ready: (id: string) => ({
-          type: "MarkReturnShipmentLabelReady",
-          carrierName: "USPS",
-          trackingIdentifier: "9400" + id,
-          labelProviderReference: "pl_" + id,
-          labelDocumentUrl: "https://labels.example.test/1.pdf",
-          postageProviderName: "easypost",
-          postageProviderMode: "test",
-          postageProviderShipmentId: "eps_" + id,
-          postageProviderLabelId: "pl_" + id,
-          postageAmountCents: 499,
-          postageCurrency: "USD",
-          readyAt: at,
-        }),
+        ready: labelled("test"),
+        /** With a label another postage account bought. */
+        elsewhere: labelled("production"),
         failed: () => ({
           type: "RecordReturnShipmentLabelPurchaseFailed",
           failureReason: "unsupported-parcel",
@@ -828,6 +831,12 @@ it.skipIf(!config)(
         easypost.says({ ...refunds("down"), "GET eps_custody": refund("custody", "submitted") });
         await both("g-again");
         await settled();
+        // Only the account that bought a label can be asked for its money, so another one asks nothing and tries again.
+        await returns("elsewhere", ["elsewhere"]);
+        await asks("elsewhere", "void");
+        await both("g-elsewhere");
+        note("g-open", await open());
+        await settled();
         console.info("g: voids");
 
         // A void waits until its case's label is settled.
@@ -936,17 +945,29 @@ it.skipIf(!config)(
         await alone("l-after");
         console.info("l: answers nobody has");
 
-        // The native job says once that a label was bought for a return cancelled meanwhile.
+        // The native job says once that a label was bought for a return cancelled meanwhile, and leaves it to the purchase
+        // reconciliation, which gives it back.
         await cases("left");
         await asks("left");
         const cancels = () => command("left", steps.cancelled(), [ours]);
         easypost.says({ ...sells("left"), "POST eps_left/buy": { ...bought("left"), first: cancels } });
         await alone("m-left");
-        const [purchased] = await all(
-          native,
-          "SELECT status FROM fulfillment_return_shipment_label_operations WHERE return_shipment_id='rsh_left'",
+        const standing = async () =>
+          (
+            await all(
+              native,
+              "SELECT operation_kind||':'||status AS standing FROM fulfillment_return_shipment_label_operations WHERE return_shipment_id='rsh_left' ORDER BY 1",
+            )
+          )
+            .map((row) => row.standing)
+            .join(" ");
+        note("m-left-operations", await standing());
+        await native.query(
+          "UPDATE fulfillment_return_shipment_label_operations SET updated_at=now()-interval '6 minutes' WHERE return_shipment_id='rsh_left'",
         );
-        note("m-left-purchase", String(purchased?.status));
+        easypost.says({ "GET left": bought("left"), ...refunds("left") });
+        await alone("m-given-back", "reconciliation");
+        note("m-left-operations", await standing());
         console.info("m: cancelled while the label is bought");
       });
       // Every request named the account, and said nothing else.
@@ -979,6 +1000,8 @@ const RECEIPTS: string[] = [
   "g-cancelled=ran 8 5 2 rejected:void:refund-refused down:void:carrier-refused-500 custody:void:record-refused | rejected:void:refused down:void:error custody:void:error | GET eps_taken, POST eps_taken/refund, GET eps_before, GET eps_rejected, POST eps_rejected/refund, GET eps_down, GET eps_custody, POST eps_custody/refund | taken+label-voided before+label-voided",
   "g-open=custody:void:1:1 down:void:1:1",
   "g-again=ran 2 1 1 custody:void:record-refused | custody:void:error | GET eps_custody, GET eps_down, POST eps_down/refund | down+label-voided",
+  "g-elsewhere=ran 1 0 0 elsewhere:void:postage-account-changed | elsewhere:void:error |  | ",
+  "g-open=elsewhere:void:1:1",
   "h-crossed=ran 2 2 2 | - | new crossed, POST eps_crossed/buy, GET eps_crossed, POST eps_crossed/refund | crossed+requested crossed+label-ready crossed+label-voided",
   "h-open=held:issue:0:5 held:void:0:due",
   "i-ten=ran 10 10 0 | - |  | ",
@@ -997,5 +1020,7 @@ const RECEIPTS: string[] = [
   "l-slow=ran 1 1 1 | new slow, POST eps_slow/buy",
   "l-after=ran 1 1 1 | new after, POST eps_after/buy | slow+requested slow+label-ready after+requested after+label-ready | ",
   "m-left=ran 1 0 0 left:issue:label-left-over | new left, POST eps_left/buy | left+requested | ",
-  "m-left-purchase=succeeded",
+  "m-left-operations=purchase-label:provider-succeeded",
+  "m-given-back=ran 1 1 1 | GET left, GET eps_left, POST eps_left/refund |  | ",
+  "m-left-operations=orphan-label-void:provider-succeeded purchase-label:succeeded",
 ];

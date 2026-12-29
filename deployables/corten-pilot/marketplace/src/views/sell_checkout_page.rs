@@ -13,11 +13,13 @@
 //! form with the same form to send again, and holds the form's buttons (marketplace's
 //! `SellListAttemptBoundary`).
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
     buttons::{outline, primary},
+    callout::{Callout, CalloutApart},
+    heading::{BackLink, Eyebrow, HeadRow, HeadStack, PageTitle, PartTitle},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -31,10 +33,11 @@ use crate::{
     api::{SaleEstimateLine, SavedAddress, SellListConfirmation, SellListRow},
     app::url,
     cart_attempt::State as Attempted,
-    sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values},
+    clock::Clock,
+    sell_checkout::{Attempt, DRAWN_ADDRESS, Errors, LineResult, MANUAL, Payout, Place, Recovery, Screen, Shipping, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
-    views::{on_marketplace, product_options::options_text},
+    views::{on_public, product_options::options_text},
 };
 
 /// The page's one form.
@@ -70,7 +73,6 @@ fn line_payout(t: SellCheckoutMsg, estimate: Option<&SaleEstimateLine>) -> Money
 /// The words that differ between an account's page and a guest's.
 #[derive(Clone, Copy)]
 struct Words {
-    eyebrow: &'static str,
     title: &'static str,
     description: &'static str,
     back_to_sell_list: &'static str,
@@ -121,7 +123,6 @@ impl Words {
     fn of(t: SellCheckoutMsg, p: Pilot, account: bool) -> Self {
         if account {
             Words {
-                eyebrow: t.signed_eyebrow(),
                 title: t.signed_title(),
                 description: p.sale_review_description(),
                 back_to_sell_list: t.signed_back_to_sell_list(),
@@ -167,7 +168,6 @@ impl Words {
             }
         } else {
             Words {
-                eyebrow: t.guest_eyebrow(),
                 title: t.guest_title(),
                 description: t.guest_description(),
                 back_to_sell_list: t.guest_back_to_sell_list(),
@@ -278,35 +278,40 @@ fn refused(errors: &Errors, fields: &[&str]) -> bool {
 pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen: &'a Screen) -> impl Render {
     let w = Words::of(t, p, screen.account);
     let total = estimated(t, screen.payout_cents());
-    let blocked = screen.recovery.is_some() || screen.attempt.is_some();
+    // What the seller has to do about shipping first, once nothing else comes before it.
+    let shipping =
+        screen.shipping.as_ref().filter(|shipping| shipping.stops() && screen.recovery.is_none() && screen.attempt.is_none());
+    let blocked = screen.recovery.is_some() || screen.attempt.is_some() || shipping.is_some();
+    // While something else has to happen first, that step leads and this button is not filled.
+    let confirm = move || if blocked { outline() } else { primary() };
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
     let count = t.signed_summary_count(quantity).to_string();
     let back = url::SellList::PATH;
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{w.eyebrow}</p>
-                <h1 class={Title}>{w.title}</h1>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                <BackLink href={back} label={w.back_to_sell_list} />
+                <h1 class={PageTitle {}}>{w.title}</h1>
                 // A confirm not known to have finished may already have sold something, so neither this
                 // nor the summary says that nothing is sold yet.
                 if screen.attempt.is_none() {
                     <p class={Muted}>{w.description}</p>
                 }
             </div>
-            <p class={Row}>
-                <a class={outline()} href={back}>{w.back_to_sell_list}</a>
-                <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
-            </p>
+            <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
         </header>
         if let Some(attempt) = &screen.attempt {
             <AttemptBanner s={s} p={p} screen={screen} attempt={attempt} />
         }
         if let Some(recovery) = &screen.recovery {
-            <div class={Banner} data-tone="warning" role="status">
+            <div class={(Callout::WARNING, CalloutApart {})} role="status">
                 <p class={Strong}>{recovery_title(t, screen.account, recovery)}</p>
                 <p>{recovery_description(t, screen.account, recovery)}</p>
                 <p><a class={primary()} href={back}>{w.review_sell_list}</a></p>
             </div>
+        }
+        if let Some(shipping) = shipping {
+            <ShippingFirst t={t} p={p} shipping={shipping} again={&review_address(screen)} />
         }
         <div class={Layout}>
             <div class={Main}>
@@ -326,9 +331,16 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         value={screen.readiness.as_ref().map_or("", |r| r.source_revision.as_str())}
                     >
                     if let Some(message) = screen.errors.get("form") {
-                        <div class={Banner} data-tone="danger" role="alert">
+                        <div class={(Callout::DANGER, CalloutApart {})} role="alert">
                             <p class={Strong}>{w.fix_details}</p>
                             <p>{message}</p>
+                        </div>
+                    }
+                    if let Some(message) = screen.errors.get("shipping").filter(|_| shipping.is_none()) {
+                        <div class={(Callout::DANGER, CalloutApart {})} role="alert">
+                            <p class={Strong}>{p.sale_review_shipping_differs_title()}</p>
+                            <p>{message}</p>
+                            <p><a class={outline()} href={url::ShippingSetup::PATH}>{p.sale_review_shipping_change()}</a></p>
                         </div>
                     }
                     if screen.account {
@@ -337,7 +349,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         <GuestSections t={t} w={w} screen={screen} />
                     }
                     <section class={(Card, Section)} aria-labelledby="sell-checkout-terms">
-                        <h2 id="sell-checkout-terms" class={PartTitle}>{w.terms_title}</h2>
+                        <h2 id="sell-checkout-terms" class={PartTitle {}}>{w.terms_title}</h2>
                         <p class={Hint}>{w.terms_description}</p>
                         <label class={Check}>
                             <input
@@ -361,9 +373,9 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                     </section>
                     <section class={Policies} aria-label={t.policy_label()}>
                         <p class={Row}>
-                            <a href={on_marketplace("/terms")}>{t.policy_terms()}</a>
-                            <a href={on_marketplace("/privacy")}>{t.policy_privacy()}</a>
-                            <a href={on_marketplace("/refunds-and-returns")}>{t.policy_refunds()}</a>
+                            <a href={on_public("/terms")}>{t.policy_terms()}</a>
+                            <a href={on_public("/privacy")}>{t.policy_privacy()}</a>
+                            <a href={on_public("/refunds-and-returns")}>{t.policy_refunds()}</a>
                         </p>
                         <p class={Hint}>{t.policy_description()}</p>
                         if !screen.account {
@@ -371,21 +383,67 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         }
                     </section>
                     <p class={(Row, Desktop)}>
-                        <button class={primary()} type="submit" disabled={blocked}>{w.review_sale}</button>
+                        <button class={confirm()} type="submit" disabled={blocked}>{w.review_sale}</button>
                         <a class={outline()} href={back}>{w.back_to_sell_list}</a>
                     </p>
                 </form>
                 <div class={Dock}>
                     <p class={Total}><span class={Big}>{&total}</span> <span class={Hint}>{w.estimated_payout}</span></p>
-                    <button class={primary()} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
+                    <button class={confirm()} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
                 </div>
             </div>
             <aside class={Aside} aria-label={w.summary_title}>
                 <div class={Card}>
-                    <h2 class={PartTitle}>{w.summary_title}</h2>
+                    <h2 class={PartTitle {}}>{w.summary_title}</h2>
                     <Summary t={t} p={p} w={w} screen={screen} total={&total} count={&count} />
                 </div>
             </aside>
+        </div>
+    }
+}
+
+/// This review's own address, which reads everything again.
+fn review_address(screen: &Screen) -> String {
+    let place = Place {
+        readiness_snapshot_id: screen.readiness.as_ref().map(|r| r.snapshot_id.clone()),
+        readiness_source_revision: screen.readiness.as_ref().map(|r| r.source_revision.clone()),
+        after_write: None,
+    };
+    url::SellCheckout { id: &screen.session_id, place }.href()
+}
+
+/// Why no sale can be confirmed yet, and the step that comes first: a shipping setup to save, one
+/// support has to turn shipping on for, or one to read again.
+#[component(css = SellCheckoutPage)]
+fn ShippingFirst<'a>(t: SellCheckoutMsg, p: Pilot, shipping: &'a Shipping, again: &'a str) -> impl Render {
+    let (title, words, href, step) = match shipping {
+        Shipping::Missing => (
+            p.sale_review_shipping_missing_title(),
+            p.sale_review_shipping_missing(),
+            url::ShippingSetup::PATH.to_owned(),
+            t.shipping_setup(),
+        ),
+        Shipping::Unknown => (
+            p.sale_review_shipping_unread_title(),
+            p.sale_review_shipping_unread(),
+            again.to_owned(),
+            p.sale_review_shipping_unread_retry(),
+        ),
+        Shipping::Waiting(_) => (
+            p.sale_review_shipping_waiting_title(),
+            p.sale_review_shipping_waiting(),
+            again.to_owned(),
+            p.sale_review_shipping_unread_retry(),
+        ),
+        Shipping::Off(_) | Shipping::Ready(_) => {
+            (p.sale_review_shipping_off_title(), p.sale_review_shipping_off(), on_public("/contact"), p.sale_review_contact())
+        }
+    };
+    html! {
+        <div class={(Callout::WARNING, CalloutApart {})} role="status">
+            <p class={Strong}>{title}</p>
+            <p>{words}</p>
+            <p><a class={primary()} href={&href}>{step}</a></p>
         </div>
     }
 }
@@ -397,7 +455,7 @@ fn AttemptBanner<'a>(s: SellListMsg, p: Pilot, screen: &'a Screen, attempt: &'a 
     let title = if attempt.state == Attempted::Partial { s.attempt_partial() } else { s.attempt_ambiguous() };
     let item = |id: &'a str| -> &'a str { screen.lines.iter().find(|l| l.line_id == id).map_or(id, |l| l.item_title.as_str()) };
     html! {
-        <div class={Banner} data-tone="warning" role="alert" tabindex="-1" autofocus>
+        <div class={(Callout::WARNING, CalloutApart {})} role="alert" tabindex="-1" autofocus>
             <p class={Strong}>{title}</p>
             if !attempt.lines.is_empty() {
                 <dl class={Facts} aria-label={p.sell_list_results()}>
@@ -513,7 +571,15 @@ fn AccountSections<'a>(t: SellCheckoutMsg, p: Pilot, w: Words, screen: &'a Scree
     let ship_open = !v.ship_from_ready()
         || refused(
             e,
-            &["shipFromName", "shipFromLine1", "shipFromCity", "shipFromState", "shipFromPostalCode", "shipFromCountry"],
+            &[
+                "shipFromName",
+                "shipFromLine1",
+                "shipFromCity",
+                "shipFromState",
+                "shipFromPostalCode",
+                "shipFromCountry",
+                "shipping",
+            ],
         );
     let payout_open = !payout.ready() || refused(e, &["payoutMethod"]);
     let label_open = refused(e, &["labelPreference"]);
@@ -533,7 +599,7 @@ fn AccountSections<'a>(t: SellCheckoutMsg, p: Pilot, w: Words, screen: &'a Scree
     let label_value = if v.label_preference == "seller-label-later" { w.label_later } else { w.label_prepaid };
     html! {
         <section class={(Card, Section)} aria-labelledby="sell-checkout-saved">
-            <h2 id="sell-checkout-saved" class={PartTitle}>{t.signed_saved_title()}</h2>
+            <h2 id="sell-checkout-saved" class={PartTitle {}}>{t.signed_saved_title()}</h2>
             <details class={Saved} open={contact_open}>
                 <summary class={SavedRow}>
                     <span class={Tight}>
@@ -636,17 +702,17 @@ fn GuestSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl R
     let e = &screen.errors;
     html! {
         <section class={(Card, Section)} aria-labelledby="sell-checkout-contact">
-            <h2 id="sell-checkout-contact" class={PartTitle}>{w.contact_title}</h2>
+            <h2 id="sell-checkout-contact" class={PartTitle {}}>{w.contact_title}</h2>
             <p class={Hint}>{w.contact_description}</p>
             <ContactFields w={w} v={v} e={e} />
         </section>
         <section class={(Card, Section)} aria-labelledby="sell-checkout-ship-from">
-            <h2 id="sell-checkout-ship-from" class={PartTitle}>{w.ship_from_title}</h2>
+            <h2 id="sell-checkout-ship-from" class={PartTitle {}}>{w.ship_from_title}</h2>
             <p class={Hint}>{w.ship_from_description}</p>
             <ShipFromFields w={w} v={v} e={e} />
         </section>
         <section class={(Card, Section)} aria-labelledby="sell-checkout-payout">
-            <h2 id="sell-checkout-payout" class={PartTitle}>{w.payout_title}</h2>
+            <h2 id="sell-checkout-payout" class={PartTitle {}}>{w.payout_title}</h2>
             <p class={Hint}>{w.payout_description}</p>
             <label class={Field}>
                 <span class={Label}>{w.payout_method}</span>
@@ -657,7 +723,7 @@ fn GuestSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl R
             <FieldError errors={e} name="payoutHandoff" />
         </section>
         <section class={(Card, Section)} aria-labelledby="sell-checkout-label">
-            <h2 id="sell-checkout-label" class={PartTitle}>{w.label_title}</h2>
+            <h2 id="sell-checkout-label" class={PartTitle {}}>{w.label_title}</h2>
             <p class={Hint}>{w.label_description}</p>
             <LabelField w={w} v={v} e={e} />
         </section>
@@ -767,6 +833,7 @@ fn ShipFromFields<'a>(w: Words, v: &'a Values, e: &'a Errors) -> impl Render {
 #[component(css = SellCheckoutPage)]
 fn SavedAddresses<'a>(t: SellCheckoutMsg, addresses: &'a [SavedAddress], chosen: &'a str) -> impl Render {
     html! {
+        <input type="hidden" name={DRAWN_ADDRESS} value={chosen}>
         <label class={Field}>
             <span class={Label}>{t.signed_saved_ship_from()}</span>
             <select name="shipFromAddressId">
@@ -852,6 +919,7 @@ pub fn SellConfirmationPage<'a>(
     t: SellCheckoutMsg,
     s: SellListMsg,
     p: Pilot,
+    clock: Clock,
     confirmation: &'a SellListConfirmation,
 ) -> impl Render {
     let summary = &confirmation.handoff_summary;
@@ -863,33 +931,31 @@ pub fn SellConfirmationPage<'a>(
         (s.page_latest_confirmation_listings_published(), summary.published_listing_count),
         (s.page_latest_confirmation_status_skipped(), summary.skipped_line_count),
     ];
-    let recorded_at = parse_timestamp(&confirmation.confirmed_at)
-        .map_or_else(|| confirmation.confirmed_at.clone(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
+    let recorded_at = clock.moment(&confirmation.confirmed_at);
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.signed_eyebrow()}</p>
-                <h1 class={Title}>{title}</h1>
+        <header class={(HeadRow {}, Header)}>
+            <div class={HeadStack {}}>
+                if sold || listed {
+                    <BackLink href={url::SellList::PATH} label={t.signed_back_to_sell_list()} />
+                } else {
+                    <p class={Eyebrow {}}>{t.signed_eyebrow()}</p>
+                }
+                <h1 class={PageTitle {}}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </div>
-            <p class={Row}>
-                // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
-                if sold {
-                    <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
-                } else if listed {
-                    <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
-                }
-                if sold || listed {
-                    <a class={outline()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
-                } else {
-                    <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
-                }
-            </p>
+            // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
+            if sold {
+                <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+            } else if listed {
+                <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
+            } else {
+                <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+            }
         </header>
         <div class={Layout}>
             <div class={Main}>
                 <section class={(Card, Section)} aria-labelledby="sell-confirmation-lines">
-                    <h2 id="sell-confirmation-lines" class={PartTitle}>
+                    <h2 id="sell-confirmation-lines" class={PartTitle {}}>
                         if sold || listed {
                             {s.page_latest_confirmation_line_outcomes()}
                         } else {
@@ -928,7 +994,7 @@ pub fn SellConfirmationPage<'a>(
                 </section>
                 if sold || listed {
                     <section class={(Card, Section)} aria-labelledby="sell-confirmation-next">
-                        <h2 id="sell-confirmation-next" class={PartTitle}>{t.signed_confirmation_label_title()}</h2>
+                        <h2 id="sell-confirmation-next" class={PartTitle {}}>{t.signed_confirmation_label_title()}</h2>
                         if sold {
                             <p>{p.sale_review_next()}</p>
                         }
@@ -940,7 +1006,7 @@ pub fn SellConfirmationPage<'a>(
                 }
             </div>
             <section class={(Card, Section)} aria-labelledby="sell-confirmation-facts">
-                <h2 id="sell-confirmation-facts" class={PartTitle}>{t.signed_summary_title()}</h2>
+                <h2 id="sell-confirmation-facts" class={PartTitle {}}>{t.signed_summary_title()}</h2>
                 <dl class={Facts}>
                     <div>
                         <dt>{t.signed_confirmation_reference()}</dt>

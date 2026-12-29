@@ -87,6 +87,7 @@ function inventoryImportMcpServices() {
     can_commit: true,
     commit_ready_count: 1,
     held_count: 0,
+    unpriced_count: 0,
     rows: [],
     created_at: "2026-10-29T00:00:00.000Z",
     updated_at: "2026-10-29T00:00:00.000Z",
@@ -3775,6 +3776,7 @@ describe("platform API payment provider mode observation", () => {
       "export function createPaymentsServices",
     ).map((entry) => entry.file);
     expect(paymentsServiceCallSites.sort()).toEqual([
+      "bounded-contexts/ordering/features/orders/api/payment-deadline-native-runner-parity.db.test.ts",
       "bounded-contexts/payments/features/payments/api/evidence-window-disposition.test.ts",
       "bounded-contexts/payments/features/payments/api/saved-instrument-attempt.db.test.ts",
       "bounded-contexts/payments/features/payments/api/webhook-inbox.db.test.ts",
@@ -3784,9 +3786,11 @@ describe("platform API payment provider mode observation", () => {
       "bounded-contexts/payments/support/runtime-support/seed.ts",
       "bounded-contexts/payments/tests/payment-creation-recovery.db.test.ts",
       "bounded-contexts/payments/tests/payment-readers-creation-root.db.test.ts",
+      "bounded-contexts/payments/tests/payment-reconciliation-native-runner-parity.db.test.ts",
       "bounded-contexts/payments/tests/payment-reservation-sweep.db.test.ts",
       "bounded-contexts/payments/tests/payment-retry-routing.db.test.ts",
       "bounded-contexts/payments/tests/provider-journal.db.test.ts",
+      "bounded-contexts/payments/tests/refund-effect-native-runner-parity.db.test.ts",
     ]);
     const seedSource = readFileSync(
       join(repositoryRoot, "bounded-contexts/payments/support/runtime-support/seed.ts"),

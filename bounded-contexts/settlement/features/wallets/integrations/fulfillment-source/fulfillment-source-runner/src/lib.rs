@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
-use wallet::Posting;
+use wallet::{Posting, Prepaid};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
@@ -512,6 +512,7 @@ impl<'a> Label<'a> {
             payment: None,
             description: format!("Marketplace label postage for shipment {shipment}"),
             overdraw: true,
+            prepaid: Prepaid::Spends,
             at: self.at,
         })
     }
@@ -591,7 +592,13 @@ impl<'a> Refund<'a> {
             return Err(Stop::Poison);
         };
         let entry = entry_id("refund", shipment, provider);
-        let debit = of("debit_ledger_entry_id").unwrap_or("null");
+        let debit = of("debit_ledger_entry_id");
+        // What the label took of added funds goes back to them, not to earnings.
+        let prepaid = match debit {
+            Some(debit) if !debit.is_empty() => Prepaid::Returns(debit.into()),
+            _ => Prepaid::Untouched,
+        };
+        let debit = debit.unwrap_or("null");
         let posting = Posting {
             account: column(row, "seller_account_id")?.into(),
             entry: entry.clone(),
@@ -605,6 +612,7 @@ impl<'a> Refund<'a> {
                 "Refund of marketplace label postage for shipment {shipment}; reverses {debit}"
             ),
             overdraw: false,
+            prepaid,
             at: self.at,
         };
         let mut values = key.to_vec();

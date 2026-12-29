@@ -14,13 +14,15 @@ import type {
 } from "../../ui/contracts";
 import { integrationJobScopeForUnit } from "../../ui/primary-workbench-scope-context";
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import type { ProviderRefreshScheduleRecord } from "../../../provider-scope-discovery/api/refresh-schedule-store";
 import type { ProviderScopeDiscoveryServices } from "../../../provider-scope-discovery/api/runtime";
-import type { ProviderRefreshSchedulePanelItem } from "../../../provider-scope-discovery/ui/provider-refresh-schedule-panel";
 import { operatorSessionProviderKey } from "../../../operator-session/ui/admin-panel/operator-session-admin-types";
-import type {
-  CatalogSyncProviderParticipationPreview,
-  CatalogSyncScope,
+import {
+  catalogSyncProviderConsumesCredits,
+  type CatalogSyncProviderParticipationPreview,
+  type CatalogSyncScope,
 } from "../providers/catalog-sync-scope-planner";
+import type { CatalogProviderProfileVersionSelector } from "../provider-integration-profiles";
 import type { SourceObservationPromotionOutcomeRecord } from "../runtime";
 import type { CatalogAdminRollbackRetirementImpactSummaryReadModel } from "../admin-control-plane-read-model-contracts";
 import type {
@@ -56,6 +58,7 @@ import {
   catalogProviderKeyFromPath,
   parseCatalogPrimaryWorkbenchRouteContext,
 } from "../../ui/primary-workbench-route-context";
+import { findNamedProfile } from "../../ui/primary-workbench-route-selection";
 import {
   catalogPrimaryWorkbenchSourceOptionForcesRefresh,
   parseCatalogPrimaryWorkbenchSourceOptionIntent,
@@ -140,19 +143,25 @@ export type CatalogPrimaryWorkbenchSurfaceSources = Readonly<{
       promoteAsDraft: boolean;
     }>,
   ) => Promise<SourceObservationPromotionPreview>;
-  /** Null when the provider profile version does not exist. */
+  /** Null when the provider profile version does not exist, or several profiles have it and none is named. */
   getProviderProfileAuthoringModel: (
     providerKey: string,
     profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector,
   ) => Promise<CatalogProviderProfileAuthoringModel | null>;
   getProviderProfileLifecycleImpact: (
     providerKey: string,
     profileVersion: string,
+    selector: CatalogProviderProfileVersionSelector,
     operation: CatalogPrimaryWorkbenchLifecycleOperation,
   ) => Promise<CatalogAdminRollbackRetirementImpactSummaryReadModel>;
   /** Throws {@link CatalogSourceOptionQueryRefusedError} for a documented refusal. */
   queryIntegrationOptions: (query: string) => Promise<SourceObservationIntegrationOptionResponse>;
   previewCatalogSyncScope: (scope: CatalogSyncScope) => Promise<CatalogSyncProviderParticipationPreview>;
+  /** The selected units a sync of this scope is refused for, because only a batch limits the credits they spend. */
+  listCatalogSyncUnitsNeedingCreditLimit: (
+    preview: CatalogSyncProviderParticipationPreview,
+  ) => Promise<readonly string[]>;
 }>;
 
 export type CatalogPrimaryWorkbenchSurfaceRead = Readonly<{
@@ -162,7 +171,7 @@ export type CatalogPrimaryWorkbenchSurfaceRead = Readonly<{
   readModelFailures: readonly CatalogPrimaryWorkbenchReadModelFailure[];
   /** The Catalog sync scope the surface's "Sync scope" action submits, when the selection names one. */
   catalogSyncScope: CatalogSyncScope | null;
-  providerRefreshSchedules: readonly ProviderRefreshSchedulePanelItem[] | null;
+  providerRefreshSchedules: readonly ProviderRefreshScheduleRecord[] | null;
   operatorSession: boolean;
   operatorSessionActorKey: string | null;
 }>;
@@ -198,9 +207,10 @@ export async function readCatalogPrimaryWorkbenchSurface(
   const schedules = readProviderRefreshSchedules(sources, pathProviderKey);
   const baseline = await loadIntegrationsBaseline(location, sources, "full");
   const routeContext = parseCatalogPrimaryWorkbenchRouteContext(location);
+  const profileSelector = namedProfileSelector(baseline, routeContext);
   const [profileAuthoringModel, lifecycleImpacts] = await Promise.all([
-    selectedProviderProfileAuthoringModel(sources, routeContext),
-    selectedProviderProfileLifecycleImpacts(sources, routeContext),
+    selectedProviderProfileAuthoringModel(sources, routeContext, profileSelector),
+    selectedProviderProfileLifecycleImpacts(sources, routeContext, profileSelector),
   ]);
 
   const result = await finalizeSurfaceRead(sources, {
@@ -236,7 +246,7 @@ export async function readCatalogPrimaryWorkbenchSurface(
 async function readProviderRefreshSchedules(
   sources: CatalogPrimaryWorkbenchSurfaceSources,
   providerKey: string | null,
-): Promise<readonly ProviderRefreshSchedulePanelItem[] | null> {
+): Promise<readonly ProviderRefreshScheduleRecord[] | null> {
   if (!providerKey) return [];
   if (!sources.listRefreshSchedules) return null;
   try {
@@ -435,7 +445,8 @@ async function finalizeSurfaceRead(
   const catalogSyncPreview =
     input.surface === "daily" ? await selectedCatalogSyncPreview(sources, built.readModel.catalogSync) : null;
   if (catalogSyncPreview) {
-    built = buildSurfaceReadModelFailSoft({ ...input, catalogSyncPreview });
+    const creditLimitUnitKeys = await catalogSyncCreditLimitUnitKeys(sources, catalogSyncPreview);
+    built = buildSurfaceReadModelFailSoft({ ...input, catalogSyncPreview, creditLimitUnitKeys });
   }
 
   return {
@@ -494,6 +505,21 @@ async function selectedCatalogSyncPreview(
   }
 }
 
+// When this cannot be read, every unit that spends credits is left out, so the
+// sync the page offers is one the API accepts.
+async function catalogSyncCreditLimitUnitKeys(
+  sources: CatalogPrimaryWorkbenchSurfaceSources,
+  preview: CatalogSyncProviderParticipationPreview,
+): Promise<readonly string[]> {
+  try {
+    return await sources.listCatalogSyncUnitsNeedingCreditLimit(preview);
+  } catch {
+    return preview.units
+      .filter((unit) => unit.eligibility === "eligible" && catalogSyncProviderConsumesCredits(unit.providerKey))
+      .map((unit) => unit.unitKey);
+  }
+}
+
 export function catalogSyncScopeFromReadModel(
   catalogSync: CatalogPrimaryWorkbenchReadModel["catalogSync"],
 ): CatalogSyncScope | null {
@@ -511,7 +537,6 @@ export function catalogSyncScopeFromReadModel(
 
   if (
     !catalogSync.scope.productDomain ||
-    !catalogSync.scope.productForm ||
     !catalogSync.scope.languageCode ||
     !catalogSync.scope.reference.kind ||
     !catalogSync.scope.reference.scopeRecordId
@@ -522,7 +547,7 @@ export function catalogSyncScopeFromReadModel(
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: catalogSync.scope.productDomain,
-    productForm: catalogSync.scope.productForm,
+    ...(catalogSync.scope.productForm ? { productForm: catalogSync.scope.productForm } : {}),
     languageCode: catalogSync.scope.languageCode,
     reference: {
       kind: catalogSync.scope.reference.kind,
@@ -632,6 +657,7 @@ type BuildSurfaceReadModelInput = Readonly<{
   reviewPagination: Readonly<{ limit: number; offset: number }> | undefined;
   sourceOptionPages: readonly CatalogPrimaryWorkbenchSourceOptionPageSnapshot[] | null;
   catalogSyncPreview: CatalogSyncProviderParticipationPreview | null;
+  creditLimitUnitKeys?: readonly string[];
   canManageCatalog: boolean;
 }>;
 
@@ -695,6 +721,7 @@ function surfaceReadModelInput(
     reviewPagination: input.reviewPagination,
     sourceOptionPages: input.sourceOptionPages,
     catalogSyncPreview: input.catalogSyncPreview,
+    creditLimitUnitKeys: input.creditLimitUnitKeys,
     canManageCatalog: input.canManageCatalog,
   };
 }
@@ -821,9 +848,24 @@ function candidateStatusFromReviewStatus(status: string | undefined): string | n
   }
 }
 
+// Several profiles of a provider can carry the same version, so the reads name
+// the one the surface shows. Without the profile list, the location's unit is
+// all there is to name it by.
+function namedProfileSelector(
+  baseline: CatalogIntegrationsBaseline,
+  context: CatalogPrimaryWorkbenchRouteContext,
+): CatalogProviderProfileVersionSelector {
+  const profile = findNamedProfile(baseline.profileReviews.items, context);
+  if (profile) {
+    return { profileKey: profile.profileKey };
+  }
+  return context.unitKey ? { ingestionUnitKey: context.unitKey } : {};
+}
+
 async function selectedProviderProfileAuthoringModel(
   sources: CatalogPrimaryWorkbenchSurfaceSources,
   context: CatalogPrimaryWorkbenchRouteContext,
+  selector: CatalogProviderProfileVersionSelector,
 ): Promise<CatalogProviderProfileAuthoringModel | null> {
   if (!context.providerKey || !context.profileVersion) {
     return null;
@@ -833,12 +875,13 @@ async function selectedProviderProfileAuthoringModel(
   // stale or unknown profileVersion; the source answers that with null, the
   // "no authoring model" state, so the surfaces render the author-a-profile
   // path. Any other failure propagates.
-  return sources.getProviderProfileAuthoringModel(context.providerKey, context.profileVersion);
+  return sources.getProviderProfileAuthoringModel(context.providerKey, context.profileVersion, selector);
 }
 
 async function selectedProviderProfileLifecycleImpacts(
   sources: CatalogPrimaryWorkbenchSurfaceSources,
   context: CatalogPrimaryWorkbenchRouteContext,
+  selector: CatalogProviderProfileVersionSelector,
 ): Promise<CatalogPrimaryWorkbenchLifecycleImpacts | null> {
   if (!context.providerKey || !context.profileVersion) {
     return null;
@@ -855,7 +898,7 @@ async function selectedProviderProfileLifecycleImpacts(
   const results = await Promise.allSettled(
     operations.map(async (operation) => ({
       operation,
-      impact: await sources.getProviderProfileLifecycleImpact(providerKey, profileVersion, operation),
+      impact: await sources.getProviderProfileLifecycleImpact(providerKey, profileVersion, selector, operation),
     })),
   );
   const impacts: CatalogPrimaryWorkbenchLifecycleImpacts = {};

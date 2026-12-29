@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/pricing/features/price-signals/integrations/channels/seller-market-evidence-runner",
+  "holds": "Binds Pricing's seller-private market evidence to the shared runner, with the read of Channels' evidence pseudonyms.",
+  "manifest": "0ab1921950a826d71a78e6bbf0f4d91974ede8aef71facab8de54343f0881a58",
+  "consumers": {
+    "examples/pricing_seller_market_evidence_runner_parity.rs": "bd56024a4aca6988f3faef0bfec2cff9975ef97615fce48659fd60c350d43429",
+    "src/lib.rs": "d475e0de3511fd06a35c72dc425eb509fa369abcd7fe9e03287db52b072a75a9",
+    "src/postgres.rs": "685c9159eef92a7ba21643b64634b63044d6f47ce6d1ada1f0cea265ebe9de05",
+    "src/tests.rs": "929e074b7fdad515621110df8b67787dd04fbc2607ce385846608e662b5fb2c6"
+  }
+}

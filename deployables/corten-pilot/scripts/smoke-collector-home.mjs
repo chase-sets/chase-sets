@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { unmarkedChoices } from "./forced-colors.mjs";
+import { printsAsInLight } from "./printed-light.mjs";
 
 const [origin, catalog] = process.argv.slice(2);
 for (const url of [origin, catalog]) assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -228,7 +229,9 @@ async function checkOtherPages(width) {
       ["compare", "/compare/ebay?price=40&cards=3", 200],
       ["help", "/help", 200],
       ["help-category", "/help/selling", 200],
-      ["welcome", "/welcome?signup=wls_01&role=sell", 200],
+      ["welcome", "/welcome?signup=wls_01&key=k-1&role=sell", 200],
+      ["welcome-again", "/welcome?signup=wls_01&already=1&role=sell", 200],
+      ["founders-terms", "/founders", 200],
       ["missing", "/no-such-page", 404],
     ]) {
       const response = await page.goto(path);
@@ -606,6 +609,14 @@ try {
   await noScript.locator('[data-cta="nav"]').click();
   await expect(noScript.locator("#waitlist-form")).toBeInViewport();
   await noScript.context().close();
+  await printsAsInLight(browser, origin, "terms", null, async (page) => {
+    await page.goto("/terms");
+    await expect(page.getByRole("button", { name: "Print", exact: false }).first()).toBeVisible();
+    // The gold mark beside the name keeps the screen's shade on paper: its colors stay out of print.css.
+    const marks = page.locator("svg:has(linearGradient)");
+    await expect(marks.first()).toBeVisible();
+    await marks.evaluateAll((all) => all.forEach((mark) => (mark.style.visibility = "hidden")));
+  });
   assert.deepEqual(errors, []);
   console.log("Collector landing: four widths, both themes, keyboard, Back, waitlist role sync and no-script passed.");
 } finally {

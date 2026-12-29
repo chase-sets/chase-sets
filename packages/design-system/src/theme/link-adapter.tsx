@@ -21,10 +21,9 @@ export interface LinkAdapterProps extends Omit<AnchorHTMLAttributes<HTMLAnchorEl
 }
 
 /**
- * A component that renders a navigational href. DS nav surfaces (NavigationItem,
- * LinkButton, Breadcrumbs, ...) render through this instead of a raw `<a>` so a host
- * app can register its router's `Link` once and get client-side transitions
- * everywhere without the DS taking a hard router dependency.
+ * A component that renders a navigational href. `LinkButton` renders through this
+ * instead of a raw `<a>` so a host app can register its router's `Link` once and get
+ * client-side transitions without the DS taking a hard router dependency.
  */
 export type LinkComponent = ForwardRefExoticComponent<LinkAdapterProps & RefAttributes<HTMLAnchorElement>>;
 
@@ -51,9 +50,8 @@ export const LinkAdapterProvider = LinkAdapterContext.Provider;
 
 /**
  * Returns the link component registered on `ChaseRoot` (a router `Link` in apps that
- * registered one), or `AnchorLink` when none was registered. DS nav surfaces call
- * this instead of rendering `<a>` directly so router registration is a single point
- * of integration.
+ * registered one), or `AnchorLink` when none was registered. Call this instead of
+ * rendering `<a>` directly so router registration is a single point of integration.
  */
 export function useLinkComponent(): LinkComponent {
   return useContext(LinkAdapterContext);

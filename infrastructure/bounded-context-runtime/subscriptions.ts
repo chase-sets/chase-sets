@@ -40,6 +40,7 @@ import {
   withProjectionTransaction as runProjectionTransaction,
 } from "./projection-transactions";
 import {
+  advanceActiveProjectionGeneration,
   applyLagMetrics,
   areSubscribedReceiptEventsApplied,
   calculateOutstandingEventCount,
@@ -50,6 +51,7 @@ import {
   createDbProjectionCascadeController,
   deleteSubscriptionCheckpoint,
   deriveSubscriptionReplayState,
+  estimateApplicableLag,
   hasProjectionAppliedEvent,
   isGlobalPositionGreater,
   loadProjectionBlockedStream,
@@ -57,6 +59,7 @@ import {
   loadSubscriptionApplicationAgeMs,
   loadSubscriptionApplicationStatuses,
   loadSubscriptionCheckpoint,
+  loadSubscriptionCheckpointRecoveryState,
   loadSubscriptionRecoveryState,
   markProjectionBlockedStreamBlocked,
   markProjectionBlockedStreamRetrying,
@@ -103,6 +106,13 @@ export type ContextSubscriptionStatus = Readonly<{
   blockedStreamCount: number;
   poisonEventCount: number;
   updatedAt: string;
+}>;
+
+/** What a subscription has not applied, read from its databases and not from this process's own runs. */
+export type SubscriptionBacklog = Readonly<{
+  blockedStreamCount: number;
+  /** Events of the subscription's own types after its checkpoint. Null when the source could not be read. */
+  unappliedEventCount: string | null;
 }>;
 
 export type ProjectionBlockedStreamDetails = Readonly<{
@@ -201,9 +211,17 @@ export type ContextSubscriptionRunner = Readonly<{
   nativeHost?: boolean;
   runOnce: (context?: ProjectionRunContext) => Promise<ProjectorRunResult>;
   getStatus: () => ContextSubscriptionStatus;
-  refreshStatus: () => Promise<ContextSubscriptionStatus>;
+  /**
+   * Reading the source head takes the source's exclusive append fence. A caller that compares the
+   * checkpoint with a position of its own turns that read off: the answer then says nothing new about
+   * the head, the lag or whether the subscription is caught up, and `getStatus` keeps what it had.
+   */
+  refreshStatus: (options?: Readonly<{ sourceHead?: boolean }>) => Promise<ContextSubscriptionStatus>;
+  getSourcePool?: () => PgTransactionalPool;
   /** A recent source head shared by every subscription of the source; see readSharedSourceHeadGlobalPosition. */
   readSharedSourceHead?: () => Promise<GlobalPosition>;
+  /** Unlike refreshStatus, counts only events this subscription handles, so other traffic never reads as backlog. */
+  readBacklog?: () => Promise<SubscriptionBacklog>;
   areReceiptEventsApplied?: (eventIds: readonly string[]) => Promise<boolean>;
   readReceiptApplicationOutputs?: (eventIds: readonly string[]) => Promise<SubscriptionReceiptApplicationOutputs>;
   readOutputApplicationStatus?: (positions: readonly string[]) => Promise<SubscriptionOutputApplicationStatus>;
@@ -592,7 +610,7 @@ export function createSubscriptionRunner(
         ? [...new Set(getEventCommitMetadata().committedEvents.map((event) => String(event.globalPosition)))]
         : null,
     );
-  const sourceHistoryReader = (trigger: TransportEvent, context?: ProjectionRunContext) => {
+  const sourceHistoryReader = (trigger: TransportEvent, client: PgQueryable, context?: ProjectionRunContext) => {
     // Capture the invocation, not a mutable cursor or a caller-selected stream.
     const bound = structuredClone(trigger);
     return async (): Promise<readonly TransportEvent[]> => {
@@ -612,7 +630,15 @@ export function createSubscriptionRunner(
             const pageLimit = Math.min(limit, EVENT_STORE_READ_PAGE_SIZE_MAX, bound.streamVersion - fromVersion + 1);
             let page;
             try {
-              page = await sourceEventStore.readStream({ streamId: bound.streamId, fromVersion, limit: pageLimit });
+              // On a shared pool, read on the open transaction's client, as `sourceProjectionAppliedReader` does.
+              page =
+                sourcePool === targetPool
+                  ? await sourceEventStore.readStreamInTransaction(client, {
+                      streamId: bound.streamId,
+                      fromVersion,
+                      limit: pageLimit,
+                    })
+                  : await sourceEventStore.readStream({ streamId: bound.streamId, fromVersion, limit: pageLimit });
             } catch (error) {
               if (isPgRetryableTransientError(error)) {
                 throw createTransientProjectionError(
@@ -821,13 +847,28 @@ export function createSubscriptionRunner(
         subscription.streamPrefixes,
       ),
     getStatus: () => ({ ...status }),
+    getSourcePool: () => sourcePool,
     readSharedSourceHead: () => readSharedSourceHeadGlobalPosition(sourcePool),
-    refreshStatus: async () => {
+    readBacklog: async () => {
+      // The checkpoint is read first: progress made during these reads can only overstate the backlog.
+      const { checkpoint, recoveryRequired } = await loadSubscriptionCheckpointRecoveryState(targetPool, checkpointKey);
+      const { blockedStreamCount } = await loadProjectionErrorSummary(targetPool, checkpointKey);
+      const unappliedEventCount = await estimateApplicableLag(
+        sourcePool,
+        recoveryRequired ? ZERO_GLOBAL_POSITION : (checkpoint ?? ZERO_GLOBAL_POSITION),
+        subscriptionEventTypes,
+        subscription.streamPrefixes,
+      );
+      return { blockedStreamCount, unappliedEventCount };
+    },
+    refreshStatus: async ({ sourceHead = true } = {}) => {
       const recoveryState = await loadSubscriptionRecoveryState(targetPool, checkpointKey);
       const storedCheckpoint = recoveryState.recoveryRequired ? null : recoveryState.checkpoint;
       const checkpoint = storedCheckpoint ?? ZERO_GLOBAL_POSITION;
       const errorSummary = await loadProjectionErrorSummary(targetPool, checkpointKey);
-      const sourceHeadGlobalPosition = await readSourceHeadGlobalPosition(sourcePool);
+      const sourceHeadGlobalPosition = sourceHead
+        ? await readSourceHeadGlobalPosition(sourcePool)
+        : status.sourceHeadGlobalPosition;
       const refreshedStatus = {
         ...status,
         initialized: storedCheckpoint !== null,
@@ -843,7 +884,7 @@ export function createSubscriptionRunner(
       if (refreshedStatus.state !== "running" && refreshedStatus.state !== "error") {
         refreshedStatus.state = deriveSubscriptionReplayState(checkpoint, sourceHeadGlobalPosition, errorSummary);
       }
-      Object.assign(status, refreshedStatus);
+      if (sourceHead) Object.assign(status, refreshedStatus);
       return refreshedStatus;
     },
     ...(subscription.inlineApply === true
@@ -942,7 +983,7 @@ export function createSubscriptionRunner(
                   handler(event, {
                     db: client,
                     throwIfLeaseLost: context?.throwIfLeaseLost,
-                    readSourceStreamHistory: sourceHistoryReader(event, context),
+                    readSourceStreamHistory: sourceHistoryReader(event, client, context),
                     hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                   }),
                 );
@@ -1240,7 +1281,7 @@ export function createSubscriptionRunner(
                         handler(event, {
                           db: client,
                           throwIfLeaseLost: context?.throwIfLeaseLost,
-                          readSourceStreamHistory: sourceHistoryReader(event, context),
+                          readSourceStreamHistory: sourceHistoryReader(event, client, context),
                           hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                         }),
                       ),
@@ -1424,7 +1465,7 @@ export function createSubscriptionRunner(
                       handler(event, {
                         db: client,
                         throwIfLeaseLost: context?.throwIfLeaseLost,
-                        readSourceStreamHistory: sourceHistoryReader(event, context),
+                        readSourceStreamHistory: sourceHistoryReader(event, client, context),
                         hasSourceProjectionApplied: sourceProjectionAppliedReader(event, client, context),
                       }),
                     );
@@ -2057,9 +2098,15 @@ export async function rebuildLocalProjectionHandlerSets(
     for (const runner of sortSubscriptionRunners(runners)) {
       const runnerContext = contextFor(runner);
       runnerContext?.throwIfLeaseLost?.();
+      // Before the reset for a rebuild that dies halfway, and below for rows read before the replay ended.
+      await advanceActiveProjectionGeneration(pool, runner);
       await runner.reset(runnerContext);
     }
     await drainRunnerPassesWith(runners, contextFor);
+    for (const runner of runners) {
+      contextFor(runner)?.throwIfLeaseLost?.();
+      await advanceActiveProjectionGeneration(pool, runner);
+    }
   });
 }
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
-  MarketplaceApiClient,
+  MarketplaceBulkListingPriceUpdateInput,
   MarketplaceCreateListingInput,
   MarketplaceListingServices,
 } from "../../../support/request-support/marketplace-listings";
@@ -94,7 +94,7 @@ export type PricingMarketplaceListing = Pick<
 export type PricingMarketplaceListingGateway = Readonly<{
   /** No batch id: each update is its own attempt, so a rerun is judged again instead of answered from a batch. */
   applyBulkListingPriceUpdates: (
-    body: Omit<Parameters<MarketplaceApiClient["applyBulkListingPriceUpdates"]>[0], "batchId">,
+    body: Readonly<{ updates: readonly MarketplaceBulkListingPriceUpdateInput[] }>,
     options?: Readonly<{ signal?: AbortSignal }>,
   ) => Promise<Readonly<{ items: readonly PricingMarketplaceListingOutcome[] }>>;
   /** Rejects with `PricingListingRefusedError` when Marketplace refuses the draft. */
@@ -519,7 +519,7 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string, asOf: s
        GROUP BY item_id
      ) AS active_holds ON active_holds.item_id = item.item_id
      LEFT JOIN (
-       SELECT inventory_item_id, SUM(quantity_cap)::integer AS listed_quantity
+       SELECT inventory_item_id, SUM(quantity_cap) AS listed_quantity
        FROM pricing_market_listing_inputs
        WHERE status IN ('active', 'draft')
          AND inventory_item_id IS NOT NULL

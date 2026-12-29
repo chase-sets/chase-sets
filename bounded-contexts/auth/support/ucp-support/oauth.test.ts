@@ -131,6 +131,59 @@ describe("UCP OAuth routes", () => {
     });
   });
 
+  describe("a first proven contact method while an agent is being linked", () => {
+    type Fixture = Awaited<ReturnType<typeof consentFixture>>;
+    async function approved(f: Fixture) {
+      const response = await f.decide(await f.start());
+      return { response, code: new URL(response.headers.get("location") ?? "http://none").searchParams.get("code") };
+    }
+    const exchange = (f: Fixture, code: string | null) =>
+      f.app.request("/ucp/oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: code ?? "",
+          redirect_uri: "https://agent.example/callback",
+          code_verifier: "synthetic-verifier",
+        }),
+      });
+    const signedInAt = (f: Fixture, authenticatedAt: string) => f.setActor({ ...actor, authenticatedAt } as never);
+
+    it("gives no code to a sign-in from before it", async () => {
+      const f = await consentFixture();
+      signedInAt(f, "2026-12-01T00:00:00.000Z");
+      f.db.prove("2026-12-02T00:00:00.000Z");
+      const { response, code } = await approved(f);
+      expect(response.status).toBe(401);
+      expect(code).toBeNull();
+    });
+
+    it("takes back the grant of a code from before it", async () => {
+      const f = await consentFixture();
+      signedInAt(f, new Date().toISOString());
+      const { code } = await approved(f);
+      f.db.prove("2099-01-01T00:00:00.000Z");
+      const revoke = vi.spyOn(f.options.linkedPlatformAuthorizations, "revokeAuthorization");
+      Object.assign(f.options, {
+        revokeStoredPaymentMethodsForAgentGrant: async () => ({ detached: 0, alreadyRemoved: 0, instrumentIds: [] }),
+      });
+      const response = await exchange(f, code);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "invalid_grant",
+        error_description: "Authorization code is invalid or expired.",
+      });
+      expect(revoke).toHaveBeenCalledOnce();
+    });
+
+    it("changes nothing for a sign-in from after it", async () => {
+      const f = await consentFixture();
+      f.db.prove("2026-01-01T00:00:00.000Z");
+      signedInAt(f, new Date().toISOString());
+      expect((await exchange(f, (await approved(f)).code)).status).toBe(200);
+    });
+  });
+
   describe("revocation receipt read", () => {
     const attemptId = "74220000-0000-4000-8000-000000000001";
     const path = `/authorizations/synthetic-grant/revocation/${attemptId}`;
@@ -2541,9 +2594,9 @@ async function managementFixture(configured = true) {
     excludeRevokedGrant: vi.fn(async () => true),
     enqueueDelivery: vi.fn(async () => {}),
     claimPendingDeliveries: vi.fn(async () => []),
-    renewClaim: vi.fn(async () => true),
-    markDelivered: vi.fn(async () => {}),
-    markFailed: vi.fn(async () => {}),
+    beginAttempt: vi.fn(async () => 1),
+    markDelivered: vi.fn(async () => true),
+    markFailed: vi.fn(async () => true),
     listForClient: vi.fn(async () => []),
     listDeadLettered: vi.fn(async () => []),
   } satisfies NonNullable<Parameters<typeof createUcpOAuthRoutes>[0]["agentWebhookOutbox"]>;
@@ -2722,7 +2775,12 @@ function createAuthorizationCodeDb() {
   const clients = new Map<string, Record<string, unknown>>();
   const consents = new Map<string, Record<string, unknown>>();
   let consumeHook: (() => void) | undefined;
+  let provenAt: string | null = null;
   return {
+    /** Records the person's first proven contact method at a moment. */
+    prove: (at: string) => {
+      provenAt = at;
+    },
     codes,
     clients,
     consents,
@@ -2730,6 +2788,13 @@ function createAuthorizationCodeDb() {
       consumeHook = hook;
     },
     async query<Row = Record<string, unknown>>(text: string, values: readonly unknown[] = []) {
+      if (text.includes("clock_timestamp()")) {
+        return { rows: [{ now: new Date().toISOString() }] as Row[], rowCount: 1 };
+      }
+      if (text.includes("FROM auth_first_contact_proofs")) {
+        const ended = provenAt !== null && (values[1] === null || provenAt >= String(values[1]));
+        return { rows: ended ? [{} as Row] : [], rowCount: ended ? 1 : 0 };
+      }
       if (text.includes("FROM auth_identity_user_memberships")) {
         return { rows: [{ accountId: actor.accountId, accountName: "Synthetic Account" }] as Row[], rowCount: 1 };
       }
@@ -2822,6 +2887,7 @@ function createAuthorizationCodeDb() {
           code_challenge_method: values[10],
           expires_at: values[11],
           consumed_at: null,
+          created_at: new Date().toISOString(),
         };
         codes.set(String(row.code_id), row);
         return { rows: [], rowCount: 1 };

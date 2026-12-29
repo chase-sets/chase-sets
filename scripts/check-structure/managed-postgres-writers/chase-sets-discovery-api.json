@@ -1,0 +1,19 @@
+{
+  "dir": "bounded-contexts/discovery/features/item-detail/api/discovery-api",
+  "holds": "The native Discovery routes read items, sets, listings, sellers, categories, the sitemap, an account's own lists and what goes to Google Shopping.",
+  "manifest": "1ad1d99f592f0ff7d1ec3b4313e77e1727b711c2826d722cf3765ea7949597cb",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/account.rs": "3604b89459c4215329fd392f3f323040cf749ef3e569b262b197b5249aba91ee",
+    "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
+    "src/incumbent_tests.rs": "f73f0f76425ca752af0d539a1803feed8af7859053126876d26eda167a58328d",
+    "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
+    "src/lib.rs": "1b2fb4dcd86b83c3f3e037cec524f5229fcbdb0c4bed627a2feb3969b578a9da",
+    "src/market.rs": "e226bb2942eef59f137136e36f0b0b82963a031a451f9323247f22a9bf3eaecd",
+    "src/printings.rs": "81daaa1299c3efa550cb5107a8f175683859d3e61a6c9c12f9b435b753c0b2c8",
+    "src/routes.rs": "5c6ac916ca19236434856db6f6aea93e4c4cc72ff6481953b1ddaa5fb2db5e02",
+    "src/search.rs": "b062400d42534194f5d43692d76ad396ef3cc83ba374d97d7faa58d3e97714f6",
+    "src/shopping.rs": "10ff8717fcf8dc693f3441000545ccf638aa55e8d50e8de1c778c728c73d71b8",
+    "src/similar.rs": "2dba73c1b72518abf225909f3392b7f8669514b95f3069ad00df0d32968dbd86"
+  }
+}

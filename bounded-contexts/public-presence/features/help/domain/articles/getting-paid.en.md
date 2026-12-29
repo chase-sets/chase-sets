@@ -9,7 +9,7 @@ citedPolicies: ["settlement.clearance-window", "settlement.payout-bounds", "plat
 relatedFlows: ["refund-status"]
 claimCategories: ["payouts", "protection"]
 promiseTable:
-  - claim: Sale proceeds and shipping payouts stay pending until delivery is recorded and the clearance window has passed; there is no release without a recorded delivery.
+  - claim: Sale proceeds and shipping payouts stay pending until delivery is recorded and the clearance window has passed; the one exception is an order refunded in full at the seller's cost, whose own pending proceeds are released to cover the refund.
     issues: ["#4287"]
     tests: ["bounded-contexts/settlement/features/wallets/read-model/queries.db.test.ts", "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-projection.test.ts"]
   - claim: Open support requests, fraud reviews, and chargebacks hold seller funds, and a chargeback hold releases only when the dispute is won.
@@ -23,13 +23,15 @@ promiseTable:
     tests: ["bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-projection.test.ts", "bounded-contexts/settlement/features/wallets/domain/domain.test.ts"]
   - claim: Platform-covered resolution copy separates the seller allocation from platform coverage and does not treat coverage as a fault finding.
     issues: ["#5222"]
-    tests: ["bounded-contexts/platform-operations/features/support-requests/ui/customer-remedy-status.test.tsx"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
 ---
 ## Pending, then available
 
 When a buyer's payment is captured, your money posts to your Chase Sets wallet as pending: one entry for the item proceeds and, when the order carries one, a separate entry for your shipping payout. Pending funds become available automatically once the order is delivered and the clearance window has passed. Both entries release on the same schedule.
 
-Delivery is the gate. Release requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see [Shipping requirements](/help/selling/shipping-requirements). An order with no recorded delivery does not release, no matter how much time passes.
+Delivery is the gate. Release normally requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see [Shipping requirements](/help/selling/shipping-requirements). An order with no recorded delivery does not release, no matter how much time passes.
+
+The one exception is an order refunded in full at your cost. The refund comes out of your wallet, and that order's own pending proceeds are released to cover it, without waiting for delivery, the clearance window, or a hold.
 
 ## The clearance window
 
@@ -47,7 +49,7 @@ Some events hold your funds beyond the normal schedule:
 - Payment fraud reviews and early fraud warnings hold funds while they are reviewed.
 - A chargeback holds the disputed order's funds and releases them only if the dispute is won. When a chargeback arrives after funds were released, the disputed amount is recovered from your balance.
 
-Held amounts are excluded from what you can pay out, and orders under an active hold do not mature.
+Held amounts are excluded from what you can pay out, and orders under an active hold do not mature, except to cover their own full refund as described above.
 
 ## Platform-covered resolutions
 

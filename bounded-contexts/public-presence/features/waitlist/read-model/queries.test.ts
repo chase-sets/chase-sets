@@ -97,7 +97,7 @@ describe("waitlist read-model queries", () => {
     expect(summary.positionsAdvanced).toBe(0);
   });
 
-  it("counts every waitlist signup with a single query", async () => {
+  it("counts the signups people made with a single query", async () => {
     const db: PgQueryable = {
       query: vi.fn(async () => ({ rows: [{ count: "142" }], rowCount: 1 })),
     };
@@ -106,6 +106,7 @@ describe("waitlist read-model queries", () => {
 
     expect(db.query).toHaveBeenCalledTimes(1);
     expect(db.query).toHaveBeenCalledWith(expect.stringContaining("SELECT COUNT(*) AS count"));
+    expect(db.query).toHaveBeenCalledWith(expect.stringContaining("NOT (email LIKE 'ops+%@chasesets.com'"));
     expect(count).toBe(142);
   });
 

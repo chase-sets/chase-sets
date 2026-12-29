@@ -7,13 +7,13 @@ import { createEbayCredentialRefresh } from "../api/credential-refresh";
 import { parseTokenResponse } from "../domain/oauth";
 import type { RefreshClaim } from "../read-model/refresh-schedule";
 
-function fixture() {
+function fixture(pausedSeeds = ["connection_a_paused_seed"]) {
   const at = new Date("2026-11-16T00:00:00.000Z");
   const context: RefreshClaim["context"] = {
     tenantId: "tnt_synthetic",
     audit: { performedByUserId: "usr_synthetic", forAccountId: "acc_synthetic" },
   };
-  const seed = "connection_a_paused_seed";
+  const seed = pausedSeeds[0]!;
   const later = "connection_b_later_seed";
   const due: RefreshClaim = {
     connection_id: "connection_c_healthy_due",
@@ -29,13 +29,16 @@ function fixture() {
     calls.push(sql === "ROLLBACK" || sql === "COMMIT" ? sql : `${sql.split("\n")[0]}:${values[0] ?? ""}`);
     let rows: unknown[] = [];
     if (sql.includes("FROM channels_connection_credentials c"))
-      rows = [seed, later].map((connection_id) => ({
-        connection_id,
-        account_id: context.audit.forAccountId,
-        token_generation: "1",
-        tenant_id: context.tenantId,
-        for_account_id: context.audit.forAccountId,
-      }));
+      rows = [...pausedSeeds, later]
+        .filter((connection_id) => connection_id > String(values[1] ?? ""))
+        .slice(0, 100)
+        .map((connection_id) => ({
+          connection_id,
+          account_id: context.audit.forAccountId,
+          token_generation: "1",
+          tenant_id: context.tenantId,
+          for_account_id: context.audit.forAccountId,
+        }));
     if (sql.startsWith("SELECT 1 FROM channels_ebay_credential_refresh") && values[0] === due.connection_id)
       rows = [{}];
     if (sql.includes("WITH candidate AS") && !claimed) {
@@ -63,7 +66,7 @@ function fixture() {
     verifiedInboundSaleAllowed: true,
   };
   const submit = vi.fn<ConnectionHealthServices["submitObservation"]>(async (observation) => ({
-    outcome: observation.connectionId === seed ? "inert" : "accepted",
+    outcome: pausedSeeds.includes(observation.connectionId) ? "inert" : "accepted",
     health: read,
   }));
   const tokens = parseTokenResponse(
@@ -89,7 +92,11 @@ function fixture() {
     health: {
       readConnectionHealth: async (target) => ({
         ...read,
-        connection: { ...read.connection, ...target, status: target.connectionId === seed ? "paused" : "active" },
+        connection: {
+          ...read.connection,
+          ...target,
+          status: pausedSeeds.includes(target.connectionId) ? "paused" : "active",
+        },
       }),
       submitObservation: submit,
       listOpenReasonGenerations: async () => [],
@@ -99,7 +106,7 @@ function fixture() {
       work(
         tx ?? db,
         envelope(target.connectionId),
-        target.connectionId === seed
+        pausedSeeds.includes(target.connectionId)
           ? { ...tokens, accessExpiresAt: new Date(at.getTime() + 2250000).toISOString() }
           : tokens,
       ),
@@ -130,13 +137,20 @@ describe("ebay-credential-refresh sweep seed admission", () => {
     expect(f.submit.mock.calls.filter(([observation]) => observation.connectionId === f.seed)).toHaveLength(2);
   });
 
-  it("rolls back and propagates unexpected seed errors instead of treating them as deferred admission", async () => {
+  it("rolls back an unexpected seed error, gives everyone else their turn and then reports it", async () => {
     const f = fixture();
     const error = new Error("synthetic-unexpected-health-error");
     f.submit.mockRejectedValueOnce(error);
     await expect(f.maintenance.sweep()).rejects.toBe(error);
     expect(f.calls).toContain("ROLLBACK");
-    expect(f.calls.some((call) => call.includes("WITH candidate AS"))).toBe(false);
-    expect(f.refresh).not.toHaveBeenCalled();
+    expect(f.calls.some((call) => call.startsWith("SELECT 1 FROM") && call.endsWith(`:${f.later}`))).toBe(true);
+    expect(f.refresh).toHaveBeenCalledOnce();
+    expect(f.submit.mock.calls.at(-1)![0]).toMatchObject({ connectionId: f.due.connection_id, outcome: "success" });
+  });
+
+  it("reaches a seed behind more refused ones than one page holds", async () => {
+    const f = fixture(Array.from({ length: 100 }, (_, index) => `connection_a_${String(index).padStart(3, "0")}`));
+    expect(await f.maintenance.sweep()).toBe(1);
+    expect(f.calls.some((call) => call.startsWith("SELECT 1 FROM") && call.endsWith(`:${f.later}`))).toBe(true);
   });
 });

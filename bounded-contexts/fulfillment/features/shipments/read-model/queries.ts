@@ -12,6 +12,7 @@ export type FulfillmentShipmentLineRow = Readonly<{
   item_title: string;
   item_subtitle: string | null;
   product_summary: string | null;
+  card_variant: string | null;
   quantity: number;
   packing_confirmed_quantity: number;
   packing_confirmed_at: string | null;
@@ -577,19 +578,23 @@ async function loadShipmentContents(db: PgQueryable, shipmentId: string) {
   const [linesResult, exceptionsResult] = await Promise.all([
     db.query<FulfillmentShipmentLineRow>(
       `SELECT
-         line_id,
-         order_line_id,
-         catalog_catalog_item_id,
-         product_id,
-         item_title,
-         item_subtitle,
-         product_summary,
-         quantity,
-         packing_confirmed_quantity,
-         packing_confirmed_at
-       FROM fulfillment_shipment_line_pages
-       WHERE shipment_id = $1
-       ORDER BY line_index ASC, line_id ASC`,
+         line.line_id,
+         line.order_line_id,
+         line.catalog_catalog_item_id,
+         line.product_id,
+         line.item_title,
+         line.item_subtitle,
+         line.product_summary,
+         sold.card_variant,
+         line.quantity,
+         line.packing_confirmed_quantity,
+         line.packing_confirmed_at
+       FROM fulfillment_shipment_line_pages AS line
+       JOIN fulfillment_shipment_pages AS page ON page.shipment_id = line.shipment_id
+       LEFT JOIN fulfillment_order_source_lines AS sold
+         ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
+       WHERE line.shipment_id = $1
+       ORDER BY line.line_index ASC, line.line_id ASC`,
       [shipmentId],
     ),
     db.query<FulfillmentShipmentExceptionRow>(
@@ -785,6 +790,8 @@ export async function listSellerCommandCenterShipments(
              buyer.display_name AS buyer_display_name,
              page.current_exception_type,
              page.current_exception_notes,
+             line_stats.first_item_title,
+             line_stats.first_item_card_variant,
              COALESCE(line_stats.line_count, 0)::integer AS line_count,
              COALESCE(line_stats.total_quantity, 0)::integer AS total_quantity,
              to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
@@ -793,12 +800,19 @@ export async function listSellerCommandCenterShipments(
            FROM fulfillment_shipment_pages AS page
            LEFT JOIN fulfillment_account_pages AS buyer
              ON buyer.account_id = page.buyer_account_id
-           LEFT JOIN (
-             SELECT shipment_id, COUNT(*) AS line_count, COALESCE(SUM(quantity), 0) AS total_quantity
-             FROM fulfillment_shipment_line_pages
-             GROUP BY shipment_id
+           LEFT JOIN LATERAL (
+             SELECT
+               COUNT(*) AS line_count,
+               SUM(line.quantity) AS total_quantity,
+               (array_agg(line.item_title ORDER BY line.line_index ASC, line.line_id ASC))[1] AS first_item_title,
+               (array_agg(sold.card_variant ORDER BY line.line_index ASC, line.line_id ASC))[1]
+                 AS first_item_card_variant
+             FROM fulfillment_shipment_line_pages AS line
+             LEFT JOIN fulfillment_order_source_lines AS sold
+               ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
+             WHERE line.shipment_id = page.shipment_id
            ) AS line_stats
-             ON line_stats.shipment_id = page.shipment_id
+             ON true
            LEFT JOIN (
              SELECT
                conflict.shipment_id,

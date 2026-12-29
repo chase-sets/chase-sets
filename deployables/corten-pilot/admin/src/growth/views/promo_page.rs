@@ -6,10 +6,13 @@
 //! in the operator's zone, named under each, and the form sends that zone back.
 use corten::{form::DrawZone, prelude::*};
 use jiff::Timestamp;
+use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
+    heading::{Eyebrow, HeadStack, LeadTitle, PageTitle, PartTitle},
     ui::{
         badge::BadgeTone,
+        empty_state::EmptyState,
         table::{CellLabel, Table as KitTable, TableLayout},
     },
 };
@@ -123,11 +126,14 @@ fn PromoFields<'a>(t: Gro, form: &'a MessageForm, zone: &'a DrawZone) -> impl Re
     }
 }
 
-/// A sheet or confirmation over the page, closed by a link back to it.
+/// A sheet or confirmation over the page, closed by a link back to it. It says itself why its write
+/// was refused, and takes focus there: it covers what the page says.
 #[component(css = PromoPage)]
 fn PromoSheet<'a, C: Render>(
+    t: Gro,
     title: &'a str,
     description: Option<&'a str>,
+    error: Option<&'a str>,
     close: &'a str,
     confirm: bool,
     children: C,
@@ -144,13 +150,19 @@ fn PromoSheet<'a, C: Render>(
         >
             <header class={Head}>
                 <div>
-                    <h2 id={PromoSheetTitleId} class={Words}>{title}</h2>
+                    <h2 id={PromoSheetTitleId} class={LeadTitle {}}>{title}</h2>
                     if let Some(description) = description {
                         <p class={Words}>{description}</p>
                     }
                 </div>
                 <a ref={back} class={Close} href={&page} aria-label={close}>"\u{d7}"</a>
             </header>
+            if let Some(error) = error {
+                <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
+                    <p class={Strong}>{t.promo_action_failed()}</p>
+                    <p>{error}</p>
+                </div>
+            }
             {children}
         </dialog>
     }
@@ -181,7 +193,7 @@ fn RowActions<'a>(t: Gro, message: &'a Message) -> impl Render {
                 </button>
             </form>
             <a class={small::outline()} href={open(true)}>{t.promo_edit_action()}</a>
-            <a class={small::destructive()} href={open(false)}>{t.promo_delete_action()}</a>
+            <a class={small::outline()} href={open(false)}>{t.promo_delete_action()}</a>
         </div>
     }
 }
@@ -214,31 +226,33 @@ fn Preview<'a>(messages: Vec<&'a Message>, marketplace: Option<&'a str>) -> impl
 pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a str>) -> impl Render {
     let f = MessageForm::FIELDS;
     let now: Timestamp = screen.now;
+    let error = screen.error.as_deref();
+    let sheet = screen.edit.is_some() || screen.delete.is_some();
     let live: Vec<&Message> = screen.messages.iter().filter(|m| m.status(now) == Status::Active).collect();
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.promo_admin_eyebrow()}</p>
-                <h1>{t.promo_admin_title()}</h1>
+            <header class={HeadStack {}}>
+                <p class={Eyebrow {}}>{t.promo_admin_eyebrow()}</p>
+                <h1 class={PageTitle {}}>{t.promo_admin_title()}</h1>
                 <p class={Muted}>{t.promo_admin_description()}</p>
             </header>
-            if let Some(error) = &screen.error {
-                <div class={Alert} role="alert">
+            if let Some(error) = error.filter(|_| !sheet) {
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.promo_action_failed()}</p>
                     <p>{error}</p>
                 </div>
             } else if let Some(done) = &screen.done {
-                <p class={Done} role="status">{done_words(t, done)}</p>
+                <p class={Callout::SUCCESS} role="status">{done_words(t, done)}</p>
             }
             <section class={Card} aria-labelledby="pb-preview">
                 <div>
-                    <h2 class={Heading} id="pb-preview">{t.promo_preview_title()}</h2>
+                    <h2 class={PartTitle {}} id="pb-preview">{t.promo_preview_title()}</h2>
                     <p class={Muted}>{t.promo_preview_description()}</p>
                 </div>
                 <Preview messages={live} marketplace={marketplace} />
             </section>
             <section class={Card} aria-labelledby="pb-create">
-                <h2 class={Heading} id="pb-create">{t.promo_create_title()}</h2>
+                <h2 class={PartTitle {}} id="pb-create">{t.promo_create_title()}</h2>
                 <form class={Form} method="post">
                     <input type="hidden" name={f.intent} value="create">
                     <PromoFields t={t} form={&screen.create} zone={&screen.zone} />
@@ -246,14 +260,13 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 </form>
             </section>
             <section class={Card} aria-labelledby="pb-messages">
-                <h2 class={Heading} id="pb-messages">{t.promo_messages_title()}</h2>
+                <h2 class={PartTitle {}} id="pb-messages">{t.promo_messages_title()}</h2>
                 if screen.messages.is_empty() {
-                    <div class={Nothing}>
-                        <p class={Strong}>{t.promo_empty_title()}</p>
-                        <p class={Muted}>{t.promo_empty_description()}</p>
-                    </div>
+                    <EmptyState title={t.promo_empty_title()}>
+                        <p>{t.promo_empty_description()}</p>
+                    </EmptyState>
                 } else {
-                    <div class={Scroll}>
+                    <div class={crate::views::TableSheet::PLAIN}>
                         <KitTable layout={TableLayout::Stack}>
                             <table class={Table}>
                                 <thead>
@@ -301,8 +314,10 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
             </section>
             if let Some(form) = &screen.edit {
                 <PromoSheet
+                    t={t}
                     title={t.promo_edit_title()}
                     description={Some(form.title.as_str())}
+                    error={error}
                     close={t.promo_cancel_action()}
                     confirm={false}
                 >
@@ -315,8 +330,10 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 </PromoSheet>
             } else if let Some(message) = &screen.delete {
                 <PromoSheet
+                    t={t}
                     title={t.promo_delete_confirm_title()}
                     description={Some(t.promo_delete_confirm_description(&message.title).to_string().as_str())}
+                    error={error}
                     close={t.promo_cancel_action()}
                     confirm={true}
                 >

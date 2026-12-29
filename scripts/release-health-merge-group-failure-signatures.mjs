@@ -7,7 +7,6 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
-import { isValidTimingRecord, TIMING_RECORD_PREFIX } from "./provider-browser-install-timing.mjs";
 import {
   currentPlatformDeployJobs,
   platformDeployRunScope,
@@ -48,16 +47,16 @@ const CIRCUIT_ISSUE_PAGE_SIZE = 100;
 const CIRCUIT_ISSUE_PAGE_LIMIT = 50;
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
-const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
-const BROWSER_INSTALL_STEP = "Install provider browser boundary";
 
 export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
   const repeatedLanes = readRepeatedOptions(argv, "--lane");
+  const checkedAt = readOption(argv, "--checked-at");
   return {
     command: readOption(argv, "--command") ?? "reconcile",
     repository: readOption(argv, "--repository") ?? readEnv("GITHUB_REPOSITORY", env),
     token: readOption(argv, "--token") ?? readEnv("GH_TOKEN", env) ?? readEnv("GITHUB_TOKEN", env),
-    checkedAt: readOption(argv, "--checked-at") ?? new Date().toISOString(),
+    checkedAt: checkedAt ?? new Date().toISOString(),
+    now: () => checkedAt ?? new Date().toISOString(),
     windowDays: positiveInteger(readOption(argv, "--window-days"), DEFAULT_WINDOW_DAYS),
     sourceRunId: readOption(argv, "--source-run-id") ?? readEnv("SOURCE_WORKFLOW_RUN_ID", env),
     workflowRunId: readOption(argv, "--workflow-run-id") ?? readEnv("GITHUB_RUN_ID", env),
@@ -128,12 +127,7 @@ export function buildDeliveryFailureSignature(input) {
   };
   return {
     schemaVersion: DELIVERY_FAILURE_SIGNATURE_VERSION,
-    signature: digest(
-      JSON.stringify(
-        input.browserEvidence?.length ? { ...identity, browserEvidence: input.browserEvidence } : identity,
-      ),
-      24,
-    ),
+    signature: digest(JSON.stringify(identity), 24),
     ...identity,
     errorShape: errorShape || "unknown failure",
     rootCauseSignature: input.rootCauseSignature || null,
@@ -142,11 +136,8 @@ export function buildDeliveryFailureSignature(input) {
 }
 
 export function extractFailureSignatures(log, context = {}) {
-  const output = failedStepOutputFromLog(log, context);
   const step = context.stepName || "unknown-step";
-  const browser =
-    output !== null && step === BROWSER_INSTALL_STEP ? collectBrowserEvidence(output, context.jobId) : null;
-  const failedStepOutput = browser?.output ?? output;
+  const failedStepOutput = failedStepOutputFromLog(log, context);
   const test = failedStepOutput === null ? null : extractTestIdentity(failedStepOutput);
   const semanticError = semanticFailureLine(failedStepOutput);
   let rootCause = null;
@@ -181,7 +172,6 @@ export function extractFailureSignatures(log, context = {}) {
     providerReason: rootCause?.providerReason,
     errorText: test?.assertionShape || semanticError,
     blocking: rootCause?.blocking ?? true,
-    browserEvidence: browser?.records,
   });
   return [
     {
@@ -207,16 +197,41 @@ export function thresholdForObservations(observations, checkedAt) {
     );
     const distinct30 = new Set(within30.map((entry) => entry.candidateSha).filter(Boolean)).size;
     if (distinct30 >= 2) {
-      return { crossed: true, reason: "same deterministic signature on 2 distinct candidates within 30 minutes" };
+      return {
+        crossed: true,
+        reason: "same deterministic signature on 2 distinct candidates within 30 minutes",
+        observedAt: endpoint.observedAt,
+      };
     }
     const within6h = valid.filter(
       (entry) => end - Date.parse(entry.observedAt) >= 0 && end - Date.parse(entry.observedAt) <= 6 * 60 * 60 * 1000,
     );
     if (within6h.length >= 3) {
-      return { crossed: true, reason: "same deterministic signature observed 3 times within 6 hours" };
+      return {
+        crossed: true,
+        reason: "same deterministic signature observed 3 times within 6 hours",
+        observedAt: endpoint.observedAt,
+      };
     }
   }
-  return { crossed: false, reason: null };
+  return { crossed: false, reason: null, observedAt: null };
+}
+
+// Written by the pass that first sees the repeat, so Delivery Health can measure how late that was.
+function thresholdCrossing(previous, previousObservations, threshold, checkedAt) {
+  const stored = previous.thresholdCrossing ?? null;
+  // The last measurement stands until the failure repeats again, even after a recovery.
+  if (!threshold.crossed) return stored;
+  const recoveredAt = previous.state === "recovered" ? previous.recoveredAt : previous.lastRecoveredAt;
+  if (stored && !(Date.parse(stored.observedAt) <= Date.parse(recoveredAt))) {
+    // An earlier failure can be recorded late. Never move forward: old observations are dropped from the marker.
+    return Date.parse(threshold.observedAt) < Date.parse(stored.observedAt)
+      ? { ...stored, observedAt: threshold.observedAt }
+      : stored;
+  }
+  // A marker that crossed before this field existed cannot say when it was noticed.
+  if (thresholdForObservations(previousObservations, checkedAt).crossed) return stored;
+  return { observedAt: threshold.observedAt, detectedAt: checkedAt };
 }
 
 /**
@@ -342,6 +357,7 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     // A later pass can read failures from before the last recovery again. Keep them out of this window.
     ...(startsFreshWindow ? { lastRecoveredAt: previous.recoveredAt ?? null } : {}),
     recoveryReason: state === "recovered" ? previous.recoveryReason : null,
+    thresholdCrossing: thresholdCrossing(previous, previousObservations, threshold, checkedAt),
     observations: allObservations.slice(-100),
   };
 }
@@ -576,12 +592,16 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title).includes(`[${observation.signature.rootCauseSignature}]`),
         );
       }
-      const previous = parseCircuitMarker((replaced ?? issue)?.body);
+      let previous = parseCircuitMarker((replaced ?? issue)?.body);
+      // A recovered circuit keeps its own measurement, so its next incident starts without one.
+      if (replaced && previous?.state === "recovered") previous = { ...previous, thresholdCrossing: null };
       const failedAt = Date.parse(observation.occurrence.observedAt);
       const key = observationKey(observation.occurrence);
       if (failedAt <= Date.parse(previous?.recoveredAt ?? previous?.lastRecoveredAt)) continue;
       if (previous?.observations?.some((entry) => observationKey(entry) === key)) continue;
-      let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], options.checkedAt);
+      // A failure can end after the pass started. Judge it by the time it is written down.
+      const recordedAt = options.now?.() ?? options.checkedAt;
+      let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], recordedAt);
       if (issue) record.canonicalIssueNumber = issue.number;
       // A successful production deploy closes its incidents. Only a later failure opens one again.
       const reopen = record.state === "holding" || !(failedAt <= Date.parse(issue?.closed_at));
@@ -646,6 +666,7 @@ export async function collectMergeGroupFailureSignatures(options) {
       state: "recovered",
       recoveredAt: options.checkedAt,
       recoveryReason: `circuit continues in #${canonical.number}`,
+      thresholdCrossing: null,
     };
     await updateCircuitIssue(options, issue, moved, { close: true });
   }
@@ -675,7 +696,7 @@ export async function collectMergeGroupFailureSignatures(options) {
 
 async function analyzeRun(options, run, recorded) {
   const workflow = run.name || options.sourceWorkflow;
-  if (!isEligibleRun(workflow, run.event)) return [];
+  if (!isEligibleRun(options, workflow, run)) return [];
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
     return [await analyzeAttempt(options, run, jobs, jobs.filter(isFailedJob))];
@@ -942,7 +963,7 @@ async function fetchEligibleRuns(options) {
   url.searchParams.set("created", `${window.start}..${window.end}`);
   url.searchParams.set("per_page", "100");
   const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs, options.maxRuns);
-  return runs.filter((run) => isEligibleRun(run.name, run.event));
+  return runs.filter((run) => isEligibleRun(options, run.name, run));
 }
 
 /**
@@ -1029,11 +1050,23 @@ async function fetchDeployJobs(options, runId) {
   return fetchPaginated(options, url, (body) => body?.jobs, MAX_DEPLOY_JOBS);
 }
 
-function isEligibleRun(workflow, event) {
+// Any branch can carry a workflow with one of these names, so the name alone does not identify a run.
+const ELIGIBLE_WORKFLOWS = new Map([
+  ["Platform PR", { path: ".github/workflows/platform-pr.yml", event: "merge_group" }],
+  ["Platform Deploy", { path: ".github/workflows/platform-production.yml", event: "workflow_dispatch" }],
+  [
+    "Platform Ephemeral Verification",
+    { path: ".github/workflows/platform-ephemeral-verification.yml", event: "workflow_dispatch" },
+  ],
+]);
+
+function isEligibleRun(options, workflow, run) {
+  const expected = ELIGIBLE_WORKFLOWS.get(workflow);
   return (
-    (workflow === "Platform PR" && event === "merge_group") ||
-    (workflow === "Platform Deploy" && event === "workflow_dispatch") ||
-    workflow === "Platform Ephemeral Verification"
+    expected !== undefined &&
+    run.path === expected.path &&
+    run.event === expected.event &&
+    run.head_repository?.full_name === options.repository
   );
 }
 
@@ -1293,103 +1326,6 @@ function normalizeAssertion(value) {
   );
 }
 
-function browserRecordKind(line) {
-  const token = line.trimStart().split(/\s/, 1)[0];
-  if (token === TIMING_RECORD_PREFIX.trimEnd()) return "timing";
-  if (token === BROWSER_AUTHORITY_PREFIX.trimEnd()) return "authority";
-  return null;
-}
-
-function collectBrowserEvidence(output, jobId) {
-  const records = [];
-  const lines = output.split("\n").map((line) => {
-    const kind = browserRecordKind(line);
-    if (!kind) return line;
-    const timing = kind === "timing";
-    const prefix = timing ? TIMING_RECORD_PREFIX : BROWSER_AUTHORITY_PREFIX;
-    const record = parseBrowserRecord(line, prefix, timing ? 2048 : 512);
-    const facts = timing ? browserTimingFacts(record, jobId) : browserAuthorityFacts(record);
-    if (!facts) {
-      records.push({ kind, invalidDigest: digest(redactDeployDiagnosticText(line.trim()), 64) });
-      return `${prefix}<invalid record>`;
-    }
-    records.push({ kind, facts });
-    return `${prefix}${JSON.stringify(facts)}`;
-  });
-  return { records, output: lines.join("\n") };
-}
-
-function parseBrowserRecord(line, prefix, maxLength) {
-  if (!line.startsWith(prefix) || line.length > maxLength) return null;
-  const payload = line.slice(prefix.length);
-  try {
-    const record = JSON.parse(payload);
-    // Both producers emit compact JSON.stringify output. Round-tripping rejects duplicate members.
-    return JSON.stringify(record) === payload ? record : null;
-  } catch {
-    return null;
-  }
-}
-
-function browserTimingFacts(record, jobId) {
-  if (
-    !Number.isSafeInteger(jobId) ||
-    jobId <= 0 ||
-    !isValidTimingRecord(record) ||
-    record.jobId !== String(jobId) ||
-    Object.keys(record).join(" ") !==
-      "runId runAttempt jobId headSha step startedAt endedAt elapsedMs phase source cache retryCount terminalOutcome"
-  )
-    return null;
-  const { phase, source, cache, retryCount, terminalOutcome } = record;
-  return { phase, source, cache, retryCount, terminalOutcome };
-}
-
-function browserAuthorityFacts(observation) {
-  if (!observation || typeof observation !== "object" || Array.isArray(observation)) return null;
-  const { reason, observation: count, elapsedMs, jobCount, ...facts } = observation;
-  if (
-    !["authority-resolved", "pending-visibility"].includes(reason) ||
-    !Number.isSafeInteger(count) ||
-    count < 1 ||
-    count > 37 ||
-    !Number.isSafeInteger(jobCount) ||
-    jobCount < 0 ||
-    jobCount > 100 ||
-    !Number.isSafeInteger(elapsedMs) ||
-    elapsedMs < 0
-  ) {
-    return null;
-  }
-
-  const base = { reason, observation: count, elapsedMs, jobCount, candidateCount: facts.candidateCount };
-  let canonical;
-  if (facts.candidateCount === 0 && reason === "pending-visibility") {
-    canonical = base;
-  } else if (facts.candidateCount === 1 && jobCount > 0) {
-    const { status, runnerMatch, runnerPending } = facts;
-    const runnerKnown = runnerMatch === true && runnerPending === false;
-    const runnerUnassigned = runnerMatch === false && runnerPending === true;
-    const resolved = status === "in_progress" && runnerKnown;
-    const pending =
-      (status === "queued" && runnerKnown) || ((status === "queued" || status === "in_progress") && runnerUnassigned);
-    if (reason === "authority-resolved" ? !resolved : !pending) return null;
-    canonical = {
-      ...base,
-      status,
-      runMatch: true,
-      attemptMatch: true,
-      headMatch: true,
-      runnerMatch,
-      runnerPending,
-      validJobId: true,
-    };
-  }
-  if (!canonical || JSON.stringify(observation) !== JSON.stringify(canonical)) return null;
-  const { elapsedMs: _elapsedMs, ...nonTimeFacts } = canonical;
-  return nonTimeFacts;
-}
-
 function semanticFailureLine(log) {
   const line = String(log ?? "")
     .split(/\r?\n/)
@@ -1417,12 +1353,11 @@ function semanticFailureLine(log) {
 function failedStepOutputFromLog(log, context) {
   const window = failedStepWindow(context);
   if (!window) return null;
-  const preserveBrowserRecords = context.stepName === BROWSER_INSTALL_STEP;
   const candidates = [];
   let lastTimestamp = null;
   let candidate = null;
   for (const rawLine of String(log ?? "").split(/\r?\n/)) {
-    const parsed = logLine(rawLine, lastTimestamp, preserveBrowserRecords);
+    const parsed = logLine(rawLine, lastTimestamp);
     lastTimestamp = parsed.timestamp ?? lastTimestamp;
     if (!lastTimestamp || lastTimestamp < window.start || lastTimestamp >= window.end) continue;
     if (/^##\[group\]Run(?:\s|$)/i.test(parsed.message)) {
@@ -1455,15 +1390,14 @@ function failedStepWindow(context) {
   return { start, end: completed + 1000 };
 }
 
-function logLine(line, inheritedTimestamp = null, preserveBrowserRecords = false) {
-  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)(\s+)(.*)$/);
+function logLine(line, inheritedTimestamp = null) {
+  const match = String(line).match(/^(\d{4}-\d{2}-\d{2}T\S+Z)\s+(.*)$/);
   if (!match) return { timestamp: inheritedTimestamp, message: String(line) };
-  const [, iso, separator, message] = match;
+  const [, iso, message] = match;
   const timestamp = Date.parse(iso);
   return {
     timestamp: Number.isFinite(timestamp) ? timestamp : inheritedTimestamp,
-    // GitHub's single space separates the timestamp; further whitespace belongs to the wire record.
-    message: preserveBrowserRecords && browserRecordKind(message) ? separator.replace(/^ /, "") + message : message,
+    message,
   };
 }
 
@@ -1759,7 +1693,7 @@ async function writeOutputs(options, result) {
   }
 }
 
-async function main(argv, env = process.env) {
+export async function main(argv, env = process.env) {
   const options = parseMergeGroupFailureSignaturesArgs(argv, env);
   try {
     const result = await collectMergeGroupFailureSignatures(options);

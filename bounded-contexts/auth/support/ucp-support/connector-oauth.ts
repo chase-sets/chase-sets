@@ -1,6 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { CHANNEL_CONNECTOR_SCOPE_FAMILY, type ResolvedActor } from "@chase-sets/auth-context";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
+import { isEndedByFirstProof } from "../auth-support/store";
 import type { AuthServices } from "../runtime-support/services";
 import { resolveActorFromRequest } from "../runtime-support/runtime";
 import {
@@ -102,6 +103,31 @@ type ConnectorAuthServices = Parameters<typeof resolveActorFromRequest>[0] &
     pool: Pick<AuthServices["pool"], "connect" | "idleInTransactionSessionTimeoutMillis">;
     securityLifetimes?: Pick<AuthSecurityLifetimesMs, (typeof connectorLifetimeKeys)[number]>;
   }>;
+
+/** The one thing a host needs to end an extension's access. It issues, reads and resolves nothing. */
+export type ConnectorPairingRevocation = Readonly<{ revokePairing(binding: ConnectorGrantBinding): Promise<void> }>;
+
+export function createMountedConnectorPairingRevocation(getAuth: () => unknown): ConnectorPairingRevocation {
+  return {
+    async revokePairing(binding) {
+      const auth = getAuth();
+      if (!isServiceObject(auth) || !isServiceObject(auth.db) || typeof auth.db.query !== "function")
+        throw new Error("Connector authentication is unavailable.");
+      await revokeConnectorPairing(auth.db as unknown as PgQueryable, binding, new Date());
+    },
+  };
+}
+
+async function revokeConnectorPairing(db: PgQueryable, binding: ConnectorGrantBinding, at: Date): Promise<void> {
+  const checked = connectorRecord(binding, ["connectionId", "accountId", "pairingId", "userId"]);
+  for (const key of ["connectionId", "accountId", "pairingId", "userId"]) connectorString(checked[key]);
+  await db.query(
+    `UPDATE auth_connector_grants SET revoked_at = $5, revision = revision + 1,
+        code_hash = NULL, access_hash = NULL, refresh_hash = NULL
+        WHERE connection_id = $1 AND account_id = $2 AND pairing_id = $3 AND user_id = $4 AND revoked_at IS NULL`,
+    [binding.connectionId, binding.accountId, binding.pairingId, binding.userId, at.toISOString()],
+  );
+}
 
 export function createMountedConnectorOAuthService(
   getAuth: () => unknown,
@@ -258,7 +284,8 @@ function createConnectorOAuthServiceForPort(
         token_endpoint_auth_method: "none" as const,
       };
     },
-    async authorize(input: unknown, binding: ConnectorGrantBinding) {
+    /** `signedInAt`: when the seller who approves signed in. */
+    async authorize(input: unknown, binding: ConnectorGrantBinding, signedInAt: string | null) {
       const body = await validateAuthorization(input);
       const checked = connectorRecord(binding, ["connectionId", "accountId", "pairingId", "userId"]);
       for (const key of ["connectionId", "accountId", "pairingId", "userId"]) connectorString(checked[key]);
@@ -288,6 +315,11 @@ function createConnectorOAuthServiceForPort(
         ],
       );
       if (inserted.rows.length !== 1) throw new ConnectorOAuthError("invalid-credential");
+      // A first proof revokes the grants it finds; one recorded before this grant was stored is found here.
+      if (await isEndedByFirstProof(auth.db, binding.userId, signedInAt)) {
+        await revokeConnectorPairing(auth.db, binding, now());
+        throw new ConnectorOAuthError("invalid-credential");
+      }
       return { grantId, code };
     },
     async exchange(input: unknown) {
@@ -378,15 +410,7 @@ function createConnectorOAuthServiceForPort(
       );
     },
     async revokePairing(binding: ConnectorGrantBinding): Promise<void> {
-      const checked = connectorRecord(binding, ["connectionId", "accountId", "pairingId", "userId"]);
-      for (const key of ["connectionId", "accountId", "pairingId", "userId"]) connectorString(checked[key]);
-      const db: PgQueryable = getAuth().db;
-      await db.query(
-        `UPDATE auth_connector_grants SET revoked_at = $5, revision = revision + 1,
-        code_hash = NULL, access_hash = NULL, refresh_hash = NULL
-        WHERE connection_id = $1 AND account_id = $2 AND pairing_id = $3 AND user_id = $4 AND revoked_at IS NULL`,
-        [binding.connectionId, binding.accountId, binding.pairingId, binding.userId, now().toISOString()],
-      );
+      await revokeConnectorPairing(getAuth().db, binding, now());
     },
   };
 }

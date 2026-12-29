@@ -299,7 +299,7 @@
           "address": "/account/payments/pay_nope",
           "session": "payer",
           "status": 404,
-          "heading": "Payment not found.",
+          "heading": "Payment not found",
           "action": "Back to purchases"
         }
       }

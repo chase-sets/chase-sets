@@ -18,6 +18,7 @@ export const fulfillmentWakeRegistryEntry = registryEntry({
     "fulfillment:fulfillment-return-shipment-projection",
     "inventory:inventory-fulfillment-recovered-item-workflow",
     "inventory:inventory-fulfillment-restock-workflow",
+    "inventory:inventory-order-dispatch-workflow",
     "payments:payments-fulfillment-dispute-evidence-source-projection",
     "payments:payments-support-refund-effect",
     "notifications:notifications-source-facts-outbox-projection",

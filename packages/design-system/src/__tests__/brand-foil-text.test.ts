@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { chaseTheme, resolveThemeOverrideStyle } from "../theme/tokens";
 
 function repositoryRoot(): string {
   let candidate = process.cwd();
@@ -24,12 +25,9 @@ function utilitiesLayer(source: string): string {
   return source.slice(start);
 }
 
-// Built, not spelled: the closed brand-foil registry (CS/brand-foil-sites.mjs)
-// treats a literal "--chase-logo-*" spelling outside its own carriers as an
-// unregistered occurrence, so this reads the stops the same programmatic way.
 const chaseLogoStops = ["start", "mid", "end"] as const;
-const chaseLogoProperty = (stop: (typeof chaseLogoStops)[number]) => ["--chase-logo-", stop].join("");
-const chaseLogoVar = (stop: (typeof chaseLogoStops)[number]) => ["var(", chaseLogoProperty(stop), ")"].join("");
+const chaseLogoProperty = (stop: (typeof chaseLogoStops)[number]) => `--chase-logo-${stop}`;
+const chaseLogoVar = (stop: (typeof chaseLogoStops)[number]) => `var(${chaseLogoProperty(stop)})`;
 
 // The Corten apps and the pilot E2E read this stylesheet rule; the React component is gone.
 describe("brand foil text recipe", () => {
@@ -64,4 +62,15 @@ describe("brand foil text recipe", () => {
       expect((styles.match(new RegExp(`${chaseLogoProperty(stop)}:`, "g")) ?? []).length).toBeGreaterThanOrEqual(3);
     }
   });
+});
+
+it("maps every theme key back to the token it reads", () => {
+  const style = Object.entries(resolveThemeOverrideStyle(chaseTheme) as Record<string, string>);
+  const values = new Map(style);
+  const crossed = style.filter(([, value]) => {
+    const token = /^var\((--[\w-]+)\)$/.exec(value)?.[1];
+    return token !== undefined && values.has(token) && values.get(token) !== value;
+  });
+  expect(crossed).toEqual([]);
+  for (const stop of chaseLogoStops) expect(values.get(chaseLogoProperty(stop))).toBe(chaseLogoVar(stop));
 });
