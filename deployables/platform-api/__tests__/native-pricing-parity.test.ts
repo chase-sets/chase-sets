@@ -50,7 +50,7 @@ describeParity(
     "the listings of a scope": async () => (await drafts()).scopes,
     "every caller on an upload": async () => (await uploads()).writers,
     "uploads that are refused": async () => (await uploads()).refusals,
-    "prices that are uploaded": async () => (await uploads()).sent(woken),
+    "prices that are uploaded": async () => (await uploads()).sent(heard),
     "everything stored": async () => (await changes()).stored,
     "changes at once": async () => (await writes()).crowds,
     "dry runs at once": async () => (await runs()).crowds,
