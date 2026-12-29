@@ -10,8 +10,8 @@ use crate::{
     ownership::Ownership,
 };
 use corten::http::{
-    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri,
-    header, uri,
+    Body, Bytes, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header,
+    uri,
 };
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
