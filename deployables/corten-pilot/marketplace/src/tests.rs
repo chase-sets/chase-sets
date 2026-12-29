@@ -32066,12 +32066,14 @@ async fn a_returned_item_says_what_its_refund_waits_for() {
         }
     }
     // A proposal that ran out leaves the refund to support, so no day is promised for it either.
-    for (session, told) in [
-        ("case_ended", "We haven’t sent your refund yet."),
-        ("case_ended_seller", "We haven’t sent the buyer’s refund yet."),
-    ] {
+    for (session, told) in
+        [("case_ended", "We haven’t sent your refund yet."), ("case_ended_seller", "We haven’t sent the buyer’s refund yet.")]
+    {
         let shown = case("sup_back_lapsed", session).await;
-        assert!(shown.contains("The item is back") && shown.contains(told) && shown.contains("Not sent yet"), "{session}: {shown}");
+        assert!(
+            shown.contains("The item is back") && shown.contains(told) && shown.contains("Not sent yet"),
+            "{session}: {shown}"
+        );
         assert!(!shown.contains("Jan 25, 2099") && !shown.contains("item to be checked"), "{session}: {shown}");
     }
     let done = case("sup_back_completed", "case_ended").await;
