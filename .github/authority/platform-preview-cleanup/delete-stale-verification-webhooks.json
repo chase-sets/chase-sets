@@ -1,18 +1,6 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "delete-stale-verification-webhooks",
-      "stepAnchor": "job",
-      "secretName": "EASYPOST_API_KEY",
-      "purpose": "marketplace-ops"
-    },
-    {
-      "file": ".github/workflows/platform-preview-cleanup.yml",
-      "jobId": "delete-stale-verification-webhooks",
-      "stepAnchor": "job",
-      "secretName": "STRIPE_SECRET_KEY",
-      "purpose": "marketplace-ops"
-    }
-  ]
+  "job": {
+    "EASYPOST_API_KEY": "marketplace-ops",
+    "STRIPE_SECRET_KEY": "marketplace-ops"
+  }
 }
