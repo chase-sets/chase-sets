@@ -18,6 +18,7 @@ import {
   type CheckoutCartEvent,
   type CheckoutCartState,
 } from "../domain/domain";
+import { mergeCartIntoAccount } from "./cart-merge";
 import { classifyCheckoutCartSourceAuthority, type CheckoutCartSourceAuthority } from "./contracts";
 import {
   createCartReadinessSnapshot,
@@ -71,14 +72,6 @@ async function mapWithBoundedConcurrency<TInput, TOutput>(
 
   await Promise.all(Array.from({ length: Math.min(limit, inputs.length) }, runWorker));
   return results;
-}
-
-function isIdempotentMergeReplay(error: unknown) {
-  return (
-    error instanceof Error &&
-    (error.message.includes("Cart line has already been added.") ||
-      error.message.includes("Cart must contain at least one line."))
-  );
 }
 
 export type CheckoutCartRuntimeDeps = Readonly<{
@@ -368,78 +361,12 @@ export function createCheckoutCartRuntime(deps: CheckoutCartRuntimeDeps): Checko
 
       return { version: result.version };
     },
-    mergeCartIntoAccount: async (params, context) => {
-      const sourceLines = await listCartLines(deps.db, params.sourceOwnerId);
-      const existingTargetLineIds = new Set(
-        (await listCartLines(deps.db, params.targetAccountId)).map((line) => line.line_id),
-      );
-      for (const line of sourceLines) {
-        if (existingTargetLineIds.has(line.line_id)) {
-          continue;
-        }
-
-        try {
-          await commandHandler({
-            streamId: `checkout.cart-${params.targetAccountId}`,
-            command: {
-              type: "AddCartLine",
-              buyerAccountId: params.targetAccountId,
-              lineId: line.line_id as CartLineId,
-              catalogItemId: line.catalog_catalog_item_id,
-              productId: line.product_id,
-              itemLanguageCode: line.item_language_code,
-              itemTitle: line.item_title,
-              itemSubtitle: line.item_subtitle,
-              // The guest's line may hold a picture its request sent. Cart reads take the catalog's.
-              itemImageUrl: null,
-              selectedOptions: line.selected_options,
-              productSummary: line.product_summary,
-              quantity: line.quantity,
-              fulfillmentMode: line.fulfillment_mode,
-              lockedListingId: line.locked_listing_id,
-              sellerPreferenceId: line.seller_preference_id,
-              selectedListingSnapshot: line.selected_listing_id
-                ? {
-                    listingId: line.selected_listing_id,
-                    sellerAccountId: line.selected_listing_seller_account_id,
-                    sellerDisplayName: line.selected_listing_seller_display_name,
-                    sellerSlug: line.selected_listing_seller_slug,
-                    priceAmount: line.selected_listing_price_amount,
-                    priceCurrencyCode: line.selected_listing_price_currency_code,
-                    listingStreamVersion: line.selected_listing_stream_version,
-                    source: line.selected_listing_snapshot_source,
-                  }
-                : null,
-              availabilityState: line.availability_state,
-            },
-            context,
-          });
-        } catch (error) {
-          if (!isIdempotentMergeReplay(error)) {
-            throw error;
-          }
-        }
-      }
-
-      if (sourceLines.length > 0) {
-        try {
-          await commandHandler({
-            streamId: `checkout.cart-${params.sourceOwnerId}`,
-            command: {
-              type: "CheckoutCart",
-              checkedOutAt: new Date().toISOString(),
-            },
-            context,
-          });
-        } catch (error) {
-          if (!isIdempotentMergeReplay(error)) {
-            throw error;
-          }
-        }
-      }
-
-      return { mergedLineCount: sourceLines.length };
-    },
+    mergeCartIntoAccount: (params, context) =>
+      mergeCartIntoAccount(
+        { eventStore: deps.eventStore, loadCart: (streamId) => repository.load(streamId) },
+        params,
+        context,
+      ),
     // Readiness resolves its own source authority rather than trusting the
     // caller's key, so a guest whose cart was claimed and an Account presenting
     // a foreign key both get a snapshot built from sources they may actually
