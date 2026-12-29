@@ -73,6 +73,28 @@ describe("in-memory rate limiter", () => {
     expect(limiter.peek("client_1")).toMatchObject({ limited: true, count: 2, remaining: 0 });
   });
 
+  it("takes back a counted request, and never more than were counted", () => {
+    const limiter = createInMemoryRateLimiter({ keyPrefix: "uncount", max: 1, windowMs: 60_000 });
+
+    limiter.uncount("client_1");
+    expect(limiter.check("client_1")).toMatchObject({ limited: false, count: 1 });
+    limiter.uncount("client_1");
+    limiter.uncount("client_1");
+    expect(limiter.peek("client_1")).toMatchObject({ limited: false, count: 0 });
+    expect(limiter.check("client_1")).toMatchObject({ limited: false, count: 1 });
+    expect(limiter.check("client_1")).toMatchObject({ limited: true, count: 2 });
+  });
+
+  it("takes back requests that ran at the same time as others over the limit", () => {
+    const limiter = createInMemoryRateLimiter({ keyPrefix: "uncount", max: 5, windowMs: 60_000 });
+
+    const letThrough = Array.from({ length: 20 }, () => limiter.check("client_1")).filter(({ limited }) => !limited);
+    expect(letThrough).toHaveLength(5);
+    letThrough.slice(1).forEach(() => limiter.uncount("client_1"));
+    // The one that stays counted still counts.
+    expect(limiter.peek("client_1")).toMatchObject({ limited: false, count: 1 });
+  });
+
   it("resolves env overrides and kill switches per surface", () => {
     const env = {
       CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_MAX: "7",

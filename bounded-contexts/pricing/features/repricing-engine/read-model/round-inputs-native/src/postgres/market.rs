@@ -122,7 +122,8 @@ const EVIDENCE: &str = "SELECT scopes.place, jsonb_build_object(
                'variant', provider_variant,
                'language', provider_language,
                'deliveredCents', (delivered_amount * 100)::bigint,
-               'seller', anonymous_capture_seller_ordinal))
+               'seller', anonymous_capture_seller_ordinal
+             ) ORDER BY ask.ask_index)
              FROM pricing_seller_market_asks AS ask
              WHERE ask.request_id = capture.request_id
                AND ask.provider_product_id = capture.provider_product_id

@@ -27,6 +27,10 @@ pub(crate) const CALLED: usize = 256 * 1024;
 const LISTED: usize = 1024 * 1024;
 /// The most of what eBay says that a seller is shown, in UTF-16 units.
 const SAID: usize = 500;
+/// Where eBay's Sell Feed API has its tasks.
+const TASKS: &str = "/sell/feed/v1/task";
+/// What parts a form. No document a caller hands over may have it.
+const BOUNDARY: &str = "----chase-sets-form-7c1b5a90e4d24f0f";
 /// What `encodeURIComponent` escapes.
 const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -139,7 +143,7 @@ impl Ebay {
             if !reply.ok() {
                 return None;
             }
-            reply.body(ANSWER).await
+            reply.body(ANSWER).await.ok()
         };
         let body = tokio::time::timeout(REFRESHING, ask).await.ok()??;
         let since = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
@@ -199,9 +203,10 @@ impl Ebay {
                 .client
                 .post(format!("{}/graphql", self.listings))
                 .header("X-EBAY-C-MARKETPLACE-ID", "EBAY_US"),
-            Listings::Move => self
-                .client
-                .post(format!("{}/sell/inventory/v1/bulk_migrate_listing", self.base)),
+            Listings::Move => self.client.post(format!(
+                "{}/sell/inventory/v1/bulk_migrate_listing",
+                self.base
+            )),
         };
         let request = request
             .bearer_auth(access_token)
@@ -216,6 +221,39 @@ impl Ebay {
             return None;
         }
         Some((status, reply.json(LISTED).await?))
+    }
+
+    /// Asks eBay's Sell Feed API, once, as the seller whose access token this is
+    /// (`ebay-listing-labels/api/feed.ts`). None for no answer: whether eBay took what it
+    /// was handed is not known then. The caller bounds the time it may take, with that of
+    /// reading the answer.
+    pub async fn feed(&self, step: Feed<'_>, access_token: &str) -> Option<Reply> {
+        let tasks = format!("{}{TASKS}", self.base);
+        let task = |id: &str| format!("{tasks}/{}", component(id));
+        let json = "application/json";
+        let request = match step {
+            Feed::Create(body) => self
+                .client
+                .post(&tasks)
+                .header(header::ACCEPT, json)
+                .header(header::CONTENT_TYPE, json)
+                .header("X-EBAY-C-MARKETPLACE-ID", "EBAY_US")
+                .body(body.to_owned()),
+            Feed::Upload { id, name, document } => {
+                let kind = format!("multipart/form-data; boundary={BOUNDARY}");
+                self.client
+                    .post(format!("{}/upload_file", task(id)))
+                    .header(header::ACCEPT, json)
+                    .header(header::CONTENT_TYPE, kind)
+                    .body(form(name, document)?)
+            }
+            Feed::Status(id) => self.client.get(task(id)).header(header::ACCEPT, json),
+            Feed::Answers(id) => self
+                .client
+                .get(format!("{}/download_result_file", task(id))),
+        };
+        let reply = request.bearer_auth(access_token).send().await;
+        reply.ok().map(Reply)
     }
 
     /// Calls eBay, once, as the seller whose access token this is (`call` of
@@ -314,6 +352,36 @@ pub enum Listings {
     Move,
 }
 
+/// What `Ebay::feed` asks. A task takes one file, which eBay works through afterwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feed<'a> {
+    /// For a task as this JSON describes it. It does nothing until it has a file.
+    Create(&'a str),
+    /// To take an XML document of this name for a task, which starts eBay's work.
+    Upload {
+        id: &'a str,
+        name: &'a str,
+        document: &'a str,
+    },
+    /// Where a task stands.
+    Status(&'a str),
+    /// The file eBay answers a task's file with.
+    Answers(&'a str),
+}
+
+/// A form with one part, the file `name`. None for a document that would end it early.
+fn form(name: &str, document: &str) -> Option<String> {
+    let whole = !name.contains(['"', '\r', '\n']) && !document.contains(BOUNDARY);
+    whole.then(|| {
+        format!(
+            "--{BOUNDARY}\r\n\
+             Content-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
+             Content-Type: application/xml\r\n\r\n\
+             {document}\r\n--{BOUNDARY}--\r\n"
+        )
+    })
+}
+
 /// What `Ebay::send` asks. A body is JSON text and not a `Value`, which would write its
 /// members in another order.
 pub enum Call {
@@ -400,6 +468,15 @@ fn explanation(errors: &Value) -> Option<String> {
     Some(String::from_utf16_lossy(&units))
 }
 
+/// Why the bytes of an answer are not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// They are more than the caller takes.
+    TooMany,
+    /// They stopped coming.
+    Broken,
+}
+
 /// An answer of eBay's that is not read yet.
 pub struct Reply(reqwest::Response);
 
@@ -419,22 +496,28 @@ impl Reply {
         matches!(self.status(), 301 | 302 | 303 | 307 | 308)
     }
 
+    /// The address it names for what was made, which is never asked for as such.
+    pub fn location(&self) -> Option<&str> {
+        self.0.headers().get(header::LOCATION)?.to_str().ok()
+    }
+
     /// The document it holds, whatever its status. None for one of more bytes than
     /// `most`, and for what is not JSON.
     pub async fn json(self, most: usize) -> Option<Value> {
-        let body = self.body(most).await?;
+        let body = self.body(most).await.ok()?;
         serde_json::from_str(&String::from_utf8_lossy(&body)).ok()
     }
 
-    async fn body(mut self, most: usize) -> Option<Zeroizing<Vec<u8>>> {
+    /// Its bytes, whatever its status.
+    pub async fn body(mut self, most: usize) -> Result<Zeroizing<Vec<u8>>, Unread> {
         let mut body = Zeroizing::new(Vec::new());
-        while let Some(chunk) = self.0.chunk().await.ok()? {
+        while let Some(chunk) = self.0.chunk().await.map_err(|_| Unread::Broken)? {
             if body.len() + chunk.len() > most {
-                return None;
+                return Err(Unread::TooMany);
             }
             body.extend_from_slice(&chunk);
         }
-        Some(body)
+        Ok(body)
     }
 }
 

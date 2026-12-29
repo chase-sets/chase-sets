@@ -155,6 +155,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
+!bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/*.rs
+!bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/Cargo.toml
+!bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/Cargo.lock
 !bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/Cargo.lock
@@ -554,6 +557,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/unlisted-stock/api/unlisted-stock-runner/**/*.rs
+!bounded-contexts/marketplace/features/unlisted-stock/api/unlisted-stock-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/unlisted-stock/api/unlisted-stock-runner/**/Cargo.lock
 !bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/*.rs
 !bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/Cargo.toml
 !bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/Cargo.lock
@@ -691,6 +697,9 @@ infrastructure/**/target
 !bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/*.rs
 !bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/Cargo.toml
 !bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/bulk-reprice-ingestion/api/bulk-reprice-jobs-runner/**/*.rs
+!bounded-contexts/pricing/features/bulk-reprice-ingestion/api/bulk-reprice-jobs-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/bulk-reprice-ingestion/api/bulk-reprice-jobs-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/economics/api/economics-resolver-native/**/*.rs
 !bounded-contexts/pricing/features/economics/api/economics-resolver-native/**/Cargo.toml
 !bounded-contexts/pricing/features/economics/api/economics-resolver-native/**/Cargo.lock
@@ -736,6 +745,9 @@ infrastructure/**/target
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/*.rs
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/Cargo.lock
+!bounded-contexts/pricing/features/repricing-engine/api/dry-run-jobs-runner/**/*.rs
+!bounded-contexts/pricing/features/repricing-engine/api/dry-run-jobs-runner/**/Cargo.toml
+!bounded-contexts/pricing/features/repricing-engine/api/dry-run-jobs-runner/**/Cargo.lock
 !bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner/**/*.rs
 !bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner/**/Cargo.toml
 !bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner/**/Cargo.lock
@@ -906,6 +918,7 @@ bounded-contexts/channels/features/ebay-connection/api/ebay-client/**/target
 bounded-contexts/channels/features/ebay-connection/api/listing-check-runner/**/target
 bounded-contexts/channels/features/ebay-connection/api/setup-check-runner/**/target
 bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
+bounded-contexts/channels/features/ebay-listing-labels/api/listing-label-runner/**/target
 bounded-contexts/channels/features/ebay-orders/api/orders-runner/**/target
 bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
@@ -1039,6 +1052,7 @@ bounded-contexts/marketplace/features/reviews/integrations/support/review-suppor
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
+bounded-contexts/marketplace/features/unlisted-stock/api/unlisted-stock-runner/**/target
 bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/target
 bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/target
 bounded-contexts/ordering/features/orders/api/payment-deadline-runner/**/target
@@ -1084,6 +1098,7 @@ bounded-contexts/platform-operations/features/support-requests/integrations/sour
 bounded-contexts/platform-operations/features/support-requests/integrations/source/return-label-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/integrations/transactional-email/support-email-runner/**/target
 bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner/**/target
+bounded-contexts/pricing/features/bulk-reprice-ingestion/api/bulk-reprice-jobs-runner/**/target
 bounded-contexts/pricing/features/economics/api/economics-resolver-native/**/target
 bounded-contexts/pricing/features/economics/read-model/economics-override-runner/**/target
 bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner/**/target
@@ -1099,6 +1114,7 @@ bounded-contexts/pricing/features/recommendations/integrations/source/inventory-
 bounded-contexts/pricing/features/recommendations/integrations/source/market-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/integrations/source/order-input-runner/**/target
 bounded-contexts/pricing/features/recommendations/read-model/recommendation-runner/**/target
+bounded-contexts/pricing/features/repricing-engine/api/dry-run-jobs-runner/**/target
 bounded-contexts/pricing/features/repricing-engine/api/evaluation-jobs-runner/**/target
 bounded-contexts/pricing/features/repricing-engine/domain/round-planner-native/**/target
 bounded-contexts/pricing/features/repricing-engine/integrations/signal-reaction-runner/**/target

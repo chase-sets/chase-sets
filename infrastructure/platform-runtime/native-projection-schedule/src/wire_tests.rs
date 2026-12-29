@@ -96,8 +96,10 @@ fn group() -> Group {
         members: vec![Member {
             checkpoint: "orders:v1",
             source: "ordering",
+            event_types: &[],
             cascade_budget: 0,
         }],
+        awaits: &[],
     }
 }
 

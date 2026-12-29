@@ -6,7 +6,7 @@ export type EbayAnswer = Readonly<{
   /** 200 unless it says so. */
   status?: number;
   headers?: Readonly<Record<string, string>>;
-  /** A text goes out as it is and anything else as JSON. Without it the answer has no body. */
+  /** A text or bytes go out as they are and anything else as JSON. Without it the answer has no body. */
   gives?: unknown;
 }>;
 /** What a script has for one request. What it leaves out is as the route says. */
@@ -80,7 +80,8 @@ export async function startEbayStandIn<Key extends string>(...routes: readonly E
           ...(gives === undefined ? {} : { "content-type": "application/json" }),
           ...headers,
         });
-        response.end(gives === undefined || typeof gives === "string" ? gives : JSON.stringify(gives));
+        const whole = gives === undefined || typeof gives === "string" || gives instanceof Uint8Array;
+        response.end(whole ? gives : JSON.stringify(gives));
       };
       const { method = "", url: address = "", headers } = request;
       const [about, body] = [`${method} ${address}`, Buffer.concat(chunks).toString("utf8")];
