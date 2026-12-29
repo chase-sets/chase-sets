@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  getScopeObservationSyncStatus,
   getScopeRecordSummary,
+  listScopeObservationSyncStatuses,
   listUnmappedScopeInboxRows,
 } from "./scope-coverage-queries";
 
@@ -58,26 +58,20 @@ describe("Scope coverage queries", () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it("sums sync status across languages for one provider's coordinates", async () => {
+  it("reads one scope's sync counts per provider in a single query", async () => {
     const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({
-      rows: [{ total_observations: "12", promoted_observations: "3" }],
+      rows: [
+        { provider_key: "mtgjson", total_observations: "12", promoted_observations: "3" },
+        { provider_key: "scryfall", total_observations: "11", promoted_observations: "0" },
+      ],
     }));
 
-    const result = await getScopeObservationSyncStatus(
-      { query },
-      { providerKey: "tcgdex", productLineId: null, seriesId: null, setIdOrName: "sv4-5" },
-    );
+    const result = await listScopeObservationSyncStatuses({ query }, "ref_set_ltr");
 
-    expect(result).toEqual({ totalObservations: 12, promotedObservations: 3 });
-    expect(query.mock.calls[0]?.[1]).toEqual(["tcgdex", "", "", "sv4-5"]);
-  });
-
-  it("returns zero counts when no summary rows exist", async () => {
-    const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
-    const result = await getScopeObservationSyncStatus(
-      { query },
-      { providerKey: "scrydex", productLineId: null, seriesId: null, setIdOrName: null },
-    );
-    expect(result).toEqual({ totalObservations: 0, promotedObservations: 0 });
+    expect([...result]).toEqual([
+      ["mtgjson", { totalObservations: 12, promotedObservations: 3 }],
+      ["scryfall", { totalObservations: 11, promotedObservations: 0 }],
+    ]);
+    expect(query.mock.calls.map((call) => call[1])).toEqual([["ref_set_ltr"]]);
   });
 });
