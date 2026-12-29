@@ -242,6 +242,12 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PAYOUT_ROUTES,
+            "app.get(\"/payouts/reconciliation/jobs/:jobId/events\", ",
+            "\n  });\n",
+            0xd3b2_f137_5a7a_4c97,
+        ),
+        (
+            PAYOUT_ROUTES,
             "app.get(\"/payouts/:id\", ",
             "\n  app.post(",
             0x3a92_e08c_9d70_41ca,
@@ -374,14 +380,13 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 13] = [
+const LEFT: [&str; 12] = [
     "/clearance-policy",
     "/clearance-policy/{id}",
     "/money-health",
     "/payout-bounds-policy",
     "/payout-bounds-policy/{id}",
     "/payouts/platform-balance-forecast",
-    "/payouts/reconciliation/jobs/{jobId}/events",
     "/provider-health",
     "/wallet/prepaid-funding-candidates",
     "/wallet/prepaid-funding-candidates/{fundingId}",

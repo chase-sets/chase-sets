@@ -85,6 +85,41 @@ pub async fn events(db: &Pool, sql: &str, binds: &[Bind<'_>]) -> Result<Found, F
     Ok(found)
 }
 
+/// A job whose events are told as they are stored. `now` finds where it stands, for its caller alone.
+pub struct Stored<F> {
+    db: Pool,
+    sql: &'static str,
+    id: String,
+    now: F,
+}
+
+impl<F> Stored<F> {
+    /// `sql` is a statement [`job_events!`](crate::job_events!) writes.
+    pub fn new(db: &Pool, sql: &'static str, id: &str, now: F) -> Self {
+        Self {
+            db: db.clone(),
+            sql,
+            id: id.to_owned(),
+            now,
+        }
+    }
+}
+
+impl<F, M> Job for Stored<F>
+where
+    F: Fn() -> M + Send + Sync + 'static,
+    M: Future<Output = Result<Option<Value>, Failed>> + Send,
+{
+    async fn after(&self, sequence: i64) -> Result<Found, Failed> {
+        let of = [Bind::Text(&self.id), Bind::Whole(sequence)];
+        events(&self.db, self.sql, &of).await
+    }
+
+    async fn now(&self) -> Result<Option<Value>, Failed> {
+        (self.now)().await
+    }
+}
+
 /// The stream of a job, from the event its caller names as the last they had.
 pub fn feed(call: &Call, key: String, job: impl Job) -> Feed {
     let refusals = [

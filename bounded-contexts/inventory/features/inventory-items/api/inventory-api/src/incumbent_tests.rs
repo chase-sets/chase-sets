@@ -308,6 +308,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             IMPORT_ROUTES,
+            "  app.get(\"/jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0xba5e_1a21_b474_9d1f,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    listImportBatchJobEvents: (jobId,",
+            "\n",
+            0x1b43_2ee4_17a5_63dd,
+        ),
+        (
+            IMPORT_ROUTES,
             "function canReadJob(",
             "\n}\n",
             0xd787_2e41_ab67_acd4,
@@ -998,9 +1010,6 @@ fn a_kind_is_named_in_the_same_words() {
 
 const BASE: &str = "/api/inventory";
 
-/// A stream of events. `relayed` names the one list of a rule's own that is left as well.
-const LEFT: [&str; 1] = ["/api/inventory/import-batches/jobs/{jobId}/events"];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 14] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
@@ -1094,14 +1103,11 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A read the TypeScript gains must be moved here.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
-    for left in LEFT {
-        assert!(!here(true).any(|rule| takes(rule.path, left)), "{left}");
-    }
-    let paths = here(true).map(|rule| rule.path).chain(LEFT);
-    let mut paths: Vec<String> = paths.map(|path| format!("GET {path}")).collect();
+fn every_read_is_here() {
+    let paths = here(true).map(|rule| format!("GET {}", rule.path));
+    let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
     assert_eq!(paths, offered(&["get"]));
 }

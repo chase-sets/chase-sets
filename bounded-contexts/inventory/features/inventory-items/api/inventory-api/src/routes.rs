@@ -31,6 +31,7 @@ const IMPORTS: &str = "/api/inventory/import-batches";
 const IMPORT_SOURCES: &str = "/api/inventory/import-batches/sources";
 const IMPORT: &str = "/api/inventory/import-batches/{id}";
 const IMPORT_JOB: &str = "/api/inventory/import-batches/jobs/{jobId}";
+const IMPORT_JOB_EVENTS: &str = "/api/inventory/import-batches/jobs/{jobId}/events";
 const IMPORT_TEMPLATE: &str = "/api/inventory/import-batches/templates/native-csv";
 const EXPORT: &str = "/api/inventory/import-batches/exports/native-csv";
 const SWITCHING: &str = "/api/inventory/switching-tools";
@@ -125,6 +126,7 @@ pub static CONTEXT: Context = Context {
             read(IMPORT_SOURCES, STOCK, Waits::All),
             read(IMPORT, STOCK, Waits::All),
             read(IMPORT_JOB, STOCK, Waits::All),
+            read(IMPORT_JOB_EVENTS, STOCK, Waits::All),
             read(IMPORT_TEMPLATE, STOCK, Waits::All),
             read(EXPORT, STOCK, Waits::All),
             read(SWITCHING, STOCK, Waits::All),
@@ -226,6 +228,7 @@ impl Routes {
             IMPORT_SOURCES => Ok(imports::sources()),
             IMPORT => imports::single(db, account, named("id"), query).await,
             IMPORT_JOB => imports::job(db, caller, named("jobId")).await,
+            IMPORT_JOB_EVENTS => imports::watched(db, call).await,
             IMPORT_TEMPLATE => files::template(db, account).await,
             EXPORT => files::export(db, account).await,
             LEDGER_TEMPLATE => Ok(files::ledger()),

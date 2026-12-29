@@ -28,6 +28,7 @@ here asks for work.
 | `GET /import-batches/sources` | `imports.rs` |
 | `GET /import-batches/{id}` | `imports.rs` |
 | `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `GET /import-batches/jobs/{jobId}/events` | `imports.rs` |
 | `GET /import-batches/templates/native-csv` | `files.rs` |
 | `GET /import-batches/exports/native-csv` | `files.rs` |
 | `GET /switching-tools/template.csv` | `files.rs` |
@@ -40,7 +41,8 @@ The host relays the rest:
 
 1. Every other change. A test names each of them, and fails when a route is neither here nor there.
 2. `GET /channel-skus/items?group=awaiting-form`: it keeps what its reader was shown.
-3. The stream `GET /import-batches/jobs/{jobId}/events`.
+3. `GET /import-batches/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+   streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
@@ -125,7 +127,7 @@ needs. Its login needs `SELECT` on:
 3. `inventory_catalog_items`, `inventory_catalog_dimension_options`,
    `inventory_catalog_external_product_references` and
    `inventory_catalog_external_catalog_item_references`.
-4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`,
+4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`, `inventory_import_batch_job_events`,
    `inventory_import_connector_shadows`, `inventory_import_draft_listing_outbox` and
    `inventory_import_account_sku_mappings`.
 5. `inventory_switch_runs`, `inventory_switch_members`, `inventory_switch_revisions` and

@@ -34,10 +34,13 @@ use tokio::{
 
 /// The routes that answer with a stream. Without the platform's own database they stay with the
 /// TypeScript API.
-pub const ROUTES: [&str; 3] = [
+pub const ROUTES: [&str; 6] = [
+    "/api/inventory/import-batches/jobs/{jobId}/events",
     "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
+    "/api/marketplace/google-shopping/sync-jobs/{jobId}/events",
+    "/api/settlement/payouts/reconciliation/jobs/{jobId}/events",
 ];
 
 /// Where places are counted, and how many there are: the TypeScript API's settings.

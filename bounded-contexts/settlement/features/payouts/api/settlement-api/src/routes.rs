@@ -28,6 +28,7 @@ const QUICK_AMOUNTS: &str = "/api/settlement/payouts/quick-amounts";
 const UNFINISHED: &str = "/api/settlement/payouts/reconciliation";
 const RUNS: &str = "/api/settlement/payouts/reconciliation/runs";
 const JOB: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}";
+const JOB_EVENTS: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}/events";
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
 const ADJUSTMENTS: &str = "/api/settlement/wallet-adjustments";
@@ -71,7 +72,7 @@ const fn of_adjustments(path: &'static str) -> Rule {
 /// The routes [`EVERY_ACCOUNT`] opens as well as a permission of their own.
 fn own_permission(path: &str) -> Option<&'static str> {
     match path {
-        UNFINISHED | RUNS | JOB => Some("payouts.reconcile"),
+        UNFINISHED | RUNS | JOB | JOB_EVENTS => Some("payouts.reconcile"),
         HOLD => Some("payout-review-holds.manage"),
         _ => None,
     }
@@ -108,6 +109,7 @@ pub static CONTEXT: Context = Context {
             read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
             read(RUNS, Access::SignedIn, Waits::All),
             read(JOB, Access::SignedIn, Waits::All),
+            read(JOB_EVENTS, Access::SignedIn, Waits::All),
             read(KEYS, Access::Permission("payouts.reconcile"), PAYOUT_PAGES),
             Rule {
                 method: Method::GET,
@@ -166,7 +168,7 @@ impl Routes {
     }
 
     /// Everything a request says is looked at before a connection is taken.
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Value, Stop> {
+    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
         let caller = call.signed_in()?;
         let account = caller.account_id.as_str();
         let reads_every_account = caller.may(EVERY_ACCOUNT);
@@ -183,7 +185,19 @@ impl Routes {
         let may_request = caller.may("payouts.request");
         let (query, pool) = (&call.query, &self.settlement);
         let given = |name| call.params.get(name);
-        Ok(match rule.path {
+        if rule.path == JOB_EVENTS {
+            let id = given("jobId");
+            operations::job(&mut pool.session().await?, of, id).await?;
+            let key = format!("account:{account}");
+            // What let the caller in, which also says whose jobs they read.
+            let access = Access::Permission(match of {
+                Some(_) => "payouts.reconcile",
+                None => EVERY_ACCOUNT,
+            });
+            let feed = job_events::feed(&call, key, operations::watched(pool, of, id));
+            return Ok(Answer::feed(feed.while_may(access)));
+        }
+        Ok(Answer::ok(match rule.path {
             STATUS => status::read(&mut pool.session().await?, account, may_request).await?,
             WALLET => wallet::own(&mut pool.session().await?, account).await?,
             ENTRIES => {
@@ -249,7 +263,7 @@ impl Routes {
                 wallet::entries(&mut pool.session().await?, id, page).await?
             }
             _ => return Err(unhandled().into()),
-        })
+        }))
     }
 }
 
@@ -261,7 +275,7 @@ impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         Box::pin(async move {
             match self.handle(rule, call).await {
-                Ok(told) => Ok(Answer::ok(told)),
+                Ok(told) => Ok(told),
                 Err(Stop::Refused(refused)) => Ok(refused),
                 Err(Stop::Failed(failed)) => Err(failed),
             }
@@ -364,6 +378,7 @@ mod tests {
                 (UNFINISHED, "payouts.reconcile"),
                 (RUNS, "payouts.reconcile"),
                 (JOB, "payouts.reconcile"),
+                (JOB_EVENTS, "payouts.reconcile"),
                 (HOLD, "payout-review-holds.manage"),
             ]
         );

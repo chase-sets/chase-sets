@@ -31,6 +31,7 @@ const FEED_ROWS: &str = "/api/marketplace/google-shopping/feed-rows";
 const MAINTENANCE: &str = "/api/marketplace/google-shopping/maintenance/preview";
 const DIAGNOSTICS: &str = "/api/marketplace/google-shopping/diagnostics/snapshot";
 const SYNC_JOB: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}";
+const SYNC_JOB_EVENTS: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}/events";
 
 const ITEM_PAGES: Waits = Waits::On(&[
     "discovery-item-detail-projection",
@@ -130,6 +131,7 @@ pub static CONTEXT: Context = Context {
             operators(MAINTENANCE),
             operators(DIAGNOSTICS),
             operators(SYNC_JOB),
+            operators(SYNC_JOB_EVENTS),
         ],
         relayed: &[],
         // In the order the TypeScript API waits for them, and tells of them when it gives up.
@@ -219,6 +221,7 @@ impl Routes {
             MAINTENANCE => shopping::maintenance_preview(db, query).await,
             DIAGNOSTICS => shopping::diagnostics(db, query).await,
             SYNC_JOB => shopping::job(db, given("jobId")).await,
+            SYNC_JOB_EVENTS => shopping::watched(db, &call).await,
             _ => Err(unhandled()),
         }
     }

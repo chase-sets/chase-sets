@@ -3,7 +3,8 @@
 //! `payouts/api/payout-reconciliation-jobs.ts`.
 
 use crate::{Stop, milliseconds, not_found, objects, one, payouts::payout, seconds};
-use chase_sets_event_store::{DbError, Param, Session, Type, now};
+use chase_sets_api_mounts::job_events::{Job, Stored};
+use chase_sets_event_store::{DbError, Param, Pool, Session, Type, now};
 use serde_json::{Value, json};
 
 /// A payout on its way, one nobody sent within 15 minutes, and a failed one while the wallet does not
@@ -194,6 +195,23 @@ async fn whole(db: &mut Session, sql: &str, params: &[Param<'_>]) -> Result<Valu
 pub async fn job(db: &mut Session, account: Option<&str>, job: &str) -> Result<Value, Stop> {
     let found = one(db, JOB, &[(&job, Type::TEXT), (&account, Type::TEXT)]).await?;
     found.ok_or_else(|| not_found(NO_JOB))
+}
+
+const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
+    "settlement_payout_reconciliation_jobs",
+    "settlement_payout_reconciliation_job_events"
+);
+
+/// The job of `GET /payouts/reconciliation/jobs/:jobId/events`, which has been looked for.
+pub fn watched(db: &Pool, account: Option<&str>, job: &str) -> impl Job {
+    let of = (db.clone(), account.map(str::to_owned), job.to_owned());
+    Stored::new(db, JOB_EVENTS, job, move || {
+        let (db, account, job) = of.clone();
+        async move {
+            let of = [(&job as _, Type::TEXT), (&account as _, Type::TEXT)];
+            Ok(one(&mut db.session().await?, JOB, &of).await?)
+        }
+    })
 }
 
 pub const NO_JOB: &str = "Payout reconciliation job not found.";
