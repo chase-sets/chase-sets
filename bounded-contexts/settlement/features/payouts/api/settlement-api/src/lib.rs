@@ -33,11 +33,30 @@ macro_rules! object {
     };
 }
 
+/// `toDurableJobPublicSnapshot` of a reconciliation job.
+macro_rules! job {
+    () => {
+        concat!(
+            "json_build_object('jobId', job_id, 'jobKind', job_kind, 'status', status, 'progress', progress, \
+                'result', result, 'errorMessage', error_message, 'createdAt', ",
+            iso!("created_at"),
+            ", 'startedAt', ",
+            iso!("started_at"),
+            ", 'completedAt', ",
+            iso!("completed_at"),
+            ", 'updatedAt', ",
+            iso!("updated_at"),
+            ")"
+        )
+    };
+}
+
 mod adjustments;
 mod collections;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
+mod jobs;
 mod kept;
 mod operations;
 mod operator;

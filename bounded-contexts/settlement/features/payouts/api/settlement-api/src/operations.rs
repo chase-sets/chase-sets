@@ -60,18 +60,10 @@ const KEYS: &str = concat!(
     ORDER BY created_at DESC, operation_key DESC LIMIT $2"
 );
 
-/// `toDurableJobPublicSnapshot`
 const JOB: &str = concat!(
-    "SELECT json_build_object('jobId', job_id, 'jobKind', job_kind, 'status', status, 'progress', progress, \
-        'result', result, 'errorMessage', error_message, 'createdAt', ",
-    iso!("created_at"),
-    ", 'startedAt', ",
-    iso!("started_at"),
-    ", 'completedAt', ",
-    iso!("completed_at"),
-    ", 'updatedAt', ",
-    iso!("updated_at"),
-    ") FROM settlement_payout_reconciliation_jobs WHERE job_id = $1 AND ($2 IS NULL OR payload->>'accountId' = $2)"
+    "SELECT ",
+    job!(),
+    " FROM settlement_payout_reconciliation_jobs WHERE job_id = $1 AND ($2 IS NULL OR payload->>'accountId' = $2)"
 );
 
 /// How a filter narrows the list: to one status, or to payouts Stripe has not named. A word that is
@@ -114,6 +106,17 @@ pub async fn unfinished(
         "total": count,
         "count": count,
     }))
+}
+
+/// The payouts a run is to look at, of one account.
+pub async fn due(db: &mut Session, account: &str, limit: i64) -> Result<Vec<Value>, DbError> {
+    let params: [Param<'_>; 4] = [
+        (&account, Type::TEXT),
+        (&None::<&str>, Type::TEXT),
+        (&false, Type::BOOL),
+        (&limit, Type::INT8),
+    ];
+    objects(&db.query(UNFINISHED, &params).await?)
 }
 
 fn is_unnamed(payout: &Value) -> bool {

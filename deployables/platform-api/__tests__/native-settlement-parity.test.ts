@@ -5,6 +5,7 @@ const changes = () => import("./native-parity/settlement-changes");
 const policies = () => import("./native-parity/settlement-policies");
 const prepaid = () => import("./native-parity/settlement-prepaid");
 const collections = () => import("./native-parity/settlement-collections");
+const operators = () => import("./native-parity/settlement-operators");
 
 describeParity(
   "the native host answers for Settlement",
@@ -37,10 +38,16 @@ describeParity(
     "facts of hosts that die": async () => (await prepaid()).failures,
     "collections of accounts that owe": async () => (await collections()).evaluated,
     "collections that fail": async () => (await collections()).failures,
+    "every caller who holds an account or asks for a run": async () => (await operators()).callers,
+    "holds as they are decided": async () => (await operators()).decided,
+    "holds that fail": async () => (await operators()).failures,
+    "runs as they are asked for": async () => (await operators()).runs,
+    "runs that fail": async () => (await operators()).runsThatFail,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many who set at once": async () => (await policies()).races,
     "many who settle facts at once": async () => (await prepaid()).races,
     "many who open collections at once": async () => (await collections()).races,
+    "many who hold and ask at once": async () => (await operators()).races,
   },
 );

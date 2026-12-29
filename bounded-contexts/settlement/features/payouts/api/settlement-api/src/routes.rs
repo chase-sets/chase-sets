@@ -4,7 +4,9 @@
 use crate::{
     NAME, Stop,
     adjustments::{self, Asked},
-    collections, holds, kept, milliseconds, operations,
+    collections,
+    holds::{self, Decision},
+    jobs, kept, milliseconds, operations,
     operator::Operator,
     page, payouts,
     policies::{self, Policy},
@@ -32,6 +34,7 @@ const TIMELINE: &str = "/api/settlement/payouts/{id}/timeline";
 const QUICK_AMOUNTS: &str = "/api/settlement/payouts/quick-amounts";
 const UNFINISHED: &str = "/api/settlement/payouts/reconciliation";
 const RUNS: &str = "/api/settlement/payouts/reconciliation/runs";
+const RUN: &str = "/api/settlement/payouts/reconciliation/run";
 const JOB: &str = "/api/settlement/payouts/reconciliation/jobs/{jobId}";
 const KEYS: &str = "/api/settlement/payouts/provider-idempotency";
 const HOLD: &str = "/api/settlement/accounts/{accountId}/payout-review-hold";
@@ -55,6 +58,7 @@ const BOUND: &str = "/api/settlement/payout-bounds-policy/{id}";
 /// Opens an operator's reads, and every account's payouts in them.
 const EVERY_ACCOUNT: &str = "payouts.platform.view";
 const RECONCILE: &str = "payouts.reconcile";
+const HOLDS: &str = "payout-review-holds.manage";
 
 const PAYOUT_PAGES: Waits = Waits::On(&["settlement-payout-projection"]);
 const READINESS_PAGES: Waits = Waits::On(&["settlement-payout-readiness-projection"]);
@@ -62,6 +66,12 @@ const READINESS_PAGES: Waits = Waits::On(&["settlement-payout-readiness-projecti
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
     forbidden: Some("Forbidden."),
+};
+
+/// Of the routes that say no words.
+const UNSAID: Refusals = Refusals {
+    signed_out: None,
+    forbidden: None,
 };
 
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
@@ -97,6 +107,16 @@ const fn reconcile(path: &'static str) -> Rule {
     change(Method::POST, path, RECONCILE)
 }
 
+const fn decide(method: Method) -> Rule {
+    Rule {
+        method,
+        path: HOLD,
+        access: Access::Permission(HOLDS),
+        refusals: UNSAID,
+        waits: Waits::None,
+    }
+}
+
 const fn own(path: &'static str, waits: Waits) -> Rule {
     read(path, Access::Permission("payouts.view"), waits)
 }
@@ -113,7 +133,7 @@ const fn of_adjustments(path: &'static str) -> Rule {
 fn own_permission(path: &str) -> Option<&'static str> {
     match path {
         UNFINISHED | RUNS | JOB => Some(RECONCILE),
-        HOLD => Some("payout-review-holds.manage"),
+        HOLD => Some(HOLDS),
         _ => None,
     }
 }
@@ -148,18 +168,18 @@ pub static CONTEXT: Context = Context {
             own(QUICK_AMOUNTS, PAYOUT_PAGES),
             read(UNFINISHED, Access::SignedIn, PAYOUT_PAGES),
             read(RUNS, Access::SignedIn, Waits::All),
+            reconcile(RUN),
             read(JOB, Access::SignedIn, Waits::All),
             read(KEYS, Access::Permission(RECONCILE), PAYOUT_PAGES),
             Rule {
                 method: Method::GET,
                 path: HOLD,
                 access: Access::SignedIn,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
+                refusals: UNSAID,
                 waits: Waits::All,
             },
+            decide(Method::POST),
+            decide(Method::DELETE),
             of_adjustments(ADJUSTMENTS),
             of_adjustments(ADJUSTMENT),
             of_adjustments(REPORT),
@@ -343,21 +363,40 @@ impl Routes {
 }
 
 impl Routes {
-    /// What an operator does about accounts that owe money, and about facts that wait to be applied to a wallet.
-    async fn reconcile(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
+    /// What an operator does about payouts, about accounts that owe money, and about facts that wait to be
+    /// applied to a wallet.
+    async fn operate(&self, rule: &Rule, call: Call) -> Result<Answer, Stop> {
         let operator = Operator::of(&call, self.settlement.clone())?;
-        if rule.path == COLLECTIONS {
-            let body = coerce::parse(&call.body.read().await?).unwrap_or_else(|| json!({}));
-            let asked = collections::Asked::read(&body)
-                .ok_or_else(|| Failed("a body is no request to evaluate collections".into()))?;
-            let evaluated = operator.evaluate_collections(&asked).await?;
-            return Ok(Answer::ok(evaluated));
+        if matches!(rule.path, SET_ASIDE | PUT_BACK) {
+            let reason = kept::reason(call.body).await?;
+            let event = call.params.get("eventId");
+            return if rule.path == SET_ASIDE {
+                operator.set_aside(event, &reason).await
+            } else {
+                operator.put_back(event, &reason).await
+            };
         }
-        let reason = kept::reason(call.body).await?;
-        let event = call.params.get("eventId");
+        let body = coerce::parse(&call.body.read().await?).unwrap_or_else(|| json!({}));
         match rule.path {
-            SET_ASIDE => operator.set_aside(event, &reason).await,
-            PUT_BACK => operator.put_back(event, &reason).await,
+            HOLD => {
+                let decision = if rule.method == Method::DELETE {
+                    Decision::Release
+                } else {
+                    Decision::Place
+                };
+                let account = call.params.get("accountId");
+                operator.hold(account, decision, &body).await
+            }
+            RUN => {
+                let limit = jobs::limit(&body)
+                    .ok_or_else(|| Failed("a body is no request for a run".into()))?;
+                operator.run(limit).await
+            }
+            COLLECTIONS => {
+                let asked = collections::Asked::read(&body)
+                    .ok_or_else(|| Failed("a body is no request to evaluate collections".into()))?;
+                Ok(Answer::ok(operator.evaluate_collections(&asked).await?))
+            }
             _ => Err(unhandled().into()),
         }
     }
@@ -378,10 +417,10 @@ impl Answers for Routes {
             if let Some(policy) = policy {
                 return self.policy(policy, rule, call).await;
             }
-            let told = if rule.method == Method::POST {
-                self.reconcile(rule, call).await
-            } else {
+            let told = if rule.method == Method::GET {
                 self.handle(rule, call).await.map(Answer::ok)
+            } else {
+                self.operate(rule, call).await
             };
             match told {
                 Ok(answer) => Ok(answer),

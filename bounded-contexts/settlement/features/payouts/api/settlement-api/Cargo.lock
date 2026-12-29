@@ -197,6 +197,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-platform-runtime",
  "chase-sets-policy-documents",
  "chase-sets-projection-runner",
  "chase-sets-settlement-clearance-window",

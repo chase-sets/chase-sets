@@ -457,7 +457,7 @@ export async function strike(
   ask: Ask,
   write: Caught,
   isStored: boolean,
-  context: "pricing" | "marketplace" = "pricing",
+  context: "pricing" | "marketplace" | "settlement" = "pricing",
 ) {
   const native = bench.databases.on("native", context);
   const undo = await trap(native, !isStored, write);

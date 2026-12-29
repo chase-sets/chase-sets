@@ -278,12 +278,7 @@ export async function addedFunds(bench: Bench) {
   const reserved = refund("reserved", "wfp_1", "6.00", { reservedAt: when });
   const lost = lostOf("wfp_1", "10.89");
   /** 50.00 earned, and 10.00 and 20.00 added. */
-  const begun = [
-    opened,
-    funded("wfp_1", "10.00"),
-    funded("wfp_2", "20.00"),
-    posted("led_earned", "credit", "50.00"),
-  ];
+  const begun = [opened, funded("wfp_1", "10.00"), funded("wfp_2", "20.00"), posted("led_earned", "credit", "50.00")];
   const written = async (events: readonly WalletEvent[]) => {
     await forget();
     await tellWallet(bench, account, events);
@@ -452,6 +447,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["settlement_provider_operations", "operation_key"],
     ["settlement_reconciliation_runs", "reconciliation_run_id"],
     ["settlement_payout_reconciliation_jobs", "job_id"],
+    ["settlement_payout_reconciliation_job_events", "job_id, sequence"],
+    ["settlement_payout_reconciliation_work_units", "job_id, unit_id"],
     ["settlement_wallet_funding_kept_facts", "event_id"],
     ["settlement_wallet_funding_kept_fact_actions", "action_sequence"],
     ["platform_policy_documents", "policy_key, effective_from, updated_at, value::text, document_id"],

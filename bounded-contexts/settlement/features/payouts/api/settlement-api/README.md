@@ -1,7 +1,7 @@
 # Settlement API
 
 Twenty-four reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
-behind them with four changes, and three things operators do about wallets, for the
+behind them with four changes, and six things operators do about wallets and payouts, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
 tables and write the same events, so requests may be split between them. Nothing here asks Stripe.
@@ -27,9 +27,11 @@ tables and write the same events, so requests may be split between them. Nothing
 | `GET /payouts/quick-amounts`                               | `payouts.rs`        |
 | `GET /payouts/reconciliation`                              | `operations.rs`     |
 | `GET /payouts/reconciliation/runs`                         | `operations.rs`     |
+| `POST /payouts/reconciliation/run`                         | `jobs.rs`           |
 | `GET /payouts/reconciliation/jobs/{jobId}`                 | `operations.rs`     |
 | `GET /payouts/provider-idempotency`                        | `operations.rs`     |
 | `GET /accounts/{accountId}/payout-review-hold`             | `holds.rs`          |
+| `POST` and `DELETE /accounts/{accountId}/payout-review-hold` | `holds.rs`        |
 | `GET /wallet-adjustments`                                  | `adjustments.rs`    |
 | `GET /wallet-adjustments/{adjustmentId}`                   | `adjustments.rs`    |
 | `GET /wallet-adjustments/reconciliation`                   | `reconciliation.rs` |
@@ -62,8 +64,10 @@ The host relays every other request under `/api/settlement`: the other changes, 
 2. Unfinished payouts, runs and jobs need `payouts.reconcile` or `payouts.platform.view`, and
    idempotency keys need `payouts.reconcile`. Without `payouts.platform.view` a caller sees the
    payouts, jobs and keys of their own account. One account's added funds, kept facts and collections
-   need `payouts.reconcile`, whichever account they are of.
-3. A review hold needs `payout-review-holds.manage` or `payouts.platform.view`.
+   need `payouts.reconcile`, whichever account they are of. So does a run, which looks at the payouts of
+   the account its operator is signed in to.
+3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
+   the first.
 4. Everything under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account.
 5. A policy is read with `payouts.platform.view` and changed with `payouts.manage`.
 6. The provider's codes and words are for operators. An account reads why a payout failed in
@@ -87,7 +91,10 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 
 For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
 `event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
-`event_store_events_global_position_seq`. Kept facts need `SELECT` and `UPDATE` on
+`event_store_events_global_position_seq`. A run needs `INSERT` on
+`settlement_payout_reconciliation_jobs`, and `SELECT` and `INSERT` on
+`settlement_payout_reconciliation_job_events` and `settlement_payout_reconciliation_work_units`. Kept
+facts need `SELECT` and `UPDATE` on
 `settlement_wallet_funding_kept_facts`, `INSERT` on `settlement_wallet_funding_kept_fact_actions` and
 `USAGE` on the sequence `settlement_wallet_funding_kept_fact_actions_action_sequence_seq`.
 
@@ -145,6 +152,26 @@ Of collections:
    first is such a refusal, and is not tried again by itself.
 3. A database that fails and a history nobody can read are 500, where the TypeScript answers 400 with the
    database's words. What the caller sent and the database cannot read is 400 in those words here too.
+
+Of a review hold:
+
+1. An operator says why, in 1 to 500 characters, and may name a source. Without a reason, or with a source
+   that is no text, it is 400 `validation_failed`. Who decided is kept with the event.
+2. The hold's own events decide, not a page. Holding an account that is held, or releasing one that is
+   released, stores nothing and answers `noop`, so a request may be sent again. The first release of an
+   account nobody has decided about is stored.
+3. When somebody else decided first it is decided anew on what they left, up to four times, and is 400 then.
+4. A body that is no JSON asks for nothing, and one with half of a surrogate pair counts as such here. A
+   database that fails is 500, where the TypeScript answers 400.
+
+Of a run:
+
+1. It adds a job for up to 500 unfinished payouts of its operator's account, 100 unless asked, with a piece of
+   work for each. The workers ask Stripe. A limit out of range is held within it, and one that is no whole
+   number is 500, as in the TypeScript.
+2. There is no key to send with it. One that is sent twice is two jobs, each of which looks at the payouts once.
+3. The job is stored with its first event, and its pieces of work are stored after it. A worker that finds a job
+   without them looks for the payouts itself.
 
 Of a change to a policy:
 

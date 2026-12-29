@@ -23,6 +23,8 @@ const KEPT: &str = include_str!(
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
+const HOLD_FACTS: &str =
+    include_str!("../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
 const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
 const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
 const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
@@ -38,6 +40,7 @@ const PAYOUT_ROUTES: &str = include_str!("../../route.ts");
 const PAYOUT_LIFECYCLE: &str = include_str!("../../payout-request-lifecycle.ts");
 const PAYOUT_RUNTIME: &str = include_str!("../../runtime.ts");
 const PAYOUT_PRIMITIVES: &str = include_str!("../../payout-primitives.ts");
+const PAYOUT_JOBS: &str = include_str!("../../payout-reconciliation-jobs.ts");
 const BOUNDS_ROUTES: &str = include_str!("../../payout-bounds-policy-route.ts");
 const PAYOUT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const PAYOUT_SUMMARY: &str = include_str!("../../../read-model/payout-summary.ts");
@@ -50,6 +53,8 @@ const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-po
 const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const WORK_UNITS: &str =
+    include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const MONEY_WORDS: &str = include_str!("../../../../../../../contracts/http/money-status.ts");
 const WORDS: &str =
@@ -614,6 +619,84 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x55be_d342_8f80_a8f3,
         ),
+        (
+            HOLD_ROUTES,
+            "app.post(\"/accounts/:accountId/payout-review-hold\"",
+            "\n  return app;",
+            0x193b_4720_2897_15e3,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  async function run(",
+            "\n  }\n",
+            0x8e72_bf86_f479_4868,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    place: async (input, context) => {",
+            "\n  };\n",
+            0x4180_abff_ac67_e383,
+        ),
+        (
+            HOLD,
+            "function payload(command: {",
+            "\nexport const evolvePayoutReviewHold",
+            0x0cd8_973c_1cb3_8fca,
+        ),
+        (
+            HOLD_FACTS,
+            "export const payoutReviewHoldFactTypes",
+            "",
+            0xd2ef_19a1_fc34_4ac8,
+        ),
+        (
+            PAYOUT_ROUTES,
+            "app.post(\"/payouts/reconciliation/run\"",
+            "\n  });\n",
+            0xd540_ee27_ad81_7a41,
+        ),
+        (
+            PAYOUT_PRIMITIVES,
+            "export function payoutReconciliationJobProgress(",
+            "\n}\n",
+            0x7602_89da_03e9_e9e4,
+        ),
+        (
+            PAYOUT_JOBS,
+            "  const jobStore = createPostgresDurableJobStore<",
+            "\n  async function processNextPayoutReconciliationWorkUnit(",
+            0xc426_f63a_7656_e138,
+        ),
+        (
+            PAYOUT_JOBS,
+            "    enqueuePayoutReconciliationJob: async (params, context) => {",
+            "\n    },\n",
+            0xbc50_9c4b_5ba9_c8bb,
+        ),
+        (
+            PAYOUT_QUERIES,
+            "       OR ${unsettledFailedPayout}",
+            "\n  );\n",
+            0xb7e0_5dc4_aef6_5e0d,
+        ),
+        (
+            DURABLE_JOBS,
+            "  async function appendEvent(",
+            "\n  async function updateAndAppend(",
+            0x5769_cc7d_62da_3bfd,
+        ),
+        (
+            DURABLE_JOBS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x22fe_8d76_d8e2_9716,
+        ),
+        (
+            WORK_UNITS,
+            "    enqueue: async (input) => {",
+            "\n    },\n",
+            0x98e5_1529_830d_8456,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -640,22 +723,19 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 24] = [
-    "DELETE /accounts/{accountId}/payout-review-hold",
+const LEFT: [&str; 21] = [
     "GET /money-health",
     "GET /payouts/platform-balance-forecast",
     "GET /payouts/reconciliation/jobs/{jobId}/events",
     "GET /provider-health",
     "GET /wallet/prepaid/attention",
     "GET /wallet/staging-proof-credits/{accountId}",
-    "POST /accounts/{accountId}/payout-review-hold",
     "POST /payout-setup/account-management-embedded-session",
     "POST /payout-setup/embedded-session",
     "POST /payout-setup/notification-banner-session",
     "POST /payout-setup/refresh",
     "POST /payouts",
     "POST /payouts/preview",
-    "POST /payouts/reconciliation/run",
     "POST /wallet-adjustments",
     "POST /wallet-adjustments/preview",
     "POST /wallet-adjustments/{adjustmentId}/approve",
