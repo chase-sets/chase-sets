@@ -41,7 +41,7 @@ export async function submissions(bench: Bench) {
     ["owner", [2, 2, 2]],
     ["owner by bearer", [2, 2, 2]],
     ["viewer", [2, 2, 2]],
-    ["stranger", [27, 27, 27]],
+    ["stranger", [28, 28, 28]],
     ["recovery", [50, 54, 50]],
   ] as const)
     await told(`the offers of ${caller}`, submitted, caller, right);
@@ -52,7 +52,7 @@ export async function submissions(bench: Bench) {
     return [statusCounts, items[0]!.offer_id, items[0]!.offers_away, items[0]!.selected_options];
   };
   expected(bench, "the stranger's offers", first, facts, [
-    { submitted: 24, paused: 1, withdrawn: 1, accepted: 1 },
+    { submitted: 25, paused: 1, withdrawn: 1, accepted: 1 },
     offer(offers.whole),
     false,
     [
@@ -65,20 +65,20 @@ export async function submissions(bench: Bench) {
   for (const [query, right] of [
     ["status=paused", [1, 1, 1]],
     ["status=accepted", [1, 1, 1]],
-    ["status=submitted&limit=2", [2, 24, 2]],
-    ["status=%20paused", [27, 27, 27]],
-    ["status=PAUSED", [27, 27, 27]],
-    ["status=", [27, 27, 27]],
+    ["status=submitted&limit=2", [2, 25, 2]],
+    ["status=%20paused", [28, 28, 28]],
+    ["status=PAUSED", [28, 28, 28]],
+    ["status=", [28, 28, 28]],
     ["status=paused&status=accepted", [1, 1, 1]],
-    ["limit=2", [2, 27, 2]],
-    ["limit=2&offset=26", [1, 27, 1]],
-    ["offset=27", [0, 27, 0]],
-    ["limit=0", [1, 27, 1]],
-    ["limit=-3&offset=-3", [1, 27, 1]],
-    ["limit=1000", [27, 27, 27]],
-    ["limit=&offset=", [1, 27, 1]],
-    ["limit=0x2&offset=1e0", [2, 27, 2]],
-    ["%6Cimit=2&limit=1", [2, 27, 2]],
+    ["limit=2", [2, 28, 2]],
+    ["limit=2&offset=27", [1, 28, 1]],
+    ["offset=28", [0, 28, 0]],
+    ["limit=0", [1, 28, 1]],
+    ["limit=-3&offset=-3", [1, 28, 1]],
+    ["limit=1000", [28, 28, 28]],
+    ["limit=&offset=", [1, 28, 1]],
+    ["limit=0x2&offset=1e0", [2, 28, 2]],
+    ["%6Cimit=2&limit=1", [2, 28, 2]],
   ] as const)
     await told(`offers by ${query}`, `${submitted}?${query}`, "stranger", right);
   await told("an accepted offer of the owner's", submittedOne(offers.ofOwnerAccepted), "owner");
@@ -151,6 +151,7 @@ const fillable: Readonly<Partial<Record<keyof typeof offers, readonly [string, b
   asAllowed: ["listing", true, null],
   boundUnseen: ["listing", false, "unavailable"],
   onlyShown: ["listing", true, null],
+  long: ["listing", true, null],
 };
 
 export async function matched(bench: Bench) {
@@ -187,8 +188,8 @@ export async function matched(bench: Bench) {
     ["canFulfill=TRUE", [all, all, all]],
     ["canFulfill=false", [all, all, all]],
     ["canFulfill=true&limit=2&offset=1", [2, able, 2]],
-    [`productIds=${mixed}`, [14, 14, 14]],
-    [`productIds=${mixed},%20${plain}%20,,${mixed}`, [15, 15, 15]],
+    [`productIds=${mixed}`, [15, 15, 15]],
+    [`productIds=${mixed},%20${plain}%20,,${mixed}`, [16, 16, 16]],
     [`productIds=${mixed}&canFulfill=true&limit=3`, [3, able - 1, 3]],
     ["productIds=%20,", [all, all, all]],
     ["productIds=nothing", [0, 0, 0]],
@@ -220,12 +221,140 @@ export async function matched(bench: Bench) {
   await compare.same("a match another declined", 200, at(match(offers.declined), "recovery"));
 }
 
+type Policies = Readonly<{ items: readonly Row[]; offerVersions: Row; nextCursor: string | null }>;
+
+export async function permissions(bench: Bench) {
+  const { compare, at } = bench;
+  const { active, outdated, paused, stopped, draft, shown, long, unlisted } = policies;
+  const listed = [active, outdated, paused, stopped, draft, shown, long];
+  const by = (...ids: readonly number[]) => ids.map((n) => `offerId=${offer(n)}`).join("&");
+  for (const [query, right, versions = {}] of [
+    ["", listed],
+    ["limit=100&offset=-3", listed],
+    ["limit=7", listed],
+    ["limit=2", listed.slice(0, 2)],
+    [`limit=2&after=${buyerPolicy(paused)}`, [stopped, draft]],
+    ["limit=1e0&limit=3", [active]],
+    [`after=${buyerPolicy(long)}`, []],
+    ["after=0", listed],
+    ["after=", listed],
+    // What the read model has not seen yet is told by the offer.
+    [by(offers.boundUnseen), [unlisted], { [offer(offers.boundUnseen)]: 2 }],
+    [
+      by(offers.ofPaused, offers.whole, offers.ofPaused),
+      [paused, shown],
+      { [offer(offers.whole)]: 2, [offer(offers.ofPaused)]: 2 },
+    ],
+    [
+      `${by(offers.boundUnseen, offers.onlyShown)}&limit=2`,
+      [outdated, long],
+      { [offer(offers.boundUnseen)]: 2, [offer(offers.onlyShown)]: 1 },
+    ],
+    [by(offers.long), [shown], { [offer(offers.long)]: 501 }],
+    // Those of another are told by nothing.
+    [by(offers.ofOwner), []],
+    [by(offers.unknown), []],
+  ] as readonly (readonly [string, readonly number[], Row?])[]) {
+    const name = `policies by ${query}`;
+    const { native } = await compare.same(name, 200, at(`${buyerPolicies}${query && "?"}${query}`, "stranger"));
+    const told = () => {
+      const { items, offerVersions, nextCursor } = native.json<Policies>();
+      const sorted = Object.fromEntries(
+        Object.entries(offerVersions).sort(([left], [right]) => (left < right ? -1 : 1)),
+      );
+      return [items.map(({ policyId }) => policyId), sorted, nextCursor];
+    };
+    const limit = Number(new URLSearchParams(query).get("limit") ?? 100);
+    const last = right.length === limit ? buyerPolicy(right.at(-1)!) : null;
+    expected(bench, name, native, told, [right.map(buyerPolicy), versions, last]);
+  }
+  await compare.same("the owner's policies", 200, at(buyerPolicies, "owner"));
+  await compare.same("the owner's policies, to a viewer", 200, at(buyerPolicies, "viewer"));
+  await compare.same("no policies", 200, at(buyerPolicies, "platform admin"));
+  // One that nobody made is not the caller's either, and hides no other.
+  const one = await compare.same("policies with one nobody made", 200, at(buyerPolicies, "recovery"));
+  expected(bench, "policies with one nobody made", one.native, () => one.native.json<Policies>().items, []);
+  const last = await compare.same("a page of one nobody made", 200, at(`${buyerPolicies}?limit=1`, "recovery"));
+  const next = () => last.native.json<Policies>().nextCursor;
+  expected(bench, "a page of one nobody made", last.native, next, buyerPolicy(policies.pageAlone));
+  const versions = { [offer(offers.whole)]: 2, [offer(offers.long)]: 501 };
+  for (const n of [...listed, unlisted]) {
+    const { native } = await compare.same(`the policy ${n}`, 200, at(policy(n), "stranger"));
+    if (n === shown)
+      expected(bench, "the offers of a policy", native, () => native.json<Policies>().offerVersions, versions);
+  }
+  for (const [n, caller] of [
+    [active, "owner"],
+    [policies.ofOwner, "stranger"],
+    [policies.pageAlone, "recovery"],
+    [policies.unknown, "stranger"],
+  ] as const)
+    await compare.same(`the policy ${n}, asked by ${caller}`, 404, at(policy(n), caller));
+  for (const named of ["%20", "a%20b", "bop.1", "%F0%9F%90%89", "a".repeat(129)])
+    await compare.same(`a policy called ${named.slice(0, 20)}`, 400, at(`${buyerPolicies}/${named}`, "stranger"));
+  for (const [query, status] of [
+    ["limit=0", 409],
+    ["limit=101", 409],
+    ["limit=1e300", 409],
+    ["limit=", 409],
+    ["limit=0&after=a%20b", 409],
+    ["limit=1.5", 400],
+    ["limit=ten&after=a%20b", 400],
+    ["offset=0.5", 400],
+    ["offset=9007199254740992", 400],
+    ["after=a%20b", 400],
+    [`after=${"a".repeat(129)}`, 400],
+    ["offerId=", 400],
+    [`${by(offers.whole)}&offerId=a%2Fb`, 400],
+    [by(...Array.from({ length: 101 }, () => offers.whole)), 409],
+  ] as const)
+    await compare.same(`policies by ${query.slice(0, 60)}`, status, at(`${buyerPolicies}?${query}`, "stranger"));
+  await compare.same(
+    "policies by a hundred offers",
+    200,
+    at(`${buyerPolicies}?${by(...Array.from({ length: 100 }, (_, n) => n + 1))}`, "stranger"),
+  );
+}
+
+type Payment = Readonly<{
+  state: string;
+  source: Row | null;
+  eligibleInstruments: readonly Row[];
+  policyActivation: Readonly<{ version: string | null }>;
+}>;
+export async function payments(bench: Bench) {
+  const { compare, at } = bench;
+  for (const [caller, right] of [
+    ["stranger", ["active", "pm_1", ["pm_1", "pm_2", "pm_6"]]],
+    ["owner", ["none", undefined, ["pm_8"]]],
+    ["viewer", ["none", undefined, ["pm_8"]]],
+    ["recovery", ["held", null, []]],
+    ["platform admin", ["revoked", undefined, []]],
+  ] as const) {
+    const name = `what ${caller} pays with`;
+    const { native } = await compare.same(name, 200, at(payment, caller));
+    const told = () => {
+      const { state, source, eligibleInstruments, policyActivation } = native.json<Payment>();
+      return [
+        state,
+        source?.instrumentId,
+        eligibleInstruments.map((one) => one.instrumentId),
+        policyActivation.version,
+      ];
+    };
+    expected(bench, name, native, told, [...right, "offer-automatic-charge-v1"]);
+  }
+}
+
 export async function callers(bench: Bench) {
   const { compare, fixture, at } = bench;
   await everyCaller(bench, "offers.view", [
     ["GET", submitted, 200],
     ["GET", submittedOne(offers.unknown), 404],
     ["GET", seen(offers.unknown), 404],
+    ["GET", buyerPolicies + "?limit=0", 409],
+    ["GET", policy(policies.unknown), 404],
+    ["GET", payment, 200],
   ]);
   // A match tells of the seller's listings too, so it takes two permissions.
   for (const [name, caller] of Object.entries(fixture.callers))
@@ -252,10 +381,13 @@ export async function callers(bench: Bench) {
       [matches, 200, matching],
       [match(offers.graded), 200, matching],
       [match(none), 404, matching],
+      [buyerPolicies, 200, offered],
+      [policy(policies.ofOwner), 200, offered],
+      [payment, 200, offered],
     ] as const)
       await compare.same(`${path} by an agent of ${name}`, may ? status : 403, at(path, "nobody", { headers }));
   }
 }
 
 /** What must never be in a log, besides what each caller sent. */
-export const unspoken = [accounts.stranger, offer(offers.whole), buyerPolicy(policies.active)];
+export const unspoken = [accounts.stranger, offer(offers.whole), buyerPolicy(policies.active), "pm_1"];
