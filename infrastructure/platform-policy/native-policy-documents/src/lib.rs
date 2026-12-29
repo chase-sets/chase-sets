@@ -133,6 +133,8 @@ pub async fn history(db: &Pool, stream: &str) -> Result<Vec<Stored>, Stop> {
 pub struct Maker {
     context: Context,
     commits: Commits,
+    /// What a later read is told to wait for, where `change` stores something.
+    source: &'static str,
 }
 
 impl Maker {
@@ -143,7 +145,16 @@ impl Maker {
             for_account_id: caller.account_id.clone(),
             trace,
         };
-        Self { context, commits }
+        Self {
+            context,
+            commits,
+            source: SOURCE,
+        }
+    }
+
+    /// One whose later reads wait for the context by its own name: `commitSourceContextName`
+    pub fn named(self, source: &'static str) -> Self {
+        Self { source, ..self }
     }
 
     /// Gives each stream one event, or none of them any. `source` is what a later read is told to wait
@@ -342,7 +353,7 @@ pub async fn change(
     };
     let event = maker.document(&document, change);
     maker
-        .append(db, SOURCE, &[(&stream, version, event)])
+        .append(db, maker.source, &[(&stream, version, event)])
         .await?;
     let status = if id.is_some() {
         StatusCode::OK

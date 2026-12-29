@@ -199,7 +199,7 @@ fn is_plain(id: &str) -> bool {
 }
 
 /// `recoveryHashSchema`
-fn is_hash(text: &str) -> bool {
+pub fn is_hash(text: &str) -> bool {
     let is_digit = |one: u8| matches!(one, b'0'..=b'9' | b'a'..=b'f');
     text.len() == 64 && text.bytes().all(is_digit)
 }

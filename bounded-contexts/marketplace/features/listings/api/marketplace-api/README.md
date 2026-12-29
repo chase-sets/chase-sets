@@ -1,10 +1,11 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, under `/api/marketplace`,
-for the [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+the reviews both write, of how a seller does and of the policies of listings, five changes of reviews and four of
+those policies, under `/api/marketplace`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
-tables, so requests may be split between them. Nothing here writes or asks another service.
+tables and store the same events, so requests may be split between them. Nothing here asks another service.
 
 | Route | Handler |
 | --- | --- |
@@ -33,6 +34,11 @@ tables, so requests may be split between them. Nothing here writes or asks anoth
 | `GET /reviews/received` | `reviews.rs` |
 | `GET /reviews/opportunities/orders/{orderId}` | `reviews.rs` |
 | `GET /reviews/{id}` | `reviews.rs` |
+| `POST /reviews` | `authoring.rs` |
+| `POST /reviews/{id}/update` | `authoring.rs` |
+| `POST /reviews/{id}/withdraw` | `authoring.rs` |
+| `POST /reviews/{id}/reply` | `authoring.rs` |
+| `POST /reviews/{id}/report` | `reports.rs` |
 | `GET /accounts/{accountId}/review-summary` | `reviews.rs` |
 | `GET /accounts/{accountId}/reviews` | `reviews.rs` |
 | `GET /account/seller-metrics` | `metrics.rs` |
@@ -41,17 +47,21 @@ tables, so requests may be split between them. Nothing here writes or asks anoth
 | `GET /account/unlisted-stock/items` | `unlisted.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
 | `GET /listing-gate-policy/{id}` | `gate.rs` |
+| `POST /listing-gate-policy` | `gate.rs` |
+| `PUT /listing-gate-policy/{id}` | `gate.rs` |
 | `GET /listing-evidence-policy` | `evidence_policy.rs` |
 | `GET /listing-evidence-policy/selectors` | `evidence_policy.rs` |
+| `POST /listing-evidence-policy/drafts` | `evidence_policy.rs`, `evidence_rules.rs` |
+| `POST /listing-evidence-policy/documents/{id}/rollback-draft` | `evidence_policy.rs`, `evidence_rules.rs` |
 
-The host relays every other request under `/api/marketplace`. `LEFT` in `incumbent_tests.rs` names the
-context's reads among them:
+The host relays every other request under `/api/marketplace`. In `incumbent_tests.rs`, `LEFT_CHANGES` names
+the context's changes among them and `LEFT` its reads:
 
 1. A listing's photo as a JPEG, which comes from the file store.
 2. What a seller would be paid for an offer, and what waits at the seller's desk, which ask other contexts.
 3. What became of an attempt, which is read as the writes wrote it, and goes with them.
 
-A read the TypeScript gains fails that test until it is added here or there.
+A route the TypeScript gains fails that test until it is added here or there.
 
 ## Who may read what
 
@@ -87,12 +97,41 @@ A read the TypeScript gains fails that test until it is added here or there.
 12. The policy of evidence, with each of its documents and what its rules can name, is told to operators alone,
     who have `listing-evidence-policy.view`.
 
+13. Writing in reviews needs `reputation.manage`. An account writes of an order it was in, once in each
+    direction, changes only what it wrote and only until that is shown, and answers only what is about it.
+    Every account may report a review anyone can see, but not its own, and once.
+14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
+    evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
+    activating one is the TypeScript API's.
+
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
 `listing-command-runner`'s and the address of a photo is `native-public-gallery`'s. Which offers a seller
 could fill, and how each is told, are `offer-runner`'s; an offer's events are `managed-work-runner`'s, a
 policy's `offer-policy-runner`'s, and what a buyer allowed `offer-payment-authorization-runner`'s. How a
-seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s.
+seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s. What withdrew a review is
+`review-moderation-runner`'s, which directions support holds `review-support-runner`'s, and how both reviews
+of an order are shown `review-sweeps-runner`'s.
+
+## How a change is made
+
+1. A review, a reply and a report carry the name their caller gave them, `attemptId`. It is stored in the
+   append of the change, as an event of a stream named after the account, the kind, the target and that
+   name (`attempts.rs`). The same request sent again, to either host, is answered from it and stores
+   nothing. Another request under the same name is refused.
+2. A report is a stream of the review and the account, stored before its name is. A send that ended between
+   the two is finished by the next one.
+3. A review is decided from its own events, and appended at the version they were read at. Which review an
+   account may change, and whether it may write one of an order, is asked of the read model.
+4. A public text may hold no control or direction characters, no link but `https://`, and no link twice
+   (`authored_text.rs`). Words a review already has are not judged again.
+5. Once both have written of an order both reviews are shown, in an append for each after the review itself
+   is stored. Where that does not happen, because the other is not seen yet or the host ended, the sweep of
+   the worker shows them.
+6. A document of either policy is stored by
+   [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
+   and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
+   runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
 
 ## Settings
 
@@ -106,10 +145,20 @@ seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s
 Without an address, or with one that is not a hosted name over https, a product's listings are answered
 without photos, and a seller's with the addresses they were stored with.
 
+4. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
+   reviews, updates and replies an account may send, 30 in ten minutes unless set. Taking one back is not
+   counted.
+5. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
+   reports, 5 in ten minutes unless set. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts both limits.
+
+Each host counts for itself, so an account whose requests are split may send as many to each. Reports of
+listings are the TypeScript API's, and it counts them there.
+
 ## Database access
 
-The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. Its login needs `SELECT`
-there on:
+The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For the changes its login needs
+`INSERT` on `event_store_events`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
+`event_store_events_global_position_seq`. It needs `SELECT` there on:
 
 1. `marketplace_listing_pages`, `marketplace_account_pages`,
    `marketplace_seller_listing_availability_pages` and `marketplace_seller_order_capacity_pages`.
@@ -170,11 +219,28 @@ there on:
     API's.
 11. The version of the consent text a buyer can agree to is read from its events. It is null unless the
     one published text is in force. A history that cannot be read is 500, and never no version.
+12. A change is refused with the status, code and words of the TypeScript route. Where those are a library's,
+    of a body that is no JSON or is `null` and of an order no order is named like, it is 400
+    `validation_failed` in words of our own. A body that is no JSON is 500 there for a review and its update.
+    So is a report whose details have at most 1000 characters but more than 1000 UTF-16 units, as many
+    emoji have. Here it is 400 like any other that is too long.
+13. A database that fails while a change is made is 500, where the TypeScript routes of reviews answer 400
+    with the reason. So is an event no command writes. What an attempt or a report stored of itself and
+    cannot be read is `history_incomplete`, as there.
+14. A review that is stored and then cannot be shown is told as that failure. The same request again is
+    answered that it is stored.
+15. Limits that are none are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set, such as
+    two documents at one time or an id nobody has, is 500, as in the TypeScript.
+16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
+    dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
+    here, because no reader of the policy could tell where it goes among the others.
 
 ## Proof
 
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
-compares the status, headers and body of each answer. It is run like the one for
+compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
+does the same for the changes, compares what both stored, and ends hosts while they store. Both are run like
+the one for
 [Collections](../../../../../collections/features/saved-lists/api/collections-api/README.md#proof),
 on a cluster of its own.

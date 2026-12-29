@@ -215,6 +215,23 @@ fn the_typescript_is_the_one_this_follows() {
             ),
             0x80d9_088c_ce91_1f3a,
         ),
+        // `Limit::configured`
+        (
+            part(
+                RATE_LIMIT,
+                "export function createConfiguredInMemoryRateLimiter(",
+                "\nexport function recordRateLimitExceeded(",
+            ),
+            0xf1ac_a7a3_6c5a_63e2,
+        ),
+        (
+            part(RATE_LIMIT, "function positiveNumberEnv(", "\n}\n"),
+            0xdd03_6b82_196c_5bbb,
+        ),
+        (
+            part(RATE_LIMIT, "function booleanEnv(", "\n}\n"),
+            0xd85b_2bfc_206e_9841,
+        ),
         (
             part(
                 RATE_LIMIT_POLICY,

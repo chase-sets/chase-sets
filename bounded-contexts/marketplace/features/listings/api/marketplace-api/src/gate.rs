@@ -1,14 +1,23 @@
 //! How many drafts and photos a listing may have: `listing-gate-policy-route.ts` and
 //! `listing-gate-policy.ts`.
 
-use crate::documents;
-use chase_sets_api_mounts::{Answer, Failed, coerce};
+use crate::{NAME, documents};
+use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
 use chase_sets_event_store::{Pool, now};
+use chase_sets_policy_documents::{Change, Definition, Maker, Stop, body};
 use http::StatusCode;
 use serde_json::{Map, Value, json};
 
 pub const KEY: &str = "marketplace.listing-gate";
 pub const MISSING: &str = "Policy document not found.";
+
+pub const INVALID: &str = "Check the listing policy settings and try again.";
+
+pub const POLICY: Definition = Definition {
+    context: NAME,
+    key: KEY,
+    schema: "{ maxActiveAnonymousListingDrafts: integer 1-1000, anonymousListingDraftTtlDays: integer 1-365, maxListingEvidenceUploadBytes: integer 1-104857600, maxListingEvidenceCount: integer 1-200, maxListingEvidenceTotalBytes: integer 1-1073741824, evidenceGarbageCollectionSafeDelayHours: integer 1-8760 }",
+};
 
 struct Limit {
     name: &'static str,
@@ -100,6 +109,76 @@ pub async fn single(db: &Pool, id: &str) -> Result<Answer, Failed> {
     })
 }
 
+/// `POST /listing-gate-policy`, and `PUT` of the document that has `id`. Only numbers out of their limits are
+/// refused. Whatever else keeps a change from being made fails, as in the TypeScript.
+pub async fn change(
+    db: &Pool,
+    maker: &Maker,
+    id: Option<&str>,
+    body: Body,
+) -> Result<Answer, Failed> {
+    let body = match body::read(body).await? {
+        Ok(body) => body,
+        Err(refused) => return Ok(refused),
+    };
+    let asked = body::Fields::of(&body, LIMITS[0].name).and_then(|body| {
+        let value = asked(body)?;
+        Ok(value.map(|value| (body, value)))
+    });
+    let Some((fields, value)) = asked.map_err(failed)? else {
+        return Ok(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "listing_gate_policy_invalid",
+            INVALID,
+        ));
+    };
+    let is_active = fields
+        .get("status")
+        .is_none_or(|status| status != "inactive");
+    let window = body::Window::read(fields, &now(), &documents::WINDOW).map_err(failed)?;
+    let change = Change {
+        is_active,
+        window: &window,
+        value: &value,
+    };
+    let changed = chase_sets_policy_documents::change(db, POLICY, id, &change, maker).await;
+    changed.map_err(failed)
+}
+
+fn failed(stop: Stop) -> Failed {
+    match stop {
+        Stop::Failed(failed) => failed,
+        _ => Failed("a change of the listing gate policy was refused".into()),
+    }
+}
+
+/// `policyValueFromBody` as a policy: none where a number is out of its limits.
+fn asked(body: body::Fields<'_>) -> Result<Option<Value>, Stop> {
+    let mut numbers = Vec::new();
+    for limit in &LIMITS {
+        let usual = if limit.may_be_absent { limit.usual } else { 0 };
+        let said = body.get(limit.name).is_some_and(|value| !value.is_null());
+        numbers.push(if said {
+            body.number(limit.name)?
+        } else {
+            usual as f64
+        });
+    }
+    let whole = LIMITS.iter().zip(numbers).map(|(limit, number)| {
+        let number = limit.whole(number)?;
+        Some((limit.name.to_owned(), number.into()))
+    });
+    Ok(whole.collect::<Option<Map<_, _>>>().map(Value::from))
+}
+
+impl Limit {
+    /// `normalizePositiveInteger`
+    fn whole(&self, number: f64) -> Option<i64> {
+        let is_one = number.fract() == 0.0 && (1.0..=self.most as f64).contains(&number);
+        is_one.then_some(number as i64)
+    }
+}
+
 /// `decodeMarketplaceListingGatePolicyValue`
 fn decoded(stored: &Value) -> Result<Value, Failed> {
     let stored = stored.as_object().ok_or_else(documents::unread)?;
@@ -109,10 +188,8 @@ fn decoded(stored: &Value) -> Result<Value, Failed> {
             None | Some(Value::Null) if limit.may_be_absent => limit.usual as f64,
             said => said.and_then(coerce::number).unwrap_or(f64::NAN),
         };
-        if said.fract() != 0.0 || !(1.0..=limit.most as f64).contains(&said) {
-            return Err(documents::unread());
-        }
-        value.insert(limit.name.to_owned(), (said as i64).into());
+        let said = limit.whole(said).ok_or_else(documents::unread)?;
+        value.insert(limit.name.to_owned(), said.into());
     }
     Ok(value.into())
 }
@@ -144,6 +221,32 @@ mod tests {
                 "evidenceGarbageCollectionSafeDelayHours": 168,
             }))
         );
+    }
+
+    #[test]
+    fn a_policy_is_asked_for_as_javascript_reads_numbers() {
+        let asked = |body: &Value| asked(body::Fields::of(body, "").unwrap());
+        let mut body = stored();
+        let usual = asked(&body).unwrap().unwrap();
+        assert_eq!(
+            js::stringify(&usual),
+            js::stringify(&decoded(&body).unwrap())
+        );
+        body["maxListingEvidenceCount"] = json!([7]);
+        assert_eq!(asked(&body).unwrap().unwrap()["maxListingEvidenceCount"], 7);
+        for (name, value) in [
+            ("maxActiveAnonymousListingDrafts", Value::Null),
+            ("maxListingEvidenceCount", json!("ten")),
+            ("maxListingEvidenceCount", json!("")),
+            ("maxListingEvidenceTotalBytes", json!(1.5)),
+        ] {
+            let mut body = stored();
+            body[name] = value;
+            assert_eq!(asked(&body).unwrap(), None, "{body}");
+        }
+        assert_eq!(asked(&json!([])).unwrap(), None);
+        body["evidenceGarbageCollectionSafeDelayHours"] = json!({ "valueOf": 1, "toString": 1 });
+        assert!(asked(&body).is_err());
     }
 
     #[test]

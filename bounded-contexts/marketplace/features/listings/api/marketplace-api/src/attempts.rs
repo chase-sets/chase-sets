@@ -1,0 +1,541 @@
+//! What a change came to that its caller gave a name, so that a caller who lost the answer can send it again:
+//! `attempt.ts`, `contracts.ts`, `history.ts`, `receipt.ts` and `review-report-outcome.ts` of
+//! `mutation-recovery`, for the changes whose events are Marketplace's alone.
+//!
+//! The name is stored in the append of the change itself, as the last of its events. The same name sent again
+//! is answered from it, whichever host stored it, so every digest here is made of the same bytes.
+
+use crate::{
+    NAME,
+    batches::{is_hash, sha256},
+    changes::{Maker, Stop, event},
+    reports,
+};
+use chase_sets_api_mounts::Failed;
+use chase_sets_event_store::{
+    Append, Expected, Pool, Session, StoreError, Stored, append_all, read_stream,
+};
+use chase_sets_marketplace_listing_command_runner::attempt::fingerprint;
+use chase_sets_projection_runner::js;
+use serde_json::{Value, json};
+
+/// `MAX_MARKETPLACE_RECOVERY_HISTORY_EVENTS`
+pub const MOST: usize = 10_000;
+
+const COMPLETED: &str = "marketplace.mutation-attempt.completed";
+const NO_TARGET: &str = "What this is about has no name anything here has.";
+
+/// A kind of change that can be sent again.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Kind {
+    /// `MarketplaceMutationKind`
+    pub name: &'static str,
+    /// What it is about: `marketplaceRecoveryTargetKind`.
+    pub of: &'static str,
+    /// What its result calls the id of what it made or changed.
+    id: &'static str,
+}
+
+pub static SUBMIT: Kind = Kind {
+    name: "review.submit",
+    of: "order",
+    id: "reviewId",
+};
+pub static REPLY: Kind = Kind {
+    name: "review.reply",
+    of: "review",
+    id: "reviewId",
+};
+pub static REPORT: Kind = Kind {
+    name: "review.report",
+    of: "review",
+    id: "reportId",
+};
+
+/// `MarketplaceAttemptError`
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trouble {
+    Unnamed,
+    /// The name is of another change.
+    Reused,
+    /// The same of a report, whose own event says so.
+    ReportReused,
+    HistoryIncomplete,
+    ReportIncomplete,
+    Unconfirmed,
+}
+
+impl Trouble {
+    /// The code and the words of it.
+    pub const fn told(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Unnamed => (
+                "invalid_attempt",
+                "A valid Marketplace attempt identity is required.",
+            ),
+            Self::Reused => (
+                "attempt_conflict",
+                "Marketplace attempt identity was already used for a different command.",
+            ),
+            Self::ReportReused => (
+                "attempt_conflict",
+                "This reporter already used this report attempt with a different payload.",
+            ),
+            Self::HistoryIncomplete => (
+                "history_incomplete",
+                "Marketplace recovery history is incomplete.",
+            ),
+            Self::ReportIncomplete => (
+                "history_incomplete",
+                "Report history could not be confirmed.",
+            ),
+            Self::Unconfirmed => (
+                "history_incomplete",
+                "Marketplace business outcome could not be confirmed.",
+            ),
+        }
+    }
+}
+
+/// What a change came to.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Done {
+    /// The review, or the report.
+    pub id: String,
+    /// The reply, where the change made one.
+    pub reply: Option<String>,
+    /// The version of the stream of `id`.
+    pub version: i64,
+}
+
+impl Done {
+    fn result(&self, kind: &Kind) -> Value {
+        let mut result = json!({ kind.id: self.id, "version": self.version });
+        if let Some(reply) = &self.reply {
+            result["replyId"] = json!(reply);
+        }
+        result
+    }
+
+    /// A stored result. None for one that no command of its kind has.
+    fn read(kind: &Kind, result: &Value) -> Option<Self> {
+        let named = |name| {
+            let id = result.get(name)?.as_str()?;
+            (!id.is_empty()).then(|| id.to_owned())
+        };
+        let done = Self {
+            id: named(kind.id)?,
+            reply: named("replyId"),
+            version: result.get("version")?.as_i64()?,
+        };
+        let is_whole = done.reply.is_some() == (*kind == REPLY)
+            && done.version > 0
+            && done.result(kind) == *result;
+        is_whole.then_some(done)
+    }
+}
+
+/// A change by the name its caller gave it: `marketplaceAttemptBinding`.
+#[derive(Clone, Debug)]
+pub struct Attempt {
+    kind: &'static Kind,
+    account: String,
+    target: String,
+    fingerprint: String,
+    /// The hash of what was asked for.
+    request: String,
+}
+
+/// `hashMarketplaceRequest`
+pub fn hashed(value: &Value) -> String {
+    sha256(&js::identity(value))
+}
+
+/// `canonicalReviewText`
+fn trimmed(text: &Value) -> Value {
+    match text {
+        Value::String(text) => match js::trim(text) {
+            "" => Value::Null,
+            text => text.into(),
+        },
+        other => other.clone(),
+    }
+}
+
+/// `marketplaceCanonicalRequest` of a kind, for what was asked for or what an event says of it.
+pub fn request(kind: &Kind, data: &Value) -> Value {
+    let words = |name: &str| trimmed(&data[name]);
+    match kind.name {
+        "review.submit" => json!({
+            "orderId": data["orderId"],
+            "subjectAccountId": data["subjectAccountId"],
+            "rating": data["rating"],
+            "feedback": words("feedback"),
+        }),
+        "review.reply" => json!({ "reviewId": data["reviewId"], "feedback": words("feedback") }),
+        _ => json!({
+            "targetId": data["targetId"],
+            "reason": data["reason"],
+            "details": words("details"),
+        }),
+    }
+}
+
+impl Attempt {
+    /// `asked` has the fields that `request` takes for the kind.
+    pub fn named(
+        kind: &'static Kind,
+        account: &str,
+        target: &str,
+        id: &str,
+        asked: &Value,
+    ) -> Result<Self, Stop> {
+        let plain =
+            |more: &'static [u8]| move |one: u8| one.is_ascii_alphanumeric() || more.contains(&one);
+        if !(22..=128).contains(&id.len()) || !id.bytes().all(plain(b"_-")) {
+            return Err(Stop::Attempt(Trouble::Unnamed));
+        }
+        if !(1..=1024).contains(&target.len()) || !target.bytes().all(plain(b"_:.,=|%-")) {
+            return Err(Stop::Refused(NO_TARGET));
+        }
+        Ok(Self {
+            kind,
+            account: account.to_owned(),
+            target: target.to_owned(),
+            fingerprint: fingerprint(account, kind.name, kind.of, target, id),
+            request: hashed(&request(kind, asked)),
+        })
+    }
+
+    pub fn account(&self) -> &str {
+        &self.account
+    }
+
+    pub fn target(&self) -> &str {
+        &self.target
+    }
+
+    /// `marketplaceAttemptStream`
+    fn stream(&self) -> String {
+        format!("marketplace.offer-attempt-v1-{}", self.fingerprint)
+    }
+
+    /// What is stored of it before anything is known to have come of it.
+    pub fn recovery(&self) -> Value {
+        json!({
+            "schemaVersion": 1,
+            "mutationKind": self.kind.name,
+            "attemptKeyFingerprint": self.fingerprint,
+            "actorBinding": { "accountId": self.account },
+            "target": { "kind": self.kind.of, "id": self.target },
+            "canonicalRequestHash": self.request,
+            "ownerStatus": "not-observed",
+        })
+    }
+
+    fn completed(&self, done: &Done) -> Value {
+        let mut recovery = self.recovery();
+        recovery["ownerStatus"] = "committed".into();
+        recovery["ownerReceipt"] = json!({ "id": done.id, "version": done.version });
+        json!({ "recovery": recovery, "result": done.result(self.kind) })
+    }
+
+    /// What it came to when it was sent before. The answer names its event again, so that a read can wait
+    /// for it.
+    pub async fn read(&self, db: &Pool, maker: &Maker) -> Result<Option<Done>, Stop> {
+        let mut session = db.session().await.map_err(Failed::from)?;
+        let history = history(&mut session, &self.stream()).await?;
+        let history = history.ok_or(Stop::Attempt(Trouble::HistoryIncomplete))?;
+        if history.is_empty() {
+            return Ok(None);
+        }
+        let done = self.first(&history).map_err(Stop::Attempt)?;
+        if !self.is_proved(&mut session, &done).await? {
+            return Err(Stop::Attempt(Trouble::Unconfirmed));
+        }
+        maker.commits.record(NAME, &history);
+        Ok(Some(done))
+    }
+
+    /// What the one event of its stream says.
+    fn first(&self, history: &[Stored]) -> Result<Done, Trouble> {
+        let read = || {
+            let [event] = history else { return None };
+            let stored = &event.payload;
+            let done = Done::read(self.kind, stored.get("result")?)?;
+            let request = stored["recovery"]["canonicalRequestHash"].as_str()?;
+            // The stream is of this name of this account's for this target, so only what was asked for can
+            // be another.
+            let as_asked = Self {
+                request: request.to_owned(),
+                ..self.clone()
+            };
+            let is_whole = event.kind == COMPLETED
+                && event.for_account_id == self.account
+                && is_hash(request)
+                && *stored == as_asked.completed(&done);
+            is_whole.then_some((done, as_asked.request))
+        };
+        let (done, request) = read().ok_or(Trouble::HistoryIncomplete)?;
+        if request != self.request {
+            return Err(Trouble::Reused);
+        }
+        Ok(done)
+    }
+
+    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`.
+    async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
+        if *self.kind == REPORT {
+            let told = reports::stored(session, self).await;
+            return match told {
+                Ok(report) => Ok(report.as_ref() == Some(done)),
+                Err(Stop::Failed(failed)) => Err(Stop::Failed(failed)),
+                Err(_) => Ok(false),
+            };
+        }
+        let stream = format!("marketplace.review-{}", done.id);
+        let events = history(session, &stream).await?;
+        Ok(events.is_some_and(|events| self.is_told_by(&events, done)))
+    }
+
+    fn is_told_by(&self, events: &[Stored], done: &Done) -> bool {
+        const SUBMITTED: &str = "marketplace.review.submitted";
+        const REPLIED: &str = "marketplace.review.reply-submitted";
+        let Some((origin, later)) = events.split_first() else {
+            return false;
+        };
+        let first = &origin.payload;
+        if origin.kind != SUBMITTED
+            || later.iter().any(|event| event.kind == SUBMITTED)
+            || first["reviewId"] != *done.id
+            || done.version > events.len() as i64
+        {
+            return false;
+        }
+        if *self.kind == SUBMIT {
+            return first["authorAccountId"] == *self.account
+                && first["orderId"] == *self.target
+                && origin.for_account_id == self.account
+                && done.version == 1
+                && hashed(&request(self.kind, first)) == self.request;
+        }
+        let mut replies = later.iter().filter(|event| event.kind == REPLIED);
+        let (Some(reply), None) = (replies.next(), replies.next()) else {
+            return false;
+        };
+        let asked = json!({ "reviewId": done.id, "feedback": reply.payload["feedback"] });
+        done.id == self.target
+            && first["subjectAccountId"] == *self.account
+            && reply.for_account_id == self.account
+            && reply.payload["replyId"].as_str() == done.reply.as_deref()
+            && reply.version == done.version
+            && hashed(&request(self.kind, &asked)) == self.request
+    }
+
+    /// Stores a change with its name: `commit`. Where another send of it was first, what that one came to is
+    /// told, and nothing is stored.
+    pub async fn commit(
+        &self,
+        db: &Pool,
+        maker: &Maker,
+        change: &[Append<'_>],
+        done: Done,
+    ) -> Result<Done, Stop> {
+        let stream = self.stream();
+        let own = [event(COMPLETED, self.completed(&done))];
+        let mut appends = change.to_vec();
+        appends.push(Append {
+            stream: &stream,
+            expected: Expected::Version(0),
+            context: &maker.context,
+            events: &own,
+        });
+        let stored = {
+            let mut session = db.session().await.map_err(Failed::from)?;
+            append_all(&mut session, &appends).await
+        };
+        match stored {
+            Ok(stored) => {
+                // The name comes first in what the answer says was stored.
+                for stored in stored.iter().rev() {
+                    maker.commits.record(NAME, stored);
+                }
+                Ok(done)
+            }
+            Err(StoreError::Conflict) => {
+                let first = self.read(db, maker).await?;
+                first.ok_or(Stop::Overtaken)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+/// `readMarketplaceRecoveryHistory`: every event of a stream. None where they cannot be understood.
+pub async fn history(session: &mut Session, stream: &str) -> Result<Option<Vec<Stored>>, Failed> {
+    match read_stream(session, stream, MOST).await {
+        Ok(history) => Ok(Some(history)),
+        Err(StoreError::History | StoreError::TooLong) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub const ACCOUNT: &str = "acc_1";
+    pub const NAMED: &str = "a_name_of_22_characters";
+
+    const REVIEW: &str = "rev_1";
+    const ORDER: &str = "ord_1";
+    const STREAM: &str = "marketplace.offer-attempt-v1-bdf5b3f1ac3207e1db45ff53fb047f5f916fa82a04076d8b94dcce50bcf4f951";
+    const REQUEST: &str = "98cc804da9c2b705c2fbff02c3328abcf27e9d9d78815739e47f10c0e22722d0";
+
+    fn written(feedback: &str) -> Value {
+        json!({ "orderId": ORDER, "subjectAccountId": "acc_2", "rating": 5, "feedback": feedback })
+    }
+
+    fn submitting(feedback: &str) -> Attempt {
+        Attempt::named(&SUBMIT, ACCOUNT, ORDER, NAMED, &written(feedback)).unwrap()
+    }
+
+    fn replying(feedback: &str) -> Attempt {
+        let asked = json!({ "reviewId": REVIEW, "feedback": feedback });
+        Attempt::named(&REPLY, ACCOUNT, REVIEW, NAMED, &asked).unwrap()
+    }
+
+    fn done(reply: Option<&str>, version: i64) -> Done {
+        Done {
+            id: REVIEW.into(),
+            reply: reply.map(str::to_owned),
+            version,
+        }
+    }
+
+    fn stored(kind: &str, version: i64, account: &str, payload: Value) -> Stored {
+        Stored {
+            id: format!("evt_{version}"),
+            version,
+            position: version,
+            kind: kind.into(),
+            payload,
+            metadata: json!({}),
+            performed_by_user_id: "usr_1".into(),
+            for_account_id: account.into(),
+        }
+    }
+
+    /// The hashes are those the TypeScript makes of the same.
+    #[test]
+    fn a_name_and_a_request_are_hashed_as_the_typescript_hashes_them() {
+        let attempt = submitting(" Fast. ");
+        assert_eq!(attempt.stream(), STREAM);
+        assert_eq!(attempt.request, REQUEST);
+        assert_eq!(submitting("Fast.").request, REQUEST);
+        assert_ne!(submitting("Slow.").request, REQUEST);
+        let empty = json!({ "reviewId": "r", "feedback": " " });
+        assert_eq!(request(&REPLY, &empty)["feedback"], Value::Null);
+    }
+
+    #[test]
+    fn a_name_is_long_enough_that_nobody_guesses_it() {
+        let named = |id: &str, target: &str| {
+            Attempt::named(&REPLY, ACCOUNT, target, id, &json!({})).map(|_| ())
+        };
+        for id in ["", "short", &"a".repeat(129), "a_name_of_22_character "] {
+            assert_eq!(
+                named(id, REVIEW),
+                Err(Stop::Attempt(Trouble::Unnamed)),
+                "{id}"
+            );
+        }
+        for target in ["", "a b", "a/b", &"a".repeat(1025), "a\u{0}"] {
+            assert_eq!(
+                named(NAMED, target),
+                Err(Stop::Refused(NO_TARGET)),
+                "{target}"
+            );
+        }
+        assert_eq!(named(NAMED, "a_:.,=|%-9"), Ok(()));
+    }
+
+    #[test]
+    fn what_an_attempt_came_to_is_read_from_its_one_event() {
+        let attempt = submitting("Fast.");
+        let done = done(None, 1);
+        let event = stored(COMPLETED, 1, ACCOUNT, attempt.completed(&done));
+        let of = |attempt: &Attempt, event: &Stored| attempt.first(std::slice::from_ref(event));
+        assert_eq!(of(&attempt, &event), Ok(done));
+        assert_eq!(of(&submitting("Slow."), &event), Err(Trouble::Reused));
+        assert_eq!(
+            attempt.first(&[event.clone(), event.clone()]),
+            Err(Trouble::HistoryIncomplete)
+        );
+        for (part, name, value) in [
+            ("result", "version", json!(0)),
+            ("result", "version", json!(2)),
+            ("result", "replyId", json!("rvr_1")),
+            ("result", "reviewId", json!("")),
+            ("recovery", "canonicalRequestHash", json!("x")),
+            ("recovery", "ownerStatus", json!("prepared")),
+            (
+                "recovery",
+                "target",
+                json!({ "kind": "review", "id": ORDER }),
+            ),
+        ] {
+            let mut event = event.clone();
+            event.payload[part][name] = value;
+            assert_eq!(
+                of(&attempt, &event),
+                Err(Trouble::HistoryIncomplete),
+                "{name}"
+            );
+        }
+        let another = stored(COMPLETED, 1, "acc_9", event.payload.clone());
+        assert_eq!(of(&attempt, &another), Err(Trouble::HistoryIncomplete));
+        let another = stored("marketplace.review.submitted", 1, ACCOUNT, event.payload);
+        assert_eq!(of(&attempt, &another), Err(Trouble::HistoryIncomplete));
+    }
+
+    #[test]
+    fn a_review_proves_the_attempt_that_wrote_it() {
+        let attempt = submitting("Fast.");
+        let mut origin = written("Fast.");
+        origin["reviewId"] = REVIEW.into();
+        origin["authorAccountId"] = ACCOUNT.into();
+        let submitted = |account, payload: &Value| {
+            stored("marketplace.review.submitted", 1, account, payload.clone())
+        };
+        let is_told = |events: &[Stored]| attempt.is_told_by(events, &done(None, 1));
+        assert!(is_told(&[submitted(ACCOUNT, &origin)]));
+        assert!(!is_told(&[]));
+        assert!(!is_told(&[submitted("acc_9", &origin)]));
+        let twice = [submitted(ACCOUNT, &origin), submitted(ACCOUNT, &origin)];
+        assert!(!is_told(&twice));
+        for name in ["reviewId", "orderId", "authorAccountId", "feedback"] {
+            let mut origin = origin.clone();
+            origin[name] = "another".into();
+            assert!(!is_told(&[submitted(ACCOUNT, &origin)]), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_reply_proves_the_attempt_that_made_it() {
+        let attempt = replying("Thanks.");
+        let origin = json!({ "reviewId": REVIEW, "subjectAccountId": ACCOUNT });
+        let origin = stored("marketplace.review.submitted", 1, "acc_2", origin);
+        let reply = json!({ "reviewId": REVIEW, "replyId": "rvr_1", "feedback": "Thanks." });
+        let reply = stored("marketplace.review.reply-submitted", 2, ACCOUNT, reply);
+        let told = |events: &[Stored], done: &Done| attempt.is_told_by(events, done);
+        let events = [origin.clone(), reply.clone()];
+        assert!(told(&events, &done(Some("rvr_1"), 2)));
+        assert!(!told(&events, &done(Some("rvr_2"), 2)));
+        assert!(!told(&events, &done(Some("rvr_1"), 1)));
+        assert!(!told(&events, &done(Some("rvr_1"), 3)));
+        assert!(!told(&events[..1], &done(Some("rvr_1"), 1)));
+        let twice = [origin, reply.clone(), reply];
+        assert!(!told(&twice, &done(Some("rvr_1"), 2)));
+    }
+}

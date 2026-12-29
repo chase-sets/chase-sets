@@ -89,7 +89,11 @@ export type Bench = Readonly<{
   close: () => Promise<void>;
 }>;
 
-export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
+export async function openBench(
+  config: ParityConfig,
+  subject: Subject,
+  shared: Readonly<Record<string, string>> = {},
+): Promise<Bench> {
   const { context, prefix = context, others, grants, seed } = subject;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
@@ -98,7 +102,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
   try {
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
-    const setting = (only: boolean) => ({ READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
+    const setting = (only: boolean) => ({ ...shared, READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
     const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
     const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);

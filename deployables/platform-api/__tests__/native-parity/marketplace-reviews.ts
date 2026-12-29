@@ -116,34 +116,36 @@ export const reviewed = {
 } as const;
 export const reviewedOrder = (n: number) => id("ord", 900 + n);
 
-const eligible = (n: number, change: Row = {}): readonly Row[] =>
+/** Whom the two sides of an order may review: the stranger bought it from the owner. */
+export const eligible = (order: string, eligibleSince: number, change: Row = {}): readonly Row[] =>
   (
     [
       [stranger, owner, "buyer"],
       [owner, stranger, "seller"],
     ] as const
   ).map(([author, subject, role]) => ({
-    order_id: reviewedOrder(n),
+    order_id: order,
     author_account_id: author,
     subject_account_id: subject,
     author_role: role,
-    eligible_at: ago(n * day),
-    effective_deadline_at: ago((n - 60) * day),
+    eligible_at: ago(eligibleSince),
+    effective_deadline_at: ago(eligibleSince - 60 * day),
     submission_state: "allowed",
-    reminder_armed_at: ago(n * day),
+    reminder_armed_at: ago(eligibleSince),
     updated_at: ago(hour),
     ...change,
   }));
+const both = (n: number, change: Row = {}) => eligible(reviewedOrder(n), n * day, change);
 const eligibleRows: readonly Row[] = [
-  ...eligible(reviewed.both),
-  ...eligible(reviewed.unseen),
-  ...eligible(reviewed.open),
-  ...eligible(reviewed.held, { submission_state: "held", hold_started_at: ago(hour), paused_remaining_ms: 5 }),
-  ...eligible(reviewed.expired, { submission_state: "expired", effective_deadline_at: ago(hour) }),
-  ...eligible(reviewed.again, { submission_state: "expired", effective_deadline_at: "2026-12-01T00:00:00Z" }),
-  ...eligible(reviewed.swapped),
-  ...eligible(reviewed.withoutOrder),
-  ...eligible(reviewed.ofNobodyNamed)
+  ...both(reviewed.both),
+  ...both(reviewed.unseen),
+  ...both(reviewed.open),
+  ...both(reviewed.held, { submission_state: "held", hold_started_at: ago(hour), paused_remaining_ms: 5 }),
+  ...both(reviewed.expired, { submission_state: "expired", effective_deadline_at: ago(hour) }),
+  ...both(reviewed.again, { submission_state: "expired", effective_deadline_at: "2026-12-01T00:00:00Z" }),
+  ...both(reviewed.swapped),
+  ...both(reviewed.withoutOrder),
+  ...both(reviewed.ofNobodyNamed)
     .slice(0, 1)
     .map((row) => ({ ...row, subject_account_id: recovery })),
 ];
