@@ -52,6 +52,7 @@ const hash = "b".repeat(64);
 const runs: Store = {
   ...ofPricing,
   name: "dry run",
+  isBrief: true,
   table: "pricing_repricing_dry_run_job",
   idOf: (n) => `repricing-dry-run:00000000-0000-4000-8000-${String(9_000 + n).padStart(12, "0")}`,
   path: (of) => `${dryRuns}/${of}/events`,

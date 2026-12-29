@@ -20,6 +20,8 @@ export type Store = Readonly<{
   other?: CallerName;
   /** What a job's row says of whose it is. */
   owned: (jobId: string, account: string) => Readonly<Record<string, unknown>>;
+  /** Whether its events say little of what is stored, so that none is ever large. */
+  isBrief?: boolean;
   /** What else is stored of a job. */
   beside?: Readonly<{
     begin: (db: PgQueryable, jobId: string, status: string, account: string) => Promise<unknown>;
@@ -126,12 +128,14 @@ export async function ended(bench: Bench, store: Store) {
   await end(bench, store, 2, "failed", 321);
   await same(`the rest of a ${name}`, at(pathOf(store, 2), by, after(100)));
 
-  await begin(bench, store, 3);
-  const large = { ...snapshot(1, "running"), note: "é".repeat(100_000) };
-  await add(bench, store, 3, 1, [large, large, large, large]);
-  const largest = await same(`the large events of a ${name}`, at(pathOf(store, 3), by));
-  const cut = largest.native.text.includes("id: 4\nevent: sync.required");
-  must(bench, `the large events of a ${name}`, cut);
+  if (!store.isBrief) {
+    await begin(bench, store, 3);
+    const large = { ...snapshot(1, "running"), note: "é".repeat(100_000) };
+    await add(bench, store, 3, 1, [large, large, large, large]);
+    const largest = await same(`the large events of a ${name}`, at(pathOf(store, 3), by));
+    const cut = largest.native.text.includes("id: 4\nevent: sync.required");
+    must(bench, `the large events of a ${name}`, cut);
+  }
   await nobodyIsLeft(bench);
   await forget(bench, store);
 }
