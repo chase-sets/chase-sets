@@ -5,6 +5,7 @@ import {
   inventoryDraftListingUnavailableDiagnostics,
   inventoryDraftListingMessageSchema,
   inventoryDraftListingReceiptSchema,
+  inventoryItemIdForDraftRow,
   listingIdForInventoryDraftRow,
 } from "./index";
 import type { InventoryDraftListingUnavailableDiagnostic } from "./index";
@@ -124,6 +125,7 @@ describe("Inventory draft receipt v1", () => {
   it("is a closed versioned result with an exact row/message/listing binding", () => {
     expect(inventoryDraftListingReceiptSchema.parse(receipt)).toEqual(receipt);
     expect(listingIdForInventoryDraftRow(receipt.importRowId)).toBe(receipt.listingId);
+    expect(inventoryItemIdForDraftRow("imr_slab_1")).toBe("inv_slab_1");
   });
   it.each([
     { raw: "private" },
