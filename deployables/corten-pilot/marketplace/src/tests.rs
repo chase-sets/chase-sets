@@ -35552,6 +35552,24 @@ fn ebay_api(method: &Method, uri: &Uri, body: &str) -> Option<Response> {
             "deferred":if case == "ebay_deferred" { json!("seller-cooldown") } else { Value::Null },
         })).into_response());
     }
+    // Each row is titled by why Chase Sets can't manage that listing.
+    if rest == "connections/ebay_unmanaged/listing-matches" {
+        let rows: Vec<_> = UNMANAGED
+            .iter()
+            .map(|(why, _)| {
+                json!({"title":format!("Listing {why}"),"quantity":null,"priceUsd":"28.00","certificate":null,
+                    "status":"unsupported","blocker":why,"choices":[]})
+            })
+            .chain([json!({"title":"Listing older","quantity":1,"priceUsd":null,"status":"unsupported","choices":[]})])
+            .collect();
+        return Some(
+            Json(json!({
+                "found":rows.len(),"needsAccess":false,"linked":0,"pending":0,"proof":"snapshot","quantityChanges":0,
+                "priceChanges":0,"unknown":0,"held":true,"canReview":true,"needsReview":0,"untouched":0,"rows":rows
+            }))
+            .into_response(),
+        );
+    }
     if rest == "connections/conn_active/listing-matches" {
         if body.contains("stale") {
             return Some((StatusCode::CONFLICT, Json(json!({"error":{"code":"generation-conflict"}}))).into_response());
@@ -38026,6 +38044,43 @@ async fn ebay_labels_say_where_they_stand_and_what_became_of_each() {
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/labels", Some("channeler"))).await;
     assert_eq!(status, StatusCode::CONFLICT, "{html}");
     assert!(text(&html).contains("We couldn’t read your custom labels. Try again."), "{html}");
+}
+
+/// Why Channels says that a listing it read can't be managed, and what the seller reads for it.
+const UNMANAGED: [(&str, &str); 16] = [
+    ("format", "Chase Sets can only manage fixed-price listings."),
+    ("marketplace", "Listed on another eBay site."),
+    ("on-hold", "eBay is reviewing this listing."),
+    ("lot", "Lots stay on eBay."),
+    ("ended", "This listing isn’t active on eBay."),
+    ("inactive", "This listing isn’t active on eBay."),
+    ("price", "Give it a fixed price in US dollars"),
+    ("quantity", "Set the quantity available in Seller Hub"),
+    ("copies", "Set the quantity available in Seller Hub"),
+    ("sold-out", "Set the quantity available in Seller Hub"),
+    ("grader", "Add the grader, grade and certificate number"),
+    ("certificate", "Add the grader, grade and certificate number"),
+    ("grading", "Add the grader, grade and certificate number"),
+    ("descriptors", "eBay didn’t give us this card’s condition details."),
+    ("contradiction", "eBay gives two different conditions for this card."),
+    ("something newer", "We can’t verify that this listing can be managed."),
+];
+
+#[tokio::test]
+async fn an_ebay_listing_that_cannot_be_managed_says_why() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_unmanaged/listings", Some("channeler"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html);
+    let older = ("older", "We can’t verify that this listing can be managed.");
+    // The reason stands in front of its listing's title.
+    let mut from = 0;
+    for (why, said) in UNMANAGED.into_iter().chain([older]) {
+        let title = format!("Listing {why}");
+        let at = from + words[from..].find(&title).unwrap_or_else(|| panic!("{title}: {words}"));
+        assert!(words[from..at].contains(said), "{why}: {}", &words[from..at]);
+        from = at + title.len();
+    }
 }
 
 #[tokio::test]
