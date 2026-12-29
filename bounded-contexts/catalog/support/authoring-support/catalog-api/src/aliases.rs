@@ -3,7 +3,7 @@
 
 use crate::{
     dates, order,
-    table::{Filter, Row, held, iso_utc},
+    table::{Filter, held, iso_utc},
 };
 use chase_sets_api_mounts::{
     Failed, Query,

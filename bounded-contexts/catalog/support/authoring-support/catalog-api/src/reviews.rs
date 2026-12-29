@@ -5,6 +5,7 @@
 use crate::{
     NAME, Refused, Stop, aliases,
     command::{Commands, Event, Record, Seen},
+    lines::sha256,
     must, sent,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
@@ -12,7 +13,6 @@ use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 pub const ALIASES: &str = "/api/catalog/alias-review/commands";
@@ -406,7 +406,7 @@ fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
     }
     let (provider, unit) = (provider.to_lowercase(), unit.to_lowercase());
     let id = json!({ "scopeRecordId": scope, "providerKey": provider, "unitKey": unit });
-    let id = format!("{:x}", Sha256::digest(js::stringify(&id)));
+    let id = sha256(&js::stringify(&id));
 
     let text = |value: &Value| value.as_str().and_then(filled).map(str::to_owned);
     let names = ["productLineId", "seriesId", "setId", "setName"];
