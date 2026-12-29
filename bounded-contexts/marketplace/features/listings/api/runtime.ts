@@ -75,10 +75,7 @@ import type { MarketplaceListingFeeLock } from "../domain/fee-lock";
 import { evaluateListingEvidenceReadiness } from "../domain/listing-evidence-readiness";
 import { createListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import { resolveListingEvidenceEvaluation, resolveListingEvidenceRequirements } from "./evidence-requirement-resolver";
-import {
-  assertEvidenceCountAndBytesWithinBudget,
-  DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS,
-} from "../domain/evidence-governance";
+import { assertEvidenceCountAndBytesWithinBudget } from "../domain/evidence-governance";
 import { buildMarketplaceListingEvidenceReadiness, buildMarketplaceListingReadiness } from "./evidence-readiness";
 import { buildListingEvidenceSnapshot, type ListingEvidenceSnapshot } from "../domain/evidence-snapshot";
 import {
@@ -175,6 +172,8 @@ const LISTING_PHOTO_UPLOAD_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "
 const LISTING_PHOTO_JPEG_BACKGROUND = { r: 255, g: 255, b: 255 };
 const LISTING_PHOTO_JPEG_QUALITY = 90;
 const LISTING_PHOTO_JPEG_MAX_BYTES = 15_000_000;
+// No stored photo is larger: uploads were limited to this before their stored copy was made smaller.
+const STORED_LISTING_PHOTO_MAX_PIXELS = 24_000_000;
 
 /**
  * Bump whenever `evolveMarketplaceListing`'s fold shape changes in a way
@@ -2637,7 +2636,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         imageWork(async () => {
           const source = await photoStorage.getObject(photo.assetSet.source.storageKey);
           if (!source) return null;
-          return sharp(source.body, { limitInputPixels: DEFAULT_LISTING_EVIDENCE_MAX_SOURCE_PIXELS })
+          return sharp(source.body, { limitInputPixels: STORED_LISTING_PHOTO_MAX_PIXELS })
             .flatten({ background: LISTING_PHOTO_JPEG_BACKGROUND })
             .jpeg({ quality: LISTING_PHOTO_JPEG_QUALITY })
             .toBuffer();

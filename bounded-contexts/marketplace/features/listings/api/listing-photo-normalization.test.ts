@@ -179,8 +179,8 @@ describe("normalizeListingPhoto", () => {
     expect(stored.every((entry) => entry.contentType === "image/webp")).toBe(true);
     expect(stored.map((entry) => entry.key)).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/thumbnail-96w-1x-[a-f0-9]{12}-trim-alpha-v2-[a-f0-9]{12}\.webp$/),
-        expect.stringMatching(/catalog-detail-960w-2x-[a-f0-9]{12}-trim-alpha-v2-[a-f0-9]{12}\.webp$/),
+        expect.stringMatching(/thumbnail-96w-1x-[a-f0-9]{12}-trim-alpha-v3-[a-f0-9]{12}\.webp$/),
+        expect.stringMatching(/catalog-detail-960w-2x-[a-f0-9]{12}-trim-alpha-v3-[a-f0-9]{12}\.webp$/),
       ]),
     );
   });
@@ -218,7 +218,7 @@ describe("normalizeListingPhoto", () => {
     await expect(photo).rejects.toMatchObject({ code: "pixel-budget-exceeded" });
   });
 
-  it.each(["jpeg", "png"] as const)("keeps every pixel of a %s in the stored source", async (format) => {
+  it.each(["jpeg", "png"] as const)("stores a %s at its own size and close to the original", async (format) => {
     const sourceBody = await picture(format);
     const stored = new Map<string, Uint8Array>();
     const photo = await normalizeListingPhoto({
@@ -236,7 +236,28 @@ describe("normalizeListingPhoto", () => {
     const actual = await sharp(stored.get(source.storageKey)).ensureAlpha().raw().toBuffer();
     expect(source).toMatchObject({ width: expected.info.width, height: expected.info.height });
     expect(source.width).toBeLessThan(420);
-    expect(actual.equals(expected.data)).toBe(true);
+    expect(actual.byteLength).toBe(expected.data.byteLength);
+    let difference = 0;
+    let otherAlpha = 0;
+    for (let index = 0; index < actual.byteLength; index++) {
+      if (index % 4 === 3) otherAlpha += Number(actual[index] !== expected.data[index]);
+      else difference += Math.abs(actual[index]! - expected.data[index]!);
+    }
+    expect(difference / (actual.byteLength * 0.75)).toBeLessThan(2.5);
+    expect(otherAlpha).toBe(0);
+  });
+
+  it("stores a full-size iPhone photo with its longest side at 4032 pixels", async () => {
+    const body = await sharp({ create: { width: 5712, height: 4284, channels: 3, background: "white" } })
+      .composite([
+        { input: { create: { width: 5664, height: 4236, channels: 3, background: "navy" } }, left: 24, top: 24 },
+      ])
+      .png()
+      .toBuffer();
+    const { photo, stored } = normalize(new Uint8Array(body));
+
+    expect((await photo).assetSet.source).toMatchObject({ width: 4032, height: 3015 });
+    expect(stored).toHaveLength(7);
   });
 
   it.each(exifPlaces)(
@@ -273,7 +294,7 @@ describe("normalizeListingPhoto", () => {
   );
 
   it("refuses a tagged photo with too many pixels and stores nothing", async () => {
-    const body = await sharp({ create: { width: 6001, height: 4000, channels: 3, background: "white" } })
+    const body = await sharp({ create: { width: 6251, height: 4000, channels: 3, background: "white" } })
       .withMetadata({ orientation: 6 })
       .jpeg()
       .toBuffer();
