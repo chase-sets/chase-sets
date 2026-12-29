@@ -456,23 +456,35 @@ export async function otherWaysToSignIn(
   return EMAIL_SIGN_IN_WAYS.filter((way) => result.rows[0]?.[way]);
 }
 
+/** Where to tell a User about their own sign-in: their primary email and every address they confirmed. */
+export async function listSecurityNoticeEmails(db: PgQueryable, userId: string): Promise<readonly string[]> {
+  const result = await db.query<{ email: string }>(
+    `SELECT primary_email AS email FROM auth_identity_users WHERE user_id = $1 AND primary_email <> ''
+     UNION
+     SELECT email FROM auth_identity_user_emails WHERE user_id = $1 AND is_verified
+     ORDER BY email`,
+    [userId],
+  );
+  return result.rows.map((row) => row.email);
+}
+
 /**
  * Removes a User's passkey in the caller's transaction, unless it is their only
  * way to sign in. Nothing but a passkey is ever removed, so a User's removals
  * take turns: of two at once, the second no longer counts the first one's
- * passkey. One that is not theirs, or no longer there, changes nothing.
+ * passkey. One that is not theirs, or no longer there, is "absent".
  */
 export async function removePasskeyCredential(
   db: PgQueryable,
   params: Readonly<{ userId: string; credentialId: string; hasSocialLogin: boolean }>,
-): Promise<"removed" | "only-way"> {
+): Promise<"removed" | "absent" | "only-way"> {
   const { userId, credentialId } = params;
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended('auth_passkey_removal:' || $1::text, 0))", [userId]);
   const stored = await db.query(
     `SELECT 1 FROM identity_passkey_credentials WHERE user_id = $1 AND credential_id = $2`,
     [userId, credentialId],
   );
-  if (stored.rows.length === 0) return "removed";
+  if (stored.rows.length === 0) return "absent";
   if (!params.hasSocialLogin && (await otherWaysToSignIn(db, { userId, credentialId })).length === 0) return "only-way";
   await db.query(`DELETE FROM identity_passkey_lookup WHERE user_id = $1 AND credential_id = $2`, [
     userId,

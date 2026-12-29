@@ -708,6 +708,11 @@ describe("managed Postgres Rust client recognition", () => {
   const hostMain = hostDir + "/src/bin/discovery-projections.rs";
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostIdle = hostDir + "/src/projections/idle.rs";
+  const hostSchedule = hostDir + "/src/projections/schedule.rs";
+  const hostScheduleTests = hostDir + "/src/projections/schedule_tests.rs";
+  const hostGuards = ["guard", "guard_tests", "reach", "reach_tests"].map(
+    (file) => hostDir + "/src/projections/" + file + ".rs",
+  );
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
   const hostJobs = hostDir + "/src/projections/jobs.rs";
@@ -732,6 +737,9 @@ describe("managed Postgres Rust client recognition", () => {
     hostMain,
     hostConfig,
     hostIdle,
+    hostSchedule,
+    hostScheduleTests,
+    ...hostGuards,
     hostTests,
     hostShared,
     hostJobs,

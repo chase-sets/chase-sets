@@ -3018,6 +3018,7 @@ dependencies = [
  "chase-sets-pricing-seller-market-evidence-runner",
  "chase-sets-pricing-shipping-evidence-runner",
  "chase-sets-projection-runner",
+ "chase-sets-projection-schedule",
  "chase-sets-public-doc-review-runner",
  "chase-sets-public-presence-waitlist-email-runner",
  "chase-sets-public-presence-waitlist-runner",
@@ -3358,6 +3359,18 @@ dependencies = [
  "ryu-js",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
+ "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-projection-schedule"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-managed-postgres",
+ "chase-sets-platform-runtime",
+ "serde_json",
+ "time",
  "tokio",
  "tokio-postgres",
 ]

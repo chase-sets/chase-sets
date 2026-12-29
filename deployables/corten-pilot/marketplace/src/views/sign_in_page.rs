@@ -611,13 +611,14 @@ fn MethodForm<'a>(p: Pilot, screen: &'a RegisterScreen) -> impl Render {
                         hint={None}
                         errors={&e}
                     />
-                    <Secret
+                    <FormField
                         label={p.sign_in_password()}
                         name={f.password}
-                        code={false}
+                        value=""
+                        kind={InputKind::Password { refused: false }}
                         auto="new-password"
-                        hint=""
-                        focus={false}
+                        required={true}
+                        hint={Some(p.sign_in_new_password_hint())}
                         errors={&e}
                     />
                     <button type="submit" class={primary()}>{p.sign_in_register_submit()}</button>
@@ -725,7 +726,7 @@ pub fn InvitePage<'a>(p: Pilot, screen: &'a InviteScreen) -> impl Render {
                         if screen.failed_safe {
                             let why = match screen.method {
                                 invite::Method::Passkey => p.sign_in_join_failed_passkey(),
-                                invite::Method::Password => p.sign_in_join_failed_about(),
+                                invite::Method::Password => screen.weak_password.unwrap_or_else(|| p.sign_in_join_failed_about()),
                             };
                             <Refused title={p.sign_in_join_failed()} text={why} />
                         }

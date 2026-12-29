@@ -15697,7 +15697,7 @@ async fn offer_economics_writes_the_apis_figures_for_the_window_asked() {
     assert!(html.contains("$1,234.50") && html.contains("30.9%") && html.contains("$82.94"), "{html}");
     assert!(html.contains("Standard seller terms published schedule: 6.50% + $0.30 per sale."), "{html}");
     assert!(html.contains("Oct 26, 2026") && html.contains("75.0%"), "{html}");
-    assert!(html.contains("Pending #4098") && html.contains("unavailable in this runtime profile"), "{html}");
+    assert!(html.contains("Not available yet") && html.contains("unavailable in this runtime profile"), "{html}");
 }
 
 const WALLET_API: &str = "/api/settlement/wallet-adjustments";

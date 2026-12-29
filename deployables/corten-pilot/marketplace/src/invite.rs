@@ -203,6 +203,8 @@ pub struct InviteScreen {
     pub phase: Option<(Phase, String)>,
     /// The form again after an acceptance the API refused without applying it.
     pub failed_safe: bool,
+    /// Why the first password typed was not taken: it is too easy to guess.
+    pub weak_password: Option<&'static str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -313,6 +315,7 @@ pub(crate) async fn page(
         invitation,
         phase: None,
         failed_safe: false,
+        weak_password: None,
     };
     render(&req, StatusCode::OK, &screen)
 }
@@ -336,6 +339,7 @@ pub(crate) async fn write(
         invitation: Invitation::Unavailable,
         phase: None,
         failed_safe: false,
+        weak_password: None,
     };
     let attempt = attempt_text(&form.attempt).to_owned();
     if !valid_attempt(&attempt) || (passkey && form.credential().is_missing()) {
@@ -350,6 +354,12 @@ pub(crate) async fn write(
     }
     let body = form.body(id, token, &attempt);
     let answer = post::<Value>(&caller, client, "/api/auth/invitations/accept", Some(&attempt), body).await;
+    let p: Pilot = req.t();
+    screen.weak_password = answer.as_ref().err().and_then(|error| match error.code() {
+        Some("password_too_short") => Some(p.sign_in_error_password_short()),
+        Some("password_too_common") => Some(p.sign_in_error_password_common()),
+        _ => None,
+    });
     let phase = match read_answer(answer) {
         Ok(Accepted::Signed(result, receipt)) => {
             return complete(&req, &config, &landing(DEFAULT_SUCCESS, receipt.as_ref()), result);
