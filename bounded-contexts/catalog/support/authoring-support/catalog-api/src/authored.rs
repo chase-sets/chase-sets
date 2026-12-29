@@ -248,7 +248,7 @@ pub async fn command<K: Kind>(
     let seen = commands.look::<Written<K>>(&stream).await?;
     K::check(commands, &id, seen.now.as_ref(), &command).await?;
     let event = command.decide(seen.now.as_ref())?;
-    let told = commands.change(&stream, &id, seen, event).await?;
+    let told = commands.change(&stream, &id, seen, [event]).await?;
     Ok(Some(Answer::new(status, told)))
 }
 
