@@ -1482,7 +1482,11 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
             }
             <div class={Intents}>
                 for (n, (market, label, words)) in intents.into_iter().enumerate() {
-                    <a class={if n == 0 { outline() } else { ghost() }} href={market_route(item, terms, market)} aria-label={label}>
+                    <a
+                        class={if n == 0 { outline() } else { ghost() }}
+                        href={market_route(item, terms, market)}
+                        aria-label={label}
+                    >
                         {words}
                     </a>
                 }
