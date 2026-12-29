@@ -123,7 +123,7 @@ Production smoke sets `SMOKE_ADMIN_TOPOLOGY`; when production runs with the mark
 
 ## Signed-In Reads
 
-After the probes, `pnpm run smoke:platform` makes these reads with the same admin session. A probe accepts a refusal; these do not. Each must give the status below with its answer, so a release fails when the API server that answers a context does not recognize a caller's session. The 403 is a buyer's read that an admin may not make, where a caller nobody recognizes gets 401. Every context the native API host answers (`nativeApiContexts` in `scripts/render-platform-helm-values.mjs`) needs one. They run with `SMOKE_ADMIN_WEB=absent` too, and are skipped when production runs with the marketplace platform disabled.
+After the probes, `pnpm run smoke:platform` makes these reads with the same admin session. A probe accepts a refusal; these do not. Each must give the status below with its answer, so a release fails when the API server that answers a context does not recognize a caller's session. A 403 is a seller's or a buyer's read, which a platform admin may not make; a caller nobody recognizes gets 401 there. Every context the native API host answers (`nativeApiStagingContexts` in `scripts/render-platform-helm-values.mjs`) needs one. The log of the `platform-api-native` container has an `http.request.completed` line with the route and status of each read the native host answered itself, and none for a read it relayed. They run with `SMOKE_ADMIN_WEB=absent` too, and are skipped when production runs with the marketplace platform disabled.
 
 | ID | Path | Status |
 | --- | --- | --- |
@@ -135,6 +135,11 @@ After the probes, `pnpm run smoke:platform` makes these reads with the same admi
 | SMOKE-READ-ORDERING-POSTAGE-POLICY | `/api/marketplace/admin/postage-policies/active` | 200 |
 | SMOKE-READ-PAYMENTS-FEE-POLICY-REFUSED | `/api/marketplace/account/marketplace-checkout-fee-policy` | 403 |
 | SMOKE-READ-CHECKOUT-SELL-LIST | `/api/marketplace/account/sell-list` | 200 |
+| SMOKE-READ-CHANNELS-CONNECTIONS-REFUSED | `/api/channels/connections?limit=1` | 403 |
+| SMOKE-READ-FULFILLMENT-SHIPMENTS-REFUSED | `/api/marketplace/account/shipments?limit=1` | 403 |
+| SMOKE-READ-PLATFORM-OPERATIONS-SUPPORT-QUEUE | `/api/marketplace/support-requests/ops?limit=1` | 200 |
+| SMOKE-READ-PRICING-REPRICING-BUDGET-REFUSED | `/api/marketplace/account/repricing-policies/budget` | 403 |
+| SMOKE-READ-PUBLIC-PRESENCE-WAITLIST-METRICS | `/api/public-presence/admin/waitlist/metrics` | 200 |
 
 ## Topology Modes
 
