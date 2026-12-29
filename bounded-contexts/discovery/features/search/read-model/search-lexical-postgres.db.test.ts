@@ -295,9 +295,14 @@ it.skipIf(!enabled)(
           const query = "search=Charizard&limit=2";
           const fresh = await compareDatabaseSearchResponse(responseBinary, `${query}&includeTotal=true`, reader);
           expect(fresh.phases).toContain("market");
-          expect(fresh.phases).toContain("facet-value");
           expect(fresh.phases).toContain("categories");
           expect(fresh.response).toMatchObject({ count: 2, total: 5, retrievalMode: "lexical" });
+          const filtered = await compareDatabaseSearchResponse(
+            responseBinary,
+            `${query}&dimension.form=raw&includeTotal=true`,
+            reader,
+          );
+          expect(filtered.phases).toContain("facet-value");
           const corrected = await compareDatabaseSearchResponse(
             responseBinary,
             "search=charzard&limit=2&includeTotal=true",
