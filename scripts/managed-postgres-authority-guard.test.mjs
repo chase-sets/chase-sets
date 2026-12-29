@@ -407,7 +407,10 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(codes(result.report)).toContain("secret-scope-too-wide");
   });
 
-  it("requires CA cleanup and a Docker mapping wherever the export action is used, whatever its grants' purpose", async () => {
+  it.each([
+    ["by path", `${canonicalActionTarget}/`],
+    ["pinned", `Chase-Sets/chase-sets/${canonicalActionTarget.slice(2)}@${"a".repeat(40)}`],
+  ])("requires CA cleanup and a Docker mapping for the export action %s, whatever its purpose", async (_form, uses) => {
     const file = ".github/workflows/relabelled.yml";
     const root = await createFixture({
       files: {
@@ -416,14 +419,14 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
           jobs: {
             probe: {
               steps: [
-                { uses: `${canonicalActionTarget}/`, env: { TOKEN: "${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}" } },
+                { uses, env: { TOKEN: "${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}" } },
                 { name: "Containerized consumer", uses: "docker://postgres:17" },
               ],
             },
           },
         }),
       },
-      extraGrants: [grant({ file, stepAnchor: `uses:${canonicalActionTarget}/`, purpose: "digitalocean-ops" })],
+      extraGrants: [grant({ file, stepAnchor: `uses:${uses}`, purpose: "digitalocean-ops" })],
     });
 
     const { exitCode, report } = await runGuard(root);
@@ -431,7 +434,7 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(exitCode).toBe(1);
     expect(report.violations).toEqual([
       { code: "docker-consumer-unsupported", file, jobId: "probe", stepAnchor: "uses:docker://postgres:17" },
-      { code: "missing-ca-cleanup", file, jobId: "probe", stepAnchor: `uses:${canonicalActionTarget}/` },
+      { code: "missing-ca-cleanup", file, jobId: "probe", stepAnchor: `uses:${uses}` },
     ]);
   });
 
@@ -472,8 +475,9 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
       steps: secretNames.map((name) => ({ name: "Read", env: { VALUE: `\${{ secrets.${name} }}` }, run: "true" })),
     };
     const call = (file) => ({ uses: `./.github/workflows/${file}` });
+    const pinnedCall = (file) => ({ uses: `chase-sets/chase-sets/.github/workflows/${file}@${"a".repeat(40)}` });
     const workflows = {
-      "called.yml": { on: { workflow_call: {} }, jobs: { nested: call("nested.yml") } },
+      "called.yml": { on: { workflow_call: {} }, jobs: { nested: pinnedCall("nested.yml") } },
       "manual.yml": { on: "workflow_dispatch", jobs: { probe: job } },
       "nested.yml": { on: { workflow_call: {} }, jobs: { probe: job } },
       "platform-pr.yml": {

@@ -557,10 +557,14 @@ function enforceBoundaryInvariants({ discovery, manifest, violations }) {
 }
 
 function usesBoundaryAction({ target }) {
-  return (
-    target?.startsWith("./") &&
-    posix.normalize(target).replace(/\/$/, "") === posix.normalize(CANONICAL_BOUNDARY_ACTION)
-  );
+  return ownPath(target) === posix.normalize(CANONICAL_BOUNDARY_ACTION);
+}
+
+// The path of an action or workflow of this repository, called by path or pinned to a commit.
+function ownPath(target) {
+  const [, local, pinned] = /^(?:(\.\/.*)|chase-sets\/chase-sets\/([^@]+)@.*)$/i.exec(target ?? "") ?? [];
+  const path = local ?? pinned;
+  return path && posix.normalize(path).replace(/\/$/, "");
 }
 
 function enforceSecretPlacement({ ingresses, usesSites }, parsedFiles, violations) {
@@ -570,9 +574,8 @@ function enforceSecretPlacement({ ingresses, usesSites }, parsedFiles, violation
   // Iterating a Set also visits the workflows added on the way, so nested calls are followed.
   for (const file of pullRequestFiles) {
     for (const site of usesSites) {
-      if (site.kind === "job" && site.file === file && site.target.startsWith("./")) {
-        pullRequestFiles.add(posix.normalize(site.target));
-      }
+      const called = site.kind === "job" && site.file === file && ownPath(site.target);
+      if (called) pullRequestFiles.add(called);
     }
   }
   for (const ingress of ingresses) {
