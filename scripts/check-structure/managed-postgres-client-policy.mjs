@@ -108,7 +108,7 @@ const GENERIC_CLIENT_SHAPE = new RegExp(
 // sends, separately from the files that open and drive the connection.
 const nativeProof = {
   ownerManifest: "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824",
-  owner: "4c66bf4aae3cedc0c05d1348e6fc4026c53cea9512672e6c611dd6329e7942b0",
+  owner: "67d9bc3d28f6759a811d291ff48376be1bf665135846520c0ef26d1c27aab8f7",
   readers: [
     {
       manifest: "98f1caba62aaaf7f4c1b6ae7f3039aafaf1e9828fea19c5dcb22939d2a4162ec",
@@ -356,14 +356,22 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "555a71fafbd09c1f7260329b7b8c26326ef6ae74fed2918898e49802b3ca3d46",
+  manifest: "2baa766fcb38e90e81166c336534ce2043675c0ddce307632f51486dc3fa03e2",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
-    "src/bin/discovery-projections.rs": "bf3be0b9f6c4807b15cf10fa77eecd551ef1c2f6d9e7202360315f48d7e1f785",
-    "src/projections/config.rs": "91fb0365e338c39eaa6188c0a7ade6e9d9c00c22226bda40bc23165ed6574c38",
+    "src/bin/discovery-projections.rs": "2cf0d19292194705a54b20ec38063364e257a856d09034c2ed79e0564d32de46",
+    "src/projections/config.rs": "15501673184aa699a87b6944c6e0aa4172223a1790bc509aee636c0630e9e427",
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
+    // The socket through which the worker hands the host its groups' schedule.
+    "src/projections/schedule.rs": "963baf3a89ac55ad17620e801281233706e2a9fab1a39a2cfc9b0f530f008fd8",
+    "src/projections/schedule_tests.rs": "5bf977c950771390cb4307e8cfb9e40a4dbec31f86f900f190ea974038d6bee6",
+    // What a host with a schedule puts before each pass: the admission, and databases that answer.
+    "src/projections/guard.rs": "eb82b67b96938bfcbe6efb995a0920872eddfb3001aa9b1bf0cd21767f3275a5",
+    "src/projections/guard_tests.rs": "409b3a5b6d322f8ade4532d915aa59cf463342a42685b9eccf3bcaa913c66800",
+    "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
+    "src/projections/reach_tests.rs": "49903f9c0b8da4655386b2bf6c5b5154229e9fdc4e2d8c3a99994b4a51c633ad",
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "1d4421351f87ced674cfc90c27eea7e080e5933aa76367678f969667d250830d",
     // The registry of scheduled jobs served through the shared runner's job pass.
@@ -385,7 +393,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "e756fe49aa2aeb30d0dfe92549a309ea2f648cd4331f6a78ec8d00b01c7632d6",
+    "src/projections/tests.rs": "1e71997d913146a9087d84b2603fdbc9a0741f7a6e7bc8a5b816638c17550012",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "bbcc786b21bfe0dc08651aff27fedf961c5527a7824e2afdfba6f4ea776fb9f4",
   },

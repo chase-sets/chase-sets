@@ -1,0 +1,25 @@
+{
+  "dir": "infrastructure/platform-runtime/native-projection-schedule",
+  "holds": "A native host's schedule reads each group's checkpoints and publishes its passes' receipts, readiness and admission lease.",
+  "manifest": "88ef31aebcc79de0f26325b9818568d7810de259a98f5fb7c17014a62dcd283a",
+  "through": ["chase-sets-managed-postgres"],
+  "consumers": {
+    "src/admission.rs": "b672e1cd755561c083de570f7eaf753df72f6ec035cb4ae6ffde2de59c2320b5",
+    "src/admission_tests.rs": "52db6c830fa4f4768ff162ed0c0e14332ed9083036fb5934435a1d690f90e280",
+    "src/decide.rs": "439e9e0e0c9e6dce5366d6c1e2219a1d945019907b0a47bfcaf56a3f858e2cd7",
+    "src/decide_tests.rs": "a0ee1fe557dc1395aeafd5a378a99742665bc05e1f9f3d32bf0f144d1bb02e35",
+    "src/failover_tests.rs": "fc5e79e82f2c40b7ce35077aadc0ac427470e4cf2761f2e13310b9d729e511f9",
+    "src/lib.rs": "e05d582ee7a9f10c989712d5846a08d1df602a2eabcee7f31e9072cf8cef658f",
+    "src/pace.rs": "59a47a76741b142803ab94a0148b9f413b2148b0620f0a69af91dc541275ed16",
+    "src/places.rs": "c77ea57e6e28d4b4efd003cee9349d68bfc91ff574407d149c380ec6d18d9d99",
+    "src/postgres.rs": "d397074af38a048814d8dc8477969c712469df044ffa63399ad3b55915447c18",
+    "src/postgres_tests.rs": "44fb608f3932430e0d00ae2b255b103acbaa4626079214443039a649fd361682",
+    "src/recovery.rs": "a532dd45c0b63dfbb757aeb3f4a1e2dacaf8493c71cf2ece8e205a3fc5e4b7fb",
+    "src/schedule.rs": "98b312581051351e9bd2c2506a7d8ef943da2de5c7da59d7b8da4e0b4e364592",
+    "src/schedule_tests.rs": "447bbbc5613e728583f96aa702f5e5e4fba75ae13b973ac05a92e4dd5b97d296",
+    "src/status.rs": "ad54da2a9c4db81ded0bb80b2b57b38338a495316f94da15dab6cd574e8cf95c",
+    "src/status_tests.rs": "40149368866110aeda4ae1a10b0b161a3adf2231a38f197f87524e4976461c52",
+    "src/wire.rs": "ed965128b4e283060d34f1c24d40ccb5c7334e900f41804b39f3211b749e2455",
+    "src/wire_tests.rs": "9059e3f8bc2bc35b2406a3f21b4c7fedc38ec2244e821adc67aa827d865a76fb"
+  }
+}

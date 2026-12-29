@@ -1,0 +1,406 @@
+import type { ContextProjectionGroupStatus } from "@chase-sets/bounded-context-runtime";
+import {
+  deadlineSignal,
+  ProjectionRebuildBlockedError,
+  type PassFailure,
+  type ProjectionDispatch,
+  type ScheduleHold,
+} from "./projection-dispatch";
+import type { SchedulePort, ScheduleRun } from "./projection-socket";
+import type { startProjectionDispatchPump } from "./worker";
+
+/** What one pass did on the host, without its wait for the admission. */
+export type NativeScheduleRun = Readonly<{
+  outcome: "applied" | "contended" | "failed";
+  runMs: number;
+  processed: number;
+}>;
+
+type Reports = Pick<
+  Parameters<typeof startProjectionDispatchPump>[0],
+  "dispatch" | "onFailure" | "onRecovery" | "onPass" | "onStatus"
+>;
+
+const RECONNECT_MIN_MS = 1_000;
+const RECONNECT_MAX_MS = 60_000;
+// The host says at least every 30 s that it still looks at its groups.
+const SILENT_LIMIT_MS = 120_000;
+/** The longest a wake or an operator's request waits for the group's scheduled turn to end. */
+const HOLD_LIMIT_MS = 60_000;
+// As the dispatch pump's: the alert ignores counts seen over 120 s ago, and the counts of a
+// group that nothing has read for this long are repeated no more.
+const STATUS_REPEAT_INTERVAL_MS = 30_000;
+const STATUS_REPEAT_LIMIT_MS = 300_000;
+
+/**
+ * A host that ended is started again within seconds. Its groups count as failed only once
+ * none has been served for this long, or a restart would look like a failure of each.
+ */
+const UNSERVED_LIMIT_MS = 60_000;
+
+const STAGES: ReadonlySet<string> = new Set(["before", "lease", "run", "after", "confirm", "readiness"]);
+const CAUSES: ReadonlySet<string> = new Set([
+  "deadline",
+  "overrun",
+  "refused",
+  "host",
+  "not-run",
+  "connect",
+  "database",
+]);
+const OUTCOMES: ReadonlySet<string> = new Set(["applied", "contended", "failed"]);
+
+/** One line for the host: the group and what only this worker knows of it. */
+export function scheduledGroupLine(name: string, dispatch: ProjectionDispatch): string {
+  const { group, binding } = dispatch;
+  const members = "members" in binding ? binding.members : [binding];
+  return JSON.stringify({
+    group: name,
+    // The host resets a group as its own runner does; a replay-only group has no rows it may drop.
+    resetStrategy:
+      group.resetStrategy === "truncate-owned-tables" || group.resetStrategy === "generation-cutover"
+        ? group.resetStrategy
+        : "none",
+    cascadeBudgets: members.map((member) => member.cascadeBudget ?? 0),
+    status: group.getStatus(),
+  });
+}
+
+/**
+ * The native host's own schedule of its groups. In place of a dispatch pump for each group,
+ * the host polls, passes and recovers all of them while one connection is open, and tells
+ * over it what happened. Each group's `pump` hands that to the same functions its dispatch
+ * pump would have called, so logs, metrics and alerts read as they did.
+ *
+ * A connection that ends, for whatever reason, is opened again after a while. The group whose
+ * turn it cut off counts as failed at once, and every group when that takes over a minute:
+ * nothing polls them.
+ */
+export function createNativeProjectionSchedule(
+  input: Readonly<{
+    port: SchedulePort;
+    /** What the host must attest to be asked. */
+    fingerprint: string;
+    pollIntervalMs: number;
+    /** Every pass the host ran, including those this worker asked for itself. */
+    onRan?: (group: string, run: NativeScheduleRun) => void;
+    /**
+     * The contexts whose database refuses the host, first when a schedule starts and then whenever
+     * they change. `misconfigured`: those among them that are not what the host's bindings say, or
+     * do not take its login, which no wait mends.
+     */
+    onRefused?: (contexts: readonly string[], misconfigured: readonly string[]) => void;
+    /** The contexts the host's schedule cannot read, whenever they change. */
+    onUnread?: (contexts: readonly string[]) => void;
+    /**
+     * A schedule started, or ended without having been told to, or the host refused it: for `group`,
+     * when one of those it was given is not as the host runs it.
+     */
+    onConnection?: (state: "started" | "lost" | "refused", group?: string) => void;
+    /** Monotonic milliseconds; defaults to performance.now(). */
+    now?: () => number;
+  }>,
+) {
+  type Group = Reports & {
+    readonly line: string;
+    readonly contexts: readonly string[];
+    observed?: Readonly<{ status: ContextProjectionGroupStatus; until: number }>;
+  };
+  const clock = input.now ?? (() => performance.now());
+  const groups = new Map<string, Group>();
+  const stopped = new AbortController();
+  let run: ScheduleRun | undefined;
+  let running: Promise<void> | undefined;
+  let failures = 0;
+  let heardAt = clock();
+  // When a schedule last ran, and the group whose pass or recovery step was under way then.
+  let servedAt = clock();
+  let turning: Group | undefined;
+  let unread: readonly string[] = [];
+  // The contexts not yet seen to answer the host's passes, unknown until its first schedule starts,
+  // and those its looks have not read yet, unknown until it has looked at each.
+  let unverified: ReadonlySet<string> | undefined;
+  let unseen: ReadonlySet<string> | undefined;
+  let misconfigured: readonly string[] = [];
+  let repeating: ReturnType<typeof setInterval> | undefined;
+
+  // Telemetry must not stop the schedule.
+  function tell(report: () => void) {
+    try {
+      report();
+    } catch {
+      // Whoever reports deals with its own failures.
+    }
+  }
+
+  function observe(group: Group, status: ContextProjectionGroupStatus) {
+    group.observed = { status, until: clock() + STATUS_REPEAT_LIMIT_MS };
+    tell(() => group.onStatus?.(status));
+  }
+
+  function repeatStatuses() {
+    if (run && clock() - heardAt > SILENT_LIMIT_MS) run.kill();
+    for (const group of groups.values()) {
+      const { observed } = group;
+      if (observed && clock() < observed.until) tell(() => group.onStatus?.(observed.status));
+    }
+  }
+
+  /** With how far the group got as last told, by which the alert tells a slow one from a stuck one. */
+  function passFailed(group: Group) {
+    tell(() => group.onPass?.("failed", (group.observed?.status ?? group.dispatch.group.getStatus()).subscriptions));
+  }
+
+  function fail(group: Group, failure: PassFailure) {
+    if (failure.stage !== "readiness") passFailed(group);
+    tell(() => group.onFailure(failure));
+  }
+
+  function recovered(group: Group, outcome: unknown, reason: unknown) {
+    switch (outcome) {
+      case "recovered":
+      case "contended":
+        return tell(() => group.onRecovery?.(outcome));
+      case "blocked": {
+        const status = group.observed?.status ?? group.dispatch.group.getStatus();
+        return tell(() => group.onRecovery?.(outcome, new ProjectionRebuildBlockedError(status)));
+      }
+      case "failed":
+        passFailed(group);
+        return tell(() => group.onRecovery?.(outcome, new Error(String(reason))));
+      default:
+        throw new Error("Unknown schedule recovery.");
+    }
+  }
+
+  /** Throws on whatever this build does not know, which ends the connection. */
+  function take(line: string) {
+    const event = JSON.parse(line) as Record<string, unknown>;
+    const contexts = (named = event.contexts) => {
+      if (!Array.isArray(named) || !named.every((name) => typeof name === "string"))
+        throw new Error("Unknown schedule contexts.");
+      return named as readonly string[];
+    };
+    switch (event.event) {
+      case "looked":
+        // The host looks at every group each time, so what it told of them still holds.
+        for (const group of groups.values())
+          if (group.observed && !group.contexts.some((name) => unread.includes(name)))
+            group.observed = { ...group.observed, until: clock() + STATUS_REPEAT_LIMIT_MS };
+        unseen = new Set(unread.filter((name) => !unseen || unseen.has(name)));
+        return;
+      case "unread":
+        unread = contexts();
+        // One it reads again it has read.
+        unseen = unseen && new Set(unread.filter((name) => unseen!.has(name)));
+        return tell(() => input.onUnread?.(unread));
+      case "refused": {
+        const refused = contexts();
+        misconfigured = contexts(event.misconfigured);
+        unverified = new Set(refused.filter((name) => !unverified || unverified.has(name)));
+        return tell(() => input.onRefused?.(refused, misconfigured));
+      }
+    }
+    if (event.event === "turn" && event.group === undefined) {
+      turning = undefined;
+      return;
+    }
+    const name = String(event.group);
+    const group = groups.get(name);
+    if (!group) throw new Error("Unknown scheduled group.");
+    switch (event.event) {
+      case "turn":
+        turning = group;
+        return;
+      case "status":
+        return observe(group, event.status as ContextProjectionGroupStatus);
+      case "completed":
+        return tell(() => group.onPass?.("completed"));
+      case "failed":
+        if (!STAGES.has(String(event.stage)) || !CAUSES.has(String(event.cause)))
+          throw new Error("Unknown schedule failure.");
+        return fail(group, {
+          stage: event.stage as PassFailure["stage"],
+          cause: event.cause as PassFailure["cause"],
+          ...(typeof event.code === "string" ? { code: event.code } : {}),
+        });
+      case "recovery":
+        return recovered(group, event.outcome, event.reason);
+      case "ran":
+        if (!OUTCOMES.has(String(event.outcome))) throw new Error("Unknown schedule pass.");
+        return tell(() =>
+          input.onRan?.(name, {
+            outcome: event.outcome as NativeScheduleRun["outcome"],
+            runMs: Number(event.runMs),
+            processed: Number(event.processed),
+          }),
+        );
+      default:
+        throw new Error("Unknown schedule event.");
+    }
+  }
+
+  /** One connection, from its opening to its end; what the host answered when it did not start. */
+  async function connect(): Promise<string | undefined> {
+    let started = false;
+    let answer: string | undefined;
+    heardAt = clock();
+    const connection = input.port.run(
+      input.fingerprint,
+      [...[...groups.values()].map((group) => group.line), JSON.stringify({ start: { pollMs: input.pollIntervalMs } })],
+      (line) => {
+        heardAt = clock();
+        if (started) {
+          try {
+            take(line);
+          } catch {
+            connection.kill();
+          }
+        } else if (line === "started") {
+          started = true;
+          failures = 0;
+          unread = [];
+          tell(() => input.onConnection?.("started"));
+        } else {
+          answer = line;
+          connection.kill();
+        }
+      },
+    );
+    run = connection;
+    try {
+      if (stopped.signal.aborted) connection.stop();
+      await connection.ended;
+    } finally {
+      run = undefined;
+      if (started) servedAt = clock();
+    }
+    return started ? undefined : (answer ?? "");
+  }
+
+  async function schedule() {
+    while (!stopped.signal.aborted) {
+      let answer: string | undefined = "";
+      try {
+        answer = await connect();
+      } catch {
+        // As a connection that could not be opened.
+      }
+      if (stopped.signal.aborted) return;
+      // The host still ends the schedule of a connection that was lost.
+      if (answer === "busy") {
+        await pause(RECONNECT_MIN_MS, stopped.signal);
+        continue;
+      }
+      const [refused, group] = answer?.split(" ", 2) ?? [];
+      if (answer === undefined) tell(() => input.onConnection?.("lost"));
+      else if (refused === "refused") tell(() => input.onConnection?.("refused", group));
+      // The host ended during its turn, and may have because of it.
+      if (turning) fail(turning, { stage: "run", cause: "host" });
+      turning = undefined;
+      if (refused === "refused" || clock() - servedAt >= UNSERVED_LIMIT_MS)
+        for (const group of groups.values())
+          fail(group, { stage: "attest", cause: refused === "refused" ? "refused" : "host" });
+      await backOff(Math.min(RECONNECT_MAX_MS, RECONNECT_MIN_MS * 2 ** Math.min(6, failures++)));
+    }
+  }
+
+  /** Ends early for a host that did not answer and does again: it has been started anew. */
+  async function backOff(ms: number) {
+    let silent = false;
+    for (let left = ms; left > 0 && !stopped.signal.aborted; left -= RECONNECT_MIN_MS) {
+      await pause(Math.min(left, RECONNECT_MIN_MS), stopped.signal);
+      const limit = deadlineSignal(RECONNECT_MIN_MS);
+      try {
+        await input.port.attest(AbortSignal.any([stopped.signal, limit.signal]));
+        if (silent) return;
+      } catch {
+        silent = true;
+      } finally {
+        limit.clear();
+      }
+    }
+  }
+
+  async function stop() {
+    stopped.abort();
+    clearInterval(repeating);
+    // The turn under way ends first, with its read back and its receipt.
+    run?.stop();
+    await running;
+  }
+
+  return Object.freeze({
+    /** Keeps a pass, recovery or retry that this worker asks for itself apart from the group's scheduled turns. */
+    hold:
+      (name: string): ScheduleHold =>
+      async (signal) => {
+        const limit = deadlineSignal(HOLD_LIMIT_MS);
+        try {
+          return await input.port.hold(input.fingerprint, name, AbortSignal.any([signal, limit.signal]));
+        } catch (error) {
+          // Its turn takes long; whoever waits for it defers, uncharged.
+          if (limit.signal.aborted && !signal.aborted) return undefined;
+          throw error;
+        } finally {
+          limit.clear();
+        }
+      },
+    /** Takes the place of the group's dispatch pump, once `start` is called. */
+    pump: (name: string, options: Reports) => {
+      if (running || groups.has(name)) throw new Error("Projection group already scheduled.");
+      const { dispatch, onFailure, onRecovery, onPass, onStatus } = options;
+      const status = dispatch.group.getStatus();
+      groups.set(name, {
+        dispatch,
+        onFailure,
+        onRecovery,
+        onPass,
+        onStatus,
+        line: scheduledGroupLine(name, dispatch),
+        contexts: [status.targetContextName, ...status.subscriptions.map((member) => member.sourceContextName)],
+      });
+      return {
+        /** Ends the whole schedule. Resolves true only when the dispatcher confirmed a quiescent drain too. */
+        stop: async () => {
+          const [drained] = await Promise.all([dispatch.stop(), stop()]);
+          return drained;
+        },
+      };
+    },
+    /** Starts the schedule of every group that was given a pump. */
+    start: () => {
+      if (running || groups.size === 0) return;
+      repeating = setInterval(repeatStatuses, STATUS_REPEAT_INTERVAL_MS);
+      repeating.unref?.();
+      running = schedule();
+    },
+    /**
+     * The contexts whose database has not answered the host yet, and those that are misconfigured
+     * among them: undefined until the host has tried each. One that did and then refuses is not
+     * among them.
+     */
+    unverified: () =>
+      unverified &&
+      unseen && {
+        contexts: [...new Set([...unverified, ...unseen])],
+        misconfigured: misconfigured.filter((name) => unverified!.has(name)),
+      },
+    stop,
+  });
+}
+export type NativeProjectionSchedule = ReturnType<typeof createNativeProjectionSchedule>;
+
+function pause(ms: number, signal: AbortSignal) {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    timer.unref?.();
+    signal.addEventListener("abort", done, { once: true });
+  });
+}

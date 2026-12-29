@@ -83,6 +83,7 @@ import {
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
   tryRunWithRenewedLease,
+  type HostProjection,
   type ProjectionDispatch,
   type WorkerHostRuntime,
   type WorkerRunner,
@@ -628,6 +629,18 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...(config.nativeIdleCheck === "native"
     ? { idle: config.discoveryLocalHost ? config.discoveryCategoryHostUrls : config.contextDatabaseUrls }
     : {}),
+  // Default off. When native, the same host also schedules its groups itself on what that check
+  // reads: this worker polls none of them, and asks the host only for wakes, operator requests
+  // and jobs. A schedule that refuses at boot leaves the polling here.
+  ...(config.nativeScheduler === "native"
+    ? {
+        schedule: {
+          ownerId: config.workerId,
+          controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
+          pollIntervalMs: config.pollIntervalMs,
+        },
+      }
+    : {}),
   // The marketplace indexing decision this worker's TypeScript market and feed
   // row projections would apply; the host of each group that reads it is given
   // it and attests it.
@@ -716,6 +729,7 @@ const sharedGroupDispatches = (discoveryCategory.state === "native" ? config.nat
 );
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 const nativeIdleCheck = discoveryCategory.state === "native" ? discoveryCategory.idleCheck : undefined;
+const nativeSchedule = discoveryCategory.state === "native" ? discoveryCategory.schedule : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
 const nativeDispatches = [
   discoveryCategoryDispatch,
@@ -877,7 +891,8 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   const reason = recoveryFailureReason;
   const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
-    onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
+    onPass: (step: "completed" | "failed", positions?: Parameters<typeof recordProjectionPass>[2]) =>
+      recordProjectionPass(runnerName, step, positions),
     onStatus: recordProjectionStatus,
     idle: nativeIdleCheck,
     recover: nativeDispatchRecovery(dispatch),
@@ -899,9 +914,12 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
     },
   };
 };
-// Replaces the polling runner for the dispatched group; the host owns its lease.
+// Replaces the polling runner for the dispatched group; the host owns its lease. With the host's
+// own schedule nothing polls here, and what the schedule tells of the group is reported alike.
+const startNativePump = (name: HostProjection, options: Parameters<typeof startProjectionDispatchPump>[0]) =>
+  nativeSchedule ? nativeSchedule.pump(name, options) : startProjectionDispatchPump(options);
 const discoveryCategoryPump = discoveryCategoryDispatch
-  ? startProjectionDispatchPump({
+  ? startNativePump("category", {
       dispatch: discoveryCategoryDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
@@ -916,7 +934,7 @@ const discoveryCategoryPump = discoveryCategoryDispatch
     })
   : null;
 const discoverySearchPump = discoverySearchDispatch
-  ? startProjectionDispatchPump({
+  ? startNativePump("search", {
       dispatch: discoverySearchDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
@@ -931,7 +949,7 @@ const discoverySearchPump = discoverySearchDispatch
     })
   : null;
 const discoveryPickerPump = discoveryPickerDispatch
-  ? startProjectionDispatchPump({
+  ? startNativePump("picker", {
       dispatch: discoveryPickerDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
@@ -948,7 +966,7 @@ const discoveryPickerPump = discoveryPickerDispatch
 const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) => ({
   name,
   host,
-  pump: startProjectionDispatchPump({
+  pump: startNativePump(name, {
     dispatch,
     pollIntervalMs: config.pollIntervalMs,
     workSignalStore,
@@ -959,6 +977,7 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
     ...dispatchRecovery(dispatch, host),
   }),
 }));
+nativeSchedule?.start();
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -1262,6 +1281,30 @@ app.get("/health/ready", async (c) => {
     );
   }
 
+  // A host with a schedule starts beside a database that refuses it. As without one, a worker
+  // whose host has never reached every database it uses is not ready, which stalls a rollout: an
+  // outage ends, and a wrong database, role or credential does not.
+  const unverified = nativeSchedule ? nativeSchedule.unverified() : { contexts: [], misconfigured: [] };
+  if (!unverified || unverified.contexts.length > 0) {
+    return c.json(
+      {
+        status: "degraded",
+        checks: [
+          {
+            name: "native-host.databases",
+            status: "degraded",
+            message: !unverified
+              ? "The native host's schedule has not started."
+              : unverified.misconfigured.length > 0
+                ? `The native host refuses the database, role or credential of: ${unverified.misconfigured.join(", ")}.`
+                : `The native host has not reached: ${unverified.contexts.join(", ")}.`,
+          },
+        ],
+      },
+      503,
+    );
+  }
+
   await pools.control.query("SELECT 1");
   return c.json({ status: "ok" });
 });
@@ -1316,6 +1359,10 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     nativeIdleCheck: nativeIdleCheck
       ? { mode: "native" }
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
+    // Likewise: this worker polls the host's groups itself.
+    nativeScheduler: nativeSchedule
+      ? { mode: "native" }
+      : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,
