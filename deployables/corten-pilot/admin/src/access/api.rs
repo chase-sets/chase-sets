@@ -16,6 +16,11 @@ pub const CONTEXT: &str = "identity";
 pub struct List<T> {
     pub items: Vec<T>,
     pub total: u64,
+    /// What Identity left out of a list of memberships for the viewer: `member_contacts` (other
+    /// people's emails, and with `former_members` the people who were removed) and `former_members`
+    /// (at least their emails).
+    #[serde(default)]
+    pub withheld: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
