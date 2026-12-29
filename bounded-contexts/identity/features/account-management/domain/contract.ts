@@ -1,5 +1,3 @@
-import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
-
 export const actionFields = {
   "update-profile": ["name", "displayName"],
   create: [
@@ -152,8 +150,13 @@ export function isInstant(value: unknown): value is string {
   if (
     typeof value !== "string" ||
     value.length > 40 ||
-    !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
   )
     return false;
-  return isIsoInstant(value);
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return false;
+  if (Number(value.slice(11, 13)) > 23 || Number(value.slice(14, 16)) > 59 || Number(value.slice(17, 19)) > 59)
+    return false;
+  const date = value.slice(0, 10);
+  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
 }
