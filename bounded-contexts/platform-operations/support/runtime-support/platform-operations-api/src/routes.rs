@@ -305,6 +305,19 @@ const PROJECTIONS: &[Projection] = &[
         ],
     ),
     projection(
+        "support-order-refund-source-projection",
+        &[
+            from(
+                "ordering",
+                "support-order-refund-source-projection:ordering:v1",
+            ),
+            from(
+                "payments",
+                "support-order-refund-source-projection:payments:v1",
+            ),
+        ],
+    ),
+    projection(
         "support-inventory-hold-collision",
         &[from(
             "inventory",
