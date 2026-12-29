@@ -490,7 +490,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -517,7 +517,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "http",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -540,7 +540,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -552,7 +552,7 @@ dependencies = [
  "chase-sets-marketplace-listing-stock-runner",
  "chase-sets-projection-runner",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -719,7 +719,7 @@ dependencies = [
  "chrono",
  "ryu-js",
  "serde_json",
- "sha2",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
 ]
