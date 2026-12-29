@@ -101,7 +101,7 @@ impl Asked {
 }
 
 /// Provides what a page draws from the request itself: the visitor's color mode, whether they read
-/// or wrote, and the address to come back to. It also keeps every page in one layout ([`Self::one_layout`]).
+/// or wrote, and the address to come back to. Keeps every page in one layout ([`Self::one_layout`]).
 #[derive(Clone, Copy)]
 pub struct Appearance;
 
@@ -109,7 +109,8 @@ impl Appearance {
     /// Reads the visitor's address for every page and every write. Corten keys a page's layout by
     /// it once a handler takes `ClientIp` (`corten-shell`), and its runtime reloads instead of
     /// drawing an answer whose key is not the page's own. Writes take the address for the API's
-    /// limits, so a write that answered a page which had not read it lost its result to the reload.
+    /// limits, so a write that answered a page which had not read it lost its result to the reload
+    /// (corten-run/corten#3810).
     ///
     /// A file (`robots.txt`, the favicon) asks for no HTML and stays public.
     #[allow(clippy::result_large_err)]
