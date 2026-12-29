@@ -48,7 +48,7 @@ Developer Articles are a separate, readiness-gated corpus. Their compiler genera
 
 ## Invariants
 
-1. A Waitlist Signup id is derived deterministically from the normalized email address, so a repeat submission from the same email updates the existing signup instead of creating a duplicate.
+1. One normalized email address has one Waitlist Signup. A repeat submission changes none of its answers; it can only turn the optional product updates off.
 2. Early-access email consent is implied by joining the waitlist and is recorded automatically at signup time; it is never a required condition of joining. Consent to additional product updates beyond early-access notifications is a separate, optional opt-in.
 3. A Waitlist Signup must declare at least one interest.
 4. Each nurture touch has one stable idempotency key per Waitlist Signup (and per founders-window start for admission); replaying a source fact can update an unsent outbox row but cannot create or resend a sent delivery.
