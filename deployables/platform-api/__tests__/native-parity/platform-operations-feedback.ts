@@ -166,7 +166,7 @@ export async function refusals(bench: Bench) {
     ] as const)
       await compare.same(`${step} of ${name}`, 400, post(bench, one(which, step), { body: "One." }));
     // The native host leaves a path with a zero to the TypeScript API.
-    await compare.same(`${step} of a zero`, 400, post(bench, one("pfb%00", step), {}), { relayed: true });
+    await compare.same(`${step} of a zero`, 500, post(bench, one("pfb%00", step), {}), { relayed: true });
   }
   await compare.same("a review of what was put away", 400, post(bench, one(over, "review"), {}));
   for (const [name, body] of [
@@ -347,10 +347,7 @@ export async function bulk(bench: Bench) {
       const before = await stored(bench);
       const some = post(bench, all(step), { feedbackIds: [ready, id("pfb", 999), left] });
       await compare.same(`${name}, one of them unknown`, 400, some, { door });
-      compare.note(
-        `${name}, one of them unknown`,
-        (await stored(bench)) === before ? null : "stored something",
-      );
+      compare.note(`${name}, one of them unknown`, (await stored(bench)) === before ? null : "stored something");
     }
   // Its page does not say yet that it was put away.
   const ready = await begun(bench);
@@ -365,14 +362,15 @@ export async function bulk(bench: Bench) {
   await bench.sync();
 }
 
-/** Histories nobody writes. */
+/** Histories nobody writes. The TypeScript API refuses them like something a caller got wrong. */
 export async function histories(bench: Bench) {
   const { compare } = bench;
   const strange = await begun(bench);
   await tell(bench, strange, [["parked"]], 1);
   for (const step of ["review", "archive", "notes"]) {
     const ask = post(bench, one(strange, step), { body: "One." });
-    await compare.same(`${step} of a history nobody writes`, 500, ask);
+    await compare.alone(`${step} of a history nobody writes`, "typescript", ask, "front", 400);
+    await compare.alone(`${step} of a history nobody writes`, "native", ask, "front", 500);
   }
   await bench.sync();
 }
@@ -564,7 +562,7 @@ export async function races(bench: Bench) {
     );
     const said = times((n) => say(bench, { ...good, ...about(`off_${round}_${n}`) }));
     await crowd(bench, "many who say something", [201], said, () => crowded);
-    const once = say(bench, { ...good, ...about(`off_${round}`) });
+    const once = say(bench, { ...good, ...about(`off_once_${round}`) });
     const told = await crowd(
       bench,
       "one thing said many times",

@@ -152,7 +152,8 @@ Of a change:
 8. A body on `/platform-feedback` or `/dismiss` that is no JSON is 400, where the TypeScript answers 500.
    What staff send may be no JSON, and then says nothing. A value without a text is 400 too, as are a null
    character, half of a surrogate pair and a note that is `null`, where the TypeScript answers 500.
-9. A failure of the database, and a stored event nobody writes, are 500.
+9. A failure of the database, and a stored event nobody writes, are 500. For such an event of a feedback the
+   TypeScript answers 400.
 10. An action names a listing, a review or an account's profile that the queue has a report of, and is one
     of those its kind allows. To withdraw a review or a reply, or to blank a review's text or a profile's
     name, needs a note. A body says `action` and `note` and nothing else. Every refusal has a `reason` of
