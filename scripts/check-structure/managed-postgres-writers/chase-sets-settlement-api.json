@@ -13,7 +13,7 @@
     "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
     "src/collections.rs": "c0aa192ea2d925fdaee2eba7a7aa7b2a93d1ec9fcc8884a1f4cdc82869c95c0c",
     "src/holds.rs": "6161aa84239156fc285077a180fbe9c946eff492cef860b1e713dd669a8359a5",
-    "src/incumbent_tests.rs": "b6584d0284d8f81db2b12553dd4a3a89439b8fe4b5d2f3b5611eb6a1a013380f",
+    "src/incumbent_tests.rs": "7be5c87007f39503f410ff14ed2adda5c0e7f71d6cb456be6b7d8b830b9d50f5",
     "src/jobs.rs": "c8ed4edb8aa85cb52787d138a97141136b72608418b16fd4c4d5581524690ddc",
     "src/kept.rs": "39d5164f20dde38edb01eaa7188fdeddef9a3fde9fd8cb90db6fe15fabbc8b5c",
     "src/lib.rs": "efe92123a9cbea5c99a2bd02bad72b7d4cb0602ac0fd72cdaf5f0216ec3a6c31",
