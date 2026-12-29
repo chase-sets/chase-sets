@@ -2,6 +2,13 @@
 //! `time::parse` is for times that are stored, and leaves some of these forms to its caller.
 
 use chase_sets_projection_runner::time::days_in_month;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// `Date.now()`
+pub fn now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as i64)
+}
 
 /// Whether a text is a day from the year 1000 on, or a time of one, in ISO 8601. A day alone may be
 /// written with slashes.
