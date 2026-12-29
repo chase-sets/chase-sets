@@ -135,7 +135,6 @@ describe("the platform API's native host in its pod", () => {
 
   it.each([
     ["staging", buildPlatformHelmStagingValues, nativeApiStagingContexts, "managed-postgres"],
-    ["production", buildPlatformHelmProductionValues, nativeApiProductionContexts, "managed-postgres"],
     ["preview", buildPlatformHelmPreviewValues, nativeApiContexts, "preview-postgres"],
   ])("answers its contexts in %s with the TypeScript API's own settings", (environment, build, contexts, authority) => {
     const values = build();
@@ -153,13 +152,13 @@ describe("the platform API's native host in its pod", () => {
     const others = values.components["public-corten"]
       ? [{ host: "elsewhere.example.test", paths: [{ path: "/", service: "public-corten" }] }]
       : [];
-    expect(others).toHaveLength(environment === "preview" ? 0 : 1);
+    expect(others).toHaveLength(environment === "staging" ? 1 : 0);
     const all = documents(
       render({
         ...values,
         global: {
           ...values.global,
-          managedPostgresCaSha256: environment === "preview" ? "" : "b".repeat(64),
+          managedPostgresCaSha256: environment === "staging" ? "b".repeat(64) : "",
           envOverrides: { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: environment },
         },
         previewPostgres: { ...values.previewPostgres, enabled: environment === "preview" },
@@ -168,7 +167,7 @@ describe("the platform API's native host in its pod", () => {
     );
     const { containers, volumes } = workload(all).spec.template.spec;
     const [api, native] = containers.map(settings);
-    const except = { staging: nativeApiStagingExcept, production: nativeApiProductionExcept }[environment] ?? [];
+    const except = environment === "staging" ? nativeApiStagingExcept : [];
     expect(native.PLATFORM_API_NATIVE_CONTEXTS).toEqual({ value: Object.keys(contexts).sort().join(",") });
     const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
     expect(native.HOSTS).toEqual({ value: `${service.metadata.name},api.example.test,shop.example.test` });
@@ -199,6 +198,35 @@ describe("the platform API's native host in its pod", () => {
     const others = Object.keys(nativeApiStagingContexts).filter((context) => !changed.includes(context));
     expect(nativeApiStagingExcept).toEqual(others.sort().map((context) => `${context}:writes`));
     expect(nativeApiPreviewHost.nativeHost.env).not.toHaveProperty("PLATFORM_API_NATIVE_EXCEPT");
+  });
+
+  it("answers its contexts in production with the TypeScript API's own settings and no others", () => {
+    const values = buildPlatformHelmProductionValues();
+    const envOverrides = { ...values.global?.envOverrides, DEPLOYMENT_ENVIRONMENT: "production" };
+    const hosts = [{ host: "api.example.test", paths: [{ path: "/", service: "platform-api" }] }];
+    const all = documents(
+      render({
+        ...values,
+        global: { ...values.global, managedPostgresCaSha256: "b".repeat(64), envOverrides },
+        doksIngress: { ...values.doksIngress, hosts },
+      }),
+    );
+    const { containers } = workload(all).spec.template.spec;
+    const [api, native] = containers.map(settings);
+    const service = all.find((one) => one.kind === "Service" && isApi(one) && !one.metadata.name.endsWith("-canary"));
+    const { componentEnv } = nativeApiProductionHost.nativeHost;
+    expect(native).toStrictEqual({
+      HOST: { value: "0.0.0.0" },
+      PORT: { value: "8080" },
+      PLATFORM_API_UPSTREAM: { value: "http://127.0.0.1:8081" },
+      HOSTS: { value: `${service.metadata.name},api.example.test` },
+      PLATFORM_API_NATIVE_CONTEXTS: { value: "collections,notifications,settlement" },
+      PLATFORM_API_NATIVE_EXCEPT: { value: "collections:writes,notifications:writes,settlement:writes" },
+      ...Object.fromEntries(componentEnv.map((name) => [name, api[name]])),
+    });
+    expect(native.DATABASE_URL_SETTLEMENT.valueFrom.secretKeyRef.key).toBe("DATABASE_URL_SETTLEMENT");
+    const mountPath = "/var/run/secrets/chase-sets/managed-postgres";
+    expect(containers[1].volumeMounts).toEqual([{ name: "managed-postgres-ca", mountPath, readOnly: true }]);
   });
 
   it("answers in production only what it answers in staging, and makes no change there", () => {
