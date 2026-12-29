@@ -111,6 +111,16 @@ async fn release(session: &mut Session, order: &Row, listings: &[String]) -> Res
     };
     let source = text("source_type").ok_or_else(unread)?;
     let buyer = text("buyer_account_id").ok_or_else(unread)?;
+    release_of(session, [source, reference, buyer], listings).await
+}
+
+/// Gives a buyer's purchase limits back what a checkout, by its kind and id, took of them for these
+/// listings.
+pub async fn release_of(
+    session: &mut Session,
+    [source, reference, buyer]: [&str; 3],
+    listings: &[String],
+) -> Result<(), Stop> {
     let claim: [Param<'_>; 4] = [
         (&source, Type::TEXT),
         (&reference, Type::TEXT),

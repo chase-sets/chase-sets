@@ -7,7 +7,7 @@ use super::{
     triage::LIMIT_REACHED,
 };
 use crate::{
-    cancel::{Released, facts, folded, give_back},
+    cancel::{Released, facts, folded, give_back, release_of},
     changes::{Maker, Stop, history, together, unknown},
 };
 use chase_sets_api_mounts::rows::unread;
@@ -409,11 +409,13 @@ async fn complete(session: &mut Session, made: &Claim) -> Result<(), Stop> {
     }
 }
 
-/// Stores the orders with their completed claim, all or none.
+/// Stores the orders with their completed claim, all or none. What its buyer took of the listings that are
+/// left out is given back with that.
 pub async fn store(
     session: &mut Session,
     claim: &Claim,
     orders: &[(String, [NewEvent; 2])],
+    left_out: &[String],
     maker: &Maker,
 ) -> Result<Vec<Stored>, Stop> {
     let made = Claim {
@@ -431,6 +433,14 @@ pub async fn store(
         .collect();
     let stored = together(session, async |session| {
         claim.hold(session).await?;
+        if !left_out.is_empty() {
+            let Source {
+                kind,
+                reference,
+                buyer,
+            } = &claim.source;
+            release_of(session, [kind, reference, buyer], left_out).await?;
+        }
         let stored = maker.append_all(session, &next).await?;
         complete(session, &made).await?;
         Ok(stored)

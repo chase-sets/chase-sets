@@ -350,7 +350,12 @@ impl Making {
         if made.is_empty() {
             return Err(Stop::refused(NOTHING));
         }
-        let stored = claims::store(session, claim, &made, maker).await?;
+        let left_out = drafts().filter(|(draft, _)| full.contains(&&*draft.seller));
+        let left_out = left_out.flat_map(|(draft, _)| &draft.lines);
+        let listings = left_out.map(|line| line.described["listingId"].as_str().map(str::to_owned));
+        let left_out: Option<Vec<String>> = listings.collect();
+        let left_out = left_out.ok_or_else(rows::unread)?;
+        let stored = claims::store(session, claim, &made, &left_out, maker).await?;
         let made: Vec<String> = made.into_iter().map(|(order, _)| order).collect();
         Ok(told(&made, &full, &stored))
     }
