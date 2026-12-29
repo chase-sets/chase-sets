@@ -3401,8 +3401,10 @@ fn search(uri: &Uri, illustrated: bool) -> Option<Response> {
         "interpretation": interpretation, "queryHash": QUERY_HASH, "resultSetKey": RESULT_SET_KEY,
     });
     if words == "related-prints" {
+        // The API counts only what matches the words, not the related items after them.
         page["retrievalMode"] = json!("rescue");
         page["lexicalCount"] = json!(1);
+        page["total"] = json!(1);
     }
     if cursor == Some("gone") {
         page["cursorRestarted"] = json!(true);
@@ -10702,11 +10704,12 @@ async fn search_moves_old_addresses_for_good_and_applies_the_filters_its_words_n
 #[tokio::test]
 async fn search_counts_agree_in_the_results_and_filter_sheet() {
     let pilot = Pilot::new().await;
-    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "2 results")] {
+    for (words, label) in [("absent-print", "0 results"), ("one-print", "1 result"), ("related-prints", "1 result")] {
         let (status, _, html) = pilot.send(get(&format!("/search?q={words}"), None)).await;
         assert_eq!(status, StatusCode::OK);
         let summary = format!("{label} in All Categories");
         assert_eq!(html.matches(&summary).count(), 2, "{summary}");
+        assert!(!html.contains("Showing "), "{words}: every counted item is shown: {html}");
         if words == "related-prints" {
             assert!(html.contains("1 item matches your words, followed by related items"));
         }
