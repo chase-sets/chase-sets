@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { ebayHosts, type EbayGrant } from "../domain/configuration";
 import { ebayCertificate, ebayConditionKey, identifyingCertificate } from "../domain/condition";
 import type { Assignment, EbayOffer, ListingCheckpoint } from "../domain/listing-matches";
+import { usable, type EbayOfferBlocker } from "../domain/offer-details";
 import { EbayAnswerRefused, EbayAnswerStopped, failed, identifier, kind, shape } from "./provider-answers";
 import type { SetupRead } from "./setup-listing";
 
@@ -141,16 +142,41 @@ function descriptors(item: Record<string, unknown>, unread: (part: string, found
   const grader = descriptors.get("27501");
   const grade = descriptors.get("27502");
   const certificate = ebayCertificate(descriptors.get("27503"));
+  const blockers: EbayOfferBlocker[] = [];
+  if (!readable) blockers.push("unreadable");
+  else if (grade || grader || certificate) {
+    if (!grader) blockers.push("grader");
+    if (!grade) blockers.push("grade");
+    if (!identifyingCertificate(certificate)) blockers.push("certificate");
+  }
+  // eBay leaves out details it was not given here, as for a listing made elsewhere and moved.
+  const undescribed = !descriptors.size || (readable && Boolean(grader && grade) && !descriptors.has("27503"));
   descriptors.delete("27503");
   const condition = text(item.condition);
   return {
     certificate,
     // eBay's descriptor IDs, not translated labels.
     conditionKey: condition && ebayConditionKey({ condition, descriptors: [...descriptors] }),
-    complete:
-      readable &&
-      (!(grade || grader || certificate) || Boolean(grade && grader && identifyingCertificate(certificate))),
+    blockers,
+    undescribed,
   };
+}
+
+function count(value: unknown) {
+  return Number.isSafeInteger(value) ? Number(value) : null;
+}
+
+// eBay need not repeat a published offer's quantity when the item has one of its own, and shows
+// buyers the smaller of the two when both are set. A quantity that is there but can't be read is
+// unknown: the item's does not stand in for it.
+// https://developer.ebay.com/api-docs/sell/inventory/resources/offer/methods/getOffers
+function shownQuantity(item: Record<string, unknown>, offered: unknown) {
+  const at = (value: unknown, key: string) =>
+    value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+  const stocked = count(at(at(item.availability, "shipToLocationAvailability"), "quantity"));
+  if (offered === undefined || offered === null) return stocked;
+  const quantity = count(offered);
+  return quantity === null || stocked === null ? quantity : Math.min(quantity, stocked);
 }
 
 type Progress = {
@@ -244,23 +270,30 @@ async function readEveryOffer(
           listingOffers.set(listingKey, offerId);
           const price = record("offers.price", record("offers.pricingSummary", offer.pricingSummary ?? {}).price ?? {});
           const amount = text(price.value, 24);
-          const quantity = Number.isSafeInteger(offer.availableQuantity) ? Number(offer.availableQuantity) : null;
+          const quantity = shownQuantity(item, offer.availableQuantity);
           const priceUsd = price.currency === "USD" && amount && /^\d+(?:\.\d{1,2})?$/u.test(amount) ? amount : null;
           const sold = listing.soldQuantity;
           // eBay sends a lot size for lots only, so none, zero and one are all a single item.
           const lot = offer.lotSize ?? 0;
-          const sellable =
-            offer.status === "PUBLISHED" &&
-            listing.listingOnHold !== true &&
-            offer.format === "FIXED_PRICE" &&
-            offer.marketplaceId === "EBAY_US" &&
-            (lot === 0 || lot === 1) &&
-            condition.complete &&
-            Boolean(priceUsd);
           const ended =
             offer.status === "UNPUBLISHED" ||
             listing.listingStatus === "ENDED" ||
             listing.listingStatus === "EBAY_ENDED";
+          const live =
+            offer.status === "PUBLISHED" &&
+            (listing.listingStatus === "ACTIVE" || (listing.listingStatus === "OUT_OF_STOCK" && quantity === 0));
+          const blockers: EbayOfferBlocker[] = [];
+          if (ended) blockers.push("ended");
+          else if (!live) blockers.push("inactive");
+          if (listing.listingOnHold === true) blockers.push("on-hold");
+          if (offer.format !== "FIXED_PRICE") blockers.push("format");
+          if (offer.marketplaceId !== "EBAY_US") blockers.push("marketplace");
+          if (lot !== 0 && lot !== 1) blockers.push("lot");
+          blockers.push(...condition.blockers);
+          if (!priceUsd) blockers.push("price");
+          if (quantity === null || quantity < 0) blockers.push("quantity");
+          else if (!quantity) blockers.push("sold-out");
+          else if (condition.certificate && quantity !== 1) blockers.push("copies");
           return [
             {
               listingId,
@@ -274,16 +307,8 @@ async function readEveryOffer(
               condition: condition.conditionKey,
               certificate: condition.certificate,
               sold: Number.isSafeInteger(sold) && Number(sold) >= 0 ? Number(sold) : null,
-              soldOut:
-                sellable &&
-                quantity === 0 &&
-                (listing.listingStatus === "ACTIVE" || listing.listingStatus === "OUT_OF_STOCK"),
-              supported:
-                sellable &&
-                listing.listingStatus === "ACTIVE" &&
-                quantity !== null &&
-                quantity > 0 &&
-                (!condition.certificate || quantity === 1),
+              ...usable(blockers),
+              ...(condition.undescribed ? { undescribed: true } : {}),
               ...(ended ? { ended } : {}),
             },
           ];

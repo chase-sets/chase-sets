@@ -1,8 +1,8 @@
 # Catalog API
 
-The 109 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
-display templates, reference data and what a sealed product holds with, under `/api/catalog`, for the
-[native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
+The 118 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+display templates, reference data and what a sealed product holds with, and read what waits for them
+in, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
@@ -56,9 +56,18 @@ so requests may be split between them.
 | `POST /reference-types/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /reference-records/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
+| `GET /scope-records`, `/scope-records/{id}` and `/scope-records/{id}/journey` | `scopes.rs` |
+| `GET /alias-review` | `aliases.rs` |
+| `GET /provider-scope-mappings/inbox` | `mappings.rs` |
+| `GET /provider-scope-discovery/scope-observations` | `discoveries.rs` |
+| `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
+| `GET /bulk-authoring-jobs/active` and `/bulk-authoring-jobs/{jobId}` | `jobs.rs` |
 
 The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, and of an item its Categories and `/detach-promotion-target-references`.
+job for the workers, the events of such a job, and of an item its Categories and
+`/detach-promotion-target-references`. It also includes the decisions about other names, mappings and
+proposed sets, how a set is covered, when providers are read, the attention queue, source observations
+and the synchronization of sets.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -102,7 +111,11 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
    `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
-   `catalog_scope_records`, `event_projection_blocked_streams`,
+   `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
+   `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
+   `catalog_source_observations`, `catalog_provider_scope_mappings`,
+   `catalog_provider_scope_observations`, `catalog_scope_record_proposals`,
+   `catalog_authoring_bulk_jobs`, `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities`.
@@ -214,6 +227,27 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     Anything else is 400. That is told once the shape of the body and the address of 24 are fine, and
     before anything else. A blank one and one that is no text are kept as they are. What a record
     already has is not looked at.
+26. A list of sets has 1 to 200 rows, 50 unless asked, and starts at row 10,000 at most. Its numbers are
+    read as far as they are digits, so `7rows` is 7. A `productDomain`, `scopeKind` or `status` that
+    there is none of is as if nobody had asked. A set says `stale` when it did not change for more than
+    14 days.
+27. The journey of a set counts its cards without those that were superseded and the one that is the set
+    itself. A set in more than one language also has its names in each, from the 200 newest there are.
+    When those cannot be read, `languageEditionReviewFailed` is true, the rest is answered all the
+    same, and the host logs a warning with the ids and the reason.
+28. The review of other names has the 200 newest, and 1,000 at most. What was decided about a name takes
+    the place of what it was taken in with. A `targetKind` holds the review only together with a
+    `targetId`. A name whose source no policy is known for makes the whole answer 500.
+29. The inbox of mappings has the 1,000 oldest unless asked, and shows each under the set it is proposed
+    for. What providers offer and the sets proposed from it have 500 rows, and 2,000 at most. A
+    `limit` or `offset` that is no whole number above 0 is as if nobody had asked, and one past 63 bits
+    is held within them, where the TypeScript API answers 500. A search looks for its first eight words,
+    in the name or the code of a set.
+30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
+    404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
+    caller's. A job has its result once it ended.
+31. A day without a time, such as the release date of a set, is told as the midnight it begins with, in
+    UTC. The TypeScript API uses the time zone of its host, which is UTC where it runs.
 
 ## Proof
 

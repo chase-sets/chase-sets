@@ -20,7 +20,7 @@ use platform::{
 
 use crate::{
     app::url,
-    shipping_setup::{LATER, PREPAID, Screen, Values},
+    shipping_setup::{LATER, Owner, PREPAID, Screen, Values},
     text::ShippingSetupMsg,
 };
 
@@ -28,14 +28,20 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct ShippingSetupFormId;
 
-/// The saved setup's banner (`savedSupported` or `savedPending`), or the text for none.
+/// The saved setup's banner, or the text for none. A guest's is never turned on or copied to an account, so a
+/// guest is told where to save it. Only support can undo an account's that was turned off. One that is not on yet
+/// turns on by itself, unless the account is not active.
 fn saved(t: ShippingSetupMsg, screen: &Screen) -> Option<(AlertVariant, &'static str)> {
     let read = screen.read.as_ref()?;
     read.setup.as_ref()?;
     Some(if read.support_status == "enabled" {
         (AlertVariant::Success, t.saved_supported())
-    } else {
+    } else if matches!(screen.owner, Some(Owner::Guest(_))) {
+        (AlertVariant::Info, t.saved_guest())
+    } else if read.support_status == "revoked" {
         (AlertVariant::Warning, t.saved_pending())
+    } else {
+        (AlertVariant::Warning, t.saved_waiting())
     })
 }
 
