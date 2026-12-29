@@ -118,64 +118,54 @@ function isIsolatedJobChange(name, before, after) {
   return isDeepStrictEqual(base, head);
 }
 
-function isolatedWorkflowChange(before, after, allowJob, acceptChanges) {
+/** The two versions of the workflow, or null when either one could hide a change from a comparison by job. */
+function readVersions(before, after) {
   let yaml;
   try {
     yaml = require("yaml");
   } catch {
     console.warn("::warning::Workflow YAML parser unavailable; keeping the full check selection.");
-    return false;
+    return null;
   }
   try {
-    const base = workflowDocument(before, yaml);
-    const head = workflowDocument(after, yaml);
-    if (!(base instanceof Map) || !(head instanceof Map)) return false;
-    const baseJobs = base.get("jobs");
-    const headJobs = head.get("jobs");
-    if (!(baseJobs instanceof Map) || !(headJobs instanceof Map) || baseJobs.size !== headJobs.size) return false;
-    base.delete("jobs");
-    head.delete("jobs");
-    if (!isDeepStrictEqual(base, head)) return false;
-    const changedJobs = new Set();
-    for (const [name, baseJob] of baseJobs) {
-      const headJob = headJobs.get(name);
-      if (!(baseJob instanceof Map) || !(headJob instanceof Map)) return false;
-      if (isDeepStrictEqual(baseJob, headJob)) continue;
-      if (!allowJob(name, baseJob, headJob)) return false;
-      changedJobs.add(name);
-    }
-    return changedJobs.size > 0 && acceptChanges(headJobs, changedJobs, yaml);
+    const [base, head] = [before, after].map((source) => {
+      const document = workflowDocument(source, yaml);
+      const jobs = document instanceof Map ? document.get("jobs") : null;
+      if (!(jobs instanceof Map) || ![...jobs.values()].every((job) => job instanceof Map)) return null;
+      document.delete("jobs");
+      return { document, jobs };
+    });
+    return base && head && isDeepStrictEqual(base.document, head.document)
+      ? { baseJobs: base.jobs, headJobs: head.jobs, yaml }
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 export function platformPrChangeDoesNotAffectDb(before, after, { readSetupAction } = {}) {
-  return isolatedWorkflowChange(
-    before,
-    after,
-    isIsolatedJobChange,
-    (jobs, changed, yaml) => !dbDependsOnChangedJob(jobs, changed, readSetupAction, yaml),
-  );
+  const versions = readVersions(before, after);
+  if (!versions || versions.baseJobs.size !== versions.headJobs.size) return false;
+  const { baseJobs, headJobs, yaml } = versions;
+  const changedJobs = new Set();
+  for (const [name, baseJob] of baseJobs) {
+    const headJob = headJobs.get(name);
+    if (!headJob) return false;
+    if (isDeepStrictEqual(baseJob, headJob)) continue;
+    if (!isIsolatedJobChange(name, baseJob, headJob)) return false;
+    changedJobs.add(name);
+  }
+  return changedJobs.size > 0 && !dbDependsOnChangedJob(headJobs, changedJobs, readSetupAction, yaml);
 }
 
-export function onlySelectedBrowserStepsChanged(before, after, scope) {
-  const selected = new Map([
-    ["catalog-uat-synthetic", scope.catalogUatSyntheticRequired],
-    ["e2e-tests", scope.e2eTestsRequired],
-    ["corten-admin-browser", scope.cortenAdminBrowserRequired],
-    ["corten-marketplace-browser", scope.cortenMarketplaceBrowserRequired],
-    ["corten-public-browser", scope.cortenPublicBrowserRequired],
-  ]);
-  return isolatedWorkflowChange(
-    before,
-    after,
-    (name, base, head) => {
-      if (!selected.get(name) || !validSteps(base.get("steps")) || !validSteps(head.get("steps"))) return false;
-      base.delete("steps");
-      head.delete("steps");
-      return isDeepStrictEqual(base, head);
-    },
-    (jobs) => jobs.has("preview-deploy-smoke"),
+/** The preview deploys what its own job says, when the Change Scope job selects it. No other job can change that. */
+export function platformPrChangeDoesNotAffectPreview(before, after) {
+  const versions = readVersions(before, after);
+  return (
+    versions !== null &&
+    ["change-scope", "preview-deploy-smoke"].every(
+      (name) =>
+        versions.baseJobs.has(name) && isDeepStrictEqual(versions.baseJobs.get(name), versions.headJobs.get(name)),
+    )
   );
 }
