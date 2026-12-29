@@ -284,4 +284,92 @@ describe("An order has one shipment", () => {
     );
     expect(rows).toEqual([{ indexdef: expect.stringContaining("orderId"), indisvalid: true }]);
   });
+
+  const states = async (orderId: string) => {
+    const { rows } = await pools.fulfillment.query<{ stream_id: string; events: string }>(
+      `SELECT made.stream_id, string_agg(replace(event.event_type, 'fulfillment.shipment.', ''), ',' ORDER BY event.stream_version) AS events
+       FROM event_store_events made JOIN event_store_events event ON event.stream_id = made.stream_id
+       WHERE made.event_type = 'fulfillment.shipment.created' AND made.payload->>'orderId' = $1
+       GROUP BY made.stream_id, made.global_position ORDER BY made.global_position`,
+      [orderId],
+    );
+    return rows.map((row) => row.events);
+  };
+  const cancelled = (orderId: string) => ({ orderId, cancelledAt: now, reason: "buyer-cancelled" });
+
+  it("cancels a shipment whose page has not been written yet", async () => {
+    const [{ orderId, append, ready }, other] = [await order(), await order()];
+    await ready();
+    await other.ready();
+    await append("ordering.order.cancelled", cancelled(orderId));
+    await project();
+    expect(await pages()).toEqual([]);
+    expect(await states(orderId)).toEqual(["created,cancelled"]);
+    expect(await states(other.orderId)).toEqual(["created"]);
+    await expectClean();
+  });
+
+  it("cancels the shipment when the cancellation arrives while the pages are being rebuilt, and only once", async () => {
+    const { orderId, append, ready } = await order();
+    await ready();
+    await project();
+    await writePages();
+    await crash();
+    await append("ordering.order.cancelled", cancelled(orderId));
+    await project();
+    expect(await pages()).toEqual([]);
+    expect(await states(orderId)).toEqual(["created,cancelled"]);
+
+    await writePages();
+    await crash();
+    await project();
+    expect(await states(orderId)).toEqual(["created,cancelled"]);
+    await expectClean();
+  });
+
+  it("cancels every shipment of the order that is not being packed, and tells the seller about one that is", async () => {
+    const { orderId, append } = await order();
+    const packing = await olderShipment(orderId);
+    await olderShipment(orderId);
+    await olderShipment(orderId);
+    await services.shipments.commandHandler({
+      streamId: `fulfillment.shipment-${packing}`,
+      context,
+      command: { type: "StartShipmentPacking", startedAt: now },
+    });
+    await append("ordering.order.cancelled", cancelled(orderId));
+    await project();
+    const expected = [
+      "created,packing-started,cancellation-conflict-recorded",
+      "created,cancelled",
+      "created,cancelled",
+    ];
+    expect(await states(orderId)).toEqual(expected);
+
+    await crash();
+    await project();
+    expect(await states(orderId)).toEqual(expected);
+    await expectClean();
+  });
+
+  it("stops a shipment on a payment fraud warning before its page is written", async () => {
+    const { orderId } = await order();
+    const shipmentId = await olderShipment(orderId);
+    const warning = {
+      orderId,
+      cancelledAt: now,
+      reason: null,
+      origin: "payment-fraud-warning" as const,
+      context,
+      sourceIdentity: {
+        eventId: "evt_warning",
+        streamId: "payments.payment-pay_1",
+        streamVersion: 2,
+        eventType: "payments.payment-fraud-warning-received",
+      },
+    };
+    expect(await services.shipments.cancelShipmentForCancelledOrder(warning)).toEqual({ shipmentIds: [shipmentId] });
+    expect(await services.shipments.cancelShipmentForCancelledOrder(warning)).toEqual({ shipmentIds: [] });
+    expect(await states(orderId)).toEqual(["created,cancelled"]);
+  });
 });

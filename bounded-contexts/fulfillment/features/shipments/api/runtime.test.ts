@@ -1029,9 +1029,11 @@ async function raceHarness(status: RaceStatus, pageStatus: RaceStatus = status) 
   const store = createInMemoryEventStore();
   const db = {
     query: vi.fn(async (sql: string) =>
-      sql.includes("FROM fulfillment_shipment_pages")
-        ? { rows: [{ shipment_id: "shp_race", status: pageStatus, package_status: pageStatus }] }
-        : { rows: [] },
+      sql.includes("FROM event_store_events")
+        ? { rows: [{ shipment_id: "shp_race" }] }
+        : sql.includes("FROM fulfillment_shipment_pages")
+          ? { rows: [{ shipment_id: "shp_race", status: pageStatus, package_status: pageStatus }] }
+          : { rows: [] },
     ),
   };
   const services = createFulfillmentShipmentRuntime({
@@ -1557,7 +1559,7 @@ describe("fulfillment shipment runtime", () => {
           eventType: "ordering.order.cancelled",
         },
       }),
-    ).resolves.toEqual({ shipmentId: null });
+    ).resolves.toEqual({ shipmentIds: [] });
     expect(orderThenFraud.readAllEvents()).toHaveLength(afterExit);
   });
 
@@ -1612,7 +1614,7 @@ describe("fulfillment shipment runtime", () => {
         eventType: "ordering.order.cancelled",
       },
     });
-    expect(result).toEqual({ shipmentId: null });
+    expect(result).toEqual({ shipmentIds: [] });
     expect(cancelled.readAllEvents()).toHaveLength(before);
 
     const empty = await raceHarness("packing");
@@ -1637,16 +1639,15 @@ describe("fulfillment shipment runtime", () => {
           eventType: "ordering.order.cancelled",
         },
       }),
-    ).resolves.toEqual({ shipmentId: null });
+    ).resolves.toEqual({ shipmentIds: [] });
   });
   it("validates internal cancellation identity, tenant history, and expected Shipment version", async () => {
     const store = createInMemoryEventStore();
     const appendToStream = vi.fn(store.eventStore.appendToStream);
     const eventStore: EventStore = { ...store.eventStore, appendToStream };
-    const shipment = createPackedShipmentRow({ status: "awaiting-package", package_status: "awaiting-package" });
     const db = {
       query: vi.fn(async (sql: string) =>
-        sql.includes("FROM fulfillment_shipment_pages") ? { rows: [shipment] } : { rows: [] },
+        sql.includes("FROM event_store_events") ? { rows: [{ shipment_id: "shp_1" }] } : { rows: [] },
       ),
     };
     const services = createFulfillmentShipmentRuntime({
