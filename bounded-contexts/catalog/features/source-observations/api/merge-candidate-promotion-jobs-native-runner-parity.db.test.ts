@@ -1117,6 +1117,27 @@ it.skipIf(!config)(
             return receipt;
           },
         });
+        // One that waited long asks for its picture in the next pass, as this one might not last for it.
+        await scene("keys_waiting_picture");
+        const drawing = answer("images.scrydex.com", "waited.png", { ...png, body: await drawn(67, "png", 734, 1024) });
+        await matched(
+          "waited",
+          [await lorcana(57, null, [drawing], "KEYP")],
+          undefined,
+          scrydexLorcanaCardPrintSourceObservationMappingContract,
+        );
+        const parked = await submit();
+        await pictured("t-waiting-picture", parked, {
+          hashes: true,
+          async meanwhile() {
+            await native.query(
+              "INSERT INTO catalog_sync_fanout_leases VALUES ('catalog-scope-creation','another',now()+interval '20 seconds')",
+            );
+            const receipt = await probe({ pictures: studio });
+            note("t-waiting-picture-first", receipt, await unitStates(native, parked), `${ofNative.asks.length} asked`);
+            return worked(() => probe({ pictures: studio }));
+          },
+        });
         await scene("keys_busy");
         const busyJob = await lorcanaCards("KEY9", 53);
         await inc.query(`UPDATE ${UNITS} SET attempt_count=4 WHERE job_id=$1`, [busyJob]);
@@ -1589,6 +1610,10 @@ const RECEIPTS: readonly string[] = [
   "t-again-sets=ref_scrydex_lorcana_set_key1 set lorcana-key1 2, ref_t_magic set key1 1",
   "t-waiting=ran 1 1 1 0 | processed 1",
   "t-waiting-says=KEY852: promoted create",
+  "t-waiting-picture-first=ran 1 1 1 0 | waited running 1 | 0 asked",
+  "t-waiting-picture=ran 1 1 1 0 | processed 1",
+  "t-waiting-picture-says=waited: promoted create",
+  "t-waiting-picture-kept=1 asked, 7 kept",
   "t-busy=ran 1 1 1 0 | processed 1",
   "t-busy-says=KEY953: failed unexpected-promotion-error Other sets are being created right now. Try again shortly.",
   "t-busy-sets=",

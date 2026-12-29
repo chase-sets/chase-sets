@@ -470,8 +470,10 @@ the feed itself. Check that page again before relying on this after that date.
 ### Graded cards from a seller's eBay listings
 
 `EBAY_LISTING_STOCK_ENABLED` lets sellers add the graded cards they already sell on eBay to their
-inventory. Production sets it to `"true"`; staging and previews don't. The API and the worker each
-have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+inventory. No environment has it on: production set it to `"false"` again on 2026-12-29, because the
+trial below failed at step 5. Turn it on again only for a new trial, once drafts made this way can be
+matched to their eBay listing. The API and the worker each have their own, beside
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
 
 - The API's switch shows sellers the page and adds what they confirm.
 - The worker's switch lets the `channels.ebay-listing-stock` job read the seller's listings. With it

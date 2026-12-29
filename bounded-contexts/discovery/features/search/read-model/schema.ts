@@ -230,16 +230,9 @@ ALTER TABLE discovery_search_items
   ADD COLUMN IF NOT EXISTS set_code text NULL,
   ADD COLUMN IF NOT EXISTS card_number text NULL;
 
-CREATE INDEX IF NOT EXISTS discovery_search_items_search_text_idx ON discovery_search_items USING gin (search_text);
-CREATE INDEX IF NOT EXISTS discovery_search_items_search_text_simple_idx ON discovery_search_items USING gin (search_text_simple);
-CREATE INDEX IF NOT EXISTS discovery_search_items_status_idx ON discovery_search_items (status);
-CREATE INDEX IF NOT EXISTS discovery_search_items_blueprint_idx ON discovery_search_items (blueprint_id);
-CREATE INDEX IF NOT EXISTS discovery_search_items_tags_idx ON discovery_search_items USING gin (tags);
-CREATE INDEX IF NOT EXISTS discovery_search_items_category_slugs_idx ON discovery_search_items USING gin (category_slugs);
-CREATE INDEX IF NOT EXISTS discovery_search_items_category_names_idx ON discovery_search_items USING gin (category_names);
-CREATE INDEX IF NOT EXISTS discovery_search_items_field_filter_values_idx ON discovery_search_items USING gin (field_filter_values);
-CREATE INDEX IF NOT EXISTS discovery_search_items_reference_filter_values_idx ON discovery_search_items USING gin (reference_filter_values);
-CREATE INDEX IF NOT EXISTS discovery_search_items_dimension_filter_values_idx ON discovery_search_items USING gin (dimension_filter_values);
+-- No index on discovery_search_items belongs here. A rebuild swaps in a table
+-- whose indexes have names of their own, so CREATE INDEX IF NOT EXISTS would add
+-- another copy at the next boot. Its indexes are built once, by the migrations.
 
 -- One text per element of a field or reference filter-value array that has
 -- both keys: the id's length in characters, a colon, the id, then the value,
@@ -448,6 +441,62 @@ export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
       "SET LOCAL lock_timeout = '5s';",
       `ALTER TABLE discovery_search_catalog_dimension_options
   ADD COLUMN IF NOT EXISTS applies_when jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    ],
+  },
+  {
+    migrationId: "20261229_discovery_search_index_copies",
+    description: "Leave the Search Index one index of each kind, without the copies that rebuilds and boots added.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // New names: the table a rebuild retired can still hold the old ones. Where an index
+      // already exists, the last step drops the one built here.
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_lookup_idx
+  ON discovery_search_items USING gin (search_text)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_search_text_simple_lookup_idx
+  ON discovery_search_items USING gin (search_text_simple)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_status_lookup_idx
+  ON discovery_search_items (status)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_blueprint_lookup_idx
+  ON discovery_search_items (blueprint_id)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_tags_lookup_idx
+  ON discovery_search_items USING gin (tags)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_slugs_lookup_idx
+  ON discovery_search_items USING gin (category_slugs)`,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_category_names_lookup_idx
+  ON discovery_search_items USING gin (category_names)`,
+      // The copies have generated names, so they are found by what they index. No
+      // query can use the indexes on whole filter-value lists: Search reads those
+      // lists through the token indexes or element by element.
+      `DO $$
+DECLARE
+  spare regclass;
+BEGIN
+  -- Wait for a running rebuild first, so the lookup below finds the table it swapped in.
+  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
+  FOR spare IN
+    SELECT found.indexrelid::regclass
+    FROM (
+      SELECT entry.indexrelid, shape.definition,
+        ROW_NUMBER() OVER (
+          PARTITION BY entry.indisunique, shape.definition
+          ORDER BY entry.indisvalid DESC, entry.indexrelid
+        ) AS copy_number
+      FROM pg_index AS entry
+      CROSS JOIN LATERAL (
+        SELECT substring(pg_get_indexdef(entry.indexrelid) FROM ' USING (.*)$') AS definition
+      ) AS shape
+      WHERE entry.indrelid = 'discovery_search_items'::regclass
+        AND NOT entry.indisprimary
+    ) AS found
+    WHERE found.copy_number > 1
+      OR found.definition IN (
+        'gin (field_filter_values)', 'gin (reference_filter_values)', 'gin (dimension_filter_values)'
+      )
+  LOOP
+    EXECUTE format('DROP INDEX %s', spare);
+  END LOOP;
+END
+$$`,
     ],
   },
 ];
