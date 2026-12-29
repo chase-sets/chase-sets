@@ -24,6 +24,8 @@ export const marketplace: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_store_streams, event_subscription_applications, event_subscription_checkpoints`,
+      "INSERT, UPDATE ON marketplace_unlisted_stock_reviews",
+      "UPDATE ON marketplace_unlisted_stock_review_items",
       "INSERT ON event_store_events",
       "INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",

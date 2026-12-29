@@ -1,8 +1,9 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, five changes of reviews, six of what a
-seller sets for the account and four of those policies, under `/api/marketplace`, for the
+the reviews both write, of how a seller does and of the policies of listings, five changes of reviews, six of
+what a seller sets for the account, three of the review of a seller's stock that is not on sale and four of
+those policies, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -51,6 +52,9 @@ tables and store the same events, so requests may be split between them. Nothing
 | `GET /accounts/{accountId}/behavioral-metrics-chips` | `metrics.rs` |
 | `GET /account/unlisted-stock` | `unlisted.rs` |
 | `GET /account/unlisted-stock/items` | `unlisted.rs` |
+| `POST /account/unlisted-stock` | `unlisted_changes.rs` |
+| `POST /account/unlisted-stock/prices` | `unlisted_changes.rs` |
+| `POST /account/unlisted-stock/confirm` | `unlisted_changes.rs` |
 | `GET /listing-gate-policy` | `gate.rs` |
 | `GET /listing-gate-policy/{id}` | `gate.rs` |
 | `POST /listing-gate-policy` | `gate.rs` |
@@ -110,7 +114,7 @@ A route the TypeScript gains fails that test until it is added here or there.
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
-    for the session's account alone.
+    for the session's account alone. So is the review of the seller's stock that is not on sale.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -144,6 +148,10 @@ of an order are shown `review-sweeps-runner`'s. What a seller's events of time a
 7. What a seller sets carries its name in `idempotencyKey` or the header `Idempotency-Key`. The name is kept in
    the ids and the metadata of the events themselves, so there is no second append. The same request sent
    again is answered from them, and one that found everything so already is decided anew.
+8. The review of stock that is not on sale is a row of its own and stores no event. The worker prices what is
+   started here and lists what is confirmed here, in the name of whoever confirmed it. A price and a
+   confirmation carry the revision the seller saw, and one statement changes the review at that revision or
+   not at all. The same confirmation sent again is answered with the review as it is.
 
 ## Settings
 
@@ -170,7 +178,8 @@ listings are the TypeScript API's, and it counts them there.
 
 The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For the changes its login needs
 `INSERT` on `event_store_events`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
-`event_store_events_global_position_seq`. It needs `SELECT` there on:
+`event_store_events_global_position_seq`, and `INSERT` and `UPDATE` on `marketplace_unlisted_stock_reviews` and
+`UPDATE` on `marketplace_unlisted_stock_review_items`. It needs `SELECT` there on:
 
 1. `marketplace_listing_pages`, `marketplace_account_pages`,
    `marketplace_seller_listing_availability_pages` and `marketplace_seller_order_capacity_pages`.
@@ -253,6 +262,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     400 `listing_command_rejected`. So is a body that is `null`, which is 500 there.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
     read, 409 `history_incomplete`, as in the TypeScript.
+20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. It is 500 there. So is
+    an item named with half a surrogate pair, which is 400 `invalid-request` here.
 
 ## Proof
 

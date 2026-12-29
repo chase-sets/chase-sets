@@ -6,7 +6,7 @@ use crate::{
     evidence, evidence_policy, fees, gate, listings, metrics, offer_payment, offer_policies,
     offers, public, reports, reviews,
     seller_settings::{self, Step},
-    supply, targets, unlisted,
+    supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Mount,
@@ -59,6 +59,8 @@ const METRICS: &str = "/api/marketplace/account/seller-metrics";
 const CHIPS: &str = "/api/marketplace/accounts/{accountId}/behavioral-metrics-chips";
 const UNLISTED: &str = "/api/marketplace/account/unlisted-stock";
 const UNLISTED_ITEMS: &str = "/api/marketplace/account/unlisted-stock/items";
+const UNLISTED_PRICES: &str = "/api/marketplace/account/unlisted-stock/prices";
+const UNLISTED_CONFIRM: &str = "/api/marketplace/account/unlisted-stock/confirm";
 const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
@@ -107,13 +109,18 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 const LISTINGS_VIEW: &str = "listings.view";
 pub const REPUTATION_VIEW: &str = "reputation.view";
 
-/// A read of the seller's own, which is refused with a code for its words.
+/// Those of stock that is not on sale have a code for their words.
+const CODES: Refusals = Refusals {
+    signed_out: Some("authentication_required"),
+    forbidden: Some("authorization_forbidden"),
+};
+
 const fn unlisted_read(path: &'static str) -> Rule {
-    let refusals = Refusals {
-        signed_out: Some("authentication_required"),
-        forbidden: Some("authorization_forbidden"),
-    };
-    permitted(path, LISTINGS_VIEW, refusals, Waits::All)
+    permitted(path, LISTINGS_VIEW, CODES, Waits::All)
+}
+
+const fn unlisted_change(path: &'static str) -> Rule {
+    change(Method::POST, path, "listings.manage", CODES)
 }
 
 const OPERATORS: Refusals = Refusals {
@@ -302,6 +309,9 @@ pub static CONTEXT: Context = Context {
             open(CHIPS),
             unlisted_read(UNLISTED),
             unlisted_read(UNLISTED_ITEMS),
+            unlisted_change(UNLISTED),
+            unlisted_change(UNLISTED_PRICES),
+            unlisted_change(UNLISTED_CONFIRM),
             policy_read(GATE),
             policy_read(GATE_ONE),
             gate_change(Method::POST, GATE),
@@ -413,6 +423,16 @@ impl Routes {
             GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
                 return self.decide(rule, call).await;
             }
+            UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM if rule.method != Method::GET => {
+                let caller = call.signed_in()?;
+                let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+                let step = match rule.path {
+                    UNLISTED_PRICES => unlisted_changes::Step::Price,
+                    UNLISTED_CONFIRM => unlisted_changes::Step::Confirm,
+                    _ => unlisted_changes::Step::Start,
+                };
+                return unlisted_changes::change(db, &maker, step, call.body).await;
+            }
             SUMMARY => return public::summary(db, named("productId")).await,
             OFFERED => return public::listings(db, photos, named("productId"), query).await,
             RATED => return reviews::summary(db, named("accountId")).await,
@@ -457,7 +477,7 @@ impl Routes {
             OPPORTUNITY => reviews::opportunity(db, account, named("orderId")).await,
             REVIEW => reviews::single(db, account, named("id")).await,
             METRICS => metrics::own(db, account).await,
-            UNLISTED => unlisted::summary(db, account).await,
+            UNLISTED => Ok(Answer::ok(unlisted::read(db, account).await?)),
             UNLISTED_ITEMS => unlisted::list(db, account, query).await,
             GATE => gate::in_force(db).await,
             GATE_ONE => gate::single(db, named("id")).await,
@@ -614,8 +634,9 @@ mod tests {
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
                 // Nobody has said anything yet.
-                CAPACITY if rule.method == Method::GET => assert!(told.is_err()),
-                SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW => {
+                CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
+                SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
+                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

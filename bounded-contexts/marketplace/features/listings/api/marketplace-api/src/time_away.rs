@@ -231,10 +231,18 @@ mod tests {
         for (on, until, stored_on, stored_until) in [
             (None, None, Value::Null, Value::Null),
             (Some("2026-12-05"), None, day.clone(), Value::Null),
-            (Some("no day"), Some("2026-12-05T08:00Z"), day.clone(), json!(LATER)),
+            (
+                Some("no day"),
+                Some("2026-12-05T08:00Z"),
+                day.clone(),
+                json!(LATER),
+            ),
         ] {
             let stored = left(&[], &ask(on, until, None));
-            assert_eq!(stored, Some(vec![(DISABLED, away(stored_on, stored_until, NOW))]));
+            assert_eq!(
+                stored,
+                Some(vec![(DISABLED, away(stored_on, stored_until, NOW))])
+            );
         }
         for (on, until) in [
             (Some("2026-02-29"), None),
@@ -258,10 +266,19 @@ mod tests {
         let offers = left(&both, &ask(None, None, Some("offers"))).unwrap();
         let back = json!({ "accountId": ACCOUNT, "enabledAt": NOW, "enabledBy": "seller" });
         let dropped = json!({ "accountId": ACCOUNT, "cancelledAt": NOW });
-        assert_eq!(offers, [(ENABLED, back.clone()), (WINDOW_CANCELLED, dropped.clone())]);
+        assert_eq!(
+            offers,
+            [(ENABLED, back.clone()), (WINDOW_CANCELLED, dropped.clone())]
+        );
         let listings = left(&both, &ask(None, None, None)).unwrap();
-        assert_eq!(listings, [(OFFERS_ENABLED, back.clone()), (WINDOW_CANCELLED, dropped)]);
-        assert_eq!(left(&both[..2], &ask(None, None, Some("both"))), Some(vec![]));
+        assert_eq!(
+            listings,
+            [(OFFERS_ENABLED, back.clone()), (WINDOW_CANCELLED, dropped)]
+        );
+        assert_eq!(
+            left(&both[..2], &ask(None, None, Some("both"))),
+            Some(vec![])
+        );
 
         let history = history(&both);
         let state = State::of(&history).unwrap();
@@ -314,7 +331,10 @@ mod tests {
             "reasonCategory": "audit", "scheduledAt": NOW,
         });
         let usual = ask("2026-12-05T09:00+01:00", None, None);
-        assert_eq!(planned(&[], &usual), Some(vec![(WINDOW_SCHEDULED, stored.clone())]));
+        assert_eq!(
+            planned(&[], &usual),
+            Some(vec![(WINDOW_SCHEDULED, stored.clone())])
+        );
         stored["endsAt"] = json!("2026-12-06T00:00:00.000Z");
         stored["scope"] = json!("both");
         let whole = ask(LATER, Some("2026-12-06"), Some("both"));

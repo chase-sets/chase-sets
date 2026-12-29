@@ -5,6 +5,7 @@
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batches, consent, evidence_policy, gate, listing,
     listings, offers, public, reports, reviews, routes, seller_settings, time_away, unlisted,
+    unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -1454,6 +1455,73 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xa369_0d59_3fba_b209,
         ),
+        (
+            UNLISTED_ROUTES,
+            "const statusByCode",
+            "\n};\n",
+            0x60e0_5cf5_ba36_9bd3,
+        ),
+        (
+            UNLISTED_ROUTES,
+            "export const unlistedStockRevisionSchema",
+            "\nexport const unlistedStockPageSchema",
+            0x5153_ce6f_3990_8c96,
+        ),
+        (
+            UNLISTED_ROUTES,
+            "const startSchema",
+            "\n\n",
+            0xe74b_16e6_0863_98e3,
+        ),
+        (
+            UNLISTED_ROUTES,
+            "  app.post(\"/\", async (c) =>",
+            "\n  return app;",
+            0xeebc_97d3_b372_cd11,
+        ),
+        (
+            UNLISTED,
+            "export const UNLISTED_STOCK_PRICES_MAX",
+            ";\n",
+            0xfe51_af6a_125f_d2bf,
+        ),
+        (
+            UNLISTED,
+            "const MAX_PRICE_CENTS",
+            ";\n",
+            0x30e0_c517_93bf_7906,
+        ),
+        (
+            UNLISTED,
+            "const DEFAULT_CURRENCY",
+            ";\n",
+            0x5449_0813_abda_b952,
+        ),
+        (UNLISTED, "const readySql", ";\n", 0xfa4e_d64f_c0e8_60e3),
+        (
+            UNLISTED,
+            "  async function start(",
+            "\n  }\n",
+            0x9197_ecb2_b4ac_327a,
+        ),
+        (
+            UNLISTED,
+            "  async function setPrices(",
+            "\n  }\n",
+            0x1331_196a_154b_60b8,
+        ),
+        (
+            UNLISTED,
+            "  async function confirm(",
+            "\n  }\n\n  function changed(",
+            0xf615_689f_a935_21ad,
+        ),
+        (
+            UNLISTED,
+            "  function changed(",
+            "\n  }\n",
+            0xb65d_4c7f_52a2_d547,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1511,7 +1579,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 43] = [
+const LEFT_CHANGES: [&str; 40] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
     "POST /account/offers/submitted/bulk",
@@ -1546,9 +1614,6 @@ const LEFT_CHANGES: [&str; 43] = [
     "POST /account/listings/{id}/withdraw",
     "POST /guest/listing-draft-intents",
     "POST /terms/public-standard/listing-preview",
-    "POST /account/unlisted-stock",
-    "POST /account/unlisted-stock/prices",
-    "POST /account/unlisted-stock/confirm",
     "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
@@ -1841,6 +1906,16 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.refusals, refusals);
             continue;
         }
+        if path.starts_with("/account/unlisted-stock") {
+            // One place asks for all of them, as for the reads.
+            let asks = part(UNLISTED_ROUTES, "  app.use(\"*\", ", "\n  });\n");
+            let asks_for = "c.req.method === \"POST\" ? \"listings.manage\"";
+            assert_eq!(asks.matches(asks_for).count(), 1, "{path}");
+            assert_eq!(rule.access, Access::Permission("listings.manage"), "{path}");
+            let read = reads().find(|read| read.path.ends_with("/unlisted-stock"));
+            assert_eq!(rule.refusals, read.unwrap().refusals, "{path}");
+            continue;
+        }
         if let Some(own) = path.strip_prefix("/account") {
             let method = rule.method.as_str().to_lowercase();
             let handler = part(ROUTES, &format!("app.{method}(\"{own}\", "), "\n  });\n");
@@ -1866,7 +1941,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 15);
+    assert_eq!(count, 18);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -1968,6 +2043,22 @@ fn a_setting_is_refused_in_the_same_words() {
     );
     let reasons = reasons.split('"').skip(1).step_by(2);
     assert_eq!(reasons.collect::<Vec<_>>(), time_away::REASONS);
+}
+
+/// Why a review of stock that is not on sale is not changed.
+#[test]
+fn a_review_of_stock_is_refused_in_the_same_words() {
+    let most = "${UNLISTED_STOCK_PRICES_MAX}";
+    for (status, code, told) in unlisted_changes::told() {
+        let line = format!("  \"{code}\": {status},\n");
+        assert_eq!(UNLISTED_ROUTES.matches(&line).count(), 1, "{code}");
+        let told = told.replace("1 to 100", &format!("1 to {most}"));
+        let refused: String = UNLISTED.split_whitespace().collect();
+        let quote = if told.contains(most) { '`' } else { '"' };
+        let line = format!("UnlistedStockError(\"{code}\",{quote}{told}{quote}");
+        let line: String = line.split_whitespace().collect();
+        assert_eq!(refused.matches(&line).count(), 1, "{told}");
+    }
 }
 
 #[test]

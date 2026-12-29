@@ -492,14 +492,46 @@ mod tests {
     #[test]
     fn what_is_wrong_first_is_told_first() {
         for (step, body, why) in [
-            (Step::Leave, json!({ "reasonCategory": "sun", "scope": 1 }), Refused::Reason),
-            (Step::Leave, json!({ "scope": null, "idempotencyKey": 1 }), Refused::Rejected),
-            (Step::Plan, json!({ "reasonCategory": "sun" }), Refused::NoStart),
-            (Step::Plan, json!({ "startsAt": "x", "reasonCategory": " " }), Refused::NoReason),
-            (Step::Plan, json!({ "startsAt": "x", "reasonCategory": "sun" }), Refused::Reason),
-            (Step::Return, json!({ "idempotencyKey": "short" }), Refused::Unnamed),
-            (Step::Return, json!({ "requestHash": "short" }), Refused::Unnamed),
-            (Step::Return, json!({ "requestHash": "0".repeat(64) }), Refused::Conflict),
+            (
+                Step::Leave,
+                json!({ "reasonCategory": "sun", "scope": 1 }),
+                Refused::Reason,
+            ),
+            (
+                Step::Leave,
+                json!({ "scope": null, "idempotencyKey": 1 }),
+                Refused::Rejected,
+            ),
+            (
+                Step::Plan,
+                json!({ "reasonCategory": "sun" }),
+                Refused::NoStart,
+            ),
+            (
+                Step::Plan,
+                json!({ "startsAt": "x", "reasonCategory": " " }),
+                Refused::NoReason,
+            ),
+            (
+                Step::Plan,
+                json!({ "startsAt": "x", "reasonCategory": "sun" }),
+                Refused::Reason,
+            ),
+            (
+                Step::Return,
+                json!({ "idempotencyKey": "short" }),
+                Refused::Unnamed,
+            ),
+            (
+                Step::Return,
+                json!({ "requestHash": "short" }),
+                Refused::Unnamed,
+            ),
+            (
+                Step::Return,
+                json!({ "requestHash": "0".repeat(64) }),
+                Refused::Conflict,
+            ),
         ] {
             assert_eq!(refused(step, body.clone()), Some(why), "{body}");
         }
@@ -513,7 +545,10 @@ mod tests {
         };
         assert_eq!(is_named(&headers, json!({})), Err(Refused::Unnamed));
         headers.insert("Idempotency-Key", NAME.parse().unwrap());
-        assert_eq!(is_named(&headers, json!({ "idempotencyKey": null })), Ok(()));
+        assert_eq!(
+            is_named(&headers, json!({ "idempotencyKey": null })),
+            Ok(())
+        );
         let other = json!({ "idempotencyKey": "" });
         assert_eq!(is_named(&headers, other), Err(Refused::Unnamed));
         headers.append("Idempotency-Key", NAME.parse().unwrap());
@@ -576,8 +611,18 @@ mod tests {
             (Step::Limit, &seven, vec![], vec![set.clone()]),
             (Step::Limit, &seven, vec![set.clone()], vec![]),
             (Step::Unlimit, &none, vec![], vec![]),
-            (Step::Unlimit, &none, vec![set.clone()], vec![cleared.clone()]),
-            (Step::Unlimit, &none, vec![set.clone(), cleared.clone()], vec![]),
+            (
+                Step::Unlimit,
+                &none,
+                vec![set.clone()],
+                vec![cleared.clone()],
+            ),
+            (
+                Step::Unlimit,
+                &none,
+                vec![set.clone(), cleared.clone()],
+                vec![],
+            ),
         ] {
             assert_eq!(decided(step, body.clone(), &events), Ok(Some(stored)));
         }

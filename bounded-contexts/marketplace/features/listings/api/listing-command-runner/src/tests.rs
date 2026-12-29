@@ -196,7 +196,12 @@ fn a_caller_names_a_command_plainly() {
     for name in ["0123456789abcdefghij_-", &"Z".repeat(128)] {
         assert_eq!(Key::given(name).unwrap().as_str(), name);
     }
-    for name in ["", "0123456789abcdefghijk", "0123456789abcdefghij:k", &"Z".repeat(129)] {
+    for name in [
+        "",
+        "0123456789abcdefghijk",
+        "0123456789abcdefghij:k",
+        &"Z".repeat(129),
+    ] {
         assert_eq!(Key::given(name), None, "{name}");
     }
 }
@@ -217,9 +222,21 @@ fn a_command_for_an_account_ends_in_any_of_its_events() {
     assert!(of(&attempt::ORDER_CAPACITY, "acc 1").is_none());
     for (mutation, kind, ends) in [
         (&attempt::ORDER_CAPACITY, "order-capacity.cleared", true),
-        (&attempt::ORDER_CAPACITY, "listing-availability.enabled", false),
-        (&attempt::AVAILABILITY, "listing-availability.offers-disabled", true),
-        (&attempt::AWAY, "listing-availability.away-window-cancelled", true),
+        (
+            &attempt::ORDER_CAPACITY,
+            "listing-availability.enabled",
+            false,
+        ),
+        (
+            &attempt::AVAILABILITY,
+            "listing-availability.offers-disabled",
+            true,
+        ),
+        (
+            &attempt::AWAY,
+            "listing-availability.away-window-cancelled",
+            true,
+        ),
         (&attempt::AWAY, "listing-availability.disabled", false),
     ] {
         let attempt = of(mutation, SELLER).unwrap();

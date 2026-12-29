@@ -1,6 +1,7 @@
 //! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
 //! reviews both write, of how a seller does and of the policies of listings, what is written in reviews and
-//! reported of them, what a seller sets for the account, and what operators ask of listings, for the platform API's native host. README.md lists them, those left to the
+//! reported of them, what a seller sets for the account and does with stock that is not on sale, and what
+//! operators ask of listings, for the platform API's native host. README.md lists them, those left to the
 //! TypeScript, and the database access they need.
 
 mod account;
@@ -36,6 +37,7 @@ mod supply;
 mod targets;
 mod time_away;
 mod unlisted;
+mod unlisted_changes;
 
 pub use routes::CONTEXT;
 
