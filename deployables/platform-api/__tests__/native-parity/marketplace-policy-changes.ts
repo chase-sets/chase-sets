@@ -291,7 +291,7 @@ export async function draftRefusals(bench: Bench) {
   });
   // The native host knows no place for such an id among the others, and nor does whoever reads the policy.
   const strange = draft(bench, { policyName: "Strange", rules: [selecting({ options: [option("a b", "c")] })] });
-  const { id: odds } = (
+  const { policyId: odds } = (
     await compare.alone("a draft of a strange option", "typescript", strange, "front", 201)
   ).json<Made>();
   // It goes again, so that both sides hold the same from here on.

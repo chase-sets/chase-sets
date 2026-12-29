@@ -190,7 +190,7 @@ export async function draftsKept(bench: Bench) {
       const late = intent(await make("a draft that ends", { priceAmount: "1.00" }));
       await everywhere(
         bench,
-        `UPDATE ${table} SET expires_at = now() - interval '1 minute' WHERE anonymous_owner_id = $1 AND price_amount = 1`,
+        `UPDATE ${table} SET expires_at = '2026-12-01T00:00:00Z' WHERE anonymous_owner_id = $1 AND price_amount = 1`,
         [guest],
       );
       await rejects(bench, of("a claim that comes too late"), claim(bench, guest, late), here);
