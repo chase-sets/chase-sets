@@ -46,7 +46,7 @@ const feeLock = {
     shippingAllowancePercentageBps: 500,
     termsScheduleId: null,
     termsAgreementId: null,
-    termsResolvedAt: null,
+    termsResolvedAt: "2026-01-01T00:00:00.000Z",
   },
   marketplaceSalesFeeUnitAmount: "0.50",
   sellerNetUnitAmount: "9.50",
@@ -54,7 +54,7 @@ const feeLock = {
 };
 
 /** The real Listing service behind its routes, on a database that answers `rows`. */
-async function post(path: string, body: unknown, rows: (sql: string) => unknown[] = () => []) {
+async function listingApp(rows: (sql: string) => unknown[] = () => []) {
   const { eventStore } = createInMemoryEventStore();
   await eventStore.appendToStream({
     streamId: "marketplace.listing-lst_1",
@@ -105,6 +105,11 @@ async function post(path: string, body: unknown, rows: (sql: string) => unknown[
   });
   app.route("/account", createAccountListingRoutes(listings));
   app.route("/", createPublicListingRoutes(listings));
+  return { app, eventStore };
+}
+
+async function post(path: string, body: unknown, rows?: (sql: string) => unknown[]) {
+  const { app } = await listingApp(rows);
   const response = await app.request(path, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...guest },
@@ -155,5 +160,51 @@ describe("Listing refusals a seller can put right", () => {
       status: 500,
       body: { error: { code: "internal_error" } },
     });
+  });
+});
+
+describe("a repeated seller command", () => {
+  it.each([
+    ["POST", "/account/listing-availability/disable", { reasonCategory: "travel" }],
+    ["POST", "/account/listing-availability/enable", {}],
+    [
+      "POST",
+      "/account/listing-availability/away-window",
+      { reasonCategory: "travel", startsAt: "2099-10-01T00:00:00Z", endsAt: "2099-10-08T00:00:00Z" },
+    ],
+    ["POST", "/account/order-capacity", { maxOpenOrders: 3 }],
+    ["DELETE", "/account/order-capacity", {}],
+    ["POST", "/account/listings/lst_1/price", { priceAmount: "12.00", priceCurrencyCode: "USD" }],
+    ["POST", "/account/listings/lst_1/withdraw", {}],
+  ])("tells a page what to wait for at %s %s", async (method, path, body) => {
+    const { app, eventStore } = await listingApp();
+    if (path.endsWith("/enable"))
+      await app.request("/account/listing-availability/disable", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "seller_setting_earlier_1" },
+        body: JSON.stringify({ reasonCategory: "travel" }),
+      });
+    if (method === "DELETE")
+      await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "seller_setting_earlier_1" },
+        body: JSON.stringify({ maxOpenOrders: 3 }),
+      });
+    const send = () =>
+      app.request(path, {
+        method,
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "seller_setting_repeat_01" },
+        ...(method === "DELETE" ? {} : { body: JSON.stringify(body) }),
+      });
+    const first = await send();
+    expect(first.status).toBe(200);
+    const stored = (await eventStore.readAll()).at(-1)!;
+    const repeated = await send();
+    expect(repeated.status).toBe(200);
+    expect(await repeated.json()).toEqual(await first.json());
+    expect(repeated.headers.get("Chase-Sets-Commit-Position")).toBe(stored.globalPosition);
+    expect(repeated.headers.get("Chase-Sets-Commit-Event-Ids")).toContain(stored.eventId);
+    expect(repeated.headers.get("Chase-Sets-Commit-Receipt")).toBeTruthy();
+    expect((await eventStore.readAll()).at(-1)).toEqual(stored);
   });
 });
