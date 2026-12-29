@@ -10458,11 +10458,9 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
 #[test]
 fn a_count_of_one_is_said_as_one() {
     use crate::text::*;
-    let (account, channels, inventory) =
-        (AccountMsg::for_locale("en"), ChannelsMsg::for_locale("en"), InventoryMsg::for_locale("en"));
-    let (repricing, search, shipments) =
-        (RepricingMsg::for_locale("en"), SearchMsg::for_locale("en"), ShipmentsMsg::for_locale("en"));
-    let (turnaround, pilot) = (TurnaroundMsg::for_locale("en"), Pilot::for_locale("en"));
+    let (account, channels, inventory) = (AccountMsg::default(), ChannelsMsg::default(), InventoryMsg::default());
+    let (repricing, search, shipments) = (RepricingMsg::default(), SearchMsg::default(), ShipmentsMsg::default());
+    let (turnaround, pilot) = (TurnaroundMsg::default(), Pilot::default());
     let said = |count: u64| {
         [
             shipments.slip_ready_to_print(count).to_string(),
