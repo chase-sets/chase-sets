@@ -47,6 +47,7 @@ rustix = { version = "1", default-features = false, features = ["process", "std"
 
 [dev-dependencies]
 serde_json = "1"
+tokio = { version = "1", features = ["test-util"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

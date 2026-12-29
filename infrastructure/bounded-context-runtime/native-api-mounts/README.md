@@ -42,6 +42,19 @@ and give it back. The first is made before the answer begins, and one that fails
 that fails, or takes more than 30 seconds, ends the connection before the end of the file. `csv` writes
 the lines of one as the TypeScript routes do.
 
+An answer may also be a `Feed`: server-sent events that go on. It is read step by step, and each step says
+whether the next one comes at once, comes after a wait, or not at all. Nothing is held between two steps but
+what the next begins from, so a step must take its connection and give it back. The host counts the streams of
+each key, waits, tells a quiet caller that the stream is alive, and ends it. A step that fails ends the stream,
+and its caller connects again. A handler names the key, what to answer when there are too many, and, where the
+handler refuses for itself, what its caller has to go on having (`Feed::while_may`).
+
+`job_events` is the feed of a durable job. A context gives it a `Job`: what came after an event, and where the
+job stands now. `job_events!` writes the statement for a job store's two tables. It goes on after the last event
+its caller names, by `Last-Event-ID` or `cursor`, and ends with the event that ends the job. A caller who missed
+more than 250 events or 256 KiB is told `sync.required` with where the job stands, and connects again. One
+difference to the TypeScript: whether the job is over is read with its events, in one statement.
+
 A handler that learns from the database that the TypeScript API has to answer returns
 `Answer::relayed()`, and the host sends the request on as it came, without a body. This is for a read
 that in some state of the data stores something. It holds for `GET` and `HEAD` only, and only before

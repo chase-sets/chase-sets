@@ -112,7 +112,12 @@ misspelled hand-back cannot pass for one.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+8. `PLATFORM_CONTROL_DATABASE_URL`, `REALTIME_STREAM_LIMITER`, `REALTIME_MAX_ACTIVE_STREAMS`,
+   `REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY`, `REALTIME_STREAM_LEASE_TTL_MS` and
+   `REALTIME_STREAM_LEASE_RENEW_INTERVAL_MS`: the TypeScript API's settings of the same names. Without the
+   first, or where the second is anything but `postgres`, every route that answers with a stream stays with the
+   TypeScript API.
+9. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed
@@ -143,10 +148,35 @@ What the host's login needs whichever context it answers. A context's own README
    without events: the host asks for the right first, and without it leaves the append fence alone.
    For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
 
+5. With `PLATFORM_CONTROL_DATABASE_URL`, in that database `SELECT`, `INSERT`, `UPDATE` and `DELETE` on
+   `platform_realtime_stream_leases` and `platform_realtime_stream_lease_counters`.
+
 One test needs a database and is ignored without being asked for:
 `cargo test the_server_ends -- --ignored`. It wants `PLATFORM_API_TEST_DATABASE_URL` set as the
 [mounts' README](../../../infrastructure/bounded-context-runtime/native-api-mounts/README.md) sets
 `API_MOUNTS_TEST_DATABASE_URL`, and the two other variables named there. It changes nothing in the database.
+
+## Streams
+
+Server-sent events of the routes in `streams::ROUTES` (`src/streams.rs`):
+
+1. A stream takes a place in the platform's own database, where the TypeScript API counts its own
+   ([leases](../../../infrastructure/platform-runtime/native-realtime-lease/README.md)). Both are held to the same
+   two limits: of a key, and of everybody. Past one of them the answer is 429, and 503 when they cannot be
+   counted. A place is renewed while the stream is open and given back when it ends. The places of a host that was
+   killed end by themselves after `REALTIME_STREAM_LEASE_TTL_MS`. A stream whose place was lost ends.
+2. A stream that waits holds no connection. In each context a third of the pool's connections, rounded down and
+   at least one, read for all streams together, so a stream may be told late but the other requests keep the rest.
+   Taking, renewing and giving back places has a pool of its own of that size.
+3. A stream is read every 500 ms, and at once after it had something to tell. A caller who was told nothing for
+   15 seconds gets a comment that says the stream is alive.
+4. What was read and is not yet on its way to a caller is at most 16 MiB for all streams. Past it no stream
+   reads until a caller takes theirs, and a caller who takes nothing for 60 seconds is cut off.
+5. Whether the caller may still read is asked again every 60 seconds. The stream ends once their session is over
+   or no longer allows it. When that cannot be found out the stream goes on, until it failed three times in a
+   row. The TypeScript API asks only when a stream opens.
+6. A host that is told to stop opens no more streams and ends the open ones at once, between two events. A
+   browser connects again by itself, with the last event it had.
 
 ## What a caller sees
 

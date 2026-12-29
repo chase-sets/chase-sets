@@ -175,6 +175,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_API_NATIVE_EXCEPT" => Some(except.to_owned()),
         "HOSTS" => Some("localhost".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test".into()),

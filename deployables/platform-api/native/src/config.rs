@@ -436,6 +436,67 @@ mod tests {
     }
 
     #[test]
+    fn streams_are_native_only_where_they_can_be_counted() {
+        const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
+        let told = |more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, "pricing")], more].concat();
+            let var = |name: &str| {
+                let mut set = vars.iter().rev();
+                let found = set.find(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        for (more, is_native) in [
+            (&[][..], false),
+            (&[(CONTROL, " ")], false),
+            (&[(CONTROL, URL)], true),
+            (&[(CONTROL, URL), (LIMITER, "postgres")], true),
+            (&[(CONTROL, URL), (LIMITER, "memory")], false),
+            (&[(CONTROL, URL), (CONTEXTS, "")], false),
+        ] {
+            let config = told(more).unwrap();
+            assert_eq!(config.streams.is_some(), is_native, "{more:?}");
+            for route in streams::ROUTES {
+                let path = route.replace(['{', '}'], "");
+                let none = HeaderMap::new();
+                let owned = config.ownership.route(&Method::GET, &path, None, &none);
+                assert_eq!(owned.is_some(), is_native, "{more:?} {path}");
+            }
+        }
+        let usual = told(&[(CONTROL, URL)]).unwrap();
+        assert!(!format!("{usual:?}").contains("hidden"));
+        let usual = usual.streams.unwrap();
+        let of = |control: &Control| {
+            let Places {
+                global,
+                per_connection,
+                ttl_ms,
+            } = control.limits;
+            [global, per_connection, ttl_ms, control.renew_ms].map(NonZeroU32::get)
+        };
+        assert_eq!(usual.url, URL);
+        assert_eq!(of(&usual), [1_000, 6, 30_000, 10_000]);
+        let set = [
+            (CONTROL, URL),
+            ("DEPLOYMENT_ENVIRONMENT", "preview"),
+            ("REALTIME_MAX_ACTIVE_STREAMS", "40"),
+            ("REALTIME_MAX_ACTIVE_STREAMS_PER_CONNECTION_KEY", "4"),
+            (PLACE_MS, "9000"),
+            (RENEWAL_MS, "3000"),
+        ];
+        let given = told(&set).unwrap().streams.unwrap();
+        assert!(given.url.ends_with(PREVIEW_VERIFIED));
+        assert_eq!(of(&given), [40, 4, 9_000, 3_000]);
+        let late = [(CONTROL, URL), (PLACE_MS, "9000")];
+        assert_eq!(told(&late).unwrap_err(), ConfigRefused::RenewedTooLate);
+        for wrong in ["0", "-1", "many", "0.5"] {
+            let refused = told(&[(CONTROL, URL), (PLACE_MS, wrong)]).unwrap_err();
+            assert_eq!(refused, ConfigRefused::NotPositive(PLACE_MS), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_transaction_that_stalls_always_has_a_limit() {
         const NAME: &str = "DATABASE_POOL_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS";
         let limit = |more: &[_]| with(more).map(|told| told.databases.limits.idle_transaction);

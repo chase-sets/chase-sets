@@ -1333,6 +1333,48 @@ fn the_typescript_is_the_one_this_follows() {
             0xf51d_c664_784c_debb,
         ),
         (
+            BULK_ROUTES,
+            "  app.get(\"/jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0x5f27_3194_1890_98e8,
+        ),
+        (
+            BULK_RUNTIME,
+            "    listJobEvents: (jobId,",
+            "\n    cancelJob,",
+            0xd233_8f1c_520b_d236,
+        ),
+        (
+            RECOMMENDATION_ROUTES,
+            "  app.get(\"/recommendation-jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0xe086_1a48_f691_e398,
+        ),
+        (
+            RECOMMENDATION_RUNTIME,
+            "    listRecommendationJobEvents: (jobId,",
+            "\n",
+            0xad49_5bd4_c98a_fc27,
+        ),
+        (
+            DRY_RUN_ROUTES,
+            "  app.get(\"/:dryRunId/events\", async (c) => {",
+            "\n  });\n",
+            0x6e11_c7e2_c25c_954b,
+        ),
+        (
+            DRY_RUNS,
+            "  const listDryRunEvents = async (",
+            "\n  const processNextDryRunJob =",
+            0x1118_7aa4_c841_20d1,
+        ),
+        (
+            JOBS,
+            "    listEvents: async (jobId, afterSequence = 0) => {",
+            "\n    },\n",
+            0x51a3_471b_ecde_444f,
+        ),
+        (
             HEALTH_SERVICES,
             "    applyGoal: async (",
             "\nfunction createRequestScopedEconomicsResolver(",

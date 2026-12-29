@@ -59,7 +59,7 @@ impl Of {
 }
 
 /// `GET /account/bulk-reprice/jobs/{jobId}/events`
-pub async fn bulk_job(db: &Pool, call: &Call) -> Result<Answer, Failed> {
+pub async fn bulk_job(db: &Pool, call: Call) -> Result<Answer, Failed> {
     if let Err(missing) = bulk::policy(db).await? {
         return Ok(missing);
     }
@@ -73,7 +73,7 @@ pub async fn bulk_job(db: &Pool, call: &Call) -> Result<Answer, Failed> {
         return Ok(Answer::error(status, "not_found", bulk::NOT_FOUND));
     }
     let of = Of::new(db, account, id);
-    let feed = job_events::feed(call, of.key(), BulkJob(of));
+    let feed = job_events::feed(&call, of.key(), BulkJob(of));
     // The rule of the route asks for nobody, because whether bulk prices are on comes first.
     Ok(Answer::feed(
         feed.while_may(Access::Permission(bulk::MANAGE)),
@@ -81,25 +81,27 @@ pub async fn bulk_job(db: &Pool, call: &Call) -> Result<Answer, Failed> {
 }
 
 /// `GET /account/recommendation-jobs/{jobId}/events`
-pub async fn recommendation_job(db: &Pool, call: &Call) -> Result<Answer, Failed> {
+pub async fn recommendation_job(db: &Pool, call: Call) -> Result<Answer, Failed> {
     let (account, id) = (&call.signed_in()?.account_id, call.params.get("jobId"));
     if recommendations::found(db, account, id).await?.is_none() {
         return Ok(recommendations::missing(recommendations::JOB_NOT_FOUND));
     }
     let of = Of::new(db, account, id);
-    let feed = job_events::feed(call, of.key(), RecommendationJob(of));
+    let feed = job_events::feed(&call, of.key(), RecommendationJob(of));
     Ok(Answer::feed(feed))
 }
 
 /// `GET /account/repricing-policies/dry-runs/{dryRunId}/events`
-pub async fn dry_run(db: &Pool, call: &Call) -> Result<Answer, Failed> {
+pub async fn dry_run(db: &Pool, call: Call) -> Result<Answer, Failed> {
     let (account, id) = (&call.signed_in()?.account_id, call.params.get("dryRunId"));
     if dry_runs::found(db, account, id).await?.is_none() {
         return Ok(dry_runs::missing());
     }
     let of = Of::new(db, account, id);
-    Ok(Answer::feed(job_events::feed(call, of.key(), DryRun(of))))
+    let feed = job_events::feed(&call, of.key(), DryRun(of));
+    Ok(Answer::feed(feed))
 }
+
 struct BulkJob(Of);
 
 impl Job for BulkJob {

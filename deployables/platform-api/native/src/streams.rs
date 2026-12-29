@@ -20,15 +20,16 @@ use futures_util::{Stream, stream};
 use std::{
     collections::HashMap,
     fmt,
+    future::Future,
     hash::{BuildHasher, Hasher, RandomState},
     num::NonZeroU32,
     pin::Pin,
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
-    time::{sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 
 /// The routes that answer with a stream. Without the platform's own database they stay with the
@@ -152,7 +153,7 @@ impl Streams {
             pause: false,
             told: Instant::now(),
             held: None,
-            watch: Watch::new(reader, feed.access),
+            watch: Watch::new(reader.look(feed.access)),
             reads: self
                 .reads
                 .get(context)
@@ -163,7 +164,7 @@ impl Streams {
         let source: Source = Box::pin(stream::unfold(reading, Reading::more));
         let mut body = grant.bind(source);
         let body = stream::poll_fn(move |cx| {
-            body.poll_next(cx, Instant::now, |source, cx| source.as_mut().poll_next(cx))
+            body.poll_next(cx, std::time::Instant::now, |source, cx| source.as_mut().poll_next(cx))
         });
         let mut response = Response::new(Body::from_stream(body).ends_with_client());
         let headers = response.headers_mut();
@@ -250,10 +251,40 @@ fn failed(why: &dyn fmt::Display) -> Option<(Result<Bytes, String>, Reading)> {
     None
 }
 
+impl Reader {
+    /// None for a stream that is open to anyone.
+    fn look(self, access: Option<Access>) -> Option<Look> {
+        let Self {
+            actors,
+            credentials,
+            rule,
+            caller,
+        } = self;
+        let before = caller?;
+        let access = access.unwrap_or(rule.access);
+        let of = Arc::new((actors, credentials, before));
+        Some(Box::new(move || {
+            let of = Arc::clone(&of);
+            Box::pin(async move {
+                let (actors, credentials, before) = &*of;
+                let actor = actors.resolve(credentials).await;
+                let caller = actor.map_err(|why| why.to_string())?;
+                let caller = caller.map(|actor| known(actor).0);
+                let is_same = caller.as_ref().is_some_and(|caller| {
+                    (&caller.user_id, &caller.account_id) == (&before.user_id, &before.account_id)
+                });
+                Ok(is_same && access.is_for(caller.as_ref()))
+            })
+        }))
+    }
+}
+
+/// Asks whether the caller of a stream may still read it, or answers why that is not known.
+type Look = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send>> + Send>;
+
 /// Whether the caller of a stream may still read it. The TypeScript API asks only once.
 struct Watch {
-    reader: Reader,
-    access: Access,
+    look: Option<Look>,
     due: Instant,
     failures: u8,
 }
@@ -261,19 +292,18 @@ struct Watch {
 impl Watch {
     /// The first look comes after half the time or more, so streams that were opened together, as after a
     /// release, are not looked at together.
-    fn new(reader: Reader, access: Option<Access>) -> Self {
+    fn new(look: Option<Look>) -> Self {
         let any = RandomState::new().build_hasher().finish() % 1_000;
         let first = CHECK / 2 + CHECK / 2 * any as u32 / 1_000;
         Self {
-            access: access.unwrap_or(reader.rule.access),
-            reader,
+            look,
             due: Instant::now() + first,
             failures: 0,
         }
     }
 
     async fn goes_on(&mut self, checks: &Semaphore) -> bool {
-        let Some(before) = &self.reader.caller else {
+        let Some(look) = &self.look else {
             return true;
         };
         let now = Instant::now();
@@ -282,21 +312,16 @@ impl Watch {
         }
         self.due = now + CHECK;
         let _turn = checks.acquire().await;
-        let asked = self.reader.actors.resolve(&self.reader.credentials);
-        match timeout(LONGEST_COUNT, asked).await {
-            Ok(Ok(actor)) => {
+        match timeout(LONGEST_COUNT, look()).await {
+            Ok(Ok(may)) => {
                 self.failures = 0;
-                let caller = actor.map(|actor| known(actor).0);
-                let is_same = caller.as_ref().is_some_and(|caller| {
-                    (&caller.user_id, &caller.account_id) == (&before.user_id, &before.account_id)
-                });
-                is_same && self.access.is_for(caller.as_ref())
+                may
             }
             unknown => {
                 self.failures += 1;
                 let goes_on = self.failures < FAILURES;
                 let reason = match unknown {
-                    Ok(Err(why)) => why.to_string(),
+                    Ok(Err(why)) => why,
                     _ => "it took too long".to_owned(),
                 };
                 tracing::warn!(
@@ -435,11 +460,11 @@ fn of_texts<'a, T: store::ToSql + Sync>(texts: &'a T) -> Param<'a> {
 struct Clock;
 
 impl RenewalTimer for Clock {
-    fn now(&self) -> Instant {
-        Instant::now()
+    fn now(&self) -> std::time::Instant {
+        std::time::Instant::now()
     }
 
-    async fn sleep_until(&mut self, at: Instant) {
+    async fn sleep_until(&mut self, at: std::time::Instant) {
         tokio::time::sleep_until(at.into()).await;
     }
 }
@@ -458,5 +483,145 @@ fn report(report: &Report<DbError>) {
         Report::Released { .. } => {
             tracing::warn!(reason = ?report, "A stream could not give its place back. It ends by itself.");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Answer, Failed};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    /// A stream whose steps are these texts, and which goes on with nothing to tell behind them.
+    fn reading(texts: Vec<&'static str>, look: Option<Look>) -> Reading {
+        let refusals = [Answer::ok(1.into()), Answer::ok(2.into())];
+        let feed = Feed::new("account:acc_1".into(), refusals, 0, move |at: usize| {
+            let text = texts.get(at).copied();
+            async move {
+                Ok::<_, Failed>(match text {
+                    Some("end") => (String::new(), Next::End),
+                    Some("fail") => return Err(Failed("the job could not be read".into())),
+                    Some("") => (String::new(), Next::Later(at + 1)),
+                    Some(text) => (text.to_owned(), Next::Now(at + 1)),
+                    None => (String::new(), Next::Later(at)),
+                })
+            }
+        });
+        Reading {
+            steps: Some(feed.steps),
+            pause: false,
+            told: Instant::now(),
+            held: None,
+            watch: Watch::new(look),
+            reads: Arc::new(Semaphore::new(1)),
+            checks: Arc::new(Semaphore::new(1)),
+            waiting: Arc::new(Semaphore::new(ROOM as usize)),
+        }
+    }
+
+    async fn told(reading: Reading) -> (String, Reading) {
+        let (text, reading) = reading.more().await.unwrap();
+        (String::from_utf8(text.unwrap().into()).unwrap(), reading)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_tells_what_there_is_and_waits_when_there_is_nothing() {
+        let began = Instant::now();
+        let (text, open) = told(reading(vec!["one", "two", "", "three", "end"], None)).await;
+        assert_eq!(text, "one");
+        let (text, open) = told(open).await;
+        assert_eq!((text.as_str(), began.elapsed()), ("two", Duration::ZERO));
+        let (text, open) = told(open).await;
+        assert_eq!((text.as_str(), began.elapsed()), ("three", PAUSE));
+        assert!(open.more().await.is_none());
+        assert!(reading(vec!["fail"], None).more().await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_with_nothing_to_tell_says_that_it_is_alive() {
+        let began = Instant::now();
+        let (text, open) = told(reading(vec![], None)).await;
+        assert_eq!(text, ": keepalive\n\n");
+        assert_eq!(began.elapsed(), QUIET);
+        told(open).await;
+        assert_eq!(began.elapsed(), QUIET * 2);
+    }
+
+    /// How a stream goes on whose caller is looked up with these results, the last one over and over.
+    async fn watched(found: Vec<Result<bool, &'static str>>) -> (usize, Duration) {
+        let began = Instant::now();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&asked);
+        let look: Look = Box::new(move || {
+            let at = counted.fetch_add(1, Ordering::Relaxed).min(found.len() - 1);
+            let found = found[at].map_err(str::to_owned);
+            Box::pin(async move { found })
+        });
+        let mut open = reading(vec![], Some(look));
+        while began.elapsed() < CHECK * 10 {
+            let Some((_, more)) = open.more().await else {
+                break;
+            };
+            open = more;
+        }
+        (asked.load(Ordering::Relaxed), began.elapsed())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stream_ends_once_its_caller_may_no_longer_read_it() {
+        let (asked, took) = watched(vec![Ok(true), Ok(false)]).await;
+        assert_eq!(asked, 2);
+        assert!(took >= CHECK * 3 / 2 && took <= CHECK * 2 + PAUSE * 2, "{took:?}");
+        // Every minute, but the first time after half of one or more.
+        let (asked, _) = watched(vec![Ok(true)]).await;
+        assert!((9..=11).contains(&asked), "{asked}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_who_cannot_be_looked_up_keeps_the_stream_for_a_while() {
+        let failed = || Err("the database is away");
+        let (asked, took) = watched(vec![failed(), failed(), Ok(true)]).await;
+        assert!(asked > 3 && took >= CHECK * 10, "{asked} {took:?}");
+        let (asked, _) = watched(vec![failed(), failed(), Ok(true), failed()]).await;
+        assert_eq!(asked, 6);
+        let (asked, _) = watched(vec![failed()]).await;
+        assert_eq!(asked, 3);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn streams_that_open_together_are_not_looked_at_together() {
+        let now = Instant::now();
+        let look = || -> Option<Look> { Some(Box::new(|| Box::pin(async { Ok(true) }))) };
+        let mut due: Vec<Duration> = (0..1_000)
+            .map(|_| Watch::new(look()).due - now)
+            .collect();
+        due.sort_unstable();
+        assert!(due[0] >= CHECK / 2 && due[999] <= CHECK, "{due:?}");
+        let in_one_second = due.windows(100).any(|some| some[99] - some[0] < Duration::from_secs(1));
+        assert!(!in_one_second);
+    }
+
+    /// What a caller has not taken keeps its room, and another stream waits for it.
+    #[tokio::test(start_paused = true)]
+    async fn what_waits_for_its_callers_is_bounded() {
+        let large: &'static str = Box::leak("x".repeat(ROOM as usize * 1024).into_boxed_str());
+        let (_, slow) = told(reading(vec![large], None)).await;
+        let mut other = reading(vec!["one"], None);
+        other.waiting = Arc::clone(&slow.waiting);
+        assert_eq!(slow.waiting.available_permits(), 0);
+        let got = Arc::new(Mutex::new(None));
+        let kept = Arc::clone(&got);
+        let task = tokio::spawn(async move {
+            let (text, _) = told(other).await;
+            *kept.lock().unwrap() = Some(text);
+        });
+        sleep(CHECK).await;
+        assert!(got.lock().unwrap().is_none());
+        drop(slow);
+        task.await.unwrap();
+        assert_eq!(got.lock().unwrap().as_deref(), Some("one"));
     }
 }
