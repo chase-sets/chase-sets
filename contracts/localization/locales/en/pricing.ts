@@ -403,7 +403,8 @@ export const pricingEnglishTranslations = {
     "This preview failed. Run it again before you activate the policy.",
   "pricing.features.repricingPolicies.ui.editor.preview.reconnecting":
     "Reconnecting to the preview. You can activate the policy once it finishes.",
-  "pricing.features.repricingPolicies.ui.editor.preview.completed": "Previewed {time} over {count} listings",
+  "pricing.features.repricingPolicies.ui.editor.preview.completedOne": "Previewed {time} over {count} listing",
+  "pricing.features.repricingPolicies.ui.editor.preview.completedOther": "Previewed {time} over {count} listings",
   "pricing.features.repricingPolicies.ui.editor.preview.empty": "No listings match this policy.",
   "pricing.features.repricingPolicies.ui.editor.preview.evaluated": "Listings checked",
   "pricing.features.repricingPolicies.ui.editor.preview.changed": "Prices that would change",
@@ -679,7 +680,9 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.policyBody.condition.listingAgeAtLeast": "Listed for at least {days} days",
   "pricing.features.repricingPolicies.ui.policyBody.condition.costBasisPresent": "Cost recorded",
   "pricing.features.repricingPolicies.ui.policyBody.condition.costBasisAbsent": "No cost recorded",
-  "pricing.features.repricingPolicies.ui.policyBody.condition.competingListingCountAtLeast":
+  "pricing.features.repricingPolicies.ui.policyBody.condition.competingListingCountAtLeastOne":
+    "At least {count} competing listing",
+  "pricing.features.repricingPolicies.ui.policyBody.condition.competingListingCountAtLeastOther":
     "At least {count} competing listings",
   "pricing.features.repricingPolicies.ui.policyBody.condition.scheduleWindow":
     "Between {startTime} and {endTime}, {dayCount} days a week",
@@ -785,7 +788,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.price.change": "{current} → {target}",
   "pricing.features.repricingPolicies.ui.activity.anchor.none": "No starting price",
   "pricing.features.repricingPolicies.ui.activity.anchor.sale": "{amount} on {date}",
-  "pricing.features.repricingPolicies.ui.activity.frozen": "Prices held · {count} listings",
+  "pricing.features.repricingPolicies.ui.activity.frozenOne": "Prices held · {count} listing",
+  "pricing.features.repricingPolicies.ui.activity.frozenOther": "Prices held · {count} listings",
   "pricing.features.repricingPolicies.ui.activity.frozen.until": "Resumes {frozenUntil}",
   "pricing.features.repricingPolicies.ui.activity.more": "Show more activity",
   "pricing.features.repricingPolicies.ui.activity.empty.title": "No activity yet",

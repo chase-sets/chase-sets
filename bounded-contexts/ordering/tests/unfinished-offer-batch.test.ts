@@ -8,6 +8,7 @@ const now = () => new Date().toISOString();
 
 type InputRow = {
   offer_id: string;
+  seller_account_id: string;
   acceptance_batch_id: string | null;
   acceptance_batch_size: number | null;
   currency: string | null;
@@ -34,6 +35,7 @@ function createOrdering() {
       if (inputs.has(offerId)) return [];
       inputs.set(offerId, {
         offer_id: offerId,
+        seller_account_id: String(values[2]),
         currency: values[13] as string | null,
         acceptance_batch_id: values[32] as string | null,
         acceptance_batch_size: values[33] as number | null,
@@ -51,11 +53,20 @@ function createOrdering() {
       const size = endedBatches.get(String(values[0]));
       return size === undefined ? [] : [{ offer_count: size }];
     }
+    if (text.includes("JOIN ordering_order_line_pages")) {
+      const shown = orders.flatMap((order) => order.offerIds);
+      return (values[0] as string[]).filter((offerId) => shown.includes(offerId)).map((offer_id) => ({ offer_id }));
+    }
     if (text.includes("FROM ordering_offer_acceptance_inputs")) {
       statements.push("read batch");
       const onlyOrderable = text.includes("AND price_currency_code = 'USD'");
       return [...inputs.values()]
-        .filter((row) => row.acceptance_batch_id === values[0] && (!onlyOrderable || row.currency === "USD"))
+        .filter(
+          (row) =>
+            row.acceptance_batch_id === values[0] &&
+            (values.length < 2 || row.seller_account_id === values[1]) &&
+            (!onlyOrderable || row.currency === "USD"),
+        )
         .map((row) => ({
           ...row,
           orderable: row.currency === null ? null : row.currency === "USD",
@@ -63,9 +74,6 @@ function createOrdering() {
           selected_options: [],
           inventory_item_version: null,
         }));
-    }
-    if (text.includes("FROM ordering_order_pages")) {
-      return orders.filter((order) => order.source === values[1]).map((order) => ({ order_id: `ord_${order.source}` }));
     }
     if (text.includes("AS ready")) return [{ ready: true }];
     throw new Error(`Unexpected query: ${text}`);
@@ -113,7 +121,14 @@ function createOrdering() {
   return {
     orders,
     statements,
-    accept: (offerId: string, { priceCurrencyCode = "USD" as string | null, acceptanceBatchId = batchId } = {}) =>
+    accept: (
+      offerId: string,
+      {
+        priceCurrencyCode = "USD" as string | null,
+        acceptanceBatchId = batchId,
+        acceptanceBatchSize = 3 as number | null,
+      } = {},
+    ) =>
       deliver("ordering.marketplace-offer-acceptance", "marketplace.offer.accepted", `marketplace.offer-${offerId}`, {
         offerId,
         buyerAccountId: "acc_buyer",
@@ -126,7 +141,7 @@ function createOrdering() {
         priceCurrencyCode,
         quantityRequested: 1,
         acceptanceBatchId,
-        acceptanceBatchSize: 3,
+        acceptanceBatchSize,
         acceptedAt: now(),
       }),
     finishSale: (lineOutcomes: readonly object[] | undefined) =>
@@ -261,6 +276,31 @@ describe("ordering an Offer batch whose sale ended early", () => {
 
     expect(ordering.orders).toEqual([{ source: batchId, offerIds: ["off_a", "off_b", "off_c"] }]);
     expect(ordering.statements).not.toContain("end batch");
+  });
+
+  it("orders the accepted part of every batch under an id once a sale under it ends", async () => {
+    const ordering = createOrdering();
+    await ordering.accept("off_a");
+    await ordering.accept("off_other", { acceptanceBatchSize: 2 });
+    await ordering.finishSale(unfinished("off_a"));
+    await ordering.accept("off_late", { acceptanceBatchSize: 2 });
+
+    expect(ordering.orders).toEqual([
+      { source: batchId, offerIds: ["off_a"] },
+      { source: batchId, offerIds: ["off_other"] },
+      { source: "off_late", offerIds: ["off_late"] },
+    ]);
+  });
+
+  it("orders each Offer that names a batch without a size on its own", async () => {
+    const ordering = createOrdering();
+    await ordering.accept("off_a", { acceptanceBatchSize: null });
+    await ordering.accept("off_b", { acceptanceBatchSize: null });
+
+    expect(ordering.orders).toEqual([
+      { source: batchId, offerIds: ["off_a"] },
+      { source: "off_b", offerIds: ["off_b"] },
+    ]);
   });
 
   it("ignores sales recorded without an unfinished batch", async () => {

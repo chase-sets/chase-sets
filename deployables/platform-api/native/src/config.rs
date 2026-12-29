@@ -219,6 +219,7 @@ impl Config {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Access, Mount, Refusals, Rule, Setting, Waits};
+    use corten::http::HeaderMap;
 
     static LISTS: Context = Context {
         mount: &Mount {
@@ -369,7 +370,10 @@ mod tests {
                 found.map(|(_, value)| (*value).to_owned())
             };
             let config = Config::from(var, crate::CONTEXTS).unwrap();
-            config.ownership.route(&Method::GET, path, None).is_some()
+            let owned = config.ownership;
+            owned
+                .route(&Method::GET, path, None, &HeaderMap::new())
+                .is_some()
         };
         let another = [(SUGGESTION_READER, "http://suggestions:8080")];
         assert!(native(SUGGESTIONS, "discovery", &[]));

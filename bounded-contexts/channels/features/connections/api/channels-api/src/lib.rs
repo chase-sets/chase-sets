@@ -1,0 +1,169 @@
+//! The reads of a seller's sales channels, for the platform API's native host. README.md lists them,
+//! those left to the TypeScript, and the database access they need.
+
+mod attention;
+mod connections;
+mod coverage;
+mod cursor;
+mod differences;
+mod drift;
+mod earnings;
+mod ebay;
+mod history;
+mod holds;
+#[cfg(test)]
+mod incumbent_tests;
+mod operations;
+#[cfg(test)]
+mod outbound_tests;
+mod publication;
+mod routes;
+mod sales;
+
+pub use routes::CONTEXT;
+
+use chase_sets_api_mounts::{Answer, Failed, rows};
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
+use http::{HeaderValue, StatusCode, header};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+/// The context, as events, databases and counters name it.
+const NAME: &str = "channels";
+
+type Row = Map<String, Value>;
+
+/// `Number.MAX_SAFE_INTEGER`
+const SAFE: f64 = 9_007_199_254_740_991.0;
+
+/// `Number.isSafeInteger`
+fn safe(number: f64) -> Option<i64> {
+    (number.fract() == 0.0 && number.abs() <= SAFE).then_some(number as i64)
+}
+
+/// A column, as the row has it.
+fn column<'a>(row: &'a Row, name: &str) -> Result<&'a Value, Failed> {
+    row.get(name).ok_or_else(rows::unread)
+}
+
+/// The same, to be told as it is.
+fn told(row: &Row, name: &str) -> Result<Value, Failed> {
+    column(row, name).cloned()
+}
+
+/// A column that is text in every row.
+fn text<'a>(row: &'a Row, name: &str) -> Result<&'a str, Failed> {
+    column(row, name)?.as_str().ok_or_else(rows::unread)
+}
+
+/// `Number(value)` of a whole number that PostgreSQL writes as text, a count of a stored document,
+/// or none, which is 0.
+fn whole(value: Option<&Value>) -> Result<i64, Failed> {
+    let number = match value {
+        None | Some(Value::Null) => Some(0),
+        Some(Value::String(text)) => text.parse().ok(),
+        Some(value) => value.as_f64().and_then(safe),
+    };
+    number.ok_or_else(rows::unread)
+}
+
+/// `whole` of a column.
+fn count(row: &Row, name: &str) -> Result<i64, Failed> {
+    whole(Some(column(row, name)?))
+}
+
+/// The texts of a stored list. What is no text, and what is no list, counts for nothing.
+fn texts(list: &Value) -> Vec<&str> {
+    let list = list.as_array().into_iter().flatten();
+    list.filter_map(Value::as_str).collect()
+}
+
+/// A time as milliseconds, of one a row or this process wrote.
+fn millis(text: &str) -> Result<i64, Failed> {
+    match time::parse(text) {
+        Parsed::Ms(at) => Ok(at),
+        _ => Err(rows::unread()),
+    }
+}
+
+/// `toISOString`
+fn iso(at: i64) -> Result<String, Failed> {
+    time::iso(at).ok_or_else(rows::unread)
+}
+
+/// What there is of these words, joined, or none.
+fn joined(words: &[Option<&str>]) -> Value {
+    let words: Vec<&str> = words
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return Value::Null;
+    }
+    words.join(" \u{b7} ").into()
+}
+
+/// `createHash("sha256").update(JSON.stringify(value)).digest("hex")`
+fn digest(value: &Value) -> String {
+    let digest = Sha256::digest(js::stringify(value));
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A refusal that repeats its code as its message.
+fn refused(status: StatusCode, code: &str) -> Answer {
+    Answer::error(status, code, code)
+}
+
+/// A refusal that says no more than its code.
+fn coded(status: StatusCode, code: &str) -> Answer {
+    Answer::refused(status, code, None)
+}
+
+/// An answer no cache keeps.
+fn unkept(mut answer: Answer, how: &'static str) -> Answer {
+    let how = HeaderValue::from_static(how);
+    answer.headers.push((header::CACHE_CONTROL, how));
+    answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_whole_number_is_read_from_text_and_from_a_document() {
+        for (value, number) in [
+            (json!("7"), Some(7)),
+            (json!(7), Some(7)),
+            (json!(7.0), Some(7)),
+            (json!(null), Some(0)),
+            (json!("seven"), None),
+            (json!(0.5), None),
+            (json!(true), None),
+        ] {
+            assert_eq!(whole(Some(&value)).ok(), number, "{value}");
+        }
+        assert_eq!(whole(None), Ok(0));
+        assert_eq!(safe(SAFE + 1.0), None);
+        assert_eq!(safe(-0.0), Some(0));
+    }
+
+    #[test]
+    fn words_are_joined_when_there_are_any() {
+        let words = [Some("Base Set"), None, Some(""), Some("4/102")];
+        assert_eq!(joined(&words), "Base Set \u{b7} 4/102");
+        assert_eq!(joined(&[None, Some("")]), Value::Null);
+    }
+
+    #[test]
+    fn a_list_tells_only_its_texts() {
+        assert_eq!(texts(&json!(["a", 1, null, "b"])), ["a", "b"]);
+        assert_eq!(texts(&json!("a")), [""; 0]);
+    }
+}

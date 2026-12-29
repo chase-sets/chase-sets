@@ -64,6 +64,30 @@ describe("eBay credential refresh registered worker", () => {
     await expect(runners[0]!.runOnce()).resolves.toMatchObject({ processed: 1 });
     expect(processed).toHaveBeenCalledOnce();
   });
+  it("reads eBay listings for inventory in a lane of its own wherever eBay is configured, and nowhere else", async () => {
+    const unavailable = async (): Promise<never> => {
+      throw new Error("unexpected-db");
+    };
+    const db = { query: unavailable, connect: unavailable };
+    const lanes = (application: ReturnType<typeof parseEbayOAuthConfiguration>) => {
+      const channels = channelsModule.createServices(db, {
+        channelSaleRecorder: unavailable,
+        ebayOAuthConfiguration: application,
+      });
+      const processed = vi.spyOn(channels.ebayListingStock, "processStockLists").mockResolvedValue(1);
+      return {
+        processed,
+        runners: channelsModule.workerJobFactories.createChannelsEbayListingStockRunners({ services: { channels } }),
+      };
+    };
+    expect(lanes(null).runners).toEqual([]);
+    const { processed, runners } = lanes(
+      parseEbayOAuthConfiguration("sandbox", "synthetic-app", "synthetic-secret", "synthetic-runame"),
+    );
+    expect(runners.map(({ name }) => name)).toEqual(["job:channels.ebay-listing-stock.lane-1"]);
+    await expect(runners[0]!.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect(processed).toHaveBeenCalledOnce();
+  });
   it("compares managed listings with eBay every minute, only where eBay is configured and the setting is on", async () => {
     const unavailable = async (): Promise<never> => {
       throw new Error("unexpected-db");

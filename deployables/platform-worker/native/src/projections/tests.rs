@@ -11,13 +11,13 @@ use tokio::sync::Notify;
 
 /// A listener for one test, under a name unique to this process.
 #[cfg(unix)]
-fn bind_test(name: &str) -> (Listener, PathBuf) {
+pub(crate) fn bind_test(name: &str) -> (Listener, PathBuf) {
     let path = std::env::temp_dir().join(format!("{name}-{}.sock", std::process::id()));
     (UnixListener::bind(&path).unwrap(), path)
 }
 
 #[cfg(windows)]
-fn bind_test(name: &str) -> (Listener, PathBuf) {
+pub(crate) fn bind_test(name: &str) -> (Listener, PathBuf) {
     let path = PathBuf::from(format!(
         r"\\.\pipe\chase-sets-test-{name}-{}",
         std::process::id()
@@ -26,13 +26,13 @@ fn bind_test(name: &str) -> (Listener, PathBuf) {
 }
 
 #[cfg(unix)]
-async fn connect(path: &Path) -> UnixStream {
+pub(crate) async fn connect(path: &Path) -> UnixStream {
     UnixStream::connect(path).await.unwrap()
 }
 
 /// Every instance may be taken for a moment; a busy pipe is retried.
 #[cfg(windows)]
-async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
+pub(crate) async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClient {
     const ERROR_PIPE_BUSY: i32 = 231;
     loop {
         match tokio::net::windows::named_pipe::ClientOptions::new().open(path) {
@@ -46,13 +46,13 @@ async fn connect(path: &Path) -> tokio::net::windows::named_pipe::NamedPipeClien
 }
 
 #[cfg(unix)]
-fn unbind(path: &Path) {
+pub(crate) fn unbind(path: &Path) {
     fs::remove_file(path).unwrap();
 }
 
 /// A pipe goes away with its last handle.
 #[cfg(windows)]
-fn unbind(_: &Path) {}
+pub(crate) fn unbind(_: &Path) {}
 
 /// Two connected ends whose writer can signal EOF.
 #[cfg(unix)]
@@ -3120,7 +3120,7 @@ fn job_setting(s: &str) -> Option<String> {
     if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
         return Some(MERCHANT[i].into());
     }
-    if s == jobs::EBAY_ENVIRONMENT {
+    if s == jobs::EBAY_ENVIRONMENT || s == jobs::LISTING_LABELS {
         return Some("off".into());
     }
     if s == jobs::EBAY_KEYRING {
@@ -3243,8 +3243,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+    use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+    use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
     use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
@@ -3261,16 +3263,19 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
+    use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
     use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
     use chase_sets_payments_payment_outcome_runner::postgres as payments;
     use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
     use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
     use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
     use chase_sets_platform_operations_gmv_runner::postgres as gmv;
+    use chase_sets_pricing_bulk_reprice_jobs_runner::postgres as bulk_reprices;
     use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
     use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
+    use chase_sets_pricing_repricing_dry_run_jobs_runner::postgres as dry_runs;
     use chase_sets_pricing_repricing_evaluation_jobs_runner::postgres as repricing_rounds;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
@@ -3317,6 +3322,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <managed_offers::ManagedOfferRecovery as Job>::SCHEDULE.name,
                 "marketplace.managed-offer-recovery.run"
+            ),
+            (
+                unlisted_stock::UnlistedStock::SCHEDULE.name,
+                "marketplace.unlisted-stock-work.run"
             ),
             (
                 <wallets::SpendHolds as Job>::SCHEDULE.name,
@@ -3385,6 +3394,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <repricing_rounds::Evaluations as Lane>::SCHEDULE.name,
                 "job:pricing.repricing-evaluation-jobs.lane-1.run"
+            ),
+            (
+                <bulk_reprices::BulkReprices as Lane>::SCHEDULE.name,
+                "job:pricing.bulk-reprice-jobs.lane-1.run"
+            ),
+            (
+                <dry_runs::DryRuns as Lane>::SCHEDULE.name,
+                "job:pricing.repricing-dry-run-jobs.lane-1.run"
             ),
             (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
@@ -3479,6 +3496,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "channels.ebay-credential-refresh.run"
             ),
             (
+                ebay_setups::SetupCheck::SCHEDULE.name,
+                "channels.ebay-seller-setup-reconciliation.run"
+            ),
+            (
                 ebay_deletions::DeletionConsumer::SCHEDULE.name,
                 "channels.ebay-account-deletion-consumer.run"
             ),
@@ -3493,6 +3514,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_listings::ListingChecks::SCHEDULE.name,
                 "job:channels.ebay-listing-checks.lane-1.run"
+            ),
+            (
+                ebay_labels::ListingLabels::SCHEDULE.name,
+                "job:channels.ebay-listing-labels.lane-1.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
@@ -3906,17 +3931,50 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
         let gone = names.iter().map(|name| (name.as_str(), None));
         job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
     };
-    for one in &off {
-        assert!(without(one, &[]).unwrap().ebay.is_some());
+    let labels = (jobs::LISTING_LABELS, None);
+    for (job, one) in jobs::SELLING.iter().zip(&off) {
+        let more = if *job == jobs::LABELLING {
+            &[labels][..]
+        } else {
+            &[]
+        };
+        assert!(without(one, more).unwrap().ebay.is_some());
     }
     let all = off.concat();
     let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
-    for left in [&[][..], &[environment], &[ring]] {
+    for left in [
+        &[labels][..],
+        &[labels, environment],
+        &[labels, ring],
+        &[environment, ring],
+    ] {
         assert!(without(&all, left).is_none());
     }
-    assert!(without(&all, &[environment, ring]).unwrap().ebay.is_none());
+    let none = [labels, environment, ring];
+    assert!(without(&all, &none).unwrap().ebay.is_none());
     let one = (id, Some("fixture-client"));
-    assert!(without(&all, &[environment, ring, one]).is_none());
+    assert!(without(&all, &[labels, environment, ring, one]).is_none());
+}
+
+#[test]
+fn only_the_job_that_sends_labels_comes_with_whether_sellers_may_ask() {
+    assert!(jobs::SELLING.contains(&jobs::LABELLING));
+    let said = |text| job_config(&[(jobs::LISTING_LABELS, text)])?.listing_labels;
+    assert_eq!(
+        (said(Some("on")), said(Some("off"))),
+        (Some(true), Some(false))
+    );
+    for bad in [None, Some(""), Some("true"), Some("On")] {
+        assert!(
+            job_config(&[(jobs::LISTING_LABELS, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LABELLING, s));
+    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::LISTING_LABELS, None));
+    assert_eq!(job_config(&edits).unwrap().listing_labels, None);
 }
 
 #[test]
@@ -4566,6 +4624,71 @@ fn the_idle_check_comes_with_a_pooled_address_for_each_context_its_groups_use() 
     assert!(idle_config(&[], true).is_none());
 }
 
+/// The schedule comes with the idle check, the control plane's pooled address, the worker's
+/// lease owner and the jobs it admits itself, and with nothing else.
+#[test]
+fn the_schedule_comes_with_the_idle_check_and_the_control_planes_pooled_address() {
+    #[cfg(unix)]
+    const SOCKET: &str = "/private/schedule.sock";
+    #[cfg(windows)]
+    const SOCKET: &str = r"\\.\pipe\chase-sets-test-schedule";
+    const CONTROL: &str = "DISCOVERY_CATEGORY_CONTROL_POOLED_URL";
+    let on = [
+        ("DISCOVERY_SCHEDULE_SOCKET", Some(SOCKET)),
+        ("DISCOVERY_SCHEDULE_OWNER", Some("worker-1:7")),
+        ("DISCOVERY_SCHEDULE_APART", Some("")),
+        (
+            CONTROL,
+            Some("postgresql://control_role:fixture@pooler:25061/control-runtime"),
+        ),
+    ];
+    let with = |edits: &[(&'static str, Option<&'static str>)]| {
+        let kept = on
+            .iter()
+            .filter(|(key, _)| !edits.iter().any(|(edited, _)| edited == key));
+        kept.chain(edits).copied().collect::<Vec<_>>()
+    };
+    let off = idle_config(&[], false).unwrap();
+    assert!(off.schedule.is_none() && off.schedule_binding().is_none());
+    assert!(off.schedule_control().is_none());
+
+    let config = idle_config(&on, false).unwrap();
+    let schedule = config.schedule.as_ref().unwrap();
+    assert_eq!(schedule.socket, SOCKET);
+    let binding = config.schedule_binding().unwrap();
+    assert_eq!(
+        binding,
+        config.idle_binding().unwrap()
+            + " control=control_db.control.control_role@pooler:25061/control-runtime"
+    );
+    assert_eq!(
+        schedule_fingerprint("build-1", schedule, &binding).unwrap(),
+        format!("fingerprint v1 build=build-1 check=schedule owner=worker-1:7 apart= {binding}\n")
+    );
+    let contexts = config.schedule_contexts().unwrap();
+    assert_eq!(contexts.len(), 5);
+    assert_eq!(contexts[2].0, "ordering");
+    assert_eq!(contexts[2].1.schema, "ordering");
+    assert_eq!(config.schedule_control().unwrap().role, "control_role");
+
+    let refused =
+        |edits: &[(&'static str, Option<&'static str>)]| idle_config(&with(edits), false).is_none();
+    for (key, _) in on {
+        assert!(refused(&[(key, None)]), "{key}");
+    }
+    for (key, value) in [
+        ("DISCOVERY_SCHEDULE_OWNER", ""),
+        ("DISCOVERY_SCHEDULE_OWNER", "worker 1"),
+        // Not a job this host runs.
+        ("DISCOVERY_SCHEDULE_APART", "search-embeddings"),
+        ("DISCOVERY_SCHEDULE_SOCKET", IDLE_SOCKET),
+        (CONTROL, "postgresql://other:fixture@pooler:25061/control"),
+    ] {
+        assert!(refused(&[(key, Some(value))]), "{key}={value}");
+    }
+    assert!(affected_line_config(&with(&[]), false).is_none(), "alone");
+}
+
 /// A reply is whole only when it ends with `end`; a context that was not read says so.
 #[test]
 fn an_idle_reply_lists_every_context_and_then_ends() {
@@ -4898,6 +5021,7 @@ async fn an_uncertain_search_drain_stops_category_after_its_pass_drains() {
     let (category_stopped, search_stopped) = (Notify::new(), Notify::new());
     let category_starts = Cell::new(0);
     let served = serve_all(
+        watch::Sender::new(false),
         std::future::pending(),
         vec![
             boxed(|stopping, stop| {
@@ -4966,6 +5090,7 @@ async fn an_uncertain_picker_drain_stops_category_and_search() {
     let (picker_listener, picker_path) = bind_test("trio-drain-picker");
     let stopped = [Notify::new(), Notify::new(), Notify::new()];
     let served = serve_all(
+        watch::Sender::new(false),
         std::future::pending(),
         vec![
             boxed(|stopping, stop| {
@@ -5030,6 +5155,7 @@ async fn termination_stops_every_service_and_category_alone_serves() {
     let (picker_listener, picker_path) = bind_test("pair-term-picker");
     let stopped = [Notify::new(), Notify::new(), Notify::new()];
     let all = serve_all(
+        watch::Sender::new(false),
         async {},
         vec![
             boxed(|stopping, stop| {
@@ -5071,6 +5197,7 @@ async fn termination_stops_every_service_and_category_alone_serves() {
     let (alone, alone_path) = bind_test("pair-term-alone");
     let alone_stopped = Notify::new();
     let single = serve_all(
+        watch::Sender::new(false),
         async {},
         vec![boxed(|stopping, stop| {
             pair_service(

@@ -15,9 +15,10 @@ One pass checks one seller, the one who has waited longest. One whose check cann
 does not keep the next from theirs: a pass tries up to 50, and the worker's next pass goes on
 behind them.
 
-This crate selects nothing, and the worker's native host does not run the job yet. A host
-that runs it names the eBay application and the credential keyring with
-`chase_sets_channels_ebay::keep` before the first pass. Without an application there is
+This crate selects nothing. The worker's native host runs the job when `WORKER_NATIVE_JOBS`
+lists it, which is empty by default. The worker asks every five seconds whether a check is
+due and runs a pass only then. Before the first pass the host names the eBay application and
+the credential keyring with `chase_sets_channels_ebay::keep`. Without an application there is
 nothing to do.
 
 `problems` tells the listing check what is wrong with a seller's setup.
@@ -67,8 +68,8 @@ follows within a minute after the running one, whatever that one comes to.
 - Whether the policy is in force is decided for the time that is recorded.
 - A result is recorded while its claim stands, though the worker lost the job's lease
   meanwhile.
-- The job runs once a minute and has a row of its own in the schedule, which the incumbent
-  does not.
+- The job is due every five seconds and has a row of its own in the schedule. The incumbent
+  has none and looks each time the worker polls.
 - Requests to eBay have the incumbent's method, address, credentials and languages, without
   the headers Node adds. They use no proxy.
 
@@ -95,4 +96,7 @@ The host binds Channels and the control plane. The Channels role needs:
 Before the cutover, confirm that the worker's pods reach eBay directly, and that the host has
 the application, keyring and environment the TypeScript worker has. A pass checks every seller
 of that environment in turn. How many sellers wait does not matter to the switch, since both
-runtimes keep the same rows and the same schedule of checks.
+runtimes keep the same rows and the same schedule of checks. A check that is due but cannot
+be claimed, or belongs to the other eBay environment, makes the worker start a pass every
+five seconds that finds nothing to do, so look for such rows in `channels_ebay_setup_cycles`
+first.

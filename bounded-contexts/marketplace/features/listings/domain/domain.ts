@@ -820,6 +820,7 @@ export function decideMarketplaceListing(
           gradedCard: normalizeGradedCardDetails(
             command.gradedCard ?? null,
             command.certificateNumberFormats ?? [],
+            publicationScope,
             creationSource === "inventory-import-draft",
           ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
@@ -1001,7 +1002,6 @@ export function decideMarketplaceListing(
       const certificationNumber = normalizeCertificationNumber(
         { ...state.gradedCard, certificationNumber: command.certificationNumber },
         command.certificateNumberFormats,
-        "certification-number-invalid",
       );
       // The seller types this number, so its length is bounded here. A number Inventory recorded is taken as
       // recorded when a Listing is created. Anything over 128 code units is over 64 characters.
@@ -1687,8 +1687,8 @@ export function assertListingCertificationNumberForPublication(state: Marketplac
 function normalizeCertificationNumber(
   details: MarketplaceGradedCardDetails,
   certificateNumberFormats: readonly CertificateNumberFormat[],
-  code: "command-rejected" | "certification-number-invalid",
 ): string {
+  const code = "certification-number-invalid";
   const entered = details.certificationNumber ?? "";
   const certificationNumber = entered.replaceAll(/\s+/g, "");
   if (!certificationNumber)
@@ -1714,20 +1714,20 @@ function normalizeCertificationNumber(
 
 /**
  * `gradingCompany` and `grade` are Inventory's display copies and pass through as given. The certification number
- * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Only an Inventory
- * import draft is created without one, whatever the item's supply holds, and it cannot be published until the
- * seller sets it.
+ * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Stock may be kept
+ * without one, so a native draft is created without it too, and an Inventory import draft never takes the one its
+ * supply holds. Neither can be published until the seller sets it. A channel-only Listing always needs it.
  */
 function normalizeGradedCardDetails(
   details: MarketplaceGradedCardDetails | null,
   certificateNumberFormats: readonly CertificateNumberFormat[],
+  publicationScope: "native" | "channel-only",
   inventoryImportDraft: boolean,
 ): MarketplaceGradedCardDetails | null {
   if (!details) return null;
 
-  const certificationNumber = inventoryImportDraft
-    ? null
-    : normalizeCertificationNumber(details, certificateNumberFormats, "command-rejected");
+  const withoutNumber = inventoryImportDraft || (publicationScope === "native" && !details.certificationNumber?.trim());
+  const certificationNumber = withoutNumber ? null : normalizeCertificationNumber(details, certificateNumberFormats);
 
   const population = details.population
     ? {

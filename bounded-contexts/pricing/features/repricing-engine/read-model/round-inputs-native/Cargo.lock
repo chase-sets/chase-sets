@@ -160,11 +160,27 @@ name = "chase-sets-pricing-js-math"
 version = "0.1.0"
 
 [[package]]
+name = "chase-sets-pricing-market-estimate-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-pricing-js-math",
+ "chase-sets-projection-runner",
+ "ryu-js",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-pricing-repricing-round-inputs"
 version = "0.1.0"
 dependencies = [
  "chase-sets-pricing-economics-resolver",
  "chase-sets-pricing-js-math",
+ "chase-sets-pricing-market-estimate-runner",
  "chase-sets-pricing-repricing-round-planner",
  "chase-sets-projection-runner",
  "serde",

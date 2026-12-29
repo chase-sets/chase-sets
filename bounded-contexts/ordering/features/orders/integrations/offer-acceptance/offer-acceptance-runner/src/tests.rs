@@ -201,13 +201,25 @@ fn the_rules_are_the_incumbent_text() {
             index,
             "const acceptedOfferInputWaitMs",
             "\nfunction createPaymentCaptureDispatchError",
-            0xa0b4_d49f_8110_4f52,
+            0x01b1_39e8_2b4f_2849,
         ),
         (
             index,
             "\"marketplace.ordering-marketplace-offer-acceptance\": () =>",
             "params.context,\n                );\n",
-            0x4d5a_af09_5974_3f60,
+            0x98ce_a4b2_2553_181b,
+        ),
+        (
+            unfinished,
+            "export function acceptedOfferBatchSize",
+            "\n}\n",
+            0xfa59_881b_bb0e_f600,
+        ),
+        (
+            unfinished,
+            "function endedOfferBatchKey",
+            "\n}\n",
+            0x8d91_3d06_49ea_edcd,
         ),
         (
             unfinished,
@@ -219,19 +231,19 @@ fn the_rules_are_the_incumbent_text() {
             unfinished,
             "export async function findEndedOfferBatchSize",
             "\n}\n",
-            0x1378_1bef_e0ec_6f2c,
+            0x8ee7_d096_0c8d_f608,
         ),
         (
             unfinished,
             "export function buildUnfinishedOfferBatchReactionHandlers",
             "\n}\n",
-            0xffcc_0300_5b8e_4128,
+            0x1622_9eef_fdc7_2599,
         ),
         (
             index,
             "\"checkout.ordering-unfinished-offer-batch\": () =>",
             "),\n            ),\n",
-            0x8ffb_2708_8f67_4872,
+            0xffd8_1457_5a2b_9caa,
         ),
         (
             include_str!("../../../supply/supply-projection.ts"),
@@ -271,9 +283,9 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             include_str!("../../../../read-model/queries.ts"),
-            "export async function hasOrderForSource",
+            "export async function listOrderedAcceptedOffers",
             "\n}\n",
-            0x3d21_d61b_d88c_2669,
+            0x9901_9556_1c76_11ce,
         ),
         (
             include_str!("../../../../api/purchase-limits.ts"),
@@ -407,11 +419,15 @@ fn the_rules_are_the_incumbent_text() {
     }
     assert!(runtime.contains(&format!("${{params.listingId}} {NOT_ENOUGH}.`")));
     assert!(index.contains(&format!("${{listingId}} {NOT_AVAILABLE}.`")));
-    // And both read the same count of an ended batch.
+    // And both read the count of an ended batch the same way.
     let ended = format!(
-        "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],"
+        "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [endedOfferBatchKey(sellerAccountId, acceptanceBatchId)],"
     );
     assert!(unfinished.replace('\r', "").contains(&ended));
+    assert!(unfinished.contains("return `${sellerAccountId}/${acceptanceBatchId}`;"));
+    assert_eq!(ended_key("acc_s", "bat_1"), "acc_s/bat_1");
+    let pages = include_str!("../../../../read-model/queries.ts").replace('\r', "");
+    assert!(pages.contains(&format!("`{ORDERED_SQL}`,\n    [offerIds],")));
 }
 
 #[test]
@@ -419,8 +435,15 @@ fn an_end_reads_and_marks_what_the_incumbent_does() {
     // The statements are the incumbent's, whatever its indentation.
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let incumbent = plain(include_str!("../../unfinished-offer-batch.ts"));
-    for sql in [ended::RECORDED_SQL, ended::END_SQL] {
-        assert!(incumbent.contains(&format!("`{}`", plain(sql))), "{sql}");
+    for (sql, bound) in [
+        (ended::RECORDED_SQL, "[acceptanceBatchId, sellerAccountId]"),
+        (
+            ended::END_SQL,
+            "[endedOfferBatchKey(sellerAccountId, acceptanceBatchId), offerCount, event.timing.recordedAt]",
+        ),
+    ] {
+        let sql = format!("`{}`, {bound}", plain(sql));
+        assert!(incumbent.contains(&sql), "{sql}");
     }
 }
 
@@ -436,6 +459,7 @@ fn confirmed(summary: Value) -> Fact {
 fn end(batch: &str, offers: &[&str]) -> End {
     End {
         batch: batch.into(),
+        seller: "acc_s".into(),
         offers: offers.iter().map(|offer| (*offer).to_owned()).collect(),
     }
 }
@@ -528,6 +552,16 @@ fn an_outcome_that_cannot_be_read_stops_the_sale_only_when_it_is_reached() {
             "{outcome}"
         );
     }
+    // The seller is read once an outcome names a batch.
+    let unsold = |outcomes: Value| {
+        let sale = confirmed(json!({"lineOutcomes": outcomes}));
+        ends(&Fact {
+            payload: without(sale.payload.clone(), "sellerAccountId"),
+            ..sale
+        })
+    };
+    assert_eq!(unsold(json!([{}])), Ok(vec![]));
+    assert_eq!(unsold(json!([good])), Ok(vec![Err(Stop::Shape)]));
 }
 
 #[test]
@@ -539,31 +573,64 @@ fn an_end_counts_the_offers_that_can_be_ordered() {
     };
     let dollars = |offer: &str| recorded(offer, Some(3), true);
     let euros = |offer: &str| recorded(offer, Some(3), false);
-    let ending = |count, complete| Some(Ending { count, complete });
+    let ending = |count, complete: &[i32]| {
+        let complete = complete.to_vec();
+        Some(Ending { count, complete })
+    };
     let two = end("bat_1", &["ofr_1", "ofr_2", "ofr_1"]);
-    assert_eq!(two.ending(&[]), ending(2, false));
-    assert_eq!(two.ending(&[dollars("ofr_1")]), ending(2, false));
+    assert_eq!(two.ending(&[]), ending(2, &[]));
+    assert_eq!(two.ending(&[dollars("ofr_1")]), ending(2, &[]));
     let both = [dollars("ofr_1"), dollars("ofr_2")];
-    assert_eq!(two.ending(&both), ending(2, true));
+    assert_eq!(two.ending(&both), ending(2, &[3]));
     // An offer it did not name counts among those that are here.
     let other = [dollars("ofr_1"), dollars("ofr_3")];
-    assert_eq!(two.ending(&other), ending(2, true));
+    assert_eq!(two.ending(&other), ending(2, &[3]));
     // A named offer in another currency is not counted, nor waited for.
     let mixed = [dollars("ofr_1"), euros("ofr_2")];
-    assert_eq!(two.ending(&mixed), ending(1, true));
-    assert_eq!(two.ending(&[euros("ofr_2")]), ending(1, false));
+    assert_eq!(two.ending(&mixed), ending(1, &[3]));
+    assert_eq!(two.ending(&[euros("ofr_2")]), ending(1, &[]));
     let none = [euros("ofr_1"), euros("ofr_2")];
-    assert_eq!(two.ending(&none), ending(0, false));
-    assert_eq!(end("bat_1", &["ofr_2"]).ending(&mixed), ending(0, true));
-    // A batch as large as any of its offers says is whole already, and one
-    // without a size always is.
+    assert_eq!(two.ending(&none), ending(0, &[]));
+    assert_eq!(end("bat_1", &["ofr_2"]).ending(&mixed), ending(0, &[3]));
+    // A batch that holds as many offers as its size was ordered already. An
+    // offer without a size is one of its own.
     for size in [None, Some(0), Some(1)] {
         assert_eq!(two.ending(&[recorded("ofr_1", size, true)]), None);
     }
-    let sizes = [dollars("ofr_1"), recorded("ofr_2", Some(2), true)];
-    assert_eq!(two.ending(&sizes), None);
     let foreign = [recorded("ofr_1", Some(1), false)];
-    assert_eq!(two.ending(&foreign), ending(1, false));
+    assert_eq!(two.ending(&foreign), ending(1, &[]));
+}
+
+#[test]
+fn an_end_orders_each_size_under_its_id_by_itself() {
+    let recorded = |offer: &str, size: i32| Recorded {
+        offer: offer.into(),
+        size: Some(size),
+        orderable: true,
+    };
+    let ending = |offers: &[(&str, i32)]| {
+        let offers = offers.iter().map(|(name, size)| recorded(name, *size));
+        end("bat_1", &["ofr_1", "ofr_2"]).ending(&offers.collect::<Vec<_>>())
+    };
+    let complete = |complete: &[i32]| {
+        let complete = complete.to_vec();
+        Some(Ending { count: 2, complete })
+    };
+    // Offers that name different sizes are not counted together.
+    assert_eq!(ending(&[("ofr_1", 3), ("ofr_2", 4)]), complete(&[]));
+    // A whole batch counts only when it holds an offer of this sale.
+    let single = [("ofr_9", 1), ("ofr_1", 3), ("ofr_2", 3)];
+    assert_eq!(ending(&single), complete(&[3]));
+    assert_eq!(ending(&[("ofr_1", 1), ("ofr_2", 3)]), None);
+    // Every other one that holds enough is ordered, the first read first.
+    let several = [
+        ("ofr_1", 4),
+        ("ofr_7", 3),
+        ("ofr_5", 5),
+        ("ofr_8", 3),
+        ("ofr_2", 4),
+    ];
+    assert_eq!(ending(&several), complete(&[4, 3]));
 }
 
 #[test]
@@ -602,21 +669,24 @@ fn the_row_binds_what_the_incumbent_binds() {
 
 #[test]
 fn whichever_of_the_end_and_the_last_acceptance_comes_last_orders_the_batch() {
-    // A batch whose sale has not ended waits for its size, or for nothing.
-    assert_eq!(turn(1, None, Some(2.0)), Turn::Wait);
-    assert_eq!(turn(2, None, Some(2.0)), Turn::Order);
-    assert_eq!(turn(3, None, Some(2.0)), Turn::Order);
-    assert_eq!(turn(1, None, None), Turn::Order);
-    // An ended batch is ordered with the count its end recorded, whatever the
-    // fact's own size, and an offer beyond the count alone.
-    assert_eq!(turn(1, Some(2), Some(3.0)), Turn::Wait);
-    assert_eq!(turn(2, Some(2), Some(3.0)), Turn::Order);
-    assert_eq!(turn(2, Some(2), Some(1.0)), Turn::Order);
-    assert_eq!(turn(2, Some(2), None), Turn::Order);
-    assert_eq!(turn(3, Some(2), Some(3.0)), Turn::Alone);
-    // An end that counted no offer in dollars leaves every offer alone.
-    assert_eq!(turn(1, Some(0), Some(2.0)), Turn::Alone);
-    assert_eq!(turn(0, Some(0), Some(2.0)), Turn::Order);
+    // A batch whose sale has not ended waits for its size.
+    assert_eq!(turn(1, None, 2.0), Turn::Wait);
+    assert_eq!(turn(2, None, 2.0), Turn::Order);
+    // An offer beyond the size is ordered alone.
+    assert_eq!(turn(3, None, 2.0), Turn::Alone);
+    assert_eq!(turn(1, None, 1.0), Turn::Order);
+    assert_eq!(turn(2, None, 1.0), Turn::Alone);
+    // An ended batch is ordered with the count its end recorded, unless its
+    // own size is smaller, and an offer beyond that alone.
+    assert_eq!(turn(1, Some(2), 3.0), Turn::Wait);
+    assert_eq!(turn(2, Some(2), 3.0), Turn::Order);
+    assert_eq!(turn(3, Some(2), 3.0), Turn::Alone);
+    assert_eq!(turn(1, Some(2), 1.0), Turn::Order);
+    assert_eq!(turn(2, Some(2), 1.0), Turn::Alone);
+    // An end that counted no offer in dollars, and a size of none, leave every
+    // offer alone.
+    assert_eq!(turn(1, Some(0), 2.0), Turn::Alone);
+    assert_eq!(turn(1, None, 0.0), Turn::Alone);
 }
 
 #[test]
@@ -639,18 +709,23 @@ fn a_fact_is_ordered_alone_or_with_its_batch() {
         next(with(accepted(), batch))
     };
     assert_eq!(batch(json!(""), json!(2)), Ok(Next::Offer(alone(Some(3)))));
-    for (size, expected) in [(json!(2), Some(2.0)), (json!(null), None)] {
+    let named = |size| OfferBatch {
+        id: "bat_1".into(),
+        seller: "acc_s".into(),
+        size,
+    };
+    // An offer that names no size is a batch of its own.
+    for (size, expected) in [(json!(2), 2.0), (json!(null), 1.0)] {
         assert_eq!(
             batch(json!("bat_1"), size),
             Ok(Next::Batch {
-                id: "bat_1".into(),
-                size: expected,
+                batch: named(expected),
                 alone: Ok(alone(Some(3))),
             })
         );
     }
     // How a batch's offer would be ordered alone is read only when its batch
-    // ended without it, so one it cannot be read as waits until then.
+    // was ordered without it, so one it cannot be read as waits until then.
     let unnamed = with(
         accepted(),
         json!({"acceptanceBatchId": "bat_1", "offerId": 7}),
@@ -658,11 +733,16 @@ fn a_fact_is_ordered_alone_or_with_its_batch() {
     assert_eq!(
         next(unnamed),
         Ok(Next::Batch {
-            id: "bat_1".into(),
-            size: None,
+            batch: named(1.0),
             alone: Err(Stop::Shape),
         })
     );
+    // Whose batch it is is not.
+    let unsold = with(
+        accepted(),
+        json!({"acceptanceBatchId": "bat_1", "sellerAccountId": 7}),
+    );
+    assert_eq!(next(unsold), Err(Stop::Shape));
     for currency in [json!("EUR"), json!(null)] {
         let foreign = with(accepted(), json!({"priceCurrencyCode": currency}));
         assert_eq!(next(foreign), Ok(Next::Kept));

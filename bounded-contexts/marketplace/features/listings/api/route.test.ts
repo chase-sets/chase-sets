@@ -2070,7 +2070,7 @@ describe("marketplace listing routes", () => {
     expect(allEvents).toHaveLength(committed);
   });
 
-  it("refuses seller-created graded Inventory without a certification number", async () => {
+  it("refuses a channel-only Listing of graded Inventory without a certification number", async () => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     const { catalogItemId, inventoryItemId, productId, selectedOptions, storageLocationId } = validInventorySnapshot;
     const gradedCard = {
@@ -2127,7 +2127,7 @@ describe("marketplace listing routes", () => {
       }),
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toMatchObject({ error: { code: "listing_command_rejected" } });
+    expect(await response.json()).toMatchObject({ error: { code: "listing_certification_number_invalid" } });
     expect(allEvents).toEqual([]);
   });
 

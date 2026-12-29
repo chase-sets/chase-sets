@@ -35,6 +35,13 @@ const always = {
   "platform-operations": ["SELECT ON platform_policy_documents"],
 } as const satisfies Grants;
 
+/** What it needs for one context, which may be among those it always needs. */
+function neededFor(own: Grants): Grants {
+  const needed: Record<string, readonly string[]> = { ...always };
+  for (const [name, grants] of Object.entries(own)) needed[name] = [...(needed[name] ?? []), ...grants];
+  return needed;
+}
+
 /** What it needs besides, in every database it has, to wait for handled events alone. The README lists the same. */
 const toJudge = [
   `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
@@ -92,8 +99,8 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     let fixture: Fixture | undefined;
     const { handledEvents } = config;
     const setting = (only: boolean) => ({ READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
-    const contexts = ["auth", "identity", "platform-operations", ...others, context] as const;
-    const needed: Grants = { ...always, ...grants };
+    const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
+    const needed = neededFor(grants);
     const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
     const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
     const databases = await createDatabases(config, contexts, given, async (urls) => {

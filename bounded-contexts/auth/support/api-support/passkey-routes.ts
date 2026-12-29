@@ -7,10 +7,12 @@ import {
   ROLE_PERMISSIONS,
   type ResolvedActor,
 } from "@chase-sets/auth-context";
+import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { endStartedSignIn } from "../../features/sign-in/api/other-sign-ins";
 import { listOwnPasskeys, removePasskey, type PasskeyRemovalRefusal } from "../../features/sign-in/api/passkey-removal";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "../../features/sign-in/api/password-change";
+import { enqueueSignInMethodChanged } from "../../features/sign-in/api/sign-in-method-notice";
 import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import {
   consumeChallenge,
@@ -33,6 +35,7 @@ import {
   getRequiredContext,
   isFromOwnOrigin,
   jsonWithMutationReceipts,
+  marketplacePageOrigin,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
@@ -135,6 +138,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
     const result = await removePasskey(services, {
       actor,
       passkeyId: c.req.param("id"),
+      pageOrigin: marketplacePageOrigin(c.req.raw),
       context: getRequiredContext(c),
       identity: createIdentityMutations(c),
     });
@@ -271,16 +275,17 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       userId,
       credentialId,
     });
-    await upsertPasskeyCredential(services.db, {
-      credentialId,
-      userId,
-      externalCredentialId: verifiedPasskey.externalCredentialId,
-      label: String(body.label ?? ""),
-      publicKey: verifiedPasskey.publicKey,
-      signCount: verifiedPasskey.signCount,
-      credentialDeviceType: verifiedPasskey.credentialDeviceType,
-      credentialBackedUp: verifiedPasskey.credentialBackedUp,
-    });
+    const passkey = { ...verifiedPasskey, credentialId, userId, label: String(body.label ?? "") };
+    if (actor) {
+      const pageOrigin = marketplacePageOrigin(c.req.raw);
+      const context = getRequiredContext(c);
+      await withPgTransaction(services.pool, async (db) => {
+        await upsertPasskeyCredential(db, passkey);
+        await enqueueSignInMethodChanged(db, { userId: actor.userId, change: "passkey-added", pageOrigin, context });
+      });
+    } else {
+      await upsertPasskeyCredential(services.db, passkey);
+    }
 
     const authResult =
       !actor && accountId

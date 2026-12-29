@@ -134,6 +134,8 @@ pub struct Adding<'a> {
     pub allowed: bool,
     /// The certificate of the slab just added, which the last check does not know yet.
     pub added: Option<&'a str>,
+    /// The page that adds several at once is offered.
+    pub several: bool,
 }
 
 #[derive(Clone, Debug, Default, Fields)]
@@ -182,8 +184,11 @@ async fn render(
 ) -> HtmlResult {
     let t: ChannelsMsg = req.t();
     let compact = place.compact.as_deref() == Some("yes");
-    let adding =
-        Adding { allowed: viewer.actor.can("inventory.manage"), added: place.added.as_deref().filter(|n| !n.is_empty()) };
+    let mut adding = Adding {
+        allowed: viewer.actor.can("inventory.manage"),
+        added: place.added.as_deref().filter(|n| !n.is_empty()),
+        several: false,
+    };
     let caller = config.platform.caller(headers, config.proto, None);
     let path = api_path(id);
     let answer = if let Some(form) = form {
@@ -222,6 +227,12 @@ async fn render(
     let labels = !compact
         && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(unlabelled)
         && crate::ebay_labels::offered(config, headers, id).await;
+    // Only cards the inventory lacks lead to the page that adds them.
+    let missing = |legacy: &Legacy| legacy.rows.iter().any(|row| row.missing_slab().is_some());
+    adding.several = !compact
+        && crate::ebay_stock::allowed(viewer)
+        && screen.as_ref().and_then(|screen| screen.legacy.as_ref()).is_some_and(missing)
+        && crate::ebay_stock::offered(config, headers, id).await;
     if let Some(action) = req.action() {
         if compact {
             return action

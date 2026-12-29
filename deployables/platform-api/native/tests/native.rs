@@ -4,12 +4,12 @@
 mod wire;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Relayed, Rule,
-    Waits, coerce,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Mount, Refusals, Relayed,
+    Rule, Waits, coerce,
 };
 use chase_sets_event_store::Stored;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
-use corten::http::{HeaderValue, Method, StatusCode, header};
+use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{
@@ -44,11 +44,18 @@ static LISTS: Context = Context {
             rule(Method::POST, "/api/lists/slow", Access::Open),
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
         ],
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: "/api/lists/forecast",
-            asked: None,
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::GET,
+                path: "/api/lists/forecast",
+                asked: None,
+            },
+            Relayed {
+                method: Method::GET,
+                path: "/api/lists/{listId}",
+                asked: Some(Asked::Header("x-after")),
+            },
+        ],
         projections: &[],
     },
     reads: &[],
@@ -170,23 +177,41 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         names,
         [
             "catalog",
+            "channels",
             "checkout",
             "collections",
             "commercial-terms",
+            "customer-feedback",
             "discovery",
+            "fulfillment",
+            "identity",
             "inventory",
             "marketplace",
             "notifications",
             "ordering",
             "payments",
+            "platform-operations",
+            "pricing",
+            "public-presence",
             "settlement"
         ]
     );
     let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
     for context in CONTEXTS {
+        // Those without which a route of this context is relayed.
+        let needed = context.mount.relayed.iter().filter_map(|one| {
+            let Some(Asked::NoHeader(name)) = one.asked else {
+                return None;
+            };
+            Some((name.parse().unwrap(), HeaderValue::from_static("1")))
+        });
+        let headers: HeaderMap = needed.collect();
         for rule in context.mount.rules {
             let path = rule.path.replace(['{', '}'], "");
-            let owned = config.ownership.route(&rule.method, &path, None).unwrap();
+            let owned = config
+                .ownership
+                .route(&rule.method, &path, None, &headers)
+                .unwrap();
             assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
         }
     }
@@ -379,6 +404,11 @@ async fn only_the_routes_listed_are_answered_here() {
     ] {
         let (status, _, body) = ask(host, request(line, &[], ""), &[]).await;
         assert_eq!(status, 502, "{line}: {body}");
+    }
+    let one = |headers: &[&str]| ask(host, request("GET /api/lists/a", headers, ""), &[]);
+    assert_eq!(one(&["x-before: 1"]).await.0, 200);
+    for header in ["X-After: 1", "x-after:"] {
+        assert_eq!(one(&[header]).await.0, 502, "{header}");
     }
 }
 

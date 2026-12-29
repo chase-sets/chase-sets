@@ -8,14 +8,14 @@
     "src/commits.rs": "cac8f89d6719491593727034ebe38f37d9efbc03a71576361c4457f4f9f198a2",
     "src/freshness.rs": "d9f0d910d646327956ba575af010692a7f475c612ac5c711cdd3d745d9f86776",
     "src/handled.rs": "91282076e406124347f16e3c7e453c1dd0b5e10dd91f0595c3626d29ee472ebb",
-    "src/incumbent_tests.rs": "2f00ccef56ac80020b14076639e38349875a4be51010f8dea6940b6d65c774f8",
-    "src/lib.rs": "20abb84f5fdeb34b4171466b8f96fdf406b6e84aefccc80f8d7b7cf5ed862abb",
+    "src/incumbent_tests.rs": "06069ed5e6606b78d544c45a10d60f5a06d6cb502f58d6343ee7883d0ade52eb",
+    "src/lib.rs": "8ed944e30a6a4abac73729cee133983bbddf456e3c946f5c032516b46e976d35",
     "src/limits.rs": "654724aab9d6b5bc8a878c626581aa6ba52f2bd37fe86f9808ea7b8da29d4ba3",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",
-    "src/query.rs": "8063c1d879668e9628fa6bb5bbfa1e55d311b0d1d0588b5cbf90b04d20904ea3",
+    "src/query.rs": "e07788fe0c01cd6a0baa17069fbe1eb80bbaeef44b52f60dfabb79f90dd6b0a7",
     "src/reaction.rs": "941a34824736b486cb55fd5bd1e4c1b4eb1b87e0923f66ccb05f47039cbdb799",
     "src/route_waits.rs": "707c39b53f917d066be337328f57a79c54aea3fae0e1b36c544143a9d4d4ea29",
-    "src/rows.rs": "cef700a77ab87c12f3104545bfbe2cc727aa411868c20b9f9ace1e0bd373bdb7"
+    "src/rows.rs": "f5123a9afedeeefad0e2a447ca2c09ff4e769a364e772f41358d2985b7e1ebce"
   }
 }

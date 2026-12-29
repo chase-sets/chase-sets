@@ -1,6 +1,6 @@
 import path from "node:path";
 import ts from "@chase-sets/typescript-compiler-api";
-import { createClassificationProgram, enumerateTrackedRoots } from "./authoritative-stream-read-classification.mjs";
+import { createTrackedProgram, enumerateTrackedRoots } from "./tracked-program.mjs";
 
 const checkedMembers = Object.freeze({
   mutations: "FAMILY",
@@ -8,6 +8,7 @@ const checkedMembers = Object.freeze({
   catalogItems: "FAMILY",
   storageLocations: "FAMILY",
   items: "FAMILY",
+  listedSlabs: "FAMILY",
   importBatches: "FAMILY",
   holds: "FAMILY",
   holdCleanupAuthority: "FAMILY",
@@ -144,7 +145,7 @@ function opaqueType(type) {
 
 export function analyzeInventoryDynamicDispatch({ repoRoot, roots, program, families, sources = [], mutant }) {
   roots ??= enumerateTrackedRoots(repoRoot);
-  program ??= createClassificationProgram(repoRoot, roots);
+  program ??= createTrackedProgram(repoRoot, roots);
   const checker = program.getTypeChecker();
   families ??= resolveInventoryFamilies(program, repoRoot);
   const diagnostics = [];

@@ -115,7 +115,7 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
   const withheld: ReadonlySet<string> = new Set(EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS);
   for (const [n, account, role] of members) {
     await insert(auth, "auth_identity_user_memberships", {
-      membership_id: id("mem", n),
+      membership_id: id("mbr", n),
       user_id: id("usr", n),
       account_id: account,
       role_key: role,

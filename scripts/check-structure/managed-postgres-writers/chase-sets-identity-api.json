@@ -1,0 +1,24 @@
+{
+  "dir": "bounded-contexts/identity/features/accounts/api/identity-api",
+  "holds": "The native Identity routes read what a person is called and prefers, what they agreed to, their account and where it has things sent, who belongs to it or is asked to, which keys they have and who has access, and how many founder numbers are taken.",
+  "manifest": "7e6f3f39741ffa7217a844cb853bea6b0bcc83f221b9dfff721fe9fdfeb72eb1",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "consumers": {
+    "src/accounts.rs": "3d9c30a92d81d81b9fc930f6b11c986fceb0e56daeb42027b0255eec8b852097",
+    "src/addresses.rs": "3b9f2dc179fcc62127d3f72060b726c0e93891ff719b8970aba71b40a4bd7447",
+    "src/api_keys.rs": "510b0ca5110b6e14a3c4e542cacbadd6b38a4e4dea33c4a4ad231e818cb239f4",
+    "src/cohort.rs": "17ca4d1daa432d00799c805688a2ee615673fb9a1f9cdef7eb9f72cc73a04134",
+    "src/consents.rs": "7ae473e24749941dee4b76e80455779654d30904cef49fc5d7d8fa78f90db649",
+    "src/display.rs": "96455e68c7b832fb566674aedc16deeb4a5276091817845ff6c25400eb61ca91",
+    "src/history.rs": "4b9e528fe3b313e02d0970bb8399deeeff9d96cb075856fc7f5c26e2706e2ab5",
+    "src/hub.rs": "22869acf7be8fdbc53a1edb1b070e50e3651b89c26b05b9b6dd03d37344f147d",
+    "src/incumbent_tests.rs": "025869367bb6eb3e44af0f4d2aeff35298746c7eec2db0ffa4a8dcf4e7c1c76e",
+    "src/invitations.rs": "1a6b656362817f538fd031ca0413209ee706530acbd64d8378a7917c54232c10",
+    "src/lib.rs": "27d376d9b16ea1155d4a9af09e2e3cb3da18456a71d5f07157a0267caf95ce36",
+    "src/list.rs": "318ecedfcbfcfc9449430dc3811fae8d6ce79c3604ac2233783fd3a67cdbb184",
+    "src/memberships.rs": "a6be3367e5d1ce0ad263681862f887ef508f75436fe9ce0102286295f8816d6a",
+    "src/preferences.rs": "aac094515350cb4ef62e7a25c1e7c37a2fd39f88cea46dccc347f890292b9771",
+    "src/routes.rs": "60031d905af8b67bda80bc7b94169e0ca284e017a4cc1cc821521d1b83a07277",
+    "src/users.rs": "e2874fb52442ad10b3680b9a5f250e3c12a5f3c0fc2b4d343aa682cefd58c84d"
+  }
+}

@@ -11,9 +11,9 @@ pod. In staging and previews it answers the contexts `nativeApiContexts` names i
 
 In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
-1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, a concurrency
-   conflict 409 `conflict`, anything else 500 `internal_error`. The shape is
-   `{"error":{"code","message"}}`.
+1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, unless it says that
+   no branch handles a value. A concurrency conflict is 409 `conflict`, and anything else 500
+   `internal_error`. The shape is `{"error":{"code","message"}}`.
 2. Request logging, metrics and the trace context.
 3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
    connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
@@ -33,9 +33,9 @@ In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
 
 Here, for a route this host owns (`src/native.rs`):
 
-1. The relay layer matches method and path. A path with a dot segment, an empty segment, a trailing
-   slash or a backslash is never native. An escape is native in a parameter only, and only as
-   `encodeURIComponent` writes it.
+1. The relay layer matches method and path, and for some routes a query value or whether a header is
+   there. A path with a dot segment, an empty segment, a trailing slash or a backslash is never
+   native. An escape is native in a parameter only, and only as `encodeURIComponent` writes it.
 2. Logging, metrics and the trace context.
 3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
    a write from another site (403), and an answer takes at most 30 seconds.
@@ -126,10 +126,11 @@ What the host's login needs whichever context it answers. A context's own README
 4. With `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`, in the database of each context it answers, `SELECT` on
    `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
-   `event_projection_recovery_markers` and `event_subscription_checkpoints`. There and in the contexts it
-   also reads, `SELECT` on `event_store_events` and `USAGE` on
-   `event_store_events_global_position_seq`. Where one is missing, a read waits for the checkpoint as
-   without the setting, and its log line says `handledEventWaits.queryFailed=true`. That holds for the
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`. There, in the contexts it
+   also reads, and in Auth, Identity and Platform Operations where a projection reads their events,
+   `SELECT` on `event_store_events` and `USAGE` on `event_store_events_global_position_seq`. Where one
+   is missing, a read waits for the checkpoint as without the setting, and its log line says
+   `handledEventWaits.queryFailed=true`. That holds for the
    sequence on PostgreSQL 16, which refuses to read it, and on 18, which answers null as for a store
    without events: the host asks for the right first, and without it leaves the append fence alone.
    For a source it has no address of, a read waits for the checkpoint too, and nothing failed.
