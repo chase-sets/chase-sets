@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/fulfillment/features/shipments/api/fulfillment-api",
-  "holds": "The native Fulfillment routes hold the append of a seller's change to a shipment with the receipt of its key, that of how an account or a guest ships, and an operator's change of which labels a seller may make, both under the advisory locks of the TypeScript. They read the shipments an account is sent and sends, packing slips, what needs the seller, how an account ships, what comes back to a facility, who is an operator, and what a seller still has to ship.",
+  "holds": "The native Fulfillment routes hold the append of a seller's change to a shipment with the receipt of its key, those of a list a seller picks from and of what a facility took in, that of how an account or a guest ships, and an operator's change of which labels a seller may make, the last two under the advisory locks of the TypeScript. They read the shipments an account is sent and sends, packing slips, what needs the seller, how an account ships, what comes back to a facility, who is an operator, and what a seller still has to ship.",
   "manifest": "4b8d9d16332f1f7b73e68528a9b1cb5edd5f23d5bdc0101de02af14b9f30395c",
   "through": [
     "chase-sets-api-mounts",
