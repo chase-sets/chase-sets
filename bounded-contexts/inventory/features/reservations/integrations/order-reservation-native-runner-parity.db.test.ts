@@ -1553,6 +1553,22 @@ it.skipIf(!config)(
         await shipped("q-after");
         console.info("q: an unread time hands back");
 
+        // An item's change and a hold of it that say no reason, as earlier
+        // releases stored them, still count.
+        await stocked("u1", 3);
+        await change("u1", "adjusted", { quantityDelta: 1, reason: " " }, {});
+        await checkoutHold("u1", "u1", 1, { reason: "" });
+        await created("u1", [asked("u1", "u1", 3), asked("u1b", "u1", 1)]);
+        const unsaid = await size();
+        await both("u");
+        expect(await told(unsaid)).toEqual([
+          "item.stock-authority-claimed itm_u1",
+          "hold.placed " + derived("u1"),
+          "reservation.confirmed rsv_u1",
+          "reservation.rejected rsv_u1b",
+        ]);
+        console.info("u: a blank reason changes nothing");
+
         // Lost recovery markers and blocked streams: both replay every shipment
         // and take nothing out twice. The native replay stops at an unread time
         // until the fact is corrected.
@@ -1679,6 +1695,8 @@ it.skipIf(!config)(
         "q-taken=1",
         "q-after=applied 116 0",
         "q-after-incumbent=0",
+        "u=applied 117 1",
+        "u-incumbent=1",
         "r-steps=reset,recovery stalled",
         "r-incumbent=Projection group 'inventory.inventory-order-dispatch-workflow' cannot complete rebuild with blocked streams.",
         'r-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
