@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -508,6 +508,51 @@ describeDb("invocation-owned browser recovery with the real Marketplace clamp", 
     }
   });
 
+  it("ends a sync that could not pause everything when its time runs out, and the seller puts its listings back", async () => {
+    const services = runtimes();
+    const { listings } = services.marketplace;
+    const input = await prepare(services);
+    const { runId } = await create(input, services);
+    const siblingId = `lst_${randomUUID()}`;
+    await ownedRecoveryListing(pools.marketplace, services.marketplace, { ...input, listingId: siblingId }, 1);
+    await drainLocalProjectionHandlerSets("channels", pools.channels, services.channels.projectors);
+    const panelInput = { accountId: demoIdentitySeedIds.accountId, connectionId: input.connectionId };
+    const runInput = { ...panelInput, runId, expectedRevision: 0 };
+    await services.channels.manualSync.retryClamp(runInput, browserRecoveryContext);
+    expect((await listings.loadListingState(input.listingId)).status).toBe("paused");
+
+    // The seller puts one Listing back on sale by hand, so trying again cannot finish.
+    await listings.publishListing(
+      { accountId: panelInput.accountId, listingId: siblingId, idempotencyKey: "synthetic-seller-republish" },
+      browserRecoveryContext,
+    );
+    await expect(services.channels.manualSync.retryClamp(runInput, browserRecoveryContext)).rejects.toMatchObject({
+      code: "inbound-clamp-recovery",
+    });
+    expect(await services.channels.manualSync.readPanel(panelInput)).toMatchObject({
+      attentionReason: "recovery",
+      actions: ["retry-clamp"],
+    });
+
+    const { leaseExpiresAt } = (await services.channels.tcgplayerCsv.readRun(runId))!;
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(leaseExpiresAt) + 1_000 });
+    try {
+      await expect(services.channels.outboundSync.recoverExpiredClaimedOperations()).resolves.toBe(1);
+      await drainLocalProjectionHandlerSets("channels", pools.channels, services.channels.projectors);
+      const ended = await services.channels.manualSync.readPanel(panelInput);
+      expect(ended).toMatchObject({ run: { state: "abandoned" }, attentionReason: null, listingsPaused: true });
+      expect(ended.actions).toEqual(expect.arrayContaining(["compose", "resume-listings"]));
+
+      await expect(
+        services.channels.manualSync.resumeListings(panelInput, browserRecoveryContext),
+      ).resolves.toMatchObject({ listingsPaused: false });
+      expect((await listings.loadListingState(input.listingId)).status).toBe("active");
+      expect((await listings.loadListingState(siblingId)).status).toBe("active");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses an interrupted existing run and an authoritative sibling absent from the read model before authoring work", async () => {
     const services = runtimes();
     const input = await prepare(services);
@@ -568,6 +613,7 @@ async function ownedRecoveryListing(
   pool: PgTransactionalPool,
   services: MarketplaceServices,
   input: BrowserRecoveryFixtureInput,
+  capacityVersion: "no_stream" | number = "no_stream",
 ) {
   const accountId = demoIdentitySeedIds.accountId;
   await pool.query(
@@ -579,7 +625,7 @@ async function ownedRecoveryListing(
   await pool.query(
     `INSERT INTO marketplace_supply_items
     (item_id,account_id,catalog_catalog_item_id,product_id,selected_options,graded_card,storage_location_id,total_quantity,acquisition_cost_amount,last_stream_version,updated_at)
-    VALUES ($1,$2,'cat_owned_recovery','cat_owned_recovery::','[]'::jsonb,NULL,'loc_owned_recovery',2,NULL,1,now())`,
+    VALUES ($1,$2,'cat_owned_recovery','cat_owned_recovery::','[]'::jsonb,NULL,'loc_owned_recovery',2,NULL,1,now()) ON CONFLICT DO NOTHING`,
     [input.inventoryItemId, accountId],
   );
   const evidenceRequirements = {
@@ -680,7 +726,7 @@ async function ownedRecoveryListing(
   );
   await createPostgresEventStore({ pool }).appendToStream({
     streamId: `marketplace.inventory-listing-capacity-${input.inventoryItemId}`,
-    expectedVersion: "no_stream",
+    expectedVersion: capacityVersion,
     context: browserRecoveryContext,
     events: [
       {

@@ -110,14 +110,9 @@ async function engage(
       // Resume re-drives the same deterministic pause: a committed pause replays its receipt with zero appends,
       // an uncommitted one appends at the observed version, and any other writer's change conflicts.
       const observedVersion = candidate.observedStreamVersion ?? candidate.streamVersion;
-      const pause = await pauseOnce(listings, input, candidate.listingId, observedVersion, context);
-      if (
-        pause.kind === "paused" &&
-        (await markPendingEngaged(pool, input, candidate.listingId, observedVersion, pause.version)) === 1
-      ) {
+      if (await pausePending(pool, listings, input, candidate.listingId, observedVersion, context)) {
         clampedListingCount += 1;
       } else {
-        if (pause.kind === "unsafe") await markRecovery(pool, input, candidate.listingId, observedVersion);
         recoveryListingIds.add(candidate.listingId);
       }
       continue;
@@ -137,16 +132,11 @@ async function engage(
     }
 
     await insertPendingClamp(pool, input, candidate);
-    const pause = await pauseOnce(listings, input, candidate.listingId, candidate.streamVersion, context);
-    if (
-      pause.kind !== "paused" ||
-      (await markPendingEngaged(pool, input, candidate.listingId, candidate.streamVersion, pause.version)) !== 1
-    ) {
-      if (pause.kind === "unsafe") await markRecovery(pool, input, candidate.listingId, candidate.streamVersion);
+    if (await pausePending(pool, listings, input, candidate.listingId, candidate.streamVersion, context)) {
+      clampedListingCount += 1;
+    } else {
       recoveryListingIds.add(candidate.listingId);
-      continue;
     }
-    clampedListingCount += 1;
   }
 
   const recoveryListingCount = Math.max(
@@ -160,6 +150,50 @@ async function engage(
     clampedListingCount,
     recoveryListingCount,
   };
+}
+
+/**
+ * Pauses the Listing of a pending row and reports whether this run now holds it. When the Listing changed first, the
+ * row is let go, so the next try reads the Listing again and pauses it at its new version, if it is still on sale.
+ */
+async function pausePending(
+  pool: PgQueryable,
+  listings: MarketplaceChannelInboundClampListings,
+  input: MarketplaceChannelInboundClampInput,
+  listingId: string,
+  observedVersion: number,
+  context: EventStoreContext,
+): Promise<boolean> {
+  let conflicted = false;
+  const watched: MarketplaceChannelInboundClampListings = {
+    publishListing: listings.publishListing,
+    readAuthoritativeListing: listings.readAuthoritativeListing,
+    pauseListing: async (...pauseParams) => {
+      try {
+        return await listings.pauseListing(...pauseParams);
+      } catch (error) {
+        conflicted = (error as { code?: unknown } | null)?.code === "concurrency_conflict";
+        throw error;
+      }
+    },
+  };
+  let pause = await pauseOnce(watched, input, listingId, observedVersion, context);
+  if (conflicted) {
+    // The same attempt from another request may have paused it a moment ago. Asked again once the stream is past the
+    // observed version, a second conflict proves that this attempt neither paused the Listing nor ever can.
+    const sale = await readSale(listings, input.accountId, listingId);
+    const moved = sale.kind !== "unreadable" && sale.version > observedVersion;
+    conflicted = false;
+    pause = moved ? await pauseOnce(watched, input, listingId, observedVersion, context) : { kind: "unknown" };
+    if (conflicted) {
+      await deletePendingClamp(pool, input, listingId, observedVersion);
+      return false;
+    }
+  }
+  if (pause.kind === "paused")
+    return (await markPendingEngaged(pool, input, listingId, observedVersion, pause.version)) === 1;
+  if (pause.kind === "unsafe") await markRecovery(pool, input, listingId, observedVersion);
+  return false;
 }
 
 /** A recovery may have released the attempt while its pause was still on the way. A pause that landed is owned again. */
@@ -607,6 +641,20 @@ async function insertPendingClamp(
       candidate.streamVersion,
       candidate.updatedAt,
     ],
+  );
+}
+
+async function deletePendingClamp(
+  pool: PgQueryable,
+  input: MarketplaceChannelInboundClampInput,
+  listingId: string,
+  observedVersion: number,
+) {
+  await pool.query(
+    `DELETE FROM marketplace_channel_inbound_clamps
+      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4
+        AND state='pending' AND observed_stream_version=$5`,
+    [input.accountId, input.connectionId, input.runId, listingId, observedVersion],
   );
 }
 

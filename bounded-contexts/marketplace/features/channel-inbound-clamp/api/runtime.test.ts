@@ -158,10 +158,61 @@ describe("marketplace-channel-inbound-clamp keyed pause and release convergence"
       kind: "recovery",
       clampedListingCount: 0,
     });
-    expect(world.clamp()).toMatchObject({ state: "recovery" });
+    expect(world.clamp()).toBeNull();
+    // The next try finds the Listing off sale. It still belongs to the other writer.
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 0 });
+    expect(world.clamp()).toBeNull();
     expect(world.writes).toEqual(["foreign-pause@1"]);
     await expect(runtime.recover(input(), context)).resolves.toMatchObject({ examinedListingCount: 0 });
     expect(world.listings.publishListing).not.toHaveBeenCalled();
+  });
+
+  it("pauses a Listing on the next try when it changed before the first pause", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.changeBeforeNextPause();
+
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({
+      kind: "recovery",
+      clampedListingCount: 0,
+      recoveryListingCount: 1,
+    });
+    expect(world.stream).toMatchObject({ version: 2, status: "active" });
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+    expect(world.clamp()).toMatchObject({ state: "engaged", observed: 2, paused: 3 });
+    await expect(runtime.recover(input(), context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect(world.stream).toMatchObject({ status: "active" });
+  });
+
+  it("keeps its own pause when a conflict only hid that it had landed", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("SET state='engaged'");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+    world.listings.pauseListing.mockRejectedValueOnce(
+      Object.assign(new Error("synthetic lost append race"), { code: "concurrency_conflict" }),
+    );
+
+    await expect(runtime.engage(input(), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+    expect(world.clamp()).toMatchObject({ state: "engaged", observed: 1, paused: 2 });
+  });
+
+  it("keeps a Listing in recovery when it changed after its pause landed, however often it is tried", async () => {
+    const world = clampWorld();
+    const runtime = createMarketplaceChannelInboundClampRuntime(world.pool as never, world.listings as never);
+    world.crashOn("SET state='engaged'");
+    await expect(runtime.engage(input(), context)).rejects.toThrow("synthetic crash");
+    world.restart();
+    world.foreignPause();
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(runtime.engage(input(), context)).resolves.toMatchObject({
+        kind: "recovery",
+        clampedListingCount: 0,
+      });
+      expect(world.clamp()).toMatchObject({ state: "recovery", observed: 1 });
+    }
   });
 
   it("puts back a pause that landed before a crash recorded it", async () => {
@@ -276,6 +327,7 @@ function clampWorld() {
   const crashes = new Set<string>();
   let lossKind: "pause" | "publish" | null = null;
   let receiptsUnreadable = false;
+  let changeFirst = false;
   let crashed = false;
   const trip = (point: string) => {
     if (crashed) throw new Error("synthetic crash: process is down");
@@ -293,6 +345,10 @@ function clampWorld() {
     const key = params.idempotencyKey ?? "";
     if (receiptsUnreadable)
       throw Object.assign(new Error("synthetic unreadable receipt"), { code: "history_incomplete" });
+    if (kind === "pause" && changeFirst) {
+      changeFirst = false;
+      stream.version += 1;
+    }
     const receipt = receipts.get(key);
     if (receipt !== undefined) return { listingId: LISTING, version: receipt };
     if (params.expectedVersion !== stream.version)
@@ -360,6 +416,11 @@ function clampWorld() {
       row = { ...row, state: "engaged", paused: Number(parameters[4]) };
       return { rows: [], rowCount: 1 };
     }
+    if (sql.startsWith("DELETE FROM marketplace_channel_inbound_clamps")) {
+      if (row?.state !== "pending" || row.observed !== parameters[4]) return { rows: [], rowCount: 0 };
+      row = null;
+      return { rows: [], rowCount: 1 };
+    }
     if (sql.includes("SET state='recovery'")) {
       if (!row || row.state === "released" || (row.observed !== parameters[4] && row.paused !== parameters[4]))
         return { rows: [], rowCount: 0 };
@@ -408,6 +469,9 @@ function clampWorld() {
     },
     restoreReceipts: () => {
       receiptsUnreadable = false;
+    },
+    changeBeforeNextPause: () => {
+      changeFirst = true;
     },
     crashOn: (point: string) => crashes.add(point),
     restart: () => {

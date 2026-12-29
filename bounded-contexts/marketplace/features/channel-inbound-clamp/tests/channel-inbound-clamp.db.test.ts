@@ -612,9 +612,12 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     const services = createMarketplaceServices(pools.marketplace);
     await seedActiveListing(pools.marketplace, services, "lst_partial_a", "itm_partial");
     await seedActiveListing(pools.marketplace, services, "lst_partial_b", "itm_partial");
+    let sellerWrites = 0;
     const pauseListing: typeof services.listings.pauseListing = async (params, eventContext) => {
-      if (params.listingId === "lst_partial_b") {
-        throw Object.assign(new Error("synthetic concurrent seller write"), { code: "concurrency_conflict" });
+      if (params.listingId === "lst_partial_b" && sellerWrites === 0) {
+        sellerWrites += 1;
+        await commandListing(pools.marketplace, services, "lst_partial_b", { type: "PauseListing", reason: "seller" });
+        await commandListing(pools.marketplace, services, "lst_partial_b", publishListingCommand);
       }
       return services.listings.pauseListing(params, eventContext);
     };
@@ -649,10 +652,60 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
         [input.connectionId, input.runId],
       ),
     ).resolves.toMatchObject({
-      rows: [
-        { listing_id: "lst_partial_a", state: "engaged" },
-        { listing_id: "lst_partial_b", state: "recovery" },
-      ],
+      rows: [{ listing_id: "lst_partial_a", state: "engaged" }],
+    });
+
+    await expect(clamp.engage(input, context)).resolves.toEqual({
+      kind: "engaged",
+      requestedListingCount: 1,
+      affectedListingCount: 2,
+      clampedListingCount: 2,
+      recoveryListingCount: 0,
+    });
+    expect((await services.listings.loadListingState("lst_partial_b")).status).toBe("paused");
+    const [owner] = await readOwners(pools.marketplace, "lst_partial_b");
+    expect(owner).toMatchObject({
+      state: "engaged",
+      paused_stream_version: await streamVersion(pools.marketplace, "lst_partial_b"),
+    });
+
+    await expect(clamp.recover(input, context)).resolves.toMatchObject({ kind: "released", heldListingCount: 0 });
+    expect((await services.listings.loadListingState("lst_partial_a")).status).toBe("active");
+    expect((await services.listings.loadListingState("lst_partial_b")).status).toBe("active");
+  });
+
+  it("does not claim a Listing its seller paused just before the sync could", async () => {
+    const services = createMarketplaceServices(pools.marketplace);
+    await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+    let paused = false;
+    const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+      ...services.listings,
+      pauseListing: async (params, eventContext) => {
+        if (!paused) {
+          paused = true;
+          await commandListing(pools.marketplace, services, params.listingId, {
+            type: "PauseListing",
+            reason: "seller",
+          });
+        }
+        return services.listings.pauseListing(params, eventContext);
+      },
+    });
+
+    await expect(clamp.engage(rebuildRun, context)).resolves.toMatchObject({
+      kind: "recovery",
+      clampedListingCount: 0,
+    });
+    await expect(clamp.engage(rebuildRun, context)).resolves.toMatchObject({
+      kind: "engaged",
+      clampedListingCount: 0,
+      recoveryListingCount: 0,
+    });
+    expect(await readOwners(pools.marketplace, "lst_requested")).toEqual([]);
+    await clamp.recover(rebuildRun, context);
+    expect(await services.listings.loadListingState("lst_requested")).toMatchObject({
+      status: "paused",
+      pauseReason: "seller",
     });
   });
 });

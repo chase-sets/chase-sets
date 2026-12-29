@@ -170,6 +170,11 @@ paused, the file is not handed out, and the download can be tried again. Putting
 listings back needs the listing pages, so during a rebuild they stay paused until it
 is done.
 
+A listing that changed just before it could be paused is paused by the next try. A
+listing the seller put back on sale after the run paused it is not paused again, so
+that run can't be downloaded. It ends at its "Finish by" time; the seller can then put
+the other listings back and prepare a new file.
+
 Paused listings go back on sale when the run is released or its upload is
 cancelled, when the seller puts them back from the same section, or on their own
 within about a minute of the run ending while a paired extension is checking in.
