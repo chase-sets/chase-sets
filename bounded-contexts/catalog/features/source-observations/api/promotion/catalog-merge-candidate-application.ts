@@ -22,7 +22,10 @@ import {
   type CatalogItemEvent,
   type CatalogItemState,
 } from "../../../catalog-items/domain/domain";
-import { resolveCatalogItemDisplayIdentity } from "../../../catalog-items/read-model/display-identity";
+import {
+  catalogItemOwnDisplayIdentity,
+  resolveCatalogItemDisplayIdentity,
+} from "../../../catalog-items/read-model/display-identity";
 import {
   SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
   type SourceObservationState,
@@ -1206,7 +1209,7 @@ async function backfillAppliedCandidateItem(
     .map(({ fieldId, value }) => ({ type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value }));
   if (name) {
     const others = [...cardVariantCommands, ...correctionCommands];
-    correctionCommands.push(...(await renameCommands(ports.deps, target, name, others)));
+    correctionCommands.push(...(await renameCommands(ports.deps, target, baseline, name, others)));
   }
   const correctionEvents = correctionCommands.flatMap((command) => decideCatalogItem(target, command));
   if (events.length === 0 && correctionEvents.length === 0) return { changed: false, ...diagnostic };
@@ -1375,11 +1378,14 @@ function goesByUnreadableName(item: CatalogItemState, nameFieldId: string, curre
 
 /**
  * Renames the Item and publishes the title and subtitle it is now shown by: search, the item page and
- * listings take those from the display identity, not from the metadata. None while no title resolves.
+ * listings take those from the display identity, not from the metadata. An Item that never had one is
+ * shown by the words it was imported with, as its neighbours are, so it keeps that form. One that had
+ * gets its template's words, and is not renamed while no title resolves.
  */
 async function renameCommands(
   deps: CatalogRuntimeDeps,
   target: CatalogItemState,
+  history: readonly StoredEvent[],
   { fieldId, value }: FieldCorrection,
   others: readonly CatalogItemCommand[],
 ): Promise<readonly CatalogItemCommand[]> {
@@ -1393,16 +1399,17 @@ async function renameCommands(
     },
     { type: "SetCatalogItemFieldValue", fieldId: fieldId as FieldId, value },
   ];
-  const identity = await resolveCatalogItemDisplayIdentity(
-    deps.db,
-    composeProposedDisplayIdentityItem({
-      mode: "refresh",
-      catalogItemId: target.id!,
-      commands: [...others, ...renamed],
-      currentItem: promotionCurrentItem(target),
-    }),
-  );
-  if (identity.resolutionStatus !== "resolved") return [];
+  const item = composeProposedDisplayIdentityItem({
+    mode: "refresh",
+    catalogItemId: target.id!,
+    commands: [...others, ...renamed],
+    currentItem: promotionCurrentItem(target),
+  });
+  const hadIdentity = history.some(({ eventType }) => eventType === "catalog.catalog-item.display-identity-resolved");
+  const identity = hadIdentity
+    ? await resolveCatalogItemDisplayIdentity(deps.db, item)
+    : catalogItemOwnDisplayIdentity(item);
+  if (hadIdentity && identity.resolutionStatus !== "resolved") return [];
   return [
     ...renamed,
     {

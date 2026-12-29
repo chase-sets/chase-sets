@@ -2648,9 +2648,19 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.item().title).toEqual(localized(printedName));
     });
 
-    it("stays while the Item has no complete title to show, and its other corrections still apply", async () => {
+    it("stays while an Item shown by a template has no complete title, and its other corrections still apply", async () => {
       const templates: SyntheticDisplayTemplate[] = [syntheticResolvedDisplayTemplate];
       const { fixture } = await arrangeNamed({}, templates);
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "RecordCatalogItemDisplayIdentity",
+          catalogItemId: fixture.item().id!,
+          title: `${printedName} 1`,
+          displayIdentityHash: "synthetic",
+          resolverVersion: 3,
+          resolvedAt: at,
+        }),
+      );
       templates.length = 0;
       fixture.recordObservation(corrected("land"));
 
@@ -2945,11 +2955,18 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
           metadata: { correctedByCandidateId: candidateId },
         })),
       );
-      // Search, the item page and listings take the title and subtitle they show from this fact.
+      // Search, the item page and listings take the title and subtitle they show from this fact. It holds
+      // the Item's own words, as its neighbours are shown by theirs, and claims no Display Template.
       expect(written.at(-1)!.payload).toMatchObject({
         catalogItemId: itemId,
-        title: expect.stringContaining("Fury Sliver"),
-        resolutionStatus: "resolved",
+        languageCode: before.languageCode,
+        title: "Fury Sliver",
+        subtitle: before.subtitle!.values.en,
+        displayTemplateKey: null,
+        displayTemplateTargetKind: null,
+        displayTemplateTargetId: null,
+        resolutionStatus: "degraded",
+        missingTokens: [],
       });
       expect(JSON.stringify(written)).not.toContain(printedName);
       await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
@@ -2961,6 +2978,36 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
         status: "skipped-not-eligible",
       });
       expect(await eventCount()).toBe(events);
+
+      // The display identity job, once it runs, still gives the Item its template's words.
+      await pool.query("UPDATE catalog_item_display_identity_recompute_work SET available_at = now()");
+      await expect(services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 })).resolves.toMatchObject({
+        changed: 1,
+        failed: 0,
+      });
+      expect((await history()).at(-1)!.payload).toMatchObject({
+        title: "Fury Sliver 157",
+        displayTemplateKey: expect.any(String),
+        resolutionStatus: "resolved",
+      });
+    });
+
+    it("gets its template's words when it was already shown by them", async () => {
+      const { itemId, promote, history } = await arrangePublished();
+      await pool.query("UPDATE catalog_item_display_identity_recompute_work SET available_at = now()");
+      await services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 });
+      const shown = (await history()).at(-1)!.payload;
+      expect(shown).toMatchObject({ title: `${printedName} 157`, resolutionStatus: "resolved" });
+      await record(printedInPhyrexian({ unreadable_printed_name: printedName }));
+
+      await expect(promote("job_corrected_name")).resolves.toMatchObject({ status: "promoted" });
+      expect((await history()).at(-1)!.payload).toMatchObject({
+        catalogItemId: itemId,
+        title: "Fury Sliver 157",
+        subtitle: shown.subtitle,
+        displayTemplateKey: shown.displayTemplateKey,
+        resolutionStatus: "resolved",
+      });
     });
 
     it.each(["title", "name field"])("keeps a %s an operator edited, and everything else with it", async (edited) => {
