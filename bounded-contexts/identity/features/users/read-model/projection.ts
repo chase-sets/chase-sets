@@ -20,6 +20,12 @@ type ContactMethodProjection = {
   verifiedAt: string | null;
 };
 
+/**
+ * A contact method belongs to one User. It moves to another only when that
+ * User has verified it and the holder has not. No event takes a contact method
+ * away from its User, so nothing is cleared first: the holder keeps the row
+ * through every statement.
+ */
 async function syncUserEmailLookups(
   db: PgQueryable,
   userId: string,
@@ -31,8 +37,6 @@ async function syncUserEmailLookups(
   }[],
   updatedAt: string,
 ) {
-  await db.query(`DELETE FROM identity_user_emails WHERE user_id = $1`, [userId]);
-
   for (const method of contactMethods.filter((value) => value.type === "email")) {
     await db.query(
       `INSERT INTO identity_user_emails (
@@ -47,7 +51,8 @@ async function syncUserEmailLookups(
        SET user_id = $2,
            contact_method_id = $3,
            is_verified = $4,
-           updated_at = $5`,
+           updated_at = $5
+       WHERE identity_user_emails.user_id = $2 OR ($4 AND NOT identity_user_emails.is_verified)`,
       [normalizeEmail(method.value), userId, method.contactMethodId, method.verifiedAt !== null, updatedAt],
     );
   }
@@ -64,8 +69,6 @@ async function syncUserPhoneLookups(
   }[],
   updatedAt: string,
 ) {
-  await db.query(`DELETE FROM identity_user_phones WHERE user_id = $1`, [userId]);
-
   for (const method of contactMethods.filter((value) => value.type === "phone")) {
     await db.query(
       `INSERT INTO identity_user_phones (
@@ -80,7 +83,8 @@ async function syncUserPhoneLookups(
        SET user_id = $2,
            contact_method_id = $3,
            is_verified = $4,
-           updated_at = $5`,
+           updated_at = $5
+       WHERE identity_user_phones.user_id = $2 OR ($4 AND NOT identity_user_phones.is_verified)`,
       [normalizePhoneNumber(method.value), userId, method.contactMethodId, method.verifiedAt !== null, updatedAt],
     );
   }

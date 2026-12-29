@@ -4,12 +4,14 @@ import { changePassword, type PasswordChangeRefusal } from "../../features/sign-
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
 import { getPasswordCredentialByUserId, upgradePasswordCredentialHash } from "../auth-support/store";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   getBootstrapContext,
   getRequiredContext,
   isFromOwnOrigin,
   jsonWithMutationReceipts,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 
@@ -78,6 +80,8 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       passwordSignInFailureRateLimits.record(c.req.raw, identifierKey);
       return c.json({ error: t("auth.support.apiSupport.passwordRoutes.invalid.email.or.password") }, 401);
     }
+
+    if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
 
     // Transparent migration: a successful verify against a legacy SHA-256 (or
     // older scrypt-cost) hash yields an upgraded, salted hash to persist so the

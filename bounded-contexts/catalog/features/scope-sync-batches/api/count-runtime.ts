@@ -234,6 +234,18 @@ export function createScopeSyncCountRuntime(deps: {
     countSpend: (input: { before?: string; limit?: number }) => deps.store.history(input.limit, input.before),
     reserveBatch: (input: Parameters<ReturnType<typeof createScopeSyncBatchStore>["create"]>[0]) =>
       withPgTransaction(deps.pool, async (tx) => {
+        const batches = createScopeSyncBatchStore(tx);
+        const { planFingerprint, confirmedPreviewAt } = input.preview;
+        if (confirmedPreviewAt) {
+          // Held until commit, and looked up again under it, so confirms at the same moment cannot each start a batch.
+          await batches.lockImportingAgain(planFingerprint, input.context);
+          const started = await batches.findImportingAgain({
+            planFingerprint,
+            previewedAt: confirmedPreviewAt,
+            context: input.context,
+          });
+          if (started) return started;
+        }
         await lockCountHeadroom(tx, deps.store.slot);
         if (await deps.store.allocationConflict(tx)) throw new CountAcquisitionRefused();
         const cacheStore = deps.adapterOptions.cacheStore ? createPgCatalogProviderOptionQueryCacheStore(tx) : null;
@@ -252,7 +264,7 @@ export function createScopeSyncCountRuntime(deps: {
                 throw new CountAcquisitionRefused();
             }
           }
-        return createScopeSyncBatchStore(tx).create(input);
+        return batches.create(input);
       }),
   };
 }

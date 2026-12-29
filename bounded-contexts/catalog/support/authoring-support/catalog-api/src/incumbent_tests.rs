@@ -255,7 +255,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEMS,
             "export const decideCatalogItem:",
             "",
-            0x6baa_22ca_4427_dcc2,
+            0x4a45_c010_6920_6172,
         ),
         (
             ITEM_ROUTES,
@@ -267,19 +267,19 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_RUNTIME,
             "export type BulkPublishCandidateStatus =",
             "\nexport type BulkPublishPreview =",
-            0x92bf_804d_0b19_962f,
+            0xe19e_e96f_361f_6ce7,
         ),
         (
             ITEM_RUNTIME,
             "export function createCatalogItemRuntime(",
             "\nasync function publishBulk(",
-            0x3769_786a_c3e8_947d,
+            0xe43b_a6d1_7baf_eb1b,
         ),
         (
             ITEM_RUNTIME,
             "async function resolveBulkPublishItemIds(",
             "\nasync function removeDraftsBulk(",
-            0x8343_0bf8_9865_f600,
+            0x4941_ff99_6db8_53f2,
         ),
         (
             ITEM_RUNTIME,
@@ -291,7 +291,7 @@ fn the_typescript_is_the_one_this_follows() {
             ITEM_QUERIES,
             "const catalogItemListPageResponseColumns",
             "",
-            0xaa3d_914d_ce85_377f,
+            0x4016_3569_9cdb_8357,
         ),
         (GTINS, "const GTIN_INPUT_LENGTHS", "", 0xdb13_b1b5_cb8f_1a9a),
         (

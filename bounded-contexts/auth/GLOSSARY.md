@@ -188,7 +188,7 @@ An **Operator Scope** (`operations:read`, `operations:write`) lets an agent gran
 
 Notes:
 
-- Operator Scopes map to no permission, so they never widen an HTTP or commerce actor. An operator capability runs only when Identity's operator authority, reading the actor's Membership aggregate, finds an active `platform-admin` membership for the actor's user and account, and then runs with that authority's role permissions.
+- Operator Scopes map to no permission, so they never widen an HTTP or commerce actor. An operator capability runs only when Identity's operator authority, reading the actor's Membership aggregate, finds an active `platform-admin` membership for the actor's user and account, and then runs with that authority's role permissions. On every other path an agent acts only for the account and person that linked it, whatever their role; `actsAsPlatformAdmin` in `@chase-sets/auth-context` answers which of the two applies.
 - Registration accepts them from any client, but no OAuth metadata document, connector package or developer portal advertises them, and authorize refuses any request naming one until operator sign-in adds its own consent gate.
 
 ## Agent Activity Reason

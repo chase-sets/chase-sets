@@ -84,18 +84,19 @@ describe("listCatalogScopeSyncState", () => {
 });
 
 describe("readCatalogScopeSyncUnitState", () => {
-  it("reads a single provider unit's durable state", async () => {
+  it("reads a provider unit's latest durable state under any of its scope keys", async () => {
     const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({
       rows: [{ scope_key: "scope_1", provider_key: "tcgdex", unit_key: "unit_1", state: "settled" }],
     }));
 
     const row = await readCatalogScopeSyncUnitState(
       { query },
-      { scopeKey: "scope_1", providerKey: "tcgdex", unitKey: "unit_1" },
+      { scopeKeys: ["scope_1", "scope_2"], providerKey: "tcgdex", unitKey: "unit_1" },
     );
 
     expect(row?.state).toBe("settled");
-    expect(query.mock.calls[0]?.[1]).toEqual(["scope_1", "tcgdex", "unit_1"]);
+    expect(String(query.mock.calls[0]?.[0])).toContain("ORDER BY catalog_scope_sync_state.updated_at DESC");
+    expect(query.mock.calls[0]?.[1]).toEqual([["scope_1", "scope_2"], "tcgdex", "unit_1"]);
   });
 
   it("returns null when no durable state exists yet (never-synced)", async () => {
@@ -103,7 +104,7 @@ describe("readCatalogScopeSyncUnitState", () => {
 
     const row = await readCatalogScopeSyncUnitState(
       { query },
-      { scopeKey: "scope_1", providerKey: "tcgdex", unitKey: "unit_1" },
+      { scopeKeys: ["scope_1"], providerKey: "tcgdex", unitKey: "unit_1" },
     );
 
     expect(row).toBeNull();

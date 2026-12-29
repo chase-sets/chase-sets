@@ -66,6 +66,11 @@ fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
 }
 
+/// The refusal of a moderation or risk alert action whose page had not shown the latest one.
+fn outdated() -> Response {
+    refusal(StatusCode::CONFLICT, "action_outdated", "Someone took another action on this after you opened the page.")
+}
+
 /// An integration job the API queued (`202` with its `jobId`) and the write's receipt.
 fn queued(id: &str) -> Response {
     let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -146,7 +151,8 @@ fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Resp
 /// Auth's sign-in routes, as far as the sign-in page uses them: `staff@example.test` with `right`
 /// starts a session, `member@example.test` must choose an account first (`sel_1`), and
 /// `limited@example.test` is rate limited. A passkey challenge is `cmd_1`, and a passkey sign-in
-/// with the credential `signed` starts a session.
+/// with the credential `signed` starts a session; Auth has no passkey for `removed`, and `theirs` is
+/// of another email.
 fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
     if *method != Method::POST || !path.starts_with("/api/auth/") {
         return None;
@@ -181,6 +187,8 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/passkeys/challenge" => Json(json!({ "challengeId": "cmd_1", "challenge": "Y2hhbGxlbmdl" })).into_response(),
         "/api/auth/passkeys/sign-in" => match (text("challengeId").as_str(), text("webauthnResponse").as_str()) {
             ("cmd_1", "signed") => started("tok_passkey"),
+            ("cmd_1", "removed") => refusal(StatusCode::UNAUTHORIZED, "passkey_unknown", "No."),
+            ("cmd_1", "theirs") => refusal(StatusCode::UNAUTHORIZED, "passkey_refused", "No."),
             _ => unknown(),
         },
         "/api/auth/phone-code/request" => {
@@ -307,6 +315,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             || cookie.contains("chase_sets_session=queue-down")
             || cookie.contains("chase_sets_session=queue-many")
             || cookie.contains("chase_sets_session=queue-unknown")
+            || cookie.contains("chase_sets_session=queue-missing-field")
         {
             actor(&["catalog.view"])
         } else if cookie.contains("chase_sets_session=projections-operator") {
@@ -883,6 +892,8 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
             "report_count": 2, "reasons": [{ "reason": "counterfeit", "count": 2 }],
             "first_reported_at": "2026-10-28T12:00:00.000Z", "last_reported_at": "2026-10-29T12:00:00.000Z",
             "auto_unlisted_at": null, "last_action": "contact-seller", "last_action_at": "2026-10-29T13:00:00.000Z",
+            "last_action_note": if listing { json!("Asked for <b>proof</b>.") } else { Value::Null },
+            "last_action_by_user_id": if listing { json!("usr_colleague") } else { Value::Null },
         })
     };
     let detail = |kind: &str, id: &str| {
@@ -909,6 +920,7 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         // Nothing about this one answers.
         (_, "/listing/lst_down" | "/listing/lst_down/actions") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         (Method::POST, "/listing/lst_1/actions") if body.contains("No answer") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Overtaken") => outdated(),
         // An answer cut short: the action was saved, and nothing says so.
         (Method::POST, "/listing/lst_1/actions") if body.contains("Cut short") => (StatusCode::OK, "{").into_response(),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
@@ -1357,16 +1369,18 @@ fn support_lookup(reference: &str) -> Response {
 }
 
 /// Platform Operations' risk alerts: a candidate with evidence and a threshold, and an
-/// acknowledged one that is not a candidate, whose payout review is refused. Other actions answer
-/// their receipt.
+/// acknowledged one that is not a candidate, whose payout review is refused. The person signed in
+/// acknowledged it. Other actions answer their receipt.
 fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
     let alert = |id: &str, status: &str, candidate: bool| {
+        let acted = |value: &str| if candidate { Value::Null } else { json!(value) };
         json!({
             "alert_id": id, "account_id": "acc_seller", "alert_kind": "chargeback-velocity", "status": status,
             "severity": "high", "manual_payout_review_candidate": candidate,
             "evidence": { "chargebackCount": 3, "windowDays": "30" }, "threshold": { "minChargebacks": 3 },
             "first_triggered_at": "2026-10-28T12:00:00.000Z", "last_triggered_at": "2026-10-29T12:00:00.000Z",
-            "last_action": null, "last_action_at": null, "last_action_note": null, "last_action_by_user_id": null,
+            "last_action": acted("acknowledge"), "last_action_at": acted("2026-10-29 13:00:00.5+00"),
+            "last_action_note": acted("Known seller."), "last_action_by_user_id": acted("usr_1"),
             "updated_at": "2026-10-29T12:00:00.000Z",
         })
     };
@@ -1390,6 +1404,7 @@ fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
         (Method::POST, "/ral_1/actions") if body.contains("No answer") => {
             refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
         }
+        (Method::POST, "/ral_2/actions") if body.contains("Overtaken") => outdated(),
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1481,8 +1496,17 @@ async fn operator_pages() {
             "/api/catalog/dimensions/bulk-lifecycle/preview",
             json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
         ),
+        // The refused publish: this item has no display template, so Catalog changes nothing.
+        ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
+}
+
+/// Pictures whose files do not load, on the pages that draw one.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    only_reads(&exercise_browser("../scripts/smoke-lost-pictures.mjs", "admin").await, &[]);
 }
 
 /// A refused intake form in a browser, with and without its script: what was typed stays, and the
@@ -1944,6 +1968,20 @@ async fn a_passkey_is_the_pilots_step_and_signs_in_with_its_credential() {
     assert!(html.contains("Passkey sign-in failed."), "{html}");
     let sent = pilot.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/passkeys/sign-in").count();
     assert_eq!(sent, 1);
+
+    // One Auth refuses says why, and the browser is told only of the one Auth doesn't have.
+    for (credential, says) in [
+        ("removed", "We don&#39;t know this passkey. It may have been removed."),
+        ("theirs", "That passkey didn&#39;t work with this email."),
+        ("late", "We couldn&#39;t confirm your passkey. Try again."),
+    ] {
+        let refused = body.replace("webauthnResponse=signed", &format!("webauthnResponse={credential}"));
+        let (status, headers, html) = pilot.send(visitor_post(at, None, &refused)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{credential}");
+        assert!(set_cookies(&headers).is_empty(), "{credential}: {headers:?}");
+        assert!(html.contains(says), "{credential}: {html}");
+        assert_eq!(html.contains("cred_1"), credential == "removed", "{credential}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -2630,6 +2668,13 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         }
         (Method::DELETE, "/cat_used") => refusal(StatusCode::CONFLICT, "invalid_transition", "Only draft items can be removed."),
         (Method::GET, "/cat_box" | "/cat_race") => Json(item(&rest[1..], "active")).into_response(),
+        // One just created: a draft with its id as its title and no blueprint.
+        (Method::GET, "/cat_new") => {
+            let mut new = item("cat_new", "draft");
+            new["title"] = json!("cat_new");
+            new["blueprint"] = Value::Null;
+            Json(new).into_response()
+        }
         // Drafts whose name is not ready to publish, each for its own reason (the id's last word).
         (Method::GET, path) if path.starts_with("/cat_named_") => {
             let (status, missing) = match &path["/cat_named_".len()..] {
@@ -2642,7 +2687,27 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             };
             let mut named = item(&path[1..], "draft");
             named["display_identity_publication"] = json!({ "status": status, "reason_code": null, "missing_tokens": missing,
-                                                            "retryable": status != "current-resolved" });
+                                                            "retryable": status != "current-resolved", "precondition": null });
+            // What it needs first, whatever is said of its name.
+            let needs = |code: &str, fields: Value| json!({ "code": code, "missing_fields": fields });
+            match &path["/cat_named_".len()..] {
+                "bare" => {
+                    named["title"] = json!("cat_named_bare");
+                    named["blueprint"] = Value::Null;
+                    named["display_identity_publication"]["precondition"] = needs("blueprint-missing", json!([]));
+                }
+                "inactive" => named["display_identity_publication"]["precondition"] = needs("blueprint-inactive", json!([])),
+                "filling" => {
+                    named["blueprint"]["blueprintId"] = json!("bpr_fill");
+                    named["field_values"] =
+                        json!([{ "fieldId": "fld_seed_card_number", "fieldName": "Card Number", "value": "25" }]);
+                    named["display_identity_publication"]["precondition"] = needs(
+                        "fields-missing",
+                        json!([{ "field_id": "fld_seed_card_name", "name": "Card Name" }, { "field_id": "fld_set", "name": "Set" }]),
+                    );
+                }
+                _ => {}
+            }
             Json(named).into_response()
         }
         (Method::POST, "/cat_named_ready/publish") => {
@@ -2987,6 +3052,8 @@ fn all_scopes_alias_review_json() -> Value {
 
 const HEALTH: &str = "provider-health:tcgplayer:tcgplayer:mtg:single-card:source-observation-import";
 
+const MISSING_FIELD: &str = "missing-required-field:bp_card:set_a:fld_rarity";
+
 /// One kind's coverage in the queue's answer (`catalogAttentionKindCoverage`).
 fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> Value {
     let more = offset + returned < total;
@@ -2999,7 +3066,9 @@ fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> 
 /// missing (the API marks both commands unavailable). For `queue-many` there are 2,335 alias
 /// candidates and the import jobs could not all be checked, and `kind=alias-candidate&offset=2` is
 /// their second page; for `queue-unknown` nothing was counted but the import jobs could not all be
-/// checked. It cannot be read for `queue-down`; a park whose reason is `refuse` is refused.
+/// checked; for `queue-missing-field` there is one field that 1,412 drafts of a set lack, which the
+/// other answers do not count, as an API of the previous release. It cannot be read for
+/// `queue-down`; a park whose reason is `refuse` is refused.
 fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, headers: &HeaderMap, body: &str) -> Response {
     match (method, rest) {
         (Method::GET, _) if cookie.contains("queue-down") && headers.contains_key("chase-sets-read-after-write") => refusal(
@@ -3062,6 +3131,25 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
                 let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
                     "import-job": coverage(0, false, 0, 20, 0), "alias-candidate": none(20), "stale-scope-sync": none(20) });
                 (vec![], counts, basis, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
+            } else if cookie.contains("queue-missing-field") {
+                let list = "/catalog/catalog-items?status=draft&missingRequiredFields=true&hasSourceReferences=true";
+                let field = json!({
+                    "itemKey": MISSING_FIELD, "kind": "missing-required-field", "severity": "warning",
+                    "titleKey": format!("{q}.item.missingRequiredField.title"),
+                    "titleParams": { "field": "Rarity", "set": "Evolving Skies" },
+                    "detailKey": format!("{q}.item.missingRequiredField.detail"),
+                    "detailParams": { "blueprint": "Trading Card", "count": 1412 },
+                    "providerKey": null, "unitKey": null, "observedAt": "2026-10-24T04:09:09.701000Z",
+                    "resolution": { "intent": "review-missing-field", "mode": "drawer", "labelKey": format!("{q}.action.reviewDrafts"),
+                        "fields": { "fieldId": "fld_rarity", "blueprintId": "bp_card", "setId": "set_a" },
+                        "href": format!("{list}&blueprintId=bp_card&search=Evolving+Skies") },
+                    "secondaryResolutions": [],
+                });
+                let counts = json!({ "total": 1, "bySeverity": { "critical": 0, "warning": 1, "info": 0 } });
+                let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
+                    "import-job": none(20), "alias-candidate": none(20), "stale-scope-sync": none(20),
+                    "missing-required-field": coverage(1, true, 0, 20, 1) });
+                (vec![field], counts, exact, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
             } else if cookie.contains("queue-many") {
                 let counts = json!({ "total": 2336, "bySeverity": { "critical": 1, "warning": 0, "info": 2335 } });
                 let basis = json!({ "total": "lower-bound", "bySeverity": { "critical": "lower-bound", "warning": "lower-bound", "info": "exact" } });
@@ -3225,7 +3313,7 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             "projection_freshness_timeout",
             "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
         ),
-        (Method::GET, "/dimensions/dim_seed") => {
+        (Method::GET, "/dimensions/dim_seed" | "/dimensions/dim_01JZ") => {
             let mut detail = dimension("dim_seed", "active");
             detail["options"] = json!([option("chc_a", "nm", "active", 1), option("chc_b", "lp", "deprecated", 2)]);
             Json(detail).into_response()
@@ -3316,6 +3404,18 @@ fn catalog_api(method: Method, rest: &str, headers: &HeaderMap, body: &str) -> R
             "validation_failed",
             "This draft can't be archived because something published uses it: item \"Booster Box\".",
         ),
+        // An optional field between the required ones, one of which `cat_named_filling` has a value for.
+        (Method::GET, "/blueprints/bpr_fill") => {
+            let mut fill = catalog_blueprint("bpr_fill");
+            let rule = |id: &str, name: &str, required: bool| json!({ "fieldId": id, "fieldName": name, "required": required });
+            fill["field_rules"] = json!([
+                rule("fld_artist", "Artist", false),
+                rule("fld_seed_card_number", "Card Number", true),
+                rule("fld_seed_card_name", "fld_seed_card_name", true),
+                rule("fld_set", "Set", true),
+            ]);
+            Json(fill).into_response()
+        }
         (Method::GET, "/blueprints/bpr_active") => {
             let mut active = catalog_blueprint("bpr_active");
             active["status"] = json!("active");
@@ -3734,14 +3834,20 @@ async fn the_list_asks_the_api_as_admin_web_does_and_pages() {
     assert!(html.contains(r#"href="/catalog/fields""#), "{html}");
 }
 
+/// Where a create sent the browser: the new record's own page, with the write's receipt.
+fn created(headers: &HeaderMap, page: &str) -> String {
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    assert!(to.starts_with(&format!("{page}?afterWrite=")) && to.ends_with("&done=created"), "{to}");
+    to
+}
+
 #[tokio::test]
-async fn a_create_sends_its_drawn_id_and_comes_back_with_the_receipt_and_the_toast() {
+async fn a_create_sends_its_drawn_id_and_opens_the_new_record_with_the_receipt_and_the_toast() {
     let pilot = Pilot::new().await;
     let body = "dimension_id=dim_01JZ&key=size&name=+Size+&description=&value_kind=ordered&option_matching=or-better";
     let (status, headers, _) = pilot.send(post("/catalog/dimensions?status=active", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let to = headers["corten-location"].to_str().unwrap().to_owned();
-    assert!(to.starts_with("/catalog/dimensions?status=active&afterWrite=") && to.ends_with("&done=created"), "{to}");
+    let to = created(&headers, "/catalog/dimensions/dim_01JZ");
     let sent = pilot.catalog_writes().remove(0);
     assert_eq!((sent.method, sent.path.as_str()), (Method::POST, "/api/catalog/dimensions"));
     assert_eq!(
@@ -3753,7 +3859,9 @@ async fn a_create_sends_its_drawn_id_and_comes_back_with_the_receipt_and_the_toa
     let (status, _, html) = pilot.send(get(&to, Some("staff"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(r#"<div id="ui-toast">Dimension created</div>"#), "{html}");
-    assert!(pilot.catalog_calls().last().unwrap().headers.contains_key("chase-sets-read-after-write"));
+    let calls = pilot.catalog_calls();
+    let read = calls.iter().rfind(|call| call.path == "/api/catalog/dimensions/dim_01JZ").unwrap();
+    assert!(read.headers.contains_key("chase-sets-read-after-write"), "{calls:?}");
 }
 
 #[tokio::test]
@@ -3844,6 +3952,11 @@ async fn lifecycle_changes_go_to_their_api_routes_and_a_refusal_is_the_forms_mes
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(html.starts_with(r#"<form class="detail-page__lifecycle" id="catalog-lifecycle""#), "{html}");
     assert!(html.contains("Only a deprecated dimension can be archived."), "{html}");
+    // Without a script the whole page is drawn again, and the browser goes to the refusal in it.
+    let (_, _, html) =
+        pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=archive&status=deprecated", false)).await;
+    let (_, refusal) = html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap_or_else(|| panic!("{html}"));
+    assert!(refusal.split("</div>").next().unwrap().contains("Only a deprecated dimension can be archived."), "{html}");
 
     let writes = pilot.catalog_writes().len();
     let (status, _, html) = pilot.send(post("/catalog/dimensions/dim_seed/lifecycle", "action=delete&status=active", true)).await;
@@ -4037,7 +4150,7 @@ async fn fields_are_created_configured_and_activated() {
     let body = "field_id=fld_01JZ&key=language&name=Language&description=&value_type=string&filterable=on&sortable=on";
     let (status, headers, _) = pilot.send(post("/catalog/fields", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/fields/fld_01JZ");
     let (status, _, _) =
         pilot.send(post("/catalog/fields/fld_seed/edit", "key=language&name=Language&value_type=number", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "without JavaScript a write is a redirect");
@@ -4076,7 +4189,7 @@ async fn categories_are_created_revised_and_published_not_activated() {
     let body = "category_id=ctg_01JZ&key=fire&name=Fire&description=&parent_category_id=&display_order=2";
     let (status, headers, _) = pilot.send(post("/catalog/categories", body, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/categories/ctg_01JZ");
     let body = "key=fire&name=Fire&description=&parent_category_id=&display_order=next";
     let (status, _, _) = pilot.send(post("/catalog/categories/ctg_seed/edit", body, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "without JavaScript a write is a redirect");
@@ -4153,7 +4266,7 @@ async fn components_are_created_and_their_rules_added_and_removed() {
     let (status, headers, _) =
         pilot.send(post("/catalog/components", "component_id=cmp_01JZ&key=back&name=Back&description=", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/components/cmp_01JZ");
 
     // The page: each rule, with what it names, its options and when it applies.
     let (_, _, html) = pilot.send(get("/catalog/components/cmp_seed", Some("staff"))).await;
@@ -4287,7 +4400,7 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
     let (status, headers, _) =
         pilot.send(post("/catalog/blueprints", "blueprint_id=bpr_01JZ&key=lot&name=Lot&description=", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers["corten-location"].to_str().unwrap().ends_with("&done=created"));
+    created(&headers, "/catalog/blueprints/bpr_01JZ");
 
     // The page: its components, its rules folded with what they name, and a draft's openers,
     // which carry the page's receipt.
@@ -4505,6 +4618,9 @@ async fn display_templates_are_listed_created_and_revised_and_a_refused_publish_
     for (uri, body) in posts {
         let (status, headers, _) = pilot.send(post(uri, body, true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        if uri == "/catalog/display-templates" {
+            created(&headers, "/catalog/display-templates/dtp_01JZ");
+        }
         assert!(headers.contains_key("corten-location"), "{uri}");
     }
     let sent = pilot.catalog_writes();
@@ -4549,6 +4665,9 @@ async fn reference_types_are_listed_created_revised_and_bulk_published_and_a_ref
     for (uri, body) in posts {
         let (status, headers, _) = pilot.send(post(uri, body, true)).await;
         assert_eq!(status, StatusCode::NO_CONTENT, "{uri}");
+        if uri == "/catalog/reference-types" {
+            created(&headers, "/catalog/reference-types/rft_01JZ");
+        }
         assert!(headers.contains_key("corten-location"), "{uri}");
     }
     let sent = pilot.catalog_writes();
@@ -4625,7 +4744,7 @@ async fn reference_records_are_created_and_revised_with_attributes_and_relations
     let rows = "relationship_type=publishes&reference_id=ref_tpci&relationship_type=&reference_id=&relationship_type=publishes&reference_id=ref_tpci";
     let (status, headers, _) = pilot.send(post(create, &format!("{base}&attributes={attributes}&{rows}"), true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert!(headers.contains_key("corten-location"));
+    created(&headers, "/catalog/reference-records/ref_01JZ");
     let edit = "type_key=product-line&key=pokemon&name=Pokemon+TCG&description=&attributes=%7B%22sets%22%3A+13%7D&relationship_type=published-by&reference_id=ref_tpci";
     let (status, _, _) = pilot.send(post("/catalog/reference-records/ref_seed/edit", edit, true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
@@ -5042,8 +5161,67 @@ async fn publishing_an_item_says_why_its_name_is_not_ready_and_what_to_do() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(html.contains("because the name buyers see isn") && html.contains(templates), "{html}");
     assert!(!html.contains("Display identity is"), "{html}");
+    // The form is far down the page, so without a script the browser goes to the refusal in it.
+    let focused = |html: &str| {
+        assert_eq!(html.matches(" autofocus").count(), 1, "{html}");
+        html.split_once(r#"<div tabindex="-1" autofocus>"#).unwrap().1.split_once("</div>").unwrap().0.to_owned()
+    };
+    assert!(focused(&html).contains("because the name buyers see isn"), "{html}");
     let (_, _, html) = pilot.send(publish("ready")).await;
-    assert!(html.contains("Catalog Item blueprint must be active before publish."), "{html}");
+    assert!(focused(&html).contains("Catalog Item blueprint must be active before publish."), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_ready/publish", Some("staff"))).await;
+    assert!(!html.contains(" autofocus"), "nothing was refused: {html}");
+}
+
+#[tokio::test]
+async fn a_draft_without_a_blueprint_is_led_to_choose_one_first() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/catalog-items/cat_named_bare";
+    let (status, _, html) = pilot.send(get(at, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let first = "Choose a blueprint first. It decides which details to fill in";
+    assert_eq!(html.matches(first).count(), 2, "on the page and in the publish dialog: {html}");
+    // Choosing it is the page's one main action.
+    let main: Vec<_> = html.split("<button").filter(|b| b.contains("button__primary")).collect();
+    assert!(main.iter().any(|b| b.contains(">Choose a blueprint</button>")), "{html}");
+    assert!(!main.iter().any(|b| b.contains(">Publish</button>")), "{html}");
+    assert!(html.contains(r#"commandfor="item-publish-dialog">Publish</button>"#), "it can still be opened: {html}");
+    assert!(html.contains("Choose a blueprint to see which details to fill in."), "{html}");
+    assert!(!html.contains(">Set Field Value</button>") && !html.contains("No field values"), "{html}");
+    let link = format!(r##"<a href="{at}/blueprint#item-blueprint-dialog">Choose a blueprint</a>"##);
+    assert!(html.contains(&link) && !html.contains("display template"), "{html}");
+    // It has no name yet, so its id is not shown as one.
+    assert!(html.contains(">Untitled item</h1>") && html.contains("<dt>ID</dt><dd>cat_named_bare</dd>"), "{html}");
+    // The publish form drawn again, with the script, says the same.
+    let (_, _, form) = pilot.send(form_get(&format!("{at}/publish"), "", true)).await;
+    assert!(form.contains(&link) && form.contains("Check again</button>") && !form.contains(">Publish</button>"), "{form}");
+}
+
+#[tokio::test]
+async fn a_drafts_page_names_what_its_blueprint_still_asks_for() {
+    let pilot = Pilot::new().await;
+    let at = "/catalog/catalog-items/cat_named_filling";
+    let (status, _, html) = pilot.send(get(at, Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    // The required ones first, without the one that has a value.
+    let labels =
+        ["Add Card Name</button>", "Add Set</button>", "Add Artist</button>"].map(|label| html.find(label).expect(label));
+    assert!(labels.is_sorted() && !html.contains("Add Card Number"), "{labels:?}: {html}");
+    assert!(html.contains(r#"<input type="hidden" name="field_id" value="fld_seed_card_name">"#), "{html}");
+    assert_eq!((html.matches(">Required</span>").count(), html.matches(">Optional</span>").count()), (2, 1), "{html}");
+    // The publish dialog leads to the same fields.
+    assert!(html.contains("Fill in these details first:"), "{html}");
+    for (field, name) in [("fld_seed_card_name", "Card Name"), ("fld_set", "Set")] {
+        let link = format!(r##"<a href="{at}/fields?field_id={field}#item-field-dialog">{name}</a>"##);
+        assert!(html.contains(&link), "{link}: {html}");
+    }
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_named_inactive", Some("staff"))).await;
+    assert!(html.contains(r#"<a href="/catalog/blueprints/bpr_card">Open the blueprint</a>"#), "{html}");
+    // With nothing in the way, or when nobody can say, Publish is there.
+    for (id, offered) in [("ready", true), ("outdated", true), ("silent", true), ("untemplated", false), ("inactive", false)] {
+        let (_, _, form) = pilot.send(form_get(&format!("/catalog/catalog-items/cat_named_{id}/publish"), "", true)).await;
+        assert_eq!(form.contains(">Publish</button>"), offered, "{id}: {form}");
+    }
 }
 
 #[tokio::test]
@@ -5228,9 +5406,9 @@ async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read(
     assert_eq!((&sent[1]["expectedVersion"], &sent[1]["lines"]), (&json!(4), &json!([])));
 }
 
-/// The item and what contains it wait for the write. What it contains is read from the write's own
-/// stream and its names are not written here: a receipt on either would hold the page for all of
-/// Catalog's projections.
+/// Only the item waits for the write. What it contains is read from the write's own stream, and its
+/// names and what contains it are not written here (an item cannot contain itself): a receipt on any of
+/// them would hold the page for projections the write has nothing for.
 #[tokio::test]
 async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_the_catalog() {
     let pilot = Pilot::new().await;
@@ -5246,9 +5424,9 @@ async fn a_saved_items_page_reads_its_contents_without_waiting_for_the_rest_of_t
         let read = reads.iter().find(|c| c.path.ends_with(path)).unwrap_or_else(|| panic!("{path}: {reads:?}"));
         read.headers.contains_key("chase-sets-read-after-write")
     };
-    assert!(waits("/items/cat_box") && waits("/contained/cat_box"), "{reads:?}");
+    assert!(waits("/items/cat_box"), "{reads:?}");
     let names = ["/content-types", "/inclusion-policies", "/items?limit=500&status=active"];
-    for path in ["/containers/cat_box/authoring"].into_iter().chain(names) {
+    for path in ["/containers/cat_box/authoring", "/contained/cat_box"].into_iter().chain(names) {
         assert!(!waits(path), "{path}: {reads:?}");
     }
 }
@@ -5280,21 +5458,21 @@ async fn an_item_is_created_with_its_drawn_id_as_its_english_title() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/catalog/catalog-items", Some("staff"))).await;
     assert!(html.contains(r#"name="item_id" value="cat_"#) && html.contains(r#"name="language_code" value="en""#), "{html}");
-    let (status, headers, _) = pilot
-        .send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja&description=Booster%20box", true))
-        .await;
+    assert!(html.contains("s name comes from those details."), "what comes next is said before Create: {html}");
+    assert!(!html.contains(r#"name="description""#), "a name was typed there; the item's page has it: {html}");
+    let (status, headers, _) =
+        pilot.send(post("/catalog/catalog-items?status=draft", "item_id=cat_new&language_code=ja", true)).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    let to = headers["corten-location"].to_str().unwrap();
-    assert!(to.starts_with("/catalog/catalog-items?status=draft&afterWrite=") && to.ends_with("&done=created"), "{to}");
+    created(&headers, "/catalog/catalog-items/cat_new");
     let sent = pilot.catalog_writes().remove(0);
     assert_eq!(sent.path, "/api/catalog/items");
     assert_eq!(
         sent_json(&sent),
         json!({ "itemId": "cat_new", "languageCode": "ja", "title": { "defaultLocale": "en", "values": { "en": "cat_new" } },
-                "subtitle": null, "description": { "defaultLocale": "en", "values": { "en": "Booster box" } } })
+                "subtitle": null, "description": { "defaultLocale": "en", "values": {} } })
     );
-    let (_, _, html) = pilot.send(get("/catalog/catalog-items?done=created", Some("staff"))).await;
-    assert!(html.contains("Catalog item created"), "{html}");
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_new?done=created", Some("staff"))).await;
+    assert!(html.contains("Catalog item created") && html.contains(">Untitled item</h1>"), "{html}");
 }
 
 #[tokio::test]
@@ -5347,6 +5525,10 @@ async fn each_bulk_operation_previews_through_its_own_api_route() {
     let (_, _, html) = pilot.send(form_get("/catalog/catalog-items/bulk", "action=archive&mode=ids&ids=cat_a", true)).await;
     assert!(html.contains("Bulk Archive Preview") && html.contains("1 ready, 1 blocked."), "{html}");
     assert_eq!(pilot.catalog_writes().remove(0).path, "/api/catalog/items/bulk-lifecycle/preview");
+    // A draft in it is told what to do instead, by the names of the buttons that do it.
+    assert!(html.contains("open it and choose Archive.") && html.contains("choose Remove drafts from selected."), "{html}");
+    let (_, _, list) = pilot.send(get("/catalog/catalog-items", Some("staff"))).await;
+    assert!(list.contains("Remove drafts from selected"), "{list}");
 
     // An edit without the value it takes is the field's message, and the API is not asked.
     let pilot = Pilot::new().await;
@@ -5710,6 +5892,39 @@ async fn the_attention_queue_counts_each_kinds_cohort_and_pages_one_kind() {
         html.contains("<div data-attention-incomplete>") && html.contains("import jobs past the checked snapshot may"),
         "an incomplete zero is unknown work, not the empty state: {html}"
     );
+}
+
+/// Drafts that lack a required field are one line per set and field, with their number and a link
+/// to the list that holds them.
+#[tokio::test]
+async fn the_attention_queue_names_a_required_field_that_a_sets_drafts_lack() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scopes", Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Rarity is missing in Evolving Skies"), "{html}");
+    assert!(html.contains("Trading Card · drafts that can&#39;t be published: 1412"), "{html}");
+    assert!(
+        html.contains(&format!(r#"form="attention-open" name="item" value="{MISSING_FIELD}">Review drafts</button>"#)),
+        "{html}"
+    );
+    assert!(html.contains(r#"data-attention-coverage-kind="missing-required-field""#), "{html}");
+
+    let key = percent_encoding::utf8_percent_encode(MISSING_FIELD, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut req = action_get(&format!("/catalog/scopes/attention/review?item={key}"));
+    req.headers_mut().insert(header::COOKIE, "chase_sets_session=queue-missing-field".parse().unwrap());
+    let (status, _, sheet) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{sheet}");
+    assert!(sheet.contains("Missing field") && sheet.contains("fld_rarity"), "{sheet}");
+    assert!(
+        sheet.contains(r#"href="/catalog/catalog-items?status=draft&amp;missingRequiredFields=true&amp;hasSourceReferences=true&amp;blueprintId=bp_card&amp;search=Evolving+Skies""#),
+        "the sheet links to the drafts: {sheet}"
+    );
+
+    let page = "/catalog/scopes?attention_kind=missing-required-field";
+    let (status, _, html) = pilot.send(get(page, Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let calls: Vec<String> = pilot.calls_to("/api/catalog/attention-queue").into_iter().map(|c| c.path).collect();
+    assert!(calls.iter().any(|path| path.contains("kind=missing-required-field")), "{calls:?}");
 }
 
 #[tokio::test]
@@ -8543,6 +8758,95 @@ async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() 
 }
 
 #[tokio::test]
+async fn an_action_from_a_page_that_has_not_shown_the_latest_one_is_refused_with_who_did_what_and_when() {
+    let pilot = Pilot::new().await;
+    // What the API was told each action's page had shown, `None` where it was told nothing.
+    let shown = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("if-match").map(|at| at.to_str().unwrap().to_owned())).collect()
+    };
+    let field = |seen: &str| format!(r#"<input type="hidden" name="seen" value="{seen}">"#);
+    for (at, action, name, seen, latest, note) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "dismiss",
+            "Dismiss",
+            "2026-10-29T13:00:00.000Z",
+            "usr_colleague chose Contact seller at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.",
+        ),
+        (
+            "/support/risk-alerts/ral_2",
+            "acknowledge",
+            "Acknowledge",
+            "2026-10-29 13:00:00.5+00",
+            "You chose Acknowledge at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Known seller.",
+        ),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        assert!(html.contains(&field(seen)), "{html}");
+        let id = action_id(&html);
+        let send = |seen: &str| {
+            let seen = percent_encoding::utf8_percent_encode(seen, percent_encoding::NON_ALPHANUMERIC);
+            post_as("moderator", at, &format!("action_id={id}&seen={seen}&action={action}&note=Overtaken"), false)
+        };
+
+        // The page had shown no action: the one it is drawn with now is the one it had not.
+        let (status, _, html) = pilot.send(send("none")).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!(
+            "{name} was refused. {latest}, after you opened this page. Read the latest action, then choose again if you still want this one."
+        );
+        assert!(html.contains(&refused), "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+        assert!(html.contains(&note_field(at, "Overtaken")) && html.contains(note), "both notes: {html}");
+        assert!(html.contains(&field(seen)) && action_id(&html) != id, "the next action has seen it: {html}");
+
+        // The latest action is not readable yet, so the page does not name the one before it.
+        let (status, _, html) = pilot.send(send(seen)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!("{name} was refused. Someone took another action on this after you opened the page.");
+        assert!(html.contains(&refused) && !html.contains(latest), "{html}");
+        assert_eq!(
+            shown().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(),
+            [Some(r#""none""#.to_owned()), Some(format!(r#""{seen}""#)),]
+        );
+
+        // A page from before this sends nothing, and what no page made is not sent on.
+        let before = shown().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fine"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(shown()[before..], [None]);
+        for wrong in ["yesterday", "\"", "2026-10-29T13:00:00.000Z\r\nx: y"] {
+            assert_eq!(pilot.send(send(wrong)).await.0, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(shown().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_target_and_an_alert_show_their_latest_action_with_its_note_and_person() {
+    let pilot = Pilot::new().await;
+    for (at, words) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            ["Latest moderation action: contact seller", "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.", "Chosen by: usr_colleague"],
+        ),
+        ("/support/reported-content/review/rev_1", ["contact seller at", "No note was added.", "Chosen by: Unknown person"]),
+        ("/support/risk-alerts/ral_2", ["Latest action: Acknowledge at", "Note: Known seller.", "Chosen by: You"]),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        for text in words {
+            assert!(html.contains(text), "{text}: {html}");
+        }
+    }
+    let (_, _, html) = pilot.send(get("/support/risk-alerts/ral_1", Some("moderator"))).await;
+    assert!(!html.contains("Chosen by") && !html.contains("No note"), "nothing was done yet: {html}");
+    assert!(html.contains(r#"<input type="hidden" name="seen" value="none">"#), "{html}");
+}
+
+#[tokio::test]
 async fn a_target_read_after_an_action_that_is_not_readable_yet_is_read_without_it_and_says_so() {
     let pilot = Pilot::new().await;
     let at = format!("/support/reported-content/listing/lst_1?afterWrite={}", fresh_receipt());
@@ -9492,6 +9796,7 @@ fn sync_preview(ready: bool) -> Value {
         "status": if ready { "ready" } else { "blocked" },
         "confirmAllowed": ready,
         "counts": { "scopes": 2, "readyScopes": if ready { 2 } else { 1 }, "blockedScopes": if ready { 0 } else { 1 }, "providerUnits": 3 },
+        "alreadyImportedScopes": 1,
         "providerUnitTotals": { "tcgdex": 2, "scrydex": 1 },
         "providerRequestEstimates": { "tcgdex": 40, "scrydex": null },
         "samples": [{
@@ -9516,9 +9821,9 @@ fn sync_batch(status: &str) -> Value {
         "batchId": "ssb_1", "status": status, "fastNoOp": false, "circuitOpenProviders": if status == "running" { json!(["scrydex"]) } else { json!([]) },
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
-            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 2, "skippedProviderUnitCount": 2 },
             { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 3, "skippedProviderUnitCount": 1 }
         ],
     })
 }
@@ -9545,7 +9850,13 @@ fn sync_batches_api(method: &Method, rest: &str, headers: &HeaderMap, body: &str
         (Method::POST, "/preview") if body.contains(r#""mode":"ids","scopeRecordIds":[]"#) => {
             refusal(StatusCode::BAD_REQUEST, "invalid_request", "Selection is empty.")
         }
-        (Method::POST, "/preview") => Json(sync_preview(!body.contains("scp_x"))).into_response(),
+        (Method::POST, "/preview") => {
+            let mut preview = sync_preview(!body.contains("scp_x"));
+            if body.contains(r#""importAgain":true"#) {
+                preview["importAgain"] = json!(true);
+            }
+            Json(preview).into_response()
+        }
         (Method::POST, "/confirm") if body.contains(r#""planFingerprint":"stale""#) => {
             refusal(StatusCode::CONFLICT, "scope_sync_batch_stale_preview", "The preview is stale.")
         }
@@ -9610,6 +9921,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
     // Why the failed unit ended, and no stale reason on one that is running again.
     assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
     assert!(!html.contains("earlier-attempt-reason"), "{html}");
+    // A scope whose units were all imported before says so, and one skipped in part says how many.
+    assert_eq!(html.matches("Skipped: already imported, so no provider was asked.").count(), 1, "{html}");
+    assert!(html.contains("1 of 3 provider units were already imported and skipped."), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -9675,6 +9989,7 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
         (sent.path.as_str(), body["planFingerprint"].as_str()),
         ("/api/catalog/scope-sync-batches/confirm", Some("plan_abc"))
     );
+    assert!(body.get("importAgain").is_none(), "an ordinary batch skips what is already imported: {body}");
 
     // A blocked preview: its blockers, no Confirm. A stale confirm is the banner, the form kept.
     let blocked = form
@@ -9703,6 +10018,35 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &down, false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     assert!(html.contains("could not run the scope sync batch command"), "{html}");
+}
+
+#[tokio::test]
+async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chosen() {
+    let pilot = Pilot::new().await;
+    let form = "intent=preview&selectionMode=ids&scopeRecordIds=scp_paf,scp_sv1";
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", form, false)).await;
+    assert!(html.contains("1 of 2 scopes are already imported and will be skipped. The estimates still count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    assert!(!html.contains(r#"type="hidden" name="importAgain""#), "{html}");
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert!(body.get("importAgain").is_none(), "{body}");
+
+    // Chosen, the preview says it, the box stays checked, and Confirm carries the choice.
+    let again = format!("{form}&importAgain=true");
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &again, false)).await;
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!(body["importAgain"], json!(true));
+    assert!(html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true" checked"#), "{html}");
+    assert!(html.contains(r#"type="hidden" name="importAgain" value="true""#), "{html}");
+    // The time of the preview goes along, so a second press of Confirm is not a second import.
+    assert!(html.contains(r#"type="hidden" name="previewedAt" value="2026-10-31T12:00:00.000Z""#), "{html}");
+    let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc&previewedAt=2026-10-31T12:00:00.000Z");
+    let (status, _, _) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &confirm, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!((&body["importAgain"], &body["planFingerprint"]), (&json!(true), &json!("plan_abc")));
+    assert_eq!(body["previewedAt"], "2026-10-31T12:00:00.000Z");
 }
 
 #[tokio::test]
@@ -10699,6 +11043,9 @@ async fn commercial_terms_lists_the_published_schedule_and_the_active_and_schedu
     }
     let order: Vec<usize> = ["Business 2099", "Vault override", "Business 2026"].iter().map(|l| html.find(l).unwrap()).collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "in the home read's order: {order:?}");
+    // The status is a word on the page, never the code the API keeps it as.
+    assert_eq!(html.matches(">Active</span>").count(), 3, "{html}");
+    assert!(!html.contains(">active<"), "{html}");
     let reads: Vec<_> = pilot.calls_to(TERMS_API).into_iter().map(|c| c.path).collect();
     assert!(reads.iter().any(|p| p == "/api/commercial-terms/home"), "{reads:?}");
     assert!(!reads.iter().any(|p| p.contains("/schedules?") || p.contains("/agreements?")), "no list reads: {reads:?}");
@@ -10720,13 +11067,15 @@ async fn a_terms_sheet_compares_and_revises_and_the_old_addresses_open_it() {
     );
     assert!(html.contains(r#"value="revise-schedule""#) && html.contains(r#"value="cts_next""#), "{html}");
     assert!(html.contains("No revisions recorded yet."), "{html}");
+    assert!(html.contains("<dd>Active</dd>") && html.contains("<dd>Business</dd>"), "{html}");
 
     let (status, _, html) = pilot.send(get("/commerce/terms?agreement=cag_1", Some("terms-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
         "Compare with published seller terms",
         "Account override",
-        "agreement.created \u{b7} active",
+        "<dd>Active</dd>",
+        "Created \u{b7} Active",
         "Changed by usr_ops",
         r#"value="425""#,
     ] {
@@ -11880,6 +12229,21 @@ fn daily_surface(location: &str, scope: Option<&str>) -> Response {
                 { "key": "observation.replay", "state": "available", "blockers": [] }]
         }
     });
+    // `creditUnits=first` is a set whose Scrydex unit was never imported beside a free one, and `creditUnits=only`
+    // one with nothing else to sync: a sync of the set is refused for it, so the read leaves it unselected.
+    if location.contains("creditUnits=") {
+        let sync = &mut surface["readModel"]["catalogSync"];
+        sync["preview"]["estimate"]["creditConsumingProviders"] = json!([]);
+        let scrydex = json!({ "providerKey": "scrydex", "unitKey": "scrydex:pokemon:card", "displayName": "Scrydex cards",
+            "profileVersion": "2", "role": "supplementary", "requirement": "optional", "selected": false,
+            "needsCreditLimit": true, "eligibility": "eligible", "blockers": [] });
+        if location.contains("creditUnits=only") {
+            sync["preview"]["units"] = json!([scrydex]);
+            sync["action"] = json!({ "key": "scope.sync", "state": "blocked", "blockers": ["unit-selection-required"] });
+        } else {
+            sync["preview"]["units"].as_array_mut().unwrap().push(scrydex);
+        }
+    }
     // The candidate's detail sheet's lines (set apart, as one `json!` holding them passes its recursion limit).
     let candidate = &mut surface["readModel"]["mergeCandidateReview"]["rows"][0];
     candidate["conflicts"]["messages"] = json!(["Rarity differs between sources."]);
@@ -12135,7 +12499,7 @@ fn sync_run() -> Response {
             "cancelled": 0, "stale": 0 }, "providerTargets": { "completed": 1, "total": 2 } },
         "childJobs": [
             { "providerKey": "tcgplayer", "unitKey": "tcgplayer:pokemon:card", "displayName": "Pokemon singles",
-              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "attached-to-child-payload", "errorMessage": null },
+              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "reused-settled-child-job", "errorMessage": null },
             { "providerKey": "lorcast", "unitKey": "lorcast:pokemon:card", "displayName": "Lorcast cards",
               "childJobId": null, "status": "failed", "syncRunLinkState": "child-enqueue-failed", "errorMessage": "No profile." }
         ] }))
@@ -12180,6 +12544,8 @@ fn daily_command(method: &Method, path: &str, body: &str) -> Option<Response> {
             let selected = &sent["scope"]["providerParticipation"]["selectedUnitKeys"];
             if selected.as_array().is_none_or(Vec::is_empty) {
                 refusal(StatusCode::BAD_REQUEST, "invalid_scope", "Select at least one provider unit to sync.")
+            } else if selected.to_string().contains("scrydex:") {
+                refusal(StatusCode::CONFLICT, "credit_limit_required", "Preview a scope sync batch to import them.")
             } else {
                 let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
                 let headers = [("chase-sets-commit-position", "42".to_owned()), ("chase-sets-commit-receipt", receipt)];
@@ -12866,6 +13232,43 @@ async fn each_provider_command_sends_the_apis_path_and_lands_on_the_page() {
     assert!(main_of(&html).contains(r#"role="status""#), "{html}");
 }
 
+/// Several profiles of a provider can carry the same version, so each profile command names the
+/// profile the page showed, and the page's address stays its working set.
+#[tokio::test]
+async fn each_profile_command_names_the_profile_its_form_was_drawn_from() {
+    let pilot = Pilot::new().await;
+    let at = "profileVersion=2026.07.13&unitKey=tcgplayer%3Apokemon%3Acard";
+    let (status, _, html) = pilot.send(get(&format!("/catalog/providers/tcgplayer?{at}"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let action = |form: &str| {
+        let start = format!(r#"action="/catalog/providers/tcgplayer/{form}?"#);
+        let found = html.find(&start).unwrap_or_else(|| panic!("the {form} form: {html}"));
+        html[found + r#"action=""#.len()..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    for form in ["refresh", "jobs/job_9"] {
+        assert!(!action(form).contains("profileKey"), "{}", action(form));
+    }
+
+    let confirm = "confirm%3Aprovider-profile.deprecate%3Atcgplayer%3A2026.07.13";
+    let lifecycle = format!("operation=deprecate&profileVersion=2026.07.13&confirmation={confirm}");
+    let forms = [
+        ("draft", "clone", "sourceProfileVersion=2026.07.13&targetProfileVersion=next"),
+        ("lifecycle", "deprecate", lifecycle.as_str()),
+        ("sections/basics", "sections/basics", "profileVersion=2026.07.13&sectionFingerprint=sha256%3Abasics-read"),
+        ("evidence", "sections/migration-evidence", "profileVersion=2026.07.13&migrationEvidenceText=Replayed"),
+        ("activate", "activate", "profileVersion=2026.07.13"),
+    ];
+    for (form, _, body) in forms {
+        let (status, headers, html) = pilot.send(post(&action(form), body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{form}: {html}");
+        let landed = headers[header::LOCATION].to_str().unwrap();
+        assert!(landed.contains("unitKey=tcgplayer%3Apokemon%3Acard") && !landed.contains("profileKey"), "{form}: {landed}");
+    }
+    let api = "/api/catalog/source-observations/provider-profiles/tcgplayer/2026.07.13";
+    let named = forms.map(|(_, command, _)| format!("{api}/{command}?profileKey=pokemon-card"));
+    assert_eq!(provider_writes(&pilot), named);
+}
+
 #[tokio::test]
 async fn a_refused_provider_command_is_the_page_again_with_its_reason() {
     let pilot = Pilot::new().await;
@@ -12934,7 +13337,10 @@ async fn provider_detail_draws_validation_readiness_and_its_activation_decision(
     assert!(html.contains("Activation decision is blocked"), "{html}");
     let evidence = html.find(r#"data-catalog-validation-evidence-form="true""#).unwrap();
     let form = &html[html[..evidence].rfind("<form").unwrap()..evidence + html[evidence..].find("</form>").unwrap()];
-    assert!(form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13""#), "{form}");
+    assert!(
+        form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#),
+        "{form}"
+    );
     // Only the text and the fixture run: Catalog stamps the time, the author and the fingerprints.
     assert!(!form.contains("migrationRecordedAt") && !form.contains("migrationFingerprint"), "{form}");
     assert!(form.contains("required") && !form.contains("disabled"), "{form}");
@@ -14125,6 +14531,12 @@ async fn each_command_sends_the_apis_body_and_lands_on_the_working_set() {
     assert_eq!(scope["providerParticipation"]["selectedUnitKeys"], json!(["tcgplayer:pokemon:card"]));
     assert_eq!(scope["providerParticipation"]["excludedUnitKeys"], json!(["lorcast:pokemon:card"]));
     assert_eq!(scope["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_sv1" }));
+    assert!(sent.get("importAgain").is_none(), "{sent}");
+    let again = format!("{body}&importAgain=true&previewedAt=2026-12-28T10:00:00Z");
+    let other = Pilot::new().await;
+    other.send(post(&format!("/catalog/integrations/catalog-sync?{at}"), &again, false)).await;
+    let sent: Value = serde_json::from_str(&daily_writes(&other)[0].body).unwrap();
+    assert_eq!((&sent["importAgain"], &sent["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
 
     // The page it lands on says so, and reads after the write.
     let before = pilot.calls.lock().unwrap().len();
@@ -14182,6 +14594,29 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains(r#"data-catalog-sync-run-id="run_1""#) && html.contains("Parent sync run run_1"), "{html}");
     assert!(html.contains(r#"data-catalog-sync-run-child="lorcast:pokemon:card""#) && html.contains("No child job"), "{html}");
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
+    assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    // A provider that spends credits is imported only in a batch, which has a credit limit: its preview is one press
+    // away, also on the page a refused sync lands on. Importing again stays the operator's choice there.
+    let refused = "productDomain=pokemon&referenceKind=expansion&scopeRecordId=sr_sv1&units=scrydex%3Apokemon%3Acard\
+        &selected=scrydex%3Apokemon%3Acard";
+    let (status, _, refused) = pilot.send(post("/catalog/integrations/catalog-sync?providerKey=tcgplayer", refused, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert!(refused.contains("Preview a scope sync batch to import them."), "{refused}");
+    for page in [&html, &refused] {
+        let batch = page.split("data-catalog-sync-credit-batch").nth(1).and_then(|rest| rest.split("</form>").next());
+        let batch = batch.unwrap_or_default();
+        for field in [
+            r#"name="scopeRecordIds" value="sr_sv1""#,
+            r#"type="checkbox" name="importAgain" value="true""#,
+            r#"name="intent" value="preview""#,
+        ] {
+            assert!(batch.contains(field), "{field}: {page}");
+        }
+        assert!(!batch.contains(r#"type="hidden" name="importAgain""#) && !batch.contains("checked"), "{batch}");
+    }
+    let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+    assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
     // The scope's state, read with the scope the surface names; Retry provider only for the failed unit.
     let state = pilot.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/catalog-sync-scope/state")).cloned().unwrap();
     let sent: Value = serde_json::from_str(&state.body).unwrap();
@@ -14205,6 +14640,48 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!html.contains("data-catalog-sync-run-id"), "{html}");
 }
+
+#[tokio::test]
+async fn a_unit_the_sync_would_be_refused_for_starts_unchecked_with_its_reason() {
+    let pilot = Pilot::new().await;
+    let reason = "Spends credits and isn't imported with its current setup. Import it in a batch.";
+    let tag = |html: &str, mark: &str| {
+        let at = html.find(mark).unwrap_or_else(|| panic!("{mark}"));
+        html[html[..at].rfind('<').unwrap()..].split('>').next().unwrap().to_owned()
+    };
+    let load = async |credits: &str| {
+        let (status, _, html) =
+            pilot.send(get(&format!("/catalog/integrations?providerKey=tcgplayer{credits}"), Some("staff"))).await;
+        assert_eq!(status, StatusCode::OK);
+        let start = html.find(r#"data-catalog-primary-workbench-command="scope.sync""#).expect("the sync's form");
+        let form = html[start..].split("</form>").next().unwrap().to_owned();
+        (html, form)
+    };
+    let scrydex = r#"name="selected" value="scrydex:pokemon:card""#;
+    let tcgplayer = r#"name="selected" value="tcgplayer:pokemon:card""#;
+
+    // Start as the page draws it syncs the rest of the set. The unit can still be checked: it may be imported by then.
+    let (html, form) = load("&creditUnits=first").await;
+    assert!(form.contains(&reason.replace('\'', "&#39;")) || form.contains(reason), "{form}");
+    let (left_out, kept) = (tag(&form, scrydex), tag(&form, tcgplayer));
+    assert!(!left_out.contains("checked") && !left_out.contains("disabled"), "{left_out}");
+    assert!(left_out.contains("aria-describedby"), "{left_out}");
+    assert!(kept.contains("checked") && !kept.contains("aria-describedby"), "{kept}");
+    assert!(!tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+
+    // With no other unit there is nothing this form can start, and the batch is the way on.
+    let (html, form) = load("&creditUnits=only").await;
+    assert!(tag(&form, scrydex).contains("disabled"), "{form}");
+    assert!(tag(&form, r#"type="submit""#).contains("disabled"), "{form}");
+    assert!(html.contains("data-catalog-sync-credit-batch"), "the batch is still offered");
+    assert!(!html.contains("Unit selection required"), "a step the form does not offer");
+
+    // An imported unit, or a read that does not say, stays as the read selected it, with no reason.
+    let (_, form) = load("").await;
+    assert!(tag(&form, tcgplayer).contains("checked") && !form.contains("Import it in a batch"), "{form}");
+}
+
 #[tokio::test]
 async fn a_merge_candidate_is_ignored_or_deferred_with_admin_webs_reason() {
     let pilot = Pilot::new().await;
@@ -15506,7 +15983,12 @@ async fn a_profile_section_is_drawn_from_its_workspace_and_saved_over_the_stored
         html[at..at + html[at..].find("</details>").unwrap()].to_owned()
     };
     let basics = section("basics");
-    assert!(basics.contains(r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13""#), "{basics}");
+    assert!(
+        basics.contains(
+            r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#
+        ),
+        "{basics}"
+    );
     assert!(basics.contains(r#"name="profileVersion" value="2026.07.13""#), "{basics}");
     assert!(basics.contains(r#"name="sectionFingerprint" value="sha256:basics-read""#), "{basics}");
     assert!(basics.contains(r#"name="displayName" value="TCGplayer Pokemon Cards" required"#), "{basics}");

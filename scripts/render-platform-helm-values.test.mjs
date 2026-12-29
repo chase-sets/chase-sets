@@ -342,6 +342,14 @@ describe("render platform Helm values", () => {
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
+    // Reads wait only for the events their projections handle on staging alone.
+    expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+      "false",
+    );
+    expect(staging.components["platform-api"].envOverrides.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toBe("true");
+    expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
+      "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+    );
     for (const filename of [
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/helm/platform/runtime-values.json",
@@ -413,6 +421,20 @@ describe("render platform Helm values", () => {
 
   it("keeps generated values current", () => {
     expect(() => syncPlatformHelmValues({ repoRoot, check: true })).not.toThrow();
+  });
+
+  it("keeps registration closed, the sign-up limit and the shared limits in production", () => {
+    const { components } = parseYaml(readChartFiles(["values.production.yaml"])[0]);
+    const api = Object.fromEntries(components["platform-api"].env.map(({ name, value }) => [name, value]));
+    expect(api).toMatchObject({
+      ADMIN_REGISTRATION_ENABLED: "false",
+      CATALOG_ASSET_STORAGE_KIND: "s3",
+      CHASE_SETS_RATE_LIMIT_AUTH_REGISTER_IP_MAX: "30",
+      CHASE_SETS_TRUST_FORWARDED_HEADERS: "true",
+      REALTIME_STREAM_LIMITER: "postgres",
+    });
+    expect(componentEnvValue(components["platform-worker"], "CATALOG_ASSET_STORAGE_KIND")).toBe("s3");
+    expect(componentEnvValue(components["platform-worker"], "WORKER_MAX_CONCURRENT_RUNNERS")).toBe("5");
   });
 
   it("pins the disposable preview database to the PostgreSQL 18 pgvector mirror", () => {
@@ -861,7 +883,7 @@ describe("render platform Helm values", () => {
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
     // Staging lists production's groups first, in the same order, with the payment page still in its place among
-    // them, then its own two steps.
+    // them, then its own three steps.
     const stagingShared = doksStagingNativeProjectionGroups.filter((group) => group !== "payment-page");
     expect(doksProductionNativeProjectionGroups).not.toContain("payment-page");
     expect(doksStagingNativeProjectionGroups[doksStagingNativeProjectionGroups.indexOf("policy-payments") - 1]).toBe(
@@ -874,7 +896,11 @@ describe("render platform Helm values", () => {
     expect(stagingShared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
       "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence," +
         "wallets,cart-picture,listing-picture,policy-terms,seller-evidence," +
-        "channel-catalog,channel-stock,channel-listing,channel-state,support-return",
+        "channel-catalog,channel-stock,channel-listing,channel-state,support-return," +
+        "fraud-alert,order-email,payout-email,payment-email,refund-email," +
+        "shipment-email,support-email,waitlist-email,alert-notify," +
+        "hold-reaction,scoring-reaction,moderate-review,moderate-listing," +
+        "moderate-profile,founder-number,founders-window,payout-hold",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
@@ -1052,7 +1078,11 @@ describe("render platform Helm values", () => {
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
-      envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true", CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" },
+      envOverrides: {
+        PROJECTION_INLINE_APPLY_ENABLED: "true",
+        CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
+      },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
         limits: { cpu: "1", memory: "1536Mi" },

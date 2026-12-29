@@ -759,7 +759,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "runtime.ts",
             RUNTIME,
-            "80558a430251794aa9368f329abefc812e05be09a36fb64f32e3ac3f48d167b3",
+            "a5575a2d814ac7845e442b5a8957fc1662bfb3b1a243438d837363adf10b033e",
         ),
         (
             "contracts.ts",

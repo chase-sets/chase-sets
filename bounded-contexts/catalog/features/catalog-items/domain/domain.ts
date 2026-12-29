@@ -637,9 +637,24 @@ export const decideCatalogItem: AggregateDecider<CatalogItemState, CatalogItemCo
       requireCreatedItem(state);
       assert(state.status === "draft", "Only draft items can be published.");
       assert(state.blueprintId !== null, "Items require a blueprint before publish.");
-      assertCurrentPublicationDisplayIdentity(state, command.displayIdentity);
+      const displayIdentity = assertCurrentPublicationDisplayIdentity(state, command.displayIdentity);
 
       return [
+        // An item made by hand has its own id for a title. Everyone who shows it learns its name from this
+        // event, before it is on sale. An item with a title of its own is left as it is.
+        ...(resolveCatalogItemTitle(state) === state.id
+          ? [
+              {
+                type: "catalog.catalog-item.display-identity-resolved" as const,
+                data: normalizeDisplayIdentityResolvedData({
+                  ...displayIdentity,
+                  type: "RecordCatalogItemDisplayIdentity",
+                  title: displayIdentity.resolvedTitle,
+                  subtitle: displayIdentity.resolvedSubtitle,
+                }),
+              },
+            ]
+          : []),
         {
           type: "catalog.catalog-item.published",
           data: {
@@ -1037,7 +1052,7 @@ function requireCreatedItem(state: CatalogItemState): void {
 function assertCurrentPublicationDisplayIdentity(
   state: CatalogItemState,
   evidence: CatalogItemPublicationDisplayIdentityEvidence | undefined,
-): void {
+): CatalogItemPublicationDisplayIdentityEvidence {
   assert(evidence?.readiness === "current-resolved", "Catalog Item requires a current resolved display identity.");
   assert(evidence.catalogItemId === state.id, "Catalog Item display identity belongs to a different item.");
   assert(
@@ -1078,6 +1093,7 @@ function assertCurrentPublicationDisplayIdentity(
       JSON.stringify([...state.categoryIds].sort((left, right) => left.localeCompare(right))),
     "Catalog Item display identity category inputs are outdated.",
   );
+  return evidence;
 }
 
 function assertCatalogItemCanBeModified(state: CatalogItemState): void {

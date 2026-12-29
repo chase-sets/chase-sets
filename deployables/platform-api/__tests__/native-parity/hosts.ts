@@ -11,7 +11,7 @@ import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgr
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
-import type { PlatformApiContextName } from "../../src/config";
+import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
 import type { ParityConfig } from "./config";
 import type { ContextUrls, Databases } from "./databases";
@@ -19,7 +19,7 @@ import type { ContextUrls, Databases } from "./databases";
 /** The name both hosts are called by. */
 export const publicHost = "api.test";
 
-/** How long a read waits for the projections it names, on both hosts. */
+/** How long a read waits for the projections it names, on both hosts. Some routes have limits of their own. */
 export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
 
 /** Where both hosts say the photos of a listing are. */
@@ -42,6 +42,8 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     port: 6182,
   });
   const processorGateway = createFakePaymentProcessorGateway();
+  const delivery = { baseUrl: photos, allowLocal: false };
+  const noFiles = () => Promise.reject(new Error("photos are not kept here"));
   const runtime = createPlatformApiHost({
     pools,
     hostPorts: {
@@ -49,7 +51,8 @@ export function composeTypeScriptApi(urls: ContextUrls) {
       processorGateway,
       paymentProcessorPublicConfiguration: processorGateway.getPublicConfiguration(),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
-      listingPhotoDelivery: { baseUrl: photos, allowLocal: false },
+      listingPhotoDelivery: delivery,
+      listingPhotoStorage: { getObject: noFiles, putObject: noFiles, publicDelivery: delivery },
       searchEmbeddingConfig,
     },
   });
@@ -64,7 +67,7 @@ export function composeTypeScriptApi(urls: ContextUrls) {
 export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = false) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
   const app = buildPlatformApiApp(runtime, {
-    readConsistency: { ...patience, handledEventsOnly },
+    readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
         linkedPlatformAuthorizations: (

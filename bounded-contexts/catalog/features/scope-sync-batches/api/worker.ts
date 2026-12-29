@@ -19,6 +19,8 @@ export type ClaimedScopeSyncBatchUnit = Readonly<{
   budget: ScopeSyncBatchBudget;
   context: EventStoreContext;
   attemptCount?: number;
+  /** When the operator confirmed importing again; absent on an ordinary batch. */
+  importAgainSince?: string;
 }>;
 
 export type ScopeSyncBatchWorkerRepository = Readonly<{
@@ -56,6 +58,8 @@ export function createScopeSyncBatchWorker(deps: {
         : await deps.enqueueCatalogSyncRun({
             scope: claim.plan.scope,
             context: claim.context,
+            creditLimitApplied: true,
+            ...(claim.importAgainSince === undefined ? {} : { importAgainSince: claim.importAgainSince }),
             ...(claim.attemptCount === undefined
               ? {}
               : {

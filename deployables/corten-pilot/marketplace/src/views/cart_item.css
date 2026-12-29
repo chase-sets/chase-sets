@@ -472,6 +472,15 @@
 .bar-actions :is(a, button) {
   min-width: min(100%, 8rem);
 }
+.bar-said {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.875rem;
+}
+/* With nothing to say it takes no row of its own, and is there to be read out once it has. */
+.bar-said:has(> [hidden]) {
+  position: absolute;
+}
 .savings {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

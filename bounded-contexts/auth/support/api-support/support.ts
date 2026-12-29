@@ -242,6 +242,13 @@ export function createPermissionGuard(permission: string): MiddlewareHandler<Aut
   };
 }
 
+/** The answer, on every way of signing in, once the caller has proved who they are and that User is suspended. */
+export function userUnavailable() {
+  return {
+    error: { code: "user_unavailable", message: t("auth.support.apiSupport.socialLoginRoutes.user.unavailable") },
+  };
+}
+
 export function createOwnedUserDisplayName(contactValue: string) {
   return contactValue.includes("@") ? contactValue.split("@")[0] : contactValue;
 }

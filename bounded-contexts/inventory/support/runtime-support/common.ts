@@ -1,4 +1,5 @@
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type InventoryStorageLocationId = TypedUlid<"loc">;
 export type InventoryHoldId = TypedUlid<"hld">;
@@ -40,7 +41,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new InventoryDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new InventoryDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeLabel(value: string): string {

@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
@@ -11,7 +12,6 @@ import {
   formatGrantableRoleKeys,
   parseGrantableRoleKey,
   parseRoleKey,
-  PLATFORM_ADMIN_ROLE_KEY,
   type GrantableRoleKey,
   type RoleAssignmentAuthority,
   type RoleKey,
@@ -26,7 +26,7 @@ function canManageMembership(
   actor: IdentityApiEnv["Variables"]["actor"],
   membership: Readonly<{ user_id: string; account_id: string }>,
 ) {
-  return !actor || actor.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor.accountId === membership.account_id;
+  return !actor || actsAsPlatformAdmin(actor) || actor.accountId === membership.account_id;
 }
 
 /** Changing, removing or restoring a member also needs a role at least as high as theirs. */
@@ -238,7 +238,7 @@ export function membershipRoutes(
     const actor = c.var.actor;
     const { search, status, limit, offset, accountId } = c.req.query();
     // Anyone but a platform admin lists exactly their account's memberships; search and the account filter are staff's.
-    const scoped = actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY;
+    const scoped = actor && !actsAsPlatformAdmin(actor);
     const result = await services.listMemberships({
       ...(scoped ? { accountId: actor.accountId } : { search, accountId: accountId?.trim() || undefined }),
       status,

@@ -68,6 +68,19 @@ export function accept(event, form, parts, challenges, email) {
 }
 
 /**
+ * Asks the browser to stop offering a passkey Auth does not have, such as one removed on the security
+ * page. A browser that cannot do that goes on offering it.
+ * @param {string} credentialId the refused sign-in's own
+ */
+export function forget(credentialId) {
+  const passkeys = /** @type {any} */ (window).PublicKeyCredential;
+  passkeys?.signalUnknownCredential?.({ rpId: location.hostname, credentialId }).catch(() => {});
+}
+
+/**
+ * The passkey's user id is random. A device keeps one passkey per site and user id, so with an id that
+ * stays the same, such as the email, a new passkey takes the place of the one Auth still lists.
+ *
  * @param {SubmitEvent} event @param {HTMLFormElement} form @param {Parts} parts
  * @param {string} challenges @param {string} email @param {string} name
  */
@@ -78,7 +91,7 @@ function create(event, form, parts, challenges, email, name) {
       publicKey: {
         challenge: bytes(issued.challenge),
         rp: { name: "Chase Sets" },
-        user: { id: new TextEncoder().encode(email), name: email, displayName: name || email },
+        user: { id: crypto.getRandomValues(new Uint8Array(32)), name: email, displayName: name || email },
         pubKeyCredParams: [
           { type: "public-key", alg: -7 },
           { type: "public-key", alg: -257 },

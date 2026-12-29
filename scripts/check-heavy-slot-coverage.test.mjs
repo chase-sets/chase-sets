@@ -524,31 +524,18 @@ const inheritedOwnerWaivers = Object.freeze({
   "scripts/check-structure/brand-foil-sites.test.mjs": "brand-foil checks do not spawn the guard",
   "scripts/check-structure/brand-mark-representations.test.mjs": "icon checks do not spawn the guard",
   "scripts/check-structure/browser-e2e-disclosure-guard.test.mjs": "disclosure fixture does not spawn the guard",
-  "scripts/check-structure/channels-context-foundation.test.mjs":
-    "channels partition checks invoke only workspaceScriptNames, not the guarded CLI",
   "scripts/check-structure/provider-scope-picker-shape-guard.test.mjs":
     "provider shape fixture does not spawn the guard",
   "scripts/check-structure/regenerate-lockfile-bound-artifacts.test.mjs":
     "regenerator fixture does not spawn the guard",
+  "scripts/check-structure/rust-postgres-client-rule.test.mjs":
+    "imports only the managed Postgres guard's file listing; it never runs the guarded command",
   "scripts/digitalocean-platform-config.test.mjs": "workspace fixture does not spawn the guard",
   "scripts/discovery-suggestion-parity-scope.test.mjs":
     "scope fixtures mention the managed Postgres guard only as an input path; they do not spawn it",
   "scripts/identity-creation-position-guard.test.mjs": "position fixture does not spawn the guard",
   "scripts/ordering-test-profile.test.mjs": "workspace fixture does not spawn the guard",
   "scripts/process.test.mjs": "process helper does not spawn a guarded child",
-  "scripts/provider-browser-boundary-scope.test.mjs":
-    "scope test reads the boundary sources as text and spawns only the selector, never a guarded entrypoint",
-  "scripts/provider-browser-install-timeout.test.mjs":
-    "installer fixtures inject spawn and signals; hosted-controls is inspected, never executed",
-  "scripts/provider-object-disposition/browser-boundary/install-ci.test.mjs":
-    "browser fixture does not spawn the guard",
-  "scripts/provider-object-disposition/browser-boundary/installation-cycle.test.mjs":
-    "browser fixture does not spawn the guard",
-  "scripts/provider-object-disposition/browser-boundary/ownership-controls.test.mjs":
-    "browser fixture does not spawn the guard",
-  "scripts/provider-object-disposition/test-window-browser-admission.test.mjs":
-    "browser fixture does not spawn the guard",
-  "scripts/provider-object-disposition/test-window-main.test.mjs": "browser fixture does not spawn the guard",
   "scripts/run-e2e-suite.test.mjs": "suite test does not spawn a guarded child",
   "scripts/run-workspaces.test.mjs": "workspace test owns its child admission",
   "scripts/stripe-embed-uat.test.mjs": "global setup tests only exercise disabled or refused UAT before admission",
@@ -604,7 +591,7 @@ test("every script test that reaches a real heavy-slot acquisition is a declared
   const candidates = deriveInheritedOwnerCandidates();
   const classification = classifyInheritedOwnerCandidates(candidates);
   // Discovery's parity scope test and the static check test name the managed Postgres guard as a path.
-  assert.equal(candidates.length, 33);
+  assert.equal(candidates.length, 26);
   assert.equal(inheritedOwnerScriptTests.length, 6);
   assert.deepEqual(classification, {
     unclassified: [],

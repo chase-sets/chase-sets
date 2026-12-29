@@ -1,5 +1,6 @@
 use super::{
     Endpoints, Error, Projection, Session,
+    clock::Clock,
     lease::fenced,
     member::{Boxed, Member},
     source::Source,
@@ -14,7 +15,7 @@ pub use chase_sets_bounded_context_runtime::{
 };
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use std::num::NonZeroU16;
-use std::time::Instant;
+use tokio_postgres::types::ToSql;
 
 /// The longest stream id a retry accepts, in bytes.
 pub const STREAM_ID_LIMIT: usize = 512;
@@ -81,13 +82,13 @@ pub(super) async fn retry_on(
     if stream.is_empty() || stream.len() > STREAM_ID_LIMIT {
         return WorkerLeaseWork::Drained(Err(Error::Identity));
     }
-    let mut target = match open(session, active, member).await {
+    let clock = Clock::new(config.pass_timeout);
+    let mut target = match open(session, active, member, &clock).await {
         Ok(t) => t.with_source(source),
         Err(e) => return WorkerLeaseWork::Drained(Err(e)),
     };
-    let started = Instant::now();
-    let r = tokio::time::timeout(
-        config.pass_timeout,
+    let r = tokio::time::timeout_at(
+        clock.backstop(),
         retry_blocked_stream(
             &mut target,
             BlockedStreamRetry {
@@ -104,14 +105,14 @@ pub(super) async fn retry_on(
             },
             stream,
             active,
-            async |from, limit| source.stream(stream, from, limit).await,
+            async |from, limit| clock.read(source.stream(stream, from, limit)).await?,
             |e: &Fact| {
                 let kind = e.kind.as_str();
                 config.event_types.contains(&kind) && !member.unhandled.contains(&kind)
             },
             |err| classify(&config, err),
             // Stop between events at half the pass deadline, as recovery does.
-            || started.elapsed() < config.pass_timeout / 2,
+            || clock.elapsed() < config.pass_timeout / 2,
         ),
     )
     .await;
@@ -124,7 +125,7 @@ pub(super) async fn retry_on(
             })
             .map_err(|e| match e {
                 RetryBlockedStreamError::InvalidRequest => Error::Identity,
-                _ => Error::Database,
+                _ => target.ended(Error::Database),
             }),
         ),
         _ => WorkerLeaseWork::DrainUnconfirmed(Err(Error::Drain)),
@@ -135,17 +136,18 @@ async fn open<'a>(
     session: Session,
     active: &'a dyn Fn() -> bool,
     member: Member<'a>,
+    clock: &'a Clock,
 ) -> Result<Target<'a>, Error> {
     let config = member.replay;
     let revision = i32::try_from(config.revision).map_err(|_| Error::Identity)?;
     if !active() {
         return Err(Error::Lease);
     }
-    let rebuilding = session
-        .db
-        .client()
-        .query_opt(REBUILDING, &[&config.target, &config.projection, &revision])
-        .await
+    let ids: [&(dyn ToSql + Sync); 3] = [&config.target, &config.projection, &revision];
+    let rebuilding = session.db.client().query_opt(REBUILDING, &ids);
+    let rebuilding = clock
+        .read(rebuilding)
+        .await?
         .map_err(|_| Error::Generation)?
         .map(|row| {
             Ok::<_, tokio_postgres::Error>((
@@ -156,9 +158,9 @@ async fn open<'a>(
         .transpose()
         .map_err(|_| Error::Generation)?;
     match rebuilding {
-        None => Target::new(session, active, member).await,
+        None => Target::new(session, active, member, clock).await,
         Some((Some(generation), Some(started_at))) if member.reset.is_some() => {
-            Target::rebuilding(session, active, member, generation, started_at).await
+            Target::rebuilding(session, active, member, generation, started_at, clock).await
         }
         Some(_) => Err(Error::Generation),
     }

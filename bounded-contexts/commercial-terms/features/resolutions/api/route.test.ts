@@ -1,3 +1,4 @@
+import type { ResolvedActor } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { CommercialTermsApiEnv } from "../../../api";
@@ -19,7 +20,12 @@ const previewTerms: ResolutionServices["previewListingTerms"] = async (input) =>
   resolvedAt: "2026-05-01T00:00:00.000Z",
 });
 
-function createApp(services: Partial<ResolutionServices>, permissions: readonly string[], roleKey = "platform-admin") {
+function createApp(
+  services: Partial<ResolutionServices>,
+  permissions: readonly string[],
+  roleKey = "platform-admin",
+  agentGrant?: ResolvedActor["agentGrant"],
+) {
   const app = new Hono<CommercialTermsApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", {
@@ -30,6 +36,7 @@ function createApp(services: Partial<ResolutionServices>, permissions: readonly 
       membershipId: "mem_test",
       roleKey,
       permissions,
+      agentGrant,
     });
     await next();
   });
@@ -63,6 +70,23 @@ describe("commercial terms resolution routes", () => {
       });
       expect(scope === "order" ? previewListingTerms : previewOrderTerms).not.toHaveBeenCalled();
     }
+  });
+
+  it("previews the linked account for a platform admin's agent", async () => {
+    const previewListingTerms = vi.fn(previewTerms);
+    const app = createApp({ previewListingTerms }, ["commercial-terms.view"], "platform-admin", {
+      grantId: "agr_1",
+      platformProfileUrl: "https://agent.example/profile",
+      scopes: ["account:read"],
+      rolePermissions: [],
+    });
+    const response = await app.request("/preview", {
+      method: "POST",
+      body: JSON.stringify({ scope: "listing", accountId: "acc_seller", amount: "100.00" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ accountId: "acc_admin" });
   });
 
   it.each(["listing", "order"])("platform admin previews the requested account (%s)", async (scope) => {

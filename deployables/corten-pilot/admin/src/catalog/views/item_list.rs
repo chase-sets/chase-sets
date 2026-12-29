@@ -78,12 +78,28 @@ pub(super) fn language(t: Cat, code: &str) -> &str {
     }
 }
 
-/// What the items page draws besides its rows: a create form that came back (drawn open), the
-/// toast, whether the viewer may change the items, a dialog that answers (drawn open), and the
-/// job the page follows.
+/// An item's title to a person. One made by hand has its own id for a title until it is published.
+pub(super) fn titled<'a>(t: Cat, title: &'a str, id: &str) -> &'a str {
+    if title == id { t.item_untitled() } else { title }
+}
+
+/// An item's title in a table, and the id of one that has none.
+#[component(css = ItemForm)]
+pub(super) fn ItemTitle<'a>(t: Cat, title: &'a str, id: &'a str, status: &'a str) -> impl Render {
+    // The API names a record it did not find by its id.
+    let missing = status == "missing";
+    html! {
+        {if missing { title } else { titled(t, title, id) }}
+        if title == id && !missing {
+            <span class={ItemId}>{id}</span>
+        }
+    }
+}
+
+/// What the items page draws besides its rows: a create form that came back (drawn open), whether
+/// the viewer may change the items, a dialog that answers (drawn open), and the job the page follows.
 pub struct ItemParts<'a> {
     pub create: Option<Draft<ItemInput>>,
-    pub notice: Option<String>,
     pub manage: bool,
     pub dialog: Option<ItemDialog<'a>>,
     pub job: Option<Followed<'a>>,
@@ -97,7 +113,7 @@ pub fn item_list<'a>(
     screen: &'a ListScreen<ItemRow, ItemPreview>,
     parts: ItemParts<'a>,
 ) -> impl Render + 'a {
-    let ItemParts { create, notice, manage, dialog, job } = parts;
+    let ItemParts { create, manage, dialog, job } = parts;
     let open = create.is_some();
     let create = create.unwrap_or_else(|| Draft::new(ItemInput::blank()));
     let title = t.item_list_catalog_items();
@@ -201,7 +217,7 @@ pub fn item_list<'a>(
                 p={p}
                 id={ids::CREATE_DIALOG}
                 title={t.item_list_create_catalog_item()}
-                description={None}
+                description={Some(p.catalog_item_new_about())}
                 open={open}
                 close={p.catalog_close()}
             >
@@ -220,7 +236,7 @@ pub fn item_list<'a>(
         if let Some(followed) = job {
             <JobDialog t={t} p={p} job={followed.job} label={followed.label} live={followed.live.as_deref()} />
         }
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -367,7 +383,7 @@ fn ItemTableRow<'a>(t: Cat, row: &'a ItemRow, select: Option<Pilot>) -> impl Ren
             }
             <td>
                 <CellLabel>{t.item_list_title()}</CellLabel>
-                {&row.title}
+                <ItemTitle t={t} title={&row.title} id={&row.catalog_item_id} status={&row.status} />
             </td>
             <td>
                 <CellLabel>{t.item_list_subtitle()}</CellLabel>
@@ -426,7 +442,6 @@ pub fn ItemForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, fo
             {form.errors.form_message()}
             <input type="hidden" name={f.item_id} value={&form.input.item_id}>
             <Input label={t.item_list_language_code()} name={f.language_code} value={&form.input.language_code} errors={&e} />
-            <Input label={t.item_list_description()} name={f.description} value={&form.input.description} errors={&e} />
             <div class={Footer}>
                 <button type="submit" class={small::primary()}>{t.item_list_create()}</button>
             </div>
@@ -476,6 +491,7 @@ pub fn ItemPreviewDialog<'a>(
             )
         }
         Some(ItemPreview::Lifecycle(v)) => (
+            // Only the archive has a bulk preview here, and it takes active items.
             t.bulk_preview_title(label).to_string(),
             Some(
                 t.bulk_preview_description(crate::text::cat::BulkPreviewDescription {
@@ -484,7 +500,7 @@ pub fn ItemPreviewDialog<'a>(
                 })
                 .to_string(),
             ),
-            None,
+            v.candidates.iter().any(|c| c.status == "draft").then(|| t.item_list_bulk_archive_drafts_note()),
         ),
         None if publish => (t.item_list_bulk_publish_preview().to_owned(), None, None),
         None if input.family() == Some(crate::catalog::form::Family::Edit) => {
@@ -575,7 +591,7 @@ fn PublishTable<'a>(t: Cat, candidates: &'a [PublishCandidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.item_list_title()}</CellLabel>
-                            {&c.title}
+                            <ItemTitle t={t} title={&c.title} id={&c.catalog_item_id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.item_list_source()}</CellLabel>
@@ -629,7 +645,7 @@ fn EditTable<'a>(t: Cat, candidates: &'a [EditCandidate]) -> impl Render {
                     <tr>
                         <td>
                             <CellLabel>{t.item_list_title()}</CellLabel>
-                            {&c.title}
+                            <ItemTitle t={t} title={&c.title} id={&c.catalog_item_id} status={&c.status} />
                         </td>
                         <td>
                             <CellLabel>{t.item_list_status()}</CellLabel>

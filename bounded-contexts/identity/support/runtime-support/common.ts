@@ -1,5 +1,6 @@
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { SocialLoginProviderKey } from "@chase-sets/auth-context";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type AccountType = "personal" | "business" | "enterprise";
 export type AccountStatus = "active" | "suspended" | "closed";
@@ -60,7 +61,7 @@ export function assert(condition: boolean, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new IdentityDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new IdentityDomainError(unhandledVariantMessage(value));
 }
 
 export function isRoleKey(value: unknown): value is RoleKey {

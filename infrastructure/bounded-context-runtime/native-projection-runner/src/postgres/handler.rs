@@ -1,6 +1,7 @@
 use super::{
     Error,
     append::Context,
+    clock::{self, Clock},
     source::{Audit, PROJECTION_APPLIED, Source},
 };
 use crate::{Cascades, Fact, Replay, rejection_kind};
@@ -166,6 +167,8 @@ pub struct Handler<'a> {
     source: Option<(&'a Source, &'a Fact)>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
+    /// The time of the pass that applies the fact. A job's work has none.
+    clock: Option<&'a Clock>,
     key: &'static str,
     /// The group's target context, which owns every stream it appends to.
     pub(super) target: &'static str,
@@ -242,6 +245,7 @@ impl<'a> Handler<'a> {
             source: None,
             active,
             deadline,
+            clock: None,
             key: replay.checkpoint,
             target: replay.target,
             event,
@@ -266,6 +270,7 @@ impl<'a> Handler<'a> {
             source: None,
             active,
             deadline: None,
+            clock: None,
             key: "",
             target,
             event: "",
@@ -276,6 +281,12 @@ impl<'a> Handler<'a> {
             unsettled: Vec::new(),
             deferred: false,
         }
+    }
+
+    /// Ends this handler's work with the time `clock` gives its fact.
+    pub(super) fn timed(mut self, clock: &'a Clock) -> Self {
+        self.clock = Some(clock);
+        self
     }
 
     /// Lets this handler append, as a reaction's command does.
@@ -304,6 +315,7 @@ impl<'a> Handler<'a> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
+        self.clock.map_or(Ok(()), Clock::check)?;
         if self
             .deadline
             .is_some_and(|end| std::time::Instant::now() >= end)
@@ -313,8 +325,32 @@ impl<'a> Handler<'a> {
         Ok(())
     }
 
-    pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
+    /// `guard` ahead of a statement, which gets no more than the time left.
+    async fn ready(&self) -> Result<(), Error> {
         self.guard()?;
+        if let Some(timeout) = self.clock.and_then(Clock::shorten) {
+            let shortened = clock::statement(timeout);
+            let set = self.db.client()?.batch_execute(&shortened).await;
+            set.map_err(|_| Error::Database)?;
+        }
+        Ok(())
+    }
+
+    /// The open transaction's statements now have `timeout` by a statement of the
+    /// handler's own.
+    pub(super) fn bounded(&self, timeout: std::time::Duration) {
+        if let Some(clock) = self.clock {
+            clock.bounded(timeout);
+        }
+    }
+
+    /// How long a read on another session than the target's may take.
+    pub(super) fn wait(&self, most: std::time::Duration) -> std::time::Duration {
+        self.clock.map_or(most, |clock| clock.rest().min(most))
+    }
+
+    pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
+        self.ready().await?;
         self.db
             .client()?
             .prepare(sql)
@@ -327,7 +363,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .execute(stmt, params)
@@ -346,7 +382,7 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
         retry: (&str, &str),
     ) -> Result<u64, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .execute(stmt, params)
@@ -362,7 +398,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .query(stmt, params)
@@ -379,7 +415,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Option<Vec<Row>>, Error> {
-        self.guard()?;
+        self.ready().await?;
         match self.db.client()?.query(stmt, params).await {
             Ok(rows) => Ok(Some(rows)),
             Err(error) if error.code() == Some(&SqlState::T_R_SERIALIZATION_FAILURE) => Ok(None),
@@ -395,7 +431,7 @@ impl<'a> Handler<'a> {
         sql: &str,
         params: &[(&(dyn ToSql + Sync), Type)],
     ) -> Result<Vec<Row>, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .query_typed(sql, params)
@@ -409,7 +445,7 @@ impl<'a> Handler<'a> {
         sql: &str,
         params: &[(&(dyn ToSql + Sync), Type)],
     ) -> Result<u64, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .execute_typed(sql, params)
@@ -464,9 +500,12 @@ impl<'a> Handler<'a> {
         // The source session has no statement timeout of its own, and the
         // target transaction waits idle meanwhile: bound the read well inside
         // the target's idle-transaction limit.
-        let applied = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.projection_applied(key, fact))
-            .await
-            .map_err(|_| Error::Source)??;
+        let applied = tokio::time::timeout(
+            self.wait(SOURCE_WAIT_LIMIT),
+            source.projection_applied(key, fact),
+        )
+        .await
+        .map_err(|_| Error::Source)??;
         self.guard()?;
         Ok(applied)
     }
@@ -511,7 +550,7 @@ impl<'a> Handler<'a> {
     pub async fn source_audit(&self) -> Result<Audit, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let audit = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audit(fact))
+        let audit = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), source.audit(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -523,7 +562,7 @@ impl<'a> Handler<'a> {
     pub async fn source_context(&self) -> Result<Context, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let context = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.context(fact))
+        let context = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), source.context(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -560,7 +599,7 @@ impl<'a> Handler<'a> {
                 }
             }
         };
-        let history = tokio::time::timeout(SOURCE_WAIT_LIMIT, read)
+        let history = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read)
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -599,7 +638,7 @@ impl<'a> Handler<'a> {
             }
             Ok(history)
         };
-        let history = tokio::time::timeout(SOURCE_WAIT_LIMIT, read)
+        let history = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read)
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -612,7 +651,7 @@ impl<'a> Handler<'a> {
     pub async fn source_audits(&self) -> Result<Vec<Audit>, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let audits = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audits(fact))
+        let audits = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), source.audits(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -640,7 +679,7 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn next_cursor(&mut self) -> Result<Cursor, Error> {
-        self.guard()?;
+        self.ready().await?;
         let ordinal = self.progress.as_mut().ok_or(Error::State)?.visit()?;
         let cursor = self
             .db
@@ -660,7 +699,7 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn save_cursor(&mut self, cursor: Cursor, refreshed: u32) -> Result<(), Error> {
-        self.guard()?;
+        self.ready().await?;
         // Keep the site pending until its write succeeds on the handler transaction.
         let mut progress = self.progress.ok_or(Error::State)?;
         let ordinal = progress.record(refreshed, cursor.completed)?;

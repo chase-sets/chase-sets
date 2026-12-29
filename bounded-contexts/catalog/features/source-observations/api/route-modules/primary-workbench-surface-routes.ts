@@ -6,6 +6,7 @@ import type { CatalogAuthoringEnv } from "../../../../support/authoring-support/
 import type { CountSpend } from "../../../scope-sync-batches/domain/count-acquisition";
 import type { SourceObservationRouteServices } from "../route";
 import type { CatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
+import { CatalogProviderProfileVersionAmbiguousError } from "../provider-integration-profiles";
 import {
   CatalogProviderProfileVersionNotFoundError,
   getCatalogProviderProfileAuthoringModel,
@@ -243,7 +244,7 @@ function surfaceSources(
             }),
       );
     },
-    getProviderProfileAuthoringModel: async (providerKey, profileVersion) => {
+    getProviderProfileAuthoringModel: async (providerKey, profileVersion, selector) => {
       if (!profileVersions) {
         throw new Error(t("catalog.features.sourceObservations.api.route.profile.review.unavailable"));
       }
@@ -253,20 +254,30 @@ function surfaceSources(
             store: profileVersions,
             providerKey,
             profileVersion,
+            ...selector,
             selectedOptionSchema: await services.getSelectedOptionAuthoringSchema(),
             promotionTargetSchema: await services.getPromotionTargetAuthoringSchema(),
           }),
         );
       } catch (error) {
-        if (error instanceof CatalogProviderProfileVersionNotFoundError) {
+        if (
+          error instanceof CatalogProviderProfileVersionNotFoundError ||
+          error instanceof CatalogProviderProfileVersionAmbiguousError
+        ) {
           return null;
         }
         throw error;
       }
     },
-    getProviderProfileLifecycleImpact: async (providerKey, profileVersion, operation) =>
+    getProviderProfileLifecycleImpact: async (providerKey, profileVersion, selector, operation) =>
       wireShape(
-        await services.previewProviderProfileLifecycleImpact({ providerKey, profileVersion, operation, context }),
+        await services.previewProviderProfileLifecycleImpact({
+          providerKey,
+          profileVersion,
+          ...selector,
+          operation,
+          context,
+        }),
       ),
     queryIntegrationOptions: async (query) => {
       try {
@@ -283,6 +294,7 @@ function surfaceSources(
     },
     previewCatalogSyncScope: async (scope) =>
       wireShape(await services.previewCatalogSyncScope({ scope: parseCatalogSyncScope(scope), context })),
+    listCatalogSyncUnitsNeedingCreditLimit: (preview) => services.listCatalogSyncUnitsNeedingCreditLimit(preview),
   };
 }
 

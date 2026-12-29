@@ -90,7 +90,7 @@ export const samePoolReentryAllowances: readonly SamePoolReentryAllowance[] = [
   },
   {
     sites: [
-      { path: "bounded-contexts/discovery/tests/acceptance/marketplace-search.test.ts" },
+      { path: "bounded-contexts/discovery/tests/acceptance/marketplace-search.db.test.ts" },
       {
         path: "bounded-contexts/discovery/features/search/read-model/projection.ts",
         function: "rebuildDiscoverySearchIndex",

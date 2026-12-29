@@ -14,10 +14,12 @@ import {
   collectAliasCandidateItems,
   collectImportJobItems,
   collectMergeConflictItems,
+  collectMissingRequiredFieldItems,
   collectProviderHealthItems,
   collectStaleScopeSyncItems,
   collectUnmappedScopeItems,
 } from "./collectors";
+import type { CatalogMissingFieldAttentionRow } from "./missing-field-queries";
 
 function scopeMapping(overrides: Partial<ProviderScopeMappingRow>): ProviderScopeMappingRow {
   return {
@@ -342,6 +344,54 @@ describe("collectStaleScopeSyncItems", () => {
   });
 });
 
+function missingField(overrides: Partial<CatalogMissingFieldAttentionRow> = {}): CatalogMissingFieldAttentionRow {
+  return {
+    blueprint_id: "bp_card",
+    blueprint_name: "Trading Card",
+    set_id: "rr_sv1",
+    set_name: "Scarlet & Violet",
+    field_id: "fld_rarity",
+    field_name: "Rarity",
+    item_count: 412,
+    set_name_finds_items: true,
+    observed_at: "2026-07-07T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("collectMissingRequiredFieldItems", () => {
+  it("names the field and the set, counts the drafts, and is one warning per set, blueprint and field", () => {
+    const [inSet, withoutSet] = collectMissingRequiredFieldItems([
+      missingField(),
+      missingField({ set_id: null, set_name: null, item_count: 1 }),
+    ]);
+    expect(inSet).toMatchObject({
+      itemKey: "missing-required-field:bp_card:rr_sv1:fld_rarity",
+      severity: "warning",
+      titleParams: { field: "Rarity", set: "Scarlet & Violet" },
+      detailParams: { blueprint: "Trading Card", count: 412 },
+      observedAt: "2026-07-07T00:00:00.000Z",
+    });
+    expect(withoutSet).toMatchObject({
+      itemKey: "missing-required-field:bp_card:no-set:fld_rarity",
+      titleParams: { field: "Rarity" },
+      resolution: { fields: { setId: "" } },
+    });
+  });
+
+  it("narrows its link to the set's name only when that search finds every counted draft", () => {
+    const list = "/catalog/catalog-items?status=draft&missingRequiredFields=true&hasSourceReferences=true";
+    const [found, notFound, withoutSet] = collectMissingRequiredFieldItems([
+      missingField(),
+      missingField({ set_name_finds_items: false }),
+      missingField({ set_id: null, set_name: null, set_name_finds_items: false }),
+    ]);
+    expect(found!.resolution.href).toBe(`${list}&blueprintId=bp_card&search=Scarlet+%26+Violet`);
+    expect(notFound!.resolution.href).toBe(`${list}&blueprintId=bp_card`);
+    expect(withoutSet!.resolution.href).toBe(`${list}&blueprintId=bp_card`);
+  });
+});
+
 describe("attention destination matrix", () => {
   it("defines one exact destination or explicit unavailable state for every source kind", () => {
     const unmapped = collectUnmappedScopeItems([scopeMapping({ mapping_id: "m", scope_record_id: "s" })])[0]!;
@@ -357,6 +407,7 @@ describe("attention destination matrix", () => {
       [scopeRecord({ scope_record_id: "stale", updated_at: "2026-06-01T00:00:00.000Z" })],
       { now: "2026-07-09T00:00:00.000Z", stalenessThresholdMs: 7 * 24 * 60 * 60 * 1000 },
     )[0]!;
+    const missing = collectMissingRequiredFieldItems([missingField({ set_name_finds_items: false })])[0]!;
 
     expect([
       unmapped.resolution.href,
@@ -364,12 +415,14 @@ describe("attention destination matrix", () => {
       health.resolution.href,
       job.resolution.href,
       stale.resolution.href,
+      missing.resolution.href,
     ]).toEqual([
       "/catalog/scopes/s",
       "/catalog/scopes/s",
       "/catalog/providers/tcgdex?unitKey=unit",
       "/catalog/providers/tcgdex?jobId=job",
       "/catalog/scopes/stale",
+      "/catalog/catalog-items?status=draft&missingRequiredFields=true&hasSourceReferences=true&blueprintId=bp_card",
     ]);
     expect(unavailableConflict.resolution).toMatchObject({ unavailable: true });
     expect(unavailableConflict.resolution.href).toBeUndefined();
@@ -414,18 +467,19 @@ describe("attention item messages", () => {
       now: "2026-07-09T00:00:00.000Z",
       stalenessThresholdMs: 7 * 24 * 60 * 60 * 1000,
     }),
+    ...collectMissingRequiredFieldItems([missingField(), missingField({ set_id: null, set_name: null })]),
   ];
   const messages = items.flatMap((item) => [
     { key: item.titleKey, params: item.titleParams },
     { key: item.detailKey, params: item.detailParams },
   ]);
 
-  it("covers every canonical attention item message, including the merge conflict and stale variants", () => {
+  it("covers every canonical attention item message, including each kind's variants", () => {
     const canonicalItemKeys = Object.keys(translationCatalogs.en).filter((key) =>
       key.startsWith("catalog.features.attentionQueue.item."),
     );
 
-    expect(messages.map((message) => message.key).sort()).toEqual(canonicalItemKeys.sort());
+    expect([...new Set(messages.map((message) => message.key))].sort()).toEqual(canonicalItemKeys.sort());
   });
 
   it("supplies every placeholder on that message's own params", () => {
@@ -455,6 +509,8 @@ describe("attention item messages", () => {
       ["Import job job-1 is failed", "tcgplayer · import · en:pokemon:sv1"],
       ["Review alias Elsa", "tcgplayer · printed-name · confidence 0.92"],
       ["Re-sync Scarlet & Violet (pokemon)", "set · last refreshed 2026-06-01T00:00:00.000Z"],
+      ["Rarity is missing in Scarlet & Violet", "Trading Card · drafts that can't be published: 412"],
+      ["Rarity is missing on drafts without a set", "Trading Card · drafts that can't be published: 412"],
     ]);
   });
 
@@ -471,6 +527,7 @@ describe("attention item messages", () => {
         "Accept",
         "Reject",
         "Review scope",
+        "Review drafts",
       ]),
     );
   });

@@ -8,10 +8,10 @@
     "src/ended.rs": "6da62c7b59917ce6f1c061b10b21ffeb04373682da22796ea7ca06897ca1be08",
     "src/lib.rs": "5cefb9cb23e2cabad9bb859ee4d4c3a76e096fdf0d9c32fefe1d02a5e0726381",
     "src/money.rs": "deef492a2388de040381ac96c48d25bfcbbd1c108726ff04cfd2d6829c7a0f7b",
-    "src/order.rs": "cd3dbe531eec55a7e9c972386a1332200ce22398534277975da947657c04786e",
-    "src/plan.rs": "bbe31031e53ca7f9635a2b4e1a25add3a03eea6cf91b3524508250908908dde8",
-    "src/postgres.rs": "8b95eee3384a8ba07d1d1243c825918c92a2d26f66dced624fc655ab9e25c9e0",
+    "src/order.rs": "a27e87e14637710db5264aa2aa344b59de0920d6c8cebda5513519c8bfbbe2c6",
+    "src/plan.rs": "8ec88bf1009c55701a0f9ec88d8dd03c39dd6b85191b9fdd443afeb736f0337a",
+    "src/postgres.rs": "064481346b50ed0bb39c06d36b1e0799bc4488c513cfb6cf0e09867a17b74a06",
     "src/rates.rs": "5a875770e3e2c722a7052ba2b20941084acd0b010329341d3f3e844467a44112",
-    "src/tests.rs": "3b1308cfbcab42789b5bd68575cff7295261ab373f2a21437d9c606858ec10ae"
+    "src/tests.rs": "1308deef3c989562567bff7abe85c190d15c7814099a800bb4850b6a1aba4255"
   }
 }

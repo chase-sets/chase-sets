@@ -164,6 +164,8 @@ const HISTORY: &[(&str, &[&str])] = &[
             "inventory.restock-decision-",
         ],
     ),
+    // It takes out what order-reserve holds, so that group goes first.
+    ("order-dispatch", &["inventory.item-", "inventory.hold-"]),
     // Platform Operations names its support streams `support.`.
     ("collision-case", &["support.support-request-"]),
     ("shipment-source", &["support.support-request-"]),
@@ -362,6 +364,7 @@ fn error_name(error: Error) -> &'static str {
         Error::State => "stalled",
         Error::Handler => "handler",
         Error::TransactionBudget => "transaction-budget",
+        Error::Overrun => "overrun",
         Error::Unsettled => "unsettled",
         Error::Database => "database",
         Error::Cursor => "cursor",
@@ -648,8 +651,10 @@ mod tests {
         );
         assert!(contexts(&["catalog-item"]).is_empty());
         // Its request terminals are Marketplace's.
-        assert!(Selected::find("order-reserve").unwrap().settles());
-        assert!(contexts(&["order-reserve", "seller-evidence"]).is_empty());
+        for settling in ["order-reserve", "order-dispatch"] {
+            assert!(Selected::find(settling).unwrap().settles());
+            assert!(contexts(&[settling, "seller-evidence"]).is_empty());
+        }
     }
 
     #[test]

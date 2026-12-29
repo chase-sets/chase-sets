@@ -13,6 +13,7 @@ import {
   projectionRecoveryOwned,
   raceAbort,
   rebuiltPositions,
+  refuseFailed,
   restingMember,
   UNVERIFIED,
   writerReceiptCurrent,
@@ -316,7 +317,7 @@ export function createGroupProjectionDispatch(
     progress.stage = "run";
     const reply = await port.run(fingerprint, signal);
     check();
-    if (reply.kind === "failed") refuse();
+    if (reply.kind === "failed") refuseFailed(reply);
     progress.stage = "after";
     const after = await read();
     check();
