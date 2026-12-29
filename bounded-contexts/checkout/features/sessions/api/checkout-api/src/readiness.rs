@@ -377,8 +377,8 @@ pub struct Snapshot {
     pub decision: &'static str,
     pub has_unassigned: bool,
     pub has_groups: bool,
-    included: Vec<String>,
-    unresolved: usize,
+    pub included: Vec<String>,
+    pub unresolved: usize,
 }
 
 /// `createCartReadinessSnapshot`, and `publicCartSnapshot` of it.
