@@ -15,12 +15,25 @@ describe("catalog item read-model queries", () => {
 
     expect(result).toEqual({ items: [{ catalog_item_id: "cat_1" }], total: 1 });
     expect(String(vi.mocked(db.query).mock.calls[0]?.[0])).toContain("ILIKE $2 ESCAPE '\\'");
-    expect(db.query).toHaveBeenNthCalledWith(2, expect.stringContaining("LIMIT $3 OFFSET $4"), [
+    expect(db.query).toHaveBeenNthCalledWith(2, expect.stringContaining("LIMIT $4 OFFSET $5"), [
       "active",
       "%charizard\\_\\%%",
+      "charizard_%",
       500,
       0,
     ]);
+  });
+
+  it("finds an item by its whole id and by its description", async () => {
+    const db = queryableSequence([[{ count: "0" }], []]);
+    await listCatalogItems(db, { search: "cat_1" });
+
+    for (const [sql, values] of vi.mocked(db.query).mock.calls) {
+      // Part of an id finds nothing: every id starts alike, and the rest of it is random letters.
+      expect(String(sql)).toContain("item.catalog_item_id = $2");
+      expect(String(sql)).toContain("detail.description ILIKE $1 ESCAPE '\\'");
+      expect(values?.slice(0, 2)).toEqual(["%cat\\_1%", "cat_1"]);
+    }
   });
 
   it("leaves archived items out of a list until they are asked for", async () => {

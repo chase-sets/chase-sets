@@ -40,7 +40,6 @@ pub fn template_list<'a>(
     query: &'a url::TemplateQuery,
     screen: &'a ListScreen<DisplayTemplate>,
     create: Option<Draft<TemplateInput>>,
-    notice: Option<String>,
 ) -> impl Render + 'a {
     let open = create.is_some();
     let create = create.unwrap_or_else(|| Draft::new(TemplateInput::blank()));
@@ -83,7 +82,7 @@ pub fn template_list<'a>(
         >
             <TemplateForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
