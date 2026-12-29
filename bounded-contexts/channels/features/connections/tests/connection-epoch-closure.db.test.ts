@@ -16,7 +16,12 @@ import { createConnectorOAuthService } from "@chase-sets/auth/server";
 import { module as channelsModule } from "../../../index";
 import * as epochModule from "../api/owner-epochs";
 import * as ebayModule from "../../ebay-connection/api/runtime";
-import { createConnectionEpochs, createConnectionPersistence, type ConnectionEpochs } from "../api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  createConnectionPersistence,
+  type ConnectionEpochs,
+} from "../api/owner-epochs";
 import { createVersionedConnectionAuthority } from "../api/versioned-connection-authority";
 import { createChannelConnectionRuntime } from "../api/runtime";
 import { activateFixture, connectFixture, createConnectionHarness, testContext } from "./test-support";
@@ -30,12 +35,12 @@ const input = { ...target, consumer };
 const streamId = `channels.connection-${input.connectionId}`;
 const key = `connection/${input.connectionId}`;
 const writers = [
-  { name: "handler disconnect", mutant: "REMOVE_HANDLER_DISCONNECT_ENROLLMENT" },
-  { name: "installed Connector Feed disconnect", mutant: "REMOVE_INSTALLED_DISCONNECT_ENROLLMENT" },
-  { name: "pause", mutant: "REMOVE_PAUSE_ENROLLMENT" },
-  { name: "resume", mutant: "REMOVE_RESUME_ENROLLMENT" },
-  { name: "activation", mutant: "REMOVE_ACTIVATION_ENROLLMENT" },
-  { name: "retained mutation replay", mutant: "REMOVE_REPLAY_ENROLLMENT" },
+  { name: "handler disconnect" },
+  { name: "installed Connector Feed disconnect" },
+  { name: "pause" },
+  { name: "resume" },
+  { name: "activation" },
+  { name: "retained mutation replay" },
 ] as const;
 type Writer = (typeof writers)[number];
 
@@ -58,7 +63,7 @@ describeDb("Connection acknowledged epoch closure", () => {
   afterAll(async () => snapshots?.close());
 
   async function fixture(writer: Writer) {
-    const raw = createPostgresEventStore({ pool });
+    const raw = createChannelsEventStore({ pool });
     const epochs = createConnectionEpochs(pool, [{ identity: consumer, pool: terminalPool }]);
     const ports = createConnectionHarness().ports;
     const servicesFor = (active: ConnectionEpochs) =>
@@ -201,19 +206,18 @@ describeDb("Connection acknowledged epoch closure", () => {
     }
   });
 
-  it.each(writers)("$name: $mutant breaks the stale-terminal refusal oracle", async (writer) => {
+  it.each(writers)("$name: is refused with zero events when nothing closed the grants first", async (writer) => {
     const f = await fixture(writer);
+    const before = await f.effects();
     const omitted: ConnectionEpochs = {
       ...f.epochs,
       transaction: (_keys, work) => withConfigurationEpochTransaction(pool, work),
     };
-    await f.write(omitted);
-    const refused = await f.terminalStore.appendToStreams!([f.terminal]).then(
-      () => false,
-      () => true,
-    );
-    expect(refused, writer.mutant).toBe(false);
-    expect(await f.terminalStore.readStream({ streamId: f.terminal.streamId })).toHaveLength(1);
+    await expect(f.write(omitted)).rejects.toThrow(`Append refused: ${key} was not closed first.`);
+    // An installed disconnect calls these two before its append. Only their stored work rolls back with it.
+    const { revocations, disconnectEffects } = before;
+    expect({ ...(await f.effects()), revocations, disconnectEffects }).toEqual(before);
+    await f.terminalStore.appendToStreams!([f.terminal]);
   });
 
   it.each(writers)(

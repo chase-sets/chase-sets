@@ -1,4 +1,4 @@
-import { createPgPool, createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { createPgPool } from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { Readable } from "node:stream";
 import { module as marketplaceModule } from "@chase-sets/marketplace";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import { module as channelsModule } from "../../index";
+import { createChannelsEventStore } from "../../features/connections/api/owner-epochs";
 import {
   browserRecoveryContext,
   assertBrowserRecoveryFixtureInput,
@@ -100,7 +101,7 @@ export async function createManualSyncBrowserRecovery(
       input,
     );
     const events = await readCompleteStream(
-      createPostgresEventStore({
+      createChannelsEventStore({
         pool: pools.channels,
         wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "channels" }),
       }),
