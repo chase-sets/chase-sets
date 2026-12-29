@@ -162,7 +162,6 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // event. The reset clears the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT ON event_store_events TO fulfillment_sources_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO fulfillment_sources_target_writer;
-        GRANT SELECT ON fulfillment_shipment_pages TO fulfillment_sources_target_writer;
         GRANT SELECT,INSERT,UPDATE ON fulfillment_order_sources,fulfillment_payment_fraud_review_holds TO fulfillment_sources_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON fulfillment_order_source_lines TO fulfillment_sources_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO fulfillment_sources_target_writer;
@@ -605,29 +604,36 @@ const RECEIPTS: string[] = [
   "g-reserved=page refused; applied 33 0",
   "g-released=applied 33 1; applied 33 0",
   "g-committed=applied 35 1; applied 35 1",
+  "g-several=page refused; applied 36 0",
+  "g-several-released=applied 36 1; applied 36 0",
   "h-incumbent=3,2",
-  "h-native=applied 45 3; applied 45 2",
-  "w=applied 49 3; applied 49 1",
+  "h-native=applied 46 3; applied 46 2",
+  "w=applied 50 3; applied 50 1",
   "r-steps=reset,completed; reset,completed",
   "r-incumbent=completed; completed",
   'r-generation=[{"state":"active","rebuilding":false,"projection_revision":1},{"state":"active","rebuilding":false,"projection_revision":1}]',
   "r-current=current; current",
   "r-rebuild=reset,completed; reset,completed",
   "r-rebuild-incumbent=completed; completed",
-  "r-after=applied 49 0; applied 49 0",
-  "m-raced=applied 50 1",
-  "m-again=applied 50 0; applied 50 0",
+  "r-after=applied 50 0; applied 50 0",
+  "s=applied 65 15; applied 65 0",
+  "s-cancelled=applied 66 1; applied 66 0",
+  "s-steps=reset,completed; reset,completed",
+  "s-incumbent=completed; completed",
+  "s-after=applied 70 0; applied 70 0",
+  "m-raced=applied 71 1",
+  "m-again=applied 71 0; applied 71 0",
   "k-refused=page refused; page refused",
-  "k-again=applied 55 3; applied 55 2",
-  "t-placed=applied 56 1; applied 56 0",
+  "k-again=applied 76 3; applied 76 2",
+  "t-placed=applied 77 1; applied 77 0",
   "t-bind=page refused; page refused",
-  "t-bound=applied 58 1; applied 58 1",
+  "t-bound=applied 79 1; applied 79 1",
   "t-time=page refused; page refused",
-  "t-timed=applied 60 1; applied 60 1",
+  "t-timed=applied 81 1; applied 81 1",
   "t-list=source refused; source refused",
-  "t-mended=applied 62 1; applied 62 1",
-  "q=applied 83 15; applied 83 6",
-  'q-blocked-orders=[["ordering.order-ord_01ARYZ6S410000000000000071",0],["ordering.order-ord_01ARYZ6S410000000000000072",0],["ordering.order-ord_01ARYZ6S410000000000000073",0],["ordering.order-ord_01ARYZ6S410000000000000074",0],["ordering.order-ord_q1",1],["ordering.order-ord_q10",0],["ordering.order-ord_q2",0],["ordering.order-ord_q3",0],["ordering.order-ord_q4",0],["ordering.order-ord_q5",0]]',
+  "t-mended=applied 83 1; applied 83 1",
+  "q=applied 106 17; applied 106 6",
+  'q-blocked-orders=[["ordering.order-ord_01ARYZ6S410000000000000046",0],["ordering.order-ord_01ARYZ6S410000000000000047",0],["ordering.order-ord_01ARYZ6S410000000000000071",0],["ordering.order-ord_01ARYZ6S410000000000000072",0],["ordering.order-ord_01ARYZ6S410000000000000073",0],["ordering.order-ord_01ARYZ6S410000000000000074",0],["ordering.order-ord_q1",1],["ordering.order-ord_q10",0],["ordering.order-ord_q2",0],["ordering.order-ord_q3",0],["ordering.order-ord_q4",0],["ordering.order-ord_q5",0]]',
   'q-blocked-fraud=[["payments.payment-pay_q1",1],["payments.payment-pay_q2",0],["payments.payment-pay_q3",0],["payments.payment-pay_q4",0],["payments.payment-pay_q5",0]]',
   "q-retry-4=still blocked, still-blocked",
   "q-retry-payment-4=still blocked, still-blocked",
@@ -636,19 +642,19 @@ const RECEIPTS: string[] = [
   "q-retry-1=resolved, resolved",
   "q-retry-payment-1=resolved, resolved",
   "q-retry-none=already resolved; already resolved",
-  "u=applied 798 0; applied 798 0",
-  'u-appended={"created":84,"cancellation-conflict-recorded":42,"cancelled":33}',
-  "u-blocked=[14,3]",
-  "u-later=applied 898 0; applied 898 0",
-  'u-later-appended={"cancelled":42,"cancellation-conflict-recorded":6}',
-  'v-stopped={"orders":28,"fraud":6}',
-  'v-reasons=[["nested",33],["receivedAt \\"é\\"",1]]',
-  "v=applied 1622 0; applied 1622 0",
-  "v-blocked=[56,16]",
+  "u=applied 840 0; applied 840 0",
+  'u-appended={"created":71,"cancelled":91,"cancellation-conflict-recorded":42}',
+  "u-blocked=[21,4]",
+  "u-later=applied 940 0; applied 940 0",
+  'u-later-appended={"cancelled":21,"cancellation-conflict-recorded":10}',
+  'v-stopped={"orders":25,"fraud":3}',
+  'v-reasons=[["nested",28]]',
+  "v=applied 1660 0; applied 1660 0",
+  "v-blocked=[70,15]",
   "e-steps=reset,recovery stalled; reset,recovery stalled",
   "e-incumbent=Projection group 'fulfillment.fulfillment-order-source-projection' cannot complete rebuild with blocked streams.; Projection group 'fulfillment.fulfillment-payment-fraud-source-projection' cannot complete rebuild with blocked streams.",
   'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
-  'e-appended={"cancelled":43}',
+  'e-appended={"cancelled":2,"created":1}',
 ];
 
 const config = configuration();
@@ -758,31 +764,11 @@ it.skipIf(!config)(
           });
       };
       const packing: [string, Facts] = ["fulfillment.shipment.packing-started", { startedAt: at(2) }];
-      // Fulfillment's own page of a shipment, the same on both targets.
-      const page = async (shipment: string, order: string, createdAt = at(1)) => {
-        for (const db of targets)
-          await db.query(
-            `INSERT INTO fulfillment_shipment_pages (shipment_id,order_id,buyer_account_id,seller_account_id,shipping_option,display_reference,status,package_status,created_at,updated_at)
-              VALUES ($1,$2,'acc_b','acc_s','standard',$1,'awaiting-package','awaiting-package',$3,$3) ON CONFLICT (shipment_id) DO NOTHING`,
-            [shipment, order, createdAt],
-          );
-      };
-      // The pages of every shipment made so far, as its own projection keeps them.
-      const pages = async () => {
-        for (const db of targets)
-          await db.query(
-            `INSERT INTO fulfillment_shipment_pages (shipment_id,order_id,buyer_account_id,seller_account_id,shipping_option,display_reference,status,package_status,created_at,updated_at)
-              SELECT payload->>'shipmentId',payload->>'orderId','acc_b','acc_s','standard',payload->>'shipmentId','awaiting-package','awaiting-package',$1::timestamptz,$1::timestamptz
-              FROM event_store_events WHERE event_type='fulfillment.shipment.created' AND payload->>'orderId' IS NOT NULL
-                AND payload->>'shipmentId' IS NOT NULL ORDER BY global_position ON CONFLICT (shipment_id) DO NOTHING`,
-            [at(1)],
-          );
-      };
-      // A shipment made before this run, with its page. Both ids are canonical.
-      const shipped = async (n: number, history: [string, Facts][] = [], extra?: object) => {
-        const [shipment, order] = [ulid("shp", n), ulid("ord", n)];
+      // A shipment made before this run, of its own order or of another's. It has no
+      // page, which neither side asks for. Both ids are canonical.
+      const shipped = async (n: number, history: [string, Facts][] = [], extra?: object, order = ulid("ord", n)) => {
+        const shipment = ulid("shp", n);
         await stored(shipment, [["fulfillment.shipment.created", shipmentPayload(shipment, order)], ...history], extra);
-        await page(shipment, order);
         return { shipment, order };
       };
 
@@ -880,9 +866,9 @@ it.skipIf(!config)(
         };
 
         note("empty", await pass());
-        // Orders through every step: one ready twice before its shipment's page,
-        // one ready that was never created, one created again with other lines,
-        // one cancelled before its page, and a step this projection leaves out.
+        // Orders through every step: one ready twice, one ready that was never
+        // created, one created again with other lines, one cancelled in the page
+        // of facts that made its shipment, and a step this projection leaves out.
         await placed("ord_a1");
         await told("ord_a1", "pending-payment-recorded", { pendingPaymentAt: at(2) });
         await ready("ord_a1", {}, { trace });
@@ -908,10 +894,10 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(await became("ord_a1")).toEqual(["created"]);
-        expect(await became("ord_a2")).toEqual(["created", "created"]);
+        expect(await became("ord_a2")).toEqual(["created"]);
         expect(await became("ord_a3")).toEqual([]);
         expect(await became("ord_a4")).toEqual(["created"]);
-        expect(await became("ord_a5")).toEqual(["created"]);
+        expect(await became("ord_a5")).toEqual(["created", "cancelled"]);
         // Every line of every shipment has an id of its own.
         const { rows: lineIds } = await native.query<{ total: number; distinct: number }>(
           `SELECT count(*)::int AS total,count(DISTINCT line->>'lineId')::int AS distinct
@@ -921,9 +907,8 @@ it.skipIf(!config)(
         expect(await quarantined()).toEqual([]);
         console.info("a: orders and the shipments they become");
 
-        // With its page there, an untouched shipment is cancelled, the oldest of
-        // two among them, and one in progress keeps a conflict for each cause.
-        await pages();
+        // An untouched shipment is cancelled, and one in progress keeps a conflict
+        // for each cause. Each shipment of an order that has several gets its own.
         await cancelled("ord_a1", { reason: undefined });
         await cancelled("ord_a1");
         await cancelled("ord_a2");
@@ -932,16 +917,24 @@ it.skipIf(!config)(
         const b2 = await shipped(2, [packing, ["fulfillment.shipment.package-prepared", { packageCount: 1 }]]);
         const b3 = await shipped(3);
         const b4 = await shipped(4, [["fulfillment.shipment.cancelled", { cancelledAt: at(2) }]]);
-        const b5 = await shipped(5);
-        await stored(ulid("shp", 6), [
-          ["fulfillment.shipment.created", shipmentPayload(ulid("shp", 6), b5.order)],
-          packing,
-        ]);
-        await page(ulid("shp", 6), b5.order, at(1, "00:00:00.000001Z"));
+        const several = async (n: number) => {
+          const first = await shipped(n);
+          await shipped(n + 1, [packing], undefined, first.order);
+          await shipped(n + 2, [["fulfillment.shipment.cancelled", { cancelledAt: at(2) }]], undefined, first.order);
+          return first;
+        };
+        const [b5, b8] = [await several(5), await several(8)];
+        // A page of an order without a shipment, which nobody reads.
+        for (const db of targets)
+          await db.query(
+            `INSERT INTO fulfillment_shipment_pages (shipment_id,order_id,buyer_account_id,seller_account_id,shipping_option,display_reference,status,package_status,created_at,updated_at)
+              VALUES ($1,'ord_none','acc_b','acc_s','standard',$1,'awaiting-package','awaiting-package',$2,$2)`,
+            [b4.shipment, at(1)],
+          );
         await cancelled(b1.order);
         await cancelled(b1.order, { reason: "Again" });
         await cancelled(b5.order);
-        await warned("b", [b1.order, b2.order, b3.order, b4.order, "ord_none"], {}, { trace });
+        await warned("b", [b1.order, b2.order, b3.order, b4.order, "ord_none", b8.order], {}, { trace });
         await warned("b", [b1.order, b3.order]);
         await warned("b", null);
         await warned("b", "ab");
@@ -957,13 +950,14 @@ it.skipIf(!config)(
         await parity();
         const conflict = "cancellation-conflict-recorded";
         expect(await became("ord_a1")).toEqual(["created", "cancelled"]);
-        expect(await became("ord_a2")).toEqual(["created", "created", "cancelled"]);
+        expect(await became("ord_a2")).toEqual(["created", "cancelled"]);
         expect(await became("ord_a4")).toEqual(["created"]);
         expect(await became(b1.order)).toEqual(["created", conflict, conflict]);
         expect(await became(b2.order)).toEqual(["created", conflict]);
         expect(await became(b3.order)).toEqual(["created", "cancelled"]);
         expect(await became(b4.order)).toEqual(["created"]);
-        expect(await became(b5.order)).toEqual(["created", "created", "cancelled"]);
+        for (const { order } of [b5, b8])
+          expect(await became(order)).toEqual(["created", "created", "created", "cancelled", conflict]);
         expect(await quarantined()).toEqual([]);
         console.info("b: cancellations, conflicts and fraud reviews");
 
@@ -990,8 +984,20 @@ it.skipIf(!config)(
         expect(await became(g1.order)).toEqual(["created", "cancelled"]);
         expect(await became(g2.order)).toEqual(["created", conflict]);
         expect(await became(g3.order)).toEqual(["created", conflict]);
+        // One reserved shipment of several makes the cancellation wait for all of them.
+        const g4 = await shipped(14);
+        const g5 = await shipped(15, [receipt("reserved", ulid("shp", 15), g4.order)], undefined, g4.order);
+        await cancelled(g4.order);
+        const waiting = await events(native);
+        note("g-several", await pass());
+        await expect(incumbentPass("orders")).rejects.toThrow();
+        for (const db of targets) expect(await events(db)).toEqual(waiting);
+        await stored(g5.shipment, [receipt("aborted", g5.shipment, g4.order)]);
+        note("g-several-released", await pass());
+        await ts();
+        await parity();
+        expect(await became(g4.order)).toEqual(["created", "created", "cancelled", "cancelled"]);
         expect(await quarantined()).toEqual([]);
-
         console.info("g: shipments an order group holds");
 
         // Hand both checkpoints to the incumbent on the native target and back.
@@ -1010,7 +1016,6 @@ it.skipIf(!config)(
           expect(await checkpoint(native, group)).toMatchObject({ owner });
         }
         await parity();
-        await pages();
         await cancelled("ord_h1");
         await placed("ord_h2");
         await ready("ord_h2");
@@ -1059,8 +1064,7 @@ it.skipIf(!config)(
         console.info("w: commit wakes");
 
         // Lost recovery markers replay every fact. The rows an operator lost are
-        // back, and a shipment that is there or cancelled is left alone. Only the
-        // order cancelled before its shipment's page now cancels that shipment.
+        // back, and the same cancellations and warnings append nothing again.
         const dropMarkers = async () => {
           for (const db of targets)
             await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=ANY($1::text[])", [
@@ -1071,7 +1075,6 @@ it.skipIf(!config)(
           for (const group of groupNames) expect(await generation(native, group)).toEqual(await generation(inc, group));
           return JSON.stringify(await Promise.all(groupNames.map((group) => generation(native, group))));
         };
-        await pages();
         const kept = { events: await events(native), rows: await owned(native) };
         await dropMarkers();
         for (const db of targets) {
@@ -1081,22 +1084,72 @@ it.skipIf(!config)(
         note("r-steps", await recoverUntilSettled("recover"));
         note("r-incumbent", await syncIncumbent());
         await parity();
-        const replayed = await events(native);
-        expect(replayed.slice(0, kept.events.length)).toEqual(kept.events);
-        expect(replayed.slice(kept.events.length).map(({ event_type }) => event_type)).toEqual([
-          "fulfillment.shipment.cancelled",
-        ]);
-        expect(await became("ord_a5")).toEqual(["created", "cancelled"]);
+        expect(await events(native)).toEqual(kept.events);
         expect(await owned(native)).toEqual(kept.rows);
         note("r-generation", await generations());
         note("r-current", await pass({ step: "recover" }));
         note("r-rebuild", await recoverUntilSettled("rebuild"));
         note("r-rebuild-incumbent", await syncIncumbent(true));
         await parity();
-        expect(await events(native)).toEqual(replayed);
+        expect(await events(native)).toEqual(kept.events);
         expect(await owned(native)).toEqual(kept.rows);
         note("r-after", await pass());
         console.info("r: a replay and an operator's rebuild");
+
+        // An order has one shipment: one ready twice in one page of facts, one whose
+        // shipment has another id, and one whose shipment was cancelled. A creation
+        // that names no shipment is none.
+        const again = async (order: string) => {
+          await placed(order);
+          await ready(order);
+          await ready(order, { readyForFulfillmentAt: at(5) });
+        };
+        await again("ord_s1");
+        await again("ord_s2");
+        const older = async (n: number, shipmentId: string | null) => {
+          const order = ulid("ord", n);
+          await stored(ulid("shp", n), [
+            ["fulfillment.shipment.created", { ...shipmentPayload("", order), shipmentId }],
+          ]);
+          await again(order);
+          return order;
+        };
+        const s3 = await older(45, ulid("shp", 45));
+        const unnamed = [await older(46, null), await older(47, "")];
+        note("s", await pass());
+        await ts();
+        await parity();
+        for (const order of ["ord_s1", "ord_s2", s3]) expect(await became(order)).toEqual(["created"]);
+        // The unnamed creation stays the first, so the second ready fact creates one too.
+        for (const order of unnamed) expect(await became(order)).toEqual(["created", "created", "created"]);
+        await cancelled("ord_s2");
+        note("s-cancelled", await pass());
+        await ts();
+        await parity();
+        expect(await became("ord_s2")).toEqual(["created", "cancelled"]);
+        // What PostgreSQL does to a database it recovers after a crash: a deployed
+        // one keeps the projections it can replay, and their markers, unlogged.
+        for (const db of targets)
+          await db.query(
+            `TRUNCATE fulfillment_shipment_pages,fulfillment_shipment_line_pages,fulfillment_shipment_exception_pages,
+              fulfillment_shipment_conflict_pages,fulfillment_label_address_override_audit_pages,fulfillment_order_sources,fulfillment_order_source_lines,
+              fulfillment_payment_fraud_review_holds,event_projection_recovery_markers`,
+          );
+        const survived = await events(native);
+        await ready("ord_s2", { readyForFulfillmentAt: at(6) });
+        await ready(s3, { readyForFulfillmentAt: at(6) });
+        await cancelled(s3);
+        await warned("s", ["ord_s1"]);
+        note("s-steps", await recoverUntilSettled("recover"));
+        note("s-incumbent", await syncIncumbent());
+        await parity();
+        // Nothing is made or cancelled twice, and the two new facts find their shipments.
+        expect((await events(native)).slice(0, survived.length)).toEqual(survived);
+        expect((await events(native)).length).toBe(survived.length + 2);
+        for (const order of ["ord_s1", s3]) expect(await became(order)).toEqual(["created", "cancelled"]);
+        note("s-after", await pass());
+        expect(await quarantined()).toEqual([]);
+        console.info("s: one shipment for an order, also after its pages are gone");
 
         // The seller starts packing between the command's read and its append.
         // The page rolls back and quarantines nothing, and the same pass decides
@@ -1239,9 +1292,10 @@ it.skipIf(!config)(
 
         // What the tables and commands refuse, each on its own stream. Orders: no
         // buyer, which defers its next fact; no time; an address without a
-        // street; no line; no list of lines; a page whose shipment has no stream,
-        // or belongs to another order or tenant, or holds an unknown fact; and a
-        // time without end, which its row accepts and the shipment does not.
+        // street; no line; no list of lines; a creation that names a shipment
+        // without a stream, one of another order, or none; a shipment of another
+        // tenant, or with an unknown fact; and a time without end, which its row
+        // accepts and the shipment does not.
         await placed("ord_q1", { buyerAccountId: null });
         await ready("ord_q1");
         await placed("ord_q2");
@@ -1251,13 +1305,15 @@ it.skipIf(!config)(
         await placed("ord_q4", { lines: [] });
         await ready("ord_q4");
         await placed("ord_q5", { lines: null });
-        const paged = async (n: number, order = ulid("ord", n)) => {
-          await page(ulid("shp", n), order);
-          return { shipment: ulid("shp", n), order };
+        const naming = async (n: number, named: number) => {
+          const [shipment, order] = [ulid("shp", named), ulid("ord", n)];
+          await stored(ulid("shp", n), [["fulfillment.shipment.created", shipmentPayload(shipment, order)]]);
+          return { shipment, order };
         };
-        const q6 = await paged(71);
-        const q7 = await paged(72);
-        await stored(q7.shipment, [["fulfillment.shipment.created", shipmentPayload(q7.shipment, "ord_other")]]);
+        const q6 = await naming(71, 75);
+        const q7 = await naming(72, 76);
+        await shipped(76, [], undefined, "ord_other");
+        for (const order of unnamed) await cancelled(order);
         const elsewhere = { tenantId: "tnt_other" };
         const q8 = await shipped(73, [], elsewhere);
         const q9 = await shipped(74, [["fulfillment.shipment.archived", {}]]);
@@ -1273,8 +1329,7 @@ it.skipIf(!config)(
         const [p3, p4] = [await shipped(81), await shipped(82)];
         await warned("q3", [p3.order], { receivedAt: null });
         await warned("q4", [p4.order, q8.order]);
-        const p5 = await paged(83, "7");
-        await stored(p5.shipment, [["fulfillment.shipment.created", shipmentPayload(p5.shipment, "7")]]);
+        await shipped(83, [], undefined, "7");
         await warned("q5", [7]);
         const decided = (await events(native)).length;
         note("q", await pass());
@@ -1299,7 +1354,8 @@ it.skipIf(!config)(
         await retry("4", "orders", orderStream("ord_q4"));
         await retry("payment-4", "fraud", paymentStream("q4"));
         await retry("payment-5", "fraud", paymentStream("q5"));
-        // The shipment's stream is there, and the two facts name a buyer.
+        // The shipment's stream is there, whose creation lists it a second time, and
+        // the two facts name a buyer.
         await stored(q6.shipment, [["fulfillment.shipment.created", shipmentPayload(q6.shipment, q6.order)]]);
         await correct(orderStream("ord_q1"), { buyerAccountId: "acc_b" }, 1);
         await correct(paymentStream("q1"), { buyerAccountId: "acc_b" }, 1);
@@ -1307,7 +1363,7 @@ it.skipIf(!config)(
         await retry("1", "orders", orderStream("ord_q1"));
         await retry("payment-1", "fraud", paymentStream("q1"));
         note("q-retry-none", await pass({ retry: orderStream("none_blocked") }));
-        expect(await became(q6.order)).toEqual(["created", "cancelled"]);
+        expect(await became(q6.order)).toEqual(["created", "created", "cancelled"]);
         expect(await became("ord_q1")).toEqual(["created"]);
         console.info("q: throws quarantine the same streams; a retry decides");
 
@@ -1346,6 +1402,10 @@ it.skipIf(!config)(
             facts.push([paymentStream(id), "payments.payment-fraud-" + type, { paymentId: "pay_" + id, ...data }]);
           const own = chance(0.5);
           if (!own) await shipped(n, past(shipment, order));
+          if (!own && chance(0.25)) {
+            const second = ulid("shp", n + 5000);
+            await shipped(n + 5000, past(second, order), undefined, order);
+          }
           if (chance(own ? 0.95 : 0.3)) of("created", orderPayload(random, order));
           if (chance(0.1)) of("created", orderPayload(random, order));
           if (chance(own ? 0.7 : 0.2)) of("pending-payment-recorded", { pendingPaymentAt: times(2) });
@@ -1427,8 +1487,7 @@ it.skipIf(!config)(
         note("u", await drained());
         note("u-appended", await appendedSince(from));
         note("u-blocked", await blocked(1000));
-        // With every page there, more of them are cancelled.
-        await pages();
+        // More of them are cancelled later.
         from = (await events(native)).length;
         for (const [i, order] of orders.slice(0, 100).entries())
           if (chance(0.3)) await warned("u" + i, [order]);
@@ -1472,7 +1531,6 @@ it.skipIf(!config)(
 
         // Lost markers with blocked streams: both replay every history again and
         // complete no rebuild.
-        await pages();
         await dropMarkers();
         from = (await events(native)).length;
         const steps = await recoverUntilSettled("recover");

@@ -1,17 +1,13 @@
 //! `GET /attention`: the cases someone has to look at, and how long they take. `attention/api/route.ts`
 //! with `attention/read-model/queries.ts` and the deadlines of `attention/domain/attention.ts`.
 
-use crate::{Binds, Row, counted};
+use crate::{Binds, Row, cases, counted};
 use chase_sets_api_mounts::{
     Answer, Failed, Page, Query,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, now};
-use chase_sets_projection_runner::{
-    js,
-    time::{self, Parsed},
-};
-use http::StatusCode;
+use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Value, json};
 
 /// `triageSlaMinutes`
@@ -25,25 +21,8 @@ const UNDELIVERED: &str = "('failed', 'suppressed', 'retry-exhausted', 'no-recip
 
 /// `parseOptionalTypedIdBoundary` of the case.
 fn case(query: &Query) -> Result<Option<&str>, Answer> {
-    let Some(case) = query.decoded("caseId").filter(|case| !case.is_empty()) else {
-        return Ok(None);
-    };
-    let case = js::trim(case);
-    if case.starts_with("fbcase_") {
-        return Ok(Some(case));
-    }
-    Err(Answer::new(
-        StatusCode::BAD_REQUEST,
-        json!({ "error": {
-            "code": "validation_failed",
-            "message": "caseId must start with fbcase_.",
-            "details": [{
-                "field": "caseId",
-                "code": "invalid_id_prefix",
-                "message": "Expected an ID starting with fbcase_.",
-            }],
-        } }),
-    ))
+    let case = query.decoded("caseId").filter(|case| !case.is_empty());
+    case.map(cases::id).transpose()
 }
 
 struct Asked<'a> {
