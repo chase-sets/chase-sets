@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
-import { listSavedListSummaries, loadSavedListDetail, SavedListQueryError } from "./queries";
+import {
+  listSavedListSummaries,
+  loadSavedListDetail,
+  SavedListChangedError,
+  SavedListPageCursorError,
+  SavedListQueryError,
+} from "./queries";
 import { savedListReadModelSchemaSql } from "./schema";
 
 const ownerAccountId = "acc_owner" as AccountId;
@@ -39,6 +45,24 @@ function summaryRow(overrides: Record<string, unknown> = {}) {
     catalog_updated_at: "2026-07-13T02:00:00.000Z",
     snapshot_position: "900",
     total_count: "200",
+    ...overrides,
+  };
+}
+
+function detailRow(position: number, overrides: Record<string, unknown> = {}) {
+  return {
+    ...summaryRow({ cover_line_id: null }),
+    line_id: `sll_${position}`,
+    is_cover: false,
+    catalog_item_id: "cat_1",
+    product_id: "cat_1::condition=near_mint",
+    selected_options: [],
+    tracked_quantity: 1,
+    private_notes: null,
+    private_tags: [],
+    position,
+    added_at: "2026-07-13T01:00:00.000Z",
+    line_changed_at: "2026-07-13T02:00:00.000Z",
     ...overrides,
   };
 }
@@ -198,7 +222,72 @@ describe("Saved List read-model queries", () => {
       },
     });
     expect(detail?.cover?.lineId).toBe("sll_1");
-    expect(String(query.mock.calls[0]![0])).toContain("ORDER BY line.position ASC");
+    expect(detail?.nextCursor).toBeNull();
+  });
+
+  it("pages a List's lines and shows its cover on each page", async () => {
+    const cover = detailRow(7, { is_cover: true, cover_line_id: "sll_7" });
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({ rows: [detailRow(0), detailRow(1), detailRow(2), cover] })
+      .mockResolvedValueOnce({ rows: [detailRow(2), cover] });
+    const listId = "svl_3" as never;
+
+    const first = await loadSavedListDetail(queryDb(query), { ownerAccountId, listId, limit: 2 });
+    const second = await loadSavedListDetail(queryDb(query), {
+      ownerAccountId,
+      listId,
+      limit: 2,
+      cursor: first?.nextCursor,
+    });
+
+    expect(first?.lines.map((line) => line.position)).toEqual([0, 1]);
+    expect(second?.lines.map((line) => line.position)).toEqual([2]);
+    expect(second?.nextCursor).toBeNull();
+    expect([first?.cover?.lineId, second?.cover?.lineId]).toEqual(["sll_7", "sll_7"]);
+    expect(query.mock.calls.map(([, values]) => values)).toEqual([
+      ["svl_3", ownerAccountId, -1, 3],
+      ["svl_3", ownerAccountId, 1, 3],
+    ]);
+  });
+
+  it("reads 100 lines of a List unless fewer are asked for", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    for (const limit of [undefined, 900, 7]) {
+      await loadSavedListDetail(queryDb(query), { ownerAccountId, listId: "svl_3" as never, limit });
+    }
+    expect(query.mock.calls.map(([, values]) => (values as unknown[])[3])).toEqual([101, 101, 8]);
+  });
+
+  it("goes on only from a page of the same List, and only while the List is as it was", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [detailRow(0), detailRow(1)] });
+    const listId = "svl_3" as never;
+    const read = (cursor: string, list = listId) =>
+      loadSavedListDetail(queryDb(query), { ownerAccountId, listId: list, limit: 1, cursor });
+    const { nextCursor } = (await loadSavedListDetail(queryDb(query), { ownerAccountId, listId, limit: 1 }))!;
+    const written = JSON.parse(Buffer.from(nextCursor!, "base64url").toString("utf8"));
+    const changed = (changes: Record<string, unknown>) =>
+      Buffer.from(JSON.stringify({ ...written, ...changes }), "utf8").toString("base64url");
+
+    query.mockClear();
+    await expect(read(nextCursor!, "svl_other" as never)).rejects.toBeInstanceOf(SavedListPageCursorError);
+    for (const cursor of [
+      "broken",
+      Buffer.from("null").toString("base64url"),
+      changed({ v: 2 }),
+      changed({ position: -1 }),
+      changed({ position: 1.5 }),
+      changed({ position: "1" }),
+      changed({ position: 2_147_483_648 }),
+      changed({ version: 0 }),
+      changed({ version: null }),
+    ]) {
+      await expect(read(cursor), cursor).rejects.toBeInstanceOf(SavedListPageCursorError);
+    }
+    expect(query).not.toHaveBeenCalled();
+
+    query.mockResolvedValue({ rows: [detailRow(1, { last_stream_version: 9 })] });
+    await expect(read(nextCursor!)).rejects.toBeInstanceOf(SavedListChangedError);
   });
 
   it("declares indexes for many Lists, 10k-line order, Product joins, and full-text search", () => {

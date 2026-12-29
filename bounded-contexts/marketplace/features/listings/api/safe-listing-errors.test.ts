@@ -272,6 +272,7 @@ describe("safe Listing errors", () => {
     ["/account/listing-availability/away-window", { startsAt: "2026-10-01T00:00:00Z" }, "away_window_reason_required"],
     ["/account/listing-availability/away-window", { reasonCategory: "travel" }, "away_window_instant_required"],
     ["/account/order-capacity", { maxOpenOrders: 0 }, "order_capacity_invalid"],
+    ["/account/order-capacity", { maxOpenOrders: 2_147_483_648 }, "order_capacity_invalid"],
     ["/account/listings/lst_1/photos", {}, "listing_photo_multipart_required"],
     ["/account/listings/lst_1/photos/lpho_1/replace", new FormData(), "listing_photo_replacement_required"],
   ] as const)(

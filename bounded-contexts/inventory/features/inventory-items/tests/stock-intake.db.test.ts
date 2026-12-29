@@ -184,6 +184,19 @@ describeDb("counting many cards in at once", () => {
     ]);
   });
 
+  it("tells how many copies there are when a card's items add up to more than one item can hold", async () => {
+    const [empty] = await services.items.readIntakeCards("acc_intake", ["cat_one"]);
+    await pools.inventory.query(
+      `INSERT INTO inventory_items
+         (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity)
+       SELECT item_id, 'acc_intake', 'cat_one', $1, 'loc_intake', 2147483647
+       FROM unnest(ARRAY['inv_first', 'inv_second']) AS item_id`,
+      [empty!.choices[0]!.productId],
+    );
+    const [card] = await services.items.readIntakeCards("acc_intake", ["cat_one"]);
+    expect(card!.choices.map((choice) => choice.onHand)).toEqual([4_294_967_294]);
+  });
+
   it("adds nothing when a later card fails after an earlier one was written", async () => {
     const { lines } = await intake([line("cat_two", 1)]);
     const before = await written();
