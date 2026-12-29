@@ -1875,6 +1875,7 @@ async function printings(width, theme, js) {
     ["matches", "trader", "/account/offers/matches", longest, null, 4],
     ["match", "trader", "/account/offers/matches/off_ready", longest],
     ["listings", "lister", "/account/listings", longest, "Open: Charizard, " + longest, 2],
+    ["listings-no-set", "lister", "/account/listings?search=Luna", "Foil", "Open: Luna plush, Foil"],
     ["listing", "lister", "/account/listings/lst_active", longest],
     ["purchase", "shopper", "/account/purchases/ord_prints", longest],
     ["sale", "merchant", "/account/sales/ord_prints", longest],
@@ -1904,6 +1905,20 @@ async function printings(width, theme, js) {
       return text.right <= box.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
     });
     assert.ok(fits, `The printing is whole on ${name} at ${width}`);
+    if (name.startsWith("listings")) {
+      const row = main
+        .getByRole("listitem")
+        .filter({ has: page.getByText(printing, { exact: true }) })
+        .first();
+      const title = await row.getByText(/^(Charizard|Luna plush)$/).boundingBox();
+      const badge = await row.getByText("Active", { exact: true }).boundingBox();
+      const line = await said.boundingBox();
+      assert.ok(
+        Math.abs(line.x - title.x) <= 1 && line.y >= title.y + title.height - 1 && line.y + line.height <= badge.y + 1,
+        `The printing reads under the title and above the badges on ${name} at ${width}: ` +
+          JSON.stringify({ title, line, badge }),
+      );
+    }
     if (js) await page.evaluate(() => Promise.allSettled(document.getAnimations().map((fade) => fade.finished)));
     if (js) await audit(page, main, theme);
     await said.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));

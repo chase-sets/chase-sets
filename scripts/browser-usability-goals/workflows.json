@@ -571,6 +571,14 @@
           ]
         },
         {
+          "id": "ship-channel-return",
+          "task": "A buyer on another marketplace wants to send an order back. Get them a label for it, and find out what it costs you.",
+          "pages": [
+            "marketplace:/account/sales/shipments/postage/return-label",
+            "marketplace:/account/sales/shipments/postage/documents"
+          ]
+        },
+        {
           "id": "ship-postage-settings",
           "task": "Tell the site which packages you use and what they weigh, so labels are right without typing.",
           "pages": ["marketplace:/account/sales/shipments/postage/settings"]
@@ -657,10 +665,11 @@
         },
         {
           "id": "channel-ebay-listings",
-          "task": "Match your existing eBay listings to your stock, give those without a custom label one, and put new ones there.",
+          "task": "Match your existing eBay listings to your stock, add the graded cards you don't have here yet, give those without a custom label one, and put new ones there.",
           "pages": [
             "marketplace:/account/channels/ebay/{id}/listings",
             "marketplace:/account/channels/ebay/{id}/labels",
+            "marketplace:/account/channels/ebay/{id}/stock",
             "marketplace:/account/channels/ebay/{id}/new-listings"
           ]
         },

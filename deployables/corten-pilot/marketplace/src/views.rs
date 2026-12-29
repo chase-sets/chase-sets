@@ -89,6 +89,7 @@ mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod return_label_page;
 mod review_card;
 mod reviews_page;
 mod save_dialog;
@@ -133,7 +134,7 @@ pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
     ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
-    ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
+    EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
 pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
@@ -184,6 +185,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use return_label_page::ReturnLabelPage;
 pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
@@ -564,6 +566,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     ShipToPage,
+    ReturnLabelPage,
     crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
     Fold,

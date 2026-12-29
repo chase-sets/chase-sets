@@ -1,4 +1,5 @@
 import type { AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { ParticipantReceipt } from "./participant-attempt";
 import type { AccountId, OrderId, RemedyId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
@@ -1890,7 +1891,8 @@ export const decideSupportRequest = (
         state.returnRefundGateStatus === "awaiting-return-delivery",
         "This case has no return-for-refund refund awaiting return delivery.",
       );
-      const deliveredAt = normalizeIsoTimestamp(command.deliveredAt, "Return delivery must record a timestamp.");
+      const deliveredAt = command.deliveredAt;
+      assert(isIsoInstant(deliveredAt), "Return delivery must record a timestamp.");
       return [
         {
           type: "support.support-request.return-delivered",

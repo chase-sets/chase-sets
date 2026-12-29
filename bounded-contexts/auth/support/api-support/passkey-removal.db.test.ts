@@ -58,6 +58,11 @@ const USER = "usr_synthetic_passkey";
 const OTHER_USER = "usr_synthetic_bystander";
 const PHONE = "crd_synthetic_phone";
 const LAPTOP = "crd_synthetic_laptop";
+const REMOVED = {
+  to: `${USER}@synthetic.test`,
+  title: "A passkey was removed from your Chase Sets account",
+  criticality: "security",
+};
 
 describeDb("removing a passkey against the real Auth store", () => {
   let pool: PgTransactionalPool;
@@ -127,6 +132,7 @@ describeDb("removing a passkey against the real Auth store", () => {
     expect(await storedPasskeys()).toEqual([LAPTOP]);
     expect(await lookups()).toEqual([LAPTOP]);
     expect(identity.disablePasskeySignIn).not.toHaveBeenCalled();
+    expect(await notices()).toEqual([REMOVED]);
 
     const refused = await passkeySignIn(PHONE);
     expect(refused.status).toBe(401);
@@ -148,6 +154,7 @@ describeDb("removing a passkey against the real Auth store", () => {
     expect(await again.json()).toEqual({ endedSessionCount: 0 });
     expect(identity.disablePasskeySignIn.mock.calls).toEqual([[{ userId: USER }], [{ userId: USER }]]);
     expect(await resolveActorFromSessionId(services, here.sessionId)).toMatchObject({ userId: USER });
+    expect(await notices()).toEqual([REMOVED]);
   });
 
   it("leaves somebody else's passkey alone and answers as for one that is gone", async () => {
@@ -162,6 +169,7 @@ describeDb("removing a passkey against the real Auth store", () => {
     expect(await theirs.json()).toEqual(await none.json());
     expect(await storedPasskeys(OTHER_USER)).toEqual(["crd_synthetic_theirs"]);
     expect(await storedPasskeys()).toEqual([PHONE]);
+    expect(await notices()).toEqual([]);
   });
 
   describe("the only passkey", () => {
@@ -187,6 +195,7 @@ describeDb("removing a passkey against the real Auth store", () => {
       expect(await storedPasskeys()).toEqual([PHONE]);
       expect(await resolveActorFromSessionId(services, elsewhere.sessionId)).toMatchObject({ userId: USER });
       expect(identity.disablePasskeySignIn).not.toHaveBeenCalled();
+      expect(await notices()).toEqual([]);
     });
 
     it("stays when somebody else has the password or the confirmed email", async () => {
@@ -334,6 +343,13 @@ describeDb("removing a passkey against the real Auth store", () => {
       clientExtensionResults: {},
     });
     return post("/passkeys/sign-in", { challengeId, challenge: "challenge", webauthnResponse }, {}, using);
+  }
+  async function notices() {
+    const rows = await pool.query<{ message: { title: string; criticality: string }; to: string }>(
+      `SELECT message_json::jsonb AS message, channel_json::jsonb #>> '{to,0,email}' AS "to"
+       FROM notification_outbox ORDER BY outbox_id`,
+    );
+    return rows.rows.map(({ message, to }) => ({ to, title: message.title, criticality: message.criticality }));
   }
   async function storePasskey(credentialId: string, userId = USER) {
     await upsertPasskeyCredential(pool, {

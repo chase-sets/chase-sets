@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { assert, assertNever, normalizeOptionalText } from "../../../support/runtime-support/common";
 
@@ -325,6 +326,13 @@ function assertActive(state: RecoveredItemState): void {
   assert(state.status !== "merged", "A merged recovered item cannot be changed.");
 }
 
+/** A time an operator or agent sends. `timestamp` stays for the intake Fulfillment has already recorded. */
+function operatorTime(value: string, message: string): string {
+  const normalized = required(value, message);
+  assert(isIsoInstant(normalized), message);
+  return normalized;
+}
+
 function dispositionFact(
   state: RecoveredItemState,
   command: DecideRecoveredItemDispositionCommand,
@@ -339,7 +347,7 @@ function dispositionFact(
     evidenceReferences: evidence(command.evidenceReferences),
     targetAccountId: normalizeOptionalText(command.targetAccountId),
     storageLocationId: normalizeOptionalText(command.storageLocationId),
-    occurredAt: timestamp(command.decidedAt, "Disposition decision must record a timestamp."),
+    occurredAt: operatorTime(command.decidedAt, "Disposition decision must record a timestamp."),
   };
 }
 
@@ -390,7 +398,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             })),
             identifiedByUserId: required(command.identifiedByUserId, "Identifying operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            identifiedAt: timestamp(command.identifiedAt, "Identification must record a timestamp."),
+            identifiedAt: operatorTime(command.identifiedAt, "Identification must record a timestamp."),
           },
         },
       ];
@@ -404,7 +412,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             conditionGrade: required(command.conditionGrade, "Condition grade is required."),
             inspectedByUserId: required(command.inspectedByUserId, "Inspecting operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            inspectedAt: timestamp(command.inspectedAt, "Inspection must record a timestamp."),
+            inspectedAt: operatorTime(command.inspectedAt, "Inspection must record a timestamp."),
           },
         },
       ];
@@ -425,7 +433,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             reasonCode: required(command.reasonCode, "Authenticity review reason is required."),
             requestedByUserId: required(command.requestedByUserId, "Requesting operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            requestedAt: timestamp(command.requestedAt, "Authenticity request must record a timestamp."),
+            requestedAt: operatorTime(command.requestedAt, "Authenticity request must record a timestamp."),
           },
         },
       ];
@@ -444,7 +452,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             reviewReference: required(command.reviewReference, "Authenticity review reference is required."),
             reviewedByUserId: required(command.reviewedByUserId, "Reviewing operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            reviewedAt: timestamp(command.reviewedAt, "Authenticity review must record a timestamp."),
+            reviewedAt: operatorTime(command.reviewedAt, "Authenticity review must record a timestamp."),
           },
         },
       ];
@@ -471,7 +479,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             policyVersion: required(command.policyVersion, "Disposition authority policy version is required."),
             authorizedByUserId: required(command.authorizedByUserId, "Authorizing operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            authorizedAt: timestamp(command.authorizedAt, "Disposition authority must record a timestamp."),
+            authorizedAt: operatorTime(command.authorizedAt, "Disposition authority must record a timestamp."),
           },
         },
       ];
@@ -562,7 +570,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             currencyCode,
             policyVersion: required(command.policyVersion, "Recovery policy version is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            recordedAt: timestamp(command.recordedAt, "Recovery posting must record a timestamp."),
+            recordedAt: operatorTime(command.recordedAt, "Recovery posting must record a timestamp."),
           },
         },
       ];
@@ -582,7 +590,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             reason: required(command.reason, "Source correction reason is required."),
             correctedByUserId: required(command.correctedByUserId, "Correcting operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            correctedAt: timestamp(command.correctedAt, "Source correction must record a timestamp."),
+            correctedAt: operatorTime(command.correctedAt, "Source correction must record a timestamp."),
           },
         },
       ];
@@ -601,7 +609,7 @@ export const decideRecoveredItem: AggregateDecider<RecoveredItemState, Recovered
             reason: required(command.reason, "Merge reason is required."),
             mergedByUserId: required(command.mergedByUserId, "Merging operator is required."),
             evidenceReferences: evidence(command.evidenceReferences),
-            mergedAt: timestamp(command.mergedAt, "Merge must record a timestamp."),
+            mergedAt: operatorTime(command.mergedAt, "Merge must record a timestamp."),
           },
         },
       ];

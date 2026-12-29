@@ -23,6 +23,7 @@ import {
   type ReferenceTypeEvent,
   type ReferenceTypeState,
 } from "../domain/domain";
+import { assertReleaseDateExists } from "../domain/release-date";
 import {
   getReferenceRecord,
   getReferenceType,
@@ -76,12 +77,16 @@ export function createReferenceDataRuntime(deps: CatalogRuntimeDeps): ReferenceD
     evolve: evolveReferenceType,
     decide: decideReferenceType,
   });
+  const decideRecord: typeof decideReferenceRecord = (state, command) => {
+    assertReleaseDateExists(command);
+    return decideReferenceRecord(state, command);
+  };
   const { commandHandler: referenceRecordCommandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<ReferenceRecordEvent>(),
     initialState: () => initialReferenceRecordState,
     evolve: evolveReferenceRecord,
-    decide: decideReferenceRecord,
+    decide: decideRecord,
   });
   const projectionHandlers = buildReferenceDataProjectionHandlers(deps.db);
 

@@ -17,6 +17,7 @@ import {
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
+import { enqueueSignInMethodChanged } from "./sign-in-method-notice";
 
 /**
  * How recent a sign-in must be to stand in for the current password. It is the
@@ -49,6 +50,8 @@ type PasswordChangeInput = Readonly<{
   /** Null when the person left it out, which only a recent sign-in allows. */
   currentPassword: string | null;
   newPassword: string;
+  /** Where the Security page is, for the email that tells them. */
+  pageOrigin: string;
   context: EventStoreContext;
   identity: Pick<IdentityAuthMutationClient, "enablePasswordCredential">;
 }>;
@@ -90,16 +93,17 @@ export async function changePassword(
   const credentialId = stored?.credential_id ?? createId("crd");
   if (!alreadyChanged) {
     const secretHash = await services.auth.hashPassword(input.newPassword);
+    const verifiedHash = stored?.secret_hash ?? null;
     const replaced = await withPgTransaction(
       services.pool,
-      (db) =>
-        replacePasswordCredential(db, {
-          userId,
-          verifiedHash: stored?.secret_hash ?? null,
-          credentialId,
-          secretHash,
-          signedInAt: input.actor.authenticatedAt ?? null,
-        }),
+      async (db) => {
+        const signedInAt = input.actor.authenticatedAt ?? null;
+        if (!(await replacePasswordCredential(db, { userId, verifiedHash, credentialId, secretHash, signedInAt })))
+          return false;
+        const change = stored ? "password-changed" : "password-set";
+        await enqueueSignInMethodChanged(db, { userId, change, pageOrigin: input.pageOrigin, context: input.context });
+        return true;
+      },
       // Each statement sees what the change or the first proof it waited for committed.
       { isolationLevel: "read committed" },
     );

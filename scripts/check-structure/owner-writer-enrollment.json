@@ -2797,6 +2797,15 @@
       "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
     },
     {
+      "file": "bounded-contexts/inventory/features/inventory-items/api/listed-slab-intake.ts",
+      "symbol": "createListedSlabServices > add",
+      "sink": "deps.items.createItem",
+      "ordinal": 1,
+      "keys": ["stock"],
+      "disposition": "enrolled",
+      "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
+    },
+    {
       "file": "bounded-contexts/inventory/features/inventory-items/api/runtime.ts",
       "symbol": "appendAuthoritativeNegativeAdjustment",
       "sink": "input.deps.eventStore.appendToStream",

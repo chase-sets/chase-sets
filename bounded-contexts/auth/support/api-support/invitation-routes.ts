@@ -5,7 +5,7 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, decodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import { t } from "@chase-sets/localization";
-import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf } from "../../features/sessions/domain/auth-flow";
 import { mapInvitationAcceptanceLinkRequestedToNotification } from "../../features/invitation-acceptance/integrations/notifications/notification-intents";
@@ -21,6 +21,8 @@ import {
 import { answerSetAsidePassword, applyFirstProof, withFirstProof } from "../../features/sign-in/api/first-proof";
 import { InvitationAttemptError } from "../../features/invitation-acceptance/domain/attempt";
 import { invitationAttemptRollout } from "../../features/invitation-acceptance/api/rollout";
+import { enqueueSignInMethodChanged } from "../../features/sign-in/api/sign-in-method-notice";
+import type { SignInMethodChange } from "../../features/sign-in/integrations/notifications/notification-intents";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import {
   consumeChallenge,
@@ -41,6 +43,7 @@ import {
   createOwnedUserDisplayName,
   getBootstrapContext,
   jsonWithMutationReceipts,
+  marketplacePageOrigin,
   readIdentityMutationConflict,
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
@@ -91,18 +94,6 @@ function invitationTokenExpiresAt(invitationExpiresAt: string, magicLinkTtlMs: n
   return new Date(Math.min(Date.now() + magicLinkTtlMs, Date.parse(invitationExpiresAt))).toISOString();
 }
 
-/**
- * The marketplace has the invitation page, so a link asked for from another site (admin) still opens
- * there. Without a usable marketplace origin the link stays on the site that asked for it.
- */
-function invitationPageOrigin(request: Request) {
-  const marketplace = URL.parse(process.env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
-  const usable =
-    marketplace?.protocol === "https:" ||
-    (marketplace?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(marketplace.hostname));
-  return marketplace && usable ? marketplace.origin : resolvePublicRequestOrigin(request);
-}
-
 function buildInvitationAcceptanceLink(
   request: Request,
   input: Readonly<{
@@ -111,7 +102,7 @@ function buildInvitationAcceptanceLink(
     landingPath: unknown;
   }>,
 ) {
-  const origin = invitationPageOrigin(request);
+  const origin = marketplacePageOrigin(request);
   const fallback = `/invite/${encodeURIComponent(input.invitationId)}`;
   let url = new URL(safeLandingPath(input.landingPath, fallback), origin);
   if (url.origin !== origin) {
@@ -471,6 +462,16 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       email: invitation.email,
     });
 
+    // Somebody who had an account already is told that it can now be signed in to another way.
+    const storeCredential = (change: SignInMethodChange, store: (db: PgQueryable) => Promise<void>) =>
+      writeSignInCredential(services.pool, { userId, evidence }, async (db) => {
+        await store(db);
+        if (!existingUser) return;
+        const pageOrigin = marketplacePageOrigin(c.req.raw);
+        const context = getBootstrapContext(c);
+        await enqueueSignInMethodChanged(db, { userId: existingUser.user_id, change, pageOrigin, context });
+      });
+
     let credentialResult: unknown = null;
     if (body.password && !existingPasswordCredential) {
       const credentialId = createId("crd");
@@ -479,9 +480,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         credentialId,
       });
       const secretHash = await services.auth.hashPassword(String(body.password));
-      await writeSignInCredential(services.pool, { userId, evidence }, (db) =>
-        upsertPasswordCredential(db, { credentialId, userId, secretHash }),
-      );
+      await storeCredential("password-set", (db) => upsertPasswordCredential(db, { credentialId, userId, secretHash }));
     } else if (existingPasswordCredential && existingPasswordVerification?.upgradedHash) {
       // Transparent migration: strengthen a legacy/weak hash on this successful verify.
       await upgradePasswordCredentialHash(services.db, {
@@ -498,7 +497,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         credentialId,
       });
       const passkey = { ...verifiedPasskey, credentialId, userId, label: String(body.label ?? "") };
-      await writeSignInCredential(services.pool, { userId, evidence }, (db) => upsertPasskeyCredential(db, passkey));
+      await storeCredential("passkey-added", (db) => upsertPasskeyCredential(db, passkey));
     }
 
     const authResult = await startInteractiveAuth(services, {

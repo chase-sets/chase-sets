@@ -623,8 +623,15 @@ export function createRealtimeRoutes(
         503,
       );
     }
+    const releaseLease = async () => {
+      try {
+        await streamLease?.release();
+      } catch (error) {
+        options.observer?.streamError?.({ connectionKey, error });
+      }
+    };
     if (signal.aborted) {
-      await streamLease?.release();
+      await releaseLease();
       return c.body(null, 204);
     }
     if (!streamLease) {
@@ -649,7 +656,9 @@ export function createRealtimeRoutes(
       let connectionOpened = false;
       try {
         signal.addEventListener("abort", abortStream, { once: true });
-        if (signal.aborted) {
+        // Without its lease the stream is not counted. It ends, and the page connects again.
+        streamLease.lost?.addEventListener("abort", abortStream, { once: true });
+        if (signal.aborted || streamLease.lost?.aborted) {
           stream.abort();
           return;
         }
@@ -789,7 +798,8 @@ export function createRealtimeRoutes(
         throw error;
       } finally {
         signal.removeEventListener("abort", abortStream);
-        await streamLease.release();
+        streamLease.lost?.removeEventListener("abort", abortStream);
+        await releaseLease();
         if (connectionOpened) {
           options.observer?.connectionClosed?.({
             connectionKey,

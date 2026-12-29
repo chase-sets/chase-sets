@@ -72,6 +72,19 @@ export function isFromOwnOrigin(request: Request) {
   );
 }
 
+/**
+ * Where the marketplace's pages are, for a link in an email. It has the invitation and Security pages,
+ * so a link asked for from another site (admin) still opens there. Without a usable marketplace origin
+ * the link stays on the site that asked for it.
+ */
+export function marketplacePageOrigin(request: Request) {
+  const marketplace = URL.parse(process.env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
+  const usable =
+    marketplace?.protocol === "https:" ||
+    (marketplace?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(marketplace.hostname));
+  return marketplace && usable ? marketplace.origin : resolvePublicRequestOrigin(request);
+}
+
 export function createIdentityMutations(c: AuthApiContext) {
   return createIdentityAuthRequestClient(c.req.raw);
 }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
+import { isCatalogDate } from "../../../../support/runtime-support/catalog-dates";
 import { magicBasicLandRarity } from "./magic-basic-land-rarity";
 import {
   catalogNaturalKeyNormalizationContract,
@@ -79,8 +80,12 @@ export function normalizeCatalogProviderSourceObservation(input: {
     "sourceObservation.sourceUrl",
     diagnostics,
   );
-  const sourceUpdatedAt = asOptionalString(
-    evaluate("sourceObservation.sourceUpdatedAt", input.contract.sourceObservation.sourceUpdatedAt),
+  const sourceUpdatedAt = asOptionalDate(
+    asOptionalString(
+      evaluate("sourceObservation.sourceUpdatedAt", input.contract.sourceObservation.sourceUpdatedAt),
+      "sourceObservation.sourceUpdatedAt",
+      diagnostics,
+    ),
     "sourceObservation.sourceUpdatedAt",
     diagnostics,
   );
@@ -410,6 +415,25 @@ function asOptionalString(
     path,
     redaction: "none",
     diagnosticText: "Provider mapping value must resolve to a string or null.",
+  });
+  return null;
+}
+
+/** Leaves out a date that does not exist. The observation is still worth recording without it. */
+function asOptionalDate(
+  value: string | null,
+  path: string,
+  diagnostics: CatalogProviderMappingInterpreterDiagnostic[],
+): string | null {
+  if (value === null || isCatalogDate(value)) {
+    return value;
+  }
+
+  diagnostics.push({
+    code: "transform-type-mismatch",
+    path,
+    redaction: "none",
+    diagnosticText: "Provider mapping value must resolve to a date that exists or null.",
   });
   return null;
 }

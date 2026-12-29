@@ -337,6 +337,33 @@ describe("platform email template renderer", () => {
     expect(rendered.textBody).toContain("https://marketplace.chasesets.com/invite/ivt_1?token=invite_token");
     expect(rendered.textBody).not.toContain("A Chase Sets account update is available.");
   });
+
+  it("says what changed about signing in and what to do if it was somebody else", () => {
+    const rendered = platformEmailTemplateRenderer.render(
+      message({
+        subject: "Your Chase Sets password was changed",
+        templateId: "auth_sign_in_method_changed",
+        templateData: {
+          headline: "Your password was changed on December 29, 2026 at 5:12 AM UTC.",
+          securityLink: "https://marketplace.chasesets.com/account/security",
+        },
+      }),
+    );
+
+    expect(rendered.textBody.split("\n")).toEqual([
+      "Your Chase Sets password was changed",
+      "",
+      "Your password was changed on December 29, 2026 at 5:12 AM UTC.",
+      "If this was you, you don't need to do anything.",
+      "If it wasn't you, someone else may be able to sign in to your account. Set a new password, which signs out every other browser, and remove any passkey you don't recognize:",
+      "https://marketplace.chasesets.com/account/security",
+      "",
+      "If you can't sign in, ask for an email link on the sign-in page. If you need help, contact support@chasesets.com.",
+      "",
+      "Chase Sets",
+    ]);
+    expect(rendered.htmlBody).toContain('<a href="https://marketplace.chasesets.com/account/security"');
+  });
 });
 
 function message(
