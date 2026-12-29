@@ -34,6 +34,7 @@ import { validateIaRegistry } from "./ia-registry-guard.mjs";
 import { validateReadAfterWriteRouteInventory } from "./read-after-write-inventory.mjs";
 import { findFeatureRouteReexports } from "./feature-route-reexports.mjs";
 import { validateServerBarrelReactFree } from "./server-barrel-react-free.mjs";
+import { findStreamReadLimitViolations } from "./stream-read-limits.mjs";
 import { createServerExportImporterCheck } from "./server-export-importers.mjs";
 import { findBootSchemaDdlDisciplineViolations } from "./boot-schema-ddl-discipline.mjs";
 import { validateDoksIngressChartVersion } from "./doks-ingress-chart-version.mjs";
@@ -3554,6 +3555,16 @@ export async function runStructureCheck(options = {}) {
           content,
         })) {
           addViolation(file, message);
+        }
+      }
+
+      if (!isTestFile(normalizedFile)) {
+        for (const { line, message } of findStreamReadLimitViolations({
+          relativeFile: normalizedFile,
+          content,
+          repoRoot,
+        })) {
+          addPathViolation(`${normalizedFile}:${line}`, message);
         }
       }
 
