@@ -689,6 +689,9 @@ fn an_approval_without_its_controls_quarantines() {
         let mut data = adjustment_fact();
         data["controls"] = json!(null);
         assert_eq!(stop(kind, data.clone()), Stop::Poison("controls"));
+        let mut listed = data.clone();
+        listed["approvedBy"] = json!(["usr_2"]);
+        assert_eq!(stop(kind, listed), Stop::Poison("controls"));
         // A member of a text is undefined, which binds NULL.
         data["controls"] = json!("none");
         assert_eq!(shown(&planned(kind, data)[0])[limits..], ["null"; 3]);

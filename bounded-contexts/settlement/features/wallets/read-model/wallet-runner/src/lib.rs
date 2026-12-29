@@ -456,6 +456,7 @@ fn requested(data: &Data) -> Result<Vec<Statement>, Stop> {
 
 /// The page keeps its status. The approval that follows writes the same columns again.
 fn first_approved(data: &Data) -> Result<Vec<Statement>, Stop> {
+    let limits = controls(data)?;
     let mut values = members(data, &["adjustmentId", "approvedBy", "approvedAt"])?;
     // `JSON.stringify` of the member itself: undefined when it is missing.
     values.push(data.get("elevationReasons").map(js::stringify));
@@ -464,11 +465,12 @@ fn first_approved(data: &Data) -> Result<Vec<Statement>, Stop> {
         "reversalAfterFundsSettled",
     ];
     values.extend(members(data, &names)?);
-    values.extend(controls(data)?);
+    values.extend(limits);
     Ok(vec![write(sql::FIRST_APPROVED_PAGE, values)])
 }
 
 fn approved(data: &Data) -> Result<Vec<Statement>, Stop> {
+    let limits = controls(data)?;
     let names = [
         "adjustmentId",
         "approvedBy",
@@ -483,12 +485,12 @@ fn approved(data: &Data) -> Result<Vec<Statement>, Stop> {
         "reversalAfterFundsSettled",
     ];
     values.extend(members(data, &names)?);
-    values.extend(controls(data)?);
+    values.extend(limits);
     Ok(vec![write(sql::APPROVED_PAGE, values)])
 }
 
 /// The limits an approval was given under. Reading a member of an absent `controls`
-/// throws; one of a text or a number is undefined.
+/// throws, whatever else the fact holds; one of a text or a number is undefined.
 fn controls(data: &Data) -> Result<Binds, Stop> {
     let controls = match data.get("controls") {
         None | Some(Value::Null) => return Err(Stop::Poison("controls")),

@@ -4,10 +4,10 @@
   "manifest": "ec9a813bc37eb43ce8a15f989197b963c0b127daab20596f1cfde4f80b4d35a7",
   "consumers": {
     "examples/settlement_wallet_runner_parity.rs": "4eafaa9b44a0a3f80881b08086cc951ab97af3b608b4c17cdaf701536459fad9",
-    "src/lib.rs": "6a8a0d5f546169d8df0ea60fe83a636fb243d34000a0be5346e51cb26ae07066",
+    "src/lib.rs": "09422d4d7b6c1da93a6bbb7922cfcc3ad776f7942e2ce7983c53563cf8784f90",
     "src/notice.rs": "c1a373a115064dad9fb7ed554f56c47af94c704eaefb02ad7257aae1bed5f13d",
     "src/postgres.rs": "81bd9f0f79b80619418ef9281a4b923815cdc535aceda687965c127e0abf8f69",
     "src/sql.rs": "d5b99c122c32ef7d8e8455d25f7b4181df914622ed86edccbaf5a080b7da3a2c",
-    "src/tests.rs": "7053a4d3328d03ed978ead1ab2cdf3dfcc4082dd046cbf3089435c7f7f532551"
+    "src/tests.rs": "b8db4895cb1860f139e002d0e4bc57ae6c9192db831277e712bf7938886a7b8d"
   }
 }

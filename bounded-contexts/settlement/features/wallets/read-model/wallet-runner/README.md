@@ -34,7 +34,6 @@ statements, with every value sent as text, as node-postgres sends it.
    the one it takes back gets the notice, which names both. Both sides write
    these rows to `notification_outbox` in the transaction that moves the
    adjustment's page, and a repeated fact enqueues nothing.
-
 5. The first of two approvals writes who gave it, its reasons and the limits of
    that time. The adjustment stays `requested` and no notice is written.
 
