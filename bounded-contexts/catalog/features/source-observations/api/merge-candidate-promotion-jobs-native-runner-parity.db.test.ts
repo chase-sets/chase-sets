@@ -1334,8 +1334,11 @@ it.skipIf(!config)(
           [[itemOf("templated"), itemOf("incomplete")]],
         );
         await services.items.processDisplayIdentityRecomputeBatch(others, { limit: 50 });
-        const its = phyrexian.incomplete;
-        await onItem("incomplete", { type: "ClearCatalogItemFieldValue", fieldId: await fieldOf("incomplete", its) });
+        await onItem("incomplete", {
+          type: "ClearCatalogItemFieldValue",
+          fieldId: await fieldOf("incomplete", phyrexian.incomplete),
+          requiredFieldIds: [],
+        });
         const mine = english("Phyrexian card");
         await onItem("retitled", { type: "ReviseCatalogItemMetadata", title: mine });
         await onItem("refielded", {

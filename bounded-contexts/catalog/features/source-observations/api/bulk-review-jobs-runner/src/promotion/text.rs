@@ -514,19 +514,19 @@ fn the_rules_are_the_incumbent_text() {
             NORMALIZER,
             "function unreadableScryfallName(",
             "\n}\n",
-            0x1,
+            0x81f3_1a6f_528a_7246,
         ),
         (
             ITEMS,
             "function normalizeDisplayIdentityResolvedData(",
             "\n}\n",
-            0x2,
+            0x3637_48e4_2dc6_b455,
         ),
         (
             SHOWN,
             "export function catalogItemOwnDisplayIdentity(",
             "\n}\n",
-            0x3,
+            0x5d09_7b37_11e6_c164,
         ),
     ];
     assert_eq!(moved(&pins), Vec::<String>::new());
