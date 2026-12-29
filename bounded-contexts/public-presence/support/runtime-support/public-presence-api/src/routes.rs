@@ -1,4 +1,4 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts`.
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts`.
 
 use crate::{
     NAME,
@@ -9,7 +9,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use http::{Method, StatusCode};
@@ -22,6 +22,9 @@ const WAITLIST: &str = "/api/public-presence/admin/waitlist";
 const METRICS: &str = "/api/public-presence/admin/waitlist/metrics";
 const CAMPAIGN: &str = "/api/public-presence/admin/waitlist/campaign-analytics";
 const MESSAGES: &str = "/api/public-presence/admin/promo-bar-messages";
+const MESSAGE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}";
+const ACTIVATE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}/activate";
+const DEACTIVATE: &str = "/api/public-presence/admin/promo-bar-messages/{messageId}/deactivate";
 
 pub const TOO_MANY: &str = "Too many waitlist requests. Try again in a few minutes.";
 
@@ -39,16 +42,29 @@ const fn of_visitors(path: &'static str) -> Rule {
     }
 }
 
+const OF_STAFF: Refusals = Refusals {
+    signed_out: Some("Sign in to review waitlist signups."),
+    forbidden: Some("You do not have access to waitlist signups."),
+};
+
 const fn of_staff(path: &'static str, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access: Access::Permission("public-presence.view"),
-        refusals: Refusals {
-            signed_out: Some("Sign in to review waitlist signups."),
-            forbidden: Some("You do not have access to waitlist signups."),
-        },
+        refusals: OF_STAFF,
         waits,
+    }
+}
+
+/// A change of a message is written to its row alone, so it waits for nothing.
+const fn change(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission("public-presence.view"),
+        refusals: OF_STAFF,
+        waits: Waits::None,
     }
 }
 
@@ -66,6 +82,11 @@ pub static CONTEXT: Context = Context {
             of_staff(METRICS, Waits::All),
             of_staff(CAMPAIGN, Waits::All),
             of_staff(MESSAGES, Waits::All),
+            change(Method::POST, MESSAGES),
+            change(Method::PUT, MESSAGE),
+            change(Method::DELETE, MESSAGE),
+            change(Method::POST, ACTIVATE),
+            change(Method::POST, DEACTIVATE),
         ],
         relayed: &[],
         projections: PROJECTIONS,
@@ -144,6 +165,7 @@ impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.db;
         match rule.path {
+            _ if matches!(rule.waits, Waits::None) => self.change(rule, call).await,
             COUNT => self.count.read(db).await,
             STANDING => {
                 if self.addresses.is_over(&addresses::of(&call)) {
@@ -166,6 +188,27 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let (db, id) = (&self.db, call.params.get("messageId"));
+        match (&rule.method, rule.path) {
+            (&Method::DELETE, MESSAGE) => return promo::delete(db, id).await,
+            (_, ACTIVATE) => return promo::show(db, id, true).await,
+            (_, DEACTIVATE) => return promo::show(db, id, false).await,
+            _ => {}
+        }
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        // One that is not JSON says nothing, as in the TypeScript, and so has no title.
+        let body = coerce::parse(&body).unwrap_or_default();
+        match (&rule.method, rule.path) {
+            (&Method::POST, MESSAGES) => promo::create(db, &body).await,
+            (&Method::PUT, MESSAGE) => promo::update(db, id, &body).await,
+            _ => Err(unhandled()),
+        }
+    }
 }
 
 fn unhandled() -> Failed {
@@ -175,6 +218,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::message;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
     use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
@@ -202,6 +246,10 @@ mod tests {
     }
 
     fn call(rule: &Rule, path: &str, query: &str) -> Call {
+        saying(rule, path, query, "")
+    }
+
+    fn saying(rule: &Rule, path: &str, query: &str, body: &'static str) -> Call {
         Call {
             caller: Some(Caller {
                 tenant_id: "tnt_1".into(),
@@ -212,7 +260,7 @@ mod tests {
             params: rule.params(path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         }
@@ -222,10 +270,34 @@ mod tests {
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
             let path = rule.path.replace("{signupId}", "wls_1");
-            let told = handlers().answer(rule, call(rule, &path, "")).await;
+            let path = path.replace("{messageId}", "pbm_1");
+            let call = saying(rule, &path, "", r#"{ "title": "a" }"#);
+            let told = handlers().answer(rule, call).await;
             assert!(told.is_err(), "{path}");
             assert_ne!(told, Err(unhandled()), "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_body_that_is_no_message_is_refused_without_the_database() {
+        let mut asked = 0;
+        for rule in CONTEXT.mount.rules {
+            if ![(Method::POST, MESSAGES), (Method::PUT, MESSAGE)]
+                .contains(&(rule.method.clone(), rule.path))
+            {
+                continue;
+            }
+            for body in ["", "{", "null", "[]", r#"{ "title": " " }"#] {
+                let call = saying(rule, rule.path, "", body);
+                let refused = handlers().answer(rule, call).await.unwrap();
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+                let error = &refused.body["error"];
+                assert_eq!(error["code"], "validation_failed", "{body}");
+                assert_eq!(error["message"], message::NO_TITLE, "{body}");
+                asked += 1;
+            }
+        }
+        assert_eq!(asked, 10);
     }
 
     #[tokio::test]
