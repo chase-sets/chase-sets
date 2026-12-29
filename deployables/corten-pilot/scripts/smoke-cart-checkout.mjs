@@ -163,6 +163,7 @@ const scenes = {
     await release("continue", 1);
     await pause(page);
     assert(!sent.includes("checkout"), "checkout waits for the second line");
+    await expect(checkOut(page)).toHaveAttribute("aria-busy", "true");
     await release();
     await page.waitForURL((url) => url.pathname.startsWith("/checkout/")).catch(() => release());
     await page.waitForURL((url) => url.pathname.startsWith("/checkout/"));

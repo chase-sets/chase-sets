@@ -102,10 +102,9 @@ export function checkOut(event, pressed, unconfirmed) {
 /**
  * A cart that can check out is shown: when it is the page that took a cart's place while a write was
  * out, it goes on with what that one waited for.
- * @param {HTMLFormElement} form
  * @param {ElementId} unconfirmed as in {@link checkOut}
  */
-export function goesOn(form, unconfirmed) {
+export function goesOn(unconfirmed) {
   /** @type {Kept | null} */
   let kept = null;
   try {
@@ -117,7 +116,11 @@ export function goesOn(form, unconfirmed) {
   if (!kept || kept.until < Date.now() || !tookOver(kept.left)) return;
   for (const [id, quantity] of kept.wanted) wanted.set(id, quantity);
   for (const id of kept.again) again.add(id);
-  if (kept.sends) hold(kept.sends, form.querySelector("button"), unconfirmed, kept.until, kept.writes);
+  const { sends, until, writes } = kept;
+  if (sends) {
+    const pressed = checksOut().find((form) => takesOffer(sentBy(form)) === takesOffer(sends));
+    hold(sends, pressed?.querySelector("button") ?? null, unconfirmed, until, writes);
+  }
   settle();
 }
 
@@ -192,6 +195,13 @@ const drawnWith = (field, quantity) => Number(field.defaultValue) === quantity;
 
 /** What `form` sends. @param {HTMLFormElement} form @returns {Fields} */
 const sentBy = (form) => Array.from(new FormData(form), ([name, value]) => [name, String(value)]);
+
+/** Whether `sends` takes the lower price offered. @param {Fields} sends */
+const takesOffer = (sends) => sends.some(([name, value]) => name === "offer" && value === "accepted");
+
+/** The cart's forms that check out: Check out, and the lower price. */
+const checksOut = () =>
+  /** @type {HTMLFormElement[]} */ (Array.from(document.querySelectorAll("main form[data-checks-out]")));
 
 /** @param {HTMLInputElement} field */
 function send(field) {
@@ -295,7 +305,7 @@ function settle() {
   const made = kept && !forms.some((one) => writes.has(nameOf(one)));
   end(!made);
   // A cart that can no longer check out says what it needs in place of the button.
-  const form = forms.find((one) => one.hasAttribute("data-checks-out"));
+  const [form] = checksOut();
   if (made && form) go(form.action, sends);
 }
 
@@ -305,7 +315,7 @@ function settle() {
  * @param {string} action @param {Fields} sends
  */
 function go(action, sends) {
-  const chosen = sends.some(([name, value]) => name === "offer" && value === "accepted");
+  const chosen = takesOffer(sends);
   const form = document.createElement("form");
   form.method = "post";
   form.action = action;
