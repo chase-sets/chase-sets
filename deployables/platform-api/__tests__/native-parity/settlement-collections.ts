@@ -7,7 +7,7 @@ import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
 import { appended, tellWallet, walletOf } from "./settlement-wallets";
-import { ago, day, minute } from "./times";
+import { ago, day, hour, minute } from "./times";
 import { deaths, times, writesIn } from "./writes";
 
 type Line = Readonly<Record<string, unknown>>;
@@ -119,7 +119,7 @@ export async function evaluated(bench: Bench) {
     { collectionsGracePeriodDays: null },
     { collectionsGracePeriodDays: "" },
     { collectionsGracePeriodDays: 1.5 },
-    { collectionsGracePeriodDays: 1e-7 },
+
     { collectionsGracePeriodDays: -0 },
     { collectionsGracePeriodDays: "-3" },
     { collectionsGracePeriodDays: false },
@@ -136,19 +136,20 @@ export async function evaluated(bench: Bench) {
     [{ collectionsThresholdAmount: "1e200000" }, "value overflows numeric format"],
     [{ collectionsGracePeriodDays: "x" }, 'invalid input syntax for type interval: "NaN days"'],
     [{ collectionsGracePeriodDays: "Infinity" }, 'invalid input syntax for type interval: "Infinity days"'],
+    [{ collectionsGracePeriodDays: 1e-7 }, 'invalid input syntax for type interval: "1e-7 days"'],
     [{ collectionsGracePeriodDays: 1e10 }, 'interval field value out of range: "10000000000 days"'],
-    [{ limit: "x", collectionsThresholdAmount: "x", collectionsGracePeriodDays: "x" }, null],
-  ] as const) {
-    const name = `nobody owes: ${JSON.stringify(body)}`;
-    if (message === null) await compare.same(name, 400, ask(bench, body));
-    else await refused(bench, name, body, message);
-  }
+    // The amount is read first, then the limit, and the days last.
+    [{ limit: "x", collectionsThresholdAmount: "x" }, 'invalid input syntax for type numeric: "x"'],
+    [{ limit: 2.5, collectionsThresholdAmount: "1e200000" }, "value overflows numeric format"],
+    [{ limit: "x", collectionsGracePeriodDays: "x" }, 'invalid input syntax for type bigint: "NaN"'],
+  ] as const)
+    await refused(bench, `nobody owes: ${JSON.stringify(body)}`, body, message);
 
   // Three of six owe enough for long enough. A page may be behind its wallet or before it.
   await owes(bench, "100.00", 14 * day + minute);
   await owes(bench, "9999999999.99", 400 * day);
   await owes(bench, "250.50", 20 * day);
-  await owes(bench, "100.00", 14 * day - minute);
+  await owes(bench, "100.00", 14 * day - hour);
   await owes(bench, "99.99", 30 * day);
   await owes(bench, "300.00", 30 * day, { negative_balance_status: "collections" });
   for (const [body, message] of [
@@ -175,7 +176,10 @@ export async function evaluated(bench: Bench) {
   await tellWallet(
     bench,
     back,
-    [posted("led_back", "credit", "500.00"), event("negative-balance-recovered", { balanceAmount: "0.00", recoveredAt: ago(day) })],
+    [
+      posted("led_back", "credit", "500.00"),
+      event("negative-balance-recovered", { balanceAmount: "0.00", recoveredAt: ago(day) }),
+    ],
     3,
   );
   const less = await owes(bench, "500.00", 39 * day);

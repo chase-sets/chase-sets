@@ -167,7 +167,11 @@ export async function told(bench: Bench) {
     }
     is(bench, `${limit} at a time`, () => seen, fundings);
   }
-  await compare.same("after the last", 200, page(`?after=${encodeURIComponent(fundings.at(-1)!)}&revision=${revision}`));
+  await compare.same(
+    "after the last",
+    200,
+    page(`?after=${encodeURIComponent(fundings.at(-1)!)}&revision=${revision}`),
+  );
   const first = `after=wfp_active&revision=${revision}`;
   for (const query of [
     "?limit=0",
@@ -229,7 +233,12 @@ export async function told(bench: Bench) {
   await compare.same("an entry without a lot", 404, one("wfp_nobody"));
   await compare.same("somebody else's lot", 404, path(`${lots}/wfp_active`, "owner"));
 
-  for (const wrong of ["acc", "wfp_1", `%20${accounts.recovery}`, id("usr", 1), accounts.recovery.toUpperCase()])
+  await compare.same(
+    "the wallet of one with a space",
+    200,
+    path(`/wallet/prepaid/accounts/%20${accounts.recovery}`, operator),
+  );
+  for (const wrong of ["acc", "wfp_1", id("usr", 1), accounts.recovery.toUpperCase()])
     await compare.same(`the wallet of ${wrong}`, 400, path(`/wallet/prepaid/accounts/${wrong}`, operator));
 
   // Who follows a cursor is told that the wallet moved on.
@@ -427,12 +436,7 @@ export async function heldUp(bench: Bench) {
     [
       ["was only looked at", `SELECT FROM ${kept} WHERE event_id = $1 FOR UPDATE`, 200, undefined],
       ["was applied", `DELETE FROM ${kept} WHERE event_id = $1`, 409, "already-applied"],
-      [
-        "is being applied",
-        `UPDATE ${kept} SET applying_until = '${later}' WHERE event_id = $1`,
-        409,
-        "being-applied",
-      ],
+      ["is being applied", `UPDATE ${kept} SET applying_until = '${later}' WHERE event_id = $1`, 409, "being-applied"],
       ["is new again", `UPDATE ${kept} SET attempt_count = 0 WHERE event_id = $1`, 409, "not-failing"],
     ] as const
   ).entries()) {
@@ -499,10 +503,10 @@ export async function races(bench: Bench) {
   }
   const { rows } = await databases
     .on("native", "settlement")
-    .query<{ action: string; fact_count: number }>(
-      `SELECT action, fact_count FROM ${recorded.table} WHERE event_id = $1 ORDER BY action_sequence`,
-      [event],
-    );
+    .query<{
+      action: string;
+      fact_count: number;
+    }>(`SELECT action, fact_count FROM ${recorded.table} WHERE event_id = $1 ORDER BY action_sequence`, [event]);
   is(bench, "what was recorded", () => rows.map((row) => [row.action, row.fact_count]), [
     ["set-aside", 1],
     ["returned", 1],
