@@ -1986,9 +1986,10 @@ it.skipIf(!config)(
             [bat("f"), 1],
             [bat("f"), 2],
           ]);
-          // An end orders each size that holds as many offers as it counted.
+          // An end orders each size that holds as many offers as it counted, by its first offer id and
+          // not by which offer was recorded first.
           await put("acc_seller", "g1", "g2", "g3", "g4", "g5");
-          await accept(["g1", "g", 4], ["g2", "g", 3], ["g3", "g", 5], ["g4", "g", 3], ["g5", "g", 4]);
+          await accept(["g2", "g", 3], ["g1", "g", 4], ["g3", "g", 5], ["g4", "g", 3], ["g5", "g", 4]);
           await ends("g", ["g1", "g5"]);
           expect(
             (await created()).map((order) => [order.sourceReferenceId, ...order.lines.map((line) => line.listingId)]),
