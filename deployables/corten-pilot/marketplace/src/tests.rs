@@ -3970,6 +3970,7 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
                 (StatusCode::CONFLICT, Json(json!({ "error": "A user already exists for that email." }))).into_response()
             }
             "stranger@example.test" => refusal(StatusCode::FORBIDDEN, "registration_admission_required", "Invitation required."),
+            "guessable@example.test" => refusal(StatusCode::BAD_REQUEST, "password_too_common", "No."),
             _ => refusal(StatusCode::BAD_REQUEST, "registration_consent_not_server_minted", "No consent."),
         },
         "/api/auth/invitations/inspect" => match (text("invitationId").as_str(), text("token").as_str()) {
@@ -3995,7 +3996,9 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
                 (headers, Json(body)).into_response()
             }
             ("clash", _) => refusal(StatusCode::CONFLICT, "invitation_attempt_conflict", "Check the status."),
-            ("short", _) => refusal(StatusCode::BAD_REQUEST, "invitation_attempt_invalid", "Invalid."),
+            ("wrong", _) => refusal(StatusCode::BAD_REQUEST, "invitation_attempt_invalid", "Invalid."),
+            ("short", _) => refusal(StatusCode::BAD_REQUEST, "password_too_short", "No."),
+            ("guessable", _) => refusal(StatusCode::BAD_REQUEST, "password_too_common", "No."),
             _ => refusal(StatusCode::SERVICE_UNAVAILABLE, "invitation_attempt_ambiguous", "Check the status."),
         },
         "/api/auth/invitations/acceptance-status" => {
@@ -15756,9 +15759,11 @@ async fn a_key_write_without_an_answer_is_asked_about_and_its_lost_secret_is_sai
 const PASSWORD_API: &str = "/api/auth/password";
 
 /// The new passwords the stand-in Auth refuses: with which status and code.
-const REFUSED_PASSWORDS: [(&str, StatusCode, &str); 9] = [
+const REFUSED_PASSWORDS: [(&str, StatusCode, &str); 11] = [
     ("", StatusCode::BAD_REQUEST, "new_password_required"),
     ("typed-same", StatusCode::BAD_REQUEST, "new_password_unchanged"),
+    ("typed-short", StatusCode::BAD_REQUEST, "password_too_short"),
+    ("typed-common", StatusCode::BAD_REQUEST, "password_too_common"),
     ("typed-unasked", StatusCode::FORBIDDEN, "current_password_required"),
     ("typed-late", StatusCode::FORBIDDEN, "recent_sign_in_required"),
     ("typed-other-session", StatusCode::FORBIDDEN, "session_required"),
@@ -15794,7 +15799,9 @@ async fn the_security_page_offers_to_change_or_set_a_password_without_a_script()
     assert!(!current.contains("required"), "a recent sign-in stands in for it: {current}");
     let new = input_named(form, "new_password").unwrap();
     assert!(new.contains(r#"type="password""#) && new.contains(r#"autocomplete="new-password""#), "{new}");
-    assert!(new.contains("required"), "{new}");
+    assert!(new.contains("required") && new.contains(r#"minlength="12""#), "{new}");
+    assert!(!current.contains("minlength"), "one set before the rule may be shorter: {current}");
+    assert!(text(form).contains("At least 12 characters."), "{}", text(form));
     assert!(text(form).contains("Change password"), "{}", text(form));
     assert!(
         form.contains(r#"href="/sign-in?returnTo=%2Faccount%2Fsecurity&amp;signInMethod=magic-link""#),
@@ -15848,6 +15855,8 @@ async fn a_refused_password_is_said_beside_its_field_and_never_drawn_again() {
         ("", "typed-unasked", unprocessable, "Enter your current password. If you forgot it,", Some("current_password")),
         ("typed-old", "", unprocessable, "Enter a new password.", Some("new_password")),
         ("typed-old", "typed-same", unprocessable, "Choose a password that isn&#39;t your current one.", Some("new_password")),
+        ("typed-old", "typed-short", unprocessable, "Use at least 12 characters for your password.", Some("new_password")),
+        ("typed-old", "typed-common", unprocessable, "That password is too easy to guess.", Some("new_password")),
         ("", "typed-late", unprocessable, "Sign in again, then set your password within 10 minutes.", None),
         ("typed-old", "typed-other-session", unprocessable, "We couldn&#39;t change your password. Sign in again,", None),
         ("typed-old", "typed-clash", StatusCode::CONFLICT, "Your password was changed somewhere else just now.", None),
@@ -27270,6 +27279,7 @@ async fn a_refused_registration_says_why_keeps_what_was_typed_and_names_no_accou
         // An existing email is the generic failure, as marketplace's: nothing says the account exists.
         ("taken%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "If you already have an account, sign in instead."),
         ("stranger%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "You need an invitation to create an account."),
+        ("guessable%40example.test", StatusCode::UNPROCESSABLE_ENTITY, "That password is too easy to guess."),
     ] {
         let body = format!("intent=password&displayName=Someone&email={email}&password=hunter22");
         let (got, headers, html) = pilot.send(sign_in_post("/register?registrationMethod=password", None, &body)).await;
@@ -27284,6 +27294,7 @@ async fn a_refused_registration_says_why_keeps_what_was_typed_and_names_no_accou
             "the name stays, the password does not: {html}"
         );
         assert!(html.contains(r#"aria-current="page">Password"#), "{html}");
+        assert!(html.contains(r#"minlength="12""#) && page.contains("At least 12 characters."), "{html}");
         // A form's answer counts no method shown again, and the refusal as marketplace classifies it.
         assert!(html.contains(r#"connect:register_analytics.watch($s,"password",false)"#), "{email}: {html}");
         assert!(html.contains(r#"data-on='connect:register_analytics.failed("password","FORM")'"#), "{email}: {html}");
@@ -27426,7 +27437,7 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
 
     // A refusal that applied nothing is the form again.
     let (status, _, html) =
-        pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&password=short"))).await;
+        pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &format!("attempt={INVITE_ATTEMPT}&password=wrong"))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let page = text(&html);
     assert!(page.contains("You haven&#39;t joined yet") && page.contains("Check your password"), "{page}");
@@ -27444,6 +27455,19 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
     let (status, _, _) = pilot.send(sign_in_post("/invite/ivt_1?token=good", None, "attempt=nope&password=right")).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(auth_calls(&pilot, "/api/auth/invitations/accept").len(), 3);
+
+    // A first password that is easy to guess: the form again, with what is wrong with it.
+    for (password, says) in
+        [("short", "Use at least 12 characters for your password."), ("guessable", "That password is too easy to guess.")]
+    {
+        let body = format!("attempt={INVITE_ATTEMPT}&password={password}");
+        let (status, _, html) = pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let page = text(&html);
+        assert!(page.contains("You haven&#39;t joined yet") && page.contains(says), "{page}");
+        assert!(!page.contains("Check your password"), "{page}");
+        assert!(html.contains(r#"type="password""#) && !html.contains("minlength"), "an existing one may be shorter: {html}");
+    }
 }
 
 #[tokio::test]
