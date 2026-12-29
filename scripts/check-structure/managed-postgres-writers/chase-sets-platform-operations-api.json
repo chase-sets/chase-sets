@@ -20,7 +20,7 @@
     "src/incumbent_tests.rs": "7e4f43365d48c7caf7e7fd41b5042c9770110e5753894a3836e73f9a2e9efc83",
     "src/lib.rs": "5ca7bb5a901ee64b85e7bcd4f929823772dd77448ee3e6704d04e6917fd81a8b",
     "src/list.rs": "2eafbdd310ecd3f3807167f5908ac24d5d982e7708e6cbf7ae7bea7fab024597",
-    "src/moderation.rs": "",
+    "src/moderation.rs": "57bcb2c497e7b0b517622ea9118e7c41cd2f0c3c52e056e1bdb006a748cf8c2c",
     "src/parties.rs": "0c4d79b73f46c628ffd5eefc50e2fb3e63aac1a4a5a414ef842c4b59d1178dd3",
     "src/policies.rs": "d11a2de784eedf9114a43ac708ff8c8a29bbfa6fa1c221da7716626dd43a9f8f",
     "src/queue.rs": "0b6f5269e149a039e457f94352124299c7b89e34f5be6bea41451a904d801abf",
