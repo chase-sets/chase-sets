@@ -375,7 +375,7 @@ mod tests {
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         let body = r#"{
-            "checkoutSessionId": "chk_1", "sourceType": "buy-now", "lines": [{}],
+            "checkoutSessionId": "chk_1", "sourceType": "buy-now", "lines": [{ "quantity": 1 }],
             "label": "Winter", "policyVersion": "v1", "maxLetterUnits": 1,
             "maxLetterWeightOunces": 1, "maxLetterThicknessInches": 1
         }"#;

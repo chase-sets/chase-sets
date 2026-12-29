@@ -9,6 +9,7 @@ mod holds;
 mod plan;
 mod preview;
 mod promise;
+mod search;
 mod supply;
 mod triage;
 

@@ -4,6 +4,7 @@
 use super::{
     asked::{Goal, Line},
     holds::Hold,
+    search::{Demand, Open, best, fits},
     supply::{Listing, Supply, Terms},
 };
 use crate::changes::Stop;
@@ -20,7 +21,7 @@ use chase_sets_projection_runner::{
     package_plan::{self, Policy},
 };
 use serde_json::Value;
-use std::{collections::HashMap, time::Instant};
+use std::collections::{HashMap, HashSet};
 
 const NO_MONEY: &str = "Money cents must be between 0 and 999999999999.";
 const NO_NET: &str = "Money amount must be a non-negative decimal at or below 9999999999.99.";
@@ -102,40 +103,20 @@ pub struct Reserved {
     pub hold: Option<String>,
 }
 
-/// One entry of `buildCheckoutDemandOptions`.
-enum Demand<'a> {
-    /// A line that names its listing.
-    Locked(Take),
-    /// All units of a product that may come from any listing.
-    Open {
-        units: f64,
-        of: &'a [usize],
-        beside: Vec<Take>,
-        described_by: usize,
-    },
-}
-
-/// The best plan there is for these lines.
+/// `chooseBestPlan`: the best plan that is found for these lines.
 pub fn plan(
     supply: &Supply,
     ready: &[Ready<'_>],
     goal: Goal,
     postage: &Postage,
     holds: &[Hold],
-    until: Instant,
 ) -> Result<Plan, Stop> {
-    let demands = demands(supply, ready, until)?;
-    let mut search = Search {
-        supply,
-        demands: &demands,
-        goal,
-        postage,
-        until,
-        best: None,
-    };
-    search.from(0, &mut Vec::new())?;
+    let demands = demands(supply, ready)?;
     let none = || Stop::refused("No valid checkout plan could be created.");
-    let mut plan = search.best.ok_or_else(none)?;
+    let mut quote = |takes: &[Take]| priced(supply, takes, postage);
+    let is_better = |plan: &Plan, than: &Plan| plan.is_better(than, goal);
+    let best = best(supply, &demands, &mut quote, &is_better)?;
+    let mut plan = best.ok_or_else(none)?;
     reserve(supply, &mut plan.drafts, holds);
     let seller = |draft: &Draft| supply.places[draft.place].seller.as_str();
     let drafts = plan.drafts.into_iter();
@@ -145,11 +126,7 @@ pub fn plan(
     Ok(plan)
 }
 
-fn demands<'a>(
-    supply: &'a Supply,
-    ready: &[Ready<'_>],
-    until: Instant,
-) -> Result<Vec<Demand<'a>>, Stop> {
+fn demands<'a>(supply: &'a Supply, ready: &[Ready<'_>]) -> Result<Vec<Demand<'a>>, Stop> {
     let locked = ready
         .iter()
         .filter_map(|ready| Some((ready, ready.locked?)));
@@ -181,182 +158,34 @@ fn demands<'a>(
             None => open.push((product, at, ready.line.quantity)),
         }
     }
+    // What is sold beside open lines is looked at with them.
+    let mut seen: HashSet<&str> = open.iter().map(|(product, ..)| *product).collect();
     for take in &locked {
         let listing = &supply.listings[take.listing];
-        // What is sold beside open lines is looked at with them.
-        let is_open = open.iter().any(|(product, ..)| *product == listing.product);
-        if !is_open && !fits(supply, &beside(&listing.product), &[]) {
+        if seen.insert(&listing.product) && !fits(supply, &beside(&listing.product)) {
             return Err(missing(listing.title.as_deref().unwrap_or("Item")));
         }
     }
     let mut demands: Vec<_> = locked.iter().copied().map(Demand::Locked).collect();
     for (product, described_by, units) in open {
-        let (of, beside) = (supply.product(product)?, beside(product));
-        if !is_covered(supply, units, of, &beside, until)? {
+        let open = Open {
+            units,
+            of: supply.product(product)?,
+            beside: beside(product),
+            described_by: Some(described_by),
+        };
+        if !open.is_covered(supply) {
             return Err(missing(&ready[described_by].line.title));
         }
-        demands.push(Demand::Open {
-            units,
-            of,
-            beside,
-            described_by,
-        });
+        demands.push(Demand::Open(open));
     }
     Ok(demands)
-}
-
-/// `fitsStock`: whether these can all be given together. An order reserves an item once, so the units of
-/// one item are either exactly one of the checkout's own holds or come from what nobody holds.
-fn fits(supply: &Supply, locked: &[Take], chosen: &[Take]) -> bool {
-    let all = || locked.iter().chain(chosen);
-    all().all(|take| {
-        let listing = &supply.listings[take.listing];
-        let units = |is_same: &dyn Fn(&Take) -> bool| {
-            let same = all().filter(|other| is_same(other));
-            same.map(|other| other.units).sum::<f64>()
-        };
-        let of_item = units(&|other| supply.listings[other.listing].item == listing.item);
-        units(&|other| other.listing == take.listing) <= take.most as f64
-            && (of_item <= listing.unheld as f64
-                || listing.own.iter().any(|held| *held as f64 == of_item))
-    })
-}
-
-/// Whether so many units can be taken from these listings, beside what is locked.
-pub fn is_covered(
-    supply: &Supply,
-    units: f64,
-    of: &[usize],
-    locked: &[Take],
-    until: Instant,
-) -> Result<bool, Stop> {
-    let ways = Ways {
-        supply,
-        locked,
-        described_by: None,
-        until,
-    };
-    // The first way ends the search.
-    let went_through = ways.each(units, of, &mut Vec::new(), &mut |_| Ok(false))?;
-    Ok(!went_through)
 }
 
 /// Units this buyer may have of these listings.
 pub fn most_of(supply: &Supply, listings: &[usize]) -> f64 {
     let most = listings.iter().map(|at| supply.listings[*at].allowed);
     most.sum::<i64>() as f64
-}
-
-/// `demandAllocations`
-struct Ways<'a> {
-    supply: &'a Supply,
-    locked: &'a [Take],
-    described_by: Option<usize>,
-    until: Instant,
-}
-
-/// Is told a way, and whether to go on.
-type Visit<'a> = dyn FnMut(&[Take]) -> Result<bool, Stop> + 'a;
-
-impl Ways<'_> {
-    /// Tells every way to take `units`, first the ones with most from the first listing. False is a
-    /// search that was ended.
-    fn each(
-        &self,
-        units: f64,
-        of: &[usize],
-        chosen: &mut Vec<Take>,
-        visit: &mut Visit<'_>,
-    ) -> Result<bool, Stop> {
-        if Instant::now() > self.until {
-            // A search the TypeScript API would go on with, answering nobody else meanwhile.
-            return Err(Failed("a checkout can be sold in too many ways".into()).into());
-        }
-        if units == 0.0 {
-            return if fits(self.supply, self.locked, chosen) {
-                visit(chosen)
-            } else {
-                Ok(true)
-            };
-        }
-        let Some((&listing, rest)) = of.split_first() else {
-            return Ok(true);
-        };
-        let most = self.supply.listings[listing].allowed;
-        let left = most_of(self.supply, rest);
-        let mut part = units.min(most as f64);
-        while part >= 0.0 && units - part <= left {
-            let before = chosen.len();
-            if part > 0.0 {
-                chosen.push(Take {
-                    listing,
-                    units: part,
-                    most,
-                    described_by: self.described_by,
-                });
-            }
-            let goes_on = self.each(units - part, rest, chosen, visit)?;
-            chosen.truncate(before);
-            if !goes_on {
-                return Ok(false);
-            }
-            part -= 1.0;
-        }
-        Ok(true)
-    }
-}
-
-struct Search<'a> {
-    supply: &'a Supply,
-    demands: &'a [Demand<'a>],
-    goal: Goal,
-    postage: &'a Postage,
-    until: Instant,
-    best: Option<Plan>,
-}
-
-impl Search<'_> {
-    /// Prices every way to meet the demands from this one on, beside what is chosen for those before.
-    fn from(&mut self, at: usize, chosen: &mut Vec<Take>) -> Result<(), Stop> {
-        let demands = self.demands;
-        match demands.get(at) {
-            None => {
-                let plan = priced(self.supply, chosen, self.postage)?;
-                let best = self.best.as_ref();
-                if best.is_none_or(|best| plan.is_better(best, self.goal)) {
-                    self.best = Some(plan);
-                }
-                Ok(())
-            }
-            Some(Demand::Locked(take)) => {
-                chosen.push(*take);
-                let searched = self.from(at + 1, chosen);
-                chosen.pop();
-                searched
-            }
-            Some(Demand::Open {
-                units,
-                of,
-                beside,
-                described_by,
-            }) => {
-                let ways = Ways {
-                    supply: self.supply,
-                    locked: beside,
-                    described_by: Some(*described_by),
-                    until: self.until,
-                };
-                let mut visit = |way: &[Take]| {
-                    let before = chosen.len();
-                    chosen.extend_from_slice(way);
-                    let searched = self.from(at + 1, chosen);
-                    chosen.truncate(before);
-                    searched.map(|()| true)
-                };
-                ways.each(*units, of, &mut Vec::new(), &mut visit).map(drop)
-            }
-        }
-    }
 }
 
 impl Plan {
@@ -387,12 +216,12 @@ impl Plan {
 }
 
 /// One draft while its lines are added: its place, lines and reservations.
-type Open = (usize, Vec<Sold>, Vec<Reserved>);
+type Begun = (usize, Vec<Sold>, Vec<Reserved>);
 
 /// `quotePlan`
 fn priced(supply: &Supply, takes: &[Take], postage: &Postage) -> Result<Plan, Stop> {
     let mut taken: HashMap<usize, f64> = HashMap::new();
-    let mut open: Vec<Open> = Vec::new();
+    let mut open: Vec<Begun> = Vec::new();
     for take in takes {
         let listing = &supply.listings[take.listing];
         let nowhere =
@@ -503,12 +332,7 @@ fn sold(listing: &Listing, take: &Take, earlier: f64) -> Result<Vec<Sold>, Stop>
                 "fee snapshot does not reproduce its locked unit fee.",
             ));
         }
-        let whole = rows::whole(units).ok_or_else(|| {
-            let units = js::stringify(&Value::from(units));
-            Stop::Refused(format!(
-                "The number {units} cannot be converted to a BigInt because it is not an integer"
-            ))
-        })?;
+        let whole = rows::whole(units).ok_or_else(rows::unread)?;
         let total = listing.price.times(whole)?;
         fee_unit.times(whole)?;
         if listing.price < fee_unit {
@@ -636,7 +460,7 @@ fn reserve(supply: &Supply, drafts: &mut [Draft], holds: &[Hold]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checkout::{asked::Asked, preview::tests::soon, supply::tests::supply};
+    use crate::checkout::{asked::Asked, supply::tests::supply};
     use serde_json::json;
 
     /// The orders of the best plan: units of each listing by its number, and the units each reserves.
@@ -659,7 +483,7 @@ mod tests {
             policy: Policy::stored(Some(&crate::postage::usual())).unwrap(),
             rates: Rates::stored(None).unwrap(),
         };
-        let plan = plan(&supply, &ready, goal, &postage, &[], soon())?;
+        let plan = plan(&supply, &ready, goal, &postage, &[])?;
         let drafts = plan.drafts.iter().map(|draft| {
             let lines = draft.lines.iter();
             let lines = lines.map(|sold| (sold.listing, sold.units, sold.fee_unit.to_string()));
@@ -773,10 +597,6 @@ mod tests {
             format!("{none} Item.")
         );
         assert_eq!(says(json!({}), open(5.0)), format!("{none} Asked."));
-        assert_eq!(
-            says(json!({}), locked(1.5)),
-            "The number 1.5 cannot be converted to a BigInt because it is not an integer"
-        );
         assert_eq!(
             says(json!({ "product_measure_snapshot": null }), open(1.0)),
             NO_MEASURE

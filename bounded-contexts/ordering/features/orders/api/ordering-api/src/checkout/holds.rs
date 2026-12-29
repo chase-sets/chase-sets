@@ -1,4 +1,5 @@
-//! What a checkout holds in stock now, from Checkout's own events: `createCheckoutHoldReader`.
+//! Whose a checkout is and what it holds in stock now, from Checkout's own events:
+//! `createCheckoutBuyerReader` and `createCheckoutHoldReader`.
 
 use super::asked::Asked;
 use crate::changes::{Stop, history, unknown};
@@ -15,11 +16,27 @@ pub struct Hold {
     pub quantity: f64,
 }
 
+async fn events(checkout: &Pool, id: &str) -> Result<Vec<Stored>, Stop> {
+    let stream = format!("checkout.session-{id}");
+    history(&mut checkout.session().await?, &stream).await
+}
+
+/// `createCheckoutBuyerReader`: whose checkout this is, whatever its source or state. None is one that
+/// Checkout does not know.
+pub async fn buyer(checkout: &Pool, id: &str) -> Result<Option<String>, Stop> {
+    Ok(started_for(&events(checkout, id).await?))
+}
+
+fn started_for(history: &[Stored]) -> Option<String> {
+    let mut latest = history.iter().rev();
+    let started = latest.find(|event| event.kind == "checkout.session.started")?;
+    started.payload["buyerAccountId"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 pub async fn read(checkout: &Pool, asked: &Asked, buyer: &str) -> Result<Vec<Hold>, Stop> {
-    let stream = format!("checkout.session-{}", asked.checkout);
-    let mut session = checkout.session().await?;
-    let history = history(&mut session, &stream).await?;
-    drop(session);
+    let history = events(checkout, &asked.checkout).await?;
     let now = match time::parse(&chase_sets_event_store::now()) {
         Parsed::Ms(now) => now,
         _ => return Err(unknown().into()),
@@ -122,6 +139,7 @@ mod tests {
         assert!(held(&history, "buy-now", "acc_b").is_empty());
         assert!(held(&history, "cart-checkout", "acc_c").is_empty());
         assert!(held(&[], "cart-checkout", "acc_b").is_empty());
+        assert_eq!(started_for(&[]), None);
         for ended in ["cancelled", "orders-created"] {
             let mut history = history.clone();
             history.push(event(ended, json!({})));
@@ -129,6 +147,7 @@ mod tests {
                 held(&history, "cart-checkout", "acc_b").is_empty(),
                 "{ended}"
             );
+            assert_eq!(started_for(&history).as_deref(), Some("acc_b"));
         }
     }
 }

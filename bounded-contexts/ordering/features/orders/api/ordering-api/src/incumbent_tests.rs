@@ -16,6 +16,7 @@ const RUNTIME: &str = include_str!("../../runtime.ts");
 const LIMITS: &str = include_str!("../../purchase-limits.ts");
 const CLAIMS: &str = include_str!("../../order-source-claims.ts");
 const ORDER: &str = include_str!("../../../domain/domain.ts");
+const PLANS: &str = include_str!("../../../domain/demand-plans.ts");
 const COMMON: &str = include_str!("../../../domain/common.ts");
 const SOURCES: &str = include_str!("../../../../../../../contracts/checkout-order-source/index.ts");
 const WINDOWS: &str = include_str!("../../evidence-window-source-release.ts");
@@ -373,7 +374,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "function maxCommitPosition(",
             "\nasync function getPurchaseWithDeliverySummary(",
-            0x684f_48f4_c39a_8e46,
+            0x065c_669d_d12a_fa78,
         ),
         (
             RUNTIME,
@@ -397,13 +398,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    previewCheckoutFulfillment: async (",
             "\n    findCheckoutOrderIds:",
-            0x668c_eb4b_8369_8671,
+            0x88bf_3fe4_1c79_6d5d,
         ),
         (
             RUNTIME,
             "    createOrdersFromCheckout: async (",
             "\n    createOrdersFromAcceptedOffer,",
-            0x9c6a_85dd_df98_fdca,
+            0x511a_e1a0_07c3_92f9,
         ),
         (
             CAPACITY,
@@ -544,6 +545,13 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x389d_97f7_921e_5049,
         ),
+        (
+            HOLDS,
+            "export function createCheckoutBuyerReader(",
+            "\n}\n",
+            0x0194_aca5_dc01_6db4,
+        ),
+        (PLANS, "import type ", "", 0x8a90_55a9_2b74_8471),
         (
             MONEY,
             "export function subtractNonNegativeMoneyAmounts(",

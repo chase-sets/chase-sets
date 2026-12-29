@@ -6,6 +6,7 @@ use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 
 const NO_PRODUCT: &str = "Product id is required.";
+const NO_QUANTITY: &str = "Checkout quantity must be a positive whole number.";
 const SOURCES: [&str; 2] = ["cart-checkout", "buy-now"];
 const OPTIONS: [&str; 3] = ["standard", "expedited", "priority"];
 
@@ -104,6 +105,12 @@ impl Asked {
         let check = opted_in(check.map(Fields))?;
         let lines = body.get("lines").and_then(Value::as_array);
         let lines = lines.into_iter().flatten().map(line);
+        let lines: Vec<Line> = lines.collect::<Result<_, _>>()?;
+        // `assertCheckoutQuantities`, once the whole body is read.
+        let is_sold = |line: &Line| line.quantity > 0.0 && line.quantity.fract() == 0.0;
+        if !lines.iter().all(is_sold) {
+            return Err(Stop::refused(NO_QUANTITY));
+        }
         Ok(Self {
             checkout,
             source,
@@ -111,7 +118,7 @@ impl Asked {
             address,
             goal,
             check,
-            lines: lines.collect::<Result<_, _>>()?,
+            lines,
         })
     }
 }
@@ -236,6 +243,20 @@ mod tests {
         for field in ["listingId", "sellerPreferenceId", "quantity"] {
             assert_eq!(says("lines", json!([{ field: odd }])), told(NO_TEXT));
         }
+        let units = |quantity: Value| {
+            says(
+                "lines",
+                json!([{ "quantity": 1 }, { "quantity": quantity }]),
+            )
+        };
+        for wrong in [json!(0), json!(-1), json!(0.5), json!("two"), Value::Null] {
+            assert_eq!(units(wrong), told(NO_QUANTITY));
+        }
+        // It is said of a body that can be read.
+        assert_eq!(
+            says("lines", json!([{}, { "listingId": odd }])),
+            told(NO_TEXT)
+        );
         let nothing = told("Cannot read properties of null (reading 'listingId')");
         assert_eq!(says("lines", json!([null])), nothing);
         let nothing = told("Cannot read properties of null (reading 'checkoutSessionId')");

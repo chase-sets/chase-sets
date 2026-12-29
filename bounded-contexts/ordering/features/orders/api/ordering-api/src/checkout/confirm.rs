@@ -6,6 +6,7 @@
 use super::{
     asked::{Asked, Line},
     claims::{self, Claim, Source},
+    holds,
     plan::{Draft, Plan, Ready},
     preview::{Basis, Sources},
     triage::settled,
@@ -23,10 +24,7 @@ use chase_sets_ordering_offer_acceptance_runner::{
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    time::Instant,
-};
+use std::collections::{HashMap, HashSet};
 
 const NOTHING: &str = "No checkout lines are currently fulfillable.";
 const CHANGED: &str = "Fulfillment changed. Review the latest checkout preview before continuing.";
@@ -84,6 +82,11 @@ pub async fn confirm(
         reference: asked.checkout.clone(),
         buyer: maker.account().into(),
     };
+    // The first buyer to order with a checkout keeps it, so it has to be the one it was started for.
+    let started_for = holds::buyer(&from.checkout, &source.reference).await?;
+    if started_for.is_some_and(|buyer| buyer != source.buyer) {
+        return Err(Stop::refused(claims::OF_ANOTHER));
+    }
     let mut session = from.ordering.session().await?;
     let made = claims::earlier(&mut session, &source, maker).await?;
     drop(session);
@@ -94,9 +97,7 @@ pub async fn confirm(
         return Err(Stop::refused("Checkout must contain at least one line."));
     }
     let basis = Basis::read(from, asked, &source.buyer).await?;
-    let (basis, orders) = basis
-        .work(move |basis, until| confirm.orders(basis, until))
-        .await?;
+    let (basis, orders) = basis.work(move |basis| confirm.orders(basis)).await?;
     let making = Making {
         db: from.ordering.clone(),
         claim: Claim {
@@ -113,14 +114,14 @@ pub async fn confirm(
 }
 
 impl Confirm {
-    fn orders(&self, basis: &Basis, until: Instant) -> Result<Orders, Stop> {
+    fn orders(&self, basis: &Basis) -> Result<Orders, Stop> {
         let Basis {
             asked,
             supply,
             postage,
             ..
         } = basis;
-        let preview = basis.preview(until)?;
+        let preview = basis.preview()?;
         let keys = preview["readyLineKeys"]
             .as_array()
             .ok_or_else(rows::unread)?;
@@ -138,7 +139,7 @@ impl Confirm {
         let lines = lines.filter(|(at, line)| keys.iter().any(|key| *key == line.key(*at)));
         let lines: Vec<&Line> = lines.map(|(_, line)| line).collect();
         let ready = settled(supply, &lines)?;
-        let plan = basis.plan(&ready, until)?;
+        let plan = basis.plan(&ready)?;
         let units = plan.units();
         let is_limited = |(at, _): &(usize, i64)| supply.listings[*at].is_limited_by_account;
         if self.is_guest && units.iter().any(is_limited) {
@@ -225,10 +226,6 @@ fn check(basis: &Basis, plan: &Plan, ready: &[Ready<'_>]) -> Result<(), Stop> {
                 Ok(())
             }
         };
-        refuse(
-            draft.lines.is_empty(),
-            "Orders must include at least one line.",
-        )?;
         for sold in &draft.lines {
             let title = js::trim(sold.title(supply, ready));
             refuse(
@@ -250,20 +247,8 @@ fn check(basis: &Basis, plan: &Plan, ready: &[Ready<'_>]) -> Result<(), Stop> {
             supply.places[draft.place].seller == basis.buyer,
             "Buyer and seller accounts must be different for an order.",
         )?;
-        let is_wrong = draft
-            .reservations
-            .iter()
-            .any(|one| whole(one.units).is_none());
-        refuse(
-            is_wrong,
-            "Reservation request quantity must be a positive whole number.",
-        )?;
     }
     Ok(())
-}
-
-fn whole(units: f64) -> Option<i64> {
-    rows::whole(units).filter(|units| *units > 0)
 }
 
 fn ids(draft: &Draft) -> Result<Ids, Stop> {
@@ -271,7 +256,7 @@ fn ids(draft: &Draft) -> Result<Ids, Stop> {
         Ok(Reservation {
             id: create_id("rsv"),
             item: one.item.clone(),
-            quantity: whole(one.units).ok_or_else(rows::unread)?,
+            quantity: rows::whole(one.units).ok_or_else(rows::unread)?,
             hold: one.hold.clone(),
         })
     });
@@ -399,10 +384,7 @@ fn told(orders: &[String], full: &[&str], stored: &[Stored]) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::checkout::{
-        holds::Hold,
-        preview::tests::{basis, soon},
-    };
+    use crate::checkout::{holds::Hold, preview::tests::basis};
 
     fn address() -> Value {
         json!({
@@ -434,7 +416,7 @@ mod tests {
             item: "itm_0".into(),
             quantity: 2.0,
         };
-        confirm.orders(&basis(&asked, listings, vec![hold]), soon())
+        confirm.orders(&basis(&asked, listings, vec![hold]))
     }
 
     fn refused(confirm: &Confirm, asked: &Value, listings: &[Value]) -> String {
@@ -482,7 +464,7 @@ mod tests {
         let listings = [json!({})];
         let mut full = asked.clone();
         full["shippingAddress"] = address();
-        let same = basis(&full, &listings, Vec::new()).preview(soon()).unwrap();
+        let same = basis(&full, &listings, Vec::new()).preview().unwrap();
         let seen = |revision: &Value, is_acknowledged| Confirm {
             revision: revision.as_str().map(str::to_owned),
             is_acknowledged,
@@ -529,11 +511,6 @@ mod tests {
         assert_eq!(
             says(json!({ "item_title": " " })),
             "Order lines must include an item title snapshot."
-        );
-        let none = of(json!([line("lst_0", "p", 0)]));
-        assert_eq!(
-            refused(&FRESH, &none, &[json!({})]),
-            "Orders must include at least one line."
         );
         let mut nowhere = one();
         nowhere["shippingAddress"] = json!({});

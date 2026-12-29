@@ -72,6 +72,7 @@ const must = ({ compare }: Bench, name: string, is: unknown, right: unknown) =>
 
 const noOrigin = "Shipping origin name is required.";
 const noMeasure = "Product measurements are required before checkout can be confirmed.";
+const noQuantity = "Checkout quantity must be a positive whole number.";
 
 /** Everything that changes what a checkout would be, asked of both sides and of the host behind. */
 export async function previews(bench: Bench) {
@@ -125,9 +126,6 @@ export async function previews(bench: Bench) {
       body(1, [locked("heavy", 9), locked("plain", 2), locked("graded", 6)], { shippingOption: "expedited" }),
       3,
     ],
-    ["none", body(1, [locked("plain", 0)]), 1],
-    ["fewer than none", body(1, [open("plain", -1)]), 0],
-    ["a word of them", body(1, [locked("plain", 1, 1, { quantity: "two" })]), 0],
     ["a text of them", body(1, [locked("plain", 1, 1, { quantity: " 2 " })]), 1],
     ["nothing at all", body(1, []), 0],
     ["no lines", body(1, [], { lines: null }), 0],
@@ -141,6 +139,15 @@ export async function previews(bench: Bench) {
     ["what was held", body(checkouts.expired, [open("held", 2)]), 0],
     ["what an ended one held", body(checkouts.ended, [open("held", 2)]), 0],
     ["what another holds", body(checkouts.ofAnother, [open("held", 2)]), 0],
+    // Four units are priced in every way there is, and five are too many for that.
+    ["few enough ways", body(1, [open("wide", 4)]), 1],
+    ["few enough ways in few parcels", body(1, [open("wide", 4)], { optimizationGoal: "fewest-shipments" }), 1],
+    ["too many ways", body(1, [open("wide", 5)]), 1],
+    ["too many ways in few parcels", body(1, [open("wide", 9)], { optimizationGoal: "fewest-shipments" }), 1],
+    ["too many ways of several", body(1, [...many, open("wide", 7)]), 6],
+    ["some beside a locked one", body(1, [open("wide", 6), locked("wide", 2, 3), locked("wide", 1, 8)]), 3],
+    ["all there are beside a locked one", body(1, [locked("wide", 1, 2), open("wide", 27)]), 2],
+    ["more than there are beside a locked one", body(1, [locked("wide", 1, 2), open("wide", 28)]), 1],
   ] as const satisfies readonly (readonly [string, Line, number])[])
     for (const door of ["front", "back"] as const) {
       const { native } = await compare.same(name, 200, post(bench, previewPath, asked), { door });
@@ -155,13 +162,13 @@ export async function previews(bench: Bench) {
     ],
     ["one from nowhere", locked("nowhere"), noOrigin],
     ["one nobody measured", locked("unmeasured"), noMeasure],
-    [
-      "half of one",
-      locked("plain", 0.5),
-      "The number 0.5 cannot be converted to a BigInt because it is not an integer",
-    ],
+    ["half of one", locked("plain", 0.5), noQuantity],
+    ["none", locked("plain", 0), noQuantity],
+    ["fewer than none", open("plain", -1), noQuantity],
+    ["a word of them", locked("plain", 1, 1, { quantity: "two" }), noQuantity],
+    ["no number of them", open("withheld", 1, { quantity: null }), noQuantity],
   ] as const)
-    await refused(bench, name, post(bench, previewPath, body(1, [line])), message);
+    await refused(bench, name, post(bench, previewPath, body(1, [locked("another"), line])), message);
 
   for (const [name, asked, message] of [
     [
@@ -225,6 +232,9 @@ export async function confirms(bench: Bench) {
     ],
     [checkouts.holds, "what it holds", [locked("held", 2)], 1],
     [checkouts.boughtNow, "what it holds, bought now", [open("held", 2)], 1, { sourceType: "buy-now" }],
+    [checkouts.ended, "one that ended", [locked("plain")], 1],
+    [117, "too many ways", [open("wide", 5), locked("plain")], 2],
+    [118, "too many ways in few parcels", [open("wide", 6)], 2, { optimizationGoal: "fewest-shipments" }],
   ] as const satisfies readonly (readonly [number, string, readonly Line[], number, Line?, CallerName?])[]) {
     const asked = body(n, lines, more);
     const seen = await compare.same(`${name}, seen`, 200, post(bench, previewPath, asked, caller));
@@ -263,7 +273,8 @@ export async function confirms(bench: Bench) {
     ["options that repeat", [locked("twice")], "Selected options cannot include duplicate dimensions."],
     ["one from nowhere", [locked("nowhere")], noOrigin],
     ["one nobody measured", [locked("unmeasured")], noMeasure],
-    ["none of it", [locked("plain", 0)], "Orders must include at least one line."],
+    ["none of it", [locked("plain", 0)], noQuantity],
+    ["one and a half of it", [locked("another"), open("plain", 1.5)], noQuantity],
     ["one to nowhere", [locked("plain")], "Shipping destination name is required.", { shippingAddress: {} }],
     [
       "one that changed",
@@ -271,13 +282,7 @@ export async function confirms(bench: Bench) {
       "Fulfillment changed. Review the latest checkout preview before continuing.",
       { fulfillmentPreviewRevision: "old" },
     ],
-    [
-      "a limited one of a guest",
-      [locked("perDay")],
-      signIn,
-      {},
-      "checkout guest",
-    ],
+    ["a limited one of a guest", [locked("perDay")], signIn, {}, "checkout guest"],
     ["one a seller has promised", [locked("promised")], nothing],
     [
       "a check nobody offers",
@@ -396,6 +401,7 @@ export async function earlier(bench: Bench) {
   const another = "Order source identity is already claimed by another buyer account.";
   for (const [name, n, message] of [
     ["one of another buyer", checkouts.madeByAnother, another],
+    ["one that another started", checkouts.ofAnother, another],
     ["one another gives back", checkouts.compensatingAnother, another],
     ["one another left", checkouts.interruptedAnother, another],
     ["one that is made in part", checkouts.inPart, busy],
@@ -404,6 +410,7 @@ export async function earlier(bench: Bench) {
     ["one of a number", checkouts.numbered, "Order source claim must contain at least one valid order id."],
   ] as const)
     for (const door of ["front", "back"] as const) await refused(bench, name, again(n), message, door);
+  must(bench, "what is claimed of one that another started", await left(bench, checkouts.ofAnother), "");
   // The TypeScript API looks for one only where windows can be opened, which is nowhere in this test.
   await compare.alone("one a window has", "native", again(checkouts.bound), "front", 400);
   await align(bench);
@@ -444,7 +451,12 @@ export async function limits(bench: Bench) {
 
   // What a checkout holds is there for it alone, and still counts for a limit.
   const { holdsOfDay, holdsMost, ofGuest } = checkouts;
-  await refused(bench, "two of three that another holds", post(bench, confirmPath, body(320, [open("heldMost", 2)])), nothing);
+  await refused(
+    bench,
+    "two of three that another holds",
+    post(bench, confirmPath, body(320, [open("heldMost", 2)])),
+    nothing,
+  );
   await made(bench, "two of three that it holds", body(holdsMost, [locked("heldMost", 2)]), 1);
   const last = post(bench, confirmPath, body(ofGuest, [locked("heldByGuest")]), "checkout guest");
   await refused(bench, "the last of a limited one that a guest holds", last, signIn);
@@ -463,7 +475,11 @@ export async function limits(bench: Bench) {
   await compare.same("one of a seller who has promised, again", 201, post(bench, confirmPath, asked), { door: "back" });
   // Two places send two orders, for which this seller has no room.
   const both = body(315, [locked("fromHere"), locked("fromThere"), locked("beside")]);
-  const { native: sent } = await compare.same("two orders of a seller who can take one", 201, post(bench, confirmPath, both));
+  const { native: sent } = await compare.same(
+    "two orders of a seller who can take one",
+    201,
+    post(bench, confirmPath, both),
+  );
   must(bench, "who can take one", sent.json<Made>().rejectedSellerAccountIds.join(), sellers.narrow);
   await compare.same("two orders of a seller who can take one, again", 201, post(bench, confirmPath, both));
   must(

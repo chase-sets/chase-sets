@@ -3,13 +3,13 @@
 
 use super::{
     asked::Line,
-    plan::{Ready, Take, is_covered, most_of},
+    plan::{Ready, Take, most_of},
+    search::Open,
     supply::Supply,
 };
 use crate::changes::Stop;
 use chase_sets_projection_runner::js;
 use serde_json::Value;
-use std::time::Instant;
 
 pub const LIMIT_REACHED: &str = "Listing purchase limit reached for this customer account.";
 const TOO_FEW: &str = "Locked listing has insufficient quantity.";
@@ -29,7 +29,7 @@ pub struct Triage<'a> {
     pub unavailable: Vec<Unavailable<'a>>,
 }
 
-pub fn triage<'a>(supply: &Supply, lines: &'a [Line], until: Instant) -> Result<Triage<'a>, Stop> {
+pub fn triage<'a>(supply: &Supply, lines: &'a [Line]) -> Result<Triage<'a>, Stop> {
     let unavailable = |at: usize, reason: String| Unavailable {
         key: lines[at].key(at),
         line: &lines[at],
@@ -56,7 +56,7 @@ pub fn triage<'a>(supply: &Supply, lines: &'a [Line], until: Instant) -> Result<
         let is_of_it = |(_, ready): &&(usize, Ready<'_>)| js::trim(&ready.line.product) == product;
         let of: Vec<_> = ready.iter().filter(is_of_it).copied().collect();
         let mut kept = of.len();
-        while kept > 0 && !fit_together(supply, product, &of[..kept], until)? {
+        while kept > 0 && !fit_together(supply, product, &of[..kept])? {
             kept -= 1;
         }
         for (at, dropped) in &of[kept..] {
@@ -131,7 +131,6 @@ fn fit_together(
     supply: &Supply,
     product: &str,
     lines: &[(usize, Ready<'_>)],
-    until: Instant,
 ) -> Result<bool, Stop> {
     let (mut locked, mut open) = (Vec::new(), Vec::new());
     for (_, ready) in lines {
@@ -151,8 +150,13 @@ fn fit_together(
         supply.product(product)?
     };
     let units = open.iter().sum::<f64>();
-    let is_enough = units <= most_of(supply, listings);
-    Ok(is_enough && is_covered(supply, units, listings, &locked, until)?)
+    let open = Open {
+        units,
+        of: listings,
+        beside: locked,
+        described_by: None,
+    };
+    Ok(units <= most_of(supply, listings) && open.is_covered(supply))
 }
 
 /// The lines a confirm keeps, each with its listing again. A preview knows a line by its place among the
@@ -181,9 +185,7 @@ pub fn settled<'a>(supply: &Supply, lines: &[&'a Line]) -> Result<Vec<Ready<'a>>
             let told = "Locked listing does not match the selected product.";
             return Err(Stop::refused(told));
         }
-        // Of a quantity that is no number too.
-        let is_enough = listing.allowed as f64 >= line.quantity;
-        if !is_enough {
+        if (listing.allowed as f64) < line.quantity {
             let title = listing.title.as_deref().unwrap_or("Item");
             let told = format!("Not enough active supply is available for {title}.");
             return Err(Stop::Refused(told));
@@ -205,7 +207,6 @@ mod tests {
     use super::*;
     use crate::checkout::{asked::Asked, supply::tests::supply};
     use serde_json::json;
-    use std::time::Duration;
 
     fn lines(lines: Value) -> Vec<Line> {
         let body = json!({ "checkoutSessionId": "chk_1", "sourceType": "buy-now", "lines": lines });
@@ -215,8 +216,7 @@ mod tests {
     /// The keys of the lines that can be sold, and the others with the reason.
     fn told(supply: &Supply, given: Value) -> (Vec<String>, Vec<(String, String)>) {
         let lines = lines(given);
-        let until = Instant::now() + Duration::from_secs(5);
-        let triage = triage(supply, &lines, until).unwrap();
+        let triage = triage(supply, &lines).unwrap();
         let place = |line: &Line| {
             lines
                 .iter()
@@ -251,9 +251,7 @@ mod tests {
             (locked("lst_1", "p", 2.0), LIMIT_REACHED),
             (open("p", json!(6), json!([])), NO_SUPPLY),
             (open("q", json!(1), json!([])), NO_SUPPLY),
-            (open(" ", json!(0), json!([])), "Product id is required."),
-            // It is not less than the stock, and no listing gives it.
-            (open("p", json!("two"), json!([])), NO_SUPPLY),
+            (open(" ", json!(1), json!([])), NO_SUPPLY),
             (
                 open("p", json!(1), json!([null])),
                 "Cannot read properties of null (reading 'dimensionId')",
@@ -325,7 +323,7 @@ mod tests {
             })
         };
         assert_eq!(told(locked("lst_0", "p", json!(1))), Ok(Some(0)));
-        assert_eq!(told(json!({ "productId": "p" })), Ok(None));
+        assert_eq!(told(json!({ "productId": "p", "quantity": 1 })), Ok(None));
         for (given, says) in [
             (
                 locked("", "p", json!(1)),
@@ -343,11 +341,7 @@ mod tests {
                 locked("lst_0", "p", json!(2)),
                 "Not enough active supply is available for Item.",
             ),
-            (
-                locked("lst_0", "p", json!("one")),
-                "Not enough active supply is available for Item.",
-            ),
-            (json!({}), "Product id is required."),
+            (json!({ "quantity": 1 }), "Product id is required."),
         ] {
             assert_eq!(told(given), Err(says.to_owned()));
         }

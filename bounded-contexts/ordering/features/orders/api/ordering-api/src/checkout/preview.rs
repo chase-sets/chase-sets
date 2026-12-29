@@ -23,17 +23,10 @@ use chase_sets_ordering_offer_acceptance_runner::{
 };
 use chase_sets_projection_runner::{js, package_plan::Policy};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, VecDeque},
-    time::{Duration, Instant},
-};
+use std::collections::{HashMap, VecDeque};
 
 /// `productionTaxQuoteProviderMissingMessage`
 const NO_TAX: &str = "TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true but no production tax quote provider is configured. Compose a provider-backed TaxQuoteResolver before collecting sales tax, or set the flag false only if Tax readiness confirms no jurisdiction requires collection.";
-/// How long a checkout is worked out. A plan is found in far less unless its quantities can be split in
-/// very many ways.
-const LONGEST: Duration = Duration::from_secs(10);
-
 /// The databases a checkout is read from.
 pub struct Sources {
     pub ordering: Pool,
@@ -100,11 +93,10 @@ impl Basis {
     /// Works something out apart from the threads that answer requests, which a hard plan would hold.
     pub async fn work<T: Send + 'static>(
         self,
-        of: impl FnOnce(&Self, Instant) -> Result<T, Stop> + Send + 'static,
+        of: impl FnOnce(&Self) -> Result<T, Stop> + Send + 'static,
     ) -> Result<(Self, T), Stop> {
-        let until = Instant::now() + LONGEST;
         let worked = tokio::task::spawn_blocking(move || {
-            let told = of(&self, until);
+            let told = of(&self);
             told.map(|told| (self, told))
         });
         let failed = |_| Stop::Failed(chase_sets_api_mounts::Failed("a plan panicked".into()));
@@ -112,7 +104,7 @@ impl Basis {
     }
 
     /// The best plan for these lines, once the buyer may have it.
-    pub fn plan(&self, ready: &[Ready<'_>], until: Instant) -> Result<Plan, Stop> {
+    pub fn plan(&self, ready: &[Ready<'_>]) -> Result<Plan, Stop> {
         let Self {
             supply,
             asked,
@@ -120,7 +112,7 @@ impl Basis {
             holds,
             ..
         } = self;
-        let plan = plan(supply, ready, asked.goal, postage, holds, until)?;
+        let plan = plan(supply, ready, asked.goal, postage, holds)?;
         // `assertPlanPurchaseLimits`
         let is_over = |(listing, units): (usize, i64)| units > supply.listings[listing].allowed;
         if plan.units().into_iter().any(is_over) {
@@ -146,8 +138,8 @@ impl Basis {
         Quote::of(draft.quote.subtotal, policy, &self.now).map(Some)
     }
 
-    pub fn preview(&self, until: Instant) -> Result<Value, Stop> {
-        let Triage { ready, unavailable } = triage(&self.supply, &self.asked.lines, until)?;
+    pub fn preview(&self) -> Result<Value, Stop> {
+        let Triage { ready, unavailable } = triage(&self.supply, &self.asked.lines)?;
         if ready.is_empty() {
             return Ok(self.told(&Told {
                 ready: Vec::new(),
@@ -164,7 +156,7 @@ impl Basis {
                 unavailable: &unavailable,
             }));
         }
-        let plan = self.plan(&ready, until)?;
+        let plan = self.plan(&ready)?;
         self.taxed(&plan)?;
         let offer = self.check(&plan)?;
         let keys = ready
@@ -457,24 +449,17 @@ pub mod tests {
         }
     }
 
-    pub fn soon() -> Instant {
-        Instant::now() + Duration::from_secs(5)
-    }
-
     #[test]
     fn a_preview_says_what_would_be_ordered() {
         let line = json!({ "productId": "p", "quantity": 2, "itemTitle": "Asked" });
-        let gone = json!({ "listingId": "lst_9", "productId": "p", "quantity": 1.5 });
+        let gone = json!({ "listingId": "lst_9", "productId": "p", "quantity": 3 });
         let asked = json!({ "lines": [gone, line] });
         let basis = basis(&asked, &[json!({ "item_title": null })], Vec::new());
-        let preview = basis.preview(soon()).unwrap();
+        let preview = basis.preview().unwrap();
         // The line's key has its place among the lines that can be sold.
         assert_eq!(preview["readyLineKeys"], json!(["p:0"]));
         assert_eq!(preview["unavailableLineKeys"], json!(["lst_9"]));
-        assert_eq!(
-            preview["unavailableLines"][0]["quantity"].to_string(),
-            "1.5"
-        );
+        assert_eq!(preview["unavailableLines"][0]["quantity"].to_string(), "3");
         let group = &preview["sellerGroups"][0];
         assert_eq!(group["sellerDisplayName"], "Shop");
         assert_eq!(group["lines"][0]["itemTitle"], "Asked");
@@ -495,7 +480,7 @@ pub mod tests {
         let listing = json!({ "price_amount": "100.00" });
         let total = |asked: Value| {
             let preview = basis(&asked, std::slice::from_ref(&listing), Vec::new())
-                .preview(soon())
+                .preview()
                 .unwrap();
             assert_eq!(preview["authenticityCheckOffer"]["fee_amount"], "10.00");
             assert_eq!(
@@ -520,7 +505,7 @@ pub mod tests {
 
     #[test]
     fn a_preview_of_nothing_says_only_why() {
-        let preview = basis(&json!({}), &[], Vec::new()).preview(soon()).unwrap();
+        let preview = basis(&json!({}), &[], Vec::new()).preview().unwrap();
         assert_eq!(
             preview["materialChangeReasons"],
             json!(["unavailable-lines"])
@@ -533,6 +518,6 @@ pub mod tests {
         let line = json!([{ "productId": "p", "quantity": 1 }]);
         let mut basis = basis(&json!({ "lines": line }), &[json!({})], Vec::new());
         basis.needs_tax_quotes = true;
-        assert_eq!(basis.preview(soon()), Err(Stop::refused(NO_TAX)));
+        assert_eq!(basis.preview(), Err(Stop::refused(NO_TAX)));
     }
 }

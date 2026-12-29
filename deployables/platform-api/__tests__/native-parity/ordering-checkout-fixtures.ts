@@ -57,6 +57,7 @@ export const things = {
   fromHere: 33,
   fromThere: 34,
   beside: 35,
+  wide: 36,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -163,7 +164,7 @@ const lock = (unitCount: unknown, fee: string, net: string, terms: Row = {}) => 
 
 const usual = (Object.keys(things) as Thing[]).filter(
   (thing) =>
-    !["locks", "oddLocks", "many", "spread", "held", "crowded", "undone", "capped", "promised"].includes(thing),
+    !["locks", "oddLocks", "many", "spread", "held", "crowded", "undone", "capped", "promised", "wide"].includes(thing),
 );
 /** How each is sold, where that is not as all are. */
 const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
@@ -254,6 +255,19 @@ const listings = [
     listed: { price_amount: "1.20", quantity_cap: 1, marketplace_sales_fee_unit_amount: "0.06" },
   }),
   offered("held", { total: 2 }),
+  // Two copies of each, from two places of two sellers. Some ask the same.
+  ...Array.from({ length: 14 }, (_, at) =>
+    offered("wide", {
+      n: at + 1,
+      total: 2,
+      seller: at % 2 ? sellers.other : sellers.usual,
+      listed: {
+        price_amount: `5.${(at * 7) % 5}0`,
+        marketplace_sales_fee_unit_amount: "0.25",
+        ...(at % 4 > 1 ? { ship_from_code: "DAL", ship_from_address: { ...origin, city: "Dallas" } } : {}),
+      },
+    }),
+  ),
   offered("capped", { seller: sellers.capped }),
   offered("promised", { seller: sellers.promised, listed: { max_units_per_day: 5 } }),
   offered("crowded", { total: 40, seller: sellers.crowded }),
@@ -396,7 +410,13 @@ const tables = [
   ],
   [
     "ordering_seller_order_capacity_inputs",
-    [cap(sellers.capped, 2), cap(sellers.promised, 1), cap(sellers.crowded, 3), cap(sellers.released, 1), cap(sellers.narrow, 1)],
+    [
+      cap(sellers.capped, 2),
+      cap(sellers.promised, 1),
+      cap(sellers.crowded, 3),
+      cap(sellers.released, 1),
+      cap(sellers.narrow, 1),
+    ],
   ],
   [
     "ordering_offer_order_admissions",

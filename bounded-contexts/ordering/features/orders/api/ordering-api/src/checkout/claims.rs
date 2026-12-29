@@ -20,7 +20,7 @@ use chase_sets_projection_runner::{js, postgres::row::node_row};
 use serde_json::{Value, json};
 
 const IN_PROGRESS: &str = "Checkout order creation is already in progress.";
-const OF_ANOTHER: &str = "Order source identity is already claimed by another buyer account.";
+pub const OF_ANOTHER: &str = "Order source identity is already claimed by another buyer account.";
 const LISTING_IN_PROGRESS: &str = "Checkout confirmation for this listing is already in progress.";
 /// `interruptedOrderCreationAfterSeconds`: a claim this old that nobody has locked is of a process that
 /// stopped.

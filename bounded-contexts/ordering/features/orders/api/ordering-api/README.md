@@ -55,22 +55,29 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
 6. Which orders a checkout made is told to anyone who is signed in, a guest too, for the account's own
    checkouts. Another account's checkout has none. The same callers may try and confirm a checkout. A guest is
    refused a listing that limits what an account buys in a day or in all.
+7. Only the account a checkout was started for in Checkout can confirm it. One that Checkout does not know is
+   the first buyer's who does.
 
 ## What a checkout becomes
 
 1. A preview reads what the lines can be bought from, the buyer's use of purchase limits, the checkout's own
    holds from Checkout's events, the postage policy and rates in force, and what an authenticity check costs.
-   It sorts out the lines that cannot be sold and finds the best plan for the others. It stores nothing.
-2. A confirm works out the same again. A buyer who has seen another revision is told to look again, unless
+   It sorts out the lines that cannot be sold and finds a plan for the others. It stores nothing.
+2. `checkout/search.rs` looks for the plan. Up to 10,000 allocations are priced in every way, and the best one
+   wins. Past that it starts from the cheapest copies and from each of 12 sellers, and changes one product at
+   a time while that helps. Ways to meet one product are looked for in up to 20,000 steps. When those end
+   without one, the product counts as sold out. What is counted is the same in both runtimes, and nothing is
+   timed, so a preview and its confirm choose the same plan wherever they are answered.
+3. A confirm works out the same again. A buyer who has seen another revision is told to look again, unless
    they acknowledged the change, and one who saw another fee for the check is answered 409 with the new one.
-3. It then claims in steps, each a transaction of its own: the checkout, the purchase limits of each listing,
+4. It then claims in steps, each a transaction of its own: the checkout, the purchase limits of each listing,
    and a place at each seller who limits their open orders. A seller without a place loses their orders, and
    the others are made. Last, the orders are stored with the claim that names them, all or none, and the buyer's
    purchase limits get back what was taken of them for the sellers left out.
-4. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
-5. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
+5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
+6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.
-6. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
+7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
    TypeScript finds some of it after, and then gives back its claims, so both leave the same.
 
 ## How an order is cancelled
@@ -182,7 +189,7 @@ Of a checkout:
 1. A body that is not JSON is 500, as in the TypeScript.
 2. A checkout id is 1 to 256 bytes. The TypeScript says so only where evidence windows are configured.
 3. A checkout that an evidence window has bound is refused without the window's headers, everywhere.
-4. A checkout is worked out for 10 seconds at most, and then it is 500. The TypeScript goes on.
+4. A quantity that is no positive whole number is 400 before anything is read.
 5. A checkout that would make no order is refused before anything is claimed. The TypeScript claims first and
    gives that back, which leaves a row of order capacity for a seller without a limit.
 6. Shipping rates are read for each request. The TypeScript uses them for a second.
