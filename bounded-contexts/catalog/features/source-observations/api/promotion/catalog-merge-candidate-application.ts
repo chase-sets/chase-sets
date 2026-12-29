@@ -1176,12 +1176,14 @@ async function backfillAppliedCandidateItem(
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch((error: unknown) => {
-        // Pictures that disagree or fail add none; the Item's other repairs still apply.
-        if (isAmbiguousPicture(error)) return null;
-        if (isFailedPicture(error)) return { diagnosticCode: "asset-processing-failed" as const };
-        throw error;
-      })
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch(
+        (error: unknown): CandidateAssetPlan | null => {
+          // Pictures that disagree or fail add none; the Item's other repairs still apply.
+          if (isAmbiguousPicture(error)) return null;
+          if (isFailedPicture(error)) return { diagnosticCode: "asset-processing-failed" };
+          throw error;
+        },
+      )
     : null;
   const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
   const diagnostic = diagnosticCode ? { diagnosticCode } : {};
