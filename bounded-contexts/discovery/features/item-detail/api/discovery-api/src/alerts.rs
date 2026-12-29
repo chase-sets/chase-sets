@@ -12,7 +12,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::{NewEvent, Pool, Session, Stored, create_id, read_stream};
 use chase_sets_projection_runner::js;
-use discovery_seller_overlay::collation::EnglishOfferCollation;
+use discovery_seller_overlay::{collation::EnglishOfferCollation, projection::OfferCollation};
 use http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

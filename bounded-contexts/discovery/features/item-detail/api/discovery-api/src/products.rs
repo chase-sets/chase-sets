@@ -146,7 +146,7 @@ impl Schema {
     }
 
     /// The first active dimension whose chosen option does not apply beside the other choices.
-    fn misplaced(&self, selections: &Selections) -> Option<&Dimension> {
+    fn misplaced<'a>(&'a self, selections: &'a Selections) -> Option<&'a Dimension> {
         self.active(selections).find(|dimension| {
             let chosen = selections.get(&dimension.dimension_id);
             chosen.is_some_and(|option| {
@@ -156,7 +156,7 @@ impl Schema {
     }
 
     /// What is written beside each option that was chosen: `summarizeSelections`.
-    fn labels(&self, selections: &Selections) -> Vec<&str> {
+    fn labels<'a>(&'a self, selections: &'a Selections) -> Vec<&'a str> {
         let labels = self.active(selections).filter_map(|dimension| {
             let option = selections.get(&dimension.dimension_id)?;
             let mut options = dimension.allowed_options.iter();
