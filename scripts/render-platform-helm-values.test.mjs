@@ -933,6 +933,8 @@ describe("render platform Helm values", () => {
     const productionEbayEnv = [
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_PRODUCTION_RUNAME" },
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,

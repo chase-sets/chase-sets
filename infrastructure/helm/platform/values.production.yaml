@@ -528,6 +528,10 @@ components:
         secretKey: "EBAY_PRODUCTION_RUNAME"
       - name: "EBAY_PRODUCTION_CONNECTION_ENABLED"
         value: "true"
+      - name: "EBAY_LISTING_LABELS_ENABLED"
+        value: "true"
+      - name: "EBAY_LISTING_STOCK_ENABLED"
+        value: "true"
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
@@ -951,4 +955,8 @@ components:
         secret: true
         secretKey: "EBAY_PRODUCTION_RUNAME"
       - name: "EBAY_PRODUCTION_CONNECTION_ENABLED"
+        value: "true"
+      - name: "EBAY_LISTING_LABELS_ENABLED"
+        value: "true"
+      - name: "EBAY_LISTING_STOCK_ENABLED"
         value: "true"
