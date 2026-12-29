@@ -8,7 +8,7 @@
     "src/alerts.rs": "83842c33106ee32516fb14c884755cd32491dec65406379d230f229d6fd602ca",
     "src/alerts/tests.rs": "c97641df8c246fce6ecc85fe898ace67e71a89248bb109ed4529eea31315b1d2",
     "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
-    "src/guest_alerts.rs": "ad3c6d0a9b2a7fa9b381fe95f2065345eee988328f0ebdd06f655d943620dcb9",
+    "src/guest_alerts.rs": "bd93afdb94d668ab7646ed9c6c5ec94a6ae8219fa21069bb635142e30a807d62",
     "src/incumbent_tests.rs": "ba028b4cf0451ceb34a1f422d54da567cee28ec47d056b6487997f03dec338fb",
     "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
     "src/lib.rs": "a051af147bf2f92ed935eba963196c961e2ea788a0a7111dbfbcc7845f621d4e",

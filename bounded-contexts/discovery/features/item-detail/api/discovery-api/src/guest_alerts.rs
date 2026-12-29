@@ -187,8 +187,10 @@ pub async fn claim(alerts: &Alerts<'_>, call: &Call) -> Result<Answer, Stop> {
         let mut session = db.session().await?;
         session.execute(EXPIRE, &[(&guest, Type::TEXT)]).await?;
         let of: [Param<'_>; 2] = [(&id, Type::TEXT), (&guest, Type::TEXT)];
-        let found = session.query(&format!("SELECT {TOLD} {INTENT}"), &of);
-        intent(found.await?.first(), alerts.collation)
+        let found = session
+            .query(&format!("SELECT {TOLD} {INTENT}"), &of)
+            .await?;
+        intent(found.first(), alerts.collation)
     };
     let mut kept = read().await?.ok_or_else(|| Stop::said(NO_INTENT))?;
     if kept["status"] == "active" {
@@ -202,8 +204,10 @@ pub async fn claim(alerts: &Alerts<'_>, call: &Call) -> Result<Answer, Stop> {
         ];
         let claimed = {
             let mut session = db.session().await?;
-            let claimed = session.query(&format!("{CLAIM} RETURNING {TOLD}"), &of);
-            intent(claimed.await?.first(), alerts.collation)?
+            let claimed = session
+                .query(&format!("{CLAIM} RETURNING {TOLD}"), &of)
+                .await?;
+            intent(claimed.first(), alerts.collation)?
         };
         if let Some(claimed) = claimed {
             settle(alerts, &alert, event).await?;
