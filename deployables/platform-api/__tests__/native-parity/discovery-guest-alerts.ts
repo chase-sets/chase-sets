@@ -93,6 +93,7 @@ export async function guests(bench: Bench) {
   });
   await expiring(bench);
   await full(bench);
+  await held(bench);
   await often(bench);
   await claimed(bench);
 }
@@ -128,6 +129,29 @@ async function full(bench: Bench) {
     [ago(day), guest],
   );
   await compare.same("one in the place of what waited too long", 201, one(21));
+}
+
+/** A save waits for the one before it, but not for long. */
+async function held(bench: Bench) {
+  const { compare, databases } = bench;
+  const guest = "anon_waits_for_another";
+  const clients = await Promise.all(sides.map((side) => databases.on(side, "discovery").connect()));
+  try {
+    for (const client of clients) {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `discovery.guest-product-alerts:${guest}`,
+      ]);
+    }
+    await compare.same("kept while another save is not done", 500, keep(bench, guest));
+    await compare.same("kept by another guest meanwhile", 201, keep(bench, "anon_waits_for_nobody"));
+  } finally {
+    for (const client of clients) {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  }
+  await compare.same("kept once it is done", 201, keep(bench, guest));
 }
 
 /** One address may ask thirty times in ten minutes, however what it asks for is answered. */

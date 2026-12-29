@@ -123,7 +123,6 @@ export const failingAsks: readonly (readonly [name: string, change: Row])[] = [
   ["words that are no text", { productSummary: odd }],
   ["an amount that is no text", { thresholdAmount: odd }],
   ["a currency that is no text", { thresholdCurrencyCode: odd }],
-  ["an item nobody can read", { catalogItemId: wanted.odd }],
 ];
 
 /** What an alert may be asked for, with the product it is of. */
@@ -228,6 +227,7 @@ export async function created(bench: Bench) {
     await compare.same(`an attempt that ${name}`, 400, set(bench, { attemptId }));
   await compare.same("an attempt that is no text", 500, set(bench, { attemptId: odd }));
 
+  await compare.alone("an item nobody can read", "native", set(bench, { catalogItemId: wanted.odd }), "front", 500);
   const stored = (await count(bench, events)) - before;
   compare.note("refused alerts", stored === 0 ? null : `stored ${stored}`);
 
@@ -330,8 +330,9 @@ export async function changed(bench: Bench) {
     [8, "delete"],
   ] as const)
     await compare.same(`${verb} of the page ${n}`, 400, change(bench, id("alr", n), verb));
-  for (const of of ["PAL_1", "%F0%9F%90%89", "pal%00", "a%2Fb", "'--"])
+  for (const of of ["PAL_1", "%F0%9F%90%89", "a%2Fb", "'--"])
     await compare.same(`a change of ${of}`, 400, change(bench, of, "pause"));
+  await compare.same("a change of a zero", 400, change(bench, "pal%00", "pause"), { relayed: true });
 }
 
 const crowded = 12;

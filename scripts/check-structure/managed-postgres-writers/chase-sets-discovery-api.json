@@ -5,7 +5,7 @@
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/account.rs": "3604b89459c4215329fd392f3f323040cf749ef3e569b262b197b5249aba91ee",
-    "src/alerts.rs": "aa1deeba760bafdbf64788d30b9548b303877a3227424317ec9e5d3103d73503",
+    "src/alerts.rs": "b916291d5daba2bd98a1677ac9961e7769f2182e9a17e9859c96f032b2e96ddf",
     "src/alerts/tests.rs": "c97641df8c246fce6ecc85fe898ace67e71a89248bb109ed4529eea31315b1d2",
     "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
     "src/guest_alerts.rs": "f16e2bab5ce0be6abb78d61b4d9cc7a122333b5b3bbcf98cd66dcc5f156f9750",
