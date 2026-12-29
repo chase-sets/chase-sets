@@ -1,20 +1,26 @@
 //! Marketplace's listing commands as another context's job sends them: each does
 //! its work once for its key, however often the job sends it. They are what
 //! Pricing's recommendations and repricing rounds ask of a seller's listings. See the
-//! README for how they behave.
+//! README for how they behave. Marketplace's own job puts a seller's unlisted stock on
+//! sale with them too.
+// Only the PostgreSQL commands use some of this.
+#![cfg_attr(not(feature = "native-postgres"), allow(dead_code))]
 use sha2::{Digest, Sha256};
 
 mod address;
 pub mod attempt;
+mod batch;
 pub mod create;
 pub mod engine;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 pub mod price;
+mod stock;
 #[cfg(test)]
 mod tests;
 
 pub use attempt::Key;
+pub use stock::{Outcome, Stock};
 
 /// `listing.update-price`: what a listing is to cost. The amount has two decimals.
 #[derive(Clone, Debug, PartialEq, Eq)]

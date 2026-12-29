@@ -8,6 +8,7 @@ import { looseFolds } from "./closed-folds.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { printsAsInLight } from "./printed-light.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -30,6 +31,7 @@ const batch = imports + "/imb_1";
 const unlisted = "/account/inventory/unlisted";
 const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
+const printedSlip = sales + "/packing-slips?shipmentIds=shp_prints&format=";
 const create = "/account/listings/new?inventoryItemId=";
 
 // The fields that share one drawn box with their unit.
@@ -890,6 +892,9 @@ async function panels(width, theme) {
     ["create", "lister", "/account/listings/new"],
     ["create-retired", "lister", "/account/listings/new?catalogItemId=cat_retired", "Withdrawn Promo"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
+    ["create-stock", "lister", create + "inv_card"],
+    ["create-stock-photos", "lister", create + "inv_card", "Photos are optional"],
+    ["create-options", "lister", "/account/listings/new?choose=cat_slab"],
     ["create-price", "lister", create + "inv_etb&priceAmount=45.00&preview=1", "Create and publish"],
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
@@ -900,6 +905,7 @@ async function panels(width, theme) {
       "/account/listings/lst_bare",
       "This is the catalog's picture, not a photo of your item.",
     ],
+    ["listing-optional-photos", "lister", "/account/listings/lst_bare", "Photos are optional"],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -1038,7 +1044,7 @@ async function afterSale(width, theme) {
   );
   const page = await context.newPage();
   const review = "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7";
-  for (const [name, session, path, checked] of [
+  for (const [name, session, path, checked, words] of [
     ["sale-review", "trader", review, true],
     ["sale-confirmed", "trader", "/checkout/sell/session/chk_done/confirmation", true],
     ["sale-confirmed-listed", "trader", "/checkout/sell/session/chk_listed/confirmation", true],
@@ -1046,6 +1052,15 @@ async function afterSale(width, theme) {
     ["desk-offers", "trader", "/account/desk/offers", true],
     ["offer-matches", "trader", "/account/offers/matches"],
     ["offer-match", "trader", "/account/offers/matches/off_ready"],
+    ["desk-offers-limit", "trader_full", "/account/desk/offers", true],
+    ["sell-list-limit", "trader_full", "/account/sell-list", true],
+    ["offer-matches-limit", "trader_full", "/account/offers/matches", true],
+    ["offer-match-limit", "trader_full", "/account/offers/matches/off_ready", true],
+    ["item-cheapest-full", "shopper", "/items/cheapest-full", true, "Best available listing"],
+    ["item-all-full", "shopper", "/items/all-full", true, "Buy this product"],
+    ["repricing-reasons", "pricer", "/account/desk/repricing/pol_7", true, "Price kept: no starting price"],
+    // Channels has the change and its read does not yet, so the page reads itself again until it does.
+    ["sync-saved", "channeler", "/account/channels/publication/conn_active?version=4&until=99999999999"],
     ["turnaround", "seller", "/account/desk/turnaround"],
   ]) {
     await context.addCookies([
@@ -1055,6 +1070,10 @@ async function afterSale(width, theme) {
     await visit(page, path);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     if (checked) await audit(page, page.locator("main"), theme);
+    if (words) {
+      const said = page.getByText(words, { exact: true }).locator("visible=true").first();
+      await said.evaluate((node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    }
     await capture(page, name, theme);
   }
   await context.close();
@@ -1345,6 +1364,104 @@ async function foldedAddress(page) {
   await expect(city).toBeFocused();
   await city.fill("Denver");
   await expect(summary.getByText("Some details are missing", { exact: true })).toBeHidden();
+}
+
+// Create listing shows the product it will list: the seller's stock as it is, or an item whose options
+// they choose. What it has not shown yet is not listed.
+async function listingProduct(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    timezoneId: readerZone,
+    viewport: { width, height: 844 },
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.addCookies([
+    { name: "chase_sets_session", value: "lister", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const main = page.getByRole("main");
+  const facts = main.locator("dl");
+  const stock = page.locator('select[name="inventoryItemId"]');
+  const option = (name) => main.getByRole("combobox", { name, exact: true });
+  const save = main.getByRole("button", { name: "Save as draft", exact: true });
+  const choose = async (name, value) => {
+    const drawn = page.waitForResponse((answer) => answer.url().includes("=" + value));
+    await option(name).selectOption(value);
+    if (js) return drawn;
+    await main.locator("p").getByRole("button", { name: "Update options", exact: true }).first().click();
+    await drawn;
+    await page.waitForURL((at) => Array.from(at.searchParams.values()).includes(value));
+  };
+  const sellFrom = async (value) => {
+    await stock.selectOption(value);
+    if (js) return;
+    await main.getByRole("button", { name: "Use this inventory", exact: true }).click();
+    await page.waitForURL((at) => at.searchParams.get("inventoryItemId") === value);
+  };
+
+  await visit(page, create + "inv_card");
+  await expect(facts).toHaveText(/Form\s*Raw\s*Condition\s*Near Mint/);
+  await expect(option("Form")).toHaveCount(0);
+  await main.getByRole("button", { name: "Choose another item", exact: true }).click();
+  await expect(main.locator("input[data-find]")).toBeVisible();
+  await expect(facts).toHaveCount(0);
+  await expect(stock).toHaveValue("");
+
+  // A page opened before the form said which stock it showed, its stock changed since where no script
+  // redraws it: the stock is shown, and pressing again lists it.
+  const check = "Nothing was saved. Check that this is what you want to sell, then try again.";
+  await visit(page, create + "inv_card&priceAmount=45.00");
+  await main.locator('input[name="stockShown"]').evaluate((field) => field.remove());
+  if (!js) await stock.selectOption("inv_etb");
+  await save.click();
+  await expect(main.getByText(check, { exact: true })).toBeVisible();
+  await expect(main.locator('input[name="stockShown"]')).toHaveValue(js ? "inv_card" : "inv_etb");
+  await expect(stock).toHaveValue(js ? "inv_card" : "inv_etb");
+  await save.click();
+  await expect(page).toHaveURL(/\/account\/listings\/lst_/);
+
+  await visit(page, "/account/listings/new?choose=cat_slab");
+  await expect(option("Form")).toHaveValue("");
+  await page.locator('input[name="priceAmount"]').fill("45.00");
+  // The browser stops the form at the first choice still to make.
+  await save.click();
+  await expect(option("Form")).toBeFocused();
+  await choose("Form", "slab");
+  await choose("Grade", "mint");
+  await expect(option("Grading Company")).toHaveValue("");
+  // Past the browser's own check, the page names what is missing and keeps the rest.
+  await main.locator("form").evaluate((form) => (form.noValidate = true));
+  await save.click();
+  await expect(main.getByText("Choose the Grading Company.", { exact: true })).toBeVisible();
+  await expect(option("Grading Company")).toHaveAttribute("aria-invalid", "true");
+  await expect(option("Grade")).toHaveValue("mint");
+  if (js) await audit(page, main, theme);
+  await capture(page, "create-options-missing", theme, js);
+  await choose("Grading Company", "psa");
+
+  // Stock chosen is shown before it is listed: at once with the script, else when the form is sent.
+  await openAround(stock);
+  await stock.selectOption("inv_card");
+  if (!js) {
+    await save.click();
+    await expect(main.getByText(check, { exact: true })).toBeVisible();
+    await capture(page, "create-stock-changed", theme, js);
+  }
+  await expect(facts).toHaveText(/Form\s*Raw\s*Condition\s*Near Mint/);
+  await expect(option("Form")).toHaveCount(0);
+  await expect(page.locator('input[name="priceAmount"]')).toHaveValue("45.00");
+  // Left again, the item chosen before it is back with its options.
+  await sellFrom("");
+  await expect(option("Grade")).toHaveValue("mint");
+  await sellFrom("inv_card");
+  await expect(facts).toBeVisible();
+  await save.click();
+  await expect(page).toHaveURL(/\/account\/listings\/lst_/);
+  await context.close();
 }
 
 // Rows below the fold are skipped until they are scrolled near. Their controls must arrive in their
@@ -1719,7 +1836,8 @@ async function savedNotShown(width, theme, js) {
   await context.close();
 }
 
-// Cards that differ only in their printing are told apart in stock, and where one is chosen to stock or sell.
+// Cards that differ only in their printing are told apart in stock, where one is chosen to stock or sell, and once
+// sold: on the order, the shipment, the packing list and the slip in the package.
 async function printings(width, theme, js) {
   const longest = "Premium Parallel Set - Master Ball";
   const context = await browser.newContext({
@@ -1757,7 +1875,15 @@ async function printings(width, theme, js) {
     ["matches", "trader", "/account/offers/matches", longest, null, 4],
     ["match", "trader", "/account/offers/matches/off_ready", longest],
     ["listings", "lister", "/account/listings", longest, "Open: Charizard, " + longest, 2],
+    ["listings-no-set", "lister", "/account/listings?search=Luna", "Foil", "Open: Luna plush, Foil"],
     ["listing", "lister", "/account/listings/lst_active", longest],
+    ["purchase", "shopper", "/account/purchases/ord_prints", longest],
+    ["sale", "merchant", "/account/sales/ord_prints", longest],
+    ["shipment-bought", "shipper", "/account/shipments/shp_prints", longest],
+    ["shipment-sold", "shipper", sales + "/shp_prints", longest],
+    ["packing", "shipper", sales + "/shp_prints/packing", longest, "Packed 1 x Pikachu, " + longest],
+    ["slip-letter", "shipper", printedSlip + "letter", longest],
+    ["slip-thermal", "shipper", printedSlip + "thermal-4x6", longest],
   ]) {
     await context.addCookies([
       { name: "chase_sets_session", value: session, url: origin },
@@ -1769,6 +1895,9 @@ async function printings(width, theme, js) {
     const said = shown.first();
     await expect(said).toBeVisible();
     if (control) await expect(main.getByLabel(control, { exact: true }).first()).toBeVisible();
+    if (name === "purchase") {
+      await expect(main.getByAltText("Acidic Slime, Foil evidence", { exact: true }).first()).toBeVisible();
+    }
     const fits = await said.evaluate((el) => {
       const words = document.createRange();
       words.selectNodeContents(el);
@@ -1776,6 +1905,20 @@ async function printings(width, theme, js) {
       return text.right <= box.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
     });
     assert.ok(fits, `The printing is whole on ${name} at ${width}`);
+    if (name.startsWith("listings")) {
+      const row = main
+        .getByRole("listitem")
+        .filter({ has: page.getByText(printing, { exact: true }) })
+        .first();
+      const title = await row.getByText(/^(Charizard|Luna plush)$/).boundingBox();
+      const badge = await row.getByText("Active", { exact: true }).boundingBox();
+      const line = await said.boundingBox();
+      assert.ok(
+        Math.abs(line.x - title.x) <= 1 && line.y >= title.y + title.height - 1 && line.y + line.height <= badge.y + 1,
+        `The printing reads under the title and above the badges on ${name} at ${width}: ` +
+          JSON.stringify({ title, line, badge }),
+      );
+    }
     if (js) await page.evaluate(() => Promise.allSettled(document.getAnimations().map((fade) => fade.finished)));
     if (js) await audit(page, main, theme);
     await said.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -1790,12 +1933,16 @@ async function printedSlips() {
   const page = await context.newPage();
   const labels = sales + "/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
   const shipments = sales + "/packing-slips?shipmentIds=shp_done,shp_two";
-  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second.
+  const long = sales + "/packing-slips?shipmentIds=shp_prints,shp_done";
+  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second, and so
+  // do the first shipment's when each says its printing.
   for (const [session, path, format, paper, sheets] of [
     ["stock_shipper", labels, "letter", "612x792", 2],
     ["stock_shipper", labels, "thermal-4x6", "288x432", 3],
     ["shipper", shipments, "letter", "612x792", 2],
     ["shipper", shipments, "thermal-4x6", "288x432", 2],
+    ["shipper", long, "letter", "612x792", 2],
+    ["shipper", long, "thermal-4x6", "288x432", 3],
   ]) {
     await context.addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await visit(page, `${path}&format=${format}`);
@@ -1808,10 +1955,86 @@ async function printedSlips() {
     );
     assert.deepEqual(pages, Array(sheets).fill(paper), `${path} prints only its slips as ${format}`);
   }
+  // On paper too, each card says which printing goes in the package, inside its sheet. The 4x6 slip takes two pages.
+  await page.emulateMedia({ media: "print" });
+  for (const [format, width, height] of [
+    ["letter", 816, 1056],
+    ["thermal-4x6", 384, 2 * 576],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, printedSlip + format);
+    const slip = page.locator("[data-packing-slip-page]");
+    await expect(slip).toHaveCount(1);
+    for (const printing of ["Nonfoil", "Foil", "Premium Parallel Set - Master Ball"]) {
+      await expect(slip.getByText(printing, { exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    const cut = await slip.evaluate((sheet) => sheet.scrollHeight - sheet.clientHeight);
+    assert.ok(cut <= 1, `Nothing on the ${format} slip is cut off, but ${cut} px are`);
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? "light");
+    await capture(page, "printing-slip-paper-" + format, theme);
+  }
+  await page.emulateMedia({ media: "screen" });
+  // A slip is paper on screen too, so in dark mode, chosen here or by the device, every word, line and fill of its
+  // sheet is what light mode gives it.
+  for (const [name, session, path] of [
+    ["packing", "shipper", printedSlip + "letter"],
+    ["packing-thermal", "shipper", printedSlip + "thermal-4x6"],
+    ["label", "stock_shipper", labels + "&format=letter"],
+  ]) {
+    const drawn = [];
+    for (const [mode, device] of [
+      ["light", "light"],
+      ["dark", "light"],
+      ["system", "dark"],
+    ]) {
+      await context.addCookies([
+        { name: "chase_sets_session", value: session, url: origin },
+        { name: "chase_sets_color_mode", value: mode, url: origin },
+      ]);
+      await page.emulateMedia({ colorScheme: device });
+      await page.setViewportSize({ width: 816, height: 1056 });
+      await visit(page, path);
+      const scheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+      assert.equal(scheme, mode === "light" ? "light" : "dark", `${path} is drawn in ${mode} mode`);
+      const sheet = page.locator("main [data-format] > article, main [data-format] > article *");
+      drawn.push(
+        await sheet.evaluateAll((parts) =>
+          parts.map((el) => {
+            const { color, backgroundColor, borderBottomColor } = getComputedStyle(el);
+            return `${el.localName}.${el.className}: ${color} on ${backgroundColor}, ${borderBottomColor}`;
+          }),
+        ),
+      );
+      if (mode === "dark") await capture(page, "slip-sheet-" + name, "dark");
+    }
+    const [light, dark, system] = drawn;
+    assert.match(light[0], /^article.* on rgb\(255, 255, 255\)/);
+    assert.deepEqual(dark, light, `${path} in dark mode`);
+    assert.deepEqual(system, light, `${path} on a dark device`);
+    await printsAsInLight(browser, origin, name + "-slip", session, (paper) => visit(paper, path));
+  }
   await context.close();
 }
+
+// The pick list stays dark on screen and is pulled from on paper: the list being counted, and its print view.
+async function printedPickList() {
+  const button = (page, name) => page.locator("main").getByRole("button", { name, exact: true });
+  const counting = async (page) => {
+    await visit(page, sales + "/pick-list");
+    await button(page, "Start picking").click();
+    await expect(page.locator("main progress")).toBeVisible();
+  };
+  await printsAsInLight(browser, origin, "pick-list-counting", "shipper", counting);
+  await printsAsInLight(browser, origin, "pick-list", "shipper", async (page) => {
+    await counting(page);
+    await button(page, "Print view").click();
+    await expect(button(page, "Print pick list")).toBeVisible();
+  });
+}
+
 try {
   await printedSlips();
+  await printedPickList();
   await searchStock(390, "light", false);
   for (const width of [320, 390, 1280]) {
     for (const theme of ["dark", "light"]) await searchStock(width, theme, true);
@@ -1839,6 +2062,10 @@ try {
   await cancelOrder(390, "light", "none");
   await cancelOrder(390, "dark", "active");
   await cancelOrder(1280, "light", "none");
+  for (const js of [false, true]) {
+    await listingProduct(390, "light", js);
+    await listingProduct(1280, "dark", js);
+  }
   await seller(390, "dark", false);
   await seller(390, "dark", true, "active");
   for (const width of [390, 1280, 320, 768]) {

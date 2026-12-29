@@ -37,6 +37,7 @@ import {
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
   projectionPassFailure,
+  ProjectionRebuildBlockedError,
   projectionRecoveryOwned,
   raceAbort,
   rebuildingInPlace,
@@ -51,10 +52,17 @@ export {
   IDLE_HOST_PASS_INTERVAL_MS,
   ProjectionDispatchBusyError,
   ProjectionDispatchRecoveryRequiredError,
+  ProjectionRebuildBlockedError,
   type GroupBinding,
   type ProjectionDispatch,
   type ProjectionBinding,
+  type ScheduleHold,
 } from "./projection-dispatch";
+export {
+  createNativeProjectionSchedule,
+  type NativeProjectionSchedule,
+  type NativeScheduleRun,
+} from "./projection-schedule";
 export { createGroupProjectionDispatch, type GroupProjectionDispatch } from "./projection-group-dispatch";
 export {
   categoryHostFingerprint,
@@ -63,6 +71,7 @@ export {
   createIdleSocket,
   createJobSocket,
   createProjectionSocket,
+  createScheduleSocket,
   groupHostFingerprint,
   HOST_CASCADE_BUDGET,
   hostCascadeBudget,
@@ -70,6 +79,7 @@ export {
   idleHostFingerprint,
   jobHostFingerprint,
   ProjectionRequestNotRunError,
+  scheduleHostFingerprint,
   type CategoryHostDatabase,
   type GroupProjectionPort,
   type GroupProjectionReply,
@@ -87,6 +97,7 @@ export {
   type ProjectionReply,
   type RecoveryRequest,
   type RetryReply,
+  type SchedulePort,
   type StillBlockedReason,
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
@@ -600,18 +611,6 @@ export function createProjectionDispatchRecovery(
   }
 }
 
-/**
- * A natively hosted group's rebuild has replayed everything but cannot complete while a
- * stream is blocked. Its other streams are current up to `status`, and each further
- * recovery applies what arrived since, as the TypeScript runner does in that state.
- */
-export class ProjectionRebuildBlockedError extends Error {
-  constructor(readonly status: ContextProjectionGroupStatus) {
-    super("Native projection group rebuild cannot complete with blocked streams; retry them.");
-    this.name = "ProjectionRebuildBlockedError";
-  }
-}
-
 const RECOVERY_READ_LIMIT_MS = 30_000;
 
 /**
@@ -696,6 +695,8 @@ export function createNativeProjectionDispatchRecovery(
       if (reply.kind !== "recovery") {
         if (reply.kind === "contended") return false;
         await throwIfBlocked(signal, heads, cleared);
+        if (reply.overran)
+          throw new Error("Native projection group recovery step ran out of time on its host; a later one goes on.");
         throw new Error("Native projection group recovery step failed; handback required.");
       }
       if (next === "rebuild" && reply.step === "current")
@@ -797,7 +798,12 @@ export function createNativeProjectionDispatchRetry(
   ): Promise<boolean> => {
     const reply = await dispatch.exclusive(() => dispatch.retryStep(signal, streamId, checkpointKey));
     if (reply.kind === "contended") return false;
-    if (reply.kind !== "retry") throw new Error("Native projection stream retry failed on its host.");
+    if (reply.kind !== "retry")
+      throw new Error(
+        reply.overran
+          ? "Native projection stream retry ran out of time on its host."
+          : "Native projection stream retry failed on its host.",
+      );
     progress.started = true;
     options.onRetried?.(reply);
     return reply.reason !== "cascade" && reply.reason !== "deadline";
@@ -838,8 +844,11 @@ export function startProjectionDispatchPump(
     recover?: (signal: AbortSignal) => Promise<boolean>;
     /** `blocked` is reported once, until the group's recovery ends another way. */
     onRecovery?: (outcome: NativeRecoveryOutcome, error?: unknown) => void;
-    /** A pass or recovery completed or failed, for the stalled-projection alert; contention is neither. */
-    onPass?: (step: "completed" | "failed") => void;
+    /**
+     * A pass or recovery completed or failed, for the stalled-projection alert; contention is neither.
+     * `positions`: where the group's subscriptions are, when it is not this worker that reads them.
+     */
+    onPass?: (step: "completed" | "failed", positions?: ContextProjectionGroupStatus["subscriptions"]) => void;
     /** The group's status as last read here, for the blocked-stream alert; repeated while a pass takes long. */
     onStatus?: (status: ContextProjectionGroupStatus) => void;
     /** The native host's idle check, asked about a caught-up group before anything else reads it. */

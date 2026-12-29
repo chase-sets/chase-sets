@@ -11,8 +11,9 @@ replayable. Repricing an already active listing does not emit another publicatio
 **Set Listing Certification Number** (`SetListingCertificationNumber`) validates a certification number against the
 active Listing Evidence Policy for a never-published graded Listing. **Listing Certification Number Set**
 (`marketplace.listing.certification-number-set`) records only the new `certificationNumber`; it does not change the
-grading company or grade. An Inventory import can create a graded draft with no number, but the seller must set one
-before the Listing can be published.
+grading company or grade. A graded draft can be created with no number, by an Inventory import or by the seller from
+stock kept without one, but the seller must set one before the Listing can be published. A channel-only Listing is
+never created without one.
 
 ## Marketplace Mutation Attempt
 

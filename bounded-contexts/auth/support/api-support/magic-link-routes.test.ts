@@ -135,8 +135,18 @@ function createServices() {
     },
     identity: {
       normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
-      getUser: vi.fn(async (): Promise<{ user_id: string } | null> => ({ user_id: "usr_existing" })),
-      getUserByEmail: vi.fn(async (): Promise<{ user_id: string } | null> => ({ user_id: "usr_existing" })),
+      getUser: vi.fn(
+        async (): Promise<{ user_id: string; status: string } | null> => ({
+          user_id: "usr_existing",
+          status: "active",
+        }),
+      ),
+      getUserByEmail: vi.fn(
+        async (): Promise<{ user_id: string; status: string } | null> => ({
+          user_id: "usr_existing",
+          status: "active",
+        }),
+      ),
       findPendingInvitationByEmail: vi.fn(async (_email: string): Promise<AuthIdentityInvitationRow | null> => null),
     },
     registrationAdmission,
@@ -889,7 +899,7 @@ describe("Pending Registration magic-link consume", () => {
 
   it.each([
     ["Auth's projection still shows no User", null],
-    ["the reserved User is already visible", { user_id: RESERVED_USER }],
+    ["the reserved User is already visible", { user_id: RESERVED_USER, status: "active" }],
   ] as const)(
     "reuses the link's recorded admission on a retry when %s, even though admission would now refuse",
     async (_label, visibleUser) => {
@@ -937,7 +947,7 @@ describe("Pending Registration magic-link consume", () => {
 
   it("signs a different existing User in normally, without the staged details, credentials or mirrors", async () => {
     const { services, log, client, mutations } = setup();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
 
     const response = await consume(services, { accountId: "acc_existing" });
 
@@ -964,7 +974,7 @@ describe("Pending Registration magic-link consume", () => {
 
   it("returns an existing User's account selection, issued on the lock client, and consumes the link", async () => {
     const { services, log, client } = setup();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
     mockStartOrResumeReservedAuth.mockResolvedValue({
       type: "account-selection-required",
       userId: "usr_existing",
@@ -988,7 +998,7 @@ describe("Pending Registration magic-link consume", () => {
     services.identity.getUserByEmail
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ user_id: "usr_winner" });
+      .mockResolvedValueOnce({ user_id: "usr_winner", status: "active" });
     mutations.createPersonalIdentity.mockRejectedValue(
       identityError(409, { error: { code: "conflict", message: "Conflict." } }),
     );

@@ -12,8 +12,10 @@ use chase_sets_channels_drift_runner::postgres as channel_drift;
 use chase_sets_channels_ebay_credential_refresh_runner::postgres as ebay_credentials;
 use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
 use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
+use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
 use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
 use chase_sets_channels_live_export_snapshot_runner::postgres as live_exports;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_channels_outbound_operations_runner::postgres::pass as channel_outbound;
@@ -30,16 +32,19 @@ use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
+use chase_sets_marketplace_unlisted_stock_runner::postgres as unlisted_stock;
 use chase_sets_ordering_payment_deadline_runner::postgres as payment_deadlines;
 use chase_sets_payments_payment_outcome_runner::postgres as payments;
 use chase_sets_payments_refund_effect_runner::postgres as refund_effects;
 use chase_sets_payments_wallet_funding_outcome_runner::postgres as wallet_fundings;
 use chase_sets_platform_operations_cohort_sweep_runner::postgres as cohorts;
 use chase_sets_platform_operations_gmv_runner::postgres as gmv;
+use chase_sets_pricing_bulk_reprice_jobs_runner::postgres as bulk_reprices;
 use chase_sets_pricing_forecast_ledger_runner::postgres as forecasts;
 use chase_sets_pricing_market_estimate_runner::postgres as market_estimates;
 use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
 use chase_sets_pricing_recommendation_jobs_runner::postgres as recommendations;
+use chase_sets_pricing_repricing_dry_run_jobs_runner::postgres as dry_runs;
 use chase_sets_pricing_repricing_evaluation_jobs_runner::postgres as repricing_rounds;
 use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
 use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
@@ -114,6 +119,7 @@ jobs! {
     "marketplace.review-opportunity-backfill" => opportunities::run_backfill, Backfill;
     "marketplace.managed-offer-work" => managed_offers::run_work, ManagedOfferWork, FURTHER;
     "marketplace.managed-offer-recovery" => managed_offers::run_recovery, ManagedOfferRecovery;
+    "marketplace.unlisted-stock-work" => unlisted_stock::run_unlisted_stock, UnlistedStock, FURTHER;
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds, FURTHER;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
@@ -131,6 +137,8 @@ jobs! {
     "pricing.evaluated-decision-recovery" => evaluations::run_decision_recovery, DecisionRecovery, FURTHER;
     "job:pricing.recommendation-jobs.lane-1" => recommendations::run_recommendations, Recommendations, FURTHER;
     "job:pricing.repricing-evaluation-jobs.lane-1" => repricing_rounds::run_evaluations, Evaluations, FURTHER;
+    "job:pricing.bulk-reprice-jobs.lane-1" => bulk_reprices::run_bulk_reprices, BulkReprices, FURTHER;
+    "job:pricing.repricing-dry-run-jobs.lane-1" => dry_runs::run_dry_runs, DryRuns, FURTHER;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
@@ -154,10 +162,12 @@ jobs! {
     "channels-live-export-snapshots" => live_exports::run_live_export_snapshots, LiveExportSnapshots, FURTHER;
     "channels-drift-reconciliation" => channel_drift::run_drift_reconciliation, DriftReconciliation;
     "channels.ebay-credential-refresh" => ebay_credentials::run_credential_refresh, CredentialRefresh;
+    "channels.ebay-seller-setup-reconciliation" => ebay_setups::run_setup_check, SetupCheck;
     "channels.ebay-account-deletion-consumer" => ebay_deletions::run_deletion_consumer, DeletionConsumer, FURTHER;
     "channels-ebay-orders" => ebay_orders::run_orders, Orders, FURTHER;
     "job:channels.outbound-operations.lane-1" => channel_outbound::run_outbound_operations, OutboundOperations, FURTHER;
     "job:channels.ebay-listing-checks.lane-1" => ebay_listings::run_listing_checks, ListingChecks, FURTHER;
+    "job:channels.ebay-listing-labels.lane-1" => ebay_labels::run_listing_labels, ListingLabels, FURTHER;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
@@ -284,10 +294,12 @@ pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
 /// are sealed with (`EBAY_KEYRING`), before their first pass.
 pub const SELLING: &[&str] = &[
     "channels.ebay-credential-refresh",
+    "channels.ebay-seller-setup-reconciliation",
     "channels.ebay-account-deletion-consumer",
     "channels-ebay-orders",
     "job:channels.outbound-operations.lane-1",
     "job:channels.ebay-listing-checks.lane-1",
+    LABELLING,
 ];
 /// `sandbox` or `production`, or `off` for a worker without an application.
 pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";
@@ -299,6 +311,12 @@ pub const EBAY: [&str; 3] = [
 /// As the worker's own setting has it, or nothing for a worker without one.
 pub const EBAY_KEYRING: &str = "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON";
 
+/// The one of them that gives eBay listings custom labels. The worker also says with it
+/// whether sellers may ask for labels (`LISTING_LABELS`: `on` or `off`), before its first
+/// pass.
+pub const LABELLING: &str = "job:channels.ebay-listing-labels.lane-1";
+pub const LISTING_LABELS: &str = "NATIVE_EBAY_LISTING_LABELS";
+pub use ebay_labels::enable as listing_labels;
 /// The job that asks the providers of Catalog's cards. The worker gives it, before its
 /// first pass, what an operator set about asking them, each setting by its own name.
 pub const LISTING: &str = "catalog.provider-scope-refresh";

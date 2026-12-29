@@ -550,6 +550,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/member.rs",
     "src/postgres/target.rs",
     "src/postgres/idle.rs",
+    "src/postgres/clock.rs",
     "src/postgres/lease.rs",
     "src/postgres/handler.rs",
     "src/postgres/append.rs",
@@ -573,6 +574,7 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
     "examples/durable_job_lane_runner_parity.rs",
+    "examples/pass_deadline_runner_parity.rs",
   ];
   function writerFiles() {
     const files = nativeFiles();
@@ -706,6 +708,11 @@ describe("managed Postgres Rust client recognition", () => {
   const hostMain = hostDir + "/src/bin/discovery-projections.rs";
   const hostConfig = hostDir + "/src/projections/config.rs";
   const hostIdle = hostDir + "/src/projections/idle.rs";
+  const hostSchedule = hostDir + "/src/projections/schedule.rs";
+  const hostScheduleTests = hostDir + "/src/projections/schedule_tests.rs";
+  const hostGuards = ["guard", "guard_tests", "reach", "reach_tests"].map(
+    (file) => hostDir + "/src/projections/" + file + ".rs",
+  );
   const hostTests = hostDir + "/src/projections/tests.rs";
   const hostShared = hostDir + "/src/projections/shared.rs";
   const hostJobs = hostDir + "/src/projections/jobs.rs";
@@ -730,6 +737,9 @@ describe("managed Postgres Rust client recognition", () => {
     hostMain,
     hostConfig,
     hostIdle,
+    hostSchedule,
+    hostScheduleTests,
+    ...hostGuards,
     hostTests,
     hostShared,
     hostJobs,
@@ -2996,6 +3006,21 @@ describe("managed Postgres client policy inventory (#7313)", () => {
       expect(wide.status, command).toBe(1);
       expect(member(wide.report, "tools/local-measure.mjs"), command).toMatchObject({ class: "unsafe" });
     }
+  });
+
+  it("fails the command when only the rust client rule refuses a file, and names its line", () => {
+    const { status, stdout, stderr, report } = runGuard(
+      fixtureRepo({
+        "native/Cargo.lock":
+          '[[package]]\nname = "sqlx"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n',
+      }),
+    );
+
+    expect(managedPostgresClientPolicyFailures(report)).toEqual([]);
+    expect(status).toBe(1);
+    expect(stdout).toContain("rust client rule: read 1 files; violations 1");
+    expect(stderr).toContain("rust-client-rule: native/Cargo.lock:2: sqlx is a PostgreSQL client");
+    expect(stderr).toContain("managed-postgres-client-policy failed: rust-client-rule");
   });
 
   it("fails instead of passing vacuously when a trust anchor disappears", () => {

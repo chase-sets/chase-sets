@@ -267,6 +267,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
             if let Some(attempt) = &screen.attempt {
                 <AttemptBanner t={t} p={p} screen={screen} attempt={attempt} />
             }
+            <super::AtOrderLimit p={p} limit={screen.order_limit} />
         </div>
         if matches!(screen.recovery, Some(Recovery::Pending | Recovery::ConfirmationPending)) {
             <div class={(Card, Tinted)} role="status">
@@ -681,7 +682,7 @@ fn LineCard<'a>(
             data-ready={if ready.ready { "true" } else { "false" }}
         >
             <div class={Top}>
-                // The title beside it says what it is, so a photo that fails to load leaves a plain space.
+                // The title beside it says what it is, so the photo adds no words.
                 if let Some(src) = line.thumbnail() {
                     <img class={Thumb} src={src} alt="" width="96" height="96" loading="lazy" decoding="async">
                 }

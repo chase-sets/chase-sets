@@ -54,6 +54,12 @@ pub(crate) struct Terms {
 }
 
 impl Account {
+    /// Whether the account sells at all. Without that no record gives it terms.
+    pub fn sells(&self) -> bool {
+        self.status == "active"
+            && ["personal", "business", "enterprise"].contains(&self.account_type.as_str())
+    }
+
     /// Whether the founders window covers `at`, from its start until its end.
     /// None when that cannot be told: the end is read once the window has begun.
     fn in_founders_window(&self, at: &Instant) -> Option<bool> {
@@ -83,9 +89,8 @@ impl Terms {
         agreements: &[Rates],
         at: &Instant,
     ) -> Option<Self> {
-        let typed = ["personal", "business", "enterprise"].contains(&account.account_type.as_str());
         // Two in force at once contradict each other.
-        if account.status != "active" || !typed || schedules.len() > 1 || agreements.len() > 1 {
+        if !account.sells() || schedules.len() > 1 || agreements.len() > 1 {
             return None;
         }
         let (schedule, agreement) = (schedules.first(), agreements.first());

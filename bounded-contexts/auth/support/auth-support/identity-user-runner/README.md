@@ -33,10 +33,10 @@ both sides:
   writes the incumbent's `social_login_link_conflict` signal (provider, link
   key and at most ten user ids, never the subject) to standard error.
 
-Syncing the lookups deletes the user's email lookups and upserts one row for
-each normalized email (`trim` and `toLowerCase`), keeping the last method for
+Syncing the lookups upserts one row for each normalized email (`trim` and `toLowerCase`), keeping the last method for
 a value in that method's position, then does the same for phones with
-`normalizeAuthPhoneNumber`. Every bind is what node-postgres sends: SQL NULL
+`normalizeAuthPhoneNumber`. A row belongs to one user: it moves to another only
+when that user has verified the value and the holder has not. Every bind is what node-postgres sends: SQL NULL
 for null or undefined, a string as itself, a number or boolean as its
 `JSON.stringify` text, and `JSON.stringify` text for each `jsonb` cast. A
 stream id outside `identity.user-`, a looked-up method that is null, a
@@ -79,7 +79,8 @@ their row, on either runner.
 against the incumbent on separate schemas of one disposable database over the
 same stored Identity facts. It compares the three owned tables, the social
 login view, the checkpoint, the ledger and quarantine through creation with
-and without a primary method, duplicate and mixed-case lookups, verification,
+and without a primary method, duplicate and mixed-case lookups, a value two
+users add and verify in every order, verification,
 auth methods and passkeys (including repeats and a missing member), password,
 profile and status updates, a social login relink and a conflicting second
 user, updates of an unknown user, the type filter, handback in both

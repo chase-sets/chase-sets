@@ -183,7 +183,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "    \"ordering.order.created\": async (event) => {",
             "    \"payments.payment-fraud-warning-received\"",
-            0x30e4_b1b2_e889_bf37,
+            0x9102_8231_c149_f989,
         ),
         (
             PROJECTION_TS,
@@ -243,7 +243,7 @@ fn the_rules_are_the_incumbent_text() {
             COMMON,
             "export function assert(",
             "export function normalizeShippingMethod(",
-            0x7980_3463_b1f6_bd04,
+            0x1ccd_0c80_0b3a_ef5a,
         ),
         (
             ATTEMPT,
@@ -361,12 +361,24 @@ fn a_created_order_replaces_its_row_and_lines() {
                     None,
                     s("NM"),
                     s("2"),
+                    None,
                 ]
             ),
             // A member of a scalar is undefined.
             (
                 LINE_SQL,
-                vec![s("ord_1"), None, s("1"), None, None, None, None, None, None]
+                vec![
+                    s("ord_1"),
+                    None,
+                    s("1"),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ]
             ),
         ]
     );

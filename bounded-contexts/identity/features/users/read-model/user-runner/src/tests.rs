@@ -147,9 +147,7 @@ fn the_context_declares_the_reset_and_tables() {
 fn the_statements_are_the_incumbent_text() {
     let incumbent = include_str!("../../projection.ts");
     for (sql, count) in [
-        (EMAIL_DELETE_SQL, 1),
         (EMAIL_SQL, 1),
-        (PHONE_DELETE_SQL, 1),
         (PHONE_SQL, 1),
         (CREATED_SQL, 1),
         (PROFILE_SQL, 1),
@@ -173,7 +171,7 @@ fn the_statements_are_the_incumbent_text() {
             "{sql}"
         );
     }
-    assert_eq!(incumbent.matches("db.query").count(), 23);
+    assert_eq!(incumbent.matches("db.query").count(), 21);
     assert_eq!(
         incumbent
             .matches(r#"const STREAM_PREFIX = "identity.user-";"#)
@@ -496,16 +494,8 @@ fn syncs_lookups_for_email_and_phone_methods() {
         lookup_writes("usr_1", &methods, AT).unwrap(),
         [
             Statement {
-                sql: EMAIL_DELETE_SQL,
-                values: vec![s("usr_1")]
-            },
-            Statement {
                 sql: EMAIL_SQL,
                 values: vec![s("a@x.co"), s("usr_1"), s("cm_1"), s("false"), s(AT)],
-            },
-            Statement {
-                sql: PHONE_DELETE_SQL,
-                values: vec![s("usr_1")]
             },
             Statement {
                 sql: PHONE_SQL,
@@ -552,7 +542,6 @@ fn plans_a_created_user_with_its_lookups() {
                     s(AT)
                 ]
             ),
-            written(EMAIL_DELETE_SQL, vec![s("usr_1")]),
             written(
                 EMAIL_SQL,
                 vec![
@@ -563,7 +552,6 @@ fn plans_a_created_user_with_its_lookups() {
                     s(AT)
                 ]
             ),
-            written(PHONE_DELETE_SQL, vec![s("usr_1")]),
         ]
     );
     // A primary contact method wins over the email; falsy members fall through.
@@ -590,7 +578,7 @@ fn plans_a_created_user_with_its_lookups() {
         )
     );
     assert_eq!(
-        steps[3],
+        steps[1],
         written(
             PHONE_SQL,
             vec![s("+15551234567"), s("usr_1"), s("cm_p"), s("true"), s(AT)]
@@ -607,7 +595,7 @@ fn plans_a_created_user_with_its_lookups() {
             vec![s("usr_1"), s("Ann"), None, None, s(""), s("[]"), s(AT)]
         )
     );
-    assert_eq!(bare.len(), 3);
+    assert_eq!(bare.len(), 1);
     assert_eq!(
         refused(CREATED, json!({"userId": 7})),
         Stop::Shape("userId")

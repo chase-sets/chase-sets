@@ -1,9 +1,9 @@
 use crate::{
     AMOUNTS, BATCH_LOCK_KEY, BATCH_LOCK_SQL, CHECKPOINT, CREATED, ENDED_CHECKPOINT, ENDED_REPLAY,
-    ENDED_SQL, EXPLAIN_SQL, Group, INPUT_WAIT_MS, NOT_AVAILABLE, NOT_ENOUGH, Next, REPLAY,
-    SOURCE_TYPE, Stop, Supply, Turn, accept,
+    ENDED_SQL, EXPLAIN_SQL, Group, INPUT_WAIT_MS, NOT_AVAILABLE, NOT_ENOUGH, Next, ORDERED_SQL,
+    OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, accept, batch_size,
     ended::{END_SQL, End, RECORDED_SQL, Recorded, ends},
-    explain,
+    ended_key, explain,
     order::{Group as Shared, Ids, Terms, events, groups},
     plan::{Listing, Offer, Usage, price, trimmed},
     present,
@@ -29,14 +29,14 @@ use chase_sets_projection_runner::{
     time::{self, Parsed},
 };
 use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use tokio_postgres::{Row, types::FromSql};
 
-/// `hasOrderForSource`
-const ORDERED_SQL: &str = "SELECT EXISTS (SELECT FROM ordering_order_pages
-     WHERE source_type = $1 AND source_reference_id = $2)";
-
-/// `listAcceptedOfferBatchInputs`, each row under the fact's member names.
+/// `listAcceptedOfferBatchInputs`, each row under the fact's member names:
+/// every batch of the id, whoever sells it.
 const BATCH_SQL: &str = "SELECT jsonb_build_object(
+       'offerId', offer_id,
+       'acceptanceBatchSize', acceptance_batch_size,
        'buyerAccountId', buyer_account_id,
        'sellerAccountId', seller_account_id,
        'listingId', listing_id,
@@ -171,6 +171,18 @@ const CAP_SQL: &str = "SELECT max_open_orders
      FROM ordering_seller_order_capacity_inputs
      WHERE seller_account_id = $1";
 
+const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
+     FROM ordering_catalog_card_variants
+     WHERE catalog_item_id = ANY($1::text[])
+       AND blueprint_id IN (
+         'bpr_seed_pokemon_card_single',
+         'bpr_seed_magic_card_print',
+         'bpr_seed_one_piece_card_print',
+         'bpr_seed_lorcana_card_print',
+         'bpr_seed_yugioh_card_print'
+       )
+       AND card_variant IS NOT NULL";
+
 pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
      VALUES ($1, $2, 'claimed', now())
      ON CONFLICT (order_id) DO NOTHING";
@@ -275,13 +287,22 @@ impl Projection for OfferAcceptance {
         let alone = match next {
             Next::Kept => return Ok(()),
             Next::Offer(alone) => alone,
-            Next::Batch { id, size, alone } => match batch(handler, cause, &id, size).await? {
-                Batch::Whole(offers) => return create(handler, cause, id, &offers).await,
-                Batch::Waiting => return Ok(()),
-                Batch::Ended => alone.map_err(stopped)?,
-            },
+            Next::Batch { batch, alone } => {
+                lock(handler, &batch.id).await?;
+                let rows = inputs(handler, &batch).await?;
+                let key = ended_key(&batch.seller, &batch.id);
+                let ended = first(&run(handler, &statement(ENDED_SQL, &[&key])).await?)?;
+                match turn(rows.len(), ended, batch.size) {
+                    Turn::Wait => return Ok(()),
+                    Turn::Order => return order(handler, cause, batch.id, rows).await,
+                    Turn::Alone => alone.map_err(stopped)?,
+                }
+            }
         };
-        if ordered(handler, &alone.id).await? {
+        if !ordered(handler, std::slice::from_ref(&alone.id))
+            .await?
+            .is_empty()
+        {
             return Ok(());
         }
         if !ready(handler, &alone.supply).await? {
@@ -302,8 +323,8 @@ impl Projection for OfferAcceptance {
 pub struct EndedBatches;
 impl Projection for EndedBatches {
     const REPLAY: Replay = ENDED_REPLAY;
-    // context.json: replay-only. A replay finds each batch ended already, so it
-    // writes nothing and orders nothing again.
+    // context.json: replay-only. A replay finds each sale's batches ended
+    // already, so it writes nothing and orders nothing again.
     const RESET: Option<Reset> = Some(Reset::ReplayOnly);
     const REACTION: bool = true;
     async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
@@ -318,7 +339,8 @@ impl Projection for EndedBatches {
     }
 }
 
-/// Ends one batch, and orders it if every offer it is ordered with is here.
+/// Ends the seller's batches of one id, and orders each that holds enough
+/// offers and was not whole.
 async fn finish(
     handler: &mut Handler<'_>,
     cause: Cause<'_>,
@@ -326,21 +348,31 @@ async fn finish(
     ended_at: &str,
 ) -> Result<(), Error> {
     lock(handler, &end.batch).await?;
-    let rows = run(handler, &statement(RECORDED_SQL, &[&end.batch])).await?;
+    let rows = run(
+        handler,
+        &statement(RECORDED_SQL, &[&end.batch, &end.seller]),
+    )
+    .await?;
     let recorded = rows.iter().map(recorded).collect::<Result<Vec<_>, _>>();
     let Some(ending) = end.ending(&recorded.map_err(|_| Error::State)?) else {
         return Ok(());
     };
     let count = ending.count.to_string();
-    let mark = statement(END_SQL, &[&end.batch, &count, ended_at]);
-    if run(handler, &mark).await?.is_empty() || !ending.complete {
+    let key = ended_key(&end.seller, &end.batch);
+    let mark = statement(END_SQL, &[&key, &count, ended_at]);
+    if run(handler, &mark).await?.is_empty() {
         return Ok(());
     }
-    let rows = inputs(handler, &end.batch).await?;
-    match whole(handler, cause, &end.batch, &rows).await? {
-        Some(offers) => create(handler, cause, end.batch.clone(), &offers).await,
-        None => Ok(()),
+    for size in ending.complete {
+        let batch = OfferBatch {
+            id: end.batch.clone(),
+            seller: end.seller.clone(),
+            size: f64::from(size),
+        };
+        let rows = inputs(handler, &batch).await?;
+        order(handler, cause, batch.id, rows).await?;
     }
+    Ok(())
 }
 
 fn recorded(row: &Row) -> Result<Recorded, tokio_postgres::Error> {
@@ -349,17 +381,6 @@ fn recorded(row: &Row) -> Result<Recorded, tokio_postgres::Error> {
         size: row.try_get(1)?,
         orderable: row.try_get::<_, Option<bool>>(2)?.unwrap_or(false),
     })
-}
-
-/// What a batch fact finds once it holds its batch.
-enum Batch {
-    /// Not every offer is here, or the order pages already show the batch.
-    Waiting,
-    /// Checkout ended the sale early with fewer offers than are here now, so
-    /// this one is ordered alone.
-    Ended,
-    /// Every offer, each with its inputs, to be ordered together.
-    Whole(Vec<Offer>),
 }
 
 fn statement(sql: &'static str, values: &[&str]) -> Statement {
@@ -386,9 +407,12 @@ fn objects(rows: &[Row]) -> Result<Vec<Map<String, Value>>, Error> {
         .collect()
 }
 
-async fn ordered(handler: &mut Handler<'_>, source: &str) -> Result<bool, Error> {
-    let rows = run(handler, &statement(ORDERED_SQL, &[SOURCE_TYPE, source])).await?;
-    first(&rows)?.ok_or(Error::State)
+/// The offers among these that the order pages already show an order for.
+async fn ordered(handler: &mut Handler<'_>, offers: &[String]) -> Result<HashSet<String>, Error> {
+    let rows = run(handler, &statement(ORDERED_SQL, &[&text_array(offers)])).await?;
+    rows.iter()
+        .map(|row| row.try_get(0).map_err(|_| Error::State))
+        .collect()
 }
 
 async fn ready(handler: &mut Handler<'_>, supply: &Supply) -> Result<bool, Error> {
@@ -455,60 +479,55 @@ async fn unavailable(
     Ok(refused(handler, cause, listing, reason))
 }
 
-/// Holds the batch until the transaction ends. Under READ COMMITTED each later
-/// statement sees what the holder before this pass committed, an ended batch's
-/// row among it.
+/// Holds every batch of the id until the transaction ends. Under READ COMMITTED
+/// each later statement sees what the holder before this pass committed, an
+/// ended batch's row among it.
 async fn lock(handler: &mut Handler<'_>, id: &str) -> Result<(), Error> {
     let key = format!("{BATCH_LOCK_KEY}{id}");
     let locked = run(handler, &statement(BATCH_LOCK_SQL, &[&key])).await;
     locked.map(drop)
 }
 
-/// The batch's recorded offers that can be ordered.
-async fn inputs(handler: &mut Handler<'_>, id: &str) -> Result<Vec<Map<String, Value>>, Error> {
-    let rows = objects(&run(handler, &statement(BATCH_SQL, &[id])).await?)?;
+/// `listOffersInBatch`: the batch's recorded offers that can be ordered. The
+/// incumbent reads every offer of the id before it leaves out other batches.
+async fn inputs(
+    handler: &mut Handler<'_>,
+    batch: &OfferBatch,
+) -> Result<Vec<Map<String, Value>>, Error> {
+    let mut rows = objects(&run(handler, &statement(BATCH_SQL, &[&batch.id])).await?)?;
     for row in &rows {
         trimmed(row.get("selectedOptions").unwrap_or(&Value::Null)).map_err(stopped)?;
     }
+    rows.retain(|row| {
+        let size = row.get("acceptanceBatchSize").and_then(Value::as_f64);
+        let seller = row.get("sellerAccountId").and_then(Value::as_str);
+        seller == Some(&batch.seller) && batch_size(size) == batch.size
+    });
     Ok(rows)
 }
 
-/// The batch's offers once all of them are here and none is ordered: as many
-/// as an early end of its sale recorded, else as the fact's size says.
-async fn batch(
+/// `orderAcceptedOfferBatch`: the batch's offers the order pages do not show an
+/// order for, ordered together once each has its inputs.
+async fn order(
     handler: &mut Handler<'_>,
     cause: Cause<'_>,
-    id: &str,
-    size: Option<f64>,
-) -> Result<Batch, Error> {
-    lock(handler, id).await?;
-    let rows = inputs(handler, id).await?;
-    let ended: Option<i32> = first(&run(handler, &statement(ENDED_SQL, &[id])).await?)?;
-    match turn(rows.len(), ended, size) {
-        Turn::Alone => Ok(Batch::Ended),
-        Turn::Wait => Ok(Batch::Waiting),
-        Turn::Order => {
-            let offers = whole(handler, cause, id, &rows).await?;
-            Ok(offers.map_or(Batch::Waiting, Batch::Whole))
-        }
-    }
-}
-
-/// `orderAcceptedOfferBatch`: every offer with its inputs, or `None` for a
-/// batch the order pages already show.
-async fn whole(
-    handler: &mut Handler<'_>,
-    cause: Cause<'_>,
-    id: &str,
-    rows: &[Map<String, Value>],
-) -> Result<Option<Vec<Offer>>, Error> {
-    if ordered(handler, id).await? {
-        return Ok(None);
+    id: String,
+    mut rows: Vec<Map<String, Value>>,
+) -> Result<(), Error> {
+    let offers = rows.iter().map(|row| text(row, "offerId"));
+    let offers = offers.collect::<Result<Vec<_>, _>>().map_err(stopped)?;
+    let shown = ordered(handler, &offers).await?;
+    rows.retain(|row| {
+        let offer = row.get("offerId").and_then(Value::as_str);
+        offer.is_some_and(|offer| !shown.contains(offer))
+    });
+    if rows.is_empty() {
+        return Ok(());
     }
     // One offer whose inputs will not come fails the batch at once. One whose
     // inputs may still come makes it wait, after every other was checked.
     let mut waiting = None;
-    for row in rows {
+    for row in &rows {
         let number = |name: &str| present(row.get(name)).and_then(Value::as_i64);
         let supply = Supply {
             listing: text(row, "listingId").map_err(stopped)?,
@@ -526,8 +545,8 @@ async fn whole(
     if let Some(waiting) = waiting {
         return Err(waiting);
     }
-    let offers = rows.iter().map(Offer::read).collect::<Result<_, _>>();
-    offers.map(Some).map_err(stopped)
+    let offers = rows.iter().map(Offer::read).collect::<Result<Vec<_>, _>>();
+    create(handler, cause, id, &offers.map_err(stopped)?).await
 }
 
 /// Every offer is planned before anything is claimed, then each buyer's orders
@@ -547,6 +566,7 @@ async fn create(
         rates: Rates::stored(first(&rates)?).map_err(stopped)?,
         source,
         now,
+        card_variants: card_variants(handler, offers).await?,
     };
     let mut priced = Vec::with_capacity(offers.len());
     for offer in offers {
@@ -586,6 +606,42 @@ async fn create(
         }
     }
     Ok(())
+}
+
+fn text_array(values: &[String]) -> String {
+    let values = values
+        .iter()
+        .map(|value| format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")));
+    format!("{{{}}}", values.collect::<Vec<_>>().join(","))
+}
+
+async fn card_variants(
+    handler: &mut Handler<'_>,
+    offers: &[Offer],
+) -> Result<HashMap<String, String>, Error> {
+    let catalog_items: Vec<String> = offers
+        .iter()
+        .map(|offer| offer.catalog.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if catalog_items.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let statement = Statement {
+        sql: CARD_VARIANTS_SQL,
+        values: vec![Some(text_array(&catalog_items))],
+    };
+    run(handler, &statement)
+        .await?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get(0).map_err(|_| Error::State)?,
+                row.try_get(1).map_err(|_| Error::State)?,
+            ))
+        })
+        .collect()
 }
 
 async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Result<Usage, Error> {

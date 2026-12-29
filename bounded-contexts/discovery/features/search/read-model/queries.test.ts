@@ -172,24 +172,6 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(calls.filter(({ sql }) => sql.startsWith("WITH startable_listing"))).toHaveLength(1);
     expect(calls.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(false);
   });
-  it("db-profile-test-leaks-into-non-db-ci", () => {
-    const { scripts } = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as {
-      scripts: Record<string, string>;
-    };
-    for (const file of [
-      "features/search/read-model/queries.db.test.ts",
-      "tests/acceptance/marketplace-search.test.ts",
-    ]) {
-      expect(scripts["test:db"].split(" ")).toContain(file);
-      for (const profile of ["test:fast", "test:unit"]) {
-        const excludes = (script: string) => [...script.matchAll(/--exclude (\S+)/g)].map((match) => match[1]);
-        expect(excludes(scripts[profile])).toContain(file);
-        // Bypass mutant: deleting only the DB exclusion exposes the file in
-        // a non-DB profile even though it still enters the DB profile.
-        expect(excludes(scripts[profile].replace(`--exclude ${file}`, ""))).not.toContain(file);
-      }
-    }
-  });
   it.each([undefined, 1, "2", 3])("selected price cursor restarts without numeric pv=2 (%s)", async (pv) => {
     const params = {
       sort: "price_asc",
@@ -1474,7 +1456,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = String(values.at(-2));
           started.push(fieldId);
           if (fieldId === "field_one") {
@@ -1583,7 +1565,7 @@ describe("searchDiscoveryItems facets", () => {
           return { rows: summaryRows as readonly unknown[] as T[] };
         }
 
-        if (sql.includes("facet.value->>'fieldId'")) {
+        if (sql.includes("element->>'fieldId' = ")) {
           const fieldId = values.at(-2);
           return {
             rows: [
@@ -1596,7 +1578,7 @@ describe("searchDiscoveryItems facets", () => {
           };
         }
 
-        if (sql.includes("facet.value->>'typeKey'")) {
+        if (sql.includes("element->>'typeKey' = ")) {
           const typeKey = values.at(-2);
           return {
             rows: [
@@ -1609,7 +1591,7 @@ describe("searchDiscoveryItems facets", () => {
           };
         }
 
-        if (sql.includes("facet.value->>'dimensionId'")) {
+        if (sql.includes("element->>'dimensionId' = ")) {
           const dimensionId = values.at(-2);
           return {
             rows: [

@@ -297,6 +297,13 @@ pub fn BatchDocumentsPage<'a>(
                                     if let Some(record) = slip.record_id.as_deref().filter(|_| can_ship && slip.can_buy_another) {
                                         <AnotherLabel t={t} record={record} reasons={slip.another_reasons.as_deref()} />
                                     }
+                                    for order in slip.orders.iter().filter(|_| can_ship) {
+                                        if let Some(record) = order.return_record_id.as_deref() {
+                                            <a href={url::ReturnLabel { order: Some(record), number: None }}>
+                                                {t.postage_return_for(&order.external_order_reference)}
+                                            </a>
+                                        }
+                                    }
                                 </li>
                             }
                         </ol>
@@ -534,7 +541,7 @@ fn slip_details(t: Pilot, line: &SlipLine) -> Option<String> {
 #[component(css = BatchDocumentsPage)]
 fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
     html! {
-        <article class={Sheet}>
+        <article class={Sheet} data-theme="light">
             <header class={SheetHeader}>
                 <h2 class={SheetTitle}>{t.postage_docs_packing_slip()}</h2>
                 <div class={Reference}>{package_title(t, slip.number, total)}</div>

@@ -91,6 +91,22 @@ fn the_typescript_is_the_one_this_follows() {
             part(EVENT_STORE, "function createDefaultEventId(", "\n}\n"),
             0x4332_bdd4_b1c7_c7da,
         ),
+        (
+            part(
+                EVENT_STORE,
+                "  const readStream = async (",
+                "\n    readStreamInTransaction:",
+            ),
+            0xe778_a33a_519a_e4c9,
+        ),
+        (
+            part(EVENT_STORE, "function mapDbEventRow(", "\n}\n"),
+            0x3d84_e3a3_0cbb_4052,
+        ),
+        (
+            part(EVENT_STORE, "function toIsoUtcTimestamp(", "\n}\n"),
+            0xba71_6ca5_f5b3_e47c,
+        ),
         // `appendToStreamInTransaction` to the end of `appendToStreams`: what is sent, and when.
         (
             part(

@@ -5,13 +5,13 @@
   "consumers": {
     "examples/ordering_offer_acceptance_runner_parity.rs": "5e89ba62669e696e41da3c5de1e7651b184ac0dc876c7c9a53b91a48a02caf0c",
     "src/address.rs": "f070a5a683e44f1d8b69edb898211508580e1e756b12cf1d585bf1a6213e096f",
-    "src/ended.rs": "6da62c7b59917ce6f1c061b10b21ffeb04373682da22796ea7ca06897ca1be08",
-    "src/lib.rs": "5cefb9cb23e2cabad9bb859ee4d4c3a76e096fdf0d9c32fefe1d02a5e0726381",
+    "src/ended.rs": "eb7f26ebe0de33842e9534e50ca23152fc69980a04f498c42de19948358c4559",
+    "src/lib.rs": "ff589f8b46340b614fccf9b66a98c4e94ef1f6202907df889dff2d9d81fa8279",
     "src/money.rs": "deef492a2388de040381ac96c48d25bfcbbd1c108726ff04cfd2d6829c7a0f7b",
-    "src/order.rs": "cd3dbe531eec55a7e9c972386a1332200ce22398534277975da947657c04786e",
-    "src/plan.rs": "bbe31031e53ca7f9635a2b4e1a25add3a03eea6cf91b3524508250908908dde8",
-    "src/postgres.rs": "0d5ae6a93c79fcb81f842dda71ba76182f1f959e877b6d3fe3f9c43aa3faafe4",
+    "src/order.rs": "a27e87e14637710db5264aa2aa344b59de0920d6c8cebda5513519c8bfbbe2c6",
+    "src/plan.rs": "8ec88bf1009c55701a0f9ec88d8dd03c39dd6b85191b9fdd443afeb736f0337a",
+    "src/postgres.rs": "9a3da38bae4da73fe6b7baf91ac84d7f156b9ee6e3229ba84ded28b22e5019f8",
     "src/rates.rs": "5a875770e3e2c722a7052ba2b20941084acd0b010329341d3f3e844467a44112",
-    "src/tests.rs": "16f8e493cf71e1ea6e33074df3e9a416007ba4576a5c54b7b740b207cc031373"
+    "src/tests.rs": "6a52c6bb85285f97cbfdbc69dc1889685673e0cda2faf49fc8f9465a771c5023"
   }
 }

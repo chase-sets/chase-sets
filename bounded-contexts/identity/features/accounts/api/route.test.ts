@@ -315,10 +315,52 @@ describe("account API route", () => {
   });
 
   it.each([
+    ["suspend", "a request opened for a released hold", "sup_9f86d081884c7d659a2feaa0c5"],
+    ["reactivate", "a seeded request", "sup_seed_active_product_not_received"],
+    ["close", "a request opened for a released hold", "sup_9f86d081884c7d659a2feaa0c5"],
+  ])("records a %s that cites %s", async (action, _case, supportRequestId) => {
+    const services = buildServices();
+    const reference = { kind: "support-request", supportRequestId };
+    const response = await buildApp(services).request(`/accounts/acc_1/${action}`, {
+      method: "POST",
+      body: JSON.stringify({ reason: "operator-other", reference }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(200);
+    expect(services.commandHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({ enforcement: expect.objectContaining({ reference }) }),
+      }),
+    );
+  });
+
+  it.each([
     ["partial", "/accounts/acc_1/suspend", { reason: "policy-violation" }],
     ["wrong suspend union", "/accounts/acc_1/suspend", { reason: "appeal-upheld", reference: null }],
     ["wrong reversal union", "/accounts/acc_1/reactivate", { reason: "payment-risk", reference: null }],
     ["unknown member", "/accounts/acc_1/close", { reason: "operator-other", reference: null, note: "x" }],
+    [
+      "reference in capital hex",
+      "/accounts/acc_1/close",
+      {
+        reason: "operator-other",
+        reference: { kind: "support-request", supportRequestId: "sup_9F86D081884C7D659A2FEAA0C5" },
+      },
+    ],
+    [
+      "reference one character short",
+      "/accounts/acc_1/close",
+      {
+        reason: "operator-other",
+        reference: { kind: "support-request", supportRequestId: "sup_9f86d081884c7d659a2feaa0c" },
+      },
+    ],
+    [
+      "reference with an unknown name",
+      "/accounts/acc_1/close",
+      { reason: "operator-other", reference: { kind: "support-request", supportRequestId: "sup_case_1" } },
+    ],
     [
       "malformed reference",
       "/accounts/acc_1/close",

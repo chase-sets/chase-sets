@@ -87,7 +87,7 @@ fn the_typescript_is_the_one_this_follows() {
             SCHEDULES,
             "const scheduleSelect =",
             "\nexport async function findOverlappingActiveSchedule(",
-            0xce76_ca43_2277_c828,
+            0xcb5b_07fd_45f6_18a7,
         ),
         (AGREEMENT_ROUTES, ACCESS, FUNCTION, 0xf039_247b_b70c_a341),
         (AGREEMENT_ROUTES, LIST, ROUTE, 0x3e09_aa5e_274d_eadb),
@@ -102,7 +102,7 @@ fn the_typescript_is_the_one_this_follows() {
             AGREEMENTS,
             "const agreementSelect =",
             "\nexport async function findOverlappingActiveAgreement(",
-            0x27fa_7578_8348_a58b,
+            0xd545_f39a_96a1_eace,
         ),
         (
             AGREEMENTS,
@@ -171,7 +171,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICIES,
             "const policyDocumentColumns =",
             "\nexport async function findOverlappingActivePolicyDocument(",
-            0x592b_db5e_3046_35a9,
+            0xcd8d_81ca_2b76_bb78,
         ),
     ];
     let moved: Vec<String> = pins
@@ -311,8 +311,8 @@ fn the_projections_are_those_the_workers_run() {
     assert_eq!(followed, run);
 }
 
-/// A read waits for the projections that `context.json` names for its path by a table, and for all
-/// of them where it names none. One mount asks who calls and the other does not.
+/// A read waits for the projections that `context.json` names by a table, in every route that takes its
+/// path, and for all of them where none does. One mount asks who calls and the other does not.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -334,29 +334,41 @@ fn a_read_waits_for_what_the_context_names() {
         let mount = &mounts[usize::from(is_open)];
         let base = mount["mountPath"].as_str().unwrap();
         let path = rule.path.strip_prefix(base).unwrap();
-        let mut routes = mount["readFreshnessRoutes"]
-            .as_array()
-            .into_iter()
-            .flatten();
-        let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
-        let Some(route) = route else {
+        let routes = mount["readFreshnessRoutes"].as_array();
+        let routes = routes.into_iter().flatten();
+        let routes: Vec<_> = routes
+            .filter(|route| takes(route["routePath"].as_str().unwrap(), path))
+            .collect();
+        if routes.is_empty() {
             assert_eq!(rule.waits, Waits::All, "{path}");
             continue;
-        };
-        named.push(route["routePath"].as_str().unwrap());
+        }
         let Waits::On(on) = rule.waits else {
             panic!("{path}");
         };
-        let owners = list(&route["dependencies"]).iter().map(|one| {
-            assert!(one["targetContextName"].is_null(), "{path}");
-            owner(&one["readModelTable"])
-        });
-        let mut owners: Vec<_> = owners.collect();
-        owners.dedup();
+        let mut owners = Vec::new();
+        for route in routes {
+            named.push(route["routePath"].as_str().unwrap());
+            for one in list(&route["dependencies"]) {
+                assert!(one["targetContextName"].is_null(), "{path}");
+                let owner = owner(&one["readModelTable"]);
+                if !owners.contains(&owner) {
+                    owners.push(owner);
+                }
+            }
+        }
         assert_eq!(on, owners, "{path}");
     }
     named.dedup();
-    assert_eq!(named, ["/home", "/schedules/:id", "/agreements/:id"]);
+    assert_eq!(
+        named,
+        [
+            "/home",
+            "/schedules/:id",
+            "/agreements/account-options",
+            "/agreements/:id"
+        ]
+    );
 }
 
 #[test]

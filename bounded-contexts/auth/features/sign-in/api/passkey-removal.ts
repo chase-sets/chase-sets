@@ -7,13 +7,14 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import type { IdentityAuthMutationClient } from "../../../support/api-support/support";
 import {
-  hasAnotherWayToSignIn,
   listPasskeyCredentials,
+  otherWaysToSignIn,
   removePasskeyCredential,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "./password-change";
+import { enqueueSignInMethodChanged } from "./sign-in-method-notice";
 
 export type PasskeyRemovalRefusal = "session_required" | "recent_sign_in_required" | "last_sign_in_method";
 
@@ -28,8 +29,9 @@ type PasskeyIdentity = Pick<
 
 /**
  * The person's passkeys, newest first, each by Auth's own id: never the
- * authenticator's credential id, its key or its counter. `canRemove` is false
- * while the one listed is their only way to sign in.
+ * authenticator's credential id, its key or its counter. `otherWays` is how
+ * they can sign in without any one of them (with "passkey", another one);
+ * `canRemove` is false while there is none.
  */
 export async function listOwnPasskeys(
   services: Pick<AuthServices, "db" | "identity" | "socialLoginProviders">,
@@ -44,11 +46,12 @@ export async function listOwnPasskeys(
       lastUsedAt: writtenAt > addedAt ? writtenAt.toISOString() : null,
     };
   });
-  const canRemove =
-    items.length > 0 &&
-    ((await hasAnotherWayToSignIn(services.db, { userId, credentialId: items[0]!.id })) ||
-      (await listLinkedLogins(services, userId)).length > 0);
-  return { items, canRemove };
+  const otherWays = new Set<string>();
+  if (items[0]) {
+    for (const way of await otherWaysToSignIn(services.db, { userId, credentialId: items[0].id })) otherWays.add(way);
+    for (const { providerName } of await listLinkedLogins(services, userId)) otherWays.add(providerName);
+  }
+  return { items, otherWays: [...otherWays], canRemove: otherWays.size > 0 };
 }
 
 /**
@@ -58,7 +61,14 @@ export async function listOwnPasskeys(
  */
 export async function removePasskey(
   services: Pick<AuthServices, "db" | "identity" | "pool" | "sessions" | "socialLoginProviders">,
-  input: Readonly<{ actor: ResolvedActor; passkeyId: string; context: EventStoreContext; identity: PasskeyIdentity }>,
+  input: Readonly<{
+    actor: ResolvedActor;
+    passkeyId: string;
+    /** Where the Security page is, for the email that tells them. */
+    pageOrigin: string;
+    context: EventStoreContext;
+    identity: PasskeyIdentity;
+  }>,
 ): Promise<PasskeyRemovalResult> {
   // Guests and agents act through synthetic handles, never through a Session of the person's own.
   const sessionId = currentAuthSessionIdOf(input.actor);
@@ -72,7 +82,14 @@ export async function removePasskey(
   const hasSocialLogin = await ownsLinkedLogin(services, input.identity, userId);
   const outcome = await withPgTransaction(
     services.pool,
-    (db) => removePasskeyCredential(db, { userId, credentialId: input.passkeyId, hasSocialLogin }),
+    async (db) => {
+      const removal = await removePasskeyCredential(db, { userId, credentialId: input.passkeyId, hasSocialLogin });
+      if (removal === "removed") {
+        const { pageOrigin, context } = input;
+        await enqueueSignInMethodChanged(db, { userId, change: "passkey-removed", pageOrigin, context });
+      }
+      return removal;
+    },
     // Each statement sees what the removal it waited for committed.
     { isolationLevel: "read committed" },
   );

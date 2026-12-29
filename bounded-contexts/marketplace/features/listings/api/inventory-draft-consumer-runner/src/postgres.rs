@@ -334,7 +334,7 @@ async fn create(
     let terms = terms(handler, account, &resolved).await?;
     let seller = match &terms.account {
         Some(seller) => seller.clone(),
-        None => identified(handler, account).await?,
+        None => identified(handler, account).await?.ok_or(Refused::Failed)?,
     };
     let (units, price) = (snapshot.quantity_cap, &snapshot.price_amount);
     let lock = terms.tranche(units, price, &seller, &resolved);
@@ -456,8 +456,9 @@ pub async fn describe(handler: &Handler<'_>, item: &str) -> Result<Described, Er
     })
 }
 
-/// The seller as Identity has it.
-async fn identified(handler: &Handler<'_>, account: &str) -> Result<Account, Fault> {
+/// The seller as Identity has it, or `None` for one it does not know. The host must
+/// have named `IDENTITY`.
+pub async fn identified(handler: &Handler<'_>, account: &str) -> Result<Option<Account>, Error> {
     let stream = format!("identity.account-{account}");
     let history = handler
         .read_context(IDENTITY, async |identity| {
@@ -467,7 +468,7 @@ async fn identified(handler: &Handler<'_>, account: &str) -> Result<Account, Fau
             rows.iter().map(event).collect::<Result<Vec<_>, _>>()
         })
         .await?;
-    Ok(draft::seller(&history)?.ok_or(Refused::Failed)?)
+    Ok(draft::seller(&history).unwrap_or_default())
 }
 
 /// The version of the item's registry and the listings it has to be told of,

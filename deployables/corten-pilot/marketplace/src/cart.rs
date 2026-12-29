@@ -229,7 +229,7 @@ pub struct AttemptNotice {
 }
 
 impl AttemptNotice {
-    /// The cart's other writes wait until the buyer sends this one again or refreshes.
+    /// The cart's other writes, and Check out, wait until the buyer sends this one again or refreshes.
     pub fn pauses(&self) -> bool {
         self.state == Attempted::Ambiguous
     }
@@ -815,8 +815,8 @@ pub(crate) async fn checkout(
         Err(error) => return refused(&req, &buyer, &config, &headers, error).await,
     };
     if input.snapshot.as_ref().is_some_and(|seen| seen != &snapshot.snapshot_id) {
-        let t: CartMsg = req.t();
-        let notice = Notice::Checkout(t.page_delivery_changed().to_owned());
+        let p: Pilot = req.t();
+        let notice = Notice::Checkout(p.cart_moved_on().to_owned());
         return render(&req, &buyer, &config, &headers, None, None, Some(notice)).await;
     }
     let (session, receipt) = match caller.start_checkout(&snapshot, &decisions, guest).await {

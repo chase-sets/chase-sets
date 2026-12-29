@@ -243,7 +243,7 @@ pub mod url {
     pub use consents::Consents;
     pub use desk::Desk;
     pub use desk_offers::DeskOffers;
-    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders};
+    pub use ebay::{EbayConnect, EbayLabels, EbayMatches, EbayNewListings, EbayOrders, EbayStock};
     pub use guest_claims::GuestClaim;
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
@@ -274,7 +274,7 @@ pub mod url {
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageAddress,
-        PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, SaleShipment, SaleShipments,
+        PostageDocumentAction, PostageDocuments, PostageLabels, PostageSettings, ReturnLabel, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -1584,6 +1584,13 @@ pub mod url {
             pub place: crate::ebay_labels::Place,
         }
 
+        /// Graded cards in the seller's eBay listings that inventory does not have. A post asks for the list, or adds
+        /// the listings the seller chose a card for.
+        #[route("/account/channels/ebay/{id}/stock", get = crate::ebay_stock::page, post = crate::ebay_stock::write, no_store)]
+        pub struct EbayStock<'a> {
+            pub id: &'a str,
+        }
+
         /// What the seller has for sale here and eBay does not. A post asks Channels to list it there.
         #[route(
             "/account/channels/ebay/{id}/new-listings",
@@ -1901,6 +1908,18 @@ pub mod url {
         pub struct PostageAddress<'a> {
             pub order: Option<&'a str>,
             pub saved: Option<&'a str>,
+        }
+
+        /// A return label for a shipped sales-channel order, from its buyer back to the seller:
+        /// `order` names the order, or `number` is its number on its marketplace.
+        #[route(
+            "/account/sales/shipments/postage/return-label",
+            get = crate::return_label::page,
+            post = crate::return_label::act
+        )]
+        pub struct ReturnLabel<'a> {
+            pub order: Option<&'a str>,
+            pub number: Option<&'a str>,
         }
 
         /// How the seller packs and sends every channel order (`saved` once a save returns here).

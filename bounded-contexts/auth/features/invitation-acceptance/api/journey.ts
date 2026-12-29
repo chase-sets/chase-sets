@@ -11,12 +11,16 @@ import {
 import { verifyPasskeyRegistration } from "../../../support/auth-support/webauthn";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import { startInteractiveAuth, type AuthServices } from "../../../support/runtime-support/services";
+import { isUserUnavailable, UserUnavailableError } from "../../../support/runtime-support/user-availability";
 import { qualifiesForFoundersWindow } from "../../../support/api-support/registration-gates";
 import {
   resolveUnaffirmedRegistrationConsent,
   createOwnedUserDisplayName,
+  marketplacePageOrigin,
   type IdentityAuthMutationClient,
 } from "../../../support/api-support/support";
+import { passwordWeakness, WeakPasswordError } from "../../sign-in/domain/password-strength";
+import { enqueueSignInMethodChanged } from "../../sign-in/api/sign-in-method-notice";
 import { ATTEMPT_STAGES, InvitationAttemptError, type AttemptState } from "../domain/attempt";
 import { beginAttempt, checkpoint, readAttempt, withInvitationAttemptLock } from "./attempt-store";
 import { readInvitationAttemptId } from "./attempt-request";
@@ -126,6 +130,12 @@ export async function lookupInvitationAttempt(
   return { type: authority.accepted ? "accepted-reauth-required" : "confirming", attemptId: input.attemptId };
 }
 
+/** Refuses a first password that is too easy to guess. The attempt can go on with another. */
+function requireStrongPassword(password: string) {
+  const weakness = passwordWeakness(password);
+  if (weakness) throw new WeakPasswordError(weakness);
+}
+
 export async function acceptInvitationAttempt(
   services: AuthServices,
   identity: IdentityAuthMutationClient,
@@ -143,6 +153,8 @@ export async function acceptInvitationAttempt(
       acceptanceTokenHash,
       ...(state ? { operation: operation(state) } : {}),
     });
+    if (authority.user && isUserUnavailable(await services.identity.getUser(authority.user.userId)))
+      throw new UserUnavailableError();
     const kind = input.challengeId ? "passkey" : "password";
     if (
       state &&
@@ -160,6 +172,7 @@ export async function acceptInvitationAttempt(
       }
       const userId = authority.user?.userId ?? createId("usr");
       const credential = kind === "password" ? await getPasswordCredentialByUserId(services.db, userId) : null;
+      if (kind === "password" && !credential) requireStrongPassword(input.password!);
       state = await beginAttempt(
         services.eventStore,
         {
@@ -240,6 +253,7 @@ export async function acceptInvitationAttempt(
             await withPgTransaction(services.pool, async (db) => {
               if (kind === "password") {
                 if (!input.password) throw new InvitationAttemptError("invitation_attempt_ambiguous");
+                requireStrongPassword(input.password);
                 await upsertPasswordCredential(db, {
                   userId: binding.userId,
                   credentialId: binding.credentialId,
@@ -266,6 +280,16 @@ export async function acceptInvitationAttempt(
                   label: input.label ?? "",
                 });
               }
+              // Somebody who could sign in already is told of the new way. Whoever this attempt registered
+              // has neither a method nor a confirmed email yet, and neither has an account nobody finished
+              // making: its only address is the one this invitation was just opened from.
+              if (authority.user && (authority.user.emailVerified || authority.user.authMethods.length > 0))
+                await enqueueSignInMethodChanged(db, {
+                  userId: binding.userId,
+                  change: kind === "password" ? "password-set" : "passkey-added",
+                  pageOrigin: marketplacePageOrigin(request),
+                  context,
+                });
             });
           if (kind === "password") {
             const credential = await getPasswordCredentialByUserId(services.db, binding.userId);

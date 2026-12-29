@@ -1,0 +1,1324 @@
+//! The schedule itself: once a second it looks at every context for itself, and one group
+//! at a time has its turn, a pass or one step of a recovery, in the order in which they
+//! fell due and in line with whatever else the host runs. A context that does not answer
+//! holds up only the groups that use it.
+use crate::decide::{
+    Confirmed, Group, IDLE_PASS_INTERVAL_MS, Next, Ran, Rebuild, Seen, Standing, Stored,
+    StoredMember,
+};
+use crate::pace::{Ended, Pace, rest_ms};
+use crate::postgres::{Advance, ContextRows, Databases, Receipt};
+use crate::recent::{Ahead, Reading, Recent, ahead};
+use crate::recovery::{Step, Steps, Then};
+use crate::status::Template;
+use crate::{Cause, Failure};
+use serde_json::Value;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::future::Future;
+use std::hash::{BuildHasher, RandomState};
+use std::pin::Pin;
+use std::task::Poll;
+use std::time::Duration;
+use time::OffsetDateTime;
+use tokio::sync::{Mutex, MutexGuard, Notify};
+use tokio::time::{Instant, sleep, sleep_until};
+
+/// One group the worker asked to have scheduled.
+pub struct Scheduled {
+    pub group: Group,
+    pub template: Template,
+}
+
+/// Keeps a pass or recovery that the worker asks of a group itself apart from the turns
+/// the schedule gives it. It outlives a schedule.
+#[derive(Default)]
+pub struct Gate {
+    turn: Mutex<()>,
+    recovering: Cell<bool>,
+}
+
+impl Gate {
+    /// Waits for the turn under way; the schedule leaves the group alone until the guard is
+    /// dropped. None while a recovery is under way, which can take many turns.
+    pub async fn hold(&self) -> Option<MutexGuard<'_, ()>> {
+        if self.recovering.get() {
+            return None;
+        }
+        let held = self.turn.lock().await;
+        (!self.recovering.get()).then_some(held)
+    }
+}
+
+/// How far a turn got when it failed: the TypeScript dispatcher's stages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Before,
+    Lease,
+    Run,
+    After,
+    Confirm,
+    Readiness,
+}
+
+impl Stage {
+    pub fn word(self) -> &'static str {
+        match self {
+            Stage::Before => "before",
+            Stage::Lease => "lease",
+            Stage::Run => "run",
+            Stage::After => "after",
+            Stage::Confirm => "confirm",
+            Stage::Readiness => "readiness",
+        }
+    }
+}
+
+/// How a group's recovery stands, as the TypeScript recovery reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    Recovered,
+    Contended,
+    /// The rebuild has replayed everything and waits for a blocked stream.
+    Blocked,
+    Failed(&'static str),
+}
+
+/// What the worker is told, by index of the group.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// The group's status as last read.
+    Status {
+        group: usize,
+        status: Value,
+    },
+    /// A pass was confirmed, or the group was found to need none after a failure.
+    Completed {
+        group: usize,
+    },
+    Failed {
+        group: usize,
+        stage: Stage,
+        failure: Failure,
+    },
+    Recovery {
+        group: usize,
+        outcome: Recovery,
+    },
+    /// The contexts that go unread, whenever they change.
+    Unread {
+        contexts: Vec<&'static str>,
+    },
+    /// Every context has been looked at since this was last told, so what was told before
+    /// holds, but for the contexts that go unread.
+    Looked,
+}
+
+pub enum RunReply {
+    Ran(Ran),
+    Contended,
+    Failed(Cause),
+}
+
+pub enum StepReply {
+    Stepped { token: i64, step: Step },
+    Contended,
+    Failed(Cause),
+}
+
+/// What runs a scheduled group, by its index. Each call takes the group's own lease and
+/// keeps to its own time limit.
+pub trait Host {
+    fn run(&self, group: usize) -> impl Future<Output = RunReply>;
+    fn recover(&self, group: usize) -> impl Future<Output = StepReply>;
+    /// Why a database that the group's passes open is known to let nobody in, if one is.
+    fn refuses(&self, group: usize) -> Option<Cause>;
+    /// The group waits for a turn from now on: its place among all that the host runs.
+    fn due(&self, group: usize) -> u64;
+    /// Its turn ended. `waits`: somebody else had the group or the host.
+    fn over(&self, group: usize, waits: bool);
+    fn report(&self, event: Event);
+}
+
+/// The rows of the groups and of the control plane.
+pub(crate) trait Store {
+    async fn tick(&self, context: &str, groups: &[&Group]) -> Result<ContextRows, Failure>;
+    async fn stored(&self, group: &Group) -> Result<Stored, Failure>;
+    /// None while an append takes longer than `patience`.
+    async fn head(&self, source: &str, patience: Duration) -> Result<Option<i64>, Failure>;
+    async fn restore_zero_marker(&self, group: &Group, member: usize) -> Result<(), Failure>;
+    async fn lease_held(&self, group: &Group) -> Result<bool, Failure>;
+    async fn publish(&self, receipt: &Receipt<'_>) -> Result<bool, Failure>;
+    async fn publish_held_open(
+        &self,
+        group: &Group,
+        stored: &Stored,
+        status: &Value,
+    ) -> Result<(), Failure>;
+    async fn record_ready(
+        &self,
+        group: &Group,
+        member: usize,
+        position: i64,
+    ) -> Result<(), Failure>;
+    async fn clear_ready(&self, group: &Group) -> Result<(), Failure>;
+    /// The types of the events a source took after `after` and up to `through`.
+    async fn recent(&self, source: &str, after: i64, through: i64) -> Result<Recent, Failure>;
+    /// Moves the checkpoints from `before` to where `after` has them, under the group's own
+    /// lease, and publishes `status` as a pass does.
+    async fn advance(
+        &self,
+        group: &Group,
+        before: &Stored,
+        after: &Stored,
+        status: &Value,
+    ) -> Result<Advance, Failure>;
+}
+
+/// Schedules the groups until `stop`, then ends once the turn under way has. `gates`: one
+/// for each group.
+pub async fn schedule<H: Host>(
+    groups: &[Scheduled],
+    gates: &[&Gate],
+    databases: &Databases<'_>,
+    host: &H,
+    poll: Duration,
+    stop: impl Future<Output = ()>,
+) {
+    Schedule::new(groups, gates, databases, host, poll)
+        .run(stop)
+        .await;
+}
+
+/// A look at a context costs one read, so it comes no more often.
+const LOOK_INTERVAL: Duration = Duration::from_secs(1);
+/// How long a context is left alone after a read that failed.
+const PAUSE: Duration = Duration::from_secs(5);
+/// How long a fenced read waits for the appends under way: twice as long after each try in
+/// vain, half as long after one that was not. Appends may overlap without a gap, but those
+/// that come later queue behind the read, so it needs only as long as the ones before it
+/// take. A look at the rows shares its connection and must not run out of time meanwhile.
+const FIRST_PATIENCE: Duration = Duration::from_millis(250);
+const LONGEST_PATIENCE: Duration = Duration::from_secs(4);
+/// Once appends have kept the read waiting for this long, where the source ends counts as
+/// unread. A pass of the TypeScript dispatcher gives up on it after as long.
+const APPENDS_LIMIT: Duration = Duration::from_secs(165);
+/// How long a group that has nothing to handle, or not for sure, lets those that have go
+/// first. After that the order is the one in which they fell due.
+const EXTRA_WAIT: Duration = Duration::from_secs(2);
+/// How often it is told that they go on, at most.
+const LOOKED_INTERVAL: Duration = Duration::from_secs(30);
+
+/// A rebuild that only a blocked stream holds open, as last found.
+struct HeldOpen {
+    rebuild: Rebuild,
+    stored: Stored,
+    at: Instant,
+}
+
+/// A recovery under way.
+struct Recovering {
+    steps: Steps,
+    /// Where the sources ended before its first step.
+    heads: Vec<i64>,
+}
+
+#[derive(Default)]
+struct Track {
+    seen: Seen,
+    pace: Pace,
+    /// Waits for its turn, or has it.
+    queued: bool,
+    due: Option<Instant>,
+    /// Since when it has been queued.
+    since: Option<Instant>,
+    /// Its place, and when it was given it, by `Schedule::clock`.
+    arrived: (u64, u64),
+    /// When its last turn began, by the same clock.
+    turned: u64,
+    /// An event that it handles waits for it.
+    handles: bool,
+    /// Its last turn found a database that refuses the host.
+    refused: bool,
+    failing: bool,
+    /// Until when it needs no pass while nothing new comes; None before its first one.
+    rests_until: Option<Instant>,
+    recovering: Option<Recovering>,
+    held_open: Option<HeldOpen>,
+    /// What the last status told of the group's health.
+    told: Option<Health>,
+    /// Its checkpoints may be past the readiness that is recorded of them.
+    unready: bool,
+}
+
+/// The part of a status that an alert reads and that a pass need not have changed.
+#[derive(PartialEq, Eq)]
+struct Health {
+    revision: Option<i64>,
+    state: Option<String>,
+    blocked: Vec<(i64, i64)>,
+}
+
+impl Health {
+    fn of(stored: &Stored) -> Self {
+        Self {
+            revision: stored.revision,
+            state: stored.state.clone(),
+            blocked: stored
+                .members
+                .iter()
+                .map(|member| (member.blocked, member.poison))
+                .collect(),
+        }
+    }
+}
+
+/// One context as last read.
+#[derive(Default)]
+struct Watched {
+    /// The groups whose rows it has, and those rows in the same order; none while they
+    /// cannot be read.
+    groups: Vec<usize>,
+    rows: RefCell<Vec<Stored>>,
+    /// The groups fed by its events.
+    feeds: Vec<usize>,
+    /// The last position an append has taken, and where the events ended when last read
+    /// behind the append fence.
+    taken: Cell<i64>,
+    head: Cell<Option<i64>>,
+    /// The head that `recent` was last read up to, whatever came of it.
+    scanned: Cell<Option<i64>>,
+    recent: RefCell<Option<Recent>>,
+    /// Told when the head, or what came before it, is to be read again.
+    moved: Notify,
+    /// Since when its appends have kept every fenced read waiting in vain. Meanwhile the
+    /// head it had holds.
+    crowded: Cell<Option<Instant>>,
+    /// How many times `FIRST_PATIENCE` has been doubled.
+    doubled: Cell<u32>,
+    /// How often its rows were asked for, whatever came of it.
+    looks: Cell<u64>,
+    /// Why the last read of its rows, or of its head, failed.
+    silent: RefCell<Option<Failure>>,
+    headless: RefCell<Option<Failure>>,
+}
+
+impl Watched {
+    /// The fenced read waits for appends under way, so a quiet source is never asked.
+    fn behind(&self) -> bool {
+        !self.feeds.is_empty()
+            && (self.headless.borrow().is_some()
+                || self.crowded.get().is_some()
+                || self.head.get().is_none_or(|head| head < self.taken.get()))
+    }
+
+    /// Which events lie before its head is still to be read.
+    fn unscanned(&self) -> bool {
+        self.head.get() != self.scanned.get()
+    }
+
+    fn patience(&self) -> Duration {
+        (FIRST_PATIENCE * 2_u32.pow(self.doubled.get())).min(LONGEST_PATIENCE)
+    }
+
+    fn unread(&self) -> bool {
+        self.silent.borrow().is_some() || self.headless.borrow().is_some()
+    }
+}
+
+struct Schedule<'a, S, H> {
+    groups: &'a [Scheduled],
+    gates: &'a [&'a Gate],
+    store: &'a S,
+    host: &'a H,
+    poll: Duration,
+    began: Instant,
+    tracks: Vec<RefCell<Track>>,
+    contexts: BTreeMap<&'static str, Watched>,
+    /// The groups that wait for their turn, by place.
+    queue: RefCell<BTreeSet<(u64, usize)>>,
+    queued: Notify,
+    /// Counts the places given and the turns begun, so that they can be told apart in time.
+    clock: Cell<u64>,
+    /// The groups that only their checkpoints keep from resting, as they came: a source that
+    /// goes on all the time must not have some moved again before others are for the first time.
+    ignoring: RefCell<VecDeque<usize>>,
+    ignored: Notify,
+    stopping: Cell<bool>,
+    /// The control plane did not answer when a group's lease was last asked for.
+    uncontrolled: Cell<bool>,
+}
+
+impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
+    fn new(
+        groups: &'a [Scheduled],
+        gates: &'a [&'a Gate],
+        store: &'a S,
+        host: &'a H,
+        poll: Duration,
+    ) -> Self {
+        assert_eq!(groups.len(), gates.len(), "one gate for each group");
+        let mut contexts: BTreeMap<&'static str, Watched> = BTreeMap::new();
+        for (i, Scheduled { group, .. }) in groups.iter().enumerate() {
+            contexts.entry(group.context).or_default().groups.push(i);
+            for member in &group.members {
+                let feeds = &mut contexts.entry(member.source).or_default().feeds;
+                if feeds.last() != Some(&i) {
+                    feeds.push(i);
+                }
+            }
+        }
+        Self {
+            groups,
+            gates,
+            store,
+            host,
+            poll: poll.max(Duration::from_millis(1)),
+            began: Instant::now(),
+            tracks: groups.iter().map(|_| RefCell::default()).collect(),
+            contexts,
+            queue: RefCell::default(),
+            queued: Notify::new(),
+            clock: Cell::new(0),
+            ignoring: RefCell::default(),
+            ignored: Notify::new(),
+            stopping: Cell::new(false),
+            uncontrolled: Cell::new(false),
+        }
+    }
+
+    async fn run(&self, stop: impl Future<Output = ()>) {
+        let stopping = async {
+            stop.await;
+            self.stopping.set(true);
+            self.queued.notify_one();
+            self.ignored.notify_one();
+            std::future::pending::<()>().await;
+        };
+        tokio::select! {
+            // First, so that nothing starts in the moment it is told to stop.
+            biased;
+            () = stopping => {}
+            _ = async { tokio::join!(self.turns(), self.moves()) } => {}
+            () = self.looks() => {}
+        }
+        for (_, i) in self.queue.take() {
+            self.host.over(i, false);
+        }
+        // Whoever continues an unfinished recovery starts from what is stored.
+        for gate in self.gates {
+            gate.recovering.set(false);
+        }
+    }
+
+    async fn turns(&self) {
+        while !self.stopping.get() {
+            let Some(i) = self.next() else {
+                self.queued.notified().await;
+                continue;
+            };
+            let ended = self.turn(i).await;
+            let waits = matches!(ended, Ended::Contended { .. });
+            self.host.over(i, waits);
+            let mut track = self.tracks[i].borrow_mut();
+            let poll_ms = u64::try_from(self.poll.as_millis()).unwrap_or(u64::MAX);
+            let wait = track.pace.after(ended, poll_ms, random);
+            track.due = Some(Instant::now() + Duration::from_millis(wait));
+            track.queued = false;
+            track.handles = false;
+            if wait == 0 {
+                self.enqueue(i, &mut track);
+            }
+        }
+    }
+
+    /// Takes the group whose turn it is out of the queue.
+    fn next(&self) -> Option<usize> {
+        let mut queue = self.queue.borrow_mut();
+        let lowest = *queue.first()?;
+        let arrivals = queue
+            .iter()
+            .map(|(_, i)| self.tracks[*i].borrow().arrived.1);
+        let oldest = arrivals.min()?;
+        // Whoever goes ahead of its place does so once for all that wait: one with many pages
+        // or steps before it is done would otherwise keep the others from having a turn.
+        let may_go =
+            |at: &(u64, usize)| *at == lowest || self.tracks[at.1].borrow().turned < oldest;
+        let first = |i: usize| {
+            let track = self.tracks[i].borrow();
+            track.handles || track.since.is_some_and(|at| at.elapsed() >= EXTRA_WAIT)
+        };
+        let mut firsts = queue.iter().filter(|at| first(at.1) && may_go(at));
+        let mut next = firsts.next().copied().unwrap_or(lowest);
+        // One that waits for another's checkpoint would find it where it was.
+        for _ in 0..queue.len() {
+            let awaits = self.groups[next.1].group.awaits;
+            let awaited = |i: usize| {
+                let mut members = self.groups[i].group.members.iter();
+                i != next.1 && members.any(|member| awaits.contains(&member.checkpoint))
+            };
+            match queue.iter().find(|at| awaited(at.1) && may_go(at)) {
+                Some(earlier) => next = *earlier,
+                None => break,
+            }
+        }
+        queue.remove(&next);
+        self.tracks[next.1].borrow_mut().turned = self.count();
+        Some(next.1)
+    }
+
+    fn count(&self) -> u64 {
+        self.clock.set(self.clock.get() + 1);
+        self.clock.get()
+    }
+
+    /// Brings the checkpoints forward of groups that handle none of the events they have
+    /// not read, beside the turns of those that do. A pass would do nothing else, so these
+    /// take no turn.
+    async fn moves(&self) {
+        while !self.stopping.get() {
+            let Some(i) = self.next_to_move() else {
+                self.ignored.notified().await;
+                continue;
+            };
+            // What was read since it came here may call for something else.
+            let rows = self.to_move(i, &self.tracks[i].borrow());
+            let moved = match rows {
+                Some((before, to)) => self.move_on(i, before, &to).await,
+                None => {
+                    self.tracks[i].borrow_mut().queued = false;
+                    self.consider(i);
+                    continue;
+                }
+            };
+            let mut track = self.tracks[i].borrow_mut();
+            track.queued = false;
+            match moved {
+                Some(Advance::Moved { .. }) => {
+                    // An event it handles may have come meanwhile.
+                    drop(track);
+                    self.consider(i);
+                }
+                // Another worker has it, and may do the same.
+                Some(Advance::Contended) => track.due = Some(Instant::now() + self.poll),
+                Some(Advance::Refused) | None => self.enqueue(i, &mut track),
+            }
+        }
+    }
+
+    /// Takes out of their line the first of the groups that wait to be moved. Those for which
+    /// it is still being read what lies ahead keep their places until it has been.
+    fn next_to_move(&self) -> Option<usize> {
+        let mut ignoring = self.ignoring.borrow_mut();
+        let known = |i: &usize| !self.unscanned(&self.groups[*i].group);
+        let first = ignoring.iter().position(known)?;
+        ignoring.remove(first)
+    }
+
+    /// None when it failed: the group's own turn finds out why.
+    async fn move_on(&self, i: usize, before: Stored, to: &[i64]) -> Option<Advance> {
+        // The worker's own pass of the group is under way.
+        let Ok(_turn) = self.gates[i].turn.try_lock() else {
+            return Some(Advance::Contended);
+        };
+        let group = &self.groups[i].group;
+        let mut after = before.clone();
+        for (member, to) in after.members.iter_mut().zip(to) {
+            member.position = Some(*to);
+            member.marker = Some(*to);
+        }
+        let status = self.status(i, &after);
+        let advanced = self.store.advance(group, &before, &after, &status).await;
+        let Ok(Advance::Moved { token }) = advanced else {
+            // One that failed may have moved the rows all the same.
+            self.tracks[i].borrow_mut().unready |= advanced.is_err();
+            return advanced.ok();
+        };
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i)?;
+        if let Some(rows) = at.rows.borrow_mut().get_mut(place) {
+            rows.clone_from(&after);
+        }
+        self.tracks[i].borrow_mut().seen.outranks(token);
+        self.completed(i, &after);
+        if let Err(failure) = self.make_ready(i, &after, &before).await {
+            self.fail(i, Stage::Readiness, failure);
+        }
+        advanced.ok()
+    }
+
+    fn enqueue(&self, i: usize, track: &mut Track) {
+        track.queued = true;
+        track.since = Some(Instant::now());
+        let place = self.host.due(i);
+        if track.arrived.0 != place {
+            track.arrived = (place, self.count());
+        }
+        self.queue.borrow_mut().insert((place, i));
+        self.queued.notify_one();
+    }
+
+    /// Never ends by itself.
+    async fn looks(&self) {
+        let watching = join_all(self.contexts.iter().map(|(name, at)| self.watch(name, at)));
+        let sources = self.contexts.iter().filter(|(_, at)| !at.feeds.is_empty());
+        let following = join_all(sources.map(|(name, at)| self.follow(name, at)));
+        tokio::join!(watching, following, self.tell_looked());
+    }
+
+    /// Tells once every context has been looked at again, first as soon as each has once.
+    async fn tell_looked(&self) {
+        let looks = || self.contexts.values().map(|at| at.looks.get());
+        let mut told: Vec<u64> = looks().map(|_| 0).collect();
+        loop {
+            while looks().zip(&told).any(|(now, told)| now == *told) {
+                sleep(LOOK_INTERVAL).await;
+            }
+            self.host.report(Event::Looked);
+            told = looks().collect();
+            sleep(LOOKED_INTERVAL).await;
+        }
+    }
+
+    /// Reads one context's rows again and again, and queues each group whose rows or
+    /// sources call for a turn.
+    async fn watch(&self, name: &'static str, at: &Watched) {
+        let groups: Vec<&Group> = at.groups.iter().map(|i| &self.groups[*i].group).collect();
+        loop {
+            let next = Instant::now() + self.poll.max(LOOK_INTERVAL);
+            let next = match self.store.tick(name, &groups).await {
+                Ok(rows) => {
+                    at.taken.set(rows.taken);
+                    at.rows.replace(rows.groups);
+                    self.found(&at.silent, at, None);
+                    if at.behind() {
+                        at.moved.notify_one();
+                    }
+                    next
+                }
+                Err(failure) => {
+                    at.rows.take();
+                    self.found(&at.silent, at, Some(failure));
+                    Instant::now() + PAUSE
+                }
+            };
+            for (i, stored) in at.groups.iter().zip(at.rows.borrow().iter()) {
+                let mut track = self.tracks[*i].borrow_mut();
+                let told = track.told.as_ref();
+                if told.is_some_and(|told| *told != Health::of(stored)) {
+                    self.tell(*i, &mut track, stored);
+                }
+            }
+            for i in &at.groups {
+                self.consider(*i);
+            }
+            at.looks.set(at.looks.get() + 1);
+            sleep_until(next).await;
+        }
+    }
+
+    /// Reads a source's fenced head once its sequence has gone past the last one, beside
+    /// the reads of its rows: it can wait as long as an append takes.
+    async fn follow(&self, name: &'static str, at: &Watched) {
+        loop {
+            at.moved.notified().await;
+            while at.behind() || at.unscanned() {
+                let read = match at.behind() {
+                    true => self.read_head(name).await,
+                    false => Ok(()),
+                };
+                if at.unscanned() {
+                    self.scan(name, at).await;
+                }
+                for i in &at.feeds {
+                    self.consider(*i);
+                }
+                match (read, at.crowded.get()) {
+                    (Err(_), _) => sleep(PAUSE).await,
+                    // Whoever else needs the connection, or the pool's only one, has it.
+                    (Ok(()), Some(_)) => sleep(at.patience()).await,
+                    (Ok(()), None) => break,
+                }
+            }
+        }
+    }
+
+    /// Reads which events lie between the checkpoints of the source's groups and its head.
+    /// Where that fails, and for a group too far behind, a turn finds out.
+    async fn scan(&self, source: &'static str, at: &Watched) {
+        let Some(head) = at.head.get() else {
+            return;
+        };
+        let positions = at.feeds.iter().filter_map(|i| {
+            let group = &self.groups[*i].group;
+            let context = &self.contexts[group.context];
+            let place = context.groups.iter().position(|group| group == i)?;
+            let rows = context.rows.borrow();
+            let members = group.members.iter().zip(&rows.get(place)?.members);
+            let of_source = members.filter(|(member, _)| member.source == source);
+            Recent::from(head, of_source.filter_map(|(_, stored)| stored.position))
+        });
+        let recent = match positions.min() {
+            Some(after) => self.store.recent(source, after, head).await.ok(),
+            None => None,
+        };
+        at.recent.replace(recent);
+        at.scanned.set(Some(head));
+        self.ignored.notify_one();
+    }
+
+    /// Reads where a source ends. What was known holds while its appends leave no gap.
+    async fn read_head(&self, source: &'static str) -> Result<(), Failure> {
+        let at = &self.contexts[source];
+        let patience = at.patience();
+        let failure = match self.store.head(source, patience).await {
+            Ok(Some(head)) => {
+                at.crowded.set(None);
+                at.doubled.set(at.doubled.get().saturating_sub(1));
+                at.head.set(at.head.get().max(Some(head)));
+                if at.unscanned() {
+                    at.moved.notify_one();
+                }
+                None
+            }
+            Ok(None) => {
+                let since = at.crowded.get().unwrap_or_else(Instant::now);
+                at.crowded.set(Some(since));
+                if patience < LONGEST_PATIENCE {
+                    at.doubled.set(at.doubled.get() + 1);
+                }
+                (since.elapsed() >= APPENDS_LIMIT).then(|| Cause::Deadline.into())
+            }
+            Err(failure) => Some(failure),
+        };
+        self.found(&at.headless, at, failure.clone());
+        failure.map_or(Ok(()), Err)
+    }
+
+    /// Keeps whether one of a context's reads failed, and tells when that changes.
+    fn found(&self, kept: &RefCell<Option<Failure>>, at: &Watched, failure: Option<Failure>) {
+        let unread = at.unread();
+        let answers = failure.is_none();
+        let failed = kept.replace(failure).is_some();
+        if failed && answers {
+            // What failed because of it has not been tried since.
+            self.try_again(at.groups.iter().chain(&at.feeds).copied());
+        }
+        if at.unread() != unread {
+            let unread = self.contexts.iter().filter(|(_, at)| at.unread());
+            self.host.report(Event::Unread {
+                contexts: unread.map(|(name, _)| *name).collect(),
+            });
+        }
+    }
+
+    /// Lets these have their turns as if they had not failed, but for those that something
+    /// else holds up.
+    fn try_again(&self, groups: impl Iterator<Item = usize>) {
+        for i in groups {
+            let mut track = self.tracks[i].borrow_mut();
+            if !track.queued && self.unread(&self.groups[i].group).is_none() {
+                track.pace = Pace::default();
+                track.due = None;
+            }
+        }
+    }
+
+    /// Whether another worker has the group. Every pass needs the control plane, so once it
+    /// answers again the groups that failed meanwhile need not wait out their backoff.
+    async fn lease_held(&self, group: &Group) -> Result<bool, Failure> {
+        let held = self.store.lease_held(group).await;
+        self.controlled(held.is_ok());
+        held
+    }
+
+    fn controlled(&self, answers: bool) {
+        if self.uncontrolled.replace(!answers) && answers {
+            let failing = |i: &usize| self.tracks[*i].borrow().failing;
+            self.try_again((0..self.groups.len()).filter(failing));
+        }
+    }
+
+    /// Why the rows of a context the group uses cannot be read, if so.
+    fn silent(&self, group: &Group) -> Option<Failure> {
+        let sources = group.members.iter().map(|member| member.source);
+        let mut used = [group.context].into_iter().chain(sources);
+        used.find_map(|name| self.contexts[name].silent.borrow().clone())
+    }
+
+    /// The same, or why it is not known where one of its sources ends.
+    fn unread(&self, group: &Group) -> Option<Failure> {
+        self.silent(group).or_else(|| {
+            let mut sources = group.members.iter().map(|member| member.source);
+            sources.find_map(|name| self.contexts[name].headless.borrow().clone())
+        })
+    }
+
+    /// Whether a source has gone past where it was last known to end.
+    fn behind(&self, group: &Group) -> bool {
+        let mut sources = group.members.iter().map(|member| member.source);
+        sources.any(|name| self.contexts[name].behind())
+    }
+
+    /// Whether it is still to be read which events one of its sources took last.
+    fn unscanned(&self, group: &Group) -> bool {
+        let mut sources = group.members.iter().map(|member| member.source);
+        sources.any(|name| self.contexts[name].unscanned())
+    }
+
+    /// Queues a group whose rows or sources call for a turn. One that cannot be read has
+    /// its turn too, which only says why.
+    fn consider(&self, i: usize) {
+        let group = &self.groups[i].group;
+        let mut track = self.tracks[i].borrow_mut();
+        let track = &mut *track;
+        if track.queued {
+            track.handles |= self.ahead(i).is_handled();
+            let waits = self.ignoring.borrow().contains(&i);
+            if !waits || self.unscanned(group) || self.to_move(i, track).is_some() {
+                return;
+            }
+            // Something has come that a move does not see to.
+            self.ignoring.borrow_mut().retain(|other| *other != i);
+            track.queued = false;
+        }
+        if track.refused && self.host.refuses(i).is_none() {
+            // What failed because of it has not been tried since.
+            track.refused = false;
+            track.pace = Pace::default();
+            track.due = None;
+        }
+        if track.due.is_some_and(|due| Instant::now() < due) {
+            return;
+        }
+        if self.unread(group).is_none() {
+            let at = &self.contexts[group.context];
+            let place = at.groups.iter().position(|group| *group == i);
+            let rows = at.rows.borrow();
+            let stored = place.and_then(|place| rows.get(place));
+            // Its first reads are under way.
+            let (Some(stored), Some(heads)) = (stored, self.known_heads(group)) else {
+                return;
+            };
+            if self.rests(i, track, stored, &heads) {
+                if !self.behind(group) && std::mem::take(&mut track.failing) {
+                    // Another worker's pass has brought the group forward.
+                    track.pace = Pace::default();
+                    self.host.report(Event::Completed { group: i });
+                }
+                return;
+            }
+            if self.unscanned(group) {
+                return;
+            }
+            track.handles = self.ahead(i).is_handled();
+            if self.to_move(i, track).is_some() {
+                track.queued = true;
+                self.ignoring.borrow_mut().push_back(i);
+                self.ignored.notify_one();
+                return;
+            }
+        }
+        self.enqueue(i, track);
+    }
+
+    /// Whether an event the group handles lies past its checkpoints, as last looked at.
+    fn ahead(&self, i: usize) -> Ahead {
+        let group = &self.groups[i].group;
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i);
+        let rows = at.rows.borrow();
+        let stored = place.and_then(|place| rows.get(place));
+        let (Some(stored), Some(heads)) = (stored, self.known_heads(group)) else {
+            return Ahead::Unknown;
+        };
+        let sources = group.members.iter().map(|member| member.source);
+        let recent: Vec<_> = sources
+            .map(|name| self.contexts[name].recent.borrow())
+            .collect();
+        let read = heads.iter().zip(&recent);
+        let members = group.members.iter().zip(&stored.members).zip(read);
+        ahead(members.map(|((member, stored), (head, recent))| Reading {
+            types: member.event_types,
+            position: stored.position.unwrap_or(0),
+            head: *head,
+            recent: recent.as_ref(),
+        }))
+    }
+
+    /// The group's rows as last read and where its checkpoints may go from there, if to move
+    /// them is all that it needs.
+    fn to_move(&self, i: usize, track: &Track) -> Option<(Stored, Vec<i64>)> {
+        let Ahead::Ignored(to) = self.ahead(i) else {
+            return None;
+        };
+        let group = &self.groups[i].group;
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i)?;
+        let rows = at.rows.borrow();
+        let stored = rows.get(place)?;
+        let heads = self.known_heads(group)?;
+        let may = self.may_move(i, track, stored, &heads);
+        may.then(|| (stored.clone(), to))
+    }
+
+    /// Whether the group's checkpoints are all that a pass would see to. One that failed,
+    /// that another worker or a crash left in any other state, or whose own sessions have
+    /// not been tried for a while has its turn.
+    fn may_move(&self, i: usize, track: &Track, stored: &Stored, heads: &[i64]) -> bool {
+        let group = &self.groups[i].group;
+        let mut members = stored.members.iter().zip(heads);
+        !track.failing
+            && track.recovering.is_none()
+            && track.held_open.is_none()
+            && self.host.refuses(i).is_none()
+            && !pass_due(track.rests_until)
+            && matches!(stored.standing(group), Standing::Serving { .. })
+            && stored.members.iter().all(StoredMember::sound)
+            && members.any(|(member, head)| member.position < Some(*head))
+    }
+
+    fn rests(&self, i: usize, track: &mut Track, stored: &Stored, heads: &[i64]) -> bool {
+        let group = &self.groups[i].group;
+        if track.recovering.is_some() {
+            return false;
+        }
+        if let Some(held) = &track.held_open {
+            // Another step could complete the rebuild only once something has changed.
+            return held.stored == *stored
+                && held.stored.held_open(group, heads).is_some()
+                && ms_since(held.at) < IDLE_PASS_INTERVAL_MS;
+        }
+        !track.unready
+            && !stored.members.iter().any(|m| m.zero_marker_missing())
+            && track
+                .seen
+                .next(group, stored, heads, pass_due(track.rests_until))
+                == Next::Rest
+    }
+
+    fn known_heads(&self, group: &Group) -> Option<Vec<i64>> {
+        let sources = group.members.iter().map(|member| member.source);
+        sources.map(|name| self.contexts[name].head.get()).collect()
+    }
+
+    /// Each member's source head, read now unless its appends left no gap lately: a turn must
+    /// not wait for them.
+    async fn fresh_heads(&self, group: &Group) -> Result<Vec<i64>, Failure> {
+        for (i, member) in group.members.iter().enumerate() {
+            let source = member.source;
+            let read = group.members[..i].iter().any(|m| m.source == source);
+            if !read && self.contexts[source].doubled.get() == 0 {
+                self.read_head(source).await?;
+            }
+        }
+        self.known_heads(group).ok_or(Cause::Deadline.into())
+    }
+
+    fn status(&self, i: usize, stored: &Stored) -> Value {
+        let Scheduled { group, template } = &self.groups[i];
+        let sources = group.members.iter().map(|member| member.source);
+        let heads: Vec<i64> = sources
+            .map(|name| self.contexts[name].head.get().unwrap_or(0))
+            .collect();
+        template.fill(group, stored, &heads, OffsetDateTime::now_utc())
+    }
+
+    /// The group's rows as last looked at: one that fails can still have moved, and only its
+    /// status says so.
+    fn tell_positions(&self, i: usize) {
+        let at = &self.contexts[self.groups[i].group.context];
+        let place = at.groups.iter().position(|group| *group == i);
+        let rows = at.rows.borrow();
+        if let Some(stored) = place.and_then(|place| rows.get(place)) {
+            self.tell(i, &mut self.tracks[i].borrow_mut(), stored);
+        }
+    }
+
+    fn tell(&self, i: usize, track: &mut Track, stored: &Stored) -> Value {
+        let status = self.status(i, stored);
+        track.told = Some(Health::of(stored));
+        self.host.report(Event::Status {
+            group: i,
+            status: status.clone(),
+        });
+        status
+    }
+
+    fn fail(&self, i: usize, stage: Stage, failure: Failure) -> Ended {
+        self.tell_positions(i);
+        self.tracks[i].borrow_mut().failing = true;
+        self.host.report(Event::Failed {
+            group: i,
+            stage,
+            failure,
+        });
+        Ended::Failed
+    }
+
+    /// One turn of a group: a pass with the reads around it, or one step of its recovery.
+    async fn turn(&self, i: usize) -> Ended {
+        // The worker's own pass of the group is under way; its rows show what is left.
+        let Ok(_turn) = self.gates[i].turn.try_lock() else {
+            return Ended::Contended { recovering: false };
+        };
+        let group = &self.groups[i].group;
+        // Asking a context that does not answer again would keep every other group waiting.
+        if self.tracks[i].borrow().recovering.is_some() {
+            return match self.silent(group) {
+                Some(_) => self.recovery_ended(i, Recovery::Failed(UNREAD)),
+                None => self.recover(i).await,
+            };
+        }
+        let refused = self.host.refuses(i);
+        self.tracks[i].borrow_mut().refused = refused.is_some();
+        let passed = match self.unread(group).or(refused.map(Failure::from)) {
+            Some(failure) => Err((Stage::Before, failure)),
+            None => self.pass(i).await,
+        };
+        match passed {
+            Ok(ended) => ended,
+            Err((stage, failure)) => self.fail(i, stage, failure),
+        }
+    }
+
+    async fn pass(&self, i: usize) -> Result<Ended, (Stage, Failure)> {
+        let group = &self.groups[i].group;
+        let at = |stage: Stage| move |failure: Failure| (stage, failure);
+        let before = self.store.stored(group).await.map_err(at(Stage::Before))?;
+        let heads = match self.known_heads(group) {
+            Some(heads) => heads,
+            None => self.fresh_heads(group).await.map_err(at(Stage::Before))?,
+        };
+        let next = {
+            let mut track = self.tracks[i].borrow_mut();
+            let due = pass_due(track.rests_until);
+            track.seen.next(group, &before, &heads, due)
+        };
+        match next {
+            Next::Refuse => return Err((Stage::Before, Cause::Refused.into())),
+            Next::Recover => {
+                return Ok(match self.fresh_heads(group).await {
+                    Ok(heads) => {
+                        self.tracks[i].borrow_mut().recovering = Some(Recovering {
+                            steps: Steps::default(),
+                            heads,
+                        });
+                        self.gates[i].recovering.set(true);
+                        self.recover(i).await
+                    }
+                    Err(_) => self.recovery_ended(i, Recovery::Failed(UNREAD)),
+                });
+            }
+            Next::Pass | Next::Rest => {}
+        }
+        for (member, stored) in before.members.iter().enumerate() {
+            if stored.zero_marker_missing() {
+                self.store
+                    .restore_zero_marker(group, member)
+                    .await
+                    .map_err(at(Stage::Before))?;
+            }
+        }
+        if next == Next::Rest {
+            if self.tracks[i].borrow().unready {
+                self.make_ready(i, &before, &before)
+                    .await
+                    .map_err(at(Stage::Readiness))?;
+            }
+            // Otherwise the read under way says whether it is.
+            if !self.behind(group) {
+                self.completed(i, &before);
+            }
+            return Ok(Ended::Quiet);
+        }
+        // Another worker passes it: calling the runner would only open sessions to be refused.
+        if self.lease_held(group).await.map_err(at(Stage::Lease))? {
+            self.tell(i, &mut self.tracks[i].borrow_mut(), &before);
+            return Ok(Ended::Contended { recovering: false });
+        }
+        let ran = match self.host.run(i).await {
+            RunReply::Ran(ran) => ran,
+            RunReply::Contended => {
+                self.tell(i, &mut self.tracks[i].borrow_mut(), &before);
+                return Ok(Ended::Contended { recovering: false });
+            }
+            RunReply::Failed(cause) => return Err((Stage::Run, cause.into())),
+        };
+        let after = self.store.stored(group).await.map_err(at(Stage::After))?;
+        self.fresh_heads(group).await.map_err(at(Stage::After))?;
+        let confirmed = {
+            let mut track = self.tracks[i].borrow_mut();
+            track.seen.confirm(group, &before, &ran, &after)
+        };
+        let processed = match confirmed {
+            Confirmed::Refused => return Err((Stage::Confirm, Cause::Refused.into())),
+            // The other worker published what it left, which is newer.
+            Confirmed::Overtaken => 0,
+            Confirmed::Applied { processed } => {
+                let status = self.status(i, &after);
+                let published = self
+                    .store
+                    .publish(&Receipt {
+                        group,
+                        owner: &ran.owner,
+                        token: ran.token,
+                        processed,
+                        stored: &after,
+                        status: &status,
+                    })
+                    .await;
+                // The rows have moved all the same.
+                self.tracks[i].borrow_mut().unready |= !matches!(published, Ok(true));
+                // A receipt of a later lease is there already, or none was written.
+                if !published.map_err(at(Stage::Confirm))? {
+                    return Err((Stage::Confirm, Cause::Refused.into()));
+                }
+                processed
+            }
+        };
+        {
+            let mut track = self.tracks[i].borrow_mut();
+            let first = track.rests_until.is_none();
+            let rest = rest_ms(&group.runner_name(), ms_since(self.began), first);
+            track.rests_until = Some(Instant::now() + Duration::from_millis(rest));
+        }
+        self.completed(i, &after);
+        self.make_ready(i, &after, &before)
+            .await
+            .map_err(at(Stage::Readiness))?;
+        Ok(if processed > 0 {
+            Ended::Moved
+        } else {
+            Ended::Quiet
+        })
+    }
+
+    fn completed(&self, i: usize, stored: &Stored) {
+        let mut track = self.tracks[i].borrow_mut();
+        self.tell(i, &mut track, stored);
+        track.failing = false;
+        self.host.report(Event::Completed { group: i });
+        // The rebuild completed on another worker, so no recovery here reported it.
+        if track.held_open.take().is_some() {
+            self.host.report(Event::Recovery {
+                group: i,
+                outcome: Recovery::Recovered,
+            });
+        }
+    }
+
+    /// Records every member that is past where `before` had it, or all of them if that has
+    /// failed since it was last done.
+    async fn make_ready(&self, i: usize, now: &Stored, before: &Stored) -> Result<(), Failure> {
+        let unready = std::mem::replace(&mut self.tracks[i].borrow_mut().unready, true);
+        let previous = (!unready).then_some(before);
+        self.record_ready(&self.groups[i].group, now, previous)
+            .await?;
+        self.tracks[i].borrow_mut().unready = false;
+        Ok(())
+    }
+
+    /// Records every member that is past where `previous` had it.
+    async fn record_ready(
+        &self,
+        group: &Group,
+        stored: &Stored,
+        previous: Option<&Stored>,
+    ) -> Result<(), Failure> {
+        for (member, now) in stored.members.iter().enumerate() {
+            let at = now.position.unwrap_or(0);
+            let was = previous.map(|stored| stored.members[member].position.unwrap_or(0));
+            if was.is_none_or(|was| at > was) {
+                self.store.record_ready(group, member, at).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One step of a recovery. Between two steps the other groups have their turns.
+    async fn recover(&self, i: usize) -> Ended {
+        let group = &self.groups[i].group;
+        let mut why = STEP_FAILED;
+        let (step, token) = match self.host.recover(i).await {
+            StepReply::Stepped { token, step } => {
+                self.controlled(true);
+                (step, Some(token))
+            }
+            StepReply::Contended => (Step::Contended, None),
+            StepReply::Failed(cause) => {
+                if cause == Cause::Overrun {
+                    why = STEP_OVERRAN;
+                } else {
+                    // A step says only that it failed, not whether the control plane did.
+                    let _ = self.lease_held(group).await;
+                }
+                (Step::Failed, None)
+            }
+        };
+        let then = {
+            let mut track = self.tracks[i].borrow_mut();
+            let track = &mut *track;
+            let outranked = token.is_none_or(|token| track.seen.outranks(token));
+            match &mut track.recovering {
+                Some(recovering) if outranked => recovering.steps.then(step),
+                _ => Then::Failed,
+            }
+        };
+        if let Then::Again { clear: true } | Then::Settle { clear: true } = then {
+            // Best effort, as for the TypeScript runner: what is recorded expires.
+            let _ = self.store.clear_ready(group).await;
+        }
+        let outcome = match then {
+            Then::Again { .. } => return Ended::Continues,
+            Then::Contended => Recovery::Contended,
+            Then::Failed => Recovery::Failed(match step {
+                Step::Reset => RESET_TWICE,
+                _ => STEP_FAILED,
+            }),
+            Then::Explain => match self.explained(i).await {
+                Some(held) => return self.held_open(i, held).await,
+                None => Recovery::Failed(why),
+            },
+            Then::Settle { .. } => match self.store.stored(group).await {
+                Ok(stored) if stored.settled(group) => {
+                    let _ = self.record_ready(group, &stored, None).await;
+                    self.tell(i, &mut self.tracks[i].borrow_mut(), &stored);
+                    Recovery::Recovered
+                }
+                Ok(_) => Recovery::Failed(UNSETTLED),
+                Err(_) => Recovery::Failed(UNREAD),
+            },
+        };
+        self.recovery_ended(i, outcome)
+    }
+
+    /// Why the host refused a step: a finished replay that a blocked stream holds open, or
+    /// None, and then it failed.
+    async fn explained(&self, i: usize) -> Option<HeldOpen> {
+        let group = &self.groups[i].group;
+        let stored = self.store.stored(group).await.ok()?;
+        let track = self.tracks[i].borrow();
+        let heads = &track.recovering.as_ref()?.heads;
+        let rebuild = stored.held_open(group, heads)?;
+        Some(HeldOpen {
+            rebuild,
+            stored,
+            at: Instant::now(),
+        })
+    }
+
+    async fn held_open(&self, i: usize, held: HeldOpen) -> Ended {
+        let group = &self.groups[i].group;
+        let (cleared, previous) = {
+            let mut track = self.tracks[i].borrow_mut();
+            let cleared = track.recovering.as_ref().is_some_and(|r| r.steps.cleared());
+            // A reset starts another rebuild, so an unchanged one has only moved forward.
+            let previous = track.held_open.take();
+            (cleared, previous)
+        };
+        let known = previous.is_some();
+        let previous = previous.filter(|was| !cleared && was.rebuild == held.rebuild);
+        if !cleared && previous.is_none() {
+            let _ = self.store.clear_ready(group).await;
+        }
+        let was = previous.as_ref().map(|was| &was.stored);
+        let _ = self.record_ready(group, &held.stored, was).await;
+        let status = self.tell(i, &mut self.tracks[i].borrow_mut(), &held.stored);
+        let _ = self
+            .store
+            .publish_held_open(group, &held.stored, &status)
+            .await;
+        self.tracks[i].borrow_mut().held_open = Some(held);
+        if known {
+            self.end_recovery(i);
+            return Ended::Quiet;
+        }
+        self.recovery_ended(i, Recovery::Blocked)
+    }
+
+    fn end_recovery(&self, i: usize) {
+        self.tracks[i].borrow_mut().recovering = None;
+        self.gates[i].recovering.set(false);
+    }
+
+    fn recovery_ended(&self, i: usize, outcome: Recovery) -> Ended {
+        self.end_recovery(i);
+        if matches!(outcome, Recovery::Failed(_)) {
+            self.tell_positions(i);
+        }
+        let mut track = self.tracks[i].borrow_mut();
+        // Another worker applying the other streams leaves the rebuild as blocked as it was.
+        if outcome == Recovery::Contended && track.held_open.is_some() {
+            return Ended::Quiet;
+        }
+        let ended = match outcome {
+            Recovery::Recovered => {
+                track.failing = false;
+                self.host.report(Event::Completed { group: i });
+                Ended::Moved
+            }
+            Recovery::Blocked => Ended::Quiet,
+            Recovery::Contended => Ended::Contended { recovering: true },
+            Recovery::Failed(_) => {
+                track.failing = true;
+                Ended::Failed
+            }
+        };
+        if outcome != Recovery::Blocked {
+            track.held_open = None;
+        }
+        self.host.report(Event::Recovery { group: i, outcome });
+        ended
+    }
+}
+
+const STEP_FAILED: &str = "Native projection group recovery step failed; handback required.";
+const STEP_OVERRAN: &str =
+    "Native projection group recovery step ran out of time on its host; a later one goes on.";
+const RESET_TWICE: &str = "Native projection group recovery reset twice; handback required.";
+const UNSETTLED: &str =
+    "Native projection group recovery left the group unrecovered; handback required.";
+const UNREAD: &str = "Native projection group recovery could not read the group's status in time.";
+
+/// From 0 to 1, so that the workers' groups do not all come back at once.
+fn random() -> f64 {
+    RandomState::new().hash_one(()) as f64 / u64::MAX as f64
+}
+
+fn pass_due(rests_until: Option<Instant>) -> bool {
+    rests_until.is_none_or(|until| Instant::now() >= until)
+}
+
+fn ms_since(at: Instant) -> u64 {
+    u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Polls every future to completion together, in place, and keeps their order.
+async fn join_all<F: Future>(futures: impl Iterator<Item = F>) -> Vec<F::Output> {
+    let mut waiting: Vec<Pin<Box<F>>> = futures.map(Box::pin).collect();
+    let mut outputs: Vec<Option<F::Output>> = waiting.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        for (future, output) in waiting.iter_mut().zip(&mut outputs) {
+            if output.is_none()
+                && let Poll::Ready(value) = future.as_mut().poll(cx)
+            {
+                *output = Some(value);
+            }
+        }
+        if outputs.iter().all(Option::is_some) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    outputs.into_iter().flatten().collect()
+}
+
+#[cfg(test)]
+#[path = "failover_tests.rs"]
+mod failover_tests;
+#[cfg(test)]
+#[path = "schedule_tests.rs"]
+mod tests;

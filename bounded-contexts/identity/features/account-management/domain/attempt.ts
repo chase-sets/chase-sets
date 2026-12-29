@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
 import { parseGrantableRoleKey } from "../../../support/runtime-support/common";
@@ -101,12 +102,11 @@ export function canonicalRequest(action: string, target: string | null, body: un
   for (const name of ["state", "country"])
     if (typeof fields[name] === "string") fields[name] = fields[name].toUpperCase();
   if (known === "create-invitation") {
-    if (typeof fields.invitationId !== "string" || typeof fields.expiresAt !== "string" || !isInstant(fields.expiresAt))
+    if (typeof fields.invitationId !== "string" || !isRequestedExpiry(fields.expiresAt))
       throw new Error("INDETERMINATE");
     boundedId(fields.invitationId, "ivt");
   }
-  if (known === "resend-invitation" && (typeof fields.expiresAt !== "string" || !isInstant(fields.expiresAt)))
-    throw new Error("INDETERMINATE");
+  if (known === "resend-invitation" && !isRequestedExpiry(fields.expiresAt)) throw new Error("INDETERMINATE");
   for (const [name, prefix] of [
     ["userId", "usr"],
     ["accountId", "acc"],
@@ -127,6 +127,11 @@ export function canonicalRequest(action: string, target: string | null, body: un
   delete semantics.invitationId;
   delete semantics.expiresAt;
   return { action: known, target, fields, hash: digest({ version: 1, action: known, target, fields: semantics }) };
+}
+
+/** `isInstant` also reads stored events, so it still takes offsets no database column can hold. A new expiry may not. */
+function isRequestedExpiry(value: unknown): boolean {
+  return isInstant(value) && isIsoInstant(value);
 }
 
 function boundedId(value: string, prefix: string) {

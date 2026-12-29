@@ -924,6 +924,8 @@ it.skipIf(!config)(
         await create("q4", { languageCode: "jp" });
         await change("q5", "tags-set", { tags: [] });
         await appendTo("catalog.blueprints-q", "blueprint.revised", text("q"));
+        // The only item naming this record is created after it, so the item is
+        // held for it and the record is not.
         await record("ref_bad", "created", { relationships: [null] });
         await create("q6");
         await setField("q6", "fld_set", { referenceId: "ref_bad" });
@@ -1008,8 +1010,9 @@ it.skipIf(!config)(
         await parity();
         console.info("e: a replay over stalled facts stops natively and completes on handback");
 
-        // One refresh of more items than the runner reads at a time. The
-        // first reaches ref_deep only through ref_top: alone it shows no
+        // A blueprint fact skips an item without a page, whose creation is
+        // still ahead in a replay. Then one refresh of more items than the
+        // runner reads at a time. The first reaches ref_deep only through ref_top: alone it shows no
         // alias of it, and it shows one once the last item of the same
         // refresh names ref_deep itself.
         await record("ref_deep", "created", { typeKey: "series" });
@@ -1039,12 +1042,27 @@ it.skipIf(!config)(
               [from, to],
             );
         };
+        const paged = async () => {
+          for (const [db] of targets)
+            await db.query(
+              `INSERT INTO catalog_admin_catalog_item_list_pages (catalog_item_id)
+                SELECT catalog_item_id FROM catalog_items WHERE blueprint_id = 'bp_many' ON CONFLICT DO NOTHING`,
+            );
+        };
         await many(1, 1);
+        await blueprint("bp_many", "revised");
+        await sources();
+        await both("c-unpaged");
+        expect(await stored("list", "m_0001")).toBeUndefined();
+        // Queued by its template's own facts; a refresh would say "blueprint-changed".
+        expect(await stored("work", "m_0001")).toMatchObject({ reason: "display-template-changed" });
+        await paged();
         await blueprint("bp_many", "revised");
         await sources();
         await both("c-alone");
         expect(await stored("list", "m_0001")).toMatchObject({ title: "Record ref_deep" });
         await many(2, 1100);
+        await paged();
         await blueprint("bp_many", "deprecated");
         await sources();
         await both("c-many");
@@ -1145,7 +1163,7 @@ const RECEIPTS: string[] = [
   "g-after=applied 64 0",
   "q=applied 79 15",
   "q-incumbent=processed 15",
-  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0],["catalog.reference-record-ref_bad",0]]',
+  'q-blocked=[["catalog.blueprints-q",0],["catalog.item-i_d",0],["catalog.item-q1",1],["catalog.item-q2",0],["catalog.item-q4",0],["catalog.item-q5",0],["catalog.item-q6",2],["catalog.itemx-q3",0]]',
   "q-retry=still blocked",
   "q-retry-incumbent=still-blocked",
   "q-repaired=applied 80 1",
@@ -1163,13 +1181,15 @@ const RECEIPTS: string[] = [
   "e-incumbent=Projection group 'catalog.catalog-admin-catalog-item-projection' cannot complete rebuild with blocked streams.",
   "e-resolved=completed",
   "e-resolved=completed",
-  "c-alone=applied 88 5",
-  "c-alone-incumbent=processed 5",
-  "c-many=applied 89 1",
+  "c-unpaged=applied 88 5",
+  "c-unpaged-incumbent=processed 5",
+  "c-alone=applied 89 1",
+  "c-alone-incumbent=processed 1",
+  "c-many=applied 90 1",
   "c-many-incumbent=processed 1",
-  "h=applied 104 15",
+  "h=applied 105 15",
   "h-incumbent=processed 15",
-  "h-refresh=applied 105 1",
+  "h-refresh=applied 106 1",
   "h-refresh-incumbent=processed 1",
   'h-blocked=["catalog.item-i_twice"]',
 ];

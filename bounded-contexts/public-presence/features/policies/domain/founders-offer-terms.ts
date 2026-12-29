@@ -107,7 +107,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
             assertion:
               "The founders agreement supplies zero percentage and zero fixed seller fees during a start-inclusive, end-exclusive window, failing closed until ready.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35; bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:304-354",
+              "bounded-contexts/commercial-terms/features/agreements/integrations/identity/founders-window-reaction.ts:22-35; bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:322-372",
           },
           { assertion: "Creation locks current quoted terms for the initial units.", evidenceRef: creationEvidence },
           {
@@ -122,7 +122,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Purchase-limit edits change only purchase limits; this is structural evidence, not a dedicated behavioral test.",
-            evidenceRef: `${listingDomain}:985-994; ${listingDomain}:1283-1287`,
+            evidenceRef: `${listingDomain}:986-995; ${listingDomain}:1283-1287`,
           },
           {
             assertion:
@@ -240,7 +240,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
             assertion:
               "The founders seller-fee agreement retains shipping allowance; separate checkout charges and Order Protection remain described by their existing terms.",
             evidenceRef:
-              "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:349-352; bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
+              "bounded-contexts/commercial-terms/features/resolutions/read-model/resolve.ts:367-370; bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:151-175",
           },
         ],
       },

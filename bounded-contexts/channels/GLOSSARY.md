@@ -645,6 +645,16 @@ seller sees the last results with the reason. Reading listings to add custom lab
 has its own small daily number per seller, so it never uses up the seller's checks,
 and counts toward the same daily total for the application.
 
+## eBay Listing Stock
+
+**eBay Listing Stock** is the graded cards a seller already sells on eBay and can add to
+inventory from there. Channels reads the live listings into a list that is good for one
+hour, and offers only listings of one slab whose certificate number the last eBay listing
+check saw for sale and inventory does not know. The seller chooses the Catalog card for
+each; the title only suggests it. Inventory then adds one item of one and asks Marketplace for a
+draft listing at eBay's price. The eBay listing stays the source, so adding it again finds the same item.
+Nothing changes on eBay, and matching the listing to the new item is still a separate step.
+
 ## eBay Listing Move
 
 An **eBay Listing Move** is the seller's confirmed, one-way request that eBay's
@@ -674,6 +684,17 @@ read so far. Units no recorded or handled order explains are **unread sales**:
 Chase Sets' stock still includes them, so Channels offers that many fewer and
 compares again later. A difference no order ever explains is accepted after seven
 days. If eBay stops reporting the count, Channels only lowers the quantity.
+
+## eBay Listing Look
+
+An **eBay Listing Look** is one read of a managed eBay listing to notice what someone
+changed on eBay itself. It compares the listing with what the next send would leave
+there, so an unread sale is no change. A finding counts once two looks in a row, about
+15 minutes apart, agree. Another price or quantity is then a listing difference the
+seller answers, as for Channel Drift. A listing that ended, or that is up again under
+another number, is recorded as ended: Chase Sets stops managing it and never puts it
+back by itself. One that is gone while Chase Sets wants it off sale is as expected, and
+is recorded as ended once Chase Sets wants it for sale again and eBay no longer has it.
 
 ## eBay Order Line
 

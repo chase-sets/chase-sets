@@ -103,6 +103,14 @@
     "consumer": "pending later-family cutover",
     "status": "pending"
   },
+  "bounded-contexts/inventory/features/inventory-items/api/listed-slab-intake.ts": {
+    "families": ["location-read", "item-create"],
+    "authority": "Inventory owner context, account checked against the caller's",
+    "attempt": "one owner transaction for the item and its draft listing request; the item id comes from the source listing, so a repeat finds it",
+    "read": "retained account-scoped queries",
+    "consumer": "Channels",
+    "status": "cutover"
+  },
   "bounded-contexts/inventory/features/inventory-items/api/mcp.ts": {
     "families": ["item-adjust", "item-read", "location-read", "attempt-read"],
     "authority": "trusted scoped MCP actor",

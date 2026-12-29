@@ -80,8 +80,8 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemDetailPage.archive": "Archive",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign": "Assign",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.2": "Assign",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint": "Assign Blueprint",
-  "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint.2": "Assign Blueprint",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint": "Choose a blueprint",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.blueprint.2": "Choose a blueprint",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.category": "Assign Category",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.assign.category.2": "Assign Category",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.blueprint": "Blueprint",
@@ -164,6 +164,22 @@ export const catalogItemsEnglishTranslations = {
     "{count} external catalog item references",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.external.references.summary": "{count} external references",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.no.field.values": "No field values",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.blueprint.first":
+    "Choose a blueprint first. It decides which details to fill in, for example a card's name, number and set.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.fields.after.blueprint":
+    "Choose a blueprint to see which details to fill in.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.fields.to.fill": "Still to fill in",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.field.add": "Add {name}",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.field.required": "Required",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.field.optional": "Optional",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.publish.fields.first": "Fill in these details first:",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.publish.blueprint.inactive":
+    "This item's blueprint isn't active, so the item can't be published yet.",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.publish.open.blueprint": "Open the blueprint",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.untitled": "Untitled item",
+  "catalog.features.catalogItems.ui.catalogItemDetailPage.id": "ID",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.archive.drafts.note":
+    "Drafts can't be archived from this list. To archive one, open it and choose Archive. To delete drafts, close this, check them and choose Remove drafts from selected.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.no.image.urls": "No image URLs.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.no.product.contents": "No Product Contents.",
   "catalog.features.catalogItems.ui.catalogItemDetailPage.no.product.containers": "No containing products.",
@@ -291,6 +307,14 @@ export const catalogItemsEnglishTranslations = {
     "{succeeded} updated, {skipped} skipped, {failed} failed.",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.result.title": "Bulk {action} Result",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.edit.set.tags": "Set Tags",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.already.one":
+    "{count} is already published and stays as it is.",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.already.other":
+    "{count} are already published and stay as they are.",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.closed.one":
+    "{count} is retired or archived, so it can't be published.",
+  "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.closed.other":
+    "{count} are retired or archived, so they can't be published.",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.completed": "Bulk publish completed",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.partial": "Bulk publish needs attention",
   "catalog.features.catalogItems.ui.catalogItemListPage.bulk.publish.preview": "Bulk Publish Preview",
@@ -309,7 +333,7 @@ export const catalogItemsEnglishTranslations = {
   "catalog.features.catalogItems.ui.catalogItemListPage.draft": "Draft",
   "catalog.features.catalogItems.ui.catalogItemListPage.draft.catalog.items.removed":
     "{count} draft Catalog Items removed",
-  "catalog.features.catalogItems.ui.catalogItemListPage.matching.drafts": "Matching drafts",
+  "catalog.features.catalogItems.ui.catalogItemListPage.matching.scope": "Matching items",
   "catalog.features.catalogItems.ui.catalogItemListPage.all.languages": "All languages",
   "catalog.features.catalogItems.ui.catalogItemListPage.english": "English",
   "catalog.features.catalogItems.ui.catalogItemListPage.items.selected": "{count} Catalog Items selected",
@@ -343,6 +367,8 @@ export const catalogItemsEnglishTranslations = {
     "Remove {count} draft Catalog Items from the grid. This cannot be undone.",
   "catalog.features.catalogItems.ui.catalogItemListPage.remove.drafts": "Remove Drafts",
   "catalog.features.catalogItems.ui.catalogItemListPage.remove.drafts.from.selected": "Remove drafts from selected",
+  "catalog.features.catalogItems.ui.catalogItemListPage.remove.drafts.from.count":
+    "Remove drafts from {count} selected",
   "catalog.features.catalogItems.ui.catalogItemListPage.result": "Result",
   "catalog.features.catalogItems.ui.catalogItemListPage.retired": "Retired",
   "catalog.features.catalogItems.ui.catalogItemListPage.retire.selected": "Retire selected",

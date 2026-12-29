@@ -17,13 +17,14 @@ export function catalogSyncFor(input: {
   canManage: boolean;
   generatedAt: string;
   catalogSyncPreview?: CatalogSyncProviderParticipationPreview | null;
+  creditLimitUnitKeys?: readonly string[];
   readinessBlockers: readonly CatalogPrimaryWorkbenchBlockerCategory[];
   routeContext: CatalogPrimaryWorkbenchRouteContext;
   sourceScopeWorkset: CatalogPrimaryWorkbenchReadModel["sourceScopeWorkset"];
 }): CatalogPrimaryWorkbenchCatalogSyncReadModel {
   const scope = catalogSyncScope(input.routeContext, input.sourceScopeWorkset);
   const units = input.catalogSyncPreview
-    ? catalogSyncUnitsFromPreview(input.catalogSyncPreview)
+    ? catalogSyncUnitsFromPreview(input.catalogSyncPreview, input.creditLimitUnitKeys ?? [])
     : input.sourceScopeWorkset.units.map((unit, index) => catalogSyncUnit(unit, index));
   const initialSelectedUnitKeys = new Set(
     units.flatMap((unit) => (unit.selected && unit.unitKey ? [unit.unitKey] : [])),
@@ -31,7 +32,7 @@ export function catalogSyncFor(input: {
   const selectedEligibleUnits = units.filter((unit) => unit.selected && unit.eligibility === "eligible");
   const baseBlockers = catalogSyncBlockers({
     canManage: input.canManage,
-    scopeReady: scope.hasConcreteScope && Boolean(scope.productDomain && scope.productForm && scope.languageCode),
+    scopeReady: scope.hasConcreteScope && Boolean(scope.productDomain && scope.languageCode),
     selectedEligibleUnitCount: selectedEligibleUnits.length,
     readinessBlockers: input.readinessBlockers,
   });
@@ -146,7 +147,9 @@ function catalogSyncScope(
   return {
     scopeVersion: "catalog-sync-scope-v2",
     productDomain: firstUnit?.productDomain ?? null,
-    productForm: firstUnit?.productForm ?? null,
+    // A set reference unit describes the set and imports no cards. Naming its
+    // form would hide the card units of the same set, so the page names none.
+    productForm: firstUnit && firstUnit.productForm !== "set" ? firstUnit.productForm : null,
     languageCode: routeScope.languageCode,
     reference,
     label: sourceScopeWorkset.selectedScope.hasConcreteScope
@@ -183,6 +186,7 @@ function catalogSyncUnit(
     role: index === 0 ? "primary" : "supplementary",
     requirement: index === 0 ? "required" : "optional",
     selected: !blocked,
+    needsCreditLimit: false,
     eligibility: blocked ? "blocked" : "eligible",
     childExecutionScope,
     estimate: null,
@@ -276,6 +280,7 @@ function catalogSyncStatusFromPreview(input: {
 
 function catalogSyncUnitsFromPreview(
   preview: CatalogSyncProviderParticipationPreview,
+  creditLimitUnitKeys: readonly string[],
 ): readonly CatalogPrimaryWorkbenchCatalogSyncUnitReadModel[] {
   return preview.units.map((unit) => ({
     providerKey: unit.providerKey,
@@ -286,7 +291,8 @@ function catalogSyncUnitsFromPreview(
     productForm: unitKeySegment(unit.unitKey, 2),
     role: catalogSyncRole(unit),
     requirement: unit.requirement,
-    selected: unit.selected,
+    selected: unit.selected && !creditLimitUnitKeys.includes(unit.unitKey),
+    needsCreditLimit: creditLimitUnitKeys.includes(unit.unitKey),
     eligibility: unit.eligibility === "eligible" ? "eligible" : "blocked",
     childExecutionScope: unit.childExecutionScope ? compactRecord(unit.childExecutionScope) : null,
     estimate: {

@@ -33,6 +33,7 @@ describe("Pricing host ports", () => {
   it("contributes the exact resolver and a reader that sees Channels only when called", async () => {
     const commercialTermsResolver: CommercialTermsResolver = {
       resolveListingTerms: vi.fn(),
+      resolveRecordedListingTerms: vi.fn(),
       resolveOrderTerms: vi.fn(),
       resolvePublicStandardListingTerms: vi.fn(),
       openListingTermsSession: vi.fn(),

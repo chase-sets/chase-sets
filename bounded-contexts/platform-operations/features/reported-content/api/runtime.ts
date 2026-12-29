@@ -1,14 +1,13 @@
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { EVENT_STORE_READ_PAGE_SIZE_MAX, type StoredEvent } from "@chase-sets/event-core/storage";
 import {
   parsePlatformOperationsListingRemovalDirectedPayload,
   parsePlatformOperationsReportedContentActionRecordedPayload,
 } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { createId } from "@chase-sets/primitives/typed-ids";
-import { recordOperatorAction } from "../../../support/runtime-support/operator-action";
+import { recordOperatorAction, type RecordedAction } from "../../../support/runtime-support/operator-action";
 import { parseReportedContentAcknowledgement } from "./acknowledgement";
 import {
   parseReportedContentModerationCommand,
@@ -42,6 +41,8 @@ export type ReportedContentServices = Readonly<{
     params: Readonly<{
       /** The id the action's page gave it: under one id the action is recorded once. */
       actionId?: string | undefined;
+      /** When the latest action its page showed was recorded: a later one refuses this. */
+      seen?: number | undefined;
       targetType: string;
       targetId: string;
       action: ReportedContentModerationAction;
@@ -51,6 +52,17 @@ export type ReportedContentServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ actionId: string; recordedAt: string }>;
 }>;
+
+/**
+ * Whether a target has an action that a page which showed the one recorded at `seen` did not show. The
+ * queue shows the action that is latest in time, so one that is later in the stream but earlier in time
+ * never replaces the shown one, and must not refuse its page for good. Two actions of the same millisecond
+ * cannot be told apart, because a page names only the time.
+ */
+function hasUnseenModerationAction(actions: readonly RecordedAction[], seen: number): boolean {
+  const times = actions.map(({ at }) => at);
+  return times.slice(times.lastIndexOf(seen) + 1).some((at) => at > seen);
+}
 
 export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): ReportedContentServices {
   return {
@@ -64,16 +76,7 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
       for (let attempt = 0; attempt < 8; attempt++) {
         const item = await getReportedContentQueueItem(deps.db, params.targetType, params.targetId);
         if (!item) throw new ReportedContentActionRejectedError("target-not-queued");
-        const history: StoredEvent[] = [];
-        for (;;) {
-          const page = await deps.eventStore.readStream({
-            streamId,
-            fromVersion: (history.at(-1)?.streamVersion ?? 0) + 1,
-            limit: EVENT_STORE_READ_PAGE_SIZE_MAX,
-          });
-          history.push(...page);
-          if (page.length < EVENT_STORE_READ_PAGE_SIZE_MAX) break;
-        }
+        const history = await readCompleteStream(deps.eventStore, { streamId });
         const startedAt = item.response_started_at ?? item.first_reported_at;
         const action = [...history]
           .reverse()
@@ -150,10 +153,13 @@ export function createReportedContentRuntime(deps: ReportedContentRuntimeDeps): 
       return recordOperatorAction(deps.eventStore, {
         streamId: `platform-operations.reported-content-${targetType}-${targetId}`,
         actionId: params.actionId,
-        newActionId: () => createId("rca"),
+        seen: params.seen,
+        hasUnseen: hasUnseenModerationAction,
+        prefix: "rca",
         asked: { action, note, operatorUserId },
         prepare,
-        reused: () => new ReportedContentActionRejectedError("action-id-reused"),
+        prepareActs: false,
+        refuse: (code) => new ReportedContentActionRejectedError(code),
         context,
       });
     },

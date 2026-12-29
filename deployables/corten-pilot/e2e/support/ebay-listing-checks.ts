@@ -234,4 +234,133 @@ export function registerEbayListingCheckTests() {
       expect(polls).toBe(2);
     });
   });
+
+  test("seller adds one graded card from an eBay listing to inventory @marketplace-seller @browser-e2e-seed @mobile", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    const writes: unknown[] = [];
+    const choice = (key: string, title: string, grades: unknown[]) => ({
+      key,
+      listingId: "11000" + key,
+      title,
+      priceUsd: "45.00",
+      certificate: "7000000" + key,
+      companyId: "company_psa",
+      company: "PSA",
+      grades,
+    });
+    const muk = choice("2", "Muk 13/62 PSA 10", [
+      { optionId: "grade_gem", label: "Gem Mint 10" },
+      { optionId: "grade_pristine", label: "Pristine 10" },
+    ]);
+    const choices = [choice("1", "Ponyta 60/102 PSA 9", [{ optionId: "grade_9", label: "Mint 9" }]), muk];
+    const view = (left: unknown[], results: unknown[]) => ({
+      enabled: true,
+      needs: null,
+      stage: "ready",
+      reason: null,
+      list: {
+        proof: "shown",
+        total: left.length,
+        choices: left,
+        skipped: [{ reason: "not-a-slab", count: 1, titles: ["Mew 8/64"] }],
+      },
+      storageLocationIds: ["loc_main"],
+      unfinished: 0,
+      results,
+    });
+    const added = {
+      listingId: muk.listingId,
+      title: muk.title,
+      certificate: muk.certificate,
+      added: true,
+      reason: null,
+      itemId: "inv_1",
+      draftId: "lst_1",
+    };
+    const api = createServer((req, res) => {
+      const json = (body: unknown) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      };
+      const path = req.url!.split("?")[0];
+      if (path === "/api/auth/session")
+        return json({
+          actor: {
+            userId: "usr_demo",
+            accountId: "acc_demo",
+            roleKey: "seller",
+            permissions: ["channels.view", "channels.manage", "inventory.view", "inventory.manage", "listings.manage"],
+          },
+        });
+      if (path === "/api/marketplace/items/suggest")
+        return json({
+          items: [{ catalogItemId: "cat_muk", title: "Muk", subtitle: "Fossil #13", slug: "muk", category: "singles" }],
+          count: 1,
+        });
+      if (path === "/api/inventory/storage-locations")
+        return json({
+          items: [
+            {
+              storage_location_id: "loc_main",
+              name: "Main shelf",
+              ship_from_address: { postalCode: "78701", country: "US" },
+            },
+          ],
+        });
+      if (path !== "/api/channels/ebay/connections/conn_active/listing-stock") {
+        res.writeHead(404).end();
+        return;
+      }
+      if (req.method === "POST") {
+        let body = "";
+        req.on("data", (chunk) => (body += chunk));
+        req.on("end", () => {
+          writes.push(JSON.parse(body));
+          json(view([choices[0]], [added]));
+        });
+        return;
+      }
+      return json(writes.length ? view([choices[0]], [added]) : view(choices, []));
+    });
+    await withLocalMarketplace(page, api, async (origin) => {
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await page.goto(origin + "/account/channels/ebay/conn_active/stock");
+      await expect(page.getByRole("heading", { name: "2 graded cards can be added" })).toBeVisible();
+      await expect(page.getByText(/nothing goes on sale here/)).toBeVisible();
+      for (const box of await page.getByRole("checkbox").all()) await expect(box).not.toBeChecked();
+      await fits();
+
+      await page.getByRole("link", { name: "Add only Muk 13/62 PSA 10" }).click();
+      const card = page.getByRole("radio", { name: /Fossil #13/ });
+      await expect(card).not.toBeChecked();
+      await expect(page.getByText("Stored at Main shelf")).toBeVisible();
+      await fits();
+      // Nothing is sent until the card and which 10 it is are both chosen.
+      await page.getByRole("button", { name: "Add to inventory" }).click();
+      expect(writes).toEqual([]);
+      await card.check();
+      await page.getByRole("radio", { name: "Pristine 10" }).check();
+      await page.getByRole("button", { name: "Add to inventory" }).click();
+
+      await expect(page.getByRole("heading", { name: "What happened to each listing" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Open in inventory" })).toHaveAttribute(
+        "href",
+        "/account/inventory/items/inv_1",
+      );
+      await expect(page.getByRole("heading", { name: "1 graded card can be added" })).toBeVisible();
+      await fits();
+      await page.reload();
+      expect(writes).toEqual([
+        {
+          intent: "add",
+          proof: "shown",
+          storageLocationId: "loc_main",
+          listings: [{ key: "2", catalogItemId: "cat_muk", gradeId: "grade_pristine" }],
+        },
+      ]);
+    });
+  });
 }

@@ -41,7 +41,8 @@ impl SearchReadInput {
 }
 
 impl SearchRequest {
-    pub(crate) fn into_raw_read(self) -> (LexicalRequest, Option<bool>) {
+    /// What was asked for, before anything is made of its cursor and its page.
+    pub fn into_raw_read(self) -> (LexicalRequest, Option<bool>) {
         let SearchRequest {
             search,
             category,

@@ -4,12 +4,16 @@ import { changePassword, type PasswordChangeRefusal } from "../../features/sign-
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
 import { getPasswordCredentialByUserId, upgradePasswordCredentialHash } from "../auth-support/store";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   getBootstrapContext,
   getRequiredContext,
   isFromOwnOrigin,
   jsonWithMutationReceipts,
+  marketplacePageOrigin,
+  userUnavailable,
+  weakPassword,
   type AuthApiApp,
 } from "./support";
 
@@ -51,6 +55,9 @@ function passwordChangeRefusal(code: PasswordChangeRefusal) {
       return { status: 400, message: t("auth.support.apiSupport.passwordRoutes.change.unchanged") } as const;
     case "password_change_conflict":
       return { status: 409, message: t("auth.support.apiSupport.passwordRoutes.change.conflict") } as const;
+    case "password_too_short":
+    case "password_too_common":
+      return { status: 400, message: weakPassword(code).error.message } as const;
   }
 }
 
@@ -78,6 +85,8 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       passwordSignInFailureRateLimits.record(c.req.raw, identifierKey);
       return c.json({ error: t("auth.support.apiSupport.passwordRoutes.invalid.email.or.password") }, 401);
     }
+
+    if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
 
     // Transparent migration: a successful verify against a legacy SHA-256 (or
     // older scrypt-cost) hash yields an upgraded, salted hash to persist so the
@@ -149,6 +158,7 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       actor,
       currentPassword: typeof body?.currentPassword === "string" && body.currentPassword ? body.currentPassword : null,
       newPassword: typeof body?.newPassword === "string" ? body.newPassword : "",
+      pageOrigin: marketplacePageOrigin(c.req.raw),
       context: getRequiredContext(c),
       identity: createIdentityMutations(c),
     });

@@ -377,6 +377,9 @@ export async function settleLabels(
   );
 }
 
+/** What became of a label is an old result from then on. */
+export const oldLabelSql = "label.asked_at<now()-interval '90 days'";
+
 /** Removes what belongs to a connection that has ended, and old results. */
 export async function forgetLabels(db: PgQueryable) {
   await db.query(
@@ -384,7 +387,7 @@ export async function forgetLabels(db: PgQueryable) {
      WHERE binding.current_connection_id=run.connection_id)`,
   );
   await db.query(
-    `DELETE FROM channels_ebay_listing_labels label WHERE label.asked_at<now()-interval '90 days'
+    `DELETE FROM channels_ebay_listing_labels label WHERE ${oldLabelSql}
      OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
        WHERE binding.current_connection_id=label.connection_id)`,
   );

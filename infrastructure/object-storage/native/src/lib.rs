@@ -1,11 +1,12 @@
-//! Deletes private objects from one S3 bucket and checks that they are gone: the
-//! deletes and checks of `private-object-store.ts`. It can do nothing else to a
-//! bucket. A fault never carries a key, a credential or what the provider said.
+//! What the native workers do to an S3 bucket. They delete private objects and check that
+//! they are gone, as `private-object-store.ts` does, and they keep public objects and read
+//! them again, as `index.ts` does. A fault never carries a key, a credential or what the
+//! provider said.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use md5::Md5;
-use reqwest::{Client, Method, Url, redirect::Policy};
+use reqwest::{Client, Method, Response, Url, redirect::Policy};
 use sha2::{Digest, Sha256};
 use std::{future::Future, time::Duration};
 
@@ -19,7 +20,7 @@ const DELETE: &str = "delete=";
 /// One request, connecting and reading its reply included. Half of `LIMIT`, so that one
 /// without an answer is made again.
 const REQUEST: Duration = Duration::from_secs(5);
-/// The longest `delete` or `absent` may take, every attempt included.
+/// The longest any call may take, every attempt included.
 pub const LIMIT: Duration = Duration::from_secs(10);
 const ATTEMPTS: u32 = 3;
 /// Before the second attempt, and twice as long before the third.
@@ -88,6 +89,26 @@ pub struct Bucket {
     secret: String,
     limit: Duration,
     pause: Duration,
+}
+
+/// An object that anyone may read.
+#[derive(Debug, Clone, Copy)]
+pub struct Public<'a> {
+    pub key: &'a str,
+    pub bytes: &'a [u8],
+    pub content_type: &'a str,
+    pub cache_control: &'a str,
+}
+
+/// One request, but for what every request has.
+#[derive(Default)]
+struct Asked<'a> {
+    method: Method,
+    key: &'a str,
+    query: &'a str,
+    /// In order, by lower-case name.
+    headers: &'a [(&'a str, &'a str)],
+    body: &'a [u8],
 }
 
 /// What is left of an answer once it is read.
@@ -243,7 +264,15 @@ impl Bucket {
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Delete xmlns=\"{NAMESPACE}\">{objects}<Quiet>false</Quiet></Delete>"
         );
         let ask = async || {
-            let answer = self.ask("", Some(&body)).await?;
+            let md5 = STANDARD.encode(Md5::digest(&body));
+            let asked = Asked {
+                method: Method::POST,
+                query: DELETE,
+                headers: &[("content-md5", &md5), ("content-type", "application/xml")],
+                body: body.as_bytes(),
+                ..Asked::default()
+            };
+            let answer = document(self.send(&asked).await?).await?;
             match &answer.document {
                 Some(report) if answer.taken() && report.name == "DeleteResult" => {
                     reported(report, keys).map_err(Miss::lasting)
@@ -261,7 +290,13 @@ impl Bucket {
         let all = async {
             for key in keys {
                 let ask = async || {
-                    let answer = self.ask(key, None).await?;
+                    let reply = self
+                        .send(&Asked {
+                            key,
+                            ..Asked::default()
+                        })
+                        .await?;
+                    let answer = read(reply).await?;
                     match answer.code() {
                         _ if answer.taken() => Ok(false),
                         // Any other 404 may be about the bucket, or not from it.
@@ -278,6 +313,57 @@ impl Bucket {
         within(self.limit, all).await
     }
 
+    /// Keeps the object in place of any other of its key. Safe to repeat.
+    pub async fn put(&self, object: Public<'_>) -> Result<(), Fault> {
+        sendable(&[object.key.to_owned()])?;
+        let ask = async || {
+            let asked = Asked {
+                method: Method::PUT,
+                key: object.key,
+                headers: &[
+                    ("cache-control", object.cache_control),
+                    ("content-type", object.content_type),
+                    ("x-amz-acl", "public-read"),
+                ],
+                body: object.bytes,
+                ..Asked::default()
+            };
+            let answer = read(self.send(&asked).await?).await?;
+            answer.taken().then_some(()).ok_or_else(|| answer.miss())
+        };
+        within(self.limit, self.tried(ask)).await
+    }
+
+    /// The object of this key, or None where there is none. One of more than `most` bytes is
+    /// `Fault::Invalid`.
+    pub async fn get(&self, key: &str, most: usize) -> Result<Option<Vec<u8>>, Fault> {
+        sendable(&[key.to_owned()])?;
+        let ask = async || {
+            let mut reply = self
+                .send(&Asked {
+                    key,
+                    ..Asked::default()
+                })
+                .await?;
+            if !reply.status().is_success() {
+                let answer = document(reply).await?;
+                return match answer.status {
+                    404 => Ok(None),
+                    _ => Err(answer.miss()),
+                };
+            }
+            let mut bytes = Vec::new();
+            while let Some(part) = reply.chunk().await? {
+                if bytes.len() + part.len() > most {
+                    return Err(Miss::lasting(Fault::Invalid));
+                }
+                bytes.extend_from_slice(&part);
+            }
+            Ok(Some(bytes))
+        };
+        within(self.limit, self.tried(ask)).await
+    }
+
     /// Asks again, a little later each time, while what went wrong may pass.
     async fn tried<T>(&self, ask: impl AsyncFn() -> Result<T, Miss>) -> Result<T, Fault> {
         let mut pause = self.pause;
@@ -291,76 +377,71 @@ impl Bucket {
         ask().await.map_err(|miss| miss.fault)
     }
 
-    /// One request: a delete with this body, or a read of the key. What a read
-    /// finds is not read.
-    async fn ask(&self, key: &str, delete: Option<&str>) -> Result<Answer, Miss> {
+    /// One signed request. What it is answered is not read yet.
+    async fn send(&self, asked: &Asked<'_>) -> Result<Response, Miss> {
         let at = Utc::now();
         let stamp = stamp(at);
-        let body = delete.unwrap_or_default();
-        let payload = hex(&Sha256::digest(body));
-        let md5 = STANDARD.encode(Md5::digest(body));
-        let path = format!("{}/{key}", self.path);
+        let payload = hex(&Sha256::digest(asked.body));
+        let path = format!("{}/{}", self.path, asked.key);
         let mut url = self.origin.clone();
         url.set_path(&path);
-        let mut headers = vec![
+        if !asked.query.is_empty() {
+            url.set_query(Some(asked.query));
+        }
+        let mut headers = asked.headers.to_vec();
+        headers.extend([
             ("host", self.host.as_str()),
             ("x-amz-content-sha256", &payload),
             ("x-amz-date", &stamp),
-        ];
-        let (method, query) = if delete.is_some() {
-            url.set_query(Some(DELETE));
-            headers.splice(
-                0..0,
-                [
-                    ("content-md5", md5.as_str()),
-                    ("content-type", "application/xml"),
-                ],
-            );
-            (Method::POST, DELETE)
-        } else {
-            (Method::GET, "")
-        };
+        ]);
+        headers.sort_unstable();
         let signed = Signed {
-            method: method.as_str(),
+            method: asked.method.as_str(),
             path: &path,
-            query,
+            query: asked.query,
             headers: &headers,
             payload: &payload,
         };
         let authorization = signed.authorization(at, &self.region, &self.key_id, &self.secret);
-        let mut request = self.client.request(method, url);
+        let mut request = self.client.request(asked.method.clone(), url);
         for (name, value) in headers {
             // The client writes the host itself.
             if name != "host" {
                 request = request.header(name, value);
             }
         }
-        if delete.is_some() {
-            request = request.body(body.to_owned());
+        if asked.method != Method::GET {
+            request = request.body(asked.body.to_vec());
         }
-        let mut reply = request
-            .header("authorization", authorization)
-            .send()
-            .await?;
-        let status = reply.status().as_u16();
-        if delete.is_none() && reply.status().is_success() {
-            return Ok(Answer {
-                status,
-                document: None,
-            });
-        }
-        let mut read = Vec::new();
-        while let Some(part) = reply.chunk().await? {
-            if read.len() + part.len() > LARGEST_REPLY {
-                return Err(Miss::lasting(Fault::Invalid));
-            }
-            read.extend_from_slice(&part);
-        }
-        Ok(Answer {
-            status,
-            document: std::str::from_utf8(&read).ok().and_then(xml::parse),
-        })
+        let request = request.header("authorization", authorization);
+        Ok(request.send().await?)
     }
+}
+
+/// An answer whose body only a refusal has to say something in.
+async fn read(reply: Response) -> Result<Answer, Miss> {
+    if reply.status().is_success() {
+        return Ok(Answer {
+            status: reply.status().as_u16(),
+            document: None,
+        });
+    }
+    document(reply).await
+}
+
+async fn document(mut reply: Response) -> Result<Answer, Miss> {
+    let status = reply.status().as_u16();
+    let mut read = Vec::new();
+    while let Some(part) = reply.chunk().await? {
+        if read.len() + part.len() > LARGEST_REPLY {
+            return Err(Miss::lasting(Fault::Invalid));
+        }
+        read.extend_from_slice(&part);
+    }
+    Ok(Answer {
+        status,
+        document: std::str::from_utf8(&read).ok().and_then(xml::parse),
+    })
 }
 
 /// Every key needs exactly one report, so a second one can neither hide a

@@ -13,6 +13,7 @@ pub mod money;
 mod page;
 mod query;
 mod reaction;
+mod route_waits;
 pub mod rows;
 
 pub use commits::Commits;
@@ -72,8 +73,30 @@ pub struct Rule {
 pub struct Relayed {
     pub method: Method,
     pub path: &'static str,
-    /// Only requests whose query gives this name this value.
-    pub asked: Option<(&'static str, &'static str)>,
+    /// Only the requests that ask this way.
+    pub asked: Option<Asked>,
+}
+
+/// What sets some requests to a route apart from the others. It is settled before the caller is
+/// known and before a body is read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Asked {
+    /// The query gives this name this value.
+    Query(&'static str, &'static str),
+    /// This header is there, also when it says nothing.
+    Header(&'static str),
+    /// This header is not there.
+    NoHeader(&'static str),
+}
+
+impl Asked {
+    pub fn by(self, query: Option<&str>, headers: &HeaderMap) -> bool {
+        match self {
+            Self::Query(name, value) => Query::parse(query).get(name) == Some(value),
+            Self::Header(name) => headers.contains_key(name),
+            Self::NoHeader(name) => !headers.contains_key(name),
+        }
+    }
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -450,6 +473,20 @@ mod tests {
         };
         assert_eq!(known.refuse(None), None);
         assert_eq!(known.refuse(Some(&caller("", &[]))), None);
+    }
+
+    #[test]
+    fn a_request_is_told_apart_by_its_query_or_a_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert("idempotency-key", HeaderValue::from_static(""));
+        let is = |asked: Asked, query| asked.by(query, &headers);
+        assert!(is(Asked::Query("live", "1"), Some("a=b&live=1")));
+        assert!(!is(Asked::Query("live", "1"), Some("live=0")));
+        assert!(!is(Asked::Query("live", "1"), None));
+        for (name, is_there) in [("Idempotency-Key", true), (READ_AFTER_WRITE, false)] {
+            assert_eq!(is(Asked::Header(name), None), is_there, "{name}");
+            assert_eq!(is(Asked::NoHeader(name), None), !is_there, "{name}");
+        }
     }
 
     #[test]

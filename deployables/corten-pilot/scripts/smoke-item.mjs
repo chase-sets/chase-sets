@@ -1,5 +1,5 @@
 // Uses a catalog item's page in a browser as a signed-in platform admin, with JavaScript and
-// without it, against the real platform API. A draft made for the run is opened from the list and
+// without it, against the real platform API. A draft made for the run opens on its own page and is
 // changed through every dialog: the publish refused without a blueprint (and Recheck), a
 // blueprint, the description, tags, image URLs (two lines), an image fallback (refused JSON, then
 // saved and cleared), both kinds of external reference, a field value (the dialog the server
@@ -31,11 +31,8 @@ async function landed(page, what, shown) {
 }
 
 async function settled(page) {
-  const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
-    await page.waitForTimeout(2_000);
-    await page.reload();
-  }
+  const saved = page.getByRole("heading", { name: "Your change is saved" });
+  await saved.waitFor({ state: "hidden", timeout: 90_000 });
 }
 
 async function navigated(page) {
@@ -164,41 +161,32 @@ let id = "";
   await page.getByRole("button", { name: "New Catalog Item" }).click();
   const create = page.locator("#catalog-create-dialog");
   id = await create.locator('input[name="item_id"]').inputValue();
-  await create.getByLabel("Description").fill(`Smoke ${stamp}`);
+  check(
+    await create.getByText("The item's name comes from those details.").isVisible(),
+    "the dialog says where the name comes from",
+  );
   await create.getByRole("button", { name: "Create" }).click();
-  await page.waitForURL((u) => u.searchParams.get("done") === "created");
-  // The create's own navigation can still be settling, and a goto then is aborted.
-  await navigated(page);
-  for (let i = 0; i < 30; i += 1) {
-    await page.goto(`${base}/catalog/catalog-items?search=${id}`);
-    await navigated(page);
-    if ((await page.locator("#catalog-rows tbody tr").count()) === 1) break;
-    await page.waitForTimeout(2_000);
-  }
-  await page
-    .getByRole("row", { name: new RegExp(id) })
-    .getByRole("link", { name: "View" })
-    .click();
-  await navigated(page);
-  check(new URL(page.url()).pathname === `/catalog/catalog-items/${id}`, "the list's View opens the pilot's page");
-  check((await page.locator("h1").textContent()) === id, "the draft's title is its id");
+  await done(page, "created");
+  check(new URL(page.url()).pathname === `/catalog/catalog-items/${id}`, "Create opens the new item's page");
+  check(await page.getByText("Catalog item created").isVisible(), "with its toast");
+  check((await page.locator("h1").textContent()) === "Untitled item", "the draft has no title yet");
+  check(await page.getByText(id, { exact: true }).first().isVisible(), "and its id is beside that");
 
-  // Publish without a blueprint: the API refuses; Check again draws the form again.
-  const publish = await dialog(page, "item-publish-dialog", "Publish", [], "Publish");
-  await publish.locator(".form-error").waitFor();
-  check(await publish.isVisible(), "a refused publish stays in its open dialog");
-  // The API decides which precondition it names first (a new draft's display identity is outdated).
-  const reason = (await publish.locator(".form-error").textContent()) ?? "";
-  check(reason.trim().length > 0, `with the API's reason (${reason})`);
-  check(await publish.getByText("Name buyers see", { exact: true }).isVisible(), "and whether its name is ready");
-  await publish.getByRole("button", { name: "Check again" }).click();
-  await page.waitForFunction(() => !document.querySelector("#item-publish .form-error"));
+  // Publish without a blueprint: the dialog leads to choosing one, and Check again draws the form again.
+  const publish = await dialog(page, "item-publish-dialog", "Publish", [], "Check again");
+  const choose = publish.getByRole("link", { name: "Choose a blueprint" });
+  await choose.waitFor();
+  check(true, "the publish dialog leads to choosing a blueprint");
+  check(
+    (await publish.getByRole("button", { name: "Publish", exact: true }).count()) === 0,
+    "and does not offer what the API would refuse",
+  );
   check(new URL(page.url()).pathname.endsWith(id), "Check again is a patch: the address stays");
   await publish.getByRole("button", { name: "Close" }).click();
 
   // A blueprint: an unknown id is refused, then the model's.
   // The choice names only real ones, so the unknown one is put there first.
-  await page.getByRole("button", { name: "Assign Blueprint", exact: true }).first().click();
+  await page.getByRole("button", { name: "Choose a blueprint", exact: true }).first().click();
   const bp = page.locator("#item-blueprint-dialog");
   await bp.waitFor({ state: "visible" });
   await labelled(bp, "Blueprint").evaluate((select) => select.append(new Option("Unknown", "bpt_nope")));
@@ -219,6 +207,14 @@ let id = "";
   await dialog(page, "item-metadata-dialog", "Edit Description", [["Description", `Smoke ${stamp} described`]], "Save");
   await done(page, "metadata_revised");
   await landed(page, "the new description", () => page.getByText(`Smoke ${stamp} described`).isVisible());
+  const search = await ctx.newPage();
+  for (const text of [`${stamp} DESCRIBED`, id]) {
+    await search.goto(`${base}/catalog/catalog-items?search=${encodeURIComponent(text)}`);
+    await navigated(search);
+    const found = search.getByRole("row", { name: new RegExp(id) });
+    check(await eventually(search, async () => (await found.count()) === 1), `the list finds it by "${text}"`);
+  }
+  await search.close();
 
   // Tags, and image URLs on two lines.
   await dialog(page, "item-tags-dialog", "Set Tags", [["Tags", ` smoke , ${stamp} `]], "Save");
@@ -280,7 +276,7 @@ let id = "";
       await page.getByRole("link", { name: `View Source Observations (${provider})` }).isVisible(),
       "the origin names its provider",
     );
-    await page.getByRole("row", { name: /k\/1/ }).getByRole("button", { name: "Unlink" }).click();
+    await page.getByRole("row", { name: /k\/1/ }).getByRole("button", { name: "Unlink", exact: true }).click();
     await done(page, "catalog_ref_unlinked");
     await landed(page, "unlinked", () => page.getByText("No external catalog item references").first().isVisible());
   }
@@ -301,7 +297,7 @@ let id = "";
         page.getByRole("cell", { name: "dim_a:opt_1", exact: true }).isVisible(),
       )
     ) {
-      await page.getByRole("row", { name: /sku-1/ }).getByRole("button", { name: "Unlink" }).click();
+      await page.getByRole("row", { name: /sku-1/ }).getByRole("button", { name: "Unlink", exact: true }).click();
       await done(page, "product_ref_unlinked");
       await landed(page, "unlinked", () => page.getByText("No external references").first().isVisible());
     }
@@ -422,7 +418,7 @@ let id = "";
     .getByRole("row", { name: new RegExp(id) })
     .getByRole("checkbox")
     .check();
-  await page.getByRole("button", { name: "Remove drafts from selected" }).click();
+  await page.getByRole("button", { name: "Remove drafts from 1 selected", exact: true }).click();
   await page.locator("#catalog-bulk-preview").getByRole("button", { name: "Remove Drafts", exact: true }).click();
   await page.waitForURL((u) => u.searchParams.has("job"));
   await page.locator("#catalog-bulk-job").getByText("1 succeeded, 0 skipped, 0 failed.").waitFor({ timeout: 60_000 });

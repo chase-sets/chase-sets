@@ -90,16 +90,16 @@ fn held(filter: &mut Filter, asked: &dyn Fn(&str) -> Option<String>) {
     either(filter, "hasImages", PICTURED);
     either(filter, "missingRequiredFields", INCOMPLETE);
     if let Some(search) = asked("search") {
-        filter.with(containing(&search), |at| {
-            let like = |column: &str| format!(r"{column} ILIKE ${at} ESCAPE '\'");
-            let own = ["item.title", "item.subtitle", "item.tags::text"].map(like);
-            let keys = ["provider_key", "external_key"].map(like).join(" OR ");
-            format!(
-                "({} OR {})",
-                own.join(" OR "),
-                referred(&format!(" AND ({keys})"))
-            )
-        });
+        let (at, whole) = (filter.value(containing(&search)), filter.value(search));
+        let like = |column: &str| format!(r"{column} ILIKE ${at} ESCAPE '\'");
+        let own = ["item.title", "item.subtitle", "item.tags::text"].map(like);
+        let keys = ["provider_key", "external_key"].map(like).join(" OR ");
+        filter.when(format!(
+            "(item.catalog_item_id = ${whole} OR {} OR {} OR {})",
+            own.join(" OR "),
+            described(&like("detail.description")),
+            referred(&format!(" AND ({keys})"))
+        ));
     }
 }
 
@@ -111,6 +111,13 @@ fn referred(only: &str) -> String {
         "EXISTS ({} UNION {})",
         within("catalog_external_product_references"),
         within("catalog_external_catalog_item_references")
+    )
+}
+
+/// Whether the item's own page has what `holds` asks of it.
+fn described(holds: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM catalog_admin_catalog_item_detail_pages AS detail WHERE detail.catalog_item_id = item.catalog_item_id AND {holds})"
     )
 }
 
@@ -329,7 +336,7 @@ pub async fn command(
         uses::none(commands.db, uses::ITEM, &id).await?;
     }
     let told = match command.decide(seen.now.as_ref())? {
-        Some(event) => commands.change(&stream, &id, seen, event).await?,
+        Some(event) => commands.change(&stream, &id, seen, [event]).await?,
         None => seen.answer(&id)?,
     };
     Ok(Some(Answer::new(status, told)))
