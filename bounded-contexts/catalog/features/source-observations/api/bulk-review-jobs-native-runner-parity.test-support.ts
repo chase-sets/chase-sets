@@ -97,7 +97,7 @@ export function configuration() {
   return { url: u, marker, binary, maker, major: Number(major) };
 }
 
-function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+export function schemaPool(raw: PgTransactionalPool, schema: string): PgTransactionalPool {
   const connect = async () => {
     const client = await raw.connect();
     try {
@@ -197,14 +197,17 @@ export async function setup(raw: PgTransactionalPool, marker: string, major: num
 }
 
 /** What the incumbent's side holds, which each case is made of before the native side is given a copy. */
-export async function mirrored(raw: PgTransactionalPool, inc: PgQueryable) {
+export async function mirrored(
+  raw: PgTransactionalPool,
+  inc: PgQueryable,
+  [to, from]: readonly [string, string] = [schemas[0], schemas[3]],
+) {
   const tables = (await all(
     inc,
     `SELECT c.relname AS table,string_agg(quote_ident(a.attname),',' ORDER BY a.attnum) AS columns FROM pg_class c
       JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND a.attgenerated=''
       WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' GROUP BY 1 ORDER BY 1`,
   )) as { table: string; columns: string }[];
-  const [to, , , from] = schemas;
   /** Statements on the incumbent's side that no trigger or reference of a table has a say in. */
   const plainly = (sql: string, values: readonly unknown[] = []) =>
     withPgTransaction(raw, async (db) => {
@@ -257,8 +260,8 @@ export function under<T>(settings: Readonly<Record<string, string>>, make: () =>
   }
 }
 
-/** The worker's own runner of the lane, over these services. */
-function incumbent(catalog: Services, workerId: string) {
+/** The worker's own runner of a lane, over these services. */
+function incumbent(catalog: Services, workerId: string, name: string) {
   const runners = catalogModule.workerJobFactories.createCatalogBulkJobRunners({
     services: { catalog },
     config: {
@@ -275,7 +278,7 @@ function incumbent(catalog: Services, workerId: string) {
       catalogAuthoringBulkJobMaxActiveClaimsPerJob: 1,
     },
   } as never);
-  const found = runners.filter((runner) => runner.name === lane);
+  const found = runners.filter((runner) => runner.name === name);
   expect(found.map(({ kind, leaseName }) => ({ kind, leaseName }))).toEqual([{ kind: "job", leaseName: undefined }]);
   return found[0]!;
 }
@@ -287,13 +290,13 @@ function incumbent(catalog: Services, workerId: string) {
 export async function drained(
   catalog: Services,
   plane: PgTransactionalPool,
-  { worker = WORKER, signal }: { worker?: string; signal?: AbortSignal } = {},
+  { worker = WORKER, signal, name = lane }: { worker?: string; signal?: AbortSignal; name?: string } = {},
 ) {
-  const runner = incumbent(catalog, worker);
+  const runner = incumbent(catalog, worker, name);
   for (let processed = 0, idle = 0; ; ) {
     const turn = await tryRunWithRenewedLease(
       createPostgresWorkerLeasePort(plane),
-      { leaseName: "job:" + lane, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
+      { leaseName: "job:" + name, ownerId: worker, ttlMs: 30_000, renewIntervalMs: 1_500, signal },
       (context) => runner.runOnce(context),
     );
     if (!turn.acquired) return "contended";
@@ -333,7 +336,7 @@ export const moving = (streamId: string, eventType: string, payload: JsonObject,
   ] as const;
 
 /** What gets in the way of a pass, and what a case waits for before it does. */
-export function disturbances(raw: PgTransactionalPool) {
+export function disturbances(raw: PgTransactionalPool, role: string = roles[0]) {
   const busy = async (where: string) =>
     (await raw.query(`SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND ${where}`)).rows.length > 0;
   const asleep = () => busy("wait_event='PgSleep'");
@@ -374,7 +377,7 @@ export function disturbances(raw: PgTransactionalPool) {
     }
   };
   /** Whether the native lane has a session. */
-  const working = () => busy(`usename='${roles[0]}'`);
+  const working = () => busy(`usename='${role}'`);
   return { busy, asleep, working, ended, hinder, unhinder, against };
 }
 
@@ -386,7 +389,7 @@ export const heads = (db: PgQueryable) =>
     `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_event FROM event_store_streams s
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
-export const jobs = (db: PgQueryable) =>
+export const jobs = (db: PgQueryable, table = JOBS) =>
   all(
     db,
     `SELECT job_id,job_kind,status,payload::text AS payload,progress::text AS progress,result::text AS result,error_message,
@@ -394,7 +397,7 @@ export const jobs = (db: PgQueryable) =>
         attempt_count,created_at::text AS created_at,next_eligible_at::text AS next_eligible_at,
         started_at>=created_at AS started,completed_at>=COALESCE(started_at,created_at) AS ended,
         updated_at>=COALESCE(completed_at,updated_at) AS moved_last,updated_at>now()-interval '10 minutes' AS recent
-        FROM ${JOBS} j ORDER BY j.created_at,job_id`,
+        FROM ${table} j ORDER BY j.created_at,job_id`,
   );
 export const units = (db: PgQueryable) =>
   all(
@@ -406,14 +409,14 @@ export const units = (db: PgQueryable) =>
         FROM ${UNITS} ORDER BY job_id,unit_id`,
   );
 // What a job's readers were told.
-export const told = (db: PgQueryable) =>
+export const told = (db: PgQueryable, table = JOBS, tableOfEvents = JOB_EVENTS) =>
   all(
     db,
     `SELECT e.job_id,e.event_name,(e.snapshot-'updatedAt'-'startedAt'-'completedAt')::text AS snapshot,
         (e.snapshot->>'updatedAt')::timestamptz=date_trunc('milliseconds',e.created_at) AS at_once,
         (e.snapshot->>'startedAt')::timestamptz=date_trunc('milliseconds',j.started_at) AS started,
         (e.snapshot->>'completedAt')::timestamptz=date_trunc('milliseconds',j.completed_at) AS ended
-        FROM ${JOB_EVENTS} e JOIN ${JOBS} j USING (job_id) ORDER BY j.created_at,e.job_id,e.sequence`,
+        FROM ${tableOfEvents} e JOIN ${table} j USING (job_id) ORDER BY j.created_at,e.job_id,e.sequence`,
   );
 export const schedules = (db: PgQueryable) =>
   all(
