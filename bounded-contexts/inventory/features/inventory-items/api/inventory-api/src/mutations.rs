@@ -13,18 +13,17 @@ use crate::{
 use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce, rows};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, ToSql,
-    Trace, Type, append,
+    Trace, Type, append_all,
 };
+use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Write, close, drive, open, transaction};
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 
 /// The header that names an attempt.
 pub const NAMED: &str = "inventory-mutation-attempt";
 
-/// How long a statement may take, which is mostly the wait for another change of the same thing:
-/// `CONFIGURATION_EPOCH_STEP_TIMEOUT_MS`.
-const LIMIT: &str = "SET LOCAL statement_timeout = '5s'";
 pub const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 pub const RECEIPT: &str = "SELECT tenant_id, actor_user_id, account_id, \
     COALESCE(requesting_account_id, account_id) AS requesting_account_id, family, target_id, intent_hash, \
@@ -46,6 +45,8 @@ pub const UNCOMPLETED: &str = "Inventory mutation receipt could not be completed
 pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
 pub const TIMED_OUT: &str =
     "Configuration epoch: participation query timed out; closure remains pending";
+pub const PENDING: &str =
+    "Inventory stock change pending; durable reservation invalidation must settle before application.";
 
 /// The name of an attempt, as its caller wrote it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,19 +96,26 @@ pub fn closed<'a>(value: &'a Value, known: &[&str]) -> Option<&'a Map<String, Va
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
     /// It cannot be, and this is what the caller is told.
-    Refused(&'static str),
+    Refused(Cow<'static, str>),
     /// Another change was first, or took too long.
-    Overtaken(&'static str),
+    Overtaken(Cow<'static, str>),
+    /// Somebody decided something on what these streams say, which is settled first.
+    Reserved(Vec<String>),
     Failed(Failed),
 }
 
 impl Stop {
+    pub fn refused(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::Refused(message.into())
+    }
+
     /// What `errorHandler` makes of it.
     pub fn answer(self) -> Result<Answer, Failed> {
         match self {
-            Self::Refused(message) => Ok(refused(message)),
+            Self::Refused(message) => Ok(refused(&message)),
+            Self::Reserved(_) => Ok(refused(PENDING)),
             Self::Overtaken(message) => {
-                Ok(Answer::error(StatusCode::CONFLICT, "conflict", message))
+                Ok(Answer::error(StatusCode::CONFLICT, "conflict", &message))
             }
             Self::Failed(failed) => Err(failed),
         }
@@ -123,8 +131,21 @@ impl From<Failed> for Stop {
 impl From<DbError> for Stop {
     fn from(error: DbError) -> Self {
         match error {
-            DbError::Refused(code) if code == "57014" => Self::Overtaken(TIMED_OUT),
+            DbError::Refused(code) if code == "57014" || code == "55P03" => {
+                Self::Overtaken(TIMED_OUT.into())
+            }
             error => Self::Failed(error.into()),
+        }
+    }
+}
+
+impl From<Failure> for Stop {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::TimedOut(_) => Self::Overtaken(failure.to_string().into()),
+            Failure::Conflict(message) => Self::Overtaken(message.into()),
+            Failure::Db(error) => error.into(),
+            failure => Self::Failed(Failed(failure.to_string())),
         }
     }
 }
@@ -132,7 +153,7 @@ impl From<DbError> for Stop {
 impl From<StoreError> for Stop {
     fn from(error: StoreError) -> Self {
         match error {
-            StoreError::Conflict => Self::Overtaken(OVERTAKEN),
+            StoreError::Conflict => Self::Overtaken(OVERTAKEN.into()),
             error => Self::Failed(error.into()),
         }
     }
@@ -149,53 +170,140 @@ pub struct Step<'a> {
     pub intent: Value,
 }
 
+/// A change as it is tried until it is made or refused. Its caller does the work of each try anew:
+///
+/// ```ignore
+/// loop {
+///     let mut work = making.begin().await?;
+///     let done = change(&mut work).await;
+///     if let Some(done) = making.finish(work, done).await? {
+///         return Ok(done);
+///     }
+/// }
+/// ```
+pub struct Making<'a> {
+    db: &'a Pool,
+    /// Where the requests are that may rest on a seller's stock.
+    consumer: &'a Pool,
+    writes: OwnerWrite<'a>,
+    context: Context,
+    attempt: &'a Attempt,
+    commits: &'a Commits,
+    /// How often it may still be made anew because another change was first.
+    repeats: u8,
+    has_settled: bool,
+}
+
+impl<'a> Making<'a> {
+    pub fn new(
+        [db, consumer]: [&'a Pool; 2],
+        caller: &Caller,
+        trace: Option<Trace>,
+        attempt: &'a Attempt,
+        commits: &'a Commits,
+        repeats: u8,
+    ) -> Self {
+        Self {
+            db,
+            consumer,
+            writes: OwnerWrite::new(db, Some(consumer)),
+            context: Context {
+                tenant_id: caller.tenant_id.clone(),
+                performed_by_user_id: caller.user_id.clone(),
+                for_account_id: caller.account_id.clone(),
+                trace,
+            },
+            attempt,
+            commits,
+            repeats,
+            has_settled: false,
+        }
+    }
+
+    pub async fn begin(&self) -> Result<Work<'a>, Stop> {
+        Ok(Work {
+            write: self.writes.begin().await?,
+            context: self.context.clone(),
+            attempt: self.attempt,
+            stored: Vec::new(),
+        })
+    }
+
+    /// Commits what went well, and takes back the rest. None is a change to be made once more, after
+    /// what was in its way: `transaction` of `stock-reservations.ts`.
+    pub async fn finish<T>(
+        &mut self,
+        work: Work<'a>,
+        done: Result<T, Stop>,
+    ) -> Result<Option<T>, Stop> {
+        let Work { write, stored, .. } = work;
+        match self.writes.finish(write, done).await {
+            Ok(Finished::Done(done)) => {
+                for stored in &stored {
+                    self.commits.record(NAME, stored);
+                }
+                Ok(Some(done))
+            }
+            Ok(Finished::Again) => Ok(None),
+            Err(Stop::Reserved(streams)) => self.settle(streams).await.map(|()| None),
+            Err(Stop::Overtaken(why)) if why == OVERTAKEN && self.repeats > 0 => {
+                self.repeats -= 1;
+                Ok(None)
+            }
+            Err(stop) => Err(stop),
+        }
+    }
+
+    /// Closes the streams to new decisions and settles those that were made. Only once: whatever
+    /// comes in between then keeps the change from being made.
+    async fn settle(&mut self, streams: Vec<String>) -> Result<(), Stop> {
+        let mut session = transaction::begin(self.db).await?;
+        let opened = open(&mut session, &streams).await;
+        transaction::finish(session, opened).await?;
+        if std::mem::replace(&mut self.has_settled, true) {
+            return Err(Stop::Reserved(streams));
+        }
+        for stream in &streams {
+            if !drive(self.db, Some(self.consumer), stream).await? {
+                return Err(Stop::Reserved(streams));
+            }
+        }
+        self.writes = OwnerWrite::new(self.db, Some(self.consumer));
+        Ok(())
+    }
+}
+
+/// Events for a stream that has `version` of them.
+pub struct Adding {
+    pub stream: String,
+    pub version: i64,
+    pub events: Vec<NewEvent>,
+}
+
+pub fn event(kind: &'static str, payload: Value) -> NewEvent {
+    NewEvent {
+        kind,
+        payload,
+        metadata: Value::Null,
+    }
+}
+
 /// The transaction a change is made in.
 pub struct Work<'a> {
-    pub session: Session,
+    write: Write,
     context: Context,
     attempt: &'a Attempt,
     stored: Vec<Vec<Stored>>,
 }
 
-impl<'a> Work<'a> {
-    pub async fn begin(
-        db: &Pool,
-        caller: &Caller,
-        trace: Option<Trace>,
-        attempt: &'a Attempt,
-    ) -> Result<Self, Stop> {
-        let mut session = db.session().await?;
-        session.begin().await?;
-        session.batch(LIMIT).await?;
-        let context = Context {
-            tenant_id: caller.tenant_id.clone(),
-            performed_by_user_id: caller.user_id.clone(),
-            for_account_id: caller.account_id.clone(),
-            trace,
-        };
-        Ok(Self {
-            session,
-            context,
-            attempt,
-            stored: Vec::new(),
-        })
+impl Work<'_> {
+    pub fn session(&mut self) -> &mut Session {
+        &mut self.write.session
     }
 
-    /// Commits what went well, and takes back the rest.
-    pub async fn finish<T>(mut self, done: Result<T, Stop>, commits: &Commits) -> Result<T, Stop> {
-        let done = match done {
-            Ok(done) => done,
-            Err(stop) => {
-                // A connection that cannot roll back is closed, which does.
-                let _ = self.session.rollback().await;
-                return Err(stop);
-            }
-        };
-        self.session.commit().await?;
-        for stored in &self.stored {
-            commits.record(NAME, stored);
-        }
-        Ok(done)
+    /// For whom it is made, and by whom.
+    pub fn context(&self) -> &Context {
+        &self.context
     }
 
     /// What this came to when it was asked for before. None is the first time: then it is the caller's
@@ -203,7 +311,7 @@ impl<'a> Work<'a> {
     pub async fn accept(&mut self, step: &Step<'_>) -> Result<Option<Value>, Stop> {
         let key = self.attempt.key(step.path);
         self.lock(&format!("inventory-attempt:{key}")).await?;
-        let rows = self.session.query(RECEIPT, &[text(&key)]).await?;
+        let rows = self.write.session.query(RECEIPT, &[text(&key)]).await?;
         let intent = fingerprint(&step.intent);
         if let Some(row) = rows.first() {
             let row = node_row(row).map_err(|_| rows::unread())?;
@@ -223,7 +331,7 @@ impl<'a> Work<'a> {
             text(&target),
             text(&intent),
         ];
-        self.session.execute(ACCEPT, &binds).await?;
+        self.write.session.execute(ACCEPT, &binds).await?;
         Ok(None)
     }
 
@@ -232,33 +340,59 @@ impl<'a> Work<'a> {
         let key = self.attempt.key(step.path);
         let (told, hash) = (js::stringify(result), fingerprint(result));
         let binds = [text(&key), text(&told), text(&hash)];
-        if self.session.execute(COMPLETE, &binds).await? == 1 {
+        if self.write.session.execute(COMPLETE, &binds).await? == 1 {
             Ok(())
         } else {
-            Err(Stop::Refused(UNCOMPLETED))
+            Err(Stop::refused(UNCOMPLETED))
         }
     }
 
     /// Adds an event to a stream that has `version` of them, and answers how many it has now.
     pub async fn append(
         &mut self,
-        stream: &str,
+        stream: String,
         version: i64,
         event: NewEvent,
     ) -> Result<i64, Stop> {
-        let append_one = Append {
+        let events = vec![event];
+        self.append_all(&[Adding {
             stream,
-            expected: Expected::Version(version),
-            context: &self.context,
-            events: &[event],
-        };
-        let stored = append(&mut self.session, append_one).await?;
-        self.stored.push(stored);
+            version,
+            events,
+        }])
+        .await?;
         Ok(version + 1)
     }
 
+    /// Adds events to several streams, and answers with what each was given.
+    pub async fn append_all(&mut self, adding: &[Adding]) -> Result<&[Vec<Stored>], Stop> {
+        let appends = adding.iter().map(|adding| Append {
+            stream: &adding.stream,
+            expected: Expected::Version(adding.version),
+            context: &self.context,
+            events: &adding.events,
+        });
+        let appends: Vec<_> = appends.collect();
+        let stored = append_all(&mut self.write.session, &appends).await?;
+        let before = self.stored.len();
+        self.stored.extend(stored);
+        Ok(&self.stored[before..])
+    }
+
+    /// Closes predicates to those who decide on them, and then event streams, before what they say is
+    /// changed. Both in the order everybody locks them in.
+    pub async fn fence(&mut self, predicates: &[String], streams: &[String]) -> Result<(), Stop> {
+        self.write.enroll(predicates).await?;
+        let reserved = close(&mut self.write.session, streams).await?;
+        if reserved.is_empty() {
+            Ok(())
+        } else {
+            Err(Stop::Reserved(reserved))
+        }
+    }
+
     async fn lock(&mut self, scope: &str) -> Result<(), Stop> {
-        self.session.query(LOCK, &[text(&scope)]).await?;
+        self.write.session.query(LOCK, &[text(&scope)]).await?;
         Ok(())
     }
 }
@@ -281,17 +415,17 @@ fn told(
         && is("account_id", &whose.for_account_id)
         && is("requesting_account_id", &whose.for_account_id);
     if !is_theirs {
-        return Err(Stop::Refused(UNAUTHORIZED));
+        return Err(Stop::refused(UNAUTHORIZED));
     }
     let is_the_same = is("family", step.family)
         && is("target_id", step.target)
         && is("intent_hash", intent)
         && row["fingerprint_version"] == 1;
     if !is_the_same {
-        return Err(Stop::Refused(ANOTHER));
+        return Err(Stop::refused(ANOTHER));
     }
     if !attempts::is_whole(&row)? {
-        return Err(Stop::Refused(UNPROVED));
+        return Err(Stop::refused(UNPROVED));
     }
     Ok(row.remove("result").unwrap_or_default())
 }
@@ -388,7 +522,7 @@ pub mod tests {
             ("status", json!("accepted"), UNPROVED),
             ("result", json!({}), UNPROVED),
         ] {
-            assert_eq!(row(column, value), Err(Stop::Refused(said)), "{column}");
+            assert_eq!(row(column, value), Err(Stop::refused(said)), "{column}");
         }
     }
 
@@ -398,7 +532,7 @@ pub mod tests {
         let refused = |code: &str| DbError::Refused(code.into());
         assert_eq!(status(refused("57014").into()), Ok(409));
         assert_eq!(status(StoreError::Conflict.into()), Ok(409));
-        assert_eq!(status(Stop::Refused(ANOTHER)), Ok(400));
+        assert_eq!(status(Stop::refused(ANOTHER)), Ok(400));
         for failed in [
             Stop::from(refused("40P01")),
             DbError::Lost.into(),

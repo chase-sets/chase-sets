@@ -2,11 +2,11 @@
 //! mounts.
 
 use crate::{
-    NAME, attempts, cards, channel_skus, imports, items, location_changes, locations, recovered,
+    NAME, adjustments, attempts, cards, channel_skus, imports, items, location_changes, locations, recovered,
     restock, switching, turnaround,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
     Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 const ITEMS: &str = "/api/inventory/items";
 const ITEM: &str = "/api/inventory/items/{id}";
+const ADJUSTMENTS: &str = "/api/inventory/items/{id}/adjustments";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
 const CARD: &str = "/api/inventory/catalog-items/{id}";
 const INTAKE_CARDS: &str = "/api/inventory/stock-intake/cards";
@@ -33,6 +34,8 @@ const SWITCHING: &str = "/api/inventory/switching-tools";
 const SKUS: &str = "/api/inventory/channel-skus";
 const SKU_ITEMS: &str = "/api/inventory/channel-skus/items";
 const TURNAROUND: &str = "/api/inventory/turnaround";
+
+const MARKETPLACE: &str = "marketplace";
 
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
@@ -124,6 +127,7 @@ pub static CONTEXT: Context = Context {
             read(TURNAROUND, STOCK, Waits::All),
             change(Method::POST, LOCATIONS),
             change(Method::PATCH, LOCATION),
+            change(Method::POST, ADJUSTMENTS),
         ],
         // The one group whose items are read from the import rows that wait for an answer.
         relayed: &[Relayed {
@@ -151,34 +155,49 @@ pub static CONTEXT: Context = Context {
             "inventory-turnaround-publication-projection": "marketplace" "v1";
         },
     },
-    reads: &[],
+    // Where the requests are that rest on a seller's stock.
+    reads: &[MARKETPLACE],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    marketplace: Pool,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
         }
     }
 }
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move {
+            if rule.method == Method::GET {
+                self.read(rule, call).await
+            } else {
+                self.change(rule, call, acting).await
+            }
+        })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
-        if rule.method != Method::GET {
-            return self.change(rule, call).await;
-        }
+    async fn read(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, query) = (&self.db, &call.query);
         let caller = call.signed_in()?;
         let account = &caller.account_id;
@@ -207,11 +226,19 @@ impl Routes {
         }
     }
 
-    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn change(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
         let id = call.params.get("id").to_owned();
+        let role = acting.as_ref().map(|acting| acting.role_key.as_str());
+        let dbs = [&self.db, &self.marketplace];
         match (&rule.method, rule.path) {
-            (&Method::POST, LOCATIONS) => location_changes::create(&self.db, call).await,
-            (&Method::PATCH, LOCATION) => location_changes::update(&self.db, call, &id).await,
+            (&Method::POST, LOCATIONS) => location_changes::create(dbs, call).await,
+            (&Method::PATCH, LOCATION) => location_changes::update(dbs, call, &id).await,
+            (&Method::POST, ADJUSTMENTS) => adjustments::adjust(dbs, call, &id, role).await,
             _ => Err(unhandled()),
         }
     }
@@ -250,7 +277,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            HashMap::from([(NAME, pool.clone()), (MARKETPLACE, pool.clone())]),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -304,6 +331,7 @@ mod tests {
                 (r#"{"accountId":"acc_1"}"#, Some(ID)),
                 (r#"{"isArchived":1}"#, Some(ID)),
                 (r#"{"shipFromAddress":[]}"#, Some(ID)),
+                (r#"{"receiptCost":{}}"#, Some(ID)),
                 (r#"{"shipFromAddress":{"verification":null}}"#, Some(ID)),
                 ("{}", None),
                 ("{}", Some("again")),
@@ -324,7 +352,7 @@ mod tests {
                 "{method} {path}"
             );
         }
-        assert_eq!(changes().count(), 2);
+        assert_eq!(changes().count(), 3);
     }
 
     #[tokio::test]

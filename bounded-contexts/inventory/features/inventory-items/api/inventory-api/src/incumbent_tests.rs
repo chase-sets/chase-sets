@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, NOT_WHOLE, attempts, cards, channel_skus, imports, items, location_changes, mutations,
-    receipts, recovered, restock,
+    CONTEXT, NOT_WHOLE, acquired, adjustments, attempts, cards, certificates, channel_skus,
+    collisions, imports, items, location_changes, mutations, receipts, recovered, restock, stock,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -71,6 +71,22 @@ const EPOCHS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/configuration-epoch.ts");
 const STORE: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
+const COSTS: &str = include_str!("../../../domain/receipt-cost.ts");
+const DATES: &str = include_str!("../../../domain/acquisition-date.ts");
+const ITEMS: &str = include_str!("../../../domain/domain.ts");
+const SLABS: &str = include_str!("../../../read-model/certified-slabs.ts");
+const CLAIMS: &str = include_str!("../../certificate-claim.ts");
+const FENCE: &str = include_str!("../../stock-reservations.ts");
+const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.ts");
+const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
+const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
+const RESERVATIONS: &str = include_str!("../../../../reservations/domain/domain.ts");
+const HISTORY: &str = include_str!("../../../../../support/runtime-support/stock-history.ts");
+const SNAPSHOT: &str = include_str!("../../../../../support/runtime-support/stock-snapshot.ts");
+const IDEMPOTENCY: &str =
+    include_str!("../../../../../support/runtime-support/inventory-adjustment-idempotency.ts");
+const PAYLOADS: &str =
+    include_str!("../../../../../../../contracts/event-core/public-event-payloads/inventory.ts");
 const SEEDS: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/inventory.ts");
@@ -593,6 +609,186 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x839b_8a27_ce84_bb75,
         ),
+        (
+            ROUTES,
+            "function sellerSuppliedAcquisitionOccurrence(",
+            "\n}\n",
+            0,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/:id/adjustments\", async (c) => {",
+            "\n  });\n",
+            0,
+        ),
+        (
+            RUNTIME,
+            "    adjustItem: async (params, context) => {",
+            "\n    },\n",
+            0,
+        ),
+        (
+            RECEIPTS,
+            "export async function correctReceiptCost(",
+            "\n}\n",
+            0,
+        ),
+        (
+            COSTS,
+            "export function parseReceiptCost(",
+            "",
+            0,
+        ),
+        (
+            DATES,
+            "export function acquisitionDateRefusal(",
+            "",
+            0,
+        ),
+        (
+            ITEMS,
+            "    case \"AdjustInventoryItemQuantity\":",
+            "    case \"RecordExternalChannelSaleAdjustment\":",
+            0,
+        ),
+        (
+            ITEMS,
+            "export const evolveInventoryItem:",
+            "function requireCreatedInventoryItem(",
+            0,
+        ),
+        (
+            ITEMS,
+            "function normalizeAcquisitionOccurrence(",
+            "function normalizeGradedCardDetails(",
+            0,
+        ),
+        (
+            COLLISIONS,
+            "    reduceItem: async (params, context) => {",
+            "\n    },\n",
+            0,
+        ),
+        (
+            COLLISIONS,
+            "async function loadActiveHolds(",
+            "\n}\n",
+            0,
+        ),
+        (
+            COLLISION,
+            "export function planInventoryHoldCollision(",
+            "\nexport type InventoryHoldCollisionState",
+            0,
+        ),
+        (
+            COLLISION,
+            "export const decideInventoryHoldCollision:",
+            "",
+            0,
+        ),
+        (
+            HOLDS,
+            "    case \"ReleaseInventoryHold\":",
+            "\n      ];\n",
+            0,
+        ),
+        (
+            RESERVATIONS,
+            "    case \"ReleaseInventoryReservation\":",
+            "\n      ];\n",
+            0,
+        ),
+        (
+            RESERVATIONS,
+            "export const evolveInventoryReservation:",
+            "",
+            0,
+        ),
+        (
+            HISTORY,
+            "const pageSize = 250;",
+            "",
+            0,
+        ),
+        (
+            SNAPSHOT,
+            "export async function loadAuthoritativeInventoryStockSnapshot(",
+            "\n}\n",
+            0,
+        ),
+        (
+            FENCE,
+            "export const STOCK_OWNER_LOCK_SQL",
+            "  async function recordInboundSale(",
+            0,
+        ),
+        (
+            FENCE,
+            "  async function releaseOriginalReservations(",
+            "\n  }\n",
+            0,
+        ),
+        (
+            CLAIMS,
+            "const ITEM_STREAM = ",
+            "",
+            0,
+        ),
+        (
+            SLABS,
+            "export const certificationKeySql",
+            "export async function findCertifiedSlabs(",
+            0,
+        ),
+        (
+            SLABS,
+            "export async function groupByCertificate<",
+            "export async function recordHeldCertificates(",
+            0,
+        ),
+        (
+            BOUNDARY,
+            "  adjust: [",
+            "\n  ],\n",
+            0,
+        ),
+        (
+            INTENTS,
+            "function integer(",
+            "\nfunction options(",
+            0,
+        ),
+        (
+            INTENTS,
+            "    case \"item-adjust\":",
+            "\n    }\n",
+            0,
+        ),
+        (
+            INTENTS,
+            "    case \"hold-release\":",
+            "\n    }\n",
+            0,
+        ),
+        (
+            RECOVERY,
+            "export function recoverInventoryReductions(",
+            "\n}\n",
+            0,
+        ),
+        (
+            RECOVERY,
+            "    adjustItem: (params, context) =>",
+            "\n      ),\n",
+            0,
+        ),
+        (
+            IDEMPOTENCY,
+            "export function normalizeInventoryAdjustmentNote(",
+            "\n}\n",
+            0,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -637,6 +833,10 @@ fn a_kind_is_named_in_the_same_words() {
     assert_eq!(reasons, BTreeSet::from(here));
     let held = listed(HELD, "INVENTORY_IMPORT_ROW_HELD_REASONS = [", "]");
     assert_eq!(held, [imports::HELD]);
+    let reasons = "inventoryCallerSelectableAdjustmentReasons = [";
+    assert_eq!(listed(PAYLOADS, reasons, "]"), adjustments::REASONS);
+    let deciders = listed(COLLISION, "inventoryHonorOfflineRoles = [", "]");
+    assert_eq!(deciders, adjustments::DECIDERS);
     for (source, line) in [
         (
             SKU_RESOLUTION,
@@ -683,7 +883,7 @@ const PARTS: [(&str, &str); 14] = [
 ];
 
 /// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 23] = [
+const LEFT_CHANGES: [&str; 22] = [
     "POST /api/inventory/channel-skus/tcgplayer/form",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/answer",
     "POST /api/inventory/channel-skus/tcgplayer/{skuId}/ignore",
@@ -697,7 +897,6 @@ const LEFT_CHANGES: [&str; 23] = [
     "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
     "POST /api/inventory/items",
     "POST /api/inventory/items/listing-stock/ensure",
-    "POST /api/inventory/items/{id}/adjustments",
     "POST /api/inventory/items/{id}/holds",
     "POST /api/inventory/items/{id}/offline-sales",
     "POST /api/inventory/recovered-items/{id}/actions",
@@ -894,6 +1093,47 @@ fn a_caller_reads_the_same_words() {
             imports::PAGE_REFUSED,
         ),
         ("recoveredItems.api.route.not.found", recovered::NOT_FOUND),
+        ("inventoryItems.api.route.request.failed", adjustments::FAILED),
+        (
+            "inventoryItems.api.route.adjustment.reason.code.invalid",
+            adjustments::NO_REASON,
+        ),
+        (
+            "inventoryItems.api.route.adjustment.note.invalid",
+            adjustments::NO_NOTE,
+        ),
+        (
+            "inventoryItems.api.route.collision.mode.invalid",
+            adjustments::NO_MODE,
+        ),
+        (
+            "inventoryItems.api.route.honor.offline.reduction.required",
+            adjustments::NOT_LESS,
+        ),
+        (
+            "inventoryItems.api.route.honor.offline.reason.code.invalid",
+            adjustments::NOT_SOLD,
+        ),
+        (
+            "inventoryItems.api.route.honor.offline.authority.required",
+            adjustments::NOT_THEIRS,
+        ),
+        (
+            "inventoryItems.api.route.honor.offline.confirmation.required",
+            adjustments::UNCONFIRMED,
+        ),
+        (
+            "inventoryItems.api.route.protect.orders.refused",
+            "{count} are set aside for orders, so they weren't removed.",
+        ),
+        (
+            "inventoryItems.api.route.protect.orders.affected",
+            "Orders that need this stock: {orders}.",
+        ),
+        (
+            "inventoryItems.api.route.honor.offline.affected.orders",
+            "{count} orders can't be filled now. They'll be cancelled and refunded.",
+        ),
     ] {
         let line = format!("\"inventory.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
@@ -916,6 +1156,26 @@ fn a_caller_reads_the_same_words() {
         (LOCATION_RUNTIME, location_changes::NOT_FOUND),
         (LOCATION_DOMAIN, location_changes::NOT_CREATED),
         (LOCATION_DOMAIN, location_changes::IS_ARCHIVED),
+        (FENCE, mutations::PENDING),
+        (INTENTS, adjustments::NOT_WHOLE),
+        (INTENTS, adjustments::NOT_VALID),
+        (INTENTS, acquired::NO_INSTANT),
+        (ROUTES, acquired::NO_TEXT),
+        (DATES, acquired::TOO_EARLY),
+        (DATES, acquired::NO_DAY),
+        (DATES, acquired::NO_ZONE),
+        (DATES, acquired::TOO_LATE),
+        (RUNTIME, adjustments::NO_CORRECTION),
+        (RUNTIME, adjustments::ONLY_RECEIPTS),
+        (RECEIPTS, adjustments::NOT_CURRENT),
+        (COSTS, adjustments::NO_LOT),
+        (ITEMS, adjustments::NO_CHANGE),
+        (COLLISIONS, adjustments::TOO_FEW),
+        (COLLISIONS, stock::NOT_FOUND),
+        (COLLISIONS, stock::UNREADABLE),
+        (COLLISION, collisions::NOT_ORDERS),
+        (RESERVATIONS, adjustments::NOT_CONFIRMED),
+        (CLAIMS, certificates::UNREADABLE),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));
