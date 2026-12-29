@@ -1,4 +1,4 @@
-//! What a checkout is worked out from, and what it would order: ´previewCheckoutFulfillment´.
+//! What a checkout is worked out from, and what it would order: `previewCheckoutFulfillment`.
 
 use super::{
     asked::{Asked, Line},
@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// ´productionTaxQuoteProviderMissingMessage´
+/// `productionTaxQuoteProviderMissingMessage`
 const NO_TAX: &str = "TAX_PROVIDER_BACKED_QUOTES_REQUIRED=true but no production tax quote provider is configured. Compose a provider-backed TaxQuoteResolver before collecting sales tax, or set the flag false only if Tax readiness confirms no jurisdiction requires collection.";
 /// How long a checkout is worked out. A plan is found in far less unless its quantities can be split in
 /// very many ways.
@@ -41,7 +41,7 @@ pub struct Sources {
     pub checkout: Pool,
     /// Whose policy says what a check costs.
     pub terms: Pool,
-    /// ´createTaxQuoteHostPort´: whether tax must be quoted by a provider, of which there is none.
+    /// `createTaxQuoteHostPort`: whether tax must be quoted by a provider, of which there is none.
     pub needs_tax_quotes: bool,
 }
 
@@ -121,7 +121,7 @@ impl Basis {
             ..
         } = self;
         let plan = plan(supply, ready, asked.goal, postage, holds, until)?;
-        // ´assertPlanPurchaseLimits´
+        // `assertPlanPurchaseLimits`
         let is_over = |(listing, units): (usize, i64)| units > supply.listings[listing].allowed;
         if plan.units().into_iter().any(is_over) {
             return Err(Stop::refused(LIMIT_REACHED));
@@ -129,7 +129,7 @@ impl Basis {
         Ok(plan)
     }
 
-    /// ´applyTaxToPlan´, which adds nothing.
+    /// `applyTaxToPlan`, which adds nothing.
     pub fn taxed(&self, plan: &Plan) -> Result<(), Stop> {
         if self.needs_tax_quotes && !plan.drafts.is_empty() {
             return Err(Stop::refused(NO_TAX));
@@ -137,7 +137,7 @@ impl Basis {
         Ok(())
     }
 
-    /// ´resolveAuthenticityCheckOffer´: what a check of the one order costs. More than one has none.
+    /// `resolveAuthenticityCheckOffer`: what a check of the one order costs. More than one has none.
     pub fn check(&self, plan: &Plan) -> Result<Option<Quote>, Stop> {
         let [draft] = &plan.drafts[..] else {
             return Ok(None);
@@ -259,7 +259,7 @@ impl Basis {
         }))
     }
 
-    /// ´fulfillmentDeliveryPromiseForDraft´
+    /// `fulfillmentDeliveryPromiseForDraft`
     fn promise(&self, draft: &Draft) -> Result<Value, Stop> {
         let package = &draft.quote.package;
         let policy = &package["postagePolicySnapshot"];
@@ -343,7 +343,7 @@ fn unsold(not: &Unavailable<'_>) -> Value {
     })
 }
 
-/// ´postageRequirementsForDraft´
+/// `postageRequirementsForDraft`
 fn requirements(policy: &Value) -> Value {
     let kept = [
         "policyVersion",
@@ -361,7 +361,7 @@ fn requirements(policy: &Value) -> Value {
         .collect()
 }
 
-/// ´previewRevision´: what a buyer agreed to, which a confirm compares with what it would order.
+/// `previewRevision`: what a buyer agreed to, which a confirm compares with what it would order.
 fn revision(preview: &Value) -> String {
     let text = |value: &Value| match value {
         Value::Null => String::new(),
