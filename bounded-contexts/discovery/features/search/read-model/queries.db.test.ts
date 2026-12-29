@@ -1869,7 +1869,7 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     }
   }, 120_000);
 
-  // Runs last: it rebuilds the indexes the tests above rely on.
+  // Runs after the tests that rely on the indexes, because it rebuilds them.
   it("answers the same without the indexes, during a build and after an interrupted one, and keeps them once built", async () => {
     // The selections of one value repeat field, reference, dimension: a step that shares no
     // factor with that pattern samples all three.
@@ -1993,7 +1993,17 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       ).rows.map(({ definition }) => definition);
     const once = await definitions();
     expect(once).toEqual([...new Set(once)]);
-    expect(once).toEqual(expect.arrayContaining(["btree (status)", "gin (search_text)", "gin (search_text_simple)"]));
+    expect(once).toEqual(
+      expect.arrayContaining([
+        "btree (blueprint_id)",
+        "btree (status)",
+        "gin (category_names)",
+        "gin (category_slugs)",
+        "gin (search_text)",
+        "gin (search_text_simple)",
+        "gin (tags)",
+      ]),
+    );
 
     // The second rebuild drops the first table, and with it the names the migration used.
     for (let round = 0; round < 2; round++) {
