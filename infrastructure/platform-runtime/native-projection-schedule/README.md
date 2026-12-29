@@ -2,7 +2,7 @@
 
 What a native host needs to schedule its own projection groups instead of being asked for each pass: whether a group's stored rows call for a pass, a recovery or rest, whether a pass left the rows it reported, how long a failing group waits, and the status that is published. The rules are those of the TypeScript dispatch pump and its dispatchers in `infrastructure/platform-runtime`.
 
-It takes two kinds of lease, both the TypeScript worker's own: the admission that lets one host pass at a time (`admission.rs`), and a group's lease for the one statement that publishes a rebuild a blocked stream holds open (`postgres.rs`). It starts no pass and applies no event: `deployables/platform-worker/native` does, behind `WORKER_NATIVE_SCHEDULER`.
+It takes two kinds of lease, both the TypeScript worker's own: the admission that lets one host pass at a time (`admission.rs`), and a group's lease for two statements of its own (`postgres.rs`): one publishes a rebuild a blocked stream holds open, the other moves checkpoints past events their group ignores. It starts no pass and applies no event: `deployables/platform-worker/native` does, behind `WORKER_NATIVE_SCHEDULER`.
 
 ## Who Has The Next Turn
 
@@ -14,7 +14,15 @@ So when a failover makes every group rebuild at once, each group gets one step b
 
 Places and back-off live as long as the host. One that is started again begins a new round with its first group, and each group goes on from its last step. A host that ended again and again at the same group would therefore keep every group behind it from having a turn, so a pass or step that runs out of time must not end the host: it answers `overrun`, and only its group waits. The TypeScript pumps keep their places in the worker, which outlives its host.
 
-Between two workers only the admission's lease decides, with or without the schedule. A group that finds it held is not failing: it asks again after 2 to 6 polls while it rebuilds, and at the next poll otherwise. `failover_tests.rs` rebuilds 39 groups beside three jobs that are always due, and as many beside a group whose steps never have the time, while the host is started again twice.
+Between two workers only the admission's lease decides, with or without the schedule. A group that finds it held is not failing: it asks again after 2 to 6 polls while it rebuilds, and at the next poll otherwise. `failover_tests.rs` rebuilds 39 groups beside three jobs that are always due, some of them waiting for another's checkpoint, and as many beside a group whose steps never have the time, while the host is started again twice.
+
+## Events A Group Ignores
+
+Most events of a source concern few of the groups that read it, yet each moves the checkpoint of every one. A pass whose page holds no event of the types a group handles calls no handler: all it does is move the checkpoint. So such a group takes no turn. When a source has gone on, the schedule reads once which types of events lie between its groups' checkpoints and its end, at most 1,000 positions back by the primary key (`recent.rs`), and moves the checkpoints of the groups that handle none of them, beside the turns and without the admission.
+
+A move writes what an idle pass would, under the group's lease and its number: checkpoints, markers, receipt, status and readiness. Whoever waits for a checkpoint after a write, or reads readiness, sees no difference. The statement (`ADVANCE`) writes all of a group's checkpoints or none, and only while each is where it was read, its marker is there and not behind it, the generation and revision are the ones in service, and no stream is blocked. When it refuses, the group has a turn. Groups are moved in the order in which they came, and one that meanwhile needs more than a move leaves that line for a turn. What was read is looked at again right before the move, and readiness that could not be recorded is recorded in the group's next turn. A group also keeps its turns while it fails, recovers or is further behind, and has a pass every 300 s in any case.
+
+Among the groups that wait for a turn, those with an event they handle go first. The others let them for two seconds at most, then the order is again the one in which they fell due. Six groups' handlers ask whether another group's checkpoint has passed the event and are tried again until it has (`Group::awaits`), so that other group goes before them. A group goes ahead of its place in these two ways only while it has had no turn since the first of those that wait fell due. One with many pages or steps before it is done therefore goes ahead once and then takes its turns in order, and nobody else gets a second turn before those that wait have had their first.
 
 ## Quiet Groups
 

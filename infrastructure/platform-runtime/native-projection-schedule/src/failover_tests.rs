@@ -37,6 +37,8 @@ struct Rebuild {
     left: Cell<Option<u32>>,
     steps: Cell<u32>,
     done: Cell<Option<Duration>>,
+    /// The groups whose checkpoints its handlers wait for.
+    awaits: &'static [&'static str],
 }
 
 struct Storm<'a> {
@@ -94,6 +96,18 @@ impl Store for Storm<'_> {
     }
     async fn clear_ready(&self, _: &Group) -> Result<(), Failure> {
         Ok(())
+    }
+    async fn recent(&self, _: &str, after: i64, through: i64) -> Result<Recent, Failure> {
+        Ok(Recent::new(after, through, []))
+    }
+    async fn advance(
+        &self,
+        _: &Group,
+        _: &Stored,
+        _: &Stored,
+        _: &Value,
+    ) -> Result<Advance, Failure> {
+        Err(Cause::Refused.into())
     }
 }
 
@@ -158,7 +172,8 @@ impl Host for Storm<'_> {
     }
 }
 
-fn scheduled(name: &'static str) -> Scheduled {
+fn scheduled(rebuild: &Rebuild) -> Scheduled {
+    let name = rebuild.name;
     let group = Group {
         context: "x",
         projection: name,
@@ -167,8 +182,10 @@ fn scheduled(name: &'static str) -> Scheduled {
         members: vec![Member {
             checkpoint: name,
             source: "one",
+            event_types: &["item"],
             cascade_budget: 0,
         }],
+        awaits: rebuild.awaits,
     };
     let status = json!({
         "projectionName": name, "targetContextName": "x", "projectionRevision": 2,
@@ -188,6 +205,7 @@ fn rebuild(name: String, steps: Option<u32>, takes: u64) -> Rebuild {
         left: Cell::new(steps),
         steps: Cell::default(),
         done: Cell::default(),
+        awaits: &[],
     }
 }
 
@@ -202,15 +220,20 @@ fn storm<'a>(groups: &'a [Rebuild], stop: &watch::Sender<bool>) -> Storm<'a> {
 }
 
 /// Four rebuilds of twelve 20 s steps start ahead of 35 that need one second each, beside
-/// three jobs of 20 s that are due again at once: the pumps' own test, and the jobs.
+/// three jobs of 20 s that are due again at once: the pumps' own test, and the jobs. Some of
+/// both wait for the checkpoint of a long one that falls due after others.
 #[tokio::test(start_paused = true)]
 async fn every_group_rebuilds_in_turn_beside_jobs_that_are_always_due() {
     let long = (0..4).map(|i| rebuild(format!("long-{i}"), Some(12), 20));
     let short = (0..35).map(|i| rebuild(format!("short-{i}"), Some(1), 1));
-    let rebuilds: Vec<Rebuild> = long.chain(short).collect();
+    let mut rebuilds: Vec<Rebuild> = long.chain(short).collect();
+    rebuilds[0].awaits = &["long-2"];
+    for short in &mut rebuilds[4..10] {
+        short.awaits = &["long-3"];
+    }
     let stop = watch::Sender::new(false);
     let storm = storm(&rebuilds, &stop);
-    let groups: Vec<Scheduled> = storm.groups.iter().map(|g| scheduled(g.name)).collect();
+    let groups: Vec<Scheduled> = storm.groups.iter().map(scheduled).collect();
     let gates: Vec<Gate> = groups.iter().map(|_| Gate::default()).collect();
     let gates: Vec<&Gate> = gates.iter().collect();
     let schedule = Schedule::new(&groups, &gates, &storm, &storm, Duration::from_secs(1));
@@ -261,7 +284,7 @@ async fn a_step_that_never_has_the_time_starves_nobody_though_the_host_is_starte
     let behind = (0..19).map(|i| rebuild(format!("behind-{i}"), Some(3), 5));
     let endless = rebuild("endless".into(), None, 40);
     let rebuilds: Vec<Rebuild> = ahead.chain([endless]).chain(behind).collect();
-    let groups: Vec<Scheduled> = rebuilds.iter().map(|g| scheduled(g.name)).collect();
+    let groups: Vec<Scheduled> = rebuilds.iter().map(scheduled).collect();
     let stop = watch::Sender::new(false);
     // Released twice while the rebuilds go on, each time in the middle of a step.
     for life in [160, 160, 1_000] {

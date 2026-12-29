@@ -2,15 +2,19 @@
 //! at a time has its turn, a pass or one step of a recovery, in the order in which they
 //! fell due and in line with whatever else the host runs. A context that does not answer
 //! holds up only the groups that use it.
-use crate::decide::{Confirmed, Group, Next, Ran, Rebuild, Seen, Stored};
+use crate::decide::{
+    Confirmed, Group, IDLE_PASS_INTERVAL_MS, Next, Ran, Rebuild, Seen, Standing, Stored,
+    StoredMember,
+};
 use crate::pace::{Ended, Pace, rest_ms};
-use crate::postgres::{ContextRows, Databases, Receipt};
+use crate::postgres::{Advance, ContextRows, Databases, Receipt};
+use crate::recent::{Ahead, Reading, Recent, ahead};
 use crate::recovery::{Step, Steps, Then};
 use crate::status::Template;
 use crate::{Cause, Failure};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::hash::{BuildHasher, RandomState};
 use std::pin::Pin;
@@ -158,6 +162,17 @@ pub(crate) trait Store {
         position: i64,
     ) -> Result<(), Failure>;
     async fn clear_ready(&self, group: &Group) -> Result<(), Failure>;
+    /// The types of the events a source took after `after` and up to `through`.
+    async fn recent(&self, source: &str, after: i64, through: i64) -> Result<Recent, Failure>;
+    /// Moves the checkpoints from `before` to where `after` has them, under the group's own
+    /// lease, and publishes `status` as a pass does.
+    async fn advance(
+        &self,
+        group: &Group,
+        before: &Stored,
+        after: &Stored,
+        status: &Value,
+    ) -> Result<Advance, Failure>;
 }
 
 /// Schedules the groups until `stop`, then ends once the turn under way has. `gates`: one
@@ -188,6 +203,9 @@ const LONGEST_PATIENCE: Duration = Duration::from_secs(4);
 /// Once appends have kept the read waiting for this long, where the source ends counts as
 /// unread. A pass of the TypeScript dispatcher gives up on it after as long.
 const APPENDS_LIMIT: Duration = Duration::from_secs(165);
+/// How long a group that has nothing to handle, or not for sure, lets those that have go
+/// first. After that the order is the one in which they fell due.
+const EXTRA_WAIT: Duration = Duration::from_secs(2);
 /// How often it is told that they go on, at most.
 const LOOKED_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -212,6 +230,14 @@ struct Track {
     /// Waits for its turn, or has it.
     queued: bool,
     due: Option<Instant>,
+    /// Since when it has been queued.
+    since: Option<Instant>,
+    /// Its place, and when it was given it, by `Schedule::clock`.
+    arrived: (u64, u64),
+    /// When its last turn began, by the same clock.
+    turned: u64,
+    /// An event that it handles waits for it.
+    handles: bool,
     /// Its last turn found a database that refuses the host.
     refused: bool,
     failing: bool,
@@ -221,6 +247,8 @@ struct Track {
     held_open: Option<HeldOpen>,
     /// What the last status told of the group's health.
     told: Option<Health>,
+    /// Its checkpoints may be past the readiness that is recorded of them.
+    unready: bool,
 }
 
 /// The part of a status that an alert reads and that a pass need not have changed.
@@ -258,7 +286,10 @@ struct Watched {
     /// behind the append fence.
     taken: Cell<i64>,
     head: Cell<Option<i64>>,
-    /// Told when the head is to be read again.
+    /// The head that `recent` was last read up to, whatever came of it.
+    scanned: Cell<Option<i64>>,
+    recent: RefCell<Option<Recent>>,
+    /// Told when the head, or what came before it, is to be read again.
     moved: Notify,
     /// Since when its appends have kept every fenced read waiting in vain. Meanwhile the
     /// head it had holds.
@@ -279,6 +310,11 @@ impl Watched {
             && (self.headless.borrow().is_some()
                 || self.crowded.get().is_some()
                 || self.head.get().is_none_or(|head| head < self.taken.get()))
+    }
+
+    /// Which events lie before its head is still to be read.
+    fn unscanned(&self) -> bool {
+        self.head.get() != self.scanned.get()
     }
 
     fn patience(&self) -> Duration {
@@ -302,6 +338,12 @@ struct Schedule<'a, S, H> {
     /// The groups that wait for their turn, by place.
     queue: RefCell<BTreeSet<(u64, usize)>>,
     queued: Notify,
+    /// Counts the places given and the turns begun, so that they can be told apart in time.
+    clock: Cell<u64>,
+    /// The groups that only their checkpoints keep from resting, as they came: a source that
+    /// goes on all the time must not have some moved again before others are for the first time.
+    ignoring: RefCell<VecDeque<usize>>,
+    ignored: Notify,
     stopping: Cell<bool>,
     /// The control plane did not answer when a group's lease was last asked for.
     uncontrolled: Cell<bool>,
@@ -337,6 +379,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             contexts,
             queue: RefCell::default(),
             queued: Notify::new(),
+            clock: Cell::new(0),
+            ignoring: RefCell::default(),
+            ignored: Notify::new(),
             stopping: Cell::new(false),
             uncontrolled: Cell::new(false),
         }
@@ -347,13 +392,14 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             stop.await;
             self.stopping.set(true);
             self.queued.notify_one();
+            self.ignored.notify_one();
             std::future::pending::<()>().await;
         };
         tokio::select! {
             // First, so that nothing starts in the moment it is told to stop.
             biased;
             () = stopping => {}
-            () = self.turns() => {}
+            _ = async { tokio::join!(self.turns(), self.moves()) } => {}
             () = self.looks() => {}
         }
         for (_, i) in self.queue.take() {
@@ -367,8 +413,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
 
     async fn turns(&self) {
         while !self.stopping.get() {
-            let next = self.queue.borrow_mut().pop_first();
-            let Some((_, i)) = next else {
+            let Some(i) = self.next() else {
                 self.queued.notified().await;
                 continue;
             };
@@ -380,15 +425,135 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             let wait = track.pace.after(ended, poll_ms, random);
             track.due = Some(Instant::now() + Duration::from_millis(wait));
             track.queued = false;
+            track.handles = false;
             if wait == 0 {
                 self.enqueue(i, &mut track);
             }
         }
     }
 
+    /// Takes the group whose turn it is out of the queue.
+    fn next(&self) -> Option<usize> {
+        let mut queue = self.queue.borrow_mut();
+        let lowest = *queue.first()?;
+        let arrivals = queue
+            .iter()
+            .map(|(_, i)| self.tracks[*i].borrow().arrived.1);
+        let oldest = arrivals.min()?;
+        // Whoever goes ahead of its place does so once for all that wait: one with many pages
+        // or steps before it is done would otherwise keep the others from having a turn.
+        let may_go =
+            |at: &(u64, usize)| *at == lowest || self.tracks[at.1].borrow().turned < oldest;
+        let first = |i: usize| {
+            let track = self.tracks[i].borrow();
+            track.handles || track.since.is_some_and(|at| at.elapsed() >= EXTRA_WAIT)
+        };
+        let mut firsts = queue.iter().filter(|at| first(at.1) && may_go(at));
+        let mut next = firsts.next().copied().unwrap_or(lowest);
+        // One that waits for another's checkpoint would find it where it was.
+        for _ in 0..queue.len() {
+            let awaits = self.groups[next.1].group.awaits;
+            let awaited = |i: usize| {
+                let mut members = self.groups[i].group.members.iter();
+                i != next.1 && members.any(|member| awaits.contains(&member.checkpoint))
+            };
+            match queue.iter().find(|at| awaited(at.1) && may_go(at)) {
+                Some(earlier) => next = *earlier,
+                None => break,
+            }
+        }
+        queue.remove(&next);
+        self.tracks[next.1].borrow_mut().turned = self.count();
+        Some(next.1)
+    }
+
+    fn count(&self) -> u64 {
+        self.clock.set(self.clock.get() + 1);
+        self.clock.get()
+    }
+
+    /// Brings the checkpoints forward of groups that handle none of the events they have
+    /// not read, beside the turns of those that do. A pass would do nothing else, so these
+    /// take no turn.
+    async fn moves(&self) {
+        while !self.stopping.get() {
+            let Some(i) = self.next_to_move() else {
+                self.ignored.notified().await;
+                continue;
+            };
+            // What was read since it came here may call for something else.
+            let rows = self.to_move(i, &self.tracks[i].borrow());
+            let moved = match rows {
+                Some((before, to)) => self.move_on(i, before, &to).await,
+                None => {
+                    self.tracks[i].borrow_mut().queued = false;
+                    self.consider(i);
+                    continue;
+                }
+            };
+            let mut track = self.tracks[i].borrow_mut();
+            track.queued = false;
+            match moved {
+                Some(Advance::Moved { .. }) => {
+                    // An event it handles may have come meanwhile.
+                    drop(track);
+                    self.consider(i);
+                }
+                // Another worker has it, and may do the same.
+                Some(Advance::Contended) => track.due = Some(Instant::now() + self.poll),
+                Some(Advance::Refused) | None => self.enqueue(i, &mut track),
+            }
+        }
+    }
+
+    /// Takes out of their line the first of the groups that wait to be moved. Those for which
+    /// it is still being read what lies ahead keep their places until it has been.
+    fn next_to_move(&self) -> Option<usize> {
+        let mut ignoring = self.ignoring.borrow_mut();
+        let known = |i: &usize| !self.unscanned(&self.groups[*i].group);
+        let first = ignoring.iter().position(known)?;
+        ignoring.remove(first)
+    }
+
+    /// None when it failed: the group's own turn finds out why.
+    async fn move_on(&self, i: usize, before: Stored, to: &[i64]) -> Option<Advance> {
+        // The worker's own pass of the group is under way.
+        let Ok(_turn) = self.gates[i].turn.try_lock() else {
+            return Some(Advance::Contended);
+        };
+        let group = &self.groups[i].group;
+        let mut after = before.clone();
+        for (member, to) in after.members.iter_mut().zip(to) {
+            member.position = Some(*to);
+            member.marker = Some(*to);
+        }
+        let status = self.status(i, &after);
+        let advanced = self.store.advance(group, &before, &after, &status).await;
+        let Ok(Advance::Moved { token }) = advanced else {
+            // One that failed may have moved the rows all the same.
+            self.tracks[i].borrow_mut().unready |= advanced.is_err();
+            return advanced.ok();
+        };
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i)?;
+        if let Some(rows) = at.rows.borrow_mut().get_mut(place) {
+            rows.clone_from(&after);
+        }
+        self.tracks[i].borrow_mut().seen.outranks(token);
+        self.completed(i, &after);
+        if let Err(failure) = self.make_ready(i, &after, &before).await {
+            self.fail(i, Stage::Readiness, failure);
+        }
+        advanced.ok()
+    }
+
     fn enqueue(&self, i: usize, track: &mut Track) {
         track.queued = true;
+        track.since = Some(Instant::now());
         let place = self.host.due(i);
+        if track.arrived.0 != place {
+            track.arrived = (place, self.count());
+        }
         self.queue.borrow_mut().insert((place, i));
         self.queued.notify_one();
     }
@@ -457,8 +622,14 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
     async fn follow(&self, name: &'static str, at: &Watched) {
         loop {
             at.moved.notified().await;
-            while at.behind() {
-                let read = self.read_head(name).await;
+            while at.behind() || at.unscanned() {
+                let read = match at.behind() {
+                    true => self.read_head(name).await,
+                    false => Ok(()),
+                };
+                if at.unscanned() {
+                    self.scan(name, at).await;
+                }
                 for i in &at.feeds {
                     self.consider(*i);
                 }
@@ -472,6 +643,30 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         }
     }
 
+    /// Reads which events lie between the checkpoints of the source's groups and its head.
+    /// Where that fails, and for a group too far behind, a turn finds out.
+    async fn scan(&self, source: &'static str, at: &Watched) {
+        let Some(head) = at.head.get() else {
+            return;
+        };
+        let positions = at.feeds.iter().filter_map(|i| {
+            let group = &self.groups[*i].group;
+            let context = &self.contexts[group.context];
+            let place = context.groups.iter().position(|group| group == i)?;
+            let rows = context.rows.borrow();
+            let members = group.members.iter().zip(&rows.get(place)?.members);
+            let of_source = members.filter(|(member, _)| member.source == source);
+            Recent::from(head, of_source.filter_map(|(_, stored)| stored.position))
+        });
+        let recent = match positions.min() {
+            Some(after) => self.store.recent(source, after, head).await.ok(),
+            None => None,
+        };
+        at.recent.replace(recent);
+        at.scanned.set(Some(head));
+        self.ignored.notify_one();
+    }
+
     /// Reads where a source ends. What was known holds while its appends leave no gap.
     async fn read_head(&self, source: &'static str) -> Result<(), Failure> {
         let at = &self.contexts[source];
@@ -481,6 +676,9 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 at.crowded.set(None);
                 at.doubled.set(at.doubled.get().saturating_sub(1));
                 at.head.set(at.head.get().max(Some(head)));
+                if at.unscanned() {
+                    at.moved.notify_one();
+                }
                 None
             }
             Ok(None) => {
@@ -562,6 +760,12 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         sources.any(|name| self.contexts[name].behind())
     }
 
+    /// Whether it is still to be read which events one of its sources took last.
+    fn unscanned(&self, group: &Group) -> bool {
+        let mut sources = group.members.iter().map(|member| member.source);
+        sources.any(|name| self.contexts[name].unscanned())
+    }
+
     /// Queues a group whose rows or sources call for a turn. One that cannot be read has
     /// its turn too, which only says why.
     fn consider(&self, i: usize) {
@@ -569,7 +773,14 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
         let mut track = self.tracks[i].borrow_mut();
         let track = &mut *track;
         if track.queued {
-            return;
+            track.handles |= self.ahead(i).is_handled();
+            let waits = self.ignoring.borrow().contains(&i);
+            if !waits || self.unscanned(group) || self.to_move(i, track).is_some() {
+                return;
+            }
+            // Something has come that a move does not see to.
+            self.ignoring.borrow_mut().retain(|other| *other != i);
+            track.queued = false;
         }
         if track.refused && self.host.refuses(i).is_none() {
             // What failed because of it has not been tried since.
@@ -597,8 +808,74 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 }
                 return;
             }
+            if self.unscanned(group) {
+                return;
+            }
+            track.handles = self.ahead(i).is_handled();
+            if self.to_move(i, track).is_some() {
+                track.queued = true;
+                self.ignoring.borrow_mut().push_back(i);
+                self.ignored.notify_one();
+                return;
+            }
         }
         self.enqueue(i, track);
+    }
+
+    /// Whether an event the group handles lies past its checkpoints, as last looked at.
+    fn ahead(&self, i: usize) -> Ahead {
+        let group = &self.groups[i].group;
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i);
+        let rows = at.rows.borrow();
+        let stored = place.and_then(|place| rows.get(place));
+        let (Some(stored), Some(heads)) = (stored, self.known_heads(group)) else {
+            return Ahead::Unknown;
+        };
+        let sources = group.members.iter().map(|member| member.source);
+        let recent: Vec<_> = sources
+            .map(|name| self.contexts[name].recent.borrow())
+            .collect();
+        let read = heads.iter().zip(&recent);
+        let members = group.members.iter().zip(&stored.members).zip(read);
+        ahead(members.map(|((member, stored), (head, recent))| Reading {
+            types: member.event_types,
+            position: stored.position.unwrap_or(0),
+            head: *head,
+            recent: recent.as_ref(),
+        }))
+    }
+
+    /// The group's rows as last read and where its checkpoints may go from there, if to move
+    /// them is all that it needs.
+    fn to_move(&self, i: usize, track: &Track) -> Option<(Stored, Vec<i64>)> {
+        let Ahead::Ignored(to) = self.ahead(i) else {
+            return None;
+        };
+        let group = &self.groups[i].group;
+        let at = &self.contexts[group.context];
+        let place = at.groups.iter().position(|group| *group == i)?;
+        let rows = at.rows.borrow();
+        let stored = rows.get(place)?;
+        let heads = self.known_heads(group)?;
+        let may = self.may_move(i, track, stored, &heads);
+        may.then(|| (stored.clone(), to))
+    }
+
+    /// Whether the group's checkpoints are all that a pass would see to. One that failed,
+    /// that another worker or a crash left in any other state, or whose own sessions have
+    /// not been tried for a while has its turn.
+    fn may_move(&self, i: usize, track: &Track, stored: &Stored, heads: &[i64]) -> bool {
+        let group = &self.groups[i].group;
+        let mut members = stored.members.iter().zip(heads);
+        !track.failing
+            && track.recovering.is_none()
+            && track.held_open.is_none()
+            && self.host.refuses(i).is_none()
+            && !pass_due(track.rests_until)
+            && matches!(stored.standing(group), Standing::Serving { .. })
+            && stored.members.iter().all(StoredMember::sound)
+            && members.any(|(member, head)| member.position < Some(*head))
     }
 
     fn rests(&self, i: usize, track: &mut Track, stored: &Stored, heads: &[i64]) -> bool {
@@ -610,9 +887,10 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             // Another step could complete the rebuild only once something has changed.
             return held.stored == *stored
                 && held.stored.held_open(group, heads).is_some()
-                && ms_since(held.at) < crate::decide::IDLE_PASS_INTERVAL_MS;
+                && ms_since(held.at) < IDLE_PASS_INTERVAL_MS;
         }
-        !stored.members.iter().any(|m| m.zero_marker_missing())
+        !track.unready
+            && !stored.members.iter().any(|m| m.zero_marker_missing())
             && track
                 .seen
                 .next(group, stored, heads, pass_due(track.rests_until))
@@ -743,6 +1021,11 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             }
         }
         if next == Next::Rest {
+            if self.tracks[i].borrow().unready {
+                self.make_ready(i, &before, &before)
+                    .await
+                    .map_err(at(Stage::Readiness))?;
+            }
             // Otherwise the read under way says whether it is.
             if !self.behind(group) {
                 self.completed(i, &before);
@@ -784,10 +1067,11 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                         stored: &after,
                         status: &status,
                     })
-                    .await
-                    .map_err(at(Stage::Confirm))?;
+                    .await;
+                // The rows have moved all the same.
+                self.tracks[i].borrow_mut().unready |= !matches!(published, Ok(true));
                 // A receipt of a later lease is there already, or none was written.
-                if !published {
+                if !published.map_err(at(Stage::Confirm))? {
                     return Err((Stage::Confirm, Cause::Refused.into()));
                 }
                 processed
@@ -800,7 +1084,7 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
             track.rests_until = Some(Instant::now() + Duration::from_millis(rest));
         }
         self.completed(i, &after);
-        self.record_ready(group, &after, Some(&before))
+        self.make_ready(i, &after, &before)
             .await
             .map_err(at(Stage::Readiness))?;
         Ok(if processed > 0 {
@@ -822,6 +1106,17 @@ impl<'a, S: Store, H: Host> Schedule<'a, S, H> {
                 outcome: Recovery::Recovered,
             });
         }
+    }
+
+    /// Records every member that is past where `before` had it, or all of them if that has
+    /// failed since it was last done.
+    async fn make_ready(&self, i: usize, now: &Stored, before: &Stored) -> Result<(), Failure> {
+        let unready = std::mem::replace(&mut self.tracks[i].borrow_mut().unready, true);
+        let previous = (!unready).then_some(before);
+        self.record_ready(&self.groups[i].group, now, previous)
+            .await?;
+        self.tracks[i].borrow_mut().unready = false;
+        Ok(())
     }
 
     /// Records every member that is past where `previous` had it.

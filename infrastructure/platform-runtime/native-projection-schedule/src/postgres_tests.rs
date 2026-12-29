@@ -93,9 +93,11 @@ fn rows_are_matched_to_their_groups_by_name() {
             .map(|checkpoint| Member {
                 checkpoint,
                 source: "ordering",
+                event_types: &[],
                 cascade_budget: 0,
             })
             .into(),
+        awaits: &[],
     };
     let started = "2026-12-28 01:02:03+00";
     let good = vec![

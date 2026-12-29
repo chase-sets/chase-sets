@@ -6,6 +6,7 @@ pub mod decide;
 pub mod pace;
 pub mod places;
 pub mod postgres;
+pub mod recent;
 pub mod recovery;
 pub mod schedule;
 pub mod status;
