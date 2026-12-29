@@ -127,6 +127,14 @@ export function listingIdForInventoryDraftRow(importRowId: string): string {
   return importRowId.replace(/^imr_/, "lst_");
 }
 
+/**
+ * The item a row makes when it makes one. A draft for any other item comes from a row that only added to that item,
+ * so what Inventory recorded about its first card need not hold for this row's.
+ */
+export function inventoryItemIdForDraftRow(importRowId: string): string {
+  return importRowId.replace(/^imr_/, "inv_");
+}
+
 export function canonicalInventoryDraftListingIntent(input: unknown): string {
   return canonicalDraftValue(inventoryDraftListingMessageSchema.parse(input));
 }
