@@ -1,7 +1,7 @@
 {
   "dir": "deployables/platform-api/native",
   "holds": "The native platform API host opens a pool for each database its contexts use and hands it to them.",
-  "manifest": "af457bd8cd81687f6dbe2ea70fe00e41e914c0a58fb9f9dea49499b53f4e1a9b",
+  "manifest": "dec41e32d4cd03da0c6ab6f75ea351a45e82f871e56b0871b9fa760032534da3",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-auth-api",
@@ -37,10 +37,10 @@
     "src/native.rs": "2e12740cf344633b0eb110d4ddb8d470fe7c7efedb570b2fbf5e0e6006ff7373",
     "src/observe.rs": "72a5b65b748d94b2316dddd190dbb91645d0f2323d929e2c98b1c77426153f20",
     "src/ownership.rs": "bd784e76e5e0de8d0b46da4c0a69b271975ae2b3f76c5b14c44becd90cec3949",
-    "src/relay.rs": "eda77ccf126be9f3af599ab62bbeec0b802347f6afbf9dc128e1511323f8cf28",
+    "src/relay.rs": "090d7ccb097eb550d9dd073b003b2f43ff3bcd006ae8830e69021077a51067b3",
     "src/wakes.rs": "7442d55ba325dfe4cb612227ad04e9dd861cb4d7d0d54e9b40fd2616edf82013",
     "tests/environments.rs": "52218d77c1c6484e697675ebfaaf3b31920ebbb4bfd1db02ba45194df160f25f",
-    "tests/native.rs": "8f109425f8f150b18b6d38fd5a9add53f150dbbcba166ff21eaa95830feff71e",
+    "tests/native.rs": "ac02e0d4b10c967e5d88898507d109d89c9262af84a18772b49e129045f3bbda",
     "tests/relay.rs": "91e9d3be227aecad4b0af2f7739746cea5005db9a0d55328a918378528bc5a19",
     "tests/wire/mod.rs": "dbe4dee33481fffe979d31881df5f7c198e70fb2a9aface125c9965ace1490b5"
   }
