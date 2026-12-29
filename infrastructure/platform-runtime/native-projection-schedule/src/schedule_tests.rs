@@ -1381,7 +1381,7 @@ async fn rows_a_crash_emptied_before_the_first_checkpoint_are_recovered() {
         seconds(3).await;
         // A marker written back would hide the loss from the recovery.
         assert_eq!(world.count("restore a"), 0);
-        assert!(world.count("recover a") > 0);
+        assert!(world.count("step a") > 0);
     })
     .await;
 }

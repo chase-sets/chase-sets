@@ -110,7 +110,11 @@ fn rows_are_matched_to_their_groups_by_name() {
     let started = "2026-12-28 01:02:03+00";
     let good = vec![
         row("head", "", &["12"]),
-        row("member", "offers:v1", &["-", "-", "-", "-", "0", "0", "false"]),
+        row(
+            "member",
+            "offers:v1",
+            &["-", "-", "-", "-", "0", "0", "false"],
+        ),
         row(
             "member",
             "orders:v1",
