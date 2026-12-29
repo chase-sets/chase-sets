@@ -3000,6 +3000,16 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await expect(label).toHaveCount(1);
   const box = await label.boundingBox();
   assert(box && box.height >= 44 && box.y + box.height <= 844, "the return label is on a phone's first screen");
+  // Once it is back, its seller can say here that something is wrong with it.
+  await as("case_ended_seller");
+  await look([
+    ["support-return-check", "/account/support/sup_back", /\S/],
+    ["support-return-objected", "/account/support/sup_objected", /\S/],
+  ]);
+  await visit(page, "/account/support/sup_back");
+  const report = main.getByRole("button", { name: "Report a problem with the return", exact: true });
+  await expect(report).toHaveCount(1);
+  await expect(main.getByRole("textbox", { name: "What’s wrong with it?", exact: true })).toBeVisible();
   await page.context().close();
 }
 

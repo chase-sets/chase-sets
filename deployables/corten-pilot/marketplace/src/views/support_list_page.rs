@@ -117,7 +117,7 @@ fn window(t: SupportMsg, flow: &SupportFlowSummary) -> String {
 
 /// The page.
 #[component(css)]
-pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListScreen) -> impl Render {
+pub fn SupportListPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a SupportListScreen) -> impl Render {
     let said = &screen.said;
     let opened = screen.ask.opened.as_deref().filter(|o| !o.is_empty());
     let none = screen.buyer.is_empty() && screen.seller.is_empty();
@@ -202,13 +202,13 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
         if !screen.buyer.is_empty() {
             <section class={Section} aria-labelledby="support-buyer-title">
                 <h2 id="support-buyer-title" class={PartTitle {}}>{t.list_buyer_requests()}</h2>
-                <CaseTable t={t} clock={clock} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} now={screen.now} />
+                <CaseTable t={t} p={p} clock={clock} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} now={screen.now} />
             </section>
         }
         if !screen.seller.is_empty() {
             <section class={Section} aria-labelledby="support-seller-title">
                 <h2 id="support-seller-title" class={PartTitle {}}>{t.list_seller_requests()}</h2>
-                <CaseTable t={t} clock={clock} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} now={screen.now} />
+                <CaseTable t={t} p={p} clock={clock} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} now={screen.now} />
             </section>
         }
         <section class={Section} aria-labelledby="support-flows-title">
@@ -244,6 +244,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
 #[component(css = SupportListPage)]
 fn CaseTable<'a>(
     t: SupportMsg,
+    p: Pilot,
     clock: Clock,
     rows: &'a [SupportCaseRow],
     flows: &'a [SupportFlowSummary],
@@ -262,7 +263,7 @@ fn CaseTable<'a>(
             </thead>
             <tbody>
                 for row in rows {
-                    <CaseRow t={t} clock={clock} row={row} flows={flows} role={role} now={now} />
+                    <CaseRow t={t} p={p} clock={clock} row={row} flows={flows} role={role} now={now} />
                 }
             </tbody>
         </table>
@@ -274,6 +275,7 @@ fn CaseTable<'a>(
 #[component(css = SupportListPage)]
 fn CaseRow<'a>(
     t: SupportMsg,
+    p: Pilot,
     clock: Clock,
     row: &'a SupportCaseRow,
     flows: &'a [SupportFlowSummary],
@@ -346,6 +348,9 @@ fn CaseRow<'a>(
                             <EndedReturn t={t} clock={clock} ending={ending} order={&row.order_id} role={role} />
                         } else if let Some(shipping) = &row.return_shipping {
                             <ReturnShippingStatus t={t} clock={clock} shipping={shipping} role={role} />
+                        }
+                        if let Some(by) = row.check_by().filter(|_| role == Role::Seller) {
+                            <p class={(Small, Strong)}>{p.support_check_list_by(&clock.moment(by))}</p>
                         }
                     </div>
                 }

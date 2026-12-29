@@ -5,7 +5,8 @@
 //! the resolution, and the timeline.
 //!
 //! Every form posts to the page with the form's `SubmitKey` as its attempt; while an attempt's
-//! outcome is not known the forms' fieldsets are off. A partial refund's amount shows when the
+//! outcome is not known the forms' fieldsets are off. Once a returned item is back, its seller can say here
+//! that something is wrong with it, though the case is usually closed by then. A partial refund's amount shows when the
 //! response's select picks it (`:has`; without `:has` it always shows) and is corten-ui's
 //! `RequiredWhen`, so with its script the browser requires it for a partial refund and leaves it
 //! out otherwise (todd-skelton/corten#269); the handler still checks it is there. One column on a phone; a key and its value side by side from 40rem.
@@ -27,10 +28,10 @@ use super::{
     },
 };
 use crate::{
-    api::{ReturnShipping, ReturnStage, SupportChecklistItem, SupportOffer, SupportRequest},
+    api::{ReturnCheck, ReturnShipping, ReturnStage, SupportChecklistItem, SupportOffer, SupportRequest},
     app::url,
     clock::Clock,
-    support::{Draft, Moment, Role, SupportInput, SupportScreen, prompt_types, terminal},
+    support::{Draft, Moment, OBJECTION, Role, SupportInput, SupportScreen, prompt_types, terminal},
     text::{Pilot, SupportMsg},
 };
 
@@ -55,6 +56,10 @@ struct OfferDeclineAboutId;
 /// What cancelling a case does, which Cancel case is described by.
 #[derive(Id, Clone, Copy)]
 struct CancelAboutId;
+
+/// What saying that something is wrong with a returned item does, which its button is described by.
+#[derive(Id, Clone, Copy)]
+struct ObjectionAboutId;
 
 /// What the viewer has to do next, by the part of the page it is in.
 #[derive(Clone, Copy)]
@@ -123,7 +128,7 @@ fn next_title(t: SupportMsg, screen: &SupportScreen) -> String {
 }
 
 /// What the last write did (`actionResultMessage`).
-fn result(t: SupportMsg, action: Option<&str>) -> Option<&'static str> {
+fn result(t: SupportMsg, p: Pilot, action: Option<&str>) -> Option<&'static str> {
     Some(match action? {
         "evidence" => t.page_action_result_evidence(),
         "response" => t.page_action_result_response(),
@@ -131,6 +136,7 @@ fn result(t: SupportMsg, action: Option<&str>) -> Option<&'static str> {
         "offerDeclined" => t.page_action_result_offer_declined(),
         "escalated" => t.page_action_result_escalated(),
         "cancelled" => t.page_action_result_cancelled(),
+        "return-condition-disputed" => p.support_check_reported(),
         _ => return None,
     })
 }
@@ -160,7 +166,7 @@ pub fn SupportPending<'a>(t: SupportMsg, p: Pilot, action: Option<&'a str>) -> i
             <h1 class={PageTitle {}}>{p.support_pending_title()}</h1>
         </div>
         <div class={(Callout::SUCCESS, Notices)} role="status">
-            if let Some(done) = result(t, action) {
+            if let Some(done) = result(t, p, action) {
                 <p class={Strong}>{done}</p>
             }
             <p>{p.support_pending()}</p>
@@ -185,7 +191,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     };
     let reference = if request.display_reference.is_empty() { &request.support_request_id } else { &request.display_reference };
     let said = &screen.said;
-    let done = result(t, screen.action.as_deref());
+    let done = result(t, p, screen.action.as_deref());
     let actions = screen.offer_decision || !screen.responses.is_empty() || screen.review;
     html! {
         <header class={(HeadRow {}, Header)}>
@@ -279,7 +285,13 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
             </section>
         }
         if let Some((shipping, stage)) = request.open_return() {
-            <OpenReturn t={t} clock={clock} request={request} shipping={shipping} stage={stage} role={screen.viewer_role} />
+            <OpenReturn t={t} p={p} clock={clock} screen={screen} shipping={shipping} stage={stage} />
+        }
+        if screen.objection {
+            <section class={Section} aria-labelledby="support-objection-title">
+                <h2 id="support-objection-title" class={PartTitle {}}>{p.support_check_title()}</h2>
+                <ObjectionForm p={p} screen={screen} />
+            </section>
         }
         <section class={Section} aria-labelledby="support-overview-title">
             <h2 id="support-overview-title" class={PartTitle {}}>{t.page_overview_title()}</h2>
@@ -399,13 +411,15 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
 #[component(css = SupportPage)]
 fn OpenReturn<'a>(
     t: SupportMsg,
+    p: Pilot,
     clock: Clock,
-    request: &'a SupportRequest,
+    screen: &'a SupportScreen,
     shipping: &'a ReturnShipping,
     stage: ReturnStage,
-    role: Role,
 ) -> impl Render {
-    let buyer = role == Role::Buyer;
+    let request = &screen.request;
+    let buyer = screen.viewer_role == Role::Buyer;
+    let acts = screen.objection || buyer && stage == ReturnStage::ToSend;
     let title = match (stage, buyer) {
         (ReturnStage::MakingLabel, true) => t.shipping_buyer_making(),
         (ReturnStage::MakingLabel, false) => t.shipping_seller_making(),
@@ -416,14 +430,28 @@ fn OpenReturn<'a>(
     };
     let ship_by = shipping.ship_by_deadline_at.as_deref().filter(|_| stage == ReturnStage::ToSend).map(|at| clock.moment(at));
     let label = shipping.label_document_url.as_deref().filter(|_| buyer && stage == ReturnStage::ToSend);
+    let check_by = request.return_refund_release_due_at.as_deref().map(|at| clock.moment(at));
+    // What the refund waits for once the item is back.
+    let check = match (request.return_check(), buyer, &check_by) {
+        (Some(ReturnCheck::Disputed), true, _) => Some(p.support_check_buyer_reported().to_owned()),
+        (Some(ReturnCheck::Disputed), false, _) => Some(p.support_check_seller_reported().to_owned()),
+        (Some(ReturnCheck::Open), true, Some(by)) if !screen.check_late => Some(p.support_check_buyer_by(by).to_string()),
+        (Some(ReturnCheck::Open), false, Some(_)) if !screen.check_late => Some(p.support_check_about().to_owned()),
+        _ => None,
+    };
     html! {
-        <section
-            class={(if buyer && stage == ReturnStage::ToSend { Callout::WARNING } else { Callout::INFO }, Next)}
-            aria-labelledby="support-return-title"
-        >
+        <section class={(if acts { Callout::WARNING } else { Callout::INFO }, Next)} aria-labelledby="support-return-title">
             <h2 id="support-return-title" class={PartTitle {}}>{title}</h2>
             if let Some(by) = &ship_by {
                 <p class={Strong}>if buyer { {t.shipping_buyer_ship_by(by)} } else { {t.shipping_seller_ship_by(by)} }</p>
+            }
+            if let Some(by) = check_by.as_ref().filter(|_| screen.objection) {
+                <p class={Strong}>
+                    if screen.check_late { {p.support_check_late(by)} } else { {p.support_check_by(by)} }
+                </p>
+            }
+            if let Some(check) = &check {
+                <p>{check}</p>
             }
             if stage == ReturnStage::MakingLabel {
                 <p>{if buyer { t.shipping_buyer_making_about() } else { t.remedy_next_action_none() }}</p>
@@ -434,7 +462,7 @@ fn OpenReturn<'a>(
             if let Some(tracking) = &shipping.tracking_identifier {
                 <p>{t.shipping_tracking(tracking)}</p>
             }
-            if buyer && stage != ReturnStage::MakingLabel {
+            if buyer && stage != ReturnStage::MakingLabel && check.is_none() {
                 <p>{request.customer_remedy_status.as_ref().map_or(t.shipping_buyer_refund_after(), |s| refund_timing(t, s))}</p>
             }
             if stage != ReturnStage::MakingLabel {
@@ -647,6 +675,36 @@ fn CancelForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
                 <div class={End}>
                     <button type="submit" class={destructive()} aria-describedby={CancelAboutId}>
                         {t.page_cancel_submit()}
+                    </button>
+                </div>
+            </fieldset>
+        </form>
+    }
+}
+
+/// The seller's word that something is wrong with the item the buyer returned: what it is.
+#[component(css = SupportPage)]
+fn ObjectionForm<'a>(p: Pilot, screen: &'a SupportScreen) -> impl Render {
+    let f = SupportInput::FIELDS;
+    let reason = draft(screen, OBJECTION).map_or("", |d| d.reason.as_str());
+    html! {
+        <form
+            class={(Card, Form)}
+            method="post"
+            action={url::SupportCase { id: &screen.request.support_request_id, place: Default::default() }}
+        >
+            <fieldset class={Plain} disabled={!screen.writes()}>
+                <p id={ObjectionAboutId} class={Muted}>{p.support_check_description()}</p>
+                <input type="hidden" name={f.intent} value={OBJECTION}>
+                <input type="hidden" name={f.account} value={&screen.account}>
+                {SubmitKey::field(f.attempt)}
+                <label class={Field}>
+                    <span class={Label}>{p.support_check_reason()}</span>
+                    <textarea name={f.reason} rows="3" required maxlength="4000">{reason}</textarea>
+                </label>
+                <div class={End}>
+                    <button type="submit" class={outline()} aria-describedby={ObjectionAboutId}>
+                        {p.support_check_submit()}
                     </button>
                 </div>
             </fieldset>

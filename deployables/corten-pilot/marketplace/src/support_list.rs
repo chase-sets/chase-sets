@@ -333,7 +333,7 @@ pub(crate) async fn page(
 fn draw(req: &Req, viewer: &Viewer, screen: SupportListScreen, status: StatusCode) -> HtmlResult {
     let clock = Clock::of(req);
     let t: SupportMsg = req.t();
-    let view = html! { <views::SupportListPage t={t} clock={clock} screen={&screen} /> };
+    let view = html! { <views::SupportListPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.list_route_support_marketplace()} head={()}>{view}</Layout>
     };

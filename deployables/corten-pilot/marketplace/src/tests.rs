@@ -31684,6 +31684,10 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
         "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
         "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
         "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        "sup_overdue" => ("delivered", "ready", "awaiting-return-inspection"),
+        "sup_objected" => ("delivered", "ready", "return-condition-disputed"),
+        // Support recorded its delivery, so its carrier's own word is an old one.
+        "sup_unscanned" => ("expired", "ready", "awaiting-return-inspection"),
         "sup_refunded" => ("delivered", "ready", "return-refund-released"),
         _ => return None,
     };
@@ -31692,6 +31696,11 @@ fn live_return(id: &str, buyer: bool) -> Option<Value> {
     row["case_presentation"] = json!("decision-made");
     row["flow"]["title"] = json!("Product arrived damaged");
     row["return_refund_gate_status"] = json!(gate);
+    row["return_refund_release_due_at"] = match id {
+        "sup_back" | "sup_objected" | "sup_unscanned" => json!("2099-01-25 00:00:00+00"),
+        "sup_overdue" => json!("2026-01-25 00:00:00+00"),
+        _ => Value::Null,
+    };
     row["returnEnding"] = Value::Null;
     let shipping = &mut row["return_shipping"];
     shipping["status"] = json!(status);
@@ -31926,8 +31935,8 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         ),
         (
             "sup_back",
-            ["The item is back", "We send your refund once it&#39;s back and the checks are done."],
-            ["The item is back", "Tracking: 9400TEST"],
+            ["The item is back", "The seller can check it until Jan 25, 2099, 12:00 AM UTC. We send your refund after that"],
+            ["The item is back", "Check it by Jan 25, 2099, 12:00 AM UTC."],
         ),
     ] {
         for (session, told) in [("case_ended", buyer_told), ("case_ended_seller", seller_told)] {
@@ -31952,6 +31961,54 @@ async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
         assert!(!shown.contains("The item is back") && !shown.contains("Waiting for the item"), "{shown}");
         assert!(shown.contains("The order page shows the refund as it goes through."), "{shown}");
     }
+}
+
+/// The case is usually closed when the item is back, so the seller's say about it comes from what the refund
+/// waits for and not from the case's status or its policy.
+#[tokio::test]
+async fn a_seller_says_what_is_wrong_with_a_returned_item_until_its_refund_goes_out() {
+    let pilot = Pilot::new().await;
+    let case = async |id: &str, session: &str| {
+        let (status, _, html) = pilot.send(get(&format!("{SUPPORT_LIST}/{id}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    let offered = |html: &str| html.contains(r#"value="return-condition-dispute""#);
+    for id in ["sup_back", "sup_unscanned", "sup_overdue"] {
+        let html = case(id, "case_ended_seller").await;
+        assert!(offered(&html) && text(&html).contains("The item is back"), "{id}: {html}");
+        assert!(!offered(&case(id, "case_ended").await), "{id}: the buyer has no say in it");
+    }
+    assert!(text(&case("sup_overdue", "case_ended_seller").await).contains("You had until Jan 25, 2026, 12:00 AM UTC to check it."));
+    for id in ["sup_moving", "sup_objected", "sup_refunded"] {
+        assert!(!offered(&case(id, "case_ended_seller").await), "{id}");
+    }
+    // Once it is said, both know what the refund waits for.
+    let seller = text(&case("sup_objected", "case_ended_seller").await);
+    assert!(seller.contains("You told us something is wrong with it."), "{seller}");
+    let buyer = text(&case("sup_objected", "case_ended").await);
+    assert!(buyer.contains("your refund waits until then") && !buyer.contains("We send your refund"), "{buyer}");
+
+    let at = format!("{SUPPORT_LIST}/sup_back");
+    let form = |reason: &str| format!("intent=return-condition-dispute&account=acc_case_seller&attempt={ATTEMPT}&reason={reason}");
+    let (status, _, html) = pilot.send(post(&at, "case_ended_seller", &form("+"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains("Enter a reason."), "{html}");
+    let (status, _, _) = pilot.send(post(&at, "case_ended", &form("Not+mine").replace("seller", "buyer"), false)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a buyer's hand-made post is not sent");
+    assert!(support_writes(&pilot).is_empty(), "nothing was sent");
+
+    let (status, headers, html) = pilot.send(post(&at, "case_ended_seller", &form("+The+corner+is+bent.+"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(to.starts_with(&format!("{at}?action=return-condition-disputed&after_write=")), "{to}");
+    let (path, body, attempt, hash) = support_writes(&pilot).pop().unwrap();
+    assert_eq!(path, "/api/marketplace/support-requests/sup_back/return-condition-dispute");
+    assert_eq!((body, attempt.as_str()), (json!({ "reason": "The corner is bent." }), ATTEMPT));
+    let canonical = r#"{"version":1,"actionKind":"return-condition-dispute","payload":{"reason":"The corner is bent."}}"#;
+    assert_eq!(hash, crate::support::hash(canonical));
+    let (_, _, html) = pilot.send(get(&to, Some("case_ended_seller"))).await;
+    assert!(html.contains("Your report is saved."), "{html}");
 }
 
 #[tokio::test]

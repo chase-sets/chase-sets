@@ -30,7 +30,7 @@ use crate::{
     support::requests::{
         ActionForm, ActionOffer, Activity, ActivityKind, CaseAction, Detail, EffectOffer, Offer, PRIORITIES, QueueScreen,
         REMEDY_KINDS, RESPONSE_TYPES, RETURN_DIRECTIVES, Reason, Remedy, RemedyDraft, RemedyEffect, RemedyOffer, RemedyPreview,
-        RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
+        RemedyWorkflow, ReturnEnding, ReturnGate, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
     views::{Pager, small, toned, toned_by_name},
@@ -39,6 +39,14 @@ use crate::{
 /// The sheet's title, which names it.
 #[derive(Id)]
 pub struct RequestSheetTitleId;
+
+/// What releasing a return's refund does, which its button is described by.
+#[derive(Id, Clone, Copy)]
+struct ReleaseAboutId;
+
+/// What the day a returned item came back starts, which its field is described by.
+#[derive(Id, Clone, Copy)]
+struct ArrivedHintId;
 
 /// A status's words (the queue's tab labels), else the status as it is.
 pub fn status(t: Sup, value: &str) -> String {
@@ -94,7 +102,7 @@ fn resolution(t: Sup, value: &str) -> &'static str {
 }
 
 /// What was just done, as the sheet says it.
-fn done(t: Sup, action: &str) -> Option<&'static str> {
+fn done(t: Sup, p: Pilot, action: &str) -> Option<&'static str> {
     Some(match action {
         "note" => t.ops_action_result_note(),
         "response" => t.ops_action_result_response(),
@@ -102,6 +110,8 @@ fn done(t: Sup, action: &str) -> Option<&'static str> {
         "resolve" => t.ops_action_result_resolve(),
         "close" => t.ops_action_result_close(),
         "cancel" => t.ops_action_result_cancel(),
+        "return-recorded" => p.support_return_arrived(),
+        "return-refund-released" => p.support_return_released(),
         "remedy-proposed" => t.ops_remedy_action_proposed(),
         "remedy-approved" => t.ops_remedy_action_approved(),
         "remedy-retry-requested" => t.ops_remedy_action_retry_requested(),
@@ -457,7 +467,7 @@ fn RequestSheet<'a>(
                 </div>
                 <a ref={back} class={Close} href={&close} aria-label={t.ops_drawer_close()}>"×"</a>
             </header>
-            if let Some(words) = screen.action.as_deref().and_then(|a| done(t, a)) {
+            if let Some(words) = screen.action.as_deref().and_then(|a| done(t, p, a)) {
                 <p class={(Callout::SUCCESS, CalloutApart {})} role="status">{words}</p>
             }
             if screen.catching_up {
@@ -523,6 +533,7 @@ fn RequestSheet<'a>(
                     </div>
                 }
             </dl>
+            <ReturnedItem t={t} p={p} detail={detail} href={&action} now={now} />
             if detail.adjudicating() {
                 <Adjudication t={t} detail={detail} />
             }
@@ -593,6 +604,28 @@ fn RequestSheet<'a>(
                     <p class={Muted}>{t.ops_full_case_description()}</p>
                     <CaseContext t={t} detail={detail} />
                 </Fold>
+                if detail.return_gate() == Some(ReturnGate::Delivery) {
+                    let typed = screen.typed.as_ref().filter(|form| form.intent == "record-return");
+                    <Fold title={p.support_return_arrived_title()} note={None} open={typed.is_some()}>
+                        <p class={Muted}>{p.support_return_arrived_about()}</p>
+                        <div class={Card}>
+                            <form class={Form} method="post" action={&action}>
+                                <input type="hidden" name={ActionForm::FIELDS.intent} value="record-return">
+                                <label class={Field}>
+                                    <span>{p.support_return_arrived_on()}</span>
+                                    <input
+                                        type="date"
+                                        name={ActionForm::FIELDS.arrived_on}
+                                        value={typed.map_or("", |form| form.arrived_on.as_str())}
+                                        aria-describedby={ArrivedHintId}
+                                    >
+                                </label>
+                                <p id={ArrivedHintId} class={Small}>{p.support_return_arrived_hint()}</p>
+                                <button type="submit" class={outline()}>{p.support_return_arrived_submit()}</button>
+                            </form>
+                        </div>
+                    </Fold>
+                }
                 <Fold title={t.ops_other_actions()} note={None} open={screen.refusal.is_some()}>
                     <p class={Muted}>{t.ops_other_actions_description()}</p>
                     <OtherActions
@@ -1302,6 +1335,39 @@ fn CaseContext<'a>(t: Sup, detail: &'a Detail) -> impl Render {
                     </li>
                 }
             </ul>
+        }
+    }
+}
+
+/// A returned item the refund waits on: how long its seller has, or that they reported a problem with it, and
+/// Release the refund. The form names no amount, as the decision has it.
+#[component(css = RequestsPage)]
+fn ReturnedItem<'a>(t: Sup, p: Pilot, detail: &'a Detail, href: &'a str, now: SystemTime) -> impl Render {
+    let gate = detail.return_gate().filter(|gate| *gate != ReturnGate::Delivery);
+    let due = detail.return_refund_release_due_at.as_deref();
+    let late = due.and_then(parse_timestamp).is_some_and(|at| at <= now);
+    html! {
+        if let Some(gate) = gate {
+            <section class={Part}>
+                <h3 class={SubTitle {}}>{p.support_return_title()}</h3>
+                <div class={Card}>
+                    match gate {
+                        ReturnGate::Disputed => {
+                            <p>{p.support_return_disputed(&when(t, detail.return_condition_disputed_at.as_deref()))}</p>
+                            <p>{p.support_return_disputed_reason()}</p>
+                        }
+                        _ if late => { <p>{p.support_return_overdue(&when(t, due))}</p> }
+                        _ => { <p>{p.support_return_waiting(&when(t, due))}</p> }
+                    }
+                    <form class={Form} method="post" action={href}>
+                        <input type="hidden" name={ActionForm::FIELDS.intent} value="release-return-refund">
+                        <p id={ReleaseAboutId} class={Muted}>{p.support_return_release_about()}</p>
+                        <button type="submit" class={outline()} aria-describedby={ReleaseAboutId}>
+                            {p.support_return_release()}
+                        </button>
+                    </form>
+                </div>
+            </section>
         }
     }
 }

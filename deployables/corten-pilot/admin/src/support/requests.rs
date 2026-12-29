@@ -476,7 +476,25 @@ pub struct Detail {
     pub return_shipping: Option<ReturnShipping>,
     #[serde(default, rename = "returnEnding")]
     pub return_ending: Option<ReturnEnding>,
+    /// What the refund of a return waits for (`ReturnGate`).
+    #[serde(default)]
+    pub return_refund_gate_status: Option<String>,
+    #[serde(default)]
+    pub return_refund_release_due_at: Option<String>,
+    #[serde(default)]
+    pub return_condition_disputed_at: Option<String>,
     pub flow: Flow,
+}
+
+/// What the refund of a return waits for, while support can do something about it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnGate {
+    /// The item, whose delivery the carrier normally reports.
+    Delivery,
+    /// The seller's time to check it.
+    Inspection,
+    /// Support: the seller reported a problem with it.
+    Disputed,
 }
 
 /// A return the refund waited for that ended without the item (`SupportOperationsReturnEnding`).
@@ -684,6 +702,16 @@ impl Detail {
     /// Whether the sheet shows the adjudication comparison.
     pub fn adjudicating(&self) -> bool {
         !self.terminal() && (self.row.contested == Some(true) || self.row.status == "ready-for-support")
+    }
+
+    /// What the refund waits for. The case itself is usually closed by then, so its status does not say.
+    pub fn return_gate(&self) -> Option<ReturnGate> {
+        match self.return_refund_gate_status.as_deref()? {
+            "awaiting-return-delivery" => Some(ReturnGate::Delivery),
+            "awaiting-return-inspection" => Some(ReturnGate::Inspection),
+            "return-condition-disputed" => Some(ReturnGate::Disputed),
+            _ => None,
+        }
     }
 
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).
@@ -1050,9 +1078,27 @@ pub struct ActionForm {
     pub idempotency_key: String,
     pub remedy_id: String,
     pub effect: String,
+    /// The day a returned item came back, empty for today.
+    pub arrived_on: String,
 }
 
 impl ActionForm {
+    /// When a returned item came back, as the API takes it: none for today, which is now, and noon UTC on an
+    /// earlier day. A day to come, or no day, is not one.
+    fn arrival(&self, now: SystemTime) -> Result<Option<String>, ()> {
+        let typed = self.arrived_on.trim();
+        if typed.is_empty() {
+            return Ok(None);
+        }
+        let day: jiff::civil::Date = typed.parse().map_err(|_| ())?;
+        let today = jiff::Timestamp::try_from(now).map_err(|_| ())?.to_zoned(jiff::tz::TimeZone::UTC).date();
+        match day.cmp(&today) {
+            std::cmp::Ordering::Less => Ok(Some(format!("{day}T12:00:00.000Z"))),
+            std::cmp::Ordering::Equal => Ok(None),
+            std::cmp::Ordering::Greater => Err(()),
+        }
+    }
+
     /// A decision that names an amount and is not a partial refund. A full refund or a return has its own
     /// amount, so one typed beside it says two things.
     fn mistakes_amount(&self) -> bool {
@@ -1092,6 +1138,11 @@ impl ActionForm {
                     "resolve",
                 )
             }
+            "record-return" => {
+                let body = self.arrival(SystemTime::now()).ok()?.map_or_else(|| json!({}), |at| json!({ "deliveredAt": at }));
+                (format!("{at}/return-delivery"), body, "return-recorded")
+            }
+            "release-return-refund" => (format!("{at}/return-refund/release"), json!({}), "return-refund-released"),
             "close" => (format!("{at}/close"), json!({}), "close"),
             "cancel" => (format!("{at}/cancel"), json!({ "reason": self.reason }), "cancel"),
             "propose-remedy" => (format!("{at}/remedy-proposals"), self.remedy_body(), "remedy-proposed"),
@@ -1205,9 +1256,16 @@ async fn act(
         };
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, status).await;
     }
-    if form.mistakes_amount() {
-        let p: Pilot = req.t();
-        let refusal = Some(p.support_decision_amount_only_partial().to_owned());
+    let p: Pilot = req.t();
+    let mistake = if form.mistakes_amount() {
+        Some(p.support_decision_amount_only_partial())
+    } else if form.intent == "record-return" && form.arrival(SystemTime::now()).is_err() {
+        Some(p.support_return_arrived_invalid())
+    } else {
+        None
+    };
+    if let Some(mistake) = mistake {
+        let refusal = Some(mistake.to_owned());
         let shown = Shown { selected: Some(id), refusal, typed: Some(form), ..Shown::default() };
         return draw(&req, &staff.viewer, &config, &headers, filters, shown, StatusCode::UNPROCESSABLE_ENTITY).await;
     }
