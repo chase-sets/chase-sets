@@ -1206,8 +1206,9 @@ fn registered(under: &str, code: &str) -> Vec<String> {
     }
     let methods = ["get", "post", "put", "patch", "delete"].into_iter();
     let routes = methods.flat_map(|method| {
-        let routes = code.split(&format!("app.{method}(")).skip(1);
-        routes.map(move |rest| (method, rest)).collect::<Vec<_>>()
+        let begins = format!("app.{method}(");
+        let routes = code.split(begins.as_str()).skip(1);
+        routes.map(|rest| (method, rest)).collect::<Vec<_>>()
     });
     routes
         .map(|(method, rest)| {
