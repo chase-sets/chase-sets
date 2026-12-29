@@ -464,13 +464,17 @@ mod tests {
         if let Some((name, value)) = owner {
             headers.insert(name, HeaderValue::from_static(value));
         }
+        let path = rule.path.replace("{attemptId}", ATTEMPT_ID);
+        let body =
+            json!({ "attemptId": ATTEMPT_ID, "lines": [{}], "commands": [{ "type": "add" }] });
+        let body = async move { Ok(body.to_string().into()) };
         let query = format!("kind={kind}&target=session&requestHash={}", "a".repeat(64));
         let call = Call {
             caller: Some(caller),
-            params: rule.params(&rule.path.replace("{attemptId}", ATTEMPT_ID)),
+            params: rule.params(&path.replace("{lineId}", "cli_1")),
             query: Query::parse(Some(&query)),
             headers,
-            body: Body::empty(),
+            body: Body::new(body),
             trace: None,
             commits: Commits::default(),
         };
