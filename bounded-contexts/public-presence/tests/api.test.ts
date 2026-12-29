@@ -942,7 +942,7 @@ describe("public presence API", () => {
     quiet.mockRestore();
   });
 
-  it.each([
+  it.each<[body: Record<string, unknown>, message: string]>([
     [{ title: " " }, "Promo bar title is required."],
     [{ title: { toString: 1 } }, "Promo bar title is required."],
     [{ title: "a", startsAt: "soon" }, "Promo bar dates must be valid dates with a time zone."],
@@ -953,19 +953,16 @@ describe("public presence API", () => {
       "Promo bar end date must be after the start date.",
     ],
     [{ title: "a", href: "browse" }, "Promo bar links must be internal paths or HTTPS URLs."],
-    ...[2 ** 31, "-2147483649", 1e21, { toString: 1 }].map(
-      (displayOrder) =>
-        [
-          { title: "a", displayOrder },
-          "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.",
-        ] as const,
-    ),
+    ...[2 ** 31, "-2147483649", 1e21, { toString: 1 }].map((displayOrder): [Record<string, unknown>, string] => [
+      { title: "a", displayOrder },
+      "Promo bar display order must be a number from -2,147,483,648 to 2,147,483,647.",
+    ]),
     ...[
       { title: "a\0b" },
       { title: "a", description: "\0" },
       { title: "a", href: "/a\0" },
       { title: "a", linkLabel: "a\0" },
-    ].map((body) => [body, "Promo bar texts must not hold a null character."] as const),
+    ].map((body): [Record<string, unknown>, string] => [body, "Promo bar texts must not hold a null character."]),
   ])("refuses the promo bar message %j before the database", async (body, message) => {
     const query = vi.fn();
     const app = adminPromoBarAppFor(createPromoBarRuntime({ query } as never));
