@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/catalog/support/authoring-support/catalog-api",
-  "holds": "The native Catalog authoring routes append to the streams of Dimensions, Fields, Components, Blueprints, Categories, Catalog items, display templates, reference data, product contents, other names and provider scope mappings, read their pages, write the rows of the product contents they change, store the display identity of an item they publish, and take the lease under which a set gets its key.",
+  "holds": "The native Catalog authoring routes append to the streams of Dimensions, Fields, Components, Blueprints, Categories, Catalog items, display templates, reference data, product contents, other names and provider scope mappings, read their pages, write the rows of the product contents they change, store the display identity of an item they publish, mark a proposed set as accepted, and take the lease under which a set gets its key.",
   "manifest": "23a9f75f0afcaa5b9555ca4426f944a3986d93257b7e988945181ca6578b1054",
   "through": [
     "chase-sets-api-mounts",

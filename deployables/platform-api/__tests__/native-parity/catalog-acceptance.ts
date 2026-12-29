@@ -207,7 +207,10 @@ export async function created(bench: Bench) {
     for (const [name, more] of [
       ["its code", { official_set_code: "FIRST 1" }],
       ["its name", { name: "the first: chapter!" }],
-      ["its code from a provider", { evidence: { a: { externalId: "first-1" }, b: { externalId: 1 }, c: ["first-1"] } }],
+      [
+        "its code from a provider",
+        { evidence: { a: { externalId: "first-1" }, b: { externalId: 1 }, c: ["first-1"] } },
+      ],
       ["its id", { evidence: { a: { externalId: recordOf(first) } } }],
       ["its name and another's code", { name: "The First Chapter", official_set_code: "third3" }],
     ] as const)
@@ -500,9 +503,9 @@ export async function overtaken(bench: Bench) {
   await atOnce(bench, "one new set many times", [200], asks);
   const { rows } = await databases
     .on("native", "catalog")
-    .query<{ events: number }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1", [
-      historyOf(recordOf(raced)),
-    ]);
+    .query<{
+      events: number;
+    }>("SELECT count(*)::int AS events FROM event_store_events WHERE stream_id = $1", [historyOf(recordOf(raced))]);
   compare.note("events of one new set", rows[0]!.events === 2 ? null : `are ${rows[0]!.events}`);
   await compare.alone("the new set on the other side", "typescript", asks[0]!, "front", 200);
   await compare.same("the new set at last", 200, asks[0]!);
