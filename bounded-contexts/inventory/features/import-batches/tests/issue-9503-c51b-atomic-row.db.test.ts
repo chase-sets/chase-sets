@@ -1532,6 +1532,222 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         expect(await totals()).toEqual([]);
       });
 
+      describe("and whose rows kept their certificates", () => {
+        const options = [
+          { dimensionId: "form", optionId: "graded" },
+          { dimensionId: "company", optionId: "psa" },
+          { dimensionId: "grade", optionId: "10" },
+        ];
+        beforeEach(async () => {
+          const dimension = (dimensionId: string, dimensionName: string, ...labels: string[]) => ({
+            dimensionId,
+            dimensionName,
+            required: true,
+            appliesWhen: [],
+            allowedOptions: labels.map((label) => ({
+              optionId: label.toLowerCase(),
+              code: label.toLowerCase(),
+              label,
+            })),
+          });
+          const dimensions = [
+            dimension("form", "Form", "Graded"),
+            dimension("company", "Grading Company", "PSA", "CGC"),
+            dimension("grade", "Grade", "10"),
+          ];
+          await pools.inventory.query(
+            "UPDATE inventory_catalog_items SET product_schema = $2::jsonb WHERE catalog_item_id = $1",
+            [
+              card,
+              JSON.stringify({
+                canonicalDimensionOrder: dimensions.map(({ dimensionId, dimensionName }) => ({
+                  dimensionId,
+                  dimensionName,
+                })),
+                dimensions,
+              }),
+            ],
+          );
+          await pools.inventory.query(
+            "UPDATE inventory_catalog_external_product_references SET selected_options = $1::jsonb",
+            [JSON.stringify(options)],
+          );
+        });
+
+        /** Checks a file and stores each row's grader and number with it, as a later release does. */
+        async function checkCards(
+          inventory: Inventory,
+          rows: Parameters<typeof slabs>[0],
+          mode: "add" | "replace" = "add",
+          grader = "PSA",
+        ) {
+          const checked = await checkFile(inventory, "ebay-csv", slabs(rows), mode);
+          expect(checked.rows.map((row) => row.validation_errors)).toEqual(rows.map(() => []));
+          for (const [index, [, , certificate]] of rows.entries())
+            await pools.inventory.query(
+              "UPDATE inventory_import_batch_rows SET raw_row = raw_row || $2::jsonb WHERE row_id = $1",
+              [checked.rows[index]!.row_id, JSON.stringify({ ebayGrader: grader, ebayCertificate: certificate })],
+            );
+          return checked.batch_id;
+        }
+        const cards = async () =>
+          (
+            await pools.inventory.query<{ company: string; number: string | null; total: number }>(
+              `SELECT graded_card->>'gradingCompany' AS company, graded_card->>'certificationNumber' AS number,
+                 total_quantity AS total
+               FROM inventory_items WHERE catalog_catalog_item_id = $1 ORDER BY created_at, item_id`,
+              [card],
+            )
+          ).rows.map(({ company, number, total }) => [company, number, total]);
+        const drafts = async () =>
+          (await pools.inventory.query("SELECT 1 FROM inventory_import_draft_listing_outbox")).rows.length;
+        const byHand = (inventory: Inventory, certificationNumber: string) =>
+          inventory.items.createItem(
+            {
+              accountId,
+              catalogItemId: card,
+              selectedOptions: options,
+              certificationNumber,
+              storageLocationId: "loc_c51b_synthetic",
+              totalQuantity: 1,
+            },
+            withInventoryMutationAttempt(context, randomUUID()),
+          );
+        const inUse = (certificate: string) =>
+          `PSA certification number ${certificate} is already in your inventory. This row was not imported, and nothing was added for it.`;
+
+        it("keeps each number, and refuses only the cards still in stock when the file comes again", async () => {
+          const inventory = createInventoryServices(pools.inventory);
+          await importChecked(
+            inventory,
+            await checkCards(
+              inventory,
+              [
+                [1, 1, "#0011 1111", "9.00"],
+                [2, 1, "22222222", "9.00"],
+              ],
+              "add",
+              "Professional Sports Authenticator (PSA)",
+            ),
+          );
+          expect(await cards()).toEqual([
+            ["PSA", "00111111", 1],
+            ["PSA", "22222222", 1],
+          ]);
+          expect(await drafts()).toBe(2);
+          const [sold] = (
+            await pools.inventory.query<{ item_id: string }>(
+              "SELECT item_id FROM inventory_items WHERE graded_card->>'certificationNumber' = '22222222'",
+            )
+          ).rows;
+          await inventory.items.adjustItem(
+            { accountId, itemId: sold!.item_id, quantityDelta: -1, reason: "Sold", reasonCode: "correction" },
+            withInventoryMutationAttempt(context, randomUUID()),
+          );
+          // The stock list still shows the sold card, and only the item's own events know better.
+          const again = await importChecked(
+            inventory,
+            await checkCards(inventory, [
+              [1, 1, "00111111", "9.00"],
+              [2, 1, "22222222", "9.00"],
+              [3, 1, "33333333", "9.00"],
+            ]),
+          );
+          expect(again.rows).toMatchObject([
+            { status: "rejected", validation_errors: [inUse("00111111")], committed_inventory_item_id: null },
+            { status: "committed", validation_errors: [] },
+            { status: "committed", validation_errors: [] },
+          ]);
+          expect(await cards()).toEqual([
+            ["PSA", "00111111", 1],
+            ["PSA", "22222222", 0],
+            ["PSA", "22222222", 1],
+            ["PSA", "33333333", 1],
+          ]);
+          expect(await drafts()).toBe(4);
+        });
+
+        it("MEASURE queries a row", async () => {
+          let queries = 0;
+          const counted = countQueries(pools.inventory, () => { queries += 1; });
+          const inventory = createInventoryServices(counted);
+          await pools.inventory.query("INSERT INTO inventory_catalog_items (catalog_item_id, status) SELECT 'cat_m' || n, 'active' FROM generate_series(1,9) n");
+          await pools.inventory.query("INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id, selected_options) SELECT 'ebay', 'listing:' || n, 'cat_slab', $1::jsonb FROM generate_series(5,9) n", [JSON.stringify(options)]);
+          const run = async (name: string, batch: (n: number) => Promise<string>) => {
+            const used: number[] = [];
+            for (const n of [1, 3]) {
+              const batchId = await batch(n);
+              await commitRows(inventory, batchId);
+              queries = 0;
+              await inventory.importBatches.processNextImportBatchJob(claim);
+              used.push(queries);
+              await drainInventory(inventory);
+            }
+            console.log("MEASURED", name, "per row", (used[1]! - used[0]!) / 2, "from", used.join(" and "));
+          };
+          const plain = (from: number) => async (n: number) =>
+            (await checkFile(inventory, "native-csv", ["catalogItemId,totalQuantity", ...Array.from({ length: n }, (_, i) => "cat_m" + (from + n + i) + ",1")].join("\n"), "add")).batch_id;
+          await run("new ungraded item", plain(0));
+          await run("raise of an item", plain(0));
+          await run("slab without a stored number", async (n) => (await checkFile(inventory, "ebay-csv", slabs(Array.from({ length: n }, (_, i) => [n + i, 1, "77" + n + i] as const)), "add")).batch_id);
+          await run("slab with a stored number", (n) => checkCards(inventory, Array.from({ length: n }, (_, i) => [n + i, 1, "88" + n + i] as const)));
+        });
+
+        it("keeps no number when the file names another grading company than the card's options", async () => {
+          const inventory = createInventoryServices(pools.inventory);
+          await importChecked(inventory, await checkCards(inventory, [[1, 1, "11111111"]], "add", "CGC Cards"));
+          expect(await cards()).toEqual([["PSA", null, 1]]);
+          expect((await pools.inventory.query("SELECT 1 FROM inventory_certificate_holders")).rows).toEqual([]);
+        });
+
+        it("leaves one item when an import and a card added by hand run at the same moment", async () => {
+          const inventory = createInventoryServices(pools.inventory);
+          for (const certificate of ["500", "501", "502", "503"]) {
+            const batchId = await checkCards(inventory, [[1, 1, certificate]]);
+            const { jobId } = await commitRows(inventory, batchId);
+            const [imported, added] = await Promise.allSettled([
+              inventory.importBatches.processNextImportBatchJob(claim),
+              byHand(inventory, "# " + certificate),
+            ]);
+            expect(imported.status).toBe("fulfilled");
+            expect((await inventory.importBatches.getImportBatchJob(jobId))?.status).toBe("completed");
+            await drainInventory(inventory);
+            const [row] = (await inventory.importBatches.getBatch(batchId, accountId))!.rows;
+            if (added.status === "fulfilled")
+              expect(row).toMatchObject({ status: "rejected", validation_errors: [inUse(certificate)] });
+            else {
+              expect(String(added.reason)).toContain("is already in your inventory.");
+              expect(row).toMatchObject({ status: "committed" });
+            }
+            const holding = await pools.inventory.query(
+              "SELECT 1 FROM inventory_items WHERE total_quantity > 0 AND graded_card->>'certificationNumber' LIKE '%' || $1",
+              [certificate],
+            );
+            expect(holding.rows).toHaveLength(1);
+          }
+        });
+
+        it("gives a Replace row's card an item of its own instead of restocking one that kept no number", async () => {
+          const inventory = createInventoryServices(pools.inventory);
+          await importChecked(
+            inventory,
+            (await checkFile(inventory, "ebay-csv", slabs([[1, 1, "11111111"]]))).batch_id,
+          );
+          await importChecked(
+            inventory,
+            (await checkFile(inventory, "ebay-csv", slabs([[1, 0, "11111111"]]))).batch_id,
+          );
+          expect(await cards()).toEqual([["PSA", null, 0]]);
+          for (const upload of ["first", "second"]) {
+            await importChecked(inventory, await checkCards(inventory, [[2, 1, "22222222"]], "replace"));
+            expect(await cards(), upload).toEqual([
+              ["PSA", null, 0],
+              ["PSA", "22222222", 1],
+            ]);
+          }
+        });
+      });
+
       it("still asks for one row when the file has no place for a certificate", async () => {
         const inventory = createInventoryServices(pools.inventory);
         const checked = await checkFile(
