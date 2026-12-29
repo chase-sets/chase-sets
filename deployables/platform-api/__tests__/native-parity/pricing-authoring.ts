@@ -155,7 +155,7 @@ export async function authoring({ compare, at }: Bench) {
   for (const [caller, currencies, floor] of [
     ["owner", ["EUR", "USD"], "absolute"],
     ["stranger", ["CAD"], "cost-basis-plus-margin"],
-    ["recovery", [], "absolute"],
+    ["recovery", ["EUR", "usd", "USD"], "cost-basis-plus-margin"],
   ] as const) {
     const name = `what a ${caller} can make a policy of`;
     const { native } = await compare.same(name, 200, at(prerequisites, caller));
@@ -166,8 +166,10 @@ export async function authoring({ compare, at }: Bench) {
         goalAdoption: readonly unknown[];
       }>
     >();
-    compare.note(name, is.listingCurrencyCodes.join() === currencies.join() ? null : "has other currencies");
-    compare.note(name, is.editorDefaults.floor.mode === floor ? null : "starts from another floor");
+    const listed = is.listingCurrencyCodes.join();
+    compare.note(name, listed === currencies.join() ? null : `has ${listed}`);
+    const { mode } = is.editorDefaults.floor;
+    compare.note(name, mode === floor ? null : `starts from ${mode}`);
     compare.note(name, is.goalAdoption.length > 0 ? null : "has no goals");
   }
   for (const query of ["policyId=x", "a", "a=", "&a=1"])

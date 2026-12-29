@@ -9,7 +9,8 @@ use crate::{
     goals::LONGEST_HORIZON_DAYS,
     matching::in_window,
     money::{Rounding::Ceil, cents, divide, exact_percent_of, margin, percent_of, signed_cents},
-    portfolio::{Constraint, Member},
+    portfolio::{Constraint, Member, Portfolio},
+    preview::{HorizonModel, HorizonSample},
 };
 
 const ROUND: &str = include_str!("../../round.ts");
@@ -232,52 +233,62 @@ fn rescaled(curves: &Value, listing: &Value) -> DemandCurve {
     curve
 }
 
-#[test]
-fn hold_value_plans_as_the_pinned_app_did() {
+const PORTFOLIO_ORACLE: &str = include_str!(
+    "../../../../repricing-policies/tests/fixtures/app-recorded-portfolio-oracle.json"
+);
+
+/// `scenarioListings`: the portfolio of a scenario the pinned app recorded.
+fn with_scenario<T>(name: &str, run: impl FnOnce(Vec<Member>) -> T) -> T {
     let curves = read(CURVES);
     let fixture = read(include_str!(
         "../../../../repricing-policies/tests/fixtures/portfolio-parity-fixture.json"
     ));
-    let oracle = read(include_str!(
-        "../../../../repricing-policies/tests/fixtures/app-recorded-portfolio-oracle.json"
-    ));
-    for (name, recorded) in oracle["scenarios"].as_object().unwrap() {
-        let scenario = &fixture["scenarios"][name];
-        let listings: Vec<_> = fixture["listings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|listing| {
-                let ids = scenario["listingIds"].as_array();
-                ids.is_none_or(|ids| ids.contains(&listing["listingId"]))
-            })
-            .collect();
-        let served: Vec<_> = listings
-            .iter()
-            .map(|listing| rescaled(&curves, listing))
-            .collect();
-        let curves: Vec<_> = served
-            .iter()
-            .map(|served| Curve::new(served).unwrap())
-            .collect();
-        let members = zip(&listings, &curves)
-            .map(|(listing, curve)| Member {
-                listing_id: listing["listingId"].as_str().unwrap(),
-                current: listing["currentPriceAmount"].as_str().map_or(0, |price| {
-                    cents(&scaled(price, &scenario["currentPriceScale"])).unwrap()
-                }),
-                curve: Some(curve),
-                constraint: listing["floorAmount"].as_str().map(|floor| {
-                    let least = cents(floor).unwrap();
-                    Constraint {
-                        identity: format!("floor:{floor}"),
-                        apply: Box::new(move |price| Ok(price.max(least))),
-                    }
-                }),
-            })
-            .collect();
-        let hold_value = Goal::find("hold-value", 1.0).unwrap();
-        let plan = hold_value.plan_portfolio("USD", members, &Map::new());
+    let scenario = &fixture["scenarios"][name];
+    let listings: Vec<_> = fixture["listings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|listing| {
+            let ids = scenario["listingIds"].as_array();
+            ids.is_none_or(|ids| ids.contains(&listing["listingId"]))
+        })
+        .collect();
+    let served: Vec<_> = listings
+        .iter()
+        .map(|listing| rescaled(&curves, listing))
+        .collect();
+    let curves: Vec<_> = served
+        .iter()
+        .map(|served| Curve::new(served).unwrap())
+        .collect();
+    let members = zip(&listings, &curves)
+        .map(|(listing, curve)| Member {
+            listing_id: listing["listingId"].as_str().unwrap(),
+            current: listing["currentPriceAmount"].as_str().map_or(0, |price| {
+                cents(&scaled(price, &scenario["currentPriceScale"])).unwrap()
+            }),
+            curve: Some(curve),
+            constraint: listing["floorAmount"].as_str().map(|floor| {
+                let least = cents(floor).unwrap();
+                Constraint {
+                    identity: format!("floor:{floor}"),
+                    apply: Box::new(move |price| Ok(price.max(least))),
+                }
+            }),
+        })
+        .collect();
+    run(members)
+}
+
+#[test]
+fn hold_value_plans_as_the_pinned_app_did() {
+    for (name, recorded) in read(PORTFOLIO_ORACLE)["scenarios"].as_object().unwrap() {
+        let (count, plan) = with_scenario(name, |members| {
+            let hold_value = Goal::find("hold-value", 1.0).unwrap();
+            let count = members.len();
+            let plan = hold_value.plan_portfolio("USD", members, &Map::new());
+            (count, plan)
+        });
         let plan = plan.unwrap().outcome;
 
         let expected = &recorded["plan"];
@@ -308,7 +319,7 @@ fn hold_value_plans_as_the_pinned_app_did() {
                     "maximumAmount": amount("maximumReachableValue"),
                 },
                 "counts": {
-                    "listings": listings.len(),
+                    "listings": count,
                     "modeled": expected["modeledSkuCount"],
                     "unavailableBaseline": expected["unavailableBaselineSkuCount"],
                     "raised": expected["raisedCount"],
@@ -331,6 +342,31 @@ fn hold_value_plans_as_the_pinned_app_did() {
             .collect();
         assert_eq!(planned, prices, "{name}");
     }
+}
+
+#[test]
+fn a_portfolio_has_the_horizon_model_of_the_pinned_app() {
+    let model = |name: &str| {
+        with_scenario(name, |members| {
+            let hold_value = Goal::find("hold-value", 1.0).unwrap();
+            preview::model(&Portfolio::new(hold_value, members).unwrap()).unwrap()
+        })
+    };
+    let recorded = &read(PORTFOLIO_ORACLE)["horizonModel"];
+    let samples: Vec<_> = recorded["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|sample| HorizonSample {
+            horizon_days: sample["horizonDays"].as_f64().unwrap(),
+            value_amount: js::to_fixed_2(sample["value"].as_f64().unwrap()),
+        })
+        .collect();
+    let matched = model("matched");
+    assert_eq!(matched.samples, samples);
+    assert_eq!(matched.knee_days, recorded["kneeDays"].as_f64());
+    // No listing of it has an observed sell time.
+    assert_eq!(model("infeasible"), HorizonModel::default());
 }
 
 #[test]
@@ -622,6 +658,18 @@ fn the_incumbent_sources_are_the_ones_ported() {
             include_str!("../../../../repricing-policies/domain/portfolio/search.ts"),
             5336,
             0x2ca1_fbf5_b501_ff96,
+        ),
+        (
+            "preview",
+            include_str!("../../../../repricing-policies/domain/portfolio/preview.ts"),
+            6930,
+            0x05f0_cc18_214b_5a39,
+        ),
+        (
+            "horizon value curve",
+            include_str!("../../../../repricing-policies/domain/portfolio/horizon-value-curve.ts"),
+            4810,
+            0x6daf_54ed_da42_dcda,
         ),
         (
             "shipping bands",

@@ -2,6 +2,7 @@ import { everyCaller, type Bench } from "./bench";
 import { id } from "./callers";
 import { categories, prerequisites } from "./pricing-authoring";
 import { dryRuns } from "./pricing-dry-runs";
+import { health } from "./pricing-health";
 import { page, pages, rollups, series } from "./pricing-markets";
 import { halt, policies, requests } from "./pricing-policies";
 import { jobPath, recommendation, recommendations } from "./pricing-recommendations";
@@ -196,5 +197,6 @@ export async function callers(bench: Bench) {
     ["GET", rollups("quiet", "near-mint", "stats"), 200, { needs: "nothing" }],
     ["GET", pages, 200, { needs: "nothing" }],
     ["GET", page("nothing"), 404, { needs: "nothing" }],
+    ["GET", `${health}?policyId=${id("rpp", 999)}`, 404],
   ]);
 }

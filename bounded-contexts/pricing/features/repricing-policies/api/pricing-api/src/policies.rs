@@ -88,7 +88,7 @@ pub async fn requests(db: &Pool, account: &str) -> Result<Answer, Failed> {
     Ok(Answer::ok(requests.into()))
 }
 
-fn is_of(policy: &Loaded, account: &str) -> bool {
+pub fn is_of(policy: &Loaded, account: &str) -> bool {
     policy
         .state
         .get("accountId")

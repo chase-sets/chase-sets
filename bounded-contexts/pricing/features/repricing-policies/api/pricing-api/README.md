@@ -1,8 +1,8 @@
 # Pricing API
 
-Twenty-one reads under `/api/marketplace`: a seller's repricing with its policies, what they would do
-and what became of the prices, what a seller is recommended, and what a product is sold and asked for,
-which anybody may read. They are for the
+Twenty-two reads under `/api/marketplace`: a seller's repricing with its policies, what they would do
+and what became of the prices, what a seller is recommended, what their policies and stock come to, and what a product is sold and
+asked for, which anybody may read. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `pricing`. Both read the same
 tables, so requests may be split between them. Nothing here writes or changes a price.
@@ -23,6 +23,7 @@ tables, so requests may be split between them. Nothing here writes or changes a 
 | `GET /account/repricing-policies/dry-runs` | `dry_runs.rs` |
 | `GET /account/repricing-policies/dry-runs/{dryRunId}` | `dry_runs.rs` |
 | `GET /account/repricing-policies/dry-runs/{dryRunId}/traces` | `dry_runs.rs` |
+| `GET /account/pricing-health` | `health.rs` |
 | `GET /account/recommendations` | `recommendations.rs` |
 | `GET /account/recommendations/{id}` | `recommendations.rs` |
 | `GET /account/recommendation-jobs/{jobId}` | `recommendations.rs` |
@@ -37,15 +38,15 @@ The host relays the rest:
 2. The files: `GET /account/bulk-reprice/template.csv` and
    `GET /account/bulk-reprice/jobs/{jobId}/results.csv`.
 3. The streams of events of an upload, of a dry run and of a recommendation job.
-4. The reads of pricing health, which have not been moved yet. `LATER` in `incumbent_tests.rs` names
-   each.
 
-A test reads the TypeScript routes and fails when one of their reads is neither here nor named as left.
+A test reads the TypeScript routes and fails when one of their reads is neither here nor named as
+relayed.
 Marketplace and other contexts share the prefix, so a rule matches whole paths only.
 
 `policy.rs` finds the platform policies these reads follow: whether bulk prices are on, for how many
 days a listing has to be held at its floor before its seller is told, of how many days the orders say
-what shipping costs, how many trades a median needs, and how the market of a product is shown.
+what shipping costs, how many trades a median needs, how the market of a product is shown, and how
+forecasts are graded.
 
 A policy and the halt are told from four parts:
 
@@ -56,14 +57,26 @@ A policy and the halt are told from four parts:
 4. `shipping_terms.rs` and `suggestion.rs` say what each rule of one policy makes of shipping, beside
    what the seller's own orders cost to ship.
 
+Pricing Health is told from these parts:
+
+1. `health/goals.rs` has the goals a policy can aim for, with the parameters a caller asks for, and what
+   the first listing of the policy says of its Economics.
+2. `health/runs.rs` finds the last run of the policy as it is and of each goal, and whether what they
+   were made of still holds.
+3. `health/advice.rs` says what to do next.
+4. `health/grades.rs` tells how well the forecasts of its goals have held.
+5. `health/what_if.rs` prices the whole stock for longer waits and higher hurdles. The mathematics are
+   the [round planner's](../../../repricing-engine/domain/round-planner-native/README.md), and the
+   Economics those of the [resolver](../../../economics/api/economics-resolver-native/README.md).
+
 ## Who may read what
 
 1. Everything about repricing needs `pricing.view`, and an upload needs `listings.manage`. Whether
    bulk prices are on is told to every caller with a session or a grant.
 2. All of it is of the caller's account. Another account's upload or policy is not found.
 3. While bulk prices are off, both of their addresses are 404, whoever asks.
-4. Recommendations and what became of a request about them need `pricing.view`, and are of the caller's
-   account.
+4. Recommendations, what became of a request about them, and Pricing Health need `pricing.view`, and are
+   of the caller's account.
 5. Market rollups and public market pages are told to everybody, and no answer holds an account.
 
 ## Database access
@@ -86,15 +99,19 @@ The host reads `DATABASE_URL_PRICING`, besides what every context needs. Its log
    `pricing_recommendation_jobs`.
 9. `pricing_daily_product_rollups`, `pricing_market_state_snapshots`,
    `pricing_product_market_aggregates` and `pricing_inventory_hold_inputs`, for the market of a product.
-10. `event_projection_blocked_streams`, `event_projection_poison_events`,
+10. `pricing_forecast_grades`, `pricing_demand_curve_versions`, `pricing_demand_curve_points` and
+   `pricing_inventory_acquisition_lots`, for Pricing Health.
+11. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
-It also reads two databases of other contexts:
+It also reads three databases of other contexts:
 
 1. `DATABASE_URL_MARKETPLACE`, where its login needs `SELECT` on `marketplace_listing_pages`: the names
    of the listings in an activity are Marketplace's own.
 2. `DATABASE_URL_CATALOG`, where its login needs `SELECT` on `catalog_categories`: what is above a
    category is Catalog's own.
+3. `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages` and
+   `platform_policy_documents`: what a seller is charged is Commercial Terms' own.
 
 ## What it refuses and what it keeps
 
@@ -159,6 +176,14 @@ It also reads two databases of other contexts:
     step below the policies waits for the policies alone, and every other read for all of them. The
     TypeScript API waits for the same ones, unless
     `Chase-Sets-Read-Target-Context` names another context: then it waits for that context's.
+24. `pricing-health` takes `policyId` and `goals`, a JSON list of goals with parameters. Any other name in
+    the query is 400 `validation_failed`. So are goals that cannot be followed, with a message for each in
+    `details`. A number in `goals` that no double holds, or half of a surrogate pair, is no JSON here and
+    is 400 without `details`.
+25. Without a `policyId` it is of the seller's one active policy. With several, or none, it only lists them.
+26. When curves cannot be read, `whatIf` is `unavailable`, the rest of the answer is whole, and the host
+    logs `pricing.pricing-health.what-if-failed`. When Commercial Terms cannot be read, Economics are
+    `unavailable` and it logs `pricing.economics.terms-read-failed`.
 
 ## Proof
 
