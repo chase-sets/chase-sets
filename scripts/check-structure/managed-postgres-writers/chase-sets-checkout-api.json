@@ -1,15 +1,18 @@
 {
   "dir": "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "holds": "The native Checkout routes read Sell Lists, payout readiness, ship-from addresses, Offer matches, payment summaries, saved methods and command attempts.",
-  "manifest": "2f622d34365c114d943f9cf4d19ad9da511526af830692ebe89aca60a689b337",
+  "manifest": "96b5481d777b8aaf86deade52f0dd321a0d143e4c44378b85cc62e322bd03cdd",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/attempts.rs": "67ff6abc5ca14e4fa14304b799af8f50510dbd79153fe3397e1fb827a2614546",
-    "src/incumbent_tests.rs": "9e6e44d2fa396f925e55e22cd1bb66fe729496e4aabe607bc393f1eeeb243794",
-    "src/lib.rs": "89a45c6d6416820ae2b536c2bb0052b1b5754527cac8f823bc393420a1e59a15",
+    "src/cart.rs": "f9ac8cd2d8cc872cd881100779ea00cecc72859c72b025954a4ccda077c360f0",
+    "src/incumbent_tests.rs": "e62485331fa93ae0d29b558616d6867c848eb91e613736cd91e6fee11ba1f03a",
+    "src/lib.rs": "d8e9fafacdfe8cd38cdc9648c1725c94c403655806a9d6d351810eb41589816c",
     "src/offer_match.rs": "1831645a8daeb3e8c2ad64496132c596711f87a4fbf64d59e290211141347c6f",
     "src/payments.rs": "e26751eda4e2deee71ae9ca5d3d1be1ed3a302b47c7842b5d82e98076e8d92e6",
-    "src/routes.rs": "75c47c4397aca6a7b3986fc286bffab1b190a61cb9ac613d01666cfaf41f683e",
-    "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2"
+    "src/readiness.rs": "879e4273ab3eccea700c6fa05f5ce22ea03fa2e233f65310e47dcc5debd6c759",
+    "src/routes.rs": "ca36a25a78a1435eab1edd891cdbd891e6c1c5c0f2027e0e55901da4f17462a7",
+    "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2",
+    "src/signals.rs": "a6565456d3aec3a5b0276da5d698a68966c5ac0869916427fbd1ea395d0409f3"
   }
 }
