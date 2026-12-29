@@ -24,7 +24,7 @@ use super::{
 use crate::{
     api::PublicListing,
     app::url,
-    items::{Address, available},
+    items::{Address, MarketRedraw, available},
     marketplace_attempt::Locked,
     public_listing::{ListingFields, MOST_DETAILS, REASONS, can_purchase},
     text::{ListingMsg, Pilot},
@@ -228,6 +228,7 @@ impl<'a> Shown<'a> {
 pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, notice: Option<&'a ListingNotice>) -> impl Render {
     let report = url::PublicListingReport { slug: &listing.listing_slug }.href();
     let live = url::PublicListingLive { slug: &listing.listing_slug, id: &listing.listing.listing_id }.href();
+    let live = MarketRedraw::keep(live, &html! { <Head t={t} p={p} listing={listing} /> }.to_html());
     html! {
         <div class={Page}>
             if let Some(ListingNotice::BuyRefused(message)) = notice {

@@ -11473,7 +11473,7 @@ fn a_listing_writes_no_product_unless_it_is_buyable_production_and_its_payload_i
 async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_not_its_report_form() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/listings/psa-8", None)).await;
-    assert!(html.contains(r#"<corten-live src="/listings/psa-8/live/lst_psa_8"></corten-live>"#), "{html}");
+    assert!(live_src(&html).starts_with("/listings/psa-8/live/lst_psa_8?drawn="), "{html}");
     let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 2).await;
     assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
     for (_, cursor, data) in &events {
@@ -43614,6 +43614,12 @@ fn listing_photos(path: &str) -> Option<Response> {
     Some(Json(json!({"items":[other, row]})).into_response())
 }
 
+/// The address of a page's live stream.
+fn live_src(html: &str) -> String {
+    let (_, rest) = html.split_once(r#"<corten-live src=""#).expect("a live page");
+    rest.split_once('"').unwrap().0.replace("&amp;", "&")
+}
+
 #[test]
 fn duplicate_market_updates_preserve_inspection_but_never_hide_a_recovery_or_removal() {
     let mut redraw = crate::items::MarketRedraw::default();
@@ -43636,6 +43642,19 @@ async fn public_listing_only_shows_buyer_safe_photos_of_the_same_version() {
     for never in ["other-seller.svg", "private-upload", "unsafe.invalid", "Yours may differ"] {
         assert!(!html.contains(never), "{never}");
     }
+    // The stream's opening leaves the photos its page drew, which a buyer may be looking at.
+    let of_page = live_src(&html);
+    assert!(of_page.starts_with("/listings/halo-signal/live/lst_halo?drawn="), "{of_page}");
+    let kept = pilot.events(get(&of_page, None), 2).await;
+    for (_, cursor, data) in &kept {
+        assert!(!data.contains("listing-head") && data.contains("data-submit"), "{cursor}: {data}");
+    }
+    let older = pilot.events(get("/listings/halo-signal/live/lst_halo?drawn=0011223344556677", None), 2).await;
+    assert!(older[0].2.contains("halo-front.svg") && !older[1].2.contains("listing-head"), "photos the page did not draw");
+    let mut resumed = get(&of_page, None);
+    resumed.headers_mut().insert("last-event-id", "c1".parse().unwrap());
+    let resumed = pilot.events(resumed, 1).await;
+    assert!(resumed[0].2.contains("halo-front.svg"), "a resumed stream cannot say what the page shows by now");
     let live = pilot.events(get("/listings/halo-signal/live/lst_halo", None), 2).await;
     assert!(live[0].2.contains("halo-front.svg"));
     assert!(!live[1].2.contains("listing-head") && live[1].2.contains("data-submit"));
@@ -43671,6 +43690,12 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
     assert!(!chosen.contains("other-seller.svg"));
     let live = pilot.events(get("/items/cat_charizard/live?listing=lst_psa", None), 1).await;
     assert!(live[0].2.contains("IF-70214") && !live[0].2.contains("add-listing"));
+    let photos = r#"id="selected-evidence""#;
+    assert!(chosen.contains(photos) && live[0].2.contains(photos), "{}", live[0].2);
+    let of_page = live_src(&chosen);
+    assert!(of_page.contains("&drawn="), "{of_page}");
+    let live = pilot.events(get(&of_page, None), 1).await;
+    assert!(!live[0].2.contains(photos) && live[0].2.contains(r#"id="item-dock""#), "the page has them: {}", live[0].2);
     let (_, _, stale) = pilot.send(get("/items/charizard?listing=lst_missing", None)).await;
     assert!(!stale.contains("IF-70214") && !stale.contains("seller-gallery"));
     for (action, intent) in [("cart", "add-listing"), ("buy", "buy-now")] {

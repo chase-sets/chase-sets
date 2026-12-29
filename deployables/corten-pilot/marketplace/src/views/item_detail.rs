@@ -43,8 +43,8 @@ use crate::{
     clock::Clock,
     email_verification::{self, Purpose},
     items::{
-        Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
-        normalize, option_label, ordered_options,
+        Address, Book, History, ItemScreen, ListingSetup, Market, MarketRedraw, OptionMarket, Picks, Range, active_dimensions,
+        available, normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
     listing_new::USD,
@@ -424,6 +424,8 @@ pub fn ItemDetail<'a>(
     } else {
         t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: 1 }).to_string()
     };
+    let live = clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href());
+    let live = MarketRedraw::keep(live, &item_gallery(screen, address, slug));
     html! {
         <nav class={Crumbs} aria-label="Breadcrumb">
             <ol>
@@ -516,19 +518,24 @@ pub fn ItemDetail<'a>(
         </div>
         <Dock t={t} screen={screen} address={address} slug={slug} />
         // The market parts again on each change to the item (`items::live`).
-        <corten-live src={&clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href())}></corten-live>
+        <corten-live src={&live}></corten-live>
     }
+}
+
+/// The chosen listing's photos, nothing without one.
+fn item_gallery(screen: &ItemScreen, address: &Address, slug: &str) -> String {
+    html! {
+        if address.market == Market::Buy && address.listing.is_some() {
+            <SelectedEvidence screen={screen} address={address} slug={slug} />
+        }
+    }
+    .to_html()
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
 /// summary, selected seller evidence, market book and mobile dock. Don't replace purchase drafts.
 pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
-    let gallery = html! {
-        if address.market == Market::Buy && address.listing.is_some() {
-            <SelectedEvidence screen={screen} address={address} slug={slug} />
-        }
-    }
-    .to_html();
+    let gallery = item_gallery(screen, address, slug);
     let controls = html! {
         <MarketSummary t={t} screen={screen} />
         <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />

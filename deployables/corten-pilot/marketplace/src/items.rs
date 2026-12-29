@@ -1346,14 +1346,43 @@ impl Viewing {
 /// may now supply a different result. Keep only a digest, not a page per stream.
 #[derive(Default)]
 pub(crate) struct MarketRedraw {
-    previous: Option<[u8; 32]>,
+    previous: Option<String>,
 }
 
+/// The query field that says which photos a page drew to its live stream ([`MarketRedraw::keep`]).
+const DRAWN: &str = "drawn";
+
 impl MarketRedraw {
-    pub(crate) fn parts(&mut self, sync: bool, (mut gallery, controls): (String, String)) -> String {
+    fn digest(gallery: &str) -> String {
         use sha2::{Digest, Sha256};
-        let key = Sha256::digest(gallery.as_bytes()).into();
-        if self.previous.replace(key) == Some(key) && !sync {
+        Sha256::digest(gallery.as_bytes()).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// The address of a page's stream, with a digest of the `gallery` it drew. The stream's opening reads the
+    /// page's record again, and a buyer may be looking at a photo by then.
+    pub(crate) fn keep(href: String, gallery: &str) -> String {
+        if gallery.is_empty() {
+            return href;
+        }
+        let join = if href.contains('?') { '&' } else { '?' };
+        format!("{href}{join}{DRAWN}={}", Self::digest(gallery))
+    }
+
+    /// A stream's: a new one goes on from the photos its page drew. A resumed one may follow others that
+    /// were sent since, so it starts from none.
+    pub(crate) fn of_stream(req: &Req, since: &corten::LiveSince) -> Self {
+        let address = platform::session::Appearance::return_to(req);
+        let drawn = || {
+            let (_, query) = address.split_once('?')?;
+            query.split('&').find_map(|field| field.strip_prefix(DRAWN)?.strip_prefix('=')).map(str::to_owned)
+        };
+        Self { previous: if since.0.is_none() { drawn() } else { None } }
+    }
+
+    pub(crate) fn parts(&mut self, sync: bool, (mut gallery, controls): (String, String)) -> String {
+        let key = Self::digest(&gallery);
+        let same = self.previous.replace(key.clone()) == Some(key);
+        if same && !sync {
             return controls;
         }
         gallery.push_str(&controls);
@@ -1393,8 +1422,8 @@ pub(crate) async fn live(
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));
     let topic = format!("item:{id}");
+    let mut redraw = MarketRedraw::of_stream(&req, &since);
     let changes = config.platform.caller(&headers, config.proto, None).client(client).redraws(&[&topic], since.0);
-    let mut redraw = MarketRedraw::default();
     let fragments = changes
         .then(move |(cursor, change)| {
             let (config, headers, id, address, viewing) =
