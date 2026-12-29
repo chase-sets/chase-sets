@@ -128,7 +128,7 @@ describe("Corten admin staging deployment", () => {
       // Then for the marketplace's links to the public site: production names where that site is.
       // Then for opening Pokemon and Yu-Gi-Oh! single card imports in production (#9430).
       // Then for naming the setting that waits only for projections that handle a write, off (#14303).
-      "values.production.yaml": "cd7c88a7acd182ff14b9d6d49a58ad6ec353abedf87e36f3873ed985cc73188a",
+      "values.production.yaml": "65c0d07c6b172877d4ca95a9253799af5d22218a77e02972d206cb0ec1f12aef",
     })) {
       expect(
         createHash("sha256")
