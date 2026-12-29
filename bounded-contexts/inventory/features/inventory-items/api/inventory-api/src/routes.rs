@@ -2,12 +2,12 @@
 //! mounts.
 
 use crate::{
-    NAME, attempts, cards, channel_skus, imports, items, locations, recovered, restock, switching,
-    turnaround,
+    NAME, adjustments, attempts, cards, channel_skus, imports, items, location_changes, locations,
+    recovered, restock, switching, turnaround,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
-    Refusals, Relayed, Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -15,10 +15,12 @@ use std::sync::Arc;
 
 const ITEMS: &str = "/api/inventory/items";
 const ITEM: &str = "/api/inventory/items/{id}";
+const ADJUSTMENTS: &str = "/api/inventory/items/{id}/adjustments";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
 const CARD: &str = "/api/inventory/catalog-items/{id}";
 const INTAKE_CARDS: &str = "/api/inventory/stock-intake/cards";
 const LOCATIONS: &str = "/api/inventory/storage-locations";
+const LOCATION: &str = "/api/inventory/storage-locations/{id}";
 const RESTOCK: &str = "/api/inventory/restock-decisions";
 const RECOVERED: &str = "/api/inventory/recovered-items";
 const RECOVERED_METRICS: &str = "/api/inventory/recovered-items/metrics";
@@ -33,16 +35,30 @@ const SKUS: &str = "/api/inventory/channel-skus";
 const SKU_ITEMS: &str = "/api/inventory/channel-skus/items";
 const TURNAROUND: &str = "/api/inventory/turnaround";
 
+const MARKETPLACE: &str = "marketplace";
+
+const REFUSALS: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some("Forbidden."),
+};
+
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access,
-        refusals: Refusals {
-            signed_out: Some("Authentication required."),
-            forbidden: Some("Forbidden."),
-        },
+        refusals: REFUSALS,
         waits,
+    }
+}
+
+const fn change(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission("inventory.manage"),
+        refusals: REFUSALS,
+        waits: Waits::None,
     }
 }
 
@@ -109,6 +125,9 @@ pub static CONTEXT: Context = Context {
             read(SKUS, STOCK, Waits::All),
             read(SKU_ITEMS, STOCK, Waits::All),
             read(TURNAROUND, STOCK, Waits::All),
+            change(Method::POST, LOCATIONS),
+            change(Method::PATCH, LOCATION),
+            change(Method::POST, ADJUSTMENTS),
         ],
         // The one group whose items are read from the import rows that wait for an answer.
         relayed: &[Relayed {
@@ -136,31 +155,49 @@ pub static CONTEXT: Context = Context {
             "inventory-turnaround-publication-projection": "marketplace" "v1";
         },
     },
-    reads: &[],
+    // Where the requests are that rest on a seller's stock.
+    reads: &[MARKETPLACE],
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    marketplace: Pool,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
         }
     }
 }
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move {
+            if rule.method == Method::GET {
+                self.read(rule, call).await
+            } else {
+                self.change(rule, call, acting).await
+            }
+        })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn read(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, query) = (&self.db, &call.query);
         let caller = call.signed_in()?;
         let account = &caller.account_id;
@@ -188,6 +225,23 @@ impl Routes {
             _ => Err(unhandled()),
         }
     }
+
+    async fn change(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        let id = call.params.get("id").to_owned();
+        let role = acting.as_ref().map(|acting| acting.role_key.as_str());
+        let dbs = [&self.db, &self.marketplace];
+        match (&rule.method, rule.path) {
+            (&Method::POST, LOCATIONS) => location_changes::create(dbs, call).await,
+            (&Method::PATCH, LOCATION) => location_changes::update(dbs, call, &id).await,
+            (&Method::POST, ADJUSTMENTS) => adjustments::adjust(dbs, call, &id, role).await,
+            _ => Err(unhandled()),
+        }
+    }
 }
 
 fn unhandled() -> Failed {
@@ -197,14 +251,24 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mutations::NAMED;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
-    use http::{HeaderMap, StatusCode};
+    use http::{HeaderMap, HeaderValue, StatusCode};
     use std::{collections::HashMap, time::Duration};
 
     const ID: &str = "6f1e0f0a-1b2c-4d3e-8f90-0a1b2c3d4e5f";
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        sent(rule, query, Body::empty(), None).await
+    }
+
+    async fn sent(
+        rule: &'static Rule,
+        query: &str,
+        body: Body,
+        named: Option<&'static str>,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -213,7 +277,7 @@ mod tests {
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let hosted = Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            HashMap::from([(NAME, pool.clone()), (MARKETPLACE, pool.clone())]),
             HashMap::new(),
             Arc::new(Limits::new(pool)),
         );
@@ -227,12 +291,16 @@ mod tests {
             "{id}" | "{itemId}" | "{jobId}" => ID,
             segment => segment,
         });
+        let mut headers = HeaderMap::new();
+        if let Some(named) = named {
+            headers.insert(NAMED, HeaderValue::from_static(named));
+        }
         let call = Call {
             caller: Some(caller),
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
-            headers: HeaderMap::new(),
-            body: Body::empty(),
+            headers,
+            body,
             trace: None,
             commits: Commits::default(),
         };
@@ -244,9 +312,53 @@ mod tests {
         rules.find(|rule| rule.path == path).unwrap()
     }
 
+    fn changes() -> impl Iterator<Item = &'static Rule> {
+        let rules = CONTEXT.mount.rules.iter();
+        rules.filter(|rule| rule.method != Method::GET)
+    }
+
+    fn holding(text: &'static str) -> Body {
+        Body::new(async move { Ok(text.into()) })
+    }
+
     #[tokio::test]
-    async fn every_rule_has_a_handler_that_asks_the_database() {
-        for rule in CONTEXT.mount.rules {
+    async fn a_change_is_made_only_when_it_is_whole_and_named() {
+        for rule in changes() {
+            let (path, method) = (rule.path, &rule.method);
+            for (body, named) in [
+                ("{", Some(ID)),
+                ("[]", Some(ID)),
+                (r#"{"accountId":"acc_1"}"#, Some(ID)),
+                (r#"{"isArchived":1}"#, Some(ID)),
+                (r#"{"shipFromAddress":[]}"#, Some(ID)),
+                (r#"{"receiptCost":{}}"#, Some(ID)),
+                (r#"{"shipFromAddress":{"verification":null}}"#, Some(ID)),
+                ("{}", None),
+                ("{}", Some("again")),
+            ] {
+                let refused = sent(rule, "", holding(body), named).await.unwrap();
+                assert_eq!(
+                    refused.status,
+                    StatusCode::BAD_REQUEST,
+                    "{method} {path} {body}"
+                );
+                let code = &refused.body["error"]["code"];
+                assert_eq!(code, "inventory_mutation_refused", "{method} {path} {body}");
+            }
+            // This one is made, if only there were a database.
+            let made = sent(rule, "", holding("{}"), Some(ID)).await;
+            assert!(
+                made.is_err_and(|failed| failed != unhandled()),
+                "{method} {path}"
+            );
+        }
+        assert_eq!(changes().count(), 3);
+    }
+
+    #[tokio::test]
+    async fn every_read_has_a_handler_that_asks_the_database() {
+        let rules = CONTEXT.mount.rules.iter();
+        for rule in rules.filter(|rule| rule.method == Method::GET) {
             let told = answered(rule, "catalogItemIds=cat_1&group=needs-you").await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             match rule.path {

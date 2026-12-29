@@ -37,7 +37,7 @@ pub const FAMILIES: [&str; 14] = [
 ];
 
 /// What a caller, or a source this context derives one from, may name an attempt.
-fn is_attempt(id: &str) -> bool {
+pub fn is_attempt(id: &str) -> bool {
     let derived = id
         .get(..4)
         .filter(|prefix| prefix.eq_ignore_ascii_case("iat_"));
@@ -73,25 +73,32 @@ async fn known(db: &Pool, caller: &Caller, id: &str) -> Result<Option<Value>, Fa
     row.map(|row| told(&row)).transpose().map(Option::flatten)
 }
 
-/// `validateReceipt`: none where the stored result is not the one that was accepted.
-fn told(row: &Row) -> Result<Option<Value>, Failed> {
-    let family = text(row, "family")?;
+/// `validateReceipt`: whether a change was made, and the stored result is what it came to.
+pub fn is_whole(row: &Row) -> Result<bool, Failed> {
     let result = row.get("result").ok_or_else(rows::unread)?;
-    let is_whole = row["status"] == "succeeded"
+    Ok(row["status"] == "succeeded"
         && row["receipt_version"] == 1
         && row["fingerprint_version"] == 1
-        && FAMILIES.contains(&family)
-        && row["result_hash"] == digest(&format!("inventory-intent/v1\n{}", js::identity(result)));
+        && FAMILIES.contains(&text(row, "family")?)
+        && row["result_hash"] == fingerprint(result))
+}
+
+/// `inventoryMutationFingerprint`
+pub fn fingerprint(value: &Value) -> String {
+    digest(&format!("inventory-intent/v1\n{}", js::identity(value)))
+}
+
+fn told(row: &Row) -> Result<Option<Value>, Failed> {
     let told = || {
         json!({
             "version": 1,
-            "family": family,
+            "family": row["family"],
             "targetId": row["target_id"],
-            "result": result,
+            "result": row["result"],
             "completedAt": row["completed_at"],
         })
     };
-    Ok(is_whole.then(told))
+    Ok(is_whole(row)?.then(told))
 }
 
 #[cfg(test)]

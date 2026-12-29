@@ -500,7 +500,11 @@ describe("marketplace search", () => {
     await pools.discovery.query(
       `CREATE TABLE discovery_search_items_rebuild (LIKE discovery_search_items INCLUDING ALL)`,
     );
-    await pools.discovery.query(`INSERT INTO discovery_search_items_rebuild SELECT * FROM discovery_search_items`);
+    const copied =
+      "catalog_item_id, slug, title, status, dimension_filter_values, search_text, search_text_simple, lowest_price_amount, lowest_price_currency_code, visible_quantity";
+    await pools.discovery.query(
+      `INSERT INTO discovery_search_items_rebuild (${copied}) SELECT ${copied} FROM discovery_search_items`,
+    );
     await pools.discovery.query(`UPDATE discovery_market_listings SET status = 'withdrawn'`);
     await refreshAllSearchIndexMarketSignals(pools.discovery);
     // Bypass mutant: an inner grouped aggregate refresh never visits absent

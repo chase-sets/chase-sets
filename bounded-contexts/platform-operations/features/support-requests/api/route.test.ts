@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { Hono } from "hono";
+import sharp from "sharp";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { SupportApiEnv } from "./http";
 import { createAccountSupportRequestRoutes } from "./route";
@@ -58,6 +59,11 @@ import {
 } from "./participant-attempt.test-support";
 import { participantOpenSupportRequestId } from "./participant-runtime";
 
+// 25,000,001 pixels in two colors, so the file stays small.
+const overPixelLimit = await sharp({ create: { width: 4901, height: 5101, channels: 3, background: "white" } })
+  .png({ palette: true, colours: 2 })
+  .toBuffer();
+
 describe("participant intake staging route", () => {
   const operationId = "sao_01ARZ3NDEKTSV4RRFFQ69G5FAV";
   const open = { orderId: "ord_attempt", flowType: "product-damaged", affectedLineIds: ["line_a"] };
@@ -108,7 +114,7 @@ describe("participant intake staging route", () => {
   const wrongType =
     "A file isn't a JPEG, PNG or WebP photo, or its name says it is another type. Save it as one of those, or choose another photo.";
   const severalPictures =
-    "A file holds more than one picture, as motion and HDR photos can. Turn that setting off and take the photo again, or choose another photo.";
+    "A file holds more than one picture, as 3D and animated photos can. Take it again as a single photo, or choose another photo.";
   it.each([
     ["over 10 MB", () => new Uint8Array(10 * 1024 * 1024 + 1), "image/jpeg", "too-large", tooLarge],
     [
@@ -120,10 +126,10 @@ describe("participant intake staging route", () => {
     ],
     [
       "of too many pixels",
-      () => fixturePhoto("bilevel-24000002-pixels.png"),
+      () => overPixelLimit,
       "image/png",
       "invalid-content",
-      "A photo has too many pixels. The limit is 24 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
+      "A photo has too many pixels. The limit is 25 million. Take it again at a lower resolution, such as 12 MP, or choose another photo.",
     ],
     ["of another type", () => fixturePhoto("animated.webp"), "image/heic", "invalid-content-type", wrongType],
     [

@@ -865,6 +865,9 @@ infrastructure/**/target
 !infrastructure/event-core-postgres/native-event-store/**/*.rs
 !infrastructure/event-core-postgres/native-event-store/**/Cargo.toml
 !infrastructure/event-core-postgres/native-event-store/**/Cargo.lock
+!infrastructure/event-core-postgres/native-owner-writes/**/*.rs
+!infrastructure/event-core-postgres/native-owner-writes/**/Cargo.toml
+!infrastructure/event-core-postgres/native-owner-writes/**/Cargo.lock
 !infrastructure/event-core-postgres/native-read-model/**/*.rs
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.toml
 !infrastructure/event-core-postgres/native-read-model/**/Cargo.lock
@@ -1177,6 +1180,7 @@ infrastructure/easypost-postage/native/**/target
 infrastructure/event-core-postgres/native/**/target
 infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-event-store/**/target
+infrastructure/event-core-postgres/native-owner-writes/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
 infrastructure/event-core-postgres/native-reported-content/**/target
 infrastructure/event-core-postgres/native-review-scoring/**/target
@@ -1193,6 +1197,9 @@ deployables/platform-worker/native/**/target
 !bounded-contexts/auth/support/auth-support/request-actor/**/*.rs
 !bounded-contexts/auth/support/auth-support/request-actor/**/Cargo.toml
 !bounded-contexts/auth/support/auth-support/request-actor/**/Cargo.lock
+!bounded-contexts/auth/support/runtime-support/auth-api/**/*.rs
+!bounded-contexts/auth/support/runtime-support/auth-api/**/Cargo.toml
+!bounded-contexts/auth/support/runtime-support/auth-api/**/Cargo.lock
 !bounded-contexts/checkout/features/sessions/api/checkout-api/**/*.rs
 !bounded-contexts/checkout/features/sessions/api/checkout-api/**/Cargo.toml
 !bounded-contexts/checkout/features/sessions/api/checkout-api/**/Cargo.lock
@@ -1300,6 +1307,7 @@ deployables/platform-worker/native/**/target
 !infrastructure/observability/native/**/Cargo.toml
 !infrastructure/observability/native/**/Cargo.lock
 bounded-contexts/auth/support/auth-support/request-actor/**/target
+bounded-contexts/auth/support/runtime-support/auth-api/**/target
 bounded-contexts/channels/features/connections/api/channels-api/**/target
 bounded-contexts/checkout/features/sessions/api/checkout-api/**/target
 bounded-contexts/collections/features/saved-lists/api/collections-api/**/target
