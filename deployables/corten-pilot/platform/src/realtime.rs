@@ -99,11 +99,7 @@ impl Caller<'_> {
     /// the API refuses the stream. A new stream starts some time after its page was drawn, and a change in
     /// between is neither on the page nor on the stream, so its opening is a read too. A resumed one is sent
     /// what it missed.
-    pub fn redraws(
-        &self,
-        topics: &[&str],
-        from: Option<String>,
-    ) -> impl Stream<Item = (Option<String>, Changes)> + Send + use<> {
+    pub fn redraws(&self, topics: &[&str], from: Option<String>) -> impl Stream<Item = (Option<String>, Changes)> + Send + use<> {
         let resumed = from.is_some();
         self.changes(topics, from).take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_)))).filter_map(
             move |tick| {
