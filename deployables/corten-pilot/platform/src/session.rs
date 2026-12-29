@@ -112,7 +112,9 @@ impl Appearance {
     /// limits, so a write that answered a page which had not read it lost its result to the reload
     /// (corten-run/corten#3810).
     ///
-    /// A file (`robots.txt`, the favicon) asks for no HTML and stays public.
+    /// A request that names no HTML in `Accept` is left alone, so a file (`robots.txt`, the favicon)
+    /// and the offline page the service worker keeps stay the same for everyone. Opened as a page,
+    /// they are answered as private.
     #[allow(clippy::result_large_err)]
     fn one_layout(req: &mut Request) -> Result<(), Response> {
         let headers = req.headers();

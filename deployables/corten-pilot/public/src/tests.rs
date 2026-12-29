@@ -969,11 +969,8 @@ async fn a_refused_signup_draws_the_page_again_with_the_apis_message() {
 async fn a_refused_signup_keeps_the_layout_it_was_sent_from() {
     let site = Site::new(true, "https://chasesets.com").await;
     let ask = |path: &str, accept: &str| {
-        let mut req = Request::get(path)
-            .header(header::HOST, "localhost:7797")
-            .header(header::ACCEPT, accept)
-            .body(Body::empty())
-            .unwrap();
+        let mut req =
+            Request::get(path).header(header::HOST, "localhost:7797").header(header::ACCEPT, accept).body(Body::empty()).unwrap();
         req.extensions_mut().insert(corten::PeerAddr("203.0.113.9:50000".parse::<std::net::SocketAddr>().unwrap()));
         site.router.clone().oneshot(req)
     };
