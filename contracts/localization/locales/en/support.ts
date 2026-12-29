@@ -633,10 +633,12 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.returnShipping.sellerPays":
     "Return postage will be deducted from the seller balance.",
   "support.features.supportRequests.ui.returnShipping.buyer.making": "We're making your return label",
-  "support.features.supportRequests.ui.returnShipping.buyer.making.about": "It will be on this page when it's ready. Don't send the item back without it.",
+  "support.features.supportRequests.ui.returnShipping.buyer.making.about":
+    "It will be on this page when it's ready. Don't send the item back without it.",
   "support.features.supportRequests.ui.returnShipping.buyer.send": "Send the item back",
   "support.features.supportRequests.ui.returnShipping.buyer.shipBy": "Ship it with your return label by {date}.",
-  "support.features.supportRequests.ui.returnShipping.buyer.refundAfter": "We send your refund once it's back and the checks are done.",
+  "support.features.supportRequests.ui.returnShipping.buyer.refundAfter":
+    "We send your refund once it's back and the checks are done.",
   "support.features.supportRequests.ui.returnShipping.seller.making": "We're making the buyer's return label",
   "support.features.supportRequests.ui.returnShipping.seller.waiting": "The buyer is sending the item back",
   "support.features.supportRequests.ui.returnShipping.seller.shipBy": "They need to ship it by {date}.",
