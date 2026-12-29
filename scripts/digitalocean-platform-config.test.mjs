@@ -5033,7 +5033,7 @@ console.log("db-prod-1");
       expect(job.permissions?.["pull-requests"]).not.toBe("write");
     }
     const steps = jobs["pr-required"].steps;
-    expect(steps.at(-2).name).toBe("Verify canonical proof sets");
+    expect(steps.at(-2).name).toBe("Verify native crate tests");
     expect(steps.at(-1)).toMatchObject({
       if: "${{ !cancelled() && github.event_name == 'pull_request' }}",
       "continue-on-error": true,

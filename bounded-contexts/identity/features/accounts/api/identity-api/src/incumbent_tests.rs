@@ -3,10 +3,10 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, accounts, addresses, api_keys, cohort, consents, hub,
-    invitations, memberships, preferences, users,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, accounts, addresses, api_keys, attempts::Action, cohort,
+    consents, hub, invitations, memberships, owners, preferences, users,
 };
-use chase_sets_api_mounts::{Access, PLATFORM_ADMIN, Waits};
+use chase_sets_api_mounts::{Access, Asked, PLATFORM_ADMIN, Waits};
 use http::Method;
 use serde_json::Value;
 
@@ -17,6 +17,17 @@ const ACCOUNT_DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ACCOUNT_QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const ACCOUNT_SCHEMA: &str = include_str!("../../../read-model/schema.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../account-profile-reports/api/route.ts");
+const ATTEMPT_ROUTES: &str = include_str!("../../../../account-management/api/route-support.ts");
+const ATTEMPT_RUNTIME: &str = include_str!("../../../../account-management/api/runtime.ts");
+const ATTEMPT_FENCES: &str = include_str!("../../../../account-management/api/fences.ts");
+const ATTEMPT_OWNERS: &str = include_str!("../../../../account-management/api/owners.ts");
+const ATTEMPT_DOMAIN: &str = include_str!("../../../../account-management/domain/attempt.ts");
+const ATTEMPT_CONTRACT: &str = include_str!("../../../../account-management/domain/contract.ts");
+const ATTEMPT_EVENTS: &str = include_str!("../../../../account-management/domain/owner-event.ts");
+const ADDRESS_DOMAIN: &str = include_str!("../../../../shipping-addresses/domain/domain.ts");
+const SAFEGUARD: &str = include_str!("../../../domain/display-name-safeguard.ts");
+const EPOCHS: &str = include_str!("../../owner-epochs.ts");
+const FRESHNESS: &str = include_str!("../../../../../../../contracts/http/responses.ts");
 const HUB_ROUTES: &str = include_str!("../../../../access-hub/api/route.ts");
 const HUB_RUNTIME: &str = include_str!("../../../../access-hub/api/runtime.ts");
 const HUB_QUERIES: &str = include_str!("../../../../access-hub/read-model/queries.ts");
@@ -424,6 +435,408 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x452d_0937_361a_21a2,
         ),
+        (
+            API,
+            "  app.get(\"/account-management/attempts\", async (c) => {",
+            "\n  });\n",
+            0x4565_cc1f_ba2f_767d,
+        ),
+        (
+            ATTEMPT_ROUTES,
+            "export async function submitAccountManagement(",
+            "",
+            0x92ef_ff22_5304_08e9,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "function bindingOf(",
+            "\n}\n",
+            0x069b_abd1_ed06_7edd,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "export function assertMutationPermission(",
+            "\n}\n",
+            0x7889_945d_1137_33ec,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "function safeOwner(",
+            "\n}\n",
+            0x5d55_aac3_eabc_23ec,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "function ownerReadDestination(",
+            "\n}\n",
+            0x840a_f1de_1268_0511,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "export function createAccountManagementRuntime(",
+            "\n}\n",
+            0x0a50_1f59_42f0_1e8d,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "export function validateReceiptHistory(",
+            "",
+            0xfb1c_3411_7da9_78f0,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "export function eligibilityScopeKeys(",
+            "\n}\n",
+            0xb36d_4418_4e8a_3dc1,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "  async function attempt<T>(",
+            "\n        append: async",
+            0x8027_8135_cb46_1ec4,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "export function ownerForRequest(",
+            "\n}\n",
+            0x2b57_a46e_6c1a_5d01,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "export function assertOwnerAuthorization(",
+            "\n}\n",
+            0xcdcb_67c0_92f7_fd01,
+        ),
+        (
+            USER_ROUTES,
+            "  app.put(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x1821_facc_49b9_3ac7,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"user\": {\n",
+            "\n    }\n",
+            0x1b70_573e_0b52_975b,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "export function validateOwnerHistory(",
+            "\n}\n",
+            0xfcdf_ce9d_6755_a0a7,
+        ),
+        (
+            ATTEMPT_DOMAIN,
+            "export function digest(",
+            "",
+            0x59e9_9a13_6a7e_09c8,
+        ),
+        (
+            ATTEMPT_CONTRACT,
+            "export function validateEventProofs(",
+            "\n}\n",
+            0xabb5_79eb_278d_4642,
+        ),
+        (
+            ATTEMPT_CONTRACT,
+            "export function closedObject(",
+            "",
+            0x4e69_1c87_f35f_9c95,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "type Validator =",
+            "\nconst messages:",
+            0x3e31_c3e1_22c3_c324,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "  const roleKey = parseGrantableRoleKey(",
+            "  let events:",
+            0x46ce_7326_ee25_c771,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "      if (request.action === \"create-invitation\") {\n",
+            "    case \"api-key\":\n",
+            0x9762_ca2e_96d7_20c3,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "function generatedId(",
+            "\n}\n",
+            0xe5d0_5f9a_94fe_b26e,
+        ),
+        (
+            ATTEMPT_RUNTIME,
+            "async function assertNewEligibility(",
+            "  if (owner.kind === \"membership\") {",
+            0x3739_4c20_23fc_7354,
+        ),
+        (
+            ATTEMPT_FENCES,
+            "export async function lockEligibilityScopes(",
+            "\n}\n",
+            0xb365_6ced_0148_ac98,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const contact = object({",
+            "\n});\n",
+            0xb623_c21e_f7bb_3199,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.user.created\": object({",
+            "\n  \"identity.shipping-address.added\"",
+            0x5951_2bff_8df5_5edc,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const role = enumeration(",
+            ";\n",
+            0x35b1_156c_624d_cfa6,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.account.created\": object({",
+            "\n  \"identity.membership.granted\"",
+            0x809c_b018_85c1_3179,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.invitation.created\": object({",
+            "\n  \"identity.user.created\"",
+            0x8b6c_68c5_e628_a3cd,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const redactionActionId:",
+            "\n};\n",
+            0xdce2_b8ea_993a_f786,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const enforcement = object({",
+            "\n\nconst schemas",
+            0xec1b_cb18_8665_b9d0,
+        ),
+        (
+            COMMON,
+            "export const ROLE_KEYS =",
+            ";\n",
+            0x8acb_5958_553d_7fb4,
+        ),
+        (
+            COMMON,
+            "const ROLE_ASSIGNMENT_RANK = {",
+            "\n}",
+            0x02fc_da48_8197_3ea7,
+        ),
+        (
+            COMMON,
+            "export function parseRoleKey(",
+            "\n}\n",
+            0x873b_2573_7c79_88f5,
+        ),
+        (
+            COMMON,
+            "export function parseGrantableRoleKey(",
+            "\n}\n",
+            0xa0b4_cf68_1980_f478,
+        ),
+        (
+            COMMON,
+            "export function canAssignRole(",
+            "\n}\n",
+            0x8aa4_655d_f2cc_8a30,
+        ),
+        (
+            COMMON,
+            "export function assertRoleAssignmentAllowed(",
+            "\n}\n",
+            0x0a31_7be5_71b1_ef56,
+        ),
+        (
+            COMMON,
+            "export function normalizeEmail(",
+            "\n}\n",
+            0xbef9_8397_e252_318d,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "    case \"CreateInvitation\":\n",
+            "    case \"IssueInvitationAcceptanceToken\":\n",
+            0xd90f_66cf_b6e7_7f08,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "    case \"CancelInvitation\":\n",
+            "    case \"AcceptInvitation\":\n",
+            0x944c_e33d_fade_e06e,
+        ),
+        (
+            INVITATION_DOMAIN,
+            "function requirePendingInvitation(",
+            "\n}\n",
+            0x2b4e_bb16_997c_57b8,
+        ),
+        (
+            INVITATION_ROUTES,
+            "  app.post(\"/\",",
+            "if (attempted) return attempted;",
+            0xc795_81c8_1b59_de04,
+        ),
+        (
+            INVITATION_ROUTES,
+            "  app.post(\"/:id/resend\",",
+            "if (attempted) return attempted;",
+            0xa212_49a3_800a_c302,
+        ),
+        (
+            INVITATION_ROUTES,
+            "  app.post(\"/:id/cancel\",",
+            "if (attempted) return attempted;",
+            0x8089_244b_c2a4_ac5f,
+        ),
+        (
+            SAFEGUARD,
+            "export function assertSafeDisplayName(",
+            "",
+            0x2518_b368_872f_851e,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "    case \"UpdateAccountProfile\": {\n",
+            "\n    }\n",
+            0x1935_cb4e_b511_cc37,
+        ),
+        (
+            ACCOUNT_DOMAIN,
+            "function requiredProfileLabel(",
+            "\n}\n",
+            0x3e51_dfa0_7ba7_3386,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "    case \"account\": {\n",
+            "\n    }\n",
+            0x58c3_3345_3d9a_7c3d,
+        ),
+        (
+            ATTEMPT_OWNERS,
+            "      if (request.action === \"default\")",
+            "      else {\n",
+            0x4298_f378_35e3_994e,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "const messages:",
+            "\nconst role =",
+            0x062e_94a2_d109_94f9,
+        ),
+        (
+            ATTEMPT_EVENTS,
+            "  \"identity.shipping-address.added\": object({",
+            "\n};\n",
+            0x346a_d970_7b3c_8afd,
+        ),
+        (
+            ACCOUNT_ROUTES,
+            "  app.put(\"/:id\",",
+            "if (attempted) return attempted;",
+            0x8543_c82d_5d51_f337,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "function accountIdParam(",
+            "\n}\n",
+            0x691e_a137_2182_d940,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.post(\"/:shippingAddressId/default\",",
+            "if (attempted) return attempted;",
+            0xc678_dcf9_d254_ab11,
+        ),
+        (
+            ADDRESS_ROUTES,
+            "  app.post(\"/:shippingAddressId/archive\",",
+            "if (attempted) return attempted;",
+            0x318a_ed11_26d2_ae8d,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function activeAddresses(",
+            "\n}\n",
+            0x0543_5e3f_b500_2914,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function newestActiveFallback(",
+            "\n}\n",
+            0xc887_e9d6_d776_2da8,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "    case \"SetDefaultShippingAddress\": {\n",
+            "    default:\n",
+            0xb5f7_da3f_c5da_45fc,
+        ),
+        (
+            ADDRESS_DOMAIN,
+            "function applyDefaultSelection(",
+            "",
+            0xcdc4_9524_df15_83a3,
+        ),
+        (
+            EPOCHS,
+            "export const identityAuthorityEventClassification = {",
+            "\n} satisfies",
+            0x4dd0_188c_86ec_1974,
+        ),
+        (
+            EPOCHS,
+            "    async enroll(",
+            "\n    },\n",
+            0xb28d_1dc4_8ad4_53e4,
+        ),
+        (
+            FRESHNESS,
+            "function encodeReceiptSources(",
+            "\n}\n",
+            0x038c_6887_6877_89e3,
+        ),
+        (
+            FRESHNESS,
+            "export function encodeFreshWriteReceipt(",
+            "\n}\n",
+            0xbe1d_b7f1_bb49_6c5e,
+        ),
+        (
+            FRESHNESS,
+            "export function appendFreshWriteTokenFromSources(",
+            "\n}\n",
+            0xac9a_e03b_f7a2_87c0,
+        ),
+        (
+            FRESHNESS,
+            "function freshWriteReceiptFromMetadataSources(",
+            "\n}\n",
+            0x2dda_98a6_5536_9c60,
+        ),
+        (
+            USER_DOMAIN,
+            "    case \"UpdateUserProfile\":\n",
+            "\n      ];\n",
+            0x29ab_e064_6217_10d8,
+        ),
+        (
+            USER_DOMAIN,
+            "function requiredDisplayName(",
+            "\n}\n",
+            0x2be0_7fd6_d6a6_f089,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -439,8 +852,7 @@ const BASE: &str = "/api/identity";
 const PUBLIC: &str = "/api/public/identity";
 
 /// Between services, about credentials, or proved from streams and what this release was built with.
-const LEFT: [&str; 4] = [
-    "/api/identity/account-management/attempts",
+const LEFT: [&str; 3] = [
     "/api/identity/consents/terms-of-service",
     "/api/identity/internal/auth/registration-consent",
     "/api/identity/internal/auth/users/{id}/contact-proof",
@@ -511,13 +923,68 @@ fn every_read_is_here_or_left_on_purpose() {
         let mut rules = mount.rules.iter();
         assert!(!rules.any(|rule| takes(rule.path, left)), "{left}");
     }
-    let here = mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    let here = mount.rules.iter();
+    let here = here.filter(|rule| rule.method == Method::GET);
+    let mut here: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
+}
+
+/// A change is made here with a key only, and what came of one is looked up where it was made.
+#[test]
+fn every_change_is_made_and_looked_up_in_one_place() {
+    let mount = CONTEXT.mount;
+    let changes = mount.rules.iter();
+    let changes = changes.filter(|rule| rule.method != Method::GET);
+    let changes: Vec<_> = changes.map(|rule| (&rule.method, rule.path)).collect();
+    let wanted = [
+        (&Method::PUT, "/api/identity/users/{id}"),
+        (&Method::POST, "/api/identity/invitations"),
+        (&Method::POST, "/api/identity/invitations/{id}/resend"),
+        (&Method::POST, "/api/identity/invitations/{id}/cancel"),
+        (&Method::PUT, "/api/identity/accounts/{id}"),
+        (
+            &Method::POST,
+            "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/default",
+        ),
+        (
+            &Method::POST,
+            "/api/identity/accounts/{accountId}/shipping-addresses/{shippingAddressId}/archive",
+        ),
+    ];
+    assert_eq!(changes, wanted);
+    let (mut unkeyed, mut looked_up) = (Vec::new(), Vec::new());
+    for relayed in mount.relayed {
+        match relayed.asked {
+            Some(Asked::NoHeader("idempotency-key")) => {
+                unkeyed.push((&relayed.method, relayed.path));
+            }
+            Some(Asked::Query("action", action)) => {
+                let path = "/api/identity/account-management/attempts";
+                assert_eq!((&relayed.method, relayed.path), (&Method::GET, path));
+                looked_up.push(action);
+            }
+            _ => panic!("{relayed:?}"),
+        }
+    }
+    assert_eq!(unkeyed, changes);
+    looked_up.extend(Action::ALL.map(Action::name));
+    let fields = part(
+        ATTEMPT_CONTRACT,
+        "export const actionFields = {\n",
+        "\n} as const;",
+    );
+    let mut known: Vec<&str> = fields
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("  ")
+                .filter(|line| !line.starts_with(' '))
+        })
+        .filter_map(|line| Some(line.split_once(": [")?.0.trim_matches('"')))
+        .collect();
+    known.sort_unstable();
+    looked_up.sort_unstable();
+    assert_eq!(looked_up, known);
 }
 
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
@@ -693,6 +1160,10 @@ fn a_read_waits_for_what_the_context_names() {
         group.unwrap()["projectionName"].as_str().unwrap()
     };
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let route = mounts.iter().find_map(|mount| {
             let path = rule.path.strip_prefix(mount["mountPath"].as_str()?)?;
             let mut routes = mount["readFreshnessRoutes"].as_array()?.iter();
@@ -736,6 +1207,12 @@ fn a_caller_reads_the_same_words() {
         ("shippingAddresses.api.route.forbidden", FORBIDDEN),
         ("users.api.route.forbidden", FORBIDDEN),
         ("users.api.route.user.not.found", users::NOT_FOUND),
+        ("users.errors.displayName.required", owners::NO_NAME.1),
+        ("accounts.errors.name.required", owners::NO_LEGAL_NAME.1),
+        (
+            "accounts.errors.displayName.required",
+            owners::NO_SHOP_NAME.1,
+        ),
     ] {
         let line = format!("\"identity.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");

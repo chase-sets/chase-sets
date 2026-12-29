@@ -214,6 +214,20 @@ impl Adjustment<'_> {
     }
 }
 
+/// The company and number of a card that only one item in stock may have. Text such as
+/// "N/A" or "000" names no card.
+pub fn certificate(graded: &Value) -> Result<Option<(&str, &str)>, Refused> {
+    let number = match &graded["certificationNumber"] {
+        Value::Null => return Ok(None),
+        number => number.as_str().ok_or(Refused)?,
+    };
+    if !number.bytes().any(|byte| matches!(byte, b'1'..=b'9')) {
+        return Ok(None);
+    }
+    let company = graded["gradingCompany"].as_str().ok_or(Refused)?;
+    Ok(Some((company, number)))
+}
+
 /// Where a row's stock ships from, as its storage location has it now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Origin {

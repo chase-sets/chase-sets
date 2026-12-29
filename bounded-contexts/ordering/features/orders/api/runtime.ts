@@ -136,6 +136,7 @@ import {
   reconcileSellerOrderCapacity,
   type SellerOrderCapacityGroup,
 } from "./order-capacity";
+import { orderAddressKey } from "./order-grouping";
 import {
   claimOrderSource,
   completeOrderSourceClaim,
@@ -962,7 +963,10 @@ function quotePlan(
   for (const demandPlan of demandPlans) {
     for (const allocation of demandPlan.allocations) {
       const shippingOriginSnapshot = normalizeAddressSnapshot(allocation.candidate.shipFromAddress, "Shipping origin");
-      const sellerGroupKey = [allocation.candidate.sellerAccountId, JSON.stringify(shippingOriginSnapshot)].join("|");
+      const sellerGroupKey = [
+        allocation.candidate.sellerAccountId,
+        orderAddressKey(shippingOriginSnapshot, "Shipping origin"),
+      ].join("|");
       const sellerDraft = groupedBySellerAndOrigin.get(sellerGroupKey) ?? {
         sellerAccountId: allocation.candidate.sellerAccountId,
         lines: [],
@@ -1989,13 +1993,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       group.push(generatedOrderIds[index]!);
       capacityGroups.set(draft.sellerAccountId, group);
     });
+    const acceptedOffers = plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance");
     const capacityClaimResult = await claimSellerOrderCapacity(
       deps.db,
       [...capacityGroups.entries()].map(
         ([sellerAccountId, orderIdsForSeller]): SellerOrderCapacityGroup => ({
           sellerAccountId,
           orderIds: orderIdsForSeller,
-          mayExceedCap: plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance"),
+          mayExceedCap: acceptedOffers,
+          offerSourceIds: acceptedOffers ? plan.orderDrafts.flatMap((draft) => draft.sourceReferenceId ?? []) : [],
         }),
       ),
       (sellerAccountId) => reconcileAndSignalSellerCapacity(sellerAccountId, context, governedSource),
@@ -2366,7 +2372,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         shippingRates,
       );
       for (const draft of plan.orderDrafts) {
-        const groupKey = [offer.buyerAccountId, JSON.stringify(shippingDestinationSnapshot)].join("|");
+        const groupKey = [
+          offer.buyerAccountId,
+          orderAddressKey(shippingDestinationSnapshot, "Shipping destination"),
+        ].join("|");
         const group = groupedByBuyerAndDestination.get(groupKey) ?? {
           buyerAccountId: offer.buyerAccountId,
           shippingDestinationSnapshot,
@@ -2389,7 +2398,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       const mergedBySeller = new Map<string, SellerOrderDraft>();
 
       for (const draft of group.drafts) {
-        const sellerOriginKey = [draft.sellerAccountId, JSON.stringify(draft.shippingOriginSnapshot)].join("|");
+        const sellerOriginKey = [
+          draft.sellerAccountId,
+          orderAddressKey(draft.shippingOriginSnapshot, "Shipping origin"),
+        ].join("|");
         const existing = mergedBySeller.get(sellerOriginKey);
         if (!existing) {
           mergedBySeller.set(sellerOriginKey, draft);

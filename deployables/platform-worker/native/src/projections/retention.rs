@@ -641,6 +641,17 @@ const OWN: &[(&str, Sweep)] = &[
         ),
     ),
     (
+        "ordering",
+        sweep(
+            "expired-offer-order-admissions",
+            "ordering_offer_order_admissions",
+            "candidate.expires_at < now() - interval '30 days'",
+            "candidate.expires_at ASC",
+            6,
+            500,
+        ),
+    ),
+    (
         "payments",
         sweep(
             "provider-webhook-events",

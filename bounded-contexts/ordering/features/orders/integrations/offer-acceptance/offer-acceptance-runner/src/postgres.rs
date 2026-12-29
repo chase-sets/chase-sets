@@ -187,6 +187,15 @@ pub(crate) const CLAIM_SQL: &str = "INSERT INTO ordering_seller_open_order_claim
      VALUES ($1, $2, 'claimed', now())
      ON CONFLICT (order_id) DO NOTHING";
 
+/// The places Marketplace reserved for the source's orders before it accepted
+/// the offers (`offer-order-admission.ts`), which the orders now take. The
+/// incumbent names the plan's sources, which are one.
+pub(crate) const USE_ADMISSIONS_SQL: &str = "UPDATE ordering_offer_order_admissions
+     SET status = 'used'
+     WHERE seller_account_id = $1
+       AND source_id = $2
+       AND status = 'reserved'";
+
 pub async fn run_once(
     group: Group,
     endpoints: Endpoints<'_>,
@@ -587,7 +596,7 @@ async fn create(
             }
             minted.push(Ids { order, parts });
         }
-        claim(handler, &group, &minted).await?;
+        claim(handler, &group, &minted, &terms.source).await?;
         for (draft, ids) in group.drafts.iter().zip(&minted) {
             let [created, amounts] = events(&group, draft, ids, &terms).map_err(stopped)?;
             let events = [(CREATED, created), (AMOUNTS, amounts)]
@@ -659,9 +668,16 @@ async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Resul
 
 /// `claimSellerOrderCapacity` for accepted offers (`mayExceedCap`): every
 /// seller's orders in the group are claimed, over the seller's cap too. The
-/// lock keeps a cart that counts the claims behind them. A seller with no cap
-/// is recorded without a lock or a signal.
-async fn claim(handler: &mut Handler<'_>, group: &Shared, minted: &[Ids]) -> Result<(), Error> {
+/// lock keeps a cart that counts the claims behind them, and the source's
+/// reserved places become these orders' own. A seller with no cap is recorded
+/// without a lock or a signal, and their places are used too: they may have
+/// cleared the cap since, and a cap set again counts both.
+async fn claim(
+    handler: &mut Handler<'_>,
+    group: &Shared,
+    minted: &[Ids],
+    source: &str,
+) -> Result<(), Error> {
     let mut sellers: Vec<(&str, Vec<&str>)> = Vec::new();
     for (draft, ids) in group.drafts.iter().zip(minted) {
         match sellers
@@ -681,6 +697,7 @@ async fn claim(handler: &mut Handler<'_>, group: &Shared, minted: &[Ids]) -> Res
         for order in orders {
             run(handler, &statement(CLAIM_SQL, &[order, seller])).await?;
         }
+        run(handler, &statement(USE_ADMISSIONS_SQL, &[seller, source])).await?;
         if cap.is_some() {
             reconcile_capacity(handler, seller).await?;
         }

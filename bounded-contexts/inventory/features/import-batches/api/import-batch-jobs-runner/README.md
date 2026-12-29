@@ -22,10 +22,11 @@ a row comes to, and `src/gate.rs` what its seller's own TCGplayer SKU links say 
 it. `src/input.rs` reads the rows a commit was asked for, once for all of its units,
 and `src/plan.rs` weighs all of a file's rows for one stock against the entries its
 seller has of it: which entry a row changes, or what its seller reads if it can
-change none. `src/commit.rs` writes what one row does to stock. `src/cutover.rs`
-compares a finished Live export with the stock a cutover counted. `src/postgres/`
-holds the SQL. `src/tests.rs` and `src/tests/` pin the incumbent rules by the hash of
-their text.
+change none. `src/commit.rs` writes what one row does to stock, and
+`src/postgres/certificate.rs` takes the certificate of a graded card that comes into
+it. `src/cutover.rs` compares a finished Live export with the stock a cutover counted.
+`src/postgres/` holds the SQL. `src/tests.rs` and `src/tests/` pin the incumbent rules
+by the hash of their text.
 
 ## What commits together
 
@@ -65,6 +66,16 @@ says. A repeated row finds its receipt.
 - A row whose item has a history that cannot be read is refused, and the rest of the
   file goes on, also where the list of the seller's stock is up to date. A history
   that is another seller's or another item's fails the commit there.
+- A graded card has its certification number in stock on one item of its seller. A row
+  that makes an item with a number, or adds to one that has none left, takes the
+  certificate in its own transaction. It is refused alone while another item with that
+  number is in stock by its own events, or has events that nobody can read. An import
+  stores no number, so only rows that add to an item from elsewhere meet this today.
+- Another item whose events are readable but are not one item's history of the
+  seller's stock refuses the row too. The incumbent stops the commit there, or goes by
+  the total those events come to.
+- Where a repricing has the item's stock reserved, a row refused for its certificate
+  leaves the reservation as it is. The incumbent settles it first.
 - A product schema in a shape that Catalog does not write is refused, also where
   nothing else would have to read it.
 - A row whose job ended meanwhile is not stocked.
@@ -101,8 +112,8 @@ Inventory:
 - SELECT, INSERT and UPDATE on `inventory_import_batch_work_units`,
   `inventory_import_batches`, `inventory_import_batch_rows`,
   `inventory_import_draft_listing_outbox`, `inventory_channel_sku_fences`,
-  `inventory_mutation_attempts`, `event_store_streams` and
-  `event_owner_stream_invalidations`
+  `inventory_mutation_attempts`, `event_store_streams`,
+  `event_owner_stream_invalidations` and `inventory_certificate_holders`
 
 Marketplace, which settles a repricing that has an item's stock reserved: SELECT on
 `event_configuration_store_identity`, and SELECT and UPDATE on
@@ -125,7 +136,8 @@ each runtime makes for itself.
   both directions, database refusals, wakes and the cutover comparison.
 - `import-batch-commit-native-runner-parity.db.test.ts` commits them: new stock and its
   grades and costs, stock that is added to, taken from or counted again, several rows
-  or entries of one stock, named cards, holds, stock the list is behind on, histories
+  or entries of one stock, named cards, certificates that another item or another
+  row has or that the seller takes at the same time, holds, stock the list is behind on, histories
   that cannot be read, what changed since the seller asked, a second commit,
   repricings, stops, crashes and a lost lease in the middle of a row, a cut that
   crashed or left rows out, handover in both directions, database refusals, a count
