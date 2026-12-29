@@ -173,7 +173,7 @@ export function normalizeCatalogProviderSourceObservation(input: {
 }
 
 /** The printed name the Scryfall adapter set aside because it is not text a collector can read. */
-function unreadableScryfallName(payload: JsonValue): string | null {
+export function unreadableScryfallName(payload: JsonValue): string | null {
   const card = (payload as { card?: { unreadable_printed_name?: JsonValue } } | null)?.card;
   return typeof card?.unreadable_printed_name === "string" ? card.unreadable_printed_name : null;
 }

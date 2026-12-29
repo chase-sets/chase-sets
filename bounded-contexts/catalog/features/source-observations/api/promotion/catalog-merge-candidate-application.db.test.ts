@@ -51,7 +51,9 @@ import {
 import * as referenceHierarchy from "../source-observation-promotion-reference-hierarchy";
 import {
   createSyntheticDisplayIdentityQueryable,
+  syntheticResolvedDisplayTemplate,
   type SyntheticDisplayIdentityFixture,
+  type SyntheticDisplayTemplate,
 } from "../seeding/synthetic-display-identity-queryable";
 import type { CatalogAssetStorage } from "../seeding/asset-storage";
 import * as promotionImageFallback from "./promotion-image-fallback";
@@ -2574,6 +2576,102 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
     });
   });
 
+  describe("a name nobody can read", () => {
+    const printedName = "|DEACc.";
+    const localized = (en: string) => ({ defaultLocale: "en" as const, values: { en } });
+    const named = (name: string, card: JsonObject, revision: string) => {
+      const base = member("scryfall", "magic-card-print", "", { name, rarity: "common" });
+      const observation = {
+        ...base.observation,
+        sourceRecordHash: `${base.observation.sourceRecordHash}-${revision}`,
+        sourcePayload: { card },
+      } as CatalogProviderSourceObservationInput;
+      return { ...base, observation };
+    };
+    const corrected = (rarity = "common") => {
+      const { observation } = named("Fury Sliver", { unreadable_printed_name: printedName }, "2");
+      return { ...observation, normalized: { ...observation.normalized, rarity } } as typeof observation;
+    };
+
+    async function arrangeNamed(
+      overrides: Partial<CatalogMergeCandidateReviewSnapshot> = {},
+      templates?: SyntheticDisplayIdentityFixture["templates"],
+    ) {
+      const card = named(printedName, { printed_name: printedName }, "1");
+      const fixture = await arrange([card], null, templates, {
+        proposedCatalogItemFacts: { name: printedName, rarity: "common" },
+        ...overrides,
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized(printedName));
+      return { card, fixture };
+    }
+
+    it("is replaced on a draft together with the other facts its provider corrected", async () => {
+      const { fixture } = await arrangeNamed();
+      fixture.recordObservation(corrected("land"));
+
+      await expect(fixture.apply("job_synthetic_correction")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item()).toMatchObject({ status: "draft", title: localized("Fury Sliver") });
+      expect(fixture.item().fieldValues.map(({ value }) => value)).toEqual(
+        expect.arrayContaining([localized("Fury Sliver"), "land"]),
+      );
+    });
+
+    it("stays when the provider only spells the card differently now", async () => {
+      const { fixture } = await arrangeNamed();
+      fixture.recordObservation(named("Fury Sliver", {}, "2").observation);
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item().title).toEqual(localized(printedName));
+    });
+
+    it("stays when the reviewer chose it", async () => {
+      const { observation } = named(printedName, {}, "1");
+      const { fixture } = await arrangeNamed({
+        fieldProvenance: [
+          {
+            fieldPath: "catalogItem.name",
+            value: printedName,
+            observationId: observation.observationId,
+            providerKey: "scryfall",
+            sourceProfileKey: observation.sourceProfileKey,
+            sourceProfileVersion: observation.sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          },
+        ],
+      });
+      fixture.recordObservation(corrected());
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.item().title).toEqual(localized(printedName));
+    });
+
+    it("stays while an Item shown by a template has no complete title, and its other corrections still apply", async () => {
+      const templates: SyntheticDisplayTemplate[] = [syntheticResolvedDisplayTemplate];
+      const { fixture } = await arrangeNamed({}, templates);
+      fixture.recordItem(
+        decideCatalogItem(fixture.item(), {
+          type: "RecordCatalogItemDisplayIdentity",
+          catalogItemId: fixture.item().id!,
+          title: `${printedName} 1`,
+          displayIdentityHash: "synthetic",
+          resolverVersion: 3,
+          resolvedAt: at,
+        }),
+      );
+      templates.length = 0;
+      fixture.recordObservation(corrected("land"));
+
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().title).toEqual(localized(printedName));
+      expect(fixture.item().fieldValues.map(({ value }) => value)).toEqual(
+        expect.arrayContaining([localized(printedName), "land"]),
+      );
+    });
+  });
+
   it("skips an applied Magic candidate's picture replay when its profile is inactive", async () => {
     const scryfall = member("scryfall", "magic-card-print");
     const fixture = await arrange([scryfall]);
@@ -2789,6 +2887,150 @@ describeDb("Catalog Merge Candidate application with registered Magic profiles (
       expect.anything(),
     );
     expect(putObject).toHaveBeenCalledTimes(writes);
+  });
+
+  describe("a published Item named by a printed name nobody can read", () => {
+    const printedName = "|DEACc.";
+    const printedInPhyrexian = (scryfallCard: JsonObject) =>
+      magicObservation("scryfall-card-print", { scryfallCard: { lang: "ph", ...scryfallCard } });
+    const itemStream = (itemId: string) => `catalog.item-${itemId}`;
+    const localized = (en: string) => ({ defaultLocale: "en" as const, values: { en } });
+
+    async function record(observation: CatalogProviderSourceObservationInput) {
+      await services.sourceObservations.commandHandler({
+        streamId: sourceObservationStreamId(observation.observationId),
+        command: { type: "RecordSourceObservation", ...observation },
+        context,
+      });
+    }
+
+    async function arrangePublished() {
+      const { putObject, getObject } = await stubCatalogPictureIO();
+      const promote = (jobId?: string) => apply(candidateId, jobId, { putObject, getObject });
+      const { candidateId } = await candidateFrom([printedInPhyrexian({ printed_name: printedName })]);
+      await promote();
+      const itemId = catalogMergeCandidateTargetId(candidateId);
+      await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+      await services.items.commandHandler({
+        streamId: itemStream(itemId),
+        command: { type: "PublishCatalogItem" },
+        context,
+      });
+      const { fieldIds } = await loadCatalogItemPromotionProfile(
+        ports().deps,
+        registeredMagicProfile("scryfall-card-print").profile,
+      );
+      const history = () => readCompleteStream(store, { streamId: itemStream(itemId) });
+      const item = async () =>
+        (await history())
+          .map(createPassthroughDomainEventCodec<CatalogItemEvent>().decode)
+          .reduce(evolveCatalogItem, initialCatalogItemState);
+      expect(await item()).toMatchObject({ status: "active", title: localized(printedName) });
+      return { candidateId, itemId, nameFieldId: fieldIds.cardName, promote, history, item };
+    }
+
+    it("gets the English name everywhere it is shown when its candidate is promoted again, once", async () => {
+      const { candidateId, itemId, nameFieldId, promote, history, item } = await arrangePublished();
+      const before = await item();
+      const { length } = await history();
+      await record(printedInPhyrexian({ unreadable_printed_name: printedName }));
+
+      await expect(promote("job_corrected_name")).resolves.toMatchObject({ status: "promoted" });
+
+      const after = await item();
+      expect(after).toMatchObject({
+        status: "active",
+        languageCode: before.languageCode,
+        title: localized("Fury Sliver"),
+        subtitle: before.subtitle,
+        description: before.description,
+      });
+      expect(after.fieldValues).toContainEqual(
+        expect.objectContaining({ fieldId: nameFieldId, value: localized("Fury Sliver") }),
+      );
+      const written = (await history()).slice(length);
+      expect(written.map(({ eventType, metadata }) => ({ eventType, metadata }))).toEqual(
+        ["metadata-revised", "field-value-set", "display-identity-resolved"].map((name) => ({
+          eventType: `catalog.catalog-item.${name}`,
+          metadata: { correctedByCandidateId: candidateId },
+        })),
+      );
+      // Search, the item page and listings take the title and subtitle they show from this fact. It holds
+      // the Item's own words, as its neighbours are shown by theirs, and claims no Display Template.
+      expect(written.at(-1)!.payload).toMatchObject({
+        catalogItemId: itemId,
+        languageCode: before.languageCode,
+        title: "Fury Sliver",
+        subtitle: before.subtitle!.values.en,
+        displayTemplateKey: null,
+        displayTemplateTargetKind: null,
+        displayTemplateTargetId: null,
+        resolutionStatus: "degraded",
+        missingTokens: [],
+      });
+      expect(JSON.stringify(written)).not.toContain(printedName);
+      await drainLocalProjectionHandlerSets("catalog", pool, services.items.projectors);
+      const shown = await pool.query("SELECT title, status FROM catalog_items WHERE catalog_item_id = $1", [itemId]);
+      expect(shown.rows).toEqual([{ title: "Fury Sliver", status: "active" }]);
+
+      const events = await eventCount();
+      await expect(promote("job_corrected_name_again")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(await eventCount()).toBe(events);
+
+      // The display identity job, once it runs, still gives the Item its template's words.
+      await pool.query("UPDATE catalog_item_display_identity_recompute_work SET available_at = now()");
+      await expect(services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 })).resolves.toMatchObject({
+        changed: 1,
+        failed: 0,
+      });
+      expect((await history()).at(-1)!.payload).toMatchObject({
+        title: "Fury Sliver 157",
+        displayTemplateKey: expect.any(String),
+        resolutionStatus: "resolved",
+      });
+    });
+
+    it("gets its template's words when it was already shown by them", async () => {
+      const { itemId, promote, history } = await arrangePublished();
+      await pool.query("UPDATE catalog_item_display_identity_recompute_work SET available_at = now()");
+      await services.items.processDisplayIdentityRecomputeBatch(context, { limit: 50 });
+      const shown = (await history()).at(-1)!.payload;
+      expect(shown).toMatchObject({ title: `${printedName} 157`, resolutionStatus: "resolved" });
+      await record(printedInPhyrexian({ unreadable_printed_name: printedName }));
+
+      await expect(promote("job_corrected_name")).resolves.toMatchObject({ status: "promoted" });
+      expect((await history()).at(-1)!.payload).toMatchObject({
+        catalogItemId: itemId,
+        title: "Fury Sliver 157",
+        subtitle: shown.subtitle,
+        displayTemplateKey: shown.displayTemplateKey,
+        resolutionStatus: "resolved",
+      });
+    });
+
+    it.each(["title", "name field"])("keeps a %s an operator edited, and everything else with it", async (edited) => {
+      const { itemId, nameFieldId, promote, item } = await arrangePublished();
+      const own = localized("Phyrexian Fury Sliver");
+      await services.items.commandHandler({
+        streamId: itemStream(itemId),
+        command:
+          edited === "title"
+            ? { type: "ReviseCatalogItemMetadata", title: own }
+            : { type: "SetCatalogItemFieldValue", fieldId: nameFieldId, value: own },
+        context,
+      });
+      const before = await item();
+      await record(printedInPhyrexian({ unreadable_printed_name: printedName }));
+      const events = await eventCount();
+
+      await expect(promote("job_corrected_name")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(await eventCount()).toBe(events);
+      expect(await item()).toEqual(before);
+    });
   });
 
   it("gives a card another set's candidate cannot see its own Item when the provider reuses an id", async () => {
