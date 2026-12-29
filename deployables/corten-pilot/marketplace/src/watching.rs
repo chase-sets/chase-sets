@@ -19,6 +19,7 @@
 //! sent twice (a double click, a resend after a lost answer) is one alert. A guest's intent
 //! already dedupes by product and threshold.
 use corten::{
+    ClientIp,
     extract::State,
     http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
@@ -223,6 +224,7 @@ pub(crate) async fn watch(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::items::ItemWatch<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -291,7 +293,7 @@ pub(crate) async fn watch(
         // refuses it.)
         alert.source_path = Some(back.clone());
         let owner = guest_owner(&headers);
-        let intent = match caller.product_alert_intent(&owner, &alert).await {
+        let intent = match caller.product_alert_intent(&owner, &alert, client).await {
             Ok(intent) => intent,
             Err(error) => return refusal(&req, session, item, &address, input, error),
         };

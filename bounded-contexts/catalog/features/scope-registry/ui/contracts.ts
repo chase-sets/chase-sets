@@ -1,7 +1,8 @@
 import type { CatalogAliasReviewCandidateSummary } from "../../alias-equivalence/api/alias-review-admin-contracts";
+import type { CatalogScopeCandidateCounts } from "../../source-observations/read-model/scope-candidate-counts";
 import type { CatalogScopePromotionReadiness, CatalogScopeSyncFreshness } from "../domain/scope-row-status";
 
-export type { CatalogScopePromotionReadiness, CatalogScopeSyncFreshness };
+export type { CatalogScopeCandidateCounts, CatalogScopePromotionReadiness, CatalogScopeSyncFreshness };
 
 // Client-facing Scope Record contract. The API returns this camelCase shape
 // (see `../api/route.ts#scopeRecordDetailFromRow`); this file is the browser
@@ -69,7 +70,9 @@ export type CatalogScopeJourneyStageKey = "coverage" | "sync" | "jobs" | "candid
 export type CatalogScopeJourneyStageStatus = "complete" | "current" | "upcoming" | "blocked";
 
 // The single condition the whole journey is in, most pressing first. `loading`
-// is a page-owned transient, so it is not part of this union.
+// is a page-owned transient, so it is not part of this union. An admin image of
+// the previous release refuses a value it does not know, so a finished scope is
+// `ready` with `complete` set.
 export type CatalogScopeJourneyCondition =
   | "empty"
   | "partial-failure"
@@ -89,7 +92,12 @@ export type CatalogScopeJourneyOverviewReadModel = Readonly<{
   stages: readonly CatalogScopeJourneyStage[];
   editionCount: number;
   linkedEditionCount: number;
+  /** Alias candidates that would link another language edition. */
   pendingCandidateCount: number;
+  /** The scope's cards, without the candidate that describes the set itself. */
+  cards: CatalogScopeCandidateCounts;
+  /** The scope has cards and none of them waits for review, a new import or promotion. */
+  complete: boolean;
   promotionReadiness: CatalogScopePromotionReadiness;
   syncFreshness: CatalogScopeSyncFreshness;
 }>;

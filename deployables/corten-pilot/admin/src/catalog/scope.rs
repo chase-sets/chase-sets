@@ -37,9 +37,9 @@ use serde_json::{Value, json};
 use super::{
     Sent,
     api::{
-        AliasCandidate, Catalog as _, Coverage, EditionLinkState, EditionSummary, JourneyCondition, JourneyOverview,
-        JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, ReviewJob, ReviewJobs, ScopeJourney, ScopeRecord, Written,
-        under,
+        AliasCandidate, CandidateCounts, Catalog as _, Coverage, EditionLinkState, EditionSummary, JourneyCondition,
+        JourneyOverview, JourneyStage, JourneyStageKey, JourneyStageStatus, Kind, ReviewJob, ReviewJobs, ScopeJourney,
+        ScopeRecord, Written, under,
     },
     attention::AliasDone,
     command,
@@ -264,7 +264,11 @@ pub struct Journey {
     pub stages: Vec<Stage>,
     pub editions: usize,
     pub linked: usize,
+    /// Alias candidates that would link another language edition.
     pub pending: usize,
+    /// The scope's cards; none when the Catalog API does not count them yet.
+    pub cards: Option<CandidateCounts>,
+    pub complete: bool,
     pub promotion: Promotion,
     pub sync: Sync,
 }
@@ -399,6 +403,8 @@ impl From<JourneyOverview> for Journey {
             editions: overview.edition_count,
             linked: overview.linked_edition_count,
             pending: overview.pending_candidate_count,
+            cards: overview.cards,
+            complete: overview.complete,
             promotion: overview.promotion_readiness,
             sync: overview.sync_freshness,
         }
@@ -868,6 +874,7 @@ mod tests {
                 { "key": "jobs", "status": "complete" }, { "key": "candidates", "status": "current" },
                 { "key": "promotion", "status": "complete" },
             ], "editionCount": 2, "linkedEditionCount": 1, "pendingCandidateCount": 1,
+              "cards": { "total": 5, "ready": 1, "blocked": 2, "stale": 0, "promoted": 2 }, "complete": false,
               "promotionReadiness": "live", "syncFreshness": "fresh" },
         }))
         .unwrap()
@@ -885,9 +892,23 @@ mod tests {
         let journey = Journey::from(overview);
         assert_eq!((journey.condition, journey.editions, journey.linked, journey.pending), (Condition::Conflict, 2, 1, 1));
         assert_eq!((journey.promotion, journey.sync), (Promotion::Live, Sync::Fresh));
+        assert_eq!(journey.cards, Some(CandidateCounts { total: 5, ready: 1, blocked: 2, stale: 0, promoted: 2 }));
+        assert!(!journey.complete);
         let stages: Vec<(StageKey, StageStatus)> = journey.stages.iter().map(|s| (s.key, s.status)).collect();
         assert_eq!(stages[3], (StageKey::Candidates, StageStatus::Current));
         assert_eq!(stages.len(), 5);
+    }
+
+    /// During a release the page can read a Catalog API that does not count the cards yet.
+    #[test]
+    fn a_journey_without_card_counts_still_reads() {
+        let overview: JourneyOverview = serde_json::from_value(serde_json::json!({
+            "condition": "ready", "stages": [], "editionCount": 1, "linkedEditionCount": 1,
+            "pendingCandidateCount": 0, "promotionReadiness": "live", "syncFreshness": "fresh",
+        }))
+        .unwrap();
+        let journey = Journey::from(overview);
+        assert_eq!((journey.cards, journey.complete), (None, false));
     }
 
     #[test]

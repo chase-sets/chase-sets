@@ -19,6 +19,7 @@ use crate::recovery::{attempt_text, submit_key};
 use std::{collections::HashMap, time::Duration};
 
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
     security::cookie,
@@ -708,9 +709,10 @@ pub(crate) async fn quantity(
     Caller(buyer): Caller<Buyer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(input): Form<LineInput>,
 ) -> HtmlResult {
-    write(&req, &buyer, &config, &headers, Write::Quantity, input).await
+    write(&req, &buyer, &config, &headers, client, Write::Quantity, input).await
 }
 
 pub(crate) async fn remove(
@@ -718,9 +720,10 @@ pub(crate) async fn remove(
     Caller(buyer): Caller<Buyer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(input): Form<LineInput>,
 ) -> HtmlResult {
-    write(&req, &buyer, &config, &headers, Write::Remove, input).await
+    write(&req, &buyer, &config, &headers, client, Write::Remove, input).await
 }
 
 pub(crate) async fn lock(
@@ -728,9 +731,10 @@ pub(crate) async fn lock(
     Caller(buyer): Caller<Buyer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(input): Form<LineInput>,
 ) -> HtmlResult {
-    write(&req, &buyer, &config, &headers, Write::Lock, input).await
+    write(&req, &buyer, &config, &headers, client, Write::Lock, input).await
 }
 
 /// A line write (marketplace's `submitAccountCartCommands`): one attempt, applied once however
@@ -738,7 +742,15 @@ pub(crate) async fn lock(
 /// what did not apply, and for a write not known to have applied, the same write to send again. A
 /// guest's goes to the guest cart it carries; one that carries none is refused before it is sent,
 /// as marketplace refuses it.
-async fn write(req: &Req, buyer: &Buyer, config: &Config, headers: &HeaderMap, which: Write, mut input: LineInput) -> HtmlResult {
+async fn write(
+    req: &Req,
+    buyer: &Buyer,
+    config: &Config,
+    headers: &HeaderMap,
+    client: Option<ClientIp>,
+    which: Write,
+    mut input: LineInput,
+) -> HtmlResult {
     let t: CartMsg = req.t();
     let attempt = cart_attempt::attempt_id(attempt_text(&input.attempt));
     input.attempt = submit_key(&attempt);
@@ -764,7 +776,7 @@ async fn write(req: &Req, buyer: &Buyer, config: &Config, headers: &HeaderMap, w
     };
     let caller = config.platform.caller(headers, config.proto, None);
     let sent = CartWrite::commands(&commands).for_guest(guest);
-    let outcome = match cart_attempt::submit(&caller, &attempt, &sent).await {
+    let outcome = match cart_attempt::submit(&caller, &attempt, &sent, client).await {
         Ok(outcome) => outcome,
         Err(StatusCode::UNAUTHORIZED) => return sign_in_to_cart(req),
         Err(status) => return Err(corten::Error::status(status)),

@@ -65,10 +65,10 @@ async function changedTo(
   bench.compare.note(name, found === version ? null : `is version ${found}, not ${version}`);
 }
 
-const says = (bench: Bench, name: string, { native }: Both, word: string) =>
+export const says = (bench: Bench, name: string, { native }: Both, word: string) =>
   bench.compare.note(name, native.text.includes(word) ? null : `says ${native.text}`);
 
-const count = async ({ databases }: Bench, sql = "event_store_events", side: Side = "native") =>
+export const count = async ({ databases }: Bench, sql = "event_store_events", side: Side = "native") =>
   Number(
     (await databases.on(side, "inventory").query<{ count: string }>(`SELECT count(*) FROM ${sql}`)).rows[0]!.count,
   );
@@ -362,7 +362,8 @@ async function align({ databases }: Bench) {
     await databases.on(side, "inventory").query(`SELECT setval('${sequence}', $1)`, [Math.max(...next)]);
 }
 
-const finished: Caught = {
+/** The end of a change: its receipt says what it came to. */
+export const finished: Caught = {
   table: "inventory_mutation_attempts",
   on: "BEFORE UPDATE ON inventory_mutation_attempts",
   when: "NEW.status = 'succeeded'",
