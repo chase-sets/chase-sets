@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id } from "./callers";
-import { holding, trap, until, type Caught } from "./collections-failures";
-import { send, type Ask } from "./compare";
+import { strike, type Caught } from "./collections-failures";
+import type { Ask } from "./compare";
 import type { Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
 import { dryRuns } from "./pricing-dry-runs";
 import { health } from "./pricing-health";
 import { jobPath, recommendation, recommendations } from "./pricing-recommendations";
 import { words } from "./pricing-words";
+import type { Woken } from "./woken";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -205,9 +206,6 @@ export async function ownCosts(bench: Bench) {
   }
   await compare.same("a stranger's cost", 200, post(bench, `${costs}/set`, set(0, "turnaroundDays", 4), "stranger"));
 }
-
-/** What the workers are woken with while something runs, on each side. */
-export type Woken = (bench: Bench, during: () => Promise<void>) => Promise<Record<Side, string[]>>;
 
 const price = (n: number, change: Row = {}) => ({
   recommendationId: rec(n),
@@ -440,29 +438,6 @@ const added: Caught = {
   kind: "CONSTRAINT",
 };
 
-/** Kills the host at a write, which is lost or, once it is done with, stored. */
-export async function strike(bench: Bench, name: string, ask: Ask, write: Caught, isStored: boolean) {
-  const native = bench.databases.on("native", "pricing");
-  const undo = await trap(native, !isStored, write);
-  await holding(native, async (caught) => {
-    const answer = send(bench.native().port, ask).then(
-      ({ status }) => `answered ${status}`,
-      () => null,
-    );
-    await caught();
-    await bench.native().stop("SIGKILL");
-    bench.compare.note(`the caller of the host that died, ${name}`, await answer);
-  });
-  await until("the end of the write", async () => {
-    const busy = await native.query<{ busy: boolean }>(
-      "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy",
-    );
-    return busy.rows[0]?.busy === false;
-  });
-  await undo();
-  await bench.restart();
-}
-
 /** The host dies before a change is committed, or as it is, and the caller asks again. */
 export async function failures(bench: Bench) {
   const { compare } = bench;
@@ -478,7 +453,7 @@ export async function failures(bench: Bench) {
     ] as const
   ).entries()) {
     const ask = post(bench, `${costs}/set`, set(version, "turnaroundDays", 9, { currency: "chf" }));
-    await strike(bench, name, ask, write, isStored);
+    await strike(bench, "pricing", name, ask, write, isStored);
     must(name, await count(bench, "event_store_events", of), isStored ? version + 1 : version);
     // Asked for again, a cost is said once: what was stored has another version now.
     for (const door of ["front", "back"] as const) {
@@ -494,7 +469,7 @@ export async function failures(bench: Bench) {
     [22, "as one is published", committing(said), true],
   ] as const) {
     const ask = post(bench, publish(n), publicationOf());
-    await strike(bench, name, ask, write, isStored);
+    await strike(bench, "pricing", name, ask, write, isStored);
     const answer = await compare.alone(`${name}, again`, "native", ask, "front", 200);
     must(name, answer.json<{ version: number }>().version, isStored ? 3 : 2);
   }
@@ -507,7 +482,7 @@ export async function failures(bench: Bench) {
     const all = ["jobs", "job_events", "work_units"].map((table) => `pricing_recommendation_${table}`);
     const counts = () => Promise.all(all.map((table) => count(bench, table)));
     const before = await counts();
-    await strike(bench, name, ask, write, isStored);
+    await strike(bench, "pricing", name, ask, write, isStored);
     const after = await counts();
     // All of a request is there, or nothing.
     for (const [index, one] of [1, 1, 2].entries())

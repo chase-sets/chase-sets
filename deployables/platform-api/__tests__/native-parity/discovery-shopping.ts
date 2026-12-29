@@ -15,7 +15,7 @@ export const syncJob = (name: string) => `${shopping}/sync-jobs/job_${name}`;
 export const operator = "platform admin";
 
 /** An answer with the time its window begins at moved to when it was asked, which is when it ends. */
-function told({ text }: Answer) {
+export function told({ text }: Answer) {
   const [, days] = /"refreshWindowDays":(\d+)/u.exec(text) ?? [];
   const ended = (began: string) => new Date(Date.parse(began) + Number(days) * day).toISOString();
   return readable(text.replace(/(?<="refreshCutoff":")[^"]+/u, ended));

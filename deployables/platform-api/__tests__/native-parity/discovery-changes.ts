@@ -232,8 +232,7 @@ export async function relayed(bench: Bench) {
     // Without words, which another service would be asked about.
     ["a search", 200, at("/items?tag=mouse&includeTotal=true", "nobody")],
     ["what a job does as it does it", 404, at(`${syncJob("nothing")}/events`, operator)],
-    ["a job that is asked for", 401, at("/google-shopping/sync-jobs", "nobody", { method: "POST", body: {} })],
-    ["an alert that is paused", 401, at("/account/product-alerts/alr_1/pause", "nobody", { method: "POST", body: {} })],
+    ["what a guest kept, claimed", 401, at("/account/product-alert-intents/pai_1/claim", "nobody", { method: "POST" })],
     ["a path with a slash at its end", 404, at("/items/charizard/", "nobody")],
     ["no such path", 404, at("/nothing", "nobody")],
     ["a method the path does not have", 404, at("/items/charizard", "nobody", { method: "DELETE" })],
@@ -249,7 +248,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides have stored the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["discovery_item_detail_pages", "catalog_item_id"],
@@ -266,7 +265,11 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["discovery_search_items", "catalog_item_id"],
     ["discovery_search_catalog_reference_records", "reference_record_id"],
     ["discovery_google_shopping_feed_rows", "row_id"],
-    ["discovery_google_shopping_sync_jobs", "job_id"],
+    ["discovery_google_shopping_sync_jobs", "created_at, job_id"],
+    ["discovery_google_shopping_sync_job_events", "created_at, job_id, sequence"],
+    ["discovery_anonymous_product_alert_intents", "created_at, intent_id"],
+    ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "discovery");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
