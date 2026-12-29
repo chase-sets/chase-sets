@@ -8,6 +8,7 @@
     "chase-sets-catalog-authoring-jobs-runner",
     "chase-sets-catalog-product-contents-runner",
     "chase-sets-catalog-product-selection",
+    "chase-sets-catalog-provider-scope-refresh-runner",
     "chase-sets-catalog-set-keys",
     "chase-sets-event-store",
     "chase-sets-projection-runner"
