@@ -271,7 +271,7 @@ describe("pre-confirm has no effect capability", () => {
     const input = { selection, budget: ready, context };
     const preview = await collectCountCapturePlannerRead(() => f.runtime.preview(input));
     expect(preview.value.confirmAllowed).toBe(true);
-    expect(preview.plan.preview).toEqual(preview.value);
+    expect(preview.value).toEqual({ ...preview.plan.preview, alreadyImportedScopes: 0 });
     const planFingerprint = preview.value.planFingerprint;
 
     const reserve = vi.spyOn(f.counts, "reserveBatch").mockRejectedValue(new Error("reserve trap"));
