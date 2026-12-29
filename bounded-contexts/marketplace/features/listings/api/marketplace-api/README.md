@@ -252,12 +252,10 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     one published text is in force. A history that cannot be read is 500, and never no version.
 12. A change is refused with the status, code and words of the TypeScript route. Where those are a library's,
     of a body that is no JSON or is `null` and of an order no order is named like, it is 400
-    `validation_failed` in words of our own. A body that is no JSON is 500 there for a review and its update.
-    So is a report whose details have at most 1000 characters but more than 1000 UTF-16 units, as many
-    emoji have. Here it is 400 like any other that is too long.
-13. A database that fails while a change is made is 500, where the TypeScript routes of reviews answer 400
-    with the reason. So is an event no command writes. What an attempt or a report stored of itself and
-    cannot be read is `history_incomplete`, as there.
+    `validation_failed` in words of our own. The details of a report are too long above 1000 UTF-16 units.
+13. A database that fails while a change is made is 500, also while an attempt or a report is read, and says
+    no more than that. So is an event no command writes. What an attempt or a report stored of itself and
+    cannot be read is `history_incomplete`.
 14. A review that is stored and then cannot be shown is told as that failure. The same request again is
     answered that it is stored.
 15. Limits that are none are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set, such as
