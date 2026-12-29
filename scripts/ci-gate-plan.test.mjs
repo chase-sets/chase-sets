@@ -18,7 +18,6 @@ import {
 } from "./ci-gate-plan.mjs";
 import { batchE2eSuiteIds, e2eSuiteIdsForChangedFile, e2eSuites } from "./e2e-suites.mjs";
 import { listWorkspacePackages } from "./lib/repo.mjs";
-import { ALWAYS_RUN, VERIFY_STATIC_SURFACES } from "./verify-static-surfaces.mjs";
 import { prepareHostedResponsiveEvidenceArtifact } from "./validate-responsive-evidence-artifacts.mjs";
 
 const REPOSITORY_SCAN_TEST_TIMEOUT_MS = 120_000;
@@ -714,7 +713,6 @@ describe("shared CI gate plan", () => {
         "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
         "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts",
         "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.test.ts",
-        "scripts/verify-static-surfaces.mjs",
         "bounded-contexts/identity/api.ts",
         "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts",
         "bounded-contexts/identity/GLOSSARY.md",
@@ -1782,7 +1780,7 @@ describe("shared CI gate plan", () => {
     }
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");
-    expect(rootPackage.scripts["check:structure"]).toMatch(/^node \.\/scripts\/check-structure\.mjs/);
+    expect(rootPackage.scripts["check:structure"]).toBe("node ./scripts/check-structure.mjs");
     expect(structureEntrypoint).toContain("runStructureCheck");
     expect(structureRun).toContain("await scanTcgplayerHostCredentialPolicy({ repoRoot })");
     expect(structureRun).toContain("violations.push(...tcgplayerHostCredentialGuard.violations)");
@@ -1791,8 +1789,5 @@ describe("shared CI gate plan", () => {
     expect(runStart).toBeGreaterThan(-1);
     expect(reset).toBeGreaterThan(runStart);
     expect(structureRun.indexOf("await scanTcgplayerHostCredentialPolicy({ repoRoot })")).toBeGreaterThan(reset);
-    expect(VERIFY_STATIC_SURFACES["check:structure"].scopedSteps).toContainEqual(
-      expect.objectContaining({ name: "aggregate", classification: ALWAYS_RUN }),
-    );
   });
 });

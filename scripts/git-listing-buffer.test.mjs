@@ -669,7 +669,7 @@ describe("Git listing buffer contract", () => {
       { name: "includes-operand", rows: [] },
     ]);
   });
-  it("proves three removed limits red and two neutral shifts green on temporary copies", () => {
+  it("proves two removed limits red and two neutral shifts green on temporary copies", () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "cs-git-listing-controls-"));
     const copy = (relative, source) => {
       const file = path.join(root, relative);
@@ -713,15 +713,6 @@ describe("Git listing buffer contract", () => {
         expected: "red",
       },
       {
-        label: "brand-foil-default-buffer",
-        relative: "scripts/check-structure/brand-foil-sites.mjs",
-        text: removeLine(
-          source("scripts/check-structure/brand-foil-sites.mjs"),
-          "maxBuffer: 32 * 1024 * 1024",
-        ).replaceAll("gitListingOptions({ ...options })", "{ ...options }"),
-        expected: "red",
-      },
-      {
         label: "neutral-catalog-localization",
         relative: "scripts/check-structure/catalog-localization-keyset-tripwire.mjs",
         text: neutralShift(source("scripts/check-structure/catalog-localization-keyset-tripwire.mjs")),
@@ -744,7 +735,6 @@ describe("Git listing buffer contract", () => {
       expect(observations.map(({ label, observed, expected }) => ({ label, observed, expected }))).toEqual([
         { label: "doks-ingress", observed: "red", expected: "red" },
         { label: "managed-postgres", observed: "red", expected: "red" },
-        { label: "brand-foil-default-buffer", observed: "red", expected: "red" },
         { label: "neutral-catalog-localization", observed: "green", expected: "green" },
         { label: "neutral-policy-value", observed: "green", expected: "green" },
       ]);

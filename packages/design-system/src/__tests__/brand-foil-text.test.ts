@@ -24,12 +24,9 @@ function utilitiesLayer(source: string): string {
   return source.slice(start);
 }
 
-// Built, not spelled: the closed brand-foil registry (CS/brand-foil-sites.mjs)
-// treats a literal "--chase-logo-*" spelling outside its own carriers as an
-// unregistered occurrence, so this reads the stops the same programmatic way.
 const chaseLogoStops = ["start", "mid", "end"] as const;
-const chaseLogoProperty = (stop: (typeof chaseLogoStops)[number]) => ["--chase-logo-", stop].join("");
-const chaseLogoVar = (stop: (typeof chaseLogoStops)[number]) => ["var(", chaseLogoProperty(stop), ")"].join("");
+const chaseLogoProperty = (stop: (typeof chaseLogoStops)[number]) => `--chase-logo-${stop}`;
+const chaseLogoVar = (stop: (typeof chaseLogoStops)[number]) => `var(${chaseLogoProperty(stop)})`;
 
 // The Corten apps and the pilot E2E read this stylesheet rule; the React component is gone.
 describe("brand foil text recipe", () => {
