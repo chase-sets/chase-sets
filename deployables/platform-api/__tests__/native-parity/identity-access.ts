@@ -168,12 +168,18 @@ export async function hubAccount(bench: Bench) {
   // Their addresses are told to whoever reads an account they are of, here.
   const crowd = new Set<string>(Array.from({ length: herd.size }, (_, n) => herd.user(n)));
   const list = (read: Access, name: string) => read[name] as readonly Row[];
-  /** `reached` holds the users whose address or contact methods the page tells. */
+  /** `reached` holds the users whose address or contact methods the page tells, and `byKey` those who may be reached
+   * through the keys alone. */
   const look = async (
     accountId: string,
     query: string,
     caller: keyof typeof withheld,
-    [rows, counts, reached]: readonly [rows: string, counts: string, reached?: readonly string[]],
+    [rows, counts, reached, byKey = []]: readonly [
+      rows: string,
+      counts: string,
+      reached?: readonly string[],
+      byKey?: readonly string[],
+    ],
   ) => {
     const title = `who has access to ${accountId}${query.slice(0, 80)} by ${caller}`;
     const native = await discreet(bench, title, 200, at(`${access(accountId)}${query}`, caller as CallerName));
@@ -194,7 +200,8 @@ export async function hubAccount(bench: Bench) {
           .filter(isTold)
           .map((row) => String(row.user_id)),
       );
-      const strangers = [...ids].filter((one) => !reached.includes(one) && !crowd.has(one));
+      const known = name === "api_keys" ? [...reached, ...byKey] : reached;
+      const strangers = [...ids].filter((one) => !known.includes(one) && !crowd.has(one));
       compare.note(`${title}, its ${name}`, strangers.length === 0 ? null : `tell where ${strangers} are reached`);
       const missing = reached.filter((one) => name === "users" && !ids.has(one));
       compare.note(`${title}, its ${name}`, missing.length === 0 ? null : `do not tell where ${missing} are reached`);
@@ -240,9 +247,9 @@ export async function hubAccount(bench: Bench) {
     [`?membershipId=${before}`, "51,52,0,50,2", "51,51,0,50,1"],
     [`?userId=${herd.user(54)}`, "52,52,0,50,2", "52,52,0,50,1"],
   ] as const) {
-    const isNamed = query.includes(user.former);
-    const all = [administrator, ...(isNamed ? [user.former] : [])];
-    await look(accounts.platform, query, "platform admin", [admins, "58,57,0,0,57,38", all]);
+    const all = [administrator, ...(query.includes(user.former) ? [user.former] : [])];
+    // The former member's key is on the first page of keys, although they are beyond the first page of users.
+    await look(accounts.platform, query, "platform admin", [admins, "58,57,0,0,57,38", all, [user.former]]);
     await look(accounts.platform, query, platformAgent, [agents, "58,56,0,0,56,37", [administrator]]);
   }
 
