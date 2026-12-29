@@ -1,17 +1,23 @@
 # Platform Operations API
 
 Twenty-one reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. They are for the
+for the buyer and the seller of a support request. Nine changes: what people say of the site, what staff
+make of it, and what they do about something that was reported. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
-tables, so requests may be split between them. Nothing here writes.
+tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands
+single routes back, such as `POST /api/experience/platform-feedback/{id}/archive`.
 
 | Route | Needs | Handler |
 | --- | --- | --- |
 | `GET /api/experience/reported-content`, `/metrics` and `/{targetType}/{targetId}` | `reported-content.view` | `reported.rs` |
+| `POST /api/experience/reported-content/{targetType}/{targetId}/actions` and `/acknowledge` | `reported-content.view` | `moderation.rs` |
 | `GET /api/experience/risk-alerts`, `/metrics` and `/{alertId}` | `reported-content.view` | `alerts.rs` |
 | `GET /api/experience/platform-feedback`, `/metrics` and `/{id}` | `platform-feedback.view` | `feedback.rs` |
 | `GET /api/experience/platform-feedback/prompt` | a caller | `feedback.rs` |
+| `POST /api/experience/platform-feedback` and `/dismiss` | a caller | `saying.rs` |
+| `POST /api/experience/platform-feedback/{id}/review`, `/{id}/archive` and `/{id}/notes` | `platform-feedback.manage` | `saying.rs` |
+| `POST /api/experience/platform-feedback/bulk/review` and `/bulk/archive` | `platform-feedback.manage` | `saying.rs` |
 | `GET /api/platform/commercial-terms-attention` | `platform-policy.view` | `attention.rs` |
 | `GET /api/platform/insights/ops/reconciliation-runs` | `insights-dashboards.view` | `comparisons.rs` |
 | `GET /api/platform/rate-limit-policy` and `/{id}` | `security.platform.manage` | `policies.rs` |
@@ -20,7 +26,7 @@ tables, so requests may be split between them. Nothing here writes.
 | `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
 | `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
 
-`/prompt` tells a caller of their own account, and `/purchases`, `/sales` and `/{id}` of the support
+`/prompt` tells a caller of their own account, `POST /platform-feedback` and `/dismiss` speak for it, and `/purchases`, `/sales` and `/{id}` of the support
 requests their account bought or sold. `/flows` tells everyone the same. The others tell staff of every
 account.
 
@@ -29,7 +35,9 @@ account.
 stored text of the two policies and hold what each was at launch. The responsibility a decision names is
 checked by the same code that
 [projects support requests](../../../features/support-requests/read-model/support-request-page-runner).
-`flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
+Which action fits what was reported, and what an id looks like, comes from
+[`native-reported-content`](../../../../../infrastructure/event-core-postgres/native-reported-content),
+with which every consumer reads those events. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
 
 ## What the host relays
 
@@ -41,9 +49,11 @@ checked by the same code that
 4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary`.
-5. Every `POST` and `PUT`.
+5. The other `POST`s, and every `PUT`: what is done about an alert, the two policies, and what changes a
+   support request.
 
-A test fails when the context has a `GET` that is neither served nor in this list.
+A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
+or a permission this host does not know.
 
 ## Database access
 
@@ -56,9 +66,15 @@ these routes its login also needs `SELECT` on:
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
 3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`.
-4. `event_store_events`, for the actions that answer a report.
+4. `event_store_events`, for the actions that answer a report and for what was done with a feedback or a
+   report.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes it also needs:
+
+1. `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`.
+2. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -113,6 +129,45 @@ these routes its login also needs `SELECT` on:
     only deadline of a request is infinite. The TypeScript tells the request, except where the arrival of
     its order is infinite. Nothing writes either.
 19. `/flows` and `/{id}` tell the hours in force, by rules 9 to 11.
+
+Of a change:
+
+1. Who says something is known from the session. A body that names a user, an account, a member or an
+   invitation is 403, before anything else in it is looked at.
+2. Feedback has a whole rating from 1 to 5, one of seven topics, one of seven workflows and the path it was
+   given on. A comment has at most 1,000 UTF-16 units and a note 2,000. A comment that is no text is none.
+3. An account speaks of one thing once, and of a workflow without a thing once in 30 days. This is judged by
+   the pages, so feedback that has not reached them yet does not count.
+4. A question that is put off is not asked for a week from the last time.
+5. What staff do needs the page of the feedback, and what the feedback is by now is read from its events.
+   What was reviewed or put away already is answered as before and stored once. What was put away is not
+   reviewed any more. A note is stored each time it is sent.
+6. Many are reviewed or put away one after the other. At the first that cannot be, the answer is 400, and
+   what was done before it stays.
+7. A change waits for no projection. When another writer was first the answer is 400
+   `validation_failed` with the text of the event store, and nothing was stored.
+8. A body on `/platform-feedback` or `/dismiss` that is no JSON is 400, where the TypeScript answers 500.
+   What staff send may be no JSON, and then says nothing. A body that is `null` and a value without a text
+   are 400 in other words than the TypeScript's. So is a null character, and half of a surrogate pair.
+9. A failure of the database, and a stored event nobody writes, are 500. For feedback the TypeScript
+   answers 400.
+10. An action names a listing, a review or an account's profile that the queue has a report of, and is one
+    of those its kind allows. To withdraw a review or a reply, or to blank a review's text or a profile's
+    name, needs a note. A body says `action` and `note` and nothing else. Every refusal has a `reason` of
+    its own, and is 400 `validation_failed`.
+11. An action is stored once for the `Idempotency-Key` its page gave it. Sent again, to either host, it is
+    answered as the first time. The same key for another action, note or member of staff is refused.
+12. `If-Match` tells when the latest action that the page showed was recorded, or `"none"`. When a later one
+    is there the answer is 409 `action_outdated`, and nothing is stored. A request without a key and
+    without `If-Match` is stored each time it is sent.
+13. To unlist a listing stores a second event in the same append, which tells the marketplace to do it.
+14. A look at a report is stored once for each time it was reported anew, and is answered as the first one
+    after that. What was acted on since it was reported cannot be looked at any more. This is read from
+    the events, so it holds before the page has them.
+15. When another writer was first, an action and a look are judged again by what is there now, up to eight
+    times. After that the answer is 500, and nothing was stored.
+16. A time in `If-Match` that only JavaScript reads, such as one that ends with `GMT+2`, is refused, where
+    the TypeScript takes it. Half of a surrogate pair in a note is 400, where the TypeScript answers 500.
 
 ## Proof
 

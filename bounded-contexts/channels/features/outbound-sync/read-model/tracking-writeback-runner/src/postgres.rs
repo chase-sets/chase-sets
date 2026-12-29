@@ -112,15 +112,12 @@ impl Projection for TrackingWriteBacks {
     }
 }
 
-/// `renderTrackingWriteBackShippedMessage`: the buyer's one message for a
-/// tracked order, or `None`.
+/// `renderTrackingWriteBackShippedMessage`: the buyer's one message for an
+/// order, or `None`.
 async fn message(
     handler: &mut Handler<'_>,
     write_back: &WriteBack,
 ) -> Result<Option<String>, Error> {
-    let Some(tracking) = &write_back.tracking else {
-        return Ok(None);
-    };
     let connection = write_back.connection.as_str();
     let order = [connection, write_back.order.as_str()];
     read(handler, MESSAGE_LOCK_SQL, &order).await?;
@@ -135,7 +132,11 @@ async fn message(
             row.try_get(1).map_err(|_| Error::State)?,
         ),
     };
-    Ok(shipped_message(enabled, template, tracking.url.as_deref()))
+    Ok(shipped_message(
+        enabled,
+        template,
+        write_back.url.as_deref(),
+    ))
 }
 
 /// Runs a planned statement in the pass's transaction.

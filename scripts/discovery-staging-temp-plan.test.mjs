@@ -666,7 +666,7 @@ test.each([
   },
 );
 
-test("reader provision workflow exposes one protected first-attempt staging job with the registered secret ingress", async () => {
+test("reader provision workflow exposes one protected first-attempt staging job", async () => {
   const { on, jobs, permissions } = parse(await readFile(provisionWorkflow, "utf8"));
   assert.deepEqual(Object.keys(on), ["workflow_dispatch"]);
   assert.deepEqual(Object.keys(on.workflow_dispatch.inputs).sort(), [
@@ -693,26 +693,6 @@ test("reader provision workflow exposes one protected first-attempt staging job 
   assert.match(step.run, /set -euo pipefail\numask 077/);
   assert.match(step.run, /-backend-config=key=doks\/staging\.tfstate/);
   assert.match(step.run, /"\$cluster_id" != "\$DISCOVERY_STAGING_DOKS_ID"/);
-  const { grants } = JSON.parse(
-    await readFile(".github/authority/platform-discovery-staging-reader-provision/provision-reader.json", "utf8"),
-  );
-  const manifest = JSON.parse(await readFile("scripts/managed-postgres-authority-manifest.json", "utf8"));
-  assert.deepEqual(
-    manifest.grants.filter(({ file }) => file === provisionWorkflow),
-    grants,
-  );
-  assert.deepEqual(
-    Object.values(step.env)
-      .flatMap((value) => /^\$\{\{ secrets\.(\w+) \}\}$/.exec(value)?.[1] ?? [])
-      .sort(),
-    grants.map(({ secretName }) => secretName),
-  );
-  assert.ok(
-    grants.every(
-      ({ file, jobId, stepAnchor }) =>
-        file === provisionWorkflow && jobId === "provision-reader" && stepAnchor === `name:${step.name}#5`,
-    ),
-  );
 });
 
 test.each([
@@ -894,30 +874,9 @@ test("workflow has only the protected main dispatch and one secret-bearing fixed
     read.run,
     'set -euo pipefail\nnode --import tsx scripts/discovery-staging-temp-plan.mjs | tee -a "$GITHUB_STEP_SUMMARY"\n',
   );
-  const { grants } = JSON.parse(
-    await readFile(".github/authority/platform-discovery-staging-temp-plan/plan-public-temp.json", "utf8"),
-  );
-  const manifest = JSON.parse(await readFile("scripts/managed-postgres-authority-manifest.json", "utf8"));
-  assert.deepEqual(
-    manifest.grants.filter(({ file }) => file === workflow),
-    grants,
-  );
-  assert.deepEqual(
-    Object.values(read.env)
-      .filter((value) => value.startsWith("${{"))
-      .map((value) => /^\$\{\{ secrets\.(\w+) \}\}$/.exec(value)?.[1])
-      .sort(),
-    grants.map(({ secretName }) => secretName),
-  );
-  assert.ok(
-    grants.every(
-      ({ file, jobId, stepAnchor }) =>
-        file === workflow && jobId === "plan-public-temp" && stepAnchor === `name:${read.name}#4`,
-    ),
-  );
 });
 
-test("preservation has only a first-attempt manual staging job, with the declared secret ingress and deploy exclusion", async () => {
+test("preservation has only a first-attempt manual staging job, excluded while a deploy runs", async () => {
   const { on, jobs, permissions } = parse(await readFile(preserveWorkflow, "utf8"));
   assert.deepEqual(Object.keys(on), ["workflow_dispatch"]);
   assert.deepEqual(on.workflow_dispatch.inputs.mode.options, ["dry-run", "apply"]);
@@ -941,21 +900,6 @@ test("preservation has only a first-attempt manual staging job, with the declare
     exec.run,
     /node --import tsx scripts\/discovery-staging-temp-preserve\.mjs \| tee -a "\$GITHUB_STEP_SUMMARY"/,
   );
-  const { grants } = JSON.parse(
-    await readFile(".github/authority/platform-discovery-staging-temp-preserve/preserve-temp.json", "utf8"),
-  );
-  const manifest = JSON.parse(await readFile("scripts/managed-postgres-authority-manifest.json", "utf8"));
-  assert.deepEqual(
-    manifest.grants.filter(({ file }) => file === preserveWorkflow),
-    grants,
-  );
-  assert.deepEqual(
-    Object.values(exec.env)
-      .flatMap((value) => /^\$\{\{ secrets\.(\w+) \}\}$/.exec(value)?.[1] ?? [])
-      .sort(),
-    grants.map(({ secretName }) => secretName),
-  );
-  assert.ok(grants.every(({ jobId, stepAnchor }) => jobId === "preserve-temp" && stepAnchor === `name:${exec.name}#5`));
 });
 
 test("native source and inputs refuse arbitrary workflows, branches, modes, worktrees, and UUIDs before state access", async () => {

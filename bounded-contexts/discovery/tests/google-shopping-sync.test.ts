@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { t } from "@chase-sets/localization";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import type { DiscoveryApiEnv } from "../api";
 import diagnosticsSnapshotFixture from "../features/google-shopping-operations/api/diagnostics-snapshot-fixture.json";
 import maintenancePreviewFixture from "../features/google-shopping-operations/api/maintenance-preview-fixture.json";
@@ -979,24 +980,43 @@ describe("google shopping sync routes", () => {
       expect(await response.json()).toStrictEqual({ error: { code: fixture.code, message: t(fixture.messageKey) } });
       expect(listFeedRows).not.toHaveBeenCalled();
     });
+  });
 
-    it("keeps a reader validation error distinct from an empty successful page", async () => {
-      const listFeedRows = vi.fn().mockRejectedValue(new Error("Synthetic feed-row validation failure."));
-      const app = createAuthenticatedApp(
-        { listFeedRows },
-        ["google-shopping.manage"],
-        context,
-        feedRowsRouteFixture.mountPath,
-      );
+  it.each([
+    ["previewMaintenanceSync", "GET", "/maintenance/preview"],
+    ["listFeedRows", "GET", "/feed-rows"],
+    ["getDiagnosticsSnapshot", "GET", "/diagnostics/snapshot"],
+    ["enqueueFullSyncJob", "POST", "/sync-jobs"],
+    ["enqueueMaintenanceSyncJob", "POST", "/maintenance/sync-jobs"],
+    ["enqueueDiagnosticsRefreshJob", "POST", "/diagnostics/refresh-jobs"],
+  ])("answers a failure of %s as the host's own error", async (service, method, path) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = vi.fn().mockRejectedValue(new Error('relation "synthetic_table" does not exist'));
+    const app = createAuthenticatedApp({ [service]: failing }, ["google-shopping.manage"]);
 
-      const response = await app.request(path);
+    const response = await app.request(path, { method });
+    log.mockRestore();
 
-      expect(response.status).toBe(400);
-      expect(await response.json()).toStrictEqual({
-        error: { code: "validation_failed", message: "Synthetic feed-row validation failure." },
-      });
-      expect(listFeedRows).toHaveBeenCalledOnce();
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("synthetic_table");
+    expect(failing).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["GET", "/maintenance/preview?refreshWindowDays=750000", "Invalid time value"],
+    ["GET", "/feed-rows?refreshWindowDays=750000", "Invalid time value"],
+    ["GET", "/feed-rows?search=a%00b", "The search holds a character no row can have."],
+    ["POST", "/maintenance/sync-jobs", "Invalid time value"],
+  ])("refuses what no row can answer before reading: %s %s", async (method, path, message) => {
+    const app = createAuthenticatedApp({}, ["google-shopping.manage"]);
+
+    const response = await app.request(path, {
+      method,
+      ...(method === "POST" ? { body: JSON.stringify({ refreshWindowDays: 750_000 }) } : {}),
     });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { code: "validation_failed", message } });
   });
 
   it("enqueues diagnostics refresh jobs for security operators", async () => {
@@ -1390,6 +1410,7 @@ function createAuthenticatedApp(
   mountPath = "/",
 ) {
   const app = new Hono<DiscoveryApiEnv>();
+  app.onError(errorHandler);
   app.use("*", async (c, next) => {
     c.set(
       "actor",
