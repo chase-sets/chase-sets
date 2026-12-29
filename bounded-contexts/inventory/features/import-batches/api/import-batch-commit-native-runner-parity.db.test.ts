@@ -352,13 +352,15 @@ const adds =
   (...quantities: number[]) =>
   (place: string) =>
     own(...offered(place, quantities));
-/** Graded cards of one Product, each a listing of its own, some with a certificate. */
+/** Graded cards of one Product, each a listing of its own, some with a certificate. No
+ * other place has a card of the same certificate. */
 const slabs = (quantityMode: "add" | "replace", ...cards: (readonly [quantity: number, certificate?: string])[]) => {
-  const rows = cards.map(([quantity, certificate], i) => ({
-    ...{ "Item ID": `${15001 + i}`, SKU: "Ten-1", ...priced, Quantity: `${quantity}`, Grader: "PSA" },
-    ...(certificate && { "Certification Number": certificate }),
-  }));
-  return (place: string) => file("ebay-csv", rows, { quantityMode, defaultStorageLocationId: place });
+  const rows = (place: string) =>
+    cards.map(([quantity, certificate], i) => ({
+      ...{ "Item ID": `${15001 + i}`, SKU: "Ten-1", ...priced, Quantity: `${quantity}`, Grader: "PSA" },
+      ...(certificate && { "Certification Number": `${certificate}-${place.replaceAll("_", "-")}` }),
+    }));
+  return (place: string) => file("ebay-csv", rows(place), { quantityMode, defaultStorageLocationId: place });
 };
 const weighed: Readonly<Record<string, Weighed>> = {
   "rows that add up": { had: [5], file: sets(2, 3) },
@@ -693,18 +695,17 @@ const named: Readonly<Record<string, Named>> = {
 async function numbers(jobs: Jobs) {
   const { native, inc, onBoth, entry, recount, caughtUp, shelf, checked, askCommit, itemAt, both, note, lines } = jobs;
   const { unstocked } = jobs;
-  /** Each file's rows are stored as a release that keeps the two stores them. */
+  /** Each file's rows are stored with these two, or as a release that keeps neither stores them. */
   const commit = async (asking: readonly (readonly [CreateRequest, Named["card"]])[]) => {
     const files = await checked(asking.map(([request]) => request));
     const asked: Asked[] = [];
     for (const [i, [, card]] of asking.entries()) {
-      const stored = card && JSON.stringify({ ebayGrader: card[0], ebayCertificate: card[1] });
-      const { batch } = files[i]!;
-      if (stored)
-        await onBoth("UPDATE inventory_import_batch_rows SET raw_row=raw_row||$2::text::jsonb WHERE batch_id=$1", [
-          batch,
-          stored,
-        ]);
+      const stored = card ? { ebayGrader: card[0], ebayCertificate: card[1] } : {};
+      await onBoth(
+        `UPDATE inventory_import_batch_rows
+          SET raw_row=raw_row-ARRAY['ebayGrader','ebayCertificate']||$2::text::jsonb WHERE batch_id=$1`,
+        [files[i]!.batch, JSON.stringify(stored)],
+      );
       asked.push(await askCommit(files[i]!));
     }
     return asked;
