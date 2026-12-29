@@ -176,6 +176,7 @@ dependencies = [
  "icu_locale_core",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "tokio-postgres",
  "tracing",
