@@ -47,7 +47,8 @@ pub async fn all(db: &Pool, account: &str, query: &Query) -> Result<Answer, Fail
     Ok(Answer::ok(runs.into_iter().map(Value::Object).collect()))
 }
 
-async fn found(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, Failed> {
+/// `getDryRun`
+pub async fn found(db: &Pool, account: &str, id: &str) -> Result<Option<Value>, Failed> {
     let sql = format!("{RUNS} AND run.dry_run_id = $2");
     let run = rows::all(db, &sql, &[Bind::Text(account), Bind::Text(id)]).await?;
     Ok(run.into_iter().next().map(Value::Object))

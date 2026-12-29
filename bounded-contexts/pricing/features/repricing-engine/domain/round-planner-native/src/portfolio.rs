@@ -12,6 +12,7 @@ use crate::{
     js,
     money::{self, Rounding, divide, times},
     number,
+    preview::DAILY_RETURN_HURDLES,
     search::{BISECTION_STEPS, HORIZON_SAMPLES, Range},
 };
 
@@ -24,6 +25,8 @@ const UNOBSERVED: Range = Range {
     minimum_days: 1.0,
     maximum_days: 365.0,
 };
+/// Horizons a preview samples to fit a portfolio's value.
+pub(crate) const HORIZON_FIT_SAMPLES: usize = 24;
 /// A price read back at fewer sales than this is sparse.
 const SPARSE_SALE_COUNT: f64 = 3.0;
 
@@ -34,7 +37,7 @@ fn solver_policy() -> Value {
         "horizonSampleCount": HORIZON_SAMPLES,
         "bisectionSteps": BISECTION_STEPS,
         "bestCycleSampleCount": 128,
-        "horizonFitSampleCount": 24,
+        "horizonFitSampleCount": HORIZON_FIT_SAMPLES,
         "valueToleranceBps": VALUE_TOLERANCE_BPS as i64,
         "minimumValueToleranceCents": MINIMUM_VALUE_TOLERANCE_CENTS as i64,
         "minimumHorizonDays": MINIMUM_HORIZON_DAYS,
@@ -44,7 +47,7 @@ fn solver_policy() -> Value {
         },
         "sparseQualifyingSaleCount": SPARSE_SALE_COUNT,
         "pageSize": 500,
-        "sweepDailyReturnHurdles": [0.0025, 0.005, 0.0075, 0.01, 0.015, 0.02],
+        "sweepDailyReturnHurdles": DAILY_RETURN_HURDLES,
     })
 }
 
@@ -376,6 +379,19 @@ pub(crate) fn identities(
     currency: &str,
     members: &[Member],
 ) -> Result<(String, String)> {
+    let snapshot_hash = snapshot_hash(currency, members)?;
+    let plan_id = sha256(&json!({
+        "goalId": goal.id,
+        "goalVersion": goal.version,
+        "parameters": parameters,
+        "policy": solver_policy(),
+        "snapshotHash": snapshot_hash,
+    }));
+    Ok((snapshot_hash, plan_id))
+}
+
+/// The `snapshotHash` of a portfolio: everything a plan reads of its listings.
+pub(crate) fn snapshot_hash(currency: &str, members: &[Member]) -> Result<String> {
     let mut members: Vec<_> = members.iter().collect();
     members.sort_by(|a, b| number::text_order(a.listing_id, b.listing_id));
     let mut listings = Vec::with_capacity(members.len());
@@ -387,13 +403,7 @@ pub(crate) fn identities(
             "curve": member.curve.map(Curve::json),
         }));
     }
-    let snapshot_hash = sha256(&json!({ "currencyCode": currency, "listings": listings }));
-    let plan_id = sha256(&json!({
-        "goalId": goal.id,
-        "goalVersion": goal.version,
-        "parameters": parameters,
-        "policy": solver_policy(),
-        "snapshotHash": snapshot_hash,
-    }));
-    Ok((snapshot_hash, plan_id))
+    Ok(sha256(
+        &json!({ "currencyCode": currency, "listings": listings }),
+    ))
 }

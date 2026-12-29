@@ -41,6 +41,18 @@ const CATALOG_CATEGORIES: &str =
 const DRY_RUNS: &str = include_str!("../../../../repricing-engine/api/dry-run.ts");
 const DRY_RUN_ROUTES: &str = include_str!("../../../../repricing-engine/api/dry-run-route.ts");
 const HEALTH_ROUTES: &str = include_str!("../../../../pricing-health/api/route.ts");
+const HEALTH_SERVICES: &str = include_str!("../../../../pricing-health/api/services.ts");
+const COMPARISON: &str = include_str!("../../../../pricing-health/api/goal-comparison.ts");
+const HEALTH_QUERIES: &str = include_str!("../../../../pricing-health/read-model/queries.ts");
+const GRADES: &str = include_str!("../../../../pricing-health/api/grades.ts");
+const WHAT_IF: &str = include_str!("../../../../pricing-health/api/portfolio-what-if.ts");
+const CYCLE: &str = include_str!("../../../domain/portfolio/capital-cycle.ts");
+const ASSEMBLE: &str = include_str!("../../../domain/portfolio/assemble.ts");
+const SOLVER: &str = include_str!("../../../domain/portfolio/policy.ts");
+const LEDGER: &str = include_str!("../../../../forecast-ledger/domain/policy.ts");
+const LEDGER_RULES: &str = include_str!("../../../../forecast-ledger/domain/grade-ledger.ts");
+const LEDGER_QUERIES: &str = include_str!("../../../../forecast-ledger/read-model/queries.ts");
+const LEDGER_RUNTIME: &str = include_str!("../../../../forecast-ledger/api/runtime.ts");
 const RECOMMENDATION_ROUTES: &str = include_str!("../../../../recommendations/api/route.ts");
 const RECOMMENDATION_RUNTIME: &str = include_str!("../../../../recommendations/api/runtime.ts");
 const RECOMMENDATION_QUERIES: &str =
@@ -670,6 +682,132 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xb3fb_1f97_1f82_6e34,
         ),
+        (
+            HEALTH_ROUTES,
+            "  app.use(\"*\", async (c, next) => {",
+            "\n  });\n",
+            0xd03b_dcbd_ec94_8823,
+        ),
+        (
+            HEALTH_ROUTES,
+            "  app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x4a57_110f_7077_62e8,
+        ),
+        (
+            HEALTH_SERVICES,
+            "  const readWhatIf = async (",
+            "\n  };\n",
+            0x78a8_8cdb_83db_8bdc,
+        ),
+        (
+            HEALTH_SERVICES,
+            "  const currentTarget = async (",
+            "\n  return {\n",
+            0xc34d_152e_af8c_982a,
+        ),
+        (
+            HEALTH_SERVICES,
+            "    getHealth: async (",
+            "\n    compute: async (",
+            0xe316_8bfe_1563_8793,
+        ),
+        (
+            HEALTH_SERVICES,
+            "function createRequestScopedEconomicsResolver(",
+            "\nexport type PricingHealthData =",
+            0x0c52_4e83_b2c1_c376,
+        ),
+        (
+            COMPARISON,
+            "export const attentionOrder =",
+            "\n",
+            0x896b_7c45_779d_29e3,
+        ),
+        (
+            COMPARISON,
+            "export function selectableGoalChoices(",
+            "",
+            0xe5d3_743b_b02b_58a2,
+        ),
+        (
+            HEALTH_QUERIES,
+            "export async function readComparisonFacts(",
+            "",
+            0xcdfa_d302_1565_8f83,
+        ),
+        (
+            GRADES,
+            "export function discloseForecastGrade(",
+            "",
+            0x514b_4191_edde_d47f,
+        ),
+        (
+            WHAT_IF,
+            "export function createPricingHealthWhatIfAdapter(",
+            "",
+            0x4419_895f_1a45_bc19,
+        ),
+        (
+            CYCLE,
+            "export function capitalCycle(",
+            "",
+            0x251a_2889_566a_178b,
+        ),
+        (
+            ASSEMBLE,
+            "export async function assemblePortfolio",
+            "",
+            0x9079_7afe_9659_d906,
+        ),
+        (
+            LEDGER,
+            "export const FORECAST_LEDGER_LAUNCH_POLICY_VALUE",
+            "",
+            0x5937_ddbc_4f73_9f01,
+        ),
+        (
+            LEDGER_RULES,
+            "export function gradingRulesVersion(",
+            "\n}\n",
+            0xc522_e40c_9b4e_bf1e,
+        ),
+        (
+            LEDGER_QUERIES,
+            "export async function listForecastGrades(",
+            "\n}\n",
+            0xf965_7d4a_1e7f_d029,
+        ),
+        (
+            LEDGER_RUNTIME,
+            "  const listGoalAdoptions = async (",
+            "\n  };\n",
+            0x8e81_9566_4f22_f06b,
+        ),
+        (
+            LEDGER_RUNTIME,
+            "export function latestGradePair(",
+            "\n}\n",
+            0x72e6_8f69_e4d6_68df,
+        ),
+        (
+            DRY_RUNS,
+            "export function canonicalJson(",
+            "\n}\n",
+            0xe1bc_0561_ade2_f94e,
+        ),
+        (
+            DRY_RUNS,
+            "export function hashRepricingDryRunBody(",
+            "\n}\n",
+            0x62a7_0755_1840_4341,
+        ),
+        (
+            RECOMMENDATION_QUERIES,
+            "export async function readCatalogItemProductLineInputs(",
+            "\n}\n",
+            0x4060_1269_253f_c675,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -691,9 +829,6 @@ const LEFT: [&str; 5] = [
     "/api/marketplace/account/recommendation-jobs/{jobId}/events",
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
 ];
-
-/// A read that has not been moved yet.
-const LATER: [&str; 1] = ["/api/marketplace/account/pricing-health"];
 
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
@@ -752,7 +887,7 @@ fn every_read_is_here_or_left_on_purpose() {
     offered.sort_unstable();
     let mount = CONTEXT.mount;
     let relayed = |left: &str| mount.relayed.iter().any(|it| it.path == left);
-    for left in LEFT.into_iter().chain(LATER) {
+    for left in LEFT {
         let mut rules = mount.rules.iter();
         let is_taken = rules.any(|rule| takes(rule.path, left));
         assert!(!is_taken || relayed(left), "{left}");
@@ -761,7 +896,7 @@ fn every_read_is_here_or_left_on_purpose() {
         assert_eq!(rule.method, Method::GET);
         rule.path
     });
-    let mut here: Vec<&str> = here.chain(LEFT).chain(LATER).collect();
+    let mut here: Vec<&str> = here.chain(LEFT).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
@@ -935,10 +1070,17 @@ fn a_caller_reads_the_same_words() {
         (ENGINE, policy::ENGINE),
         (HYGIENE, policy::HYGIENE),
         (DISPLAY, policy::DISPLAY),
+        (LEDGER, policy::LEDGER),
     ] {
         let line = format!("policyKey: \"{key}\",");
         assert_eq!(source.matches(&line).count(), 1, "{key}");
     }
+}
+
+#[test]
+fn a_stock_is_read_by_the_same_pages() {
+    let line = format!("\n  pageSize: {},\n", crate::health::what_if::PAGE);
+    assert_eq!(SOLVER.matches(&line).count(), 1);
 }
 
 /// Bulk prices refuse for themselves, and of the rest recommendations alone say why.
