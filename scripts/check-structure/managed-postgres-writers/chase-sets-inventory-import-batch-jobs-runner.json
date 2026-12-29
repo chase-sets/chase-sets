@@ -24,7 +24,7 @@
     "src/slab.rs": "960a1b6b95f010b5a6e96bfecd65d0eba8dc1ffd8e902257d8dde0da2840453c",
     "src/snapshot.rs": "3b516714e8941540c5ecc3288571453d8e6d7403dd7581f6ff1e4aacc6c9b076",
     "src/tests.rs": "8e348c4e9bae8cbb9643a48ab64d74fe76c0ec92d23a22a42499820e66e4ebef",
-    "src/tests/commits.rs": "d331c581710a714529636359bfa3da8ea9f827fc911a3eb4b52e6f43a9d3ba8c",
+    "src/tests/commits.rs": "7ae759b2684502fe28e5becf1eebc725645bee807e784e5018fe077380e8d7ab",
     "src/tests/plans.rs": "e607c8692a132ee35941ab271c09b7454fc039660b7a3ef65a17172f6ac96c35",
     "src/tests/rows.rs": "f04f8ea581a62af4c5f14d69ab79a5cd3713951275376170f7e0e588498ad76b",
     "src/tests/slabs.rs": "76688ee97ba820ff323f80329c72f57c32c2db7363104523d286a536a7e88858",
