@@ -738,18 +738,23 @@ describe("release health flake digest", () => {
   });
 
   it.each([
-    ["takes the later state of a run that moved on while the runs were read", true, "complete"],
-    ["refuses a week that lost a run it had already seen", false, "unknown"],
-  ])("%s", async (_name, keepsRun, status) => {
+    ["takes the later state of a run that moved on while the runs were read", "later", "complete"],
+    ["refuses a week that lost a run it had already seen", "lost", "unknown"],
+    ["refuses a week that answers a run's earlier attempt", "earlier", "unknown"],
+  ])("%s", async (_name, answer, status) => {
     const { current } = buildDigestWindows(CHECKED_AT, 7);
     const midpoint = "2026-07-04T12:00:00.000Z";
     const inProgress = { ...run(1_100, 2, null, "Platform PR", "2026-07-07T00:00:00.000Z"), status: "in_progress" };
-    const finished = { ...inProgress, status: "completed", conclusion: "success", updated_at: CHECKED_AT };
+    const answers = {
+      later: { ...inProgress, run_attempt: 3, status: "completed", conclusion: "success", updated_at: CHECKED_AT },
+      lost: run(1_101),
+      earlier: { ...inProgress, run_attempt: 1, status: "completed", conclusion: "failure" },
+    };
     const older = Array.from({ length: 600 }, (_, index) =>
       run(index + 1, 1, "success", "Platform PR", "2026-07-03T00:00:00.000Z"),
     );
     const newer = Array.from({ length: 499 }, (_, index) => run(index + 601));
-    newer.push(keepsRun ? finished : run(1_101));
+    newer.push(answers[answer]);
     const fetchImpl = async (input) => {
       const url = new URL(input);
       if (url.pathname === "/search/issues")
@@ -763,8 +768,10 @@ describe("release health flake digest", () => {
     };
     const digest = await collectReleaseHealthFlakeDigest(collectorOptions(fetchImpl));
     expect(digest.collection.status, JSON.stringify(digest.collection.reasons)).toBe(status);
-    expect(digest.collection.reasons).toEqual(keepsRun ? [] : ["actions-current:moving-snapshot-sample:1100"]);
-    if (keepsRun) expect(digest).toMatchObject({ retryCount: 1, flakyFailureCount: 1 });
+    expect(digest.collection.reasons).toEqual(
+      status === "complete" ? [] : ["actions-current:moving-snapshot-sample:1100"],
+    );
+    if (status === "complete") expect(digest).toMatchObject({ retryCount: 2, flakyFailureCount: 2 });
   });
 
   it("accepts a run created inside the window that finishes after the window ends", async () => {
