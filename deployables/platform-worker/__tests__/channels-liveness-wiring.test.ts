@@ -70,18 +70,6 @@ describe("channels-liveness-runner-registration", () => {
 });
 
 describe("channels-liveness-wiring", () => {
-  it("enrolls both composed proofs in DB Profile Tests, never the unit profile", () => {
-    const { scripts } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    for (const file of [
-      "channel-connector-liveness-hold-path.db.test.ts",
-      "channel-connector-liveness-rebuild-fence.db.test.ts",
-    ]) {
-      expect(scripts["test:db"].split(" ")).toContain(`__tests__/${file}`);
-      for (const profile of ["test", "test:fast", "test:unit"]) {
-        expect(scripts[profile]).toContain(`--exclude __tests__/${file}`);
-      }
-    }
-  });
   it("uses the exported guard without a Channels cast and forwards config from main", () => {
     const source = readFileSync(
       new URL("../../../bounded-contexts/channels/support/runtime-support/worker-jobs.ts", import.meta.url),

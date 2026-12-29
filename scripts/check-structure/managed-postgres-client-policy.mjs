@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
 import { acquireHeavySlot } from "../lib/heavy-slot.mjs";
+import { CLI_NAMES, scanRustPostgresClients } from "./rust-postgres-client-rule.mjs";
 
 export const managedPostgresClientPolicyVersion = "managed-postgres-client-policy/v1";
 export const managedPostgresClientPolicySource = "git ls-files -z --cached --stage";
@@ -74,7 +75,6 @@ const DATA_EXTENSIONS = new Set([
 const DRIVER_PACKAGES = new Set(["pg", "pg-pool", "pg-native", "postgres", "pg-promise", "knex", "slonik"]);
 const PARSER_PACKAGES = new Set(["pg-connection-string"]);
 const TEST_PACKAGES = new Set(["vitest", "@playwright/test", "node:test"]);
-const CLI_NAMES = "psql|pg_dump|pg_restore|pg_dumpall";
 const CLI_LITERAL = new RegExp(`^(?:exec\\s+)?(?:${CLI_NAMES})(?:\\s|$)`, "u");
 const SHELL_CLI = new RegExp(`(?<![\\w./-])(?:${CLI_NAMES})(?![\\w./-])`, "gu");
 const SHELL_CONTAINER_EXEC = /\b(?:docker|podman|kubectl|compose)\b[^\n;|&]*\bexec\b/u;
@@ -230,7 +230,7 @@ const projectionRunner = {
     "../../event-core-postgres/native-read-model/Cargo.toml":
       "80cbb4f1dec404abddcc6a1ed1126f0b620b97ec42074f2330cd0662fe477b64",
     "../../event-core-postgres/native-read-model/src/lib.rs":
-      "54e382fd6dee6cdcc37ecdcf623a2298da76bc3a1953315fb7b1fc6aded8f657",
+      "33ce5c4a101c1394139e8d9019e1984cb47a3d5bcfe21379cb1d0c69bcac30fd",
     "../../event-core-postgres/native-read-model/src/event_page.rs":
       "669c0fd6f248474e6bf673ff9e96c068bb6edfe2492d3956c42c2924c0c7e49c",
     "../../bounded-context-runtime/native/Cargo.toml":
@@ -1008,7 +1008,7 @@ export function classifyTrackedFiles({ entries, readBytes, isIgnored, head }) {
   };
 }
 
-function listTrackedEntries(repoRoot) {
+export function listTrackedEntries(repoRoot) {
   const output = execFileSync("git", ["ls-files", "-z", "--cached", "--stage"], {
     cwd: repoRoot,
     encoding: "utf8",
@@ -2109,7 +2109,17 @@ function main() {
     console.error(`${member.class}: ${member.path}: ${(member.reasons ?? []).join("; ")}`);
     if (member.reachability.length > 0) console.error(`  reached: ${member.reachability.join(" -> ")}`);
   }
+  // This rule judges Rust by what it says. The hashes above judge it by whether it changed. Both must pass.
+  const rust = scanRustPostgresClients({
+    entries: listTrackedEntries(process.cwd()),
+    readBytes: (filePath) => readFileSync(filePath),
+  });
+  console.log(`rust client rule: read ${rust.read} files; violations ${rust.violations.length}`);
+  for (const violation of rust.violations) {
+    console.error(`rust-client-rule: ${violation.path}:${violation.line}: ${violation.message}`);
+  }
   const failures = managedPostgresClientPolicyFailures(report);
+  if (rust.violations.length > 0) failures.push("rust-client-rule");
   if (failures.length > 0) {
     console.error(`managed-postgres-client-policy failed: ${failures.join(", ")}`);
     process.exitCode = 1;
