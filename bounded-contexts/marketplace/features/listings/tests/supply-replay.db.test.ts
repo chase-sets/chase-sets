@@ -389,12 +389,12 @@ describeDb("Listings while Marketplace's supply is replayed", () => {
       const { rows: before } = await pools.marketplace.query("SELECT * FROM marketplace_supply_locations");
       await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
       const { rows: after } = await pools.marketplace.query("SELECT * FROM marketplace_supply_locations");
-      expect(after).toEqual(before.map((row) => ({ ...row, last_stream_version: -1 })));
+      expect(after).toEqual(before.map((row) => ({ ...row, last_stream_version: null })));
 
       const worker = startWorker();
       await resetProjectionGroup(worker.supply);
       await worker.supply.subscriptionRunners[0]!.runOnce();
-      expect(await location()).toMatchObject({ name: moved.name, last_stream_version: -1 });
+      expect(await location()).toMatchObject({ name: moved.name, last_stream_version: null });
       await startWorker().catchUp();
       expect(await location()).toMatchObject({ name: moved.name, last_stream_version: 2 });
       await move({ ...moved, name: "Newest shelf" });

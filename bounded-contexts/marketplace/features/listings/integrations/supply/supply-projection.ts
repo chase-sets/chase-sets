@@ -590,7 +590,7 @@ export function buildMarketplaceInventoryProjectionHandlers(
   }> = {},
 ): ProjectorHandlerMap {
   return {
-    // A location row at version -1 is from before rows had one. Its own time then says which facts it already holds.
+    // A location row without a version is from a release that wrote none. Its own time then says which facts it holds.
     "inventory.storage-location.created": async (event) => {
       const data = event.data as {
         storageLocationId: string;
@@ -620,8 +620,8 @@ export function buildMarketplaceInventoryProjectionHandlers(
            last_stream_version = EXCLUDED.last_stream_version,
            updated_at = EXCLUDED.updated_at
          WHERE marketplace_supply_locations.last_stream_version < EXCLUDED.last_stream_version
-           AND (marketplace_supply_locations.last_stream_version >= 0
-             OR marketplace_supply_locations.updated_at <= EXCLUDED.updated_at)`,
+           OR (marketplace_supply_locations.last_stream_version IS NULL
+             AND marketplace_supply_locations.updated_at <= EXCLUDED.updated_at)`,
         [
           data.storageLocationId,
           data.accountId,
@@ -649,8 +649,7 @@ export function buildMarketplaceInventoryProjectionHandlers(
              updated_at = $5,
              last_stream_version = $6
          WHERE storage_location_id = $1
-           AND last_stream_version < $6
-           AND (last_stream_version >= 0 OR updated_at <= $5)`,
+           AND (last_stream_version < $6 OR (last_stream_version IS NULL AND updated_at <= $5))`,
         [
           data.storageLocationId,
           data.name,
@@ -670,8 +669,7 @@ export function buildMarketplaceInventoryProjectionHandlers(
              updated_at = $2,
              last_stream_version = $3
          WHERE storage_location_id = $1
-           AND last_stream_version < $3
-           AND (last_stream_version >= 0 OR updated_at <= $2)`,
+           AND (last_stream_version < $3 OR (last_stream_version IS NULL AND updated_at <= $2))`,
         [storageLocationId, event.timing.recordedAt, event.streamVersion],
       );
     },

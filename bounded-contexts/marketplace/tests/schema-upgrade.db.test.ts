@@ -140,7 +140,7 @@ describeDb("marketplace schema upgrades", () => {
     ).toEqual([{ migration_id: migrationId }]);
   });
 
-  it("marks storage locations from before rows had a version, and starts new ones at zero", async () => {
+  it("keeps storage locations from before rows had a version, and lets the last release write on", async () => {
     const pool = pools.marketplace;
     const migrationId = "20261230_marketplace_supply_location_stream_version";
     await bootstrapContextDatabase(marketplaceModule, pool);
@@ -166,8 +166,8 @@ describeDb("marketplace schema upgrades", () => {
         )
       ).rows,
     ).toEqual([
-      { storage_location_id: "loc_after", name: "Shelf", last_stream_version: 0 },
-      { storage_location_id: "loc_before", name: "Shelf", last_stream_version: -1 },
+      { storage_location_id: "loc_after", name: "Shelf", last_stream_version: null },
+      { storage_location_id: "loc_before", name: "Shelf", last_stream_version: null },
     ]);
   });
 

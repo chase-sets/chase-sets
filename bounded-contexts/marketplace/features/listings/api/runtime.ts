@@ -1898,13 +1898,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          ship_from_code,
          ship_from_address,
          is_archived,
+         last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, false, now())
+       ) VALUES ($1, $2, $3, $4, $5, false, 0, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
          name = EXCLUDED.name,
          ship_from_code = EXCLUDED.ship_from_code,
          ship_from_address = EXCLUDED.ship_from_address,
          is_archived = false,
+         last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0),
          updated_at = EXCLUDED.updated_at
        WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
        RETURNING storage_location_id`,
