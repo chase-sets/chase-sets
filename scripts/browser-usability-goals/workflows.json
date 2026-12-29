@@ -125,8 +125,8 @@
         },
         {
           "id": "access-verify-email",
-          "task": "Get the first account's email verified.",
-          "pages": ["marketplace:/account", "marketplace:/sign-in"]
+          "task": "Get the first account's email verified, opening the link in a browser that is not signed in (another session name).",
+          "pages": ["marketplace:/account", "marketplace:/sign-in", "marketplace:/account/check-details"]
         },
         {
           "id": "access-names",
