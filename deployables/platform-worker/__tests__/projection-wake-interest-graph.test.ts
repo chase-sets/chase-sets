@@ -128,10 +128,13 @@ const NOTIFICATIONS_FULFILLMENT_TARGET = {
   eventTypes: ["fulfillment.shipment.dispatched", "fulfillment.shipment.delivered"],
 } as const;
 
+// Two reactions that a read waits for without declaring it, each with the group that shows what it did.
+const SHOWN_BY = { "reserve-outcome": "payment-orders", "payment-capture": "order-page" } as const;
+
 describe("platform worker projection wake interest graph", () => {
   it("gives the native groups that reads wait for their first turns before the others", () => {
     const { projectionGroups } = createPlatformWorkerHost();
-    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter((name) => !(name in SHOWN_BY));
     const order = readsFirst(names, projectionGroups, workerContextRegistry);
 
     // The API's own reading of what each route waits for. It throws for a declaration that names no group.
@@ -161,6 +164,27 @@ describe("platform worker projection wake interest graph", () => {
     expect(order).toEqual([...first, ...other, ...names.filter((name) => !first.has(name) && !other.includes(name))]);
     expect(first).toContain("cart");
     expect(first).toContain("checkout-session");
+  });
+
+  it("gives a reaction its first turn right before the group that shows what it did", () => {
+    const { projectionGroups } = createPlatformWorkerHost();
+    const order = (names: readonly NativeSharedGroupName[]) =>
+      readsFirst(names, projectionGroups, workerContextRegistry);
+    const names = Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[];
+    const all = order(names);
+    for (const [reaction, shown] of Object.entries(SHOWN_BY)) {
+      expect(all[all.indexOf(shown) - 1]).toBe(reaction);
+      // Without that group it still goes before those that no read waits for.
+      expect(order(["allocation", reaction as keyof typeof SHOWN_BY, "cart"])).toEqual([
+        "cart",
+        reaction,
+        "allocation",
+      ]);
+    }
+    // They move no other group, and a worker that lists neither keeps its order.
+    const others = names.filter((name) => !(name in SHOWN_BY));
+    expect(all).toHaveLength(names.length);
+    expect(all.filter((name) => !(name in SHOWN_BY))).toEqual(order(others));
   });
 
   it("starts every native group, whatever the reads declare", () => {

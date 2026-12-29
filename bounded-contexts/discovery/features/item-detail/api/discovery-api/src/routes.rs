@@ -1,7 +1,7 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files of
 //! the features it mounts.
 
-use crate::{NAME, account, categories, items, market, printings, search, similar};
+use crate::{NAME, account, categories, items, market, printings, search, shopping, similar};
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
     Rule, Setting, Subscription, Waits,
@@ -26,6 +26,11 @@ const SIMILAR: &str = "/api/marketplace/items/{id}/similar";
 const OVERLAY: &str = "/api/marketplace/items/{id}/seller-overlay";
 const RECENT_LISTS: &str = "/api/marketplace/account/saved-lists/recent";
 const ALERTS: &str = "/api/marketplace/account/product-alerts";
+
+const FEED_ROWS: &str = "/api/marketplace/google-shopping/feed-rows";
+const MAINTENANCE: &str = "/api/marketplace/google-shopping/maintenance/preview";
+const DIAGNOSTICS: &str = "/api/marketplace/google-shopping/diagnostics/snapshot";
+const SYNC_JOB: &str = "/api/marketplace/google-shopping/sync-jobs/{jobId}";
 
 const ITEM_PAGES: Waits = Waits::On(&[
     "discovery-item-detail-projection",
@@ -67,6 +72,15 @@ const fn own(
         forbidden: Some(forbidden),
     };
     read(path, Access::Permission("accounts.view"), refusals, waits)
+}
+
+const fn operators(path: &'static str) -> Rule {
+    let refusals = Refusals {
+        signed_out: Some(shopping::SIGNED_OUT),
+        forbidden: Some(shopping::FORBIDDEN),
+    };
+    let access = Access::Permission("google-shopping.manage");
+    read(path, access, refusals, Waits::All)
 }
 
 /// Each source a projection reads, with the version its checkpoint carries.
@@ -112,6 +126,10 @@ pub static CONTEXT: Context = Context {
                 "This account cannot manage Product Alerts.",
                 Waits::All,
             ),
+            operators(FEED_ROWS),
+            operators(MAINTENANCE),
+            operators(DIAGNOSTICS),
+            operators(SYNC_JOB),
         ],
         relayed: &[],
         // In the order the TypeScript API waits for them, and tells of them when it gives up.
@@ -197,6 +215,10 @@ impl Routes {
             }
             RECENT_LISTS => account::recent_lists(db, &call.signed_in()?.account_id).await,
             ALERTS => account::alerts(db, &call.signed_in()?.account_id).await,
+            FEED_ROWS => shopping::feed_rows(db, query).await,
+            MAINTENANCE => shopping::maintenance_preview(db, query).await,
+            DIAGNOSTICS => shopping::diagnostics(db, query).await,
+            SYNC_JOB => shopping::job(db, given("jobId")).await,
             _ => Err(unhandled()),
         }
     }
@@ -258,6 +280,7 @@ mod tests {
             .replace("{page}", "1")
             .replace("{slug}", "a-name")
             .replace("{id}", "itm_1")
+            .replace("{jobId}", "job_1")
     }
 
     #[tokio::test]

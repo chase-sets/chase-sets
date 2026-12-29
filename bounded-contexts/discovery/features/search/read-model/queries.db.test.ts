@@ -1601,6 +1601,149 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     }
   }
 
+  it("lists the first page's filter values as a read of each group would, in one statement", async () => {
+    const elements = (n: number) => {
+      const year = String(1950 + (n % 60));
+      const era = n % 2 === 0 ? { id: "early", date: "1999-01-09" } : { id: "late", date: "2024-11-08" };
+      return {
+        fields: [
+          { fieldId: "release_year", value: year, valueLabel: year, label: "Release Year", sortKind: "number-desc" },
+          // The label repeats, so the value decides between equal counts.
+          { fieldId: "finish", value: `finish_${n % 7}`, valueLabel: `Finish ${n % 2}`, label: "Finish" },
+          // One item can hold a value twice, a value without a label, and a reference as a field.
+          { fieldId: "finish", value: `finish_${n % 7}`, valueLabel: `Finish ${n % 2}`, label: "Finish" },
+          { fieldId: "finish", value: "plain", label: "Finish" },
+          { fieldId: "expansion_field", value: era.id, valueType: "reference", label: "Expansion" },
+        ].map((element) => (element.sortKind ? { ...element, sortValue: element.value } : element)),
+        references: [
+          {
+            typeKey: "expansion",
+            referenceId: era.id,
+            referenceLabel: era.id,
+            label: "Expansion",
+            sortKind: "date-desc",
+            sortValue: era.date,
+          },
+          // Reference types without an order of their own count most items first.
+          ...["rare", "common"].slice(n % 3 === 0 ? 0 : 1).map((id) => ({
+            typeKey: "rarity",
+            referenceId: id,
+            referenceLabel: id,
+            label: "Rarity",
+          })),
+        ],
+        dimensions: [
+          ...[9, 10, 9.5].map((grade, displayOrder) => ({
+            dimensionId: "grade",
+            optionId: `grade_${grade}`,
+            optionLabel: String(grade),
+            label: "Grade",
+            valueKind: "numeric",
+            numericValue: grade,
+            displayOrder,
+          })),
+          ...["near_mint", "damaged", "played"].map((condition, index) => ({
+            dimensionId: "condition",
+            optionId: condition,
+            optionLabel: condition,
+            label: "Condition",
+            valueKind: "ordered",
+            displayOrder: [0, 6, 3][index],
+          })),
+          ...(n % 4 === 0 ? ["foil", "normal"] : ["normal"]).map((variant) => ({
+            dimensionId: "variant",
+            optionId: variant,
+            optionLabel: variant,
+            label: "Variant",
+            valueKind: "unordered",
+          })),
+        ],
+      };
+    };
+    const reader = await filterPool.connect();
+    try {
+      await reader.query("BEGIN");
+      await reader.query("DELETE FROM discovery_search_items");
+      for (let n = 0; n < 120; n += 1) {
+        const { fields, references, dimensions } = elements(n);
+        await reader.query(
+          `INSERT INTO discovery_search_items
+             (catalog_item_id, slug, title, status, field_filter_values, reference_filter_values,
+              dimension_filter_values, search_text, search_text_simple)
+           VALUES ($1, $1, $1, 'active', $2::jsonb, $3::jsonb, $4::jsonb,
+                   to_tsvector('english', 'facet'), to_tsvector('simple', 'facet'))`,
+          [`listed_${n}`, JSON.stringify(fields), JSON.stringify(references), JSON.stringify(dimensions)],
+        );
+      }
+      const statements: string[] = [];
+      const recording = {
+        query: (sql: string, values?: readonly unknown[]) => {
+          statements.push(sql);
+          return reader.query(sql, values as unknown[]);
+        },
+      } as PgQueryable;
+      const options = { queryVocabulary, loadMarketSummaries: false };
+      const { facets } = await searchDiscoveryItems(recording, {}, options);
+
+      expect(statements.filter((sql) => sql.includes("facet_rank"))).toHaveLength(1);
+      const listed = Object.fromEntries(
+        facets.map(({ id, values }) => [id, values.map((value) => [value.id, value.count])]),
+      );
+      expect(Object.keys(listed).sort()).toEqual([
+        "condition",
+        "expansion",
+        "finish",
+        "grade",
+        "rarity",
+        "release_year",
+        "variant",
+      ]);
+      expect(listed.release_year).toEqual(Array.from({ length: 50 }, (_, index) => [String(2009 - index), 2]));
+      expect(listed.expansion).toEqual([
+        ["late", 60],
+        ["early", 60],
+      ]);
+      expect(listed.rarity).toEqual([
+        ["common", 120],
+        ["rare", 40],
+      ]);
+      expect(listed.grade).toEqual([
+        ["grade_10", 120],
+        ["grade_9.5", 120],
+        ["grade_9", 120],
+      ]);
+      expect(listed.condition).toEqual([
+        ["near_mint", 120],
+        ["played", 120],
+        ["damaged", 120],
+      ]);
+      expect(listed.variant).toEqual([
+        ["normal", 120],
+        ["foil", 30],
+      ]);
+
+      // A group with a selection is read on its own, with that selection left out of its
+      // counts and the selected value first. Selecting the first value changes nothing else.
+      for (const group of facets) {
+        const first = group.values[0]!.id;
+        const selection: DiscoverySearchParams =
+          group.kind === "field"
+            ? { fieldFilters: [{ fieldId: group.id, value: first }] }
+            : group.kind === "reference"
+              ? { referenceFilters: [{ typeKey: group.id, referenceId: first }] }
+              : { dimensionFilters: [{ dimensionId: group.id, optionId: first }] };
+        const selected = await searchDiscoveryItems(recording, selection, options);
+        const read = selected.facets.find(({ kind, id }) => kind === group.kind && id === group.id);
+        expect(read?.values, group.id).toEqual(
+          group.values.map((value, index) => ({ ...value, selected: index === 0 })),
+        );
+      }
+    } finally {
+      await reader.query("ROLLBACK");
+      reader.release();
+    }
+  }, 60_000);
+
   const SMALL_FILLER = `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, search_text, search_text_simple)
      SELECT 'filler_' || n, 'filler_' || n, 'Filler ' || n, 'active',
             to_tsvector('english', 'filler'), to_tsvector('simple', 'filler')

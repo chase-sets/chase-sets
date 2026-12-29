@@ -1,0 +1,917 @@
+//! The TypeScript this crate follows, and what the context says about itself. When one of the
+//! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
+//! take the hash the failure names.
+
+use crate::{
+    CONTEXT, flows, parties,
+    policies::{self, Policy},
+    queue, reported,
+};
+use chase_sets_api_mounts::Waits;
+use http::Method;
+use serde_json::Value;
+
+const API: &str = include_str!("../../../../api.ts");
+const CONTEXT_JSON: &str = include_str!("../../../../context.json");
+const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
+const RESOLVER: &str = include_str!("../../../../../../infrastructure/platform-policy/resolver.ts");
+const DOCUMENTS: &str = include_str!("../../../../../../infrastructure/platform-policy/queries.ts");
+const ERRORS: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/error-handler.ts");
+macro_rules! words {
+    ($file:literal) => {
+        include_str!(concat!(
+            "../../../../../../contracts/localization/locales/en/",
+            $file
+        ))
+    };
+}
+const WORDS: &str = words!("experience.ts");
+const LIMIT_WORDS: &str = words!("platform-operations.ts");
+const DEADLINE_WORDS: &str = words!("support.ts");
+
+macro_rules! feature {
+    ($path:literal) => {
+        include_str!(concat!("../../../../features/", $path))
+    };
+}
+const EXPERIENCE: &str = feature!("platform-feedback/api/http.ts");
+const FEEDBACK: &str = feature!("platform-feedback/api/runtime.ts");
+const FEEDBACK_WORDS: &str = feature!("platform-feedback/domain/common.ts");
+const FEEDBACK_ROWS: &str = feature!("platform-feedback/read-model/queries.ts");
+const REPORTED: &str = feature!("reported-content/api/http.ts");
+const REPORTED_ROWS: &str = feature!("reported-content/read-model/queries.ts");
+const ALERTS: &str = feature!("risk-alerts/api/http.ts");
+const ALERT_ROWS: &str = feature!("risk-alerts/read-model/queries.ts");
+const TERMS: &str = feature!("commercial-terms-attention/api/routes.ts");
+const TERMS_ROWS: &str = feature!("commercial-terms-attention/read-model/queries.ts");
+const DASHBOARD: &str = feature!("insights-dashboards/api/ops-http.ts");
+const DASHBOARD_ROWS: &str = feature!("insights-dashboards/read-model/ops-queries.ts");
+const SUPPORT: &str = feature!("support-requests/api/http.ts");
+const LIMITS: &str = feature!("rate-limit-policy/api/rate-limit-policy-route.ts");
+const LIMIT_VALUES: &str = feature!("rate-limit-policy/domain/rate-limit-policy.ts");
+const DEADLINES: &str = feature!("support-requests/api/deadline-policy-route.ts");
+const DEADLINE_VALUES: &str = feature!("support-requests/domain/support-deadline-policy.ts");
+const FLOWS: &str = feature!("support-requests/domain/flow-catalog.ts");
+const CASES: &str = feature!("support-requests/api/route.ts");
+const CASE_ROWS: &str = feature!("support-requests/read-model/queries.ts");
+const CASE_SERVICES: &str = feature!("support-requests/api/runtime.ts");
+const CASE_ANSWERS: &str = feature!("support-requests/api/support-flow-projection.ts");
+const CASE_PARTIES: &str = feature!("support-requests/read-model/party-request.ts");
+const CASE_RULES: &str = feature!("support-requests/domain/domain.ts");
+const RETURNS: &str = feature!("support-requests/domain/return-ending.ts");
+const APPROVALS: &str = feature!("support-requests/domain/remedy-approval.ts");
+const FINDINGS: &str = feature!("support-requests/domain/responsibility.ts");
+const LISTS: &str =
+    include_str!("../../../../../../infrastructure/event-core-postgres/list-query.ts");
+
+/// From the one place where a source says `from` to where it next says `to`, or to its end.
+fn part(source: &str, from: &str, to: &str) -> String {
+    let source = source.replace('\r', "");
+    assert_eq!(source.matches(from).count(), 1, "{from}");
+    let (_, rest) = source.split_once(from).unwrap();
+    let length = match to {
+        "" => rest.len(),
+        to => rest.find(to).unwrap_or_else(|| panic!("no end of {from}")),
+    };
+    format!("{from}{}", &rest[..length])
+}
+
+/// FNV-1a.
+fn hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+const ROUTE: &str = "\n  });\n";
+const FUNCTION: &str = "\n}\n";
+
+#[test]
+fn the_typescript_is_the_one_this_follows() {
+    let pins = [
+        (
+            EXPERIENCE,
+            "function requireActor(",
+            FUNCTION,
+            0xff78_6a3e_32b6_2e20,
+        ),
+        (
+            EXPERIENCE,
+            "function relatedEntitiesFromQuery(",
+            FUNCTION,
+            0x31b4_dab9_8313_a295,
+        ),
+        (
+            EXPERIENCE,
+            "app.get(\"/prompt\", async (c) => {",
+            ROUTE,
+            0xf03c_2d19_55bf_4b35,
+        ),
+        (
+            EXPERIENCE,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0x8c3a_7715_6138_31be,
+        ),
+        (
+            EXPERIENCE,
+            "app.get(\"/metrics\", async (c) => {",
+            ROUTE,
+            0x83de_a1c2_2735_6967,
+        ),
+        (
+            EXPERIENCE,
+            "app.get(\"/:id\", async (c) => {",
+            ROUTE,
+            0x055d_c4d5_4259_997c,
+        ),
+        (
+            FEEDBACK,
+            "const THIRTY_DAYS_MS =",
+            "\n",
+            0x1651_fcb3_a72e_0479,
+        ),
+        (
+            FEEDBACK,
+            "function submissionWindowStart(",
+            FUNCTION,
+            0x9aa3_0fc4_e195_56bf,
+        ),
+        (
+            FEEDBACK,
+            "async getPromptEligibility(",
+            "\n    },\n",
+            0xebf7_7140_faa3_f288,
+        ),
+        (
+            FEEDBACK_WORDS,
+            "export const platformFeedbackWorkflows =",
+            ";\n",
+            0x320f_7ea7_eda5_1f9e,
+        ),
+        (
+            FEEDBACK_WORDS,
+            "export function normalizeWorkflow(",
+            FUNCTION,
+            0x1e73_1b7b_1c63_0769,
+        ),
+        (
+            FEEDBACK_WORDS,
+            "export function normalizeRelatedEntities(",
+            "",
+            0x6835_bcf6_42d5_d563,
+        ),
+        (
+            FEEDBACK_ROWS,
+            "function normalizePageParams(",
+            "",
+            0x8148_2afe_88ab_ad44,
+        ),
+        (
+            REPORTED,
+            "function requireActor(",
+            FUNCTION,
+            0x66dc_c0f7_50e3_14c5,
+        ),
+        (
+            REPORTED,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0x919e_a76f_f77f_9f88,
+        ),
+        (
+            REPORTED,
+            "app.get(\"/metrics\", async (c) => {",
+            ROUTE,
+            0xa75b_6fd4_81c2_355e,
+        ),
+        (
+            REPORTED,
+            "app.get(\"/:targetType/:targetId\", async (c) => {",
+            ROUTE,
+            0xe1f0_1556_054e_0a64,
+        ),
+        (
+            REPORTED_ROWS,
+            "const queuedRow =",
+            "",
+            0xf1f7_8698_9ef1_65ca,
+        ),
+        (
+            ALERTS,
+            "function requireActor(",
+            FUNCTION,
+            0xda14_fbe0_a1bc_b788,
+        ),
+        (
+            ALERTS,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0xf3d2_fa8c_7b43_2da0,
+        ),
+        (
+            ALERTS,
+            "app.get(\"/metrics\", async (c) => {",
+            ROUTE,
+            0xa4f3_cd46_edd7_d43d,
+        ),
+        (
+            ALERTS,
+            "app.get(\"/:alertId\", async (c) => {",
+            ROUTE,
+            0xeb1d_b6bf_e0fd_31a1,
+        ),
+        (
+            ALERT_ROWS,
+            "function pageParams(",
+            "",
+            0x4769_293c_05bf_e21a,
+        ),
+        (
+            TERMS,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0x57c5_4df7_52ff_782c,
+        ),
+        (TERMS_ROWS, "function dateOnly(", "", 0x843a_b3a9_fc5b_e4f3),
+        (
+            DASHBOARD,
+            "function requireActor(",
+            FUNCTION,
+            0xe9cc_5774_579e_b7e9,
+        ),
+        (
+            DASHBOARD,
+            "app.get(\"/reconciliation-runs\", async (c) => {",
+            ROUTE,
+            0x9f4b_7987_5d55_9940,
+        ),
+        (
+            DASHBOARD_ROWS,
+            "export async function listGmvReconciliationRuns(",
+            "",
+            0xefb9_8c89_6394_f567,
+        ),
+        (
+            LIMITS,
+            "function requireAccess(",
+            FUNCTION,
+            0x4c68_01c7_73a8_3670,
+        ),
+        (
+            LIMITS,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0x3cb7_546d_aa6c_93c4,
+        ),
+        (
+            LIMITS,
+            "app.get(\"/:id\", async (c) => {",
+            ROUTE,
+            0x85a0_7bd3_e21b_cceb,
+        ),
+        (
+            LIMIT_VALUES,
+            "export const RATE_LIMIT_POLICY_DEFAULT_VALUE:",
+            "\n/**\n * Applies",
+            0xad1b_c9bd_37aa_e4d8,
+        ),
+        (
+            DEADLINES,
+            "function requireAccess(",
+            FUNCTION,
+            0x045f_f549_8ed3_fd18,
+        ),
+        (
+            DEADLINES,
+            "app.get(\"/\", async (c) => {",
+            ROUTE,
+            0xaed0_e27e_fe06_3615,
+        ),
+        (
+            DEADLINES,
+            "app.get(\"/:id\", async (c) => {",
+            ROUTE,
+            0x7bfd_7b0b_4d09_95ec,
+        ),
+        (
+            DEADLINE_VALUES,
+            "export const MIN_SUPPORT_DEADLINE_HOURS =",
+            "\nfunction withCompiledOpenWindows(",
+            0x2cbb_37e3_9f1b_0643,
+        ),
+        (
+            RESOLVER,
+            "  async function resolvePolicy<Value>(",
+            "\n  }\n",
+            0xecf8_65a7_db55_cf30,
+        ),
+        (
+            RESOLVER,
+            "export function pickEffectiveCandidate<",
+            FUNCTION,
+            0xd1a5_7d83_b724_5c94,
+        ),
+        (
+            DOCUMENTS,
+            "const policyDocumentColumns =",
+            ";\n",
+            0xfbf9_2a5c_b53d_ed71,
+        ),
+        (
+            DOCUMENTS,
+            "export async function listActivePolicyDocuments(",
+            FUNCTION,
+            0xb3fb_1f97_1f82_6e34,
+        ),
+        (
+            DOCUMENTS,
+            "export async function getPolicyDocument(",
+            FUNCTION,
+            0x0f05_7e3e_e404_1ef3,
+        ),
+        (
+            DOCUMENTS,
+            "export async function listPolicyDocumentHistory(",
+            FUNCTION,
+            0xfe0c_c167_f612_449b,
+        ),
+        (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
+        (
+            CASES,
+            "function requireSupportAccess(",
+            FUNCTION,
+            0x9fab_7776_7227_2677,
+        ),
+        (
+            CASES,
+            "app.get(\"/ops\", async (c) => {",
+            ROUTE,
+            0x9b20_1a95_13a5_82b9,
+        ),
+        (
+            CASE_ROWS,
+            "function operatorDeadline(",
+            FUNCTION,
+            0x43d4_5e2f_6b3f_a6eb,
+        ),
+        (
+            CASE_ROWS,
+            "const contestedCaseSql =",
+            "\nconst detailSelect =",
+            0x875d_7835_91b5_ff63,
+        ),
+        (
+            CASE_ROWS,
+            "function normalizePageParams(",
+            "\nfunction withoutBuyerReturnLabel<",
+            0x75b5_edf9_4775_1d34,
+        ),
+        (
+            CASE_ROWS,
+            "const SUPPORT_OPERATIONS_QUEUE_STATUSES =",
+            "\nexport type SupportRequestReferenceRow =",
+            0x5cf3_b610_ef05_0f33,
+        ),
+        (
+            APPROVALS,
+            "export function remedyApprovalExpired(",
+            "",
+            0xd337_999e_cd49_fe9f,
+        ),
+        (
+            FINDINGS,
+            "export function normalizeSupportResolutionForReplay(",
+            "",
+            0x8650_52f7_bdcc_df5b,
+        ),
+        (
+            LISTS,
+            "export function escapeLikePattern(",
+            FUNCTION,
+            0x98c7_f3e3_e71a_a15c,
+        ),
+        (
+            CASES,
+            "app.get(\"/flows\", async (c) => {",
+            ROUTE,
+            0x3e5c_a85d_4571_bab2,
+        ),
+        (
+            CASES,
+            "app.get(\"/purchases\", async (c) => {",
+            ROUTE,
+            0xccfa_7425_1a4b_f158,
+        ),
+        (
+            CASES,
+            "app.get(\"/sales\", async (c) => {",
+            ROUTE,
+            0xe168_7e2c_e5ef_1cca,
+        ),
+        (
+            CASES,
+            "app.get(\"/:id\", async (c) => {",
+            ROUTE,
+            0x70ff_11b0_81a6_eca5,
+        ),
+        (
+            CASE_SERVICES,
+            "const resolveFlowDefinitions = async () => {",
+            "\n  };\n",
+            0xe3ec_3717_ac6b_c4f6,
+        ),
+        (
+            CASE_SERVICES,
+            "export function accountRoleForSupportRequest(",
+            FUNCTION,
+            0x8ad9_eef8_adab_b69a,
+        ),
+        (
+            CASE_SERVICES,
+            "    listFlowDefinitions: async () => {",
+            "\n    getSupportOrderContext:",
+            0xbb4f_66d4_5727_36e1,
+        ),
+        (
+            CASE_SERVICES,
+            "    listBuyerSupportRequests: (params) =>",
+            "\n    getSupportOperationsRequest:",
+            0x993a_5c6e_296d_1940,
+        ),
+        (
+            DEADLINE_VALUES,
+            "export function resolveSupportFlowDeadlineHours(",
+            FUNCTION,
+            0x2aab_9f27_965d_2526,
+        ),
+        (
+            CASE_ANSWERS,
+            "export function projectSupportFlow(",
+            "",
+            0xef75_30be_2789_8395,
+        ),
+        (
+            CASE_ROWS,
+            "function customerListRow(",
+            FUNCTION,
+            0x61c8_adcd_8c72_ed46,
+        ),
+        (
+            CASE_ROWS,
+            "const detailSelect =",
+            "\nfunction normalizePageParams(",
+            0x2623_14e5_fcc3_300c,
+        ),
+        (
+            CASE_ROWS,
+            "function withoutBuyerReturnLabel<",
+            "\nconst SUPPORT_OPERATIONS_QUEUE_STATUSES =",
+            0x3197_92c7_201f_442d,
+        ),
+        (
+            CASE_ROWS,
+            "export async function findAccountSupportRequestRecord(",
+            "\nexport async function getSupportOperationsRequest(",
+            0x4cac_d645_c2d5_c3d6,
+        ),
+        (CASE_PARTIES, "function pick<", "", 0x8c7d_766e_3bea_d426),
+        (
+            CASE_RULES,
+            "export function projectCustomerRemedyStatus(",
+            FUNCTION,
+            0x3ec1_9f73_87dd_a7a5,
+        ),
+        (RETURNS, "const DAY_MS =", "", 0x6bb3_1a20_4e9a_0cae),
+    ];
+    let moved: Vec<String> = pins
+        .iter()
+        .filter_map(|&(source, from, to, pin)| {
+            let now = hash(&part(source, from, to));
+            (now != pin).then(|| format!("{from} {now:#018x}"))
+        })
+        .collect();
+    assert_eq!(moved, [""; 0]);
+}
+
+/// Where each function that builds routes has them, by the mount and the function that mounts it.
+const PARTS: [(&str, &str, &str, &str); 14] = [
+    (
+        "/api/platform",
+        API,
+        "createProviderConnectionsRoutes",
+        feature!("provider-connections/api/routes.ts"),
+    ),
+    ("/api/platform", API, "createRateLimitPolicyRoutes", LIMITS),
+    (
+        "/api/platform",
+        API,
+        "createSupportDeadlinePolicyRoutes",
+        DEADLINES,
+    ),
+    (
+        "/api/platform",
+        API,
+        "createPolicyConsoleRoutes",
+        feature!("policy-console/api/policy-console-route.ts"),
+    ),
+    (
+        "/api/platform",
+        API,
+        "createPublicDocReviewRoutes",
+        feature!("public-doc-reviews/api/routes.ts"),
+    ),
+    (
+        "/api/platform",
+        API,
+        "createCommercialTermsAttentionRoutes",
+        TERMS,
+    ),
+    (
+        "/api/platform",
+        API,
+        "createSupportReferenceLookupRoutes",
+        feature!("support-reference-lookup/api/route.ts"),
+    ),
+    (
+        "/api/platform",
+        API,
+        "createOperationsAttentionRoutes",
+        feature!("operations-attention-queue/api/route.ts"),
+    ),
+    ("/api/platform", API, "createOpsDashboardRoutes", DASHBOARD),
+    (
+        "/api/platform",
+        API,
+        "createOfferEconomicsRoutes",
+        feature!("offer-economics/api/offer-economics-http.ts"),
+    ),
+    (
+        "/api/experience",
+        EXPERIENCE,
+        "createPlatformFeedbackRoutes",
+        EXPERIENCE,
+    ),
+    (
+        "/api/experience",
+        EXPERIENCE,
+        "createReportedContentRoutes",
+        REPORTED,
+    ),
+    (
+        "/api/experience",
+        EXPERIENCE,
+        "createRiskAlertRoutes",
+        ALERTS,
+    ),
+    (
+        "/api/marketplace",
+        SUPPORT,
+        "createAccountSupportRequestRoutes",
+        CASES,
+    ),
+];
+
+/// The reads that are left to the TypeScript. The README says why.
+const LEFT: [&str; 17] = [
+    "/api/experience/platform-feedback/export",
+    "/api/marketplace/support-requests/ops/{id}",
+    "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
+    "/api/marketplace/support-requests/orders/{orderId}",
+    "/api/marketplace/support-requests/participant-attempts/{attemptId}",
+    "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
+    "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}",
+    "/api/platform/insights/offer-economics/summary",
+    "/api/platform/insights/ops/series",
+    "/api/platform/insights/ops/summary",
+    "/api/platform/operations-attention",
+    "/api/platform/policy-console",
+    "/api/platform/policy-console/{policyKey}",
+    "/api/platform/policy-console/{policyKey}/documents/{documentId}",
+    "/api/platform/provider-connections",
+    "/api/platform/public-doc-reviews",
+    "/api/platform/support-reference-lookup/{reference}",
+];
+
+/// The texts between quotes in a piece of code.
+fn quoted(code: &str) -> impl Iterator<Item = &str> {
+    code.split('"').skip(1).step_by(2)
+}
+
+/// The paths a file registers a `GET` for, with its parameters as a rule writes them.
+fn reads(under: &str, code: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut before = "";
+    for registered in code.split("app.get(") {
+        if before.is_empty() {
+            before = registered;
+            continue;
+        }
+        match registered.strip_prefix("path,") {
+            // One handler for every path of a loop around it.
+            Some(_) => {
+                let (_, list) = before.rsplit_once("for (const path of [").unwrap();
+                paths.extend(quoted(list.split(']').next().unwrap()));
+            }
+            None => paths.extend(quoted(registered).next()),
+        }
+        before = registered;
+    }
+    let as_rule = |path: &str| {
+        let segments = path.split('/').map(|one| match one.strip_prefix(':') {
+            Some(name) => format!("{{{name}}}"),
+            None => one.to_owned(),
+        });
+        let path = segments.collect::<Vec<_>>().join("/");
+        format!("{under}{}", path.trim_end_matches('/'))
+    };
+    paths.into_iter().map(as_rule).collect()
+}
+
+/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+#[test]
+fn every_read_is_here_or_left_on_purpose() {
+    let mut offered = Vec::new();
+    let mut mounted = Vec::new();
+    for (base, source, build) in [
+        ("/api/platform", API, "buildPlatformOperationsApi"),
+        ("/api/experience", EXPERIENCE, "buildExperienceApi"),
+        ("/api/marketplace", SUPPORT, "buildSupportApi"),
+    ] {
+        let mounts = part(source, &format!("export function {build}("), FUNCTION);
+        assert!(!mounts.contains("app.get("), "{build}");
+        for route in mounts.split("app.route(\"").skip(1) {
+            let (under, rest) = route.split_once("\", ").unwrap();
+            let (name, _) = rest.split_once('(').unwrap();
+            let known = |part: &&(&str, &str, &str, &str)| part.0 == base && part.2 == name;
+            let mut parts = PARTS.iter();
+            let (.., code) = parts
+                .find(known)
+                .unwrap_or_else(|| panic!("{name} is not known here"));
+            offered.extend(reads(&format!("{base}{under}"), code));
+            mounted.push(name.to_owned());
+        }
+    }
+    assert_eq!(mounted, PARTS.map(|(_, _, name, _)| name));
+    offered.sort_unstable();
+    let rules = CONTEXT.mount.rules.iter();
+    let here = rules.map(|rule| {
+        assert_eq!(rule.method, Method::GET);
+        rule.path
+    });
+    let mut known: Vec<&str> = here.chain(LEFT).collect();
+    known.sort_unstable();
+    assert_eq!(known, offered);
+    let relayed: Vec<&str> = CONTEXT.mount.relayed.iter().map(|it| it.path).collect();
+    assert_eq!(relayed, LEFT[..1]);
+}
+
+fn json(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().unwrap()
+}
+
+/// What a read can wait for is what the workers run for the context, its reactions included. None of
+/// it is applied inside a request, which this host could not do. Their order is the one
+/// `sortProjectionGroups` gives them, by the first of the runners of each, and an answer names those
+/// that are behind in it.
+#[test]
+fn the_projections_are_those_the_workers_run() {
+    let graph = json(WORKERS);
+    let mut runners: Vec<&Value> = list(&graph["runners"]).iter().collect();
+    let order = |runner: &Value| runner["order"].as_i64().unwrap();
+    let first = |name: &Value| {
+        let runners = list(&graph["runners"]).iter();
+        let own = runners.filter(|runner| runner["projectionName"] == *name);
+        own.map(order).min()
+    };
+    runners.sort_by_key(|runner| {
+        let name = |key: &str| runner[key].as_str().unwrap();
+        (
+            first(&runner["projectionName"]),
+            name("projectionName"),
+            order(runner),
+            name("sourceContextName"),
+        )
+    });
+    let run: Vec<[&str; 4]> = runners
+        .into_iter()
+        .map(|runner| {
+            assert_eq!(runner["inlineApply"], false);
+            let names = [
+                "targetContextName",
+                "projectionName",
+                "sourceContextName",
+                "checkpointKey",
+            ];
+            names.map(|name| runner[name].as_str().unwrap())
+        })
+        .collect();
+    let followed: Vec<[&str; 4]> = CONTEXT
+        .mount
+        .projections
+        .iter()
+        .flat_map(|it| {
+            it.subscriptions
+                .iter()
+                .map(|of| [it.context, it.name, of.source, of.checkpoint])
+        })
+        .collect();
+    assert_eq!(followed, run);
+}
+
+/// The first path of `context.json` that a read's own fits names what it waits for. One step below a
+/// queue is any path there, its totals too. Every other read waits for everything.
+#[test]
+fn a_read_waits_for_what_the_context_names() {
+    let context = json(CONTEXT_JSON);
+    let mut named = Vec::new();
+    for mount in list(&context["apiMounts"]) {
+        assert_eq!(mount["requiresAuth"], true);
+        let base = mount["mountPath"].as_str().unwrap();
+        for route in mount["readFreshnessRoutes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let path = route["routePath"].as_str().unwrap();
+            named.push((format!("{base}{path}"), list(&route["dependencies"])));
+        }
+    }
+    let fits = |pattern: &str, path: &str| {
+        pattern.split('/').count() == path.split('/').count()
+            && pattern
+                .split('/')
+                .zip(path.split('/'))
+                .all(|(wanted, given)| wanted.starts_with(':') || wanted == given)
+    };
+    let owner = |table: &Value| {
+        let mut groups = list(&context["projectionGroups"]).iter();
+        let group = groups.find(|group| list(&group["ownedTables"]).contains(table));
+        group.unwrap()["projectionName"].as_str().unwrap()
+    };
+    let mut narrow = 0;
+    for rule in CONTEXT.mount.rules {
+        let mut routes = named.iter();
+        let Some((_, on)) = routes.find(|(pattern, _)| fits(pattern, rule.path)) else {
+            assert_eq!(rule.waits, Waits::All, "{}", rule.path);
+            continue;
+        };
+        let Waits::On(waits) = rule.waits else {
+            panic!("{} waits for everything", rule.path);
+        };
+        let owners: Vec<&str> = on
+            .iter()
+            .map(|one| {
+                assert!(one["targetContextName"].is_null(), "{}", rule.path);
+                owner(&one["readModelTable"])
+            })
+            .collect();
+        assert_eq!(waits, owners, "{}", rule.path);
+        narrow += 1;
+    }
+    assert_eq!(narrow, 7 + 5);
+}
+
+#[test]
+fn a_caller_reads_the_same_words() {
+    let told = |source: &'static str, key: &str| {
+        let (_, text) = source.split_once(&format!("\"{key}\":")).unwrap();
+        quoted(text).next().unwrap()
+    };
+    let word = |key: &str| told(WORDS, &format!("experience.api.{key}"));
+    let limits = |key: &str| {
+        let route = "platformOperations.features.rateLimitPolicy.api.route";
+        told(LIMIT_WORDS, &format!("{route}.{key}"))
+    };
+    let deadlines = |key: &str| {
+        let route = "support.features.supportRequests.api.deadlinePolicyRoute";
+        told(DEADLINE_WORDS, &format!("{route}.{key}"))
+    };
+    let cases = |key: &str| {
+        let route = "support.features.support_requests.api.route";
+        told(DEADLINE_WORDS, &format!("{route}.{key}"))
+    };
+    for rule in CONTEXT.mount.rules {
+        let told = [rule.refusals.signed_out, rule.refusals.forbidden];
+        let wanted = match rule.path {
+            "/api/platform/commercial-terms-attention" => [None, None],
+            "/api/platform/rate-limit-policy" | "/api/platform/rate-limit-policy/{id}" => {
+                ["authentication.required", "forbidden"].map(|key| Some(limits(key)))
+            }
+            "/api/platform/support-deadline-policy"
+            | "/api/platform/support-deadline-policy/{id}" => {
+                ["authentication.required", "forbidden"].map(|key| Some(deadlines(key)))
+            }
+            path if path.starts_with("/api/marketplace/support-requests/") => {
+                ["authentication.required", "forbidden"].map(|key| Some(cases(key)))
+            }
+            path => {
+                let forbidden = if path.contains("/reported-content") {
+                    "reported.content.forbidden"
+                } else if path.contains("/risk-alerts") {
+                    "risk.alert.forbidden"
+                } else if path.contains("/insights/ops/") {
+                    "ops.dashboard.forbidden"
+                } else {
+                    "forbidden"
+                };
+                ["authentication.required", forbidden].map(|key| Some(word(key)))
+            }
+        };
+        assert_eq!(told, wanted, "{}", rule.path);
+    }
+    assert_eq!(reported::NOT_FOUND, word("reported.content.not.found"));
+    assert_eq!(
+        crate::alerts::NOT_FOUND,
+        word("risk.alert.action.rejected.alertNotFound")
+    );
+    assert_eq!(
+        crate::feedback::NOT_FOUND,
+        word("platform.feedback.not.found")
+    );
+    assert_eq!(policies::LIMITS_NOT_FOUND, limits("document.not.found"));
+    assert_eq!(
+        policies::DEADLINES_NOT_FOUND,
+        deadlines("document.not.found")
+    );
+    assert_eq!(parties::NOT_FOUND, cases("support_request.not.found"));
+}
+
+/// The parties of a case read these columns as they are stored, and no other.
+#[test]
+fn the_parties_read_the_same_columns() {
+    let columns = part(CASE_PARTIES, "const partyColumns = [", "] as const");
+    assert!(quoted(&columns).eq(parties::COLUMNS));
+}
+
+/// The kinds of case are told whole, so they are the text of the TypeScript.
+#[test]
+fn the_kinds_of_case_are_those_of_the_catalog() {
+    let value = |name: &str, end: &str| {
+        let text = part(FLOWS, &format!("const {name} = "), end);
+        text.split_once(" = ").unwrap().1.to_owned()
+    };
+    let mut catalog = value("supportFlowCatalog", " as const satisfies");
+    for (name, end) in [
+        ("buyerAttestation", " as const;"),
+        ("sellerAttestation", " as const;"),
+        ("ITEM_PROBLEM_OPEN_WINDOW_DAYS", ";"),
+    ] {
+        catalog = catalog.replace(name, &value(name, end));
+    }
+    let lines = catalog.lines().map(|line| {
+        let line = line.trim();
+        match line.split_once(':') {
+            Some((key, value)) if key.bytes().all(|it| it.is_ascii_alphanumeric()) => {
+                format!("\"{key}\":{value}")
+            }
+            _ => line.to_owned(),
+        }
+    });
+    let catalog = lines.collect::<String>();
+    let catalog = json(&catalog.replace(",]", "]").replace(",}", "}"));
+    let told = flows::all(&Policy::Deadlines.launch()).unwrap();
+    assert_eq!(serde_json::json!(told).to_string(), catalog.to_string());
+}
+
+/// What the queue can be asked for is what the TypeScript knows.
+#[test]
+fn the_queue_knows_the_same_filters() {
+    let known = |name: &str| {
+        let set = part(
+            CASE_ROWS,
+            &format!("const SUPPORT_OPERATIONS_QUEUE_{name} ="),
+            "]);",
+        );
+        quoted(&set).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(known("STATUSES")[1..], queue::STATUSES);
+    assert_eq!(known("PRIORITIES"), queue::PRIORITIES);
+    assert_eq!(known("FLOW_TYPES"), queue::flows());
+}
+
+/// The deadlines at launch are those of the catalog of cases, in its order.
+#[test]
+fn the_deadlines_at_launch_are_those_of_the_catalog() {
+    let (_, catalog) = FLOWS
+        .split_once("export const supportFlowCatalog = [")
+        .unwrap();
+    let flows = catalog.split("    flowType: \"").skip(1).map(|flow| {
+        let (name, _) = flow.split_once('"').unwrap();
+        let hours = |key: &str| {
+            let (_, hours) = flow.split_once(&format!("\n    {key}: ")).unwrap();
+            json(hours.split_once(',').unwrap().0)
+        };
+        let [seller, support] = ["sellerResponseHours", "supportReviewHours"].map(hours);
+        let told =
+            serde_json::json!({ "sellerResponseHours": seller, "supportReviewHours": support });
+        (name.to_owned(), told)
+    });
+    let flows = Value::Object(flows.collect());
+    assert_eq!(Policy::Deadlines.launch().to_string(), flows.to_string());
+}

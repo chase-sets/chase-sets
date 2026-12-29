@@ -65,6 +65,7 @@ const facet = (kind: DiscoveryFacetKind, id: string, label: string) => ({
   label,
   coverage: 2,
   distinct_count: 2,
+  top_values: [{ id: "summarized", label: "Summarized", count: 2 }],
 });
 const facetSummaries = [facet("reference", "set", "Series"), facet("field", "finish", "Finish")];
 const data = {
@@ -221,7 +222,7 @@ const cases = [
   ),
   fixture(
     "a failed facet-value read aborts before categories",
-    { limit: 2 },
+    { limit: 2, referenceFilters: [{ typeKey: "set", referenceId: "selected" }] },
     {
       rows: { ...data, facetSummaries: facetSummaries.slice(0, 1) },
       failure: "facet-value",
@@ -670,18 +671,12 @@ it("keeps the complete response and the incumbent page-phase boundaries", async 
   const [first, continued, restarted, offset, empty, refused] = await incumbent();
   assert(first?.page && continued?.page && restarted?.page && offset?.page && empty?.page && refused);
   const phases = (result: Output) => result.trace.map(({ phase }) => phase);
-  expect(phases(first)).toEqual([
-    "count",
-    "list",
-    "market",
-    "facet-summary",
-    "facet-value",
-    "facet-value",
-    "categories",
-  ]);
+  expect(phases(first)).toEqual(["count", "list", "market", "facet-summary", "facet-value", "categories"]);
   expect(first.page.items.map(({ catalog_item_id }) => catalog_item_id)).toEqual(["cat_a", "cat_b"]);
   expect(first.trace.find(({ phase }) => phase === "market")?.statement.bindings).toEqual([["cat_a", "cat_b"]]);
   expect(first.page.facets.map(({ id }) => id)).toEqual(["set", "finish"]);
+  // The summary carries the values of the group without a selection.
+  expect(first.page.facets.map(({ values }) => values[0]?.id)).toEqual(["summarized", "selected"]);
   expect(first.page.facets[1]?.values[0]?.selected).toBe(true);
   expect(first.page.category_counts).toEqual([{ slug: "singles", count: 9 }]);
   assert(first.page.nextCursor);
@@ -794,16 +789,7 @@ it("observes only a successful initial lexical read, never the structured result
   expect(phases(hit)).toEqual(["point", "market"]);
   expect(restarted.initial).toEqual({ retrievalMode: "lexical", lexicalCount: 3 });
   expect(restarted.observations).toEqual([false]);
-  expect(phases(restarted)).toEqual([
-    "point",
-    "count",
-    "list",
-    "market",
-    "facet-summary",
-    "facet-value",
-    "facet-value",
-    "categories",
-  ]);
+  expect(phases(restarted)).toEqual(["point", "count", "list", "market", "facet-summary", "categories"]);
   expect(zero.initial).toEqual({ retrievalMode: "lexical", lexicalCount: 0 });
   expect(zero.observations).toEqual([true]);
   expect(continued.initial).toEqual({ retrievalMode: "lexical", lexicalCount: null });
