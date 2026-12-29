@@ -3000,6 +3000,12 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await expect(label).toHaveCount(1);
   const box = await label.boundingBox();
   assert(box && box.height >= 44 && box.y + box.height <= 844, "the return label is on a phone's first screen");
+  // Once it is back, both are told what the refund waits for.
+  await as("case_ended_seller");
+  await look([
+    ["support-return-check", "/account/support/sup_back", /\S/],
+    ["support-return-objected", "/account/support/sup_objected", /\S/],
+  ]);
   await page.context().close();
 }
 
