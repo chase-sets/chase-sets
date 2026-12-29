@@ -284,6 +284,9 @@ impl<'a> Scheduler<'a> {
             .iter()
             .map(|i| self.hosted[*i].name.to_owned())
             .collect();
+        for name in &names {
+            self.places.expect(name);
+        }
         let gates: Vec<&Gate> = selected.iter().map(|i| &self.gates[*i]).collect();
         let mut told = self.told.open();
         let gone = Notify::new();

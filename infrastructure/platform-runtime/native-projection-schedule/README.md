@@ -6,7 +6,7 @@ It takes two kinds of lease, both the TypeScript worker's own: the admission tha
 
 ## Who Has The Next Turn
 
-Everything a host runs takes one admission: the schedule's groups, each job, the passes a worker asks for its wakes and operators, and the checks of a database that refused. Whoever asked first goes first (`places.rs`), as in the TypeScript worker's `createHostAdmission`. An asker that was admitted is the last to arrive when it asks again, and one whose wait ended without a turn keeps its place.
+Everything a host runs takes one admission: the schedule's groups, each job, the passes a worker asks for its wakes and operators, and the checks of a database that refused. Whoever asked first goes first (`places.rs`), as in the TypeScript worker's `createHostAdmission`. After a start every group needs a full pass before it may rest, and they get those first turns in the order in which the worker names them: first the ones that reads wait for (`deployables/platform-worker/src/native-group-order.ts`). An asker that was admitted is the last to arrive when it asks again, and one whose wait ended without a turn keeps its place.
 
 The schedule asks for one group at a time, yet each of its groups has a place of its own, which dates from when the group fell due. A job that comes later waits until that group has asked, for at most two seconds after the host is free, because the reads before a group's turn can take long or fail.
 

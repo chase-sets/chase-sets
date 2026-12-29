@@ -186,6 +186,7 @@ import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant"
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
+import { readsFirst } from "./native-group-order";
 import {
   composedNativeJobs,
   nativeEmail,
@@ -590,6 +591,13 @@ for (const job of config.nativeJobs.filter((name) => !nativeJobs.some((native) =
     job,
   });
 
+// Each group's pump asks for its first pass in this order, and the host's schedule is told of them in it.
+const nativeProjectionGroups = readsFirst(
+  config.nativeProjectionGroups,
+  runtime.projectionGroups,
+  workerContextRegistry,
+);
+
 const discoveryCategory = await startDiscoveryCategoryNative({
   // Native in every worker but a landing one, which runs no Discovery
   // projections. The Rust host (the image's, or a development stack's build)
@@ -617,7 +625,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // native-shared-groups.ts) is served by the same host on its own socket,
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
   // leaves that group on TypeScript.
-  ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
+  ...(nativeProjectionGroups.length > 0 ? { shared: nativeProjectionGroups } : {}),
   // Default none. Each registered scheduled job listed (see native-jobs.ts) is
   // served by the same host on its own socket, binding the context it works on.
   // A job that refuses at boot stays on TypeScript.
@@ -720,13 +728,11 @@ if (config.runtimeProfile !== "landing") {
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;
-// Each shared group the host took over, by group, in the configured order.
-const sharedGroupDispatches = (discoveryCategory.state === "native" ? config.nativeProjectionGroups : []).flatMap(
-  (name) => {
-    const dispatch = discoveryCategory.state === "native" ? discoveryCategory.sharedDispatches[name] : undefined;
-    return dispatch ? [{ name, dispatch, host: `discovery-${name}-host` }] : [];
-  },
-);
+// Each shared group the host took over, by group, in the order of their first turns.
+const sharedGroupDispatches = (discoveryCategory.state === "native" ? nativeProjectionGroups : []).flatMap((name) => {
+  const dispatch = discoveryCategory.state === "native" ? discoveryCategory.sharedDispatches[name] : undefined;
+  return dispatch ? [{ name, dispatch, host: `discovery-${name}-host` }] : [];
+});
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 const nativeIdleCheck = discoveryCategory.state === "native" ? discoveryCategory.idleCheck : undefined;
 const nativeSchedule = discoveryCategory.state === "native" ? discoveryCategory.schedule : undefined;

@@ -56,6 +56,13 @@ enum Next {
 }
 
 impl Places {
+    /// Gives a group that is about to be scheduled its place before it falls due, so that the
+    /// first turns are in the order in which the worker names the groups and not in the one
+    /// in which their databases answer. Nobody waits for it meanwhile.
+    pub fn expect(&self, group: &str) {
+        self.state.borrow_mut().place(group);
+    }
+
     /// The group fell due, and asks once the schedule gets to it. Its place is returned: the
     /// lowest goes first.
     pub fn due(&self, group: &str) -> u64 {

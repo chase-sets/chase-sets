@@ -4845,7 +4845,12 @@ describe("platform-worker category host wiring", () => {
         "must list review-orders, review-ships, review-support together",
       );
     const flat = mainSource.replace(/\s+/gu, "");
-    expect(flat).toContain("...(config.nativeProjectionGroups.length>0?{shared:config.nativeProjectionGroups}:{}),");
+    // Their pumps start, and so ask for their first turn, with those that reads wait for in front.
+    expect(flat).toContain("constnativeProjectionGroups=readsFirst(config.nativeProjectionGroups,");
+    expect(flat).toContain("...(nativeProjectionGroups.length>0?{shared:nativeProjectionGroups}:{}),");
+    expect(flat).toContain(
+      'constsharedGroupDispatches=(discoveryCategory.state==="native"?nativeProjectionGroups:[]).flatMap(',
+    );
     // The worker's own tax port decides whether a group may create untaxed orders.
     expect(flat).toContain("zeroTaxOrders:taxQuoteHostPort.taxQuoteResolver===undefined,});");
     // Each group's recovery, retry and pass events name its own host.

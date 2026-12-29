@@ -273,6 +273,26 @@ async fn a_group_that_fell_due_first_goes_first_once_the_schedule_gets_to_it() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_first_turns_are_in_the_order_the_groups_are_named_in() {
+    let leases = Fake::default();
+    let admission = &admission(&leases);
+    let places = admission.places();
+    let began = Instant::now();
+    places.expect("cart");
+    places.expect("search");
+    // One that is named and not due yet holds nobody up.
+    let job = admission.pass("job", async { began.elapsed() }).await;
+    assert_eq!(job, Admitted::Ran(Duration::ZERO));
+    // Its database answers last.
+    let search = places.due("search");
+    let cart = places.due("cart");
+    assert!(cart < search);
+    // From then on they are in line like any other.
+    places.over("cart", false);
+    assert!(places.due("cart") > search);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_turn_without_the_lease_keeps_its_place_too() {
     let leases = Fake::default();
     let admission = &admission(&leases);
