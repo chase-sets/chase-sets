@@ -14,6 +14,7 @@ use chase_sets_api_mounts::{
     Relayed, Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
+use chase_sets_policy_documents as documents;
 use http::Method;
 use serde_json::json;
 use std::sync::Arc;
@@ -88,9 +89,9 @@ const fn of_feedback(path: &'static str, access: Access) -> Rule {
 }
 
 /// A change looks at what is there, and waits for nothing.
-const fn post(path: &'static str, access: Access, refusals: Refusals) -> Rule {
+const fn write(method: Method, path: &'static str, access: Access, refusals: Refusals) -> Rule {
     Rule {
-        method: Method::POST,
+        method,
         path,
         access,
         refusals,
@@ -98,26 +99,28 @@ const fn post(path: &'static str, access: Access, refusals: Refusals) -> Rule {
     }
 }
 
+const fn post(path: &'static str, access: Access, refusals: Refusals) -> Rule {
+    write(Method::POST, path, access, refusals)
+}
+
 const fn change(path: &'static str, access: Access) -> Rule {
     post(path, access, EXPERIENCE)
 }
 
-const fn of_limits(path: &'static str) -> Rule {
-    let refusals = Refusals {
-        signed_out: Some("Authentication required."),
-        forbidden: Some("Forbidden."),
-    };
-    let access = Access::Permission("security.platform.manage");
-    read(path, access, refusals, Waits::All)
-}
+const LIMITS_MANAGE: Access = Access::Permission("security.platform.manage");
+const OF_LIMITS: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some("Forbidden."),
+};
+const DEADLINES_VIEW: Access = Access::Permission("support.platform.view");
+const DEADLINES_MANAGE: Access = Access::Permission("support.platform.manage");
+const OF_DEADLINES: Refusals = Refusals {
+    signed_out: Some("Sign in to manage the support deadline policy."),
+    forbidden: Some("You do not have permission to manage the support deadline policy."),
+};
 
-const fn of_deadlines(path: &'static str) -> Rule {
-    let refusals = Refusals {
-        signed_out: Some("Sign in to manage the support deadline policy."),
-        forbidden: Some("You do not have permission to manage the support deadline policy."),
-    };
-    let access = Access::Permission("support.platform.view");
-    read(path, access, refusals, Waits::All)
+const fn put(path: &'static str, access: Access, refusals: Refusals) -> Rule {
+    write(Method::PUT, path, access, refusals)
 }
 
 const fn of_cases(path: &'static str, permission: &'static str) -> Rule {
@@ -170,10 +173,14 @@ pub static CONTEXT: Context = Context {
                 OF_DASHBOARD,
                 Waits::All,
             ),
-            of_limits(LIMITS),
-            of_limits(LIMIT),
-            of_deadlines(DEADLINES),
-            of_deadlines(DEADLINE),
+            read(LIMITS, LIMITS_MANAGE, OF_LIMITS, Waits::All),
+            read(LIMIT, LIMITS_MANAGE, OF_LIMITS, Waits::All),
+            post(LIMITS, LIMITS_MANAGE, OF_LIMITS),
+            put(LIMIT, LIMITS_MANAGE, OF_LIMITS),
+            read(DEADLINES, DEADLINES_VIEW, OF_DEADLINES, Waits::All),
+            read(DEADLINE, DEADLINES_VIEW, OF_DEADLINES, Waits::All),
+            post(DEADLINES, DEADLINES_MANAGE, OF_DEADLINES),
+            put(DEADLINE, DEADLINES_MANAGE, OF_DEADLINES),
             of_cases(QUEUE, "support.platform.view"),
             of_cases(FLOWS, "support.view"),
             of_cases(PURCHASES, "support.view"),
@@ -384,8 +391,11 @@ impl Answers for Routes {
 
 impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
-        if rule.method == Method::POST {
-            return self.change(rule, call).await;
+        match rule.path {
+            _ if rule.method == Method::GET => {}
+            LIMITS | LIMIT => return self.set(Policy::Limits, rule, call).await,
+            DEADLINES | DEADLINE => return self.set(Policy::Deadlines, rule, call).await,
+            _ => return self.change(rule, call).await,
         }
         let (db, query) = (&self.db, &call.query);
         let named = |name| call.params.get(name);
@@ -421,6 +431,19 @@ impl Routes {
 }
 
 impl Routes {
+    /// Makes a policy document, or changes the one the path names.
+    async fn set(&self, policy: Policy, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let body = match documents::body::read(call.body).await? {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        let maker = documents::Maker::new(&caller, call.trace, call.commits);
+        let id = (rule.method == Method::PUT).then(|| call.params.get("id"));
+        let made = policies::change(&self.db, policy, id, &body, &maker).await;
+        made.or_else(documents::Stop::answer)
+    }
+
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let db = &self.db;
         let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
@@ -481,8 +504,9 @@ mod tests {
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
         let body = match rule.path {
-            ACT => r#"{"action":"dismiss"}"#,
-            _ => SAID,
+            ACT => r#"{"action":"dismiss"}"#.to_owned(),
+            DEADLINES | DEADLINE => json!({ "flows": Policy::Deadlines.launch() }).to_string(),
+            _ => SAID.to_owned(),
         };
         asked(rule, query, body).await
     }
@@ -491,7 +515,7 @@ mod tests {
     const SAID: &str = r#"{"rating":1,"topic":"other","workflow":"offer-submit","sourceRoutePath":"/",
         "body":"One.","feedbackIds":["pfb_1"]}"#;
 
-    async fn asked(rule: &'static Rule, query: &str, body: &'static str) -> Result<Answer, Failed> {
+    async fn asked(rule: &'static Rule, query: &str, body: String) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -555,11 +579,18 @@ mod tests {
     #[tokio::test]
     async fn a_body_nobody_can_read_changes_nothing() {
         for rule in CONTEXT.mount.rules {
-            if rule.method != Method::POST || matches!(rule.path, REVIEW | ARCHIVE | TAKE) {
+            if rule.method == Method::GET || matches!(rule.path, REVIEW | ARCHIVE | TAKE) {
+                continue;
+            }
+            if matches!(rule.path, LIMITS | LIMIT | DEADLINES | DEADLINE) {
+                // It fails, as in the TypeScript.
+                assert!(asked(rule, "", "{".into()).await.is_err());
+                let refused = asked(rule, "", "null".into()).await.unwrap();
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 continue;
             }
             for body in ["", "{", r#"{"feedbackIds":["\uD83d"],"body":"\ud83d"}"#] {
-                let told = asked(rule, "", body).await;
+                let told = asked(rule, "", body.into()).await;
                 match rule.path {
                     // The first two say nothing: there is nothing to do, or a feedback to look for.
                     REVIEW_ALL | ARCHIVE_ALL if body.len() < 2 => assert!(told.is_err()),

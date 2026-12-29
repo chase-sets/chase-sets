@@ -294,4 +294,41 @@ export async function afterChanges(bench: Bench) {
     const { native } = await compare.same(name, 200, ask);
     compare.note(name, native.json<Told>().setup ? null : "is not there");
   }
+  await turnedOn(bench);
+}
+
+/** Shipping turns on by the first read of an active account's setup, which the native host leaves to the TypeScript API. */
+async function turnedOn({ compare, databases, at }: Bench) {
+  const everywhere = async (sql: string, values: readonly unknown[] = []) => {
+    for (const side of sides) await databases.on(side, "fulfillment").query(sql, [...values]);
+  };
+  for (const [caller, account, method] of [
+    ["recovery", accounts.recovery, "GET"],
+    ["platform admin", accounts.platform, "HEAD"],
+  ] as const) {
+    const ask = at(setup.account, caller);
+    const is = async (name: string, right: string) => {
+      const { native } = await compare.same(`${caller} ${name}`, 200, ask);
+      const { supportStatus, revision } = native.json<Told>();
+      const told = `${String(supportStatus)} at ${String(revision)}`;
+      compare.note(`${caller} ${name}`, told === right ? null : `is ${told}, not ${right}`);
+    };
+    const become = (status: string) =>
+      everywhere(
+        `INSERT INTO fulfillment_account_pages (account_id, display_name, status, updated_at) VALUES ($1, 'Shop', $2, $3)
+         ON CONFLICT (account_id) DO UPDATE SET status = EXCLUDED.status`,
+        [account, status, ago(day)],
+      );
+    await is("nobody knows yet", "missing at 1");
+    await become("suspended");
+    await is("suspended", "missing at 1");
+    await become("active");
+    await everywhere("ALTER TABLE fulfillment_account_pages RENAME TO parity_accounts");
+    await compare.same(`${caller} whose status nobody can read`, 503, ask);
+    await everywhere("ALTER TABLE parity_accounts RENAME TO fulfillment_account_pages");
+    await compare.same(`${caller} is active`, 200, at(setup.account, caller, { method }), { relayed: true });
+    await is("after that", "enabled at 2");
+    await become("suspended");
+    await is("suspended later", "enabled at 2");
+  }
 }

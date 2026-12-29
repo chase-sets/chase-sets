@@ -20,9 +20,16 @@ const counts = (bench: Bench) => Promise.all(tables.map((table) => count(bench, 
 const rule = body.rules[0]!;
 const directive = rule.directive as Json;
 /** A body whose last rule says something else. */
-const saying = (change: Json): Json => ({ ...body, rules: [{ ...rule, directive: { ...directive, ...change } }] });
-const goal = (goalId: string, parameters: Json = {}, goalVersion: unknown = 1) => ({ goalId, goalVersion, parameters });
-const aimed = (own: Json) => saying({ anchorChain: [{ source: "curve-objective", ...own }] });
+export const saying = (change: Json): Json => ({
+  ...body,
+  rules: [{ ...rule, directive: { ...directive, ...change } }],
+});
+export const goal = (goalId: string, parameters: Json = {}, goalVersion: unknown = 1) => ({
+  goalId,
+  goalVersion,
+  parameters,
+});
+export const aimed = (own: Json) => saying({ anchorChain: [{ source: "curve-objective", ...own }] });
 
 /** What a body says, as the editor signs it. */
 function signed(value: unknown): string {
@@ -32,15 +39,15 @@ function signed(value: unknown): string {
   return `{${members.map(([name, own]) => `${JSON.stringify(name)}:${signed(own)}`).join(",")}}`;
 }
 /** The body with how it was made. */
-const made = (own: Json, source: Json, change: Json = {}): Json => {
+export const made = (own: Json, source: Json, change: Json = {}): Json => {
   const { scope, excludedListingIds = [], rules, maxChangesPerDay } = own;
   const semanticBody = signed({ scope, excludedListingIds, rules, maxChangesPerDay });
   return { ...own, authoringIntent: { version: 1, compilerVersion: 1, source, semanticBody, ...change } };
 };
 
-const listingIds = (...of: readonly unknown[]): Json => ({ kind: "listing-set", listingIds: of as never });
+export const listingIds = (...of: readonly unknown[]): Json => ({ kind: "listing-set", listingIds: of as never });
 
-const refusedBodies: readonly (readonly [name: string, body: unknown])[] = [
+export const refusedBodies: readonly (readonly [name: string, body: unknown])[] = [
   ["nothing", {}],
   ["no body", ""],
   ["no JSON", "{"],

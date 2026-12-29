@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type HonoRequest } from "hono";
 import { t } from "@chase-sets/localization";
 import { pageNumber } from "../../../support/runtime-support/page-query";
 import type { InventoryApiEnv } from "../../../api";
@@ -19,6 +19,17 @@ function strings(value: unknown): readonly string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
 }
 
+/** Empty, and so no action the route knows, for a body that is no JSON object. */
+async function actionBody(request: HonoRequest): Promise<Record<string, unknown>> {
+  try {
+    const body: unknown = await request.json();
+    return body !== null && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
+
 function timestamp(value: unknown): string {
   return optionalText(value) ?? new Date().toISOString();
 }
@@ -36,9 +47,9 @@ function commandFromBody(
         catalogItemId: text(body.catalogItemId),
         productId: text(body.productId),
         selectedOptions: Array.isArray(body.selectedOptions)
-          ? body.selectedOptions.map((entry) => ({
-              dimensionId: text((entry as Record<string, unknown>).dimensionId),
-              optionId: text((entry as Record<string, unknown>).optionId),
+          ? body.selectedOptions.map((entry: Partial<Record<string, unknown>> | null) => ({
+              dimensionId: text(entry?.dimensionId),
+              optionId: text(entry?.optionId),
             }))
           : [],
         identifiedByUserId: userId,
@@ -176,7 +187,7 @@ export function inventoryRecoveredItemRoutes(recoveredItems: RecoveredItemServic
   });
 
   app.post("/:id/actions", async (c) => {
-    const body = (await c.req.json()) as Record<string, unknown>;
+    const body = await actionBody(c.req);
     if (
       text(body.intent) === "record-value" &&
       !recoveredValueTypes.includes(text(body.recoveryType) as RecoveredValueType)

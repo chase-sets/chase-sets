@@ -214,7 +214,7 @@ impl Candidate {
 }
 
 /// `normalizeObservationMembership` with one more.
-fn joined(mut all: Vec<Value>, more: Value) -> Result<Vec<Value>, Refusal> {
+pub fn joined(mut all: Vec<Value>, more: Value) -> Result<Vec<Value>, Refusal> {
     all.push(more);
     let all: Result<Vec<Value>, Refusal> = all.iter().map(member).collect();
     let mut all = all?;
@@ -228,7 +228,7 @@ fn joined(mut all: Vec<Value>, more: Value) -> Result<Vec<Value>, Refusal> {
 }
 
 /// `normalizeObservationMember`
-fn member(of: &Value) -> Result<Value, Refusal> {
+pub fn member(of: &Value) -> Result<Value, Refusal> {
     let said = |member: &str, name: &str| {
         let said = text(of, member).ok_or(FAILED)?;
         crate::required(said, &format!("{name} is required.")).map_err(Refusal::plain)
