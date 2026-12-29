@@ -191,7 +191,9 @@ pub enum ApplySubscriptionPageError<E> {
 impl<T: SubscriptionEvent> SubscriptionReplayPage<'_, T> {
     /// Apply the incumbent's individual-event path. The selector must use
     /// the registered handler and subscription filters. The classifier
-    /// interprets typed handler errors only after confirmed rollback.
+    /// interprets errors only after confirmed rollback: a handler's for what
+    /// becomes of its event, and one of its transaction or ledger only for
+    /// whether the pass ran out of time.
     pub async fn apply_individually<D: SubscriptionPageTarget<T>>(
         self,
         db: &mut D,
