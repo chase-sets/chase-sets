@@ -1,14 +1,19 @@
 import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
-import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import {
+  defineProjectorHandlers,
+  resolveProjectionDb,
+  type ProjectorHandlerMap,
+} from "@chase-sets/event-core/projector";
 import type { TransportEvent } from "@chase-sets/event-core/transport";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type {
-  InventoryReservationConfirmedPayload,
-  InventoryReservationReleasedPayload,
-  OrderingOrderCreatedPayload,
-} from "@chase-sets/event-core/public-event-payloads";
+import type { ChaseSetsEventPayloads, OrderingOrderCreatedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { MarketplaceListingServices } from "../../api/runtime";
 
+type HandledPayloads = Pick<
+  ChaseSetsEventPayloads,
+  "ordering.order.created" | "inventory.reservation.confirmed" | "inventory.reservation.released"
+>;
+type AppliedEvent = Pick<TransportEvent, "id" | "type" | "timing">;
 type OrderedListing = Readonly<{ reservationRequestId: string; listingId: string; units: number }>;
 
 export type ListingQuantityReactionDeps = Pick<
@@ -42,10 +47,10 @@ export function buildListingQuantityReactionHandlers(
   db: PgQueryable,
   deps: ListingQuantityReactionDeps,
 ): ProjectorHandlerMap {
-  const wait = (event: TransportEvent, reason: string) =>
+  const wait = (event: AppliedEvent, reason: string) =>
     createProjectionDependencyWaitError(`${event.type} ${event.id} waits: ${reason}`, String(event.id));
 
-  async function countsSince(projectionDb: PgQueryable, event: TransportEvent): Promise<boolean> {
+  async function countsSince(projectionDb: PgQueryable, event: AppliedEvent): Promise<boolean> {
     const result = await projectionDb.query<{ counts: boolean }>(
       "SELECT started_at <= $1::timestamptz AS counts FROM marketplace_listing_quantity_start",
       [event.timing.recordedAt],
@@ -63,7 +68,7 @@ export function buildListingQuantityReactionHandlers(
 
   async function listingsOf(
     projectionDb: PgQueryable,
-    event: TransportEvent,
+    event: AppliedEvent,
     { orderId, reservationRequestId }: Readonly<{ orderId: string; reservationRequestId: string }>,
   ): Promise<readonly OrderedListing[]> {
     const result = await projectionDb.query<{ listings: readonly OrderedListing[] }>(
@@ -75,9 +80,9 @@ export function buildListingQuantityReactionHandlers(
     return order.listings.filter((listing) => listing.reservationRequestId === reservationRequestId);
   }
 
-  return {
+  return defineProjectorHandlers<HandledPayloads>({
     "ordering.order.created": async (event, context) => {
-      const order = event.data as unknown as OrderingOrderCreatedPayload;
+      const order = event.data;
       await resolveProjectionDb(context, db).query(
         `INSERT INTO marketplace_order_listing_quantities (order_id, listings, created_at)
          VALUES ($1, $2::jsonb, $3) ON CONFLICT (order_id) DO NOTHING`,
@@ -87,7 +92,7 @@ export function buildListingQuantityReactionHandlers(
     "inventory.reservation.confirmed": async (event, context) => {
       const projectionDb = resolveProjectionDb(context, db);
       if (!(await countsSince(projectionDb, event))) return;
-      const reservation = event.data as InventoryReservationConfirmedPayload;
+      const reservation = event.data;
       const listings = await listingsOf(projectionDb, event, reservation);
       if (listings.length === 0) return;
       const hold = await holdState(projectionDb, reservation.holdId);
@@ -97,7 +102,7 @@ export function buildListingQuantityReactionHandlers(
       await deps.reconcileInventoryCapacity(hold.item_id);
     },
     "inventory.reservation.released": async (event, context) => {
-      const { releaseReason, ...reservation } = event.data as InventoryReservationReleasedPayload;
+      const { releaseReason, ...reservation } = event.data;
       // Any other release leaves the Order standing, or the stock gone.
       if (releaseReason !== "order-cancelled" && releaseReason !== "payment-deadline") return;
       const projectionDb = resolveProjectionDb(context, db);
@@ -111,5 +116,5 @@ export function buildListingQuantityReactionHandlers(
         await deps.returnListingQuantity({ listingId, orderId: reservation.orderId });
       await deps.reconcileInventoryCapacity(hold.item_id);
     },
-  };
+  });
 }
