@@ -1,3 +1,6 @@
+import type { EventEmitter } from "node:events";
+import type { Side } from "./native-parity/databases";
+import type { Woken } from "./native-parity/pricing-writes";
 import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/pricing-reads");
@@ -8,6 +11,33 @@ const recommendations = () => import("./native-parity/pricing-recommendations");
 const markets = () => import("./native-parity/pricing-markets");
 const health = () => import("./native-parity/pricing-health");
 const changes = () => import("./native-parity/pricing-changes");
+const writes = () => import("./native-parity/pricing-writes");
+const runs = () => import("./native-parity/pricing-run-requests");
+
+// Listens beside the workers. Only a spec may: the repository keeps an exact list of what else listens.
+const woken: Woken = async ({ databases }, during) => {
+  const { sides } = await import("./native-parity/databases");
+  const heard: Record<Side, string[]> = { typescript: [], native: [] };
+  const clients = await Promise.all(sides.map((side) => databases.on(side, "pricing").connect()));
+  try {
+    for (const [index, client] of clients.entries()) {
+      (client as unknown as EventEmitter).on("notification", ({ payload }: Readonly<{ payload?: string }>) =>
+        heard[sides[index]!].push(payload ?? ""),
+      );
+      await client.query("LISTEN durable_job_events");
+    }
+    await during();
+    // A client is told with the answer to what it asks next.
+    for (const client of clients) await client.query("SELECT 1");
+  } finally {
+    for (const client of clients) {
+      (client as unknown as EventEmitter).removeAllListeners("notification");
+      await client.query("UNLISTEN *");
+      client.release();
+    }
+  }
+  return heard;
+};
 
 describeParity(
   "the native host answers for Pricing",
@@ -33,6 +63,16 @@ describeParity(
     "rows nobody can read": async () => (await changes()).unread,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
+    "every caller on every change": async () => (await writes()).writers,
+    "a seller's own costs": async () => (await writes()).ownCosts,
+    "requests about recommendations": async () => (await writes()).requested(woken),
+    "a recommendation that is published": async () => (await writes()).published,
+    "dry runs that are asked for": async () => (await runs()).requested(woken),
+    "policies that are computed and compared": async () => (await runs()).computed,
     "everything stored": async () => (await changes()).stored,
+    "changes at once": async () => (await writes()).crowds,
+    "dry runs at once": async () => (await runs()).crowds,
+    "a host that dies": async () => (await writes()).failures,
+    "a host that dies at a dry run": async () => (await runs()).failures,
   },
 );

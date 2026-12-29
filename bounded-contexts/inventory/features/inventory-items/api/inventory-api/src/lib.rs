@@ -1,5 +1,6 @@
-//! The reads a seller and an operator make of Inventory, for the platform API's native host.
-//! README.md lists them, those left to the TypeScript, and the database access they need.
+//! What a seller and an operator read of Inventory, and the changes to where stock is kept, for the
+//! platform API's native host. README.md lists them, those left to the TypeScript, and the database
+//! access they need.
 
 mod attempts;
 mod cards;
@@ -9,7 +10,9 @@ mod imports;
 #[cfg(test)]
 mod incumbent_tests;
 mod items;
+mod location_changes;
 mod locations;
+mod mutations;
 mod receipts;
 mod recovered;
 mod restock;

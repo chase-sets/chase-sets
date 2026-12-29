@@ -61,6 +61,7 @@ const withApi = (values, change) => ({
 });
 
 const crates = {
+  auth: "bounded-contexts/auth/support/runtime-support/auth-api",
   channels: "bounded-contexts/channels/features/connections/api/channels-api",
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",

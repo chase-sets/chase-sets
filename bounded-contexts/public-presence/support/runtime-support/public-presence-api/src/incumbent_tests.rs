@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, campaign, routes, standing, waitlist, waves};
+use crate::{CONTEXT, campaign, message, promo, routes, standing, waitlist, waves};
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
@@ -137,8 +137,20 @@ fn the_typescript_is_the_one_this_follows() {
         (
             API,
             "export function createAdminPromoBarRoutes(",
-            ROUTE,
-            0x3faf_b989_de70_b03e,
+            FUNCTION,
+            0x603e_0086_e636_ad55,
+        ),
+        (
+            API,
+            "function readPromoBarMessageBody(",
+            FUNCTION,
+            0xe4e8_29f0_c51b_2374,
+        ),
+        (
+            API,
+            "function errorMessage(",
+            FUNCTION,
+            0xede4_7dbc_5cd7_e670,
         ),
         (
             ADDRESSES,
@@ -250,6 +262,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             PROMO,
+            "const tones =",
+            "\nfunction isoInstant(",
+            0xaf94_906e_59c7_2e0b,
+        ),
+        (
+            PROMO,
+            "export async function createPromoBarMessage(",
+            "",
+            0x329c_efc4_a7e3_e85e,
+        ),
+        (
+            PROMO,
             "function isoInstant(",
             "\nexport async function createPromoBarMessage(",
             0x4d72_4a95_e7fe_5ccc,
@@ -342,22 +366,48 @@ const PARTS: [(&str, &str, &str); 6] = [
     ),
 ];
 
-/// The reads that are left to the TypeScript. The README says why.
-const LEFT: [&str; 2] = [
-    "/api/public-presence/admin/waitlist/export",
-    "/api/public-presence/policy-values",
+/// What is left to the TypeScript. The README says why.
+const LEFT: [&str; 7] = [
+    "GET /api/public-presence/admin/waitlist/export",
+    "GET /api/public-presence/policy-values",
+    "POST /api/public-presence/admin/waitlist/referral-link/provision",
+    "POST /api/public-presence/analytics/waitlist",
+    "POST /api/public-presence/admin/waitlist/waves/{waveNumber}/admit",
+    "POST /api/public-presence/waitlist",
+    "POST /api/public-presence/waitlist/{signupId}/cohort-quality",
 ];
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// What a function registers below `base`, each with its method, and with its parameters as a rule writes
+/// them.
+fn routes_of(base: &str, code: &str) -> Vec<String> {
+    let registered = code.split("\n  app.").skip(1);
+    let told = registered.filter_map(|rest| {
+        let (method, rest) = rest.split_once('(').unwrap();
+        // `app.all` answers every other method, and here says that there is none.
+        if method == "all" {
+            assert!(rest.split("});").next().unwrap().contains("405"), "{rest}");
+            return None;
+        }
+        let segments = quoted(rest).next().unwrap().split('/').map(|segment| {
+            let parameter = segment.strip_prefix(':');
+            parameter.map_or(segment.to_owned(), |name| format!("{{{name}}}"))
+        });
+        let path = segments.collect::<Vec<_>>().join("/");
+        Some(format!("{} {base}{path}", method.to_uppercase()))
+    });
+    told.collect()
+}
+
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let (mut offered, mut mounted) = (Vec::new(), Vec::new());
     for (base, build) in [
         ("/api/public-presence", "buildPublicPresencePublicApi"),
         ("/api/public-presence/admin", "buildPublicPresenceAdminApi"),
     ] {
         let mounts = part(API, &format!("export function {build}("), FUNCTION);
-        assert!(!mounts.contains("app.get("), "{build}");
+        assert_eq!(routes_of(base, &mounts.replace("app.route(", "")), [""; 0]);
         for route in mounts.split("app.route(").skip(1) {
             let (name, _) = route
                 .strip_prefix("\"/\", ")
@@ -369,24 +419,15 @@ fn every_read_is_here_or_left_on_purpose() {
                 .find(|part| part.0 == build && part.1 == name)
                 .unwrap_or_else(|| panic!("{name} is not known here"));
             let code = part(source, &format!("export function {name}("), FUNCTION);
-            // `app.all` answers a `GET` too, and here says that there is none.
-            for all in code.split("app.all(").skip(1) {
-                assert!(all.split("});").next().unwrap().contains("405"), "{name}");
-            }
-            for read in code.split("app.get(").skip(1) {
-                let path = quoted(read).next().unwrap();
-                offered.push(format!("{base}{}", path.replace(":signupId", "{signupId}")));
-            }
+            offered.extend(routes_of(base, &code));
             mounted.push(name.to_owned());
         }
     }
     assert_eq!(mounted, PARTS.map(|(_, name, _)| name));
     offered.sort_unstable();
-    let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut known: Vec<&str> = here.chain(LEFT).collect();
+    let rules = CONTEXT.mount.rules.iter();
+    let here = rules.map(|rule| format!("{} {}", rule.method, rule.path));
+    let mut known: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     known.sort_unstable();
     assert_eq!(known, offered);
 }
@@ -472,6 +513,7 @@ fn a_read_waits_for_what_the_context_names() {
         };
         assert_eq!(rule.access, access, "{}", rule.path);
         let waits = match rule.path {
+            _ if rule.method != Method::GET => Waits::None,
             "/api/public-presence/admin/waitlist" => {
                 Waits::On(&["public-presence-waitlist-projection"])
             }
@@ -500,6 +542,25 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(routes::TOO_MANY, word("rate.limited"));
     assert_eq!(standing::NO_ID, word("request.failed"));
     assert_eq!(standing::NOT_FOUND, word("waitlist.signup.not.found"));
+    assert_eq!(promo::NOT_FOUND, word("promoBar.notFound"));
+}
+
+/// The words a message is refused with, the tones it can have, and how long each of its texts can be.
+#[test]
+fn a_message_is_refused_with_the_same_words() {
+    let told = part(PROMO, "function optionalText(", "\n// PostgreSQL");
+    for words in [
+        message::NO_TITLE,
+        message::NO_TIME,
+        message::BACKWARDS,
+        message::NO_LINK,
+    ] {
+        let thrown = format!("throw new Error(\"{words}\");");
+        assert_eq!(told.matches(&thrown).count(), 1, "{words}");
+    }
+    assert_eq!(told.matches("throw ").count(), 4);
+    let tones = part(PROMO, "const tones =", ";\n");
+    assert!(quoted(&tones).eq(message::TONES));
 }
 
 #[test]

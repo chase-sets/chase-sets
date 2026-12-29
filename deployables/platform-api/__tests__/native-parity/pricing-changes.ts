@@ -312,16 +312,11 @@ export async function relayed(bench: Bench) {
     ["a file for a seller to fill in", 200, at(`${bulk}/template.csv`, "owner")],
     ["the results as a file", 200, at(`${job("done")}/results.csv`, "owner")],
     ["an upload that is watched", 404, at(`${bulk}/jobs/${id("job", 999)}/events`, "owner")],
-    ["a dry run that is asked for", 401, at(dryRuns, "nobody", post)],
     ["a dry run that is watched", 404, at(`${dryRuns}/${id("rdr", 999)}/events`, "owner")],
     ["what is no part of a dry run", 404, at(`${dryRun("done")}/listings`, "owner")],
     ["a halt that is asked for", 401, at(halt, "nobody", post)],
-    ["recommendations that are refreshed", 401, at(`${recommendations}/refresh`, "nobody", post)],
-    ["recommendations that are applied", 401, at(`${recommendations}/apply`, "nobody", post)],
-    ["a policy that is computed", 401, at(`${health}/${id("rpp", 700)}/compute`, "nobody", post)],
-    ["goals that are compared", 401, at(`${health}/${id("rpp", 700)}/compare`, "nobody", post)],
+    ["Economics that are worked out", 401, at("/account/economics/resolve", "nobody", post)],
     ["a goal that is applied", 401, at(`${health}/${id("rpp", 700)}/apply-goal`, "nobody", post)],
-    ["a recommendation that is published", 401, at(`${recommendation(1)}/publish`, "nobody", post)],
     ["a request that is watched", 404, at(`${jobPath}/${id("job", 999)}/events`, "owner")],
     ["what is no part of a market", 404, at(stats.replace(/stats$/, "listings"), "nobody")],
     ["a path with a slash at its end", 404, at(`${budget}/`, "owner")],
@@ -340,7 +335,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides have stored the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["pricing_bulk_reprice_jobs", "job_id"],
@@ -353,16 +348,20 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["pricing_market_listing_inputs", "listing_id"],
     ["pricing_market_trades", "order_id, line_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
     ["pricing_repricing_configuration_heads", "key"],
     ["pricing_shipping_evidence", "subject_id, event_id"],
     ["pricing_catalog_category_inputs", "category_id"],
     ["pricing_catalog_item_inputs", "catalog_item_id"],
     ["pricing_inventory_item_inputs", "item_id"],
-    ["pricing_repricing_dry_runs", "dry_run_id"],
-    ["pricing_repricing_dry_run_jobs", "job_id"],
+    ["pricing_repricing_dry_runs", "requested_at, dry_run_id"],
+    ["pricing_repricing_dry_run_jobs", "created_at, job_id"],
+    ["pricing_repricing_dry_run_job_events", "created_at, job_id, sequence"],
     ["pricing_repricing_dry_run_traces", "dry_run_id, listing_id"],
     ["pricing_recommendation_pages", "recommendation_id"],
-    ["pricing_recommendation_jobs", "job_id"],
+    ["pricing_recommendation_jobs", "created_at, job_id"],
+    ["pricing_recommendation_job_events", "created_at, job_id, sequence"],
+    ["pricing_recommendation_work_units", "created_at, unit_id"],
     ["pricing_daily_product_rollups", "catalog_catalog_item_id, product_id, day, currency_code"],
     ["pricing_market_state_snapshots", "catalog_catalog_item_id, product_id, day"],
     ["pricing_product_market_aggregates", "catalog_catalog_item_id, product_id, currency_code"],

@@ -1,8 +1,9 @@
-//! What a seller, and anybody, reads of Pricing, for the platform API's native host. README.md lists them,
-//! those left to the TypeScript, and the database access they need.
+//! What a seller, and anybody, reads of Pricing, and what a seller changes of it, for the platform API's
+//! native host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod activity;
 mod attention;
+mod authored;
 mod authoring;
 mod budget;
 mod bulk;
@@ -14,11 +15,16 @@ mod health;
 mod history;
 #[cfg(test)]
 mod incumbent_tests;
+mod instant;
+mod jobs;
+mod maker;
 mod market;
 mod market_pages;
+mod overrides;
 mod policies;
 mod policy;
 mod recommendations;
+mod requests;
 mod routes;
 mod rules;
 mod shipping_terms;
