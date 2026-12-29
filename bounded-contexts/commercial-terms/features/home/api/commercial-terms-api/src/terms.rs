@@ -7,7 +7,7 @@ use crate::{
     body::{self, Fields, Window},
     changes::{
         self, Change, Document, Maker, Stop, account_id, agreement_policy, checked_policy, found,
-        history, overlap, unknown,
+        history, missing, overlap, unknown,
     },
     preview, schedules,
 };
@@ -245,6 +245,9 @@ async fn store(
             Some(made) => made,
             None => {
                 stored = Document::stored(&own)?;
+                if stored.policy != policy {
+                    return Err(missing());
+                }
                 &stored
             }
         };
