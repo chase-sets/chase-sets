@@ -281,7 +281,7 @@ export async function across(bench: Bench) {
   const much = (length: number) => post(bench, "limits", full("é".repeat(length)));
   const { native } = await compare.same("more than an event may hold", 400, much(33_000));
   const bytes = Number(/is (\d+) bytes/u.exec(native.text)?.[1]);
-  const least = 33_000 - Math.floor((bytes - 65_536) / 2);
+  const least = 33_000 - Math.ceil((bytes - 65_536) / 2);
   compare.note("what cannot be stored", (await stored(bench)) === before ? null : "was stored");
   await compare.same("a little more than an event may hold", 400, much(least + 1));
   await compare.same("as much as an event may hold", 201, much(least));
