@@ -92,10 +92,22 @@ pub struct Scan {
     /// Scans from before listings outside the Inventory API were read have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy: Option<String>,
-    /// Listings Chase Sets moved. eBay gave their offers a location of its own, which
-    /// matching ignores.
+    /// Listings Chase Sets asked eBay to move, unless eBay refused. That is kept before eBay
+    /// is asked, so that a move without a clear answer is known too. eBay gives their offers
+    /// a location of its own, which matching ignores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adopted: Vec<String>,
+}
+
+impl Scan {
+    /// The same scan with these listings among those that eBay was asked to move.
+    pub fn moving(&self, listings: &[String]) -> Self {
+        let mut scan = self.clone();
+        scan.adopted.extend_from_slice(listings);
+        js::sort(&mut scan.adopted);
+        scan.adopted.dedup();
+        scan
+    }
 }
 
 /// What the seller asked for.
@@ -878,8 +890,10 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
             let agrees = |copy: &&Stock| {
                 copy.condition.is_some()
                     && copy.condition == offer.condition
+                    // A certificate names one card, wherever eBay says that it ships from.
                     && (Some(&copy.location) == offer.location.as_ref()
-                        || adopted.contains(&offer.listing_id))
+                        || adopted.contains(&offer.listing_id)
+                        || condition::identifying(offer.certificate.as_deref()).is_some())
                     && Some(copy.quantity) == offer.quantity
                     && copy.graded == offer.certificate.is_some()
                     && copy.certificate == offer.certificate

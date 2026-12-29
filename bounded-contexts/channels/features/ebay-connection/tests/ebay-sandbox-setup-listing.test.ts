@@ -235,6 +235,22 @@ describe("ebay-sandbox-setup-listing", () => {
         cache: "no-store",
         headers: { authorization: "Bearer synthetic-token" },
       });
+      // A refusal carries its status and eBay's numbers, and nothing eBay wrote.
+      for (const [answer, errorIds] of [
+        [Response.json({ errors: [{ errorId: 25713, message: "synthetic words" }] }, { status: 404 }), [25713]],
+        [new Response("synthetic words", { status: 404 }), []],
+        [new Response("synthetic words", { status: 503 }), []],
+      ] as const) {
+        const { status } = answer;
+        transport.mockResolvedValueOnce(answer);
+        const refused: unknown = await readEbaySetupJson(
+          "https://api.sandbox.ebay.com/example",
+          "synthetic-token",
+          AbortSignal.timeout(1000),
+        ).catch((error: unknown) => error);
+        expect(refused).toMatchObject({ code: "provider-unavailable", status, errorIds });
+        expect(JSON.stringify(refused) + String(refused)).not.toContain("synthetic words");
+      }
     } finally {
       vi.unstubAllGlobals();
     }
