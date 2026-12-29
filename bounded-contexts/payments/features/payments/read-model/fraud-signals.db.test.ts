@@ -13,6 +13,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { module as paymentsModule } from "../../../index";
 import { PAYMENTS_FRAUD_ALERT_PROJECTION } from "../integrations/fraud-alerts/fraud-alert-projection";
 import { listPaymentFraudSignals } from "./queries";
@@ -62,7 +63,7 @@ describeDb("payment fraud signals for staff", () => {
       events: [
         {
           eventType: type,
-          occurredAt,
+          occurredAt: occurredAt as IsoUtcTimestamp,
           payload: {
             paymentId: payment,
             orderIds: [`ord_${payment}`],
