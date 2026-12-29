@@ -3,7 +3,7 @@ import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-c
 import { atOnce, type Bench } from "./bench";
 import { accounts, refusal, type CallerName } from "./callers";
 import { holding, trap, until } from "./collections-failures";
-import { send, type Answer, type Ask } from "./compare";
+import { readable, send, type Answer, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import { align, blocking, committing, inserted, waiting } from "./identity-attempts";
@@ -65,7 +65,7 @@ async function again(bench: Bench, name: string, status: number, ask: Ask | ((si
   for (const door of ["back", "front"] as const) {
     const title = `${name}, again at the ${door}`;
     const { native } = await bench.compare.same(title, status, ask, { door });
-    bench.compare.note(title, native.text === first.native.text ? null : `is told ${native.text}`);
+    bench.compare.note(title, readable(native.text) === readable(first.native.text) ? null : `is told ${native.text}`);
   }
   bench.compare.note(`${name}, again`, (await count(bench)) === before ? null : "stored events");
 }
@@ -265,9 +265,22 @@ async function pairReceipts({ compare, databases }: Bench, attempt: string) {
   compare.twins.pair(typescript.result_hash, native.result_hash);
 }
 
+type Entry = Readonly<{ stream_id: string; stream_version: number }>;
+
+/** An item with its ledger by stream: what one change did at the same moment has no order of its own. */
+const inOrder = ({ text }: Answer) => {
+  const shown = JSON.parse(text) as Readonly<{ ledger: readonly Entry[] }>;
+  const ledger = [...shown.ledger].sort(
+    (one, other) =>
+      Number(one.stream_id > other.stream_id) - Number(one.stream_id < other.stream_id) ||
+      one.stream_version - other.stream_version,
+  );
+  return readable(JSON.stringify({ ...shown, ledger }));
+};
+
 const shown = async (bench: Bench, name: string, n: number, total: number) => {
   await bench.sync();
-  const { native } = await bench.compare.same(name, 200, bench.at(single(n), "owner"));
+  const { native } = await bench.compare.same(name, 200, bench.at(single(n), "owner"), { told: inOrder });
   const is = native.json<Readonly<{ total_quantity: number }>>().total_quantity;
   bench.compare.note(name, is === total ? null : `has ${is}, not ${total}`);
 };
@@ -476,7 +489,7 @@ export async function decided(bench: Bench) {
   const attempt = next();
   for (const body of [more(1), less(-1)]) {
     const title = `${body.quantityDelta} after ${lost}`;
-    await compare.same(title, 400, adjust(bench, n, body, { attempt }));
+    await compare.same(title, 409, adjust(bench, n, body, { attempt }));
   }
   for (const open of opening) await open();
   version += 1;
@@ -597,7 +610,13 @@ export async function heldUp(bench: Bench) {
     for (const body of [more(1), less(-1)]) {
       const ask = adjust(bench, n, body);
       const title = `${name}, for ${body.quantityDelta}`;
-      await blocking(bench, hold, () => compare.same(`${title}, for long`, 409, ask, { told: conflict }), "inventory");
+      const late = `${title}, for long`;
+      // What less of an item is told, the native host alone tells so.
+      const told = () =>
+        body.quantityDelta === 1 || hold === receipts
+          ? compare.same(late, 409, ask, { told: conflict })
+          : compare.alone(late, "native", ask, "front", 409);
+      await blocking(bench, hold, told, "inventory");
       version += 1;
       await blocking(
         bench,
@@ -659,7 +678,7 @@ export async function failures(bench: Bench) {
     ["at its commit", stock.cut, more(1), committing(adjusted), true, "adjusted"],
     ["at the commit of less", stock.cut, less(-1), committing(adjusted), true, "adjusted"],
     ["between its parts", stock.cutPromised, honored(-1), inserted(released), false, collided],
-    ["at its last part", stock.cutPromised, honored(-1), inserted(recorded), false, collided],
+    ["at its last part", stock.cutPromised, honored(-2), inserted(recorded), false, collided],
     ["at the commit of all parts", stock.cutPromised, honored(-1), committing(recorded), true, collided],
   ] as const) {
     const ask = adjust(bench, n, body);

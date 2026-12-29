@@ -310,7 +310,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["inventory_items", "item_id"],
     ["inventory_holds", "hold_id"],
-    ["inventory_item_ledger", "ledger_entry_id"],
+    ["inventory_item_ledger", "stream_id, stream_version, ledger_entry_id"],
     ["inventory_storage_locations", "storage_location_id"],
     ["inventory_hold_collisions", "collision_id"],
     ["inventory_reservation_pages", "reservation_request_id"],
