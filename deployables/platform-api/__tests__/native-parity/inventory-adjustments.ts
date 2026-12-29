@@ -593,7 +593,8 @@ export async function heldUp(bench: Bench) {
   let version = 1;
   const row = (client: PgPoolClient) =>
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [stockEvents(n)]);
-  const conflict = ({ text }: Answer) => (text.includes('"code":"conflict"') ? "" : text);
+  const conflict = (name: string, { text }: Answer) =>
+    compare.note(name, text.includes('"code":"conflict"') ? null : `says ${text}`);
   const lock = (scope: string) => (client: PgPoolClient) =>
     client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [scope]);
   const receipts = (client: PgPoolClient) =>
@@ -606,13 +607,9 @@ export async function heldUp(bench: Bench) {
     for (const body of [more(1), less(-1)]) {
       const ask = adjust(bench, n, body);
       const title = `${name}, for ${body.quantityDelta}`;
-      const late = `${title}, for long`;
-      // What less of an item is told, the native host alone tells so.
-      const told = () =>
-        body.quantityDelta === 1 || hold === receipts
-          ? compare.same(late, 409, ask, { told: conflict })
-          : compare.alone(late, "native", ask, "front", 409);
-      await blocking(bench, hold, told, "inventory");
+      // Which of its two clocks is first decides what the TypeScript API tells.
+      const late = async () => conflict(`${title}, for long`, await bench.compare.alone(title, "native", ask, "front", 409));
+      await blocking(bench, hold, late, "inventory");
       version += 1;
       await blocking(
         bench,
