@@ -224,6 +224,14 @@ fn request(case: &Case, body: &Value, maker: &Maker) -> Result<Vec<NewEvent>, St
             "Unsupported follow-up delivery channel.",
         )
     })?;
+    let template = given(body, "templateVersion").map_or(Some(1), template);
+    let template = template.ok_or_else(|| {
+        Stop::refused(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid-field",
+            "Unsupported follow-up template version.",
+        )
+    })?;
     if case.follow_up != "not-requested" {
         return Err(Stop::not_now(
             "Follow-up has already been requested for this feedback case.",
@@ -233,9 +241,16 @@ fn request(case: &Case, body: &Value, maker: &Maker) -> Result<Vec<NewEvent>, St
         "consentVersion": case.consent["version"],
         "recipientAccountId": case.subject,
         "channel": channel,
-        "templateVersion": given(body, "templateVersion").unwrap_or(&json!(1)),
+        "templateVersion": template,
     });
     Ok(vec![maker.event(REQUESTED, case, own)])
+}
+
+/// The number of a template, which the page of the case can hold.
+fn template(value: &Value) -> Option<i32> {
+    let number = value.as_f64().filter(|number| number.fract() == 0.0)?;
+    let is_one = (1.0..=f64::from(i32::MAX)).contains(&number);
+    is_one.then_some(number as i32)
 }
 
 /// `ReopenFeedbackCase`
@@ -698,6 +713,10 @@ mod tests {
             refusal(ask(&triaged, channel)),
             (422, "invalid-field".into())
         );
+        for template in [json!("3"), json!(1.5), json!(0), json!(1e10), json!([1])] {
+            let body = json!({ "consentVersion": VERSION, "templateVersion": template });
+            assert_eq!(refusal(ask(&triaged, body)), (422, "invalid-field".into()));
+        }
         let asked = after(&[("triaged", json!({})), ("follow-up-requested", json!({}))]);
         assert_eq!(refusal(ask(&asked, good())), not_now());
         assert_eq!(refusal(ask(&after(&[found("spam")]), good())), not_now());
