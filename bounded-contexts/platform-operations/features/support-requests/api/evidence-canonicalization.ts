@@ -16,6 +16,9 @@ export const SUPPORT_EVIDENCE_MAX_PIXELS = 25_000_000;
 export const SUPPORT_EVIDENCE_CANONICALIZATION_CONCURRENCY = 1;
 export const SUPPORT_EVIDENCE_CANONICALIZATION_QUEUE_CAPACITY = 10;
 
+// The decoder's cache would keep a progressive JPEG's memory, about 140 MiB, for photos that never come again.
+sharp.cache(false);
+
 export type SupportEvidenceEncoderFingerprint = Readonly<{
   profile: string;
   sharp: string;
