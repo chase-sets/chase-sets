@@ -881,6 +881,7 @@ dependencies = [
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
  "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
