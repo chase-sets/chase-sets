@@ -38,7 +38,13 @@ export function createMemoryRepricingConfigurationWriter(eventStore: EventStore)
           throw new RepricingConfigurationConflict("Request key already used.");
         return parseRepricingConfigurationReceipt(original.receipt, input.parseState);
       }
-      const prepared = await input.prepare(client);
+      const installed = heads.get(input.key);
+      const prepared = await input.prepare(
+        client,
+        installed === undefined
+          ? undefined
+          : { creation_revision: 0, requested_revision: installed, installed_revision: installed },
+      );
       if (!prepared) return null;
       if (input.installationGuard && !(await input.installationGuard.allowsInstallation(client)))
         throw new Error("Use the durable writer fixture to exercise guarded pending installation.");
