@@ -10,8 +10,9 @@ import {
   startInteractiveAuth,
   type AuthServices,
 } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import { readAdminSocialDestination } from "../social-login-support/admin-destination";
-import { getBootstrapContext, type AuthApiApp, type AuthApiEnv } from "./support";
+import { getBootstrapContext, userUnavailable, type AuthApiApp, type AuthApiEnv } from "./support";
 
 export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/account-selection/resolve", async (c) => {
@@ -73,6 +74,8 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
         throw error;
       }
     }
+
+    if (isUserUnavailable(await services.identity.getUser(selection.user_id))) return c.json(userUnavailable(), 403);
 
     const authResult = await startInteractiveAuth(services, {
       userId: selection.user_id,

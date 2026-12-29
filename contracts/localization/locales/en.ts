@@ -7991,6 +7991,7 @@ export const englishTranslations = {
   "identity.features.shippingAddresses.ui.shippingAddressPage.state": "State",
   "identity.features.shippingAddresses.ui.shippingAddressPage.update.address": "Edit address",
   "identity.features.users.api.route.auth.method.invalid": "Auth method is invalid.",
+  "identity.features.users.api.route.contact.method.in.use": "Another user already has this contact method.",
   "identity.features.users.api.route.forbidden": "Forbidden.",
   "identity.features.users.api.route.user.not.found": "User not found.",
   "identity.features.users.errors.displayName.required": "Display name is required.",

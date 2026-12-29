@@ -1,3 +1,5 @@
+import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+
 export type RealtimeStreamLease = Readonly<{
   activeConnectionCount: number;
   renew?: () => Promise<boolean>;
@@ -15,19 +17,7 @@ export type RealtimeStreamLimiter = Readonly<{
   activeConnectionCount?: () => number;
 }>;
 
-export type PostgresRealtimeStreamLimiterPool = Readonly<{
-  connect: () => Promise<{
-    query: <Row = Record<string, unknown>>(
-      sql: string,
-      params?: readonly unknown[],
-    ) => Promise<{ rows: readonly Row[]; rowCount?: number | null }>;
-    release: () => void;
-  }>;
-  query: <Row = Record<string, unknown>>(
-    sql: string,
-    params?: readonly unknown[],
-  ) => Promise<{ rows: readonly Row[]; rowCount?: number | null }>;
-}>;
+export type PostgresRealtimeStreamLimiterPool = Pick<PgTransactionalPool, "connect" | "query">;
 
 export type RedisRealtimeStreamLimiterClient = Readonly<{
   eval: (
@@ -98,7 +88,7 @@ export function createPostgresRealtimeStreamLimiter(
     activeConnectionCount: () => 0,
     acquire: async (request) => {
       const leaseId = `${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
-      const client = await options.pool.connect();
+      const client: PgPoolClient = await options.pool.connect();
       const globalCounterKey = "global";
       const connectionCounterKey = realtimeStreamConnectionCounterKey(request.connectionKey);
 
@@ -215,9 +205,7 @@ export function createPostgresRealtimeStreamLimiter(
   };
 }
 
-async function cleanupExpiredRealtimeStreamLeases(
-  client: Awaited<ReturnType<PostgresRealtimeStreamLimiterPool["connect"]>>,
-) {
+async function cleanupExpiredRealtimeStreamLeases(client: PgPoolClient) {
   await client.query(
     `WITH expired AS (
        DELETE FROM platform_realtime_stream_leases
