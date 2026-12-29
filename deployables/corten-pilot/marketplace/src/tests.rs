@@ -43643,7 +43643,9 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
     assert!(!html.contains("IF-70214"));
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.starts_with("/api/marketplace/products/")));
     let (_, _, chosen) = pilot.send(get("/items/charizard?listing=lst_psa", None)).await;
-    assert!(chosen.contains("IF-70214") && chosen.contains("confirm photos for this listing"));
+    // The read answered with no photos: said as that, with nothing to read again.
+    assert!(chosen.contains("IF-70214") && chosen.contains("The seller hasn’t added photos to this listing."));
+    assert!(!chosen.contains("confirm photos for this listing") && !chosen.contains("Refresh photos"));
     assert!(!chosen.contains("other-seller.svg"));
     let live = pilot.events(get("/items/cat_charizard/live?listing=lst_psa", None), 1).await;
     assert!(live[0].2.contains("IF-70214") && !live[0].2.contains("add-listing"));

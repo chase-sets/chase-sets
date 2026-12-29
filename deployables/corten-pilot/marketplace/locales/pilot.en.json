@@ -14,6 +14,7 @@
   },
   "evidence": {
     "title": "Seller photos",
+    "none": "The seller hasn’t added photos to this listing.",
     "missing": "We couldn’t confirm photos for this listing.",
     "multiple": "This listing covers multiple items. Yours may differ from the one shown.",
     "catalog": "Catalog reference, not seller photos",

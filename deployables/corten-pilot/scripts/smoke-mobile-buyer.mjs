@@ -887,7 +887,7 @@ async function listingEvidence(page, js, theme) {
   await expect(panel).toHaveCount(0);
   await page.getByRole("link", { name: "Check seller photos" }).click();
   await expect(panel).toContainText("IF-70214");
-  await expect(panel).toContainText("confirm photos for this listing");
+  await expect(panel).toContainText("added photos to this listing");
   await expect(choices).toHaveCount(0);
   await expect(page.locator('form:has(button[value="add-listing"]) input[name="lock"]')).toHaveValue("lst_psa");
   await page.goBack({ waitUntil: "commit" });
