@@ -79,6 +79,7 @@ import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "../sou
 import {
   applyCatalogMergeCandidatePromotion,
   catalogMergeCandidateTargetId,
+  isPassingPictureFailure,
   loadCandidateApplication,
   requirePinnedProfileEligible,
   snapshotWithAuthoredFacts,
@@ -1982,12 +1983,36 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.item().productAssetSets).toHaveLength(1);
     });
 
-    it("still fails the card for any other answer, so that it is tried again", async () => {
+    it.each<[string, () => Promise<Response>, boolean]>([
+      ["is unavailable", async () => new Response(null, { status: 503 }), true],
+      ["asks to slow down", async () => new Response(null, { status: 429 }), true],
+      ["refuses the connection", () => Promise.reject(new TypeError("fetch failed")), true],
+      ["forbids the request", async () => new Response(null, { status: 403 }), false],
+      ["sends no picture", async () => new Response("<p>", { headers: { "content-type": "text/html" } }), false],
+    ])("fails the card when its host %s, and says whether that can pass", async (_case, answer, passes) => {
       vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const fixture = await arrange([pokemonCard(address)]);
-      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
-      await expect(fixture.apply()).rejects.toMatchObject({ code: "asset-processing-failed" });
+      fixture.fetcher.mockImplementationOnce(answer);
+      const failure: unknown = await fixture.apply().catch((error: unknown) => error);
+      expect(failure).toMatchObject({ code: "asset-processing-failed" });
+      expect(isPassingPictureFailure(failure)).toBe(passes);
       expect(fixture.item().id).toBeNull();
+    });
+
+    it("is kept when a later record's address has none", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const first = await arrange([pokemonCard(address)], itemWithoutPicture());
+      await answerWithPicture(first);
+      await expect(first.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+      const { productAssetSets } = first.item();
+      expect(productAssetSets).toHaveLength(1);
+
+      for (const imageBaseUrl of [address, null]) {
+        const second = await arrange([pokemonCard(imageBaseUrl)], first.itemEvents());
+        second.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+        await expect(second.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+        expect(second.item().productAssetSets).toEqual(productAssetSets);
+      }
     });
 
     it("is added to the applied Item after another import, and nothing else of it changes", async () => {

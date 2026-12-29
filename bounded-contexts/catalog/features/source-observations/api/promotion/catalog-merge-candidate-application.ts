@@ -54,7 +54,7 @@ import {
   type CatalogIntegrationRolloutControlPolicy,
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
-import { BoundedHttpObjectError } from "../providers/bounded-http-object";
+import { BoundedHttpObjectError, type BoundedHttpObjectErrorCode } from "../providers/bounded-http-object";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
@@ -177,8 +177,9 @@ export class CatalogMergeCandidateApplicationError extends Error {
     code: CatalogMergeCandidateApplicationDiagnosticCode,
     detail?: string,
     displayIdentity?: CatalogPromotionDisplayIdentityFailureEvidence,
+    options?: ErrorOptions,
   ) {
-    super(detail ? `${code}: ${detail}` : code);
+    super(detail ? `${code}: ${detail}` : code, options);
     this.name = "CatalogMergeCandidateApplicationError";
     this.code = code;
     if (displayIdentity !== undefined) this.displayIdentity = displayIdentity;
@@ -1987,10 +1988,11 @@ async function prepareCandidateAssets(
       if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
       throw error;
     }
-    // TCGdex has no picture there, and asking again would not change that. Any other failure may pass.
-    if (normalized.kind === "pokemon-card" && isMissingPicture(error))
-      return { diagnosticCode: "asset-processing-failed" };
-    throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error));
+    // TCGdex has no picture there, and asking again would not change that.
+    if (pictureRequestFailure(error) === "not-found") return { diagnosticCode: "asset-processing-failed" };
+    throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error), undefined, {
+      cause: error,
+    });
   }
 }
 
@@ -2005,11 +2007,17 @@ function isFailedPicture(error: unknown): boolean {
   return error instanceof CatalogMergeCandidateApplicationError && error.code === "asset-processing-failed";
 }
 
-function isMissingPicture(error: unknown): boolean {
-  const failure = error instanceof CatalogAssetStorageError ? error.cause : null;
+/** A candidate that failed only because its picture's host could not answer just now. */
+export function isPassingPictureFailure(error: unknown): boolean {
   return (
-    failure instanceof Error && failure.cause instanceof BoundedHttpObjectError && failure.cause.code === "not-found"
+    error instanceof CatalogMergeCandidateApplicationError && pictureRequestFailure(error.cause) === "transport-failed"
   );
+}
+
+/** Why TCGdex gave no picture, from the cause its client names. */
+function pictureRequestFailure(error: unknown): BoundedHttpObjectErrorCode | null {
+  const failure = error instanceof CatalogAssetStorageError ? error.cause : null;
+  return failure instanceof Error && failure.cause instanceof BoundedHttpObjectError ? failure.cause.code : null;
 }
 
 /** Whether an applied Item without a picture gets the one its provider supplies later. */

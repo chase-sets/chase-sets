@@ -453,19 +453,7 @@ export async function normalizeTcgdexImageAsset(input: {
 }): Promise<NonNullable<SourceObservationPokemonCardNormalized["productAssetSet"]>> {
   const connector = requireTcgdexConnector(input.profile);
   const assetUrl = `${input.imageBaseUrl}/${connector.highQualityAssetVariant}`;
-  const response = await fetchKnownPicture({
-    provider: "tcgdex",
-    providerKey: "tcgdex",
-    url: assetUrl,
-    fetcher: input.fetcher,
-  });
-  if (!response.ok) {
-    throw new Error(`TCGdex asset request failed with ${response.status} for ${assetUrl}.`, {
-      cause: response.status === 404 ? new BoundedHttpObjectError("not-found", 404) : undefined,
-    });
-  }
-
-  const body = new Uint8Array(await response.arrayBuffer());
+  const { response, body } = await fetchTcgdexPicture(assetUrl, input.fetcher);
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/webp";
 
   if (contentType !== "image/webp") {
@@ -483,6 +471,27 @@ export async function normalizeTcgdexImageAsset(input: {
     assetStorage: input.assetStorage,
     imageProcessor: input.imageProcessor,
   });
+}
+
+/** The cause of a failure says whether TCGdex has no picture there or could not answer just now. */
+async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch) {
+  try {
+    const response = await fetchKnownPicture({ provider: "tcgdex", providerKey: "tcgdex", url, fetcher });
+    if (response.ok) return { response, body: new Uint8Array(await response.arrayBuffer()) };
+    const { status } = response;
+    await response.body?.cancel();
+    const passes = status >= 500 || status === 408 || status === 429;
+    throw new Error(`TCGdex asset request failed with ${status} for ${url}.`, {
+      cause:
+        status === 404 || passes
+          ? new BoundedHttpObjectError(passes ? "transport-failed" : "not-found", status)
+          : undefined,
+    });
+  } catch (error) {
+    // This is how fetch reports a refused, dropped or timed-out connection.
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
+  }
 }
 
 function sanitizeTcgdexCardPayload(card: TcgdexCard): JsonRecord {
