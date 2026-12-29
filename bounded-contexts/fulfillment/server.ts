@@ -37,6 +37,7 @@ export {
 } from "./support/runtime-support/services";
 
 export {
+  createFulfillmentCarrierEventRetryRunners,
   createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
