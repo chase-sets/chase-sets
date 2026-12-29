@@ -6,7 +6,7 @@ use chase_sets_api_mounts::{
     Answer, Failed, Page, Query,
     rows::{self, Bind},
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{DbError, Param, Pool, Session, Type};
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -67,6 +67,13 @@ pub async fn job(db: &Pool, account: &str, id: &str) -> Result<Answer, Failed> {
     let found = rows::all(db, JOB, &[Bind::Text(id), Bind::Text(account)]).await?;
     let told = found.first().map(snapshot);
     Ok(told.map_or_else(|| missing(JOB_NOT_FOUND), Answer::ok))
+}
+
+/// Whether an account has a recommendation, as far as its feed knows.
+pub async fn is_of(session: &mut Session, account: &str, id: &str) -> Result<bool, DbError> {
+    let sql = format!("{RECOMMENDATIONS} AND recommendation_id = $2");
+    let of: [Param<'_>; 2] = [(&account, Type::TEXT), (&id, Type::TEXT)];
+    Ok(!session.query(&sql, &of).await?.is_empty())
 }
 
 fn missing(message: &str) -> Answer {
