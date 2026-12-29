@@ -309,7 +309,9 @@ impl Work<'_> {
     }
 
     fn key(&self, step: &Step<'_>) -> Result<String, Failed> {
-        let attempt = self.attempt.ok_or(Failed("a change without a name".into()))?;
+        let attempt = self
+            .attempt
+            .ok_or(Failed("a change without a name".into()))?;
         Ok(attempt.key(step.path))
     }
 

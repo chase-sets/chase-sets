@@ -131,7 +131,12 @@ impl Sale {
         let quantity = quantity.ok_or(NOT_WHOLE)?.min(SAFE) as i64;
         let price = match given("salePriceAmount") {
             None => None,
-            Some(price) => Some(price.as_str().filter(|price| is_price(price)).ok_or(NO_PRICE)?),
+            Some(price) => Some(
+                price
+                    .as_str()
+                    .filter(|price| is_price(price))
+                    .ok_or(NO_PRICE)?,
+            ),
         };
         let channel = given("channel").and_then(Value::as_str);
         let channel = channel.filter(|channel| CHANNELS.contains(channel));
@@ -272,7 +277,9 @@ async fn sell(
     ];
     if work.session().execute(CLAIM, &binds).await? == 0 {
         let rows = work.session().query(CLAIMED, &[text(&sale.key)]).await?;
-        let row = rows.first().ok_or_else(|| unconfirmed("another sale has the key"))?;
+        let row = rows
+            .first()
+            .ok_or_else(|| unconfirmed("another sale has the key"))?;
         let row = node_row(row).map_err(|_| rows::unread())?;
         if row["command_fingerprint"] != fingerprint.as_str() {
             return Ok(None);
@@ -310,7 +317,9 @@ fn unconfirmed(why: &'static str) -> Failed {
 
 /// `completedOfflineSaleResult`: what a sale came to that was recorded before.
 fn told(row: &Map<String, Value>, requested: i64) -> Result<Value, Stop> {
-    let item = row["result_item_id"].as_str().filter(|item| !item.is_empty());
+    let item = row["result_item_id"]
+        .as_str()
+        .filter(|item| !item.is_empty());
     let version = row["result_version"].as_str();
     let version = version.and_then(|version| version.parse::<i64>().ok());
     let (Some(item), Some(version), true) = (item, version, row["status"] == "completed") else {
@@ -401,34 +410,56 @@ mod tests {
         for body in [json!([]), json!(null), json!("sale"), json!(1)] {
             assert_eq!(Sale::read(&body), Err(NO_OBJECT.into()), "{body}");
         }
-        let unknown = |name: &str| format!("Offline sale request contains unsupported field: {name}.");
+        let unknown =
+            |name: &str| format!("Offline sale request contains unsupported field: {name}.");
         for (more, said) in [
             (json!({ "b": 1, "a": 1, "quantity": 0 }), unknown("b")),
             (json!({ "b": 1, "10": 1, "9": 1, "01": 1 }), unknown("9")),
-            (json!({ "quantity": 0, "salePriceAmount": 1 }), NOT_WHOLE.into()),
+            (
+                json!({ "quantity": 0, "salePriceAmount": 1 }),
+                NOT_WHOLE.into(),
+            ),
             (json!({ "quantity": -1 }), NOT_WHOLE.into()),
             (json!({ "quantity": 1.5 }), NOT_WHOLE.into()),
             (json!({ "quantity": "1" }), NOT_WHOLE.into()),
             (json!({ "quantity": null }), NOT_WHOLE.into()),
-            (json!({ "salePriceAmount": 1, "channel": "tcgplayer" }), NO_PRICE.into()),
+            (
+                json!({ "salePriceAmount": 1, "channel": "tcgplayer" }),
+                NO_PRICE.into(),
+            ),
             (json!({ "salePriceAmount": "1" }), NO_PRICE.into()),
             (json!({ "salePriceAmount": "1.5" }), NO_PRICE.into()),
             (json!({ "salePriceAmount": "01.50" }), NO_PRICE.into()),
             (json!({ "salePriceAmount": "-1.50" }), NO_PRICE.into()),
             (json!({ "salePriceAmount": " 1.50" }), NO_PRICE.into()),
-            (json!({ "salePriceAmount": "99999999999999999.00" }), NO_PRICE.into()),
-            (json!({ "channel": "tcgplayer", "note": 1 }), NO_CHANNEL.into()),
+            (
+                json!({ "salePriceAmount": "99999999999999999.00" }),
+                NO_PRICE.into(),
+            ),
+            (
+                json!({ "channel": "tcgplayer", "note": 1 }),
+                NO_CHANNEL.into(),
+            ),
             (json!({ "channel": null }), NO_CHANNEL.into()),
             (json!({ "note": 1, "collisionMode": 1 }), NO_NOTE.into()),
-            (json!({ "collisionMode": "any", "idempotencyKey": 1 }), NO_MODE.into()),
+            (
+                json!({ "collisionMode": "any", "idempotencyKey": 1 }),
+                NO_MODE.into(),
+            ),
             (json!({ "idempotencyKey": 1 }), NO_KEY.into()),
             (json!({ "idempotencyKey": " \u{feff}" }), NO_KEY.into()),
-            (json!({ "idempotencyKey": "\u{1f0cf}".repeat(101) }), LONG_KEY.into()),
+            (
+                json!({ "idempotencyKey": "\u{1f0cf}".repeat(101) }),
+                LONG_KEY.into(),
+            ),
             (
                 json!({ "idempotencyKey": "a\u{85}b", "confirmSellerCannotFulfill": 1 }),
                 ODD_KEY.into(),
             ),
-            (json!({ "confirmSellerCannotFulfill": null }), NOT_SURE.into()),
+            (
+                json!({ "confirmSellerCannotFulfill": null }),
+                NOT_SURE.into(),
+            ),
         ] {
             assert_eq!(sale(&more), Err(said), "{more}");
         }
@@ -446,15 +477,25 @@ mod tests {
             key: "key".into(),
         };
         assert_eq!(plain, expected);
-        for (note, read) in [(json!(null), None), (json!(" "), None), (json!(" a "), Some("a"))] {
+        for (note, read) in [
+            (json!(null), None),
+            (json!(" "), None),
+            (json!(" a "), Some("a")),
+        ] {
             let noted = sale(&json!({ "note": note })).unwrap();
             assert_eq!(noted.note, Some(read.map(str::to_owned)));
         }
         let longest = "\u{1f0cf}".repeat(100);
-        for (more, quantity) in [(json!({ "quantity": 1.0 }), 1), (json!({ "quantity": 1e300 }), 9_007_199_254_740_991)] {
+        for (more, quantity) in [
+            (json!({ "quantity": 1.0 }), 1),
+            (json!({ "quantity": 1e300 }), 9_007_199_254_740_991),
+        ] {
             assert_eq!(sale(&more).unwrap().quantity, quantity);
         }
-        assert_eq!(sale(&json!({ "idempotencyKey": longest })).unwrap().key, longest);
+        assert_eq!(
+            sale(&json!({ "idempotencyKey": longest })).unwrap().key,
+            longest
+        );
         assert_eq!(
             sale(&json!({ "salePriceAmount": "0.00" })).unwrap().price,
             Some("0.00".to_owned())
@@ -464,7 +505,8 @@ mod tests {
     /// The text is the one `inventoryAdjustmentCommandFingerprint` hashes.
     #[test]
     fn a_sale_is_known_by_the_same_bytes() {
-        let sale = sale(&json!({ "salePriceAmount": "12.50", "collisionMode": "honor-offline" })).unwrap();
+        let sale =
+            sale(&json!({ "salePriceAmount": "12.50", "collisionMode": "honor-offline" })).unwrap();
         let bytes = r#"{"accountId":"acc_1","itemId":"inv_1","quantityDelta":-2,"reason":"Offline sale","sourceRef":null,"reasonCode":"sold-offline","note":null,"salePriceAmount":"12.50","channel":"in-store","collisionMode":"honor-offline"}"#;
         assert_eq!(sale.fingerprint("acc_1", "inv_1"), digest(bytes));
     }
@@ -534,7 +576,10 @@ mod tests {
             ("result_collision", but("heldQuantity", json!("2"))),
             ("result_collision", but("affectedOrders", json!({}))),
         ] {
-            assert!(matches!(row(column, value), Err(Stop::Failed(_))), "{column}");
+            assert!(
+                matches!(row(column, value), Err(Stop::Failed(_))),
+                "{column}"
+            );
         }
     }
 
@@ -546,7 +591,11 @@ mod tests {
             (Stop::Reserved(vec![]), 503, CHANGING),
             (Stop::Overtaken(OVERTAKEN.into()), 503, CHANGING),
             (Stop::Overtaken(TIMED_OUT.into()), 503, UNKNOWN),
-            (Stop::Overtaken("Configuration epoch: another".into()), 503, UNKNOWN),
+            (
+                Stop::Overtaken("Configuration epoch: another".into()),
+                503,
+                UNKNOWN,
+            ),
             (Stop::Failed(failed()), 503, UNKNOWN),
         ] {
             let answer = answered(Err(stop));

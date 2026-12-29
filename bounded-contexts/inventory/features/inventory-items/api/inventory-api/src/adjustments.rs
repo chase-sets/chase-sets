@@ -300,7 +300,14 @@ pub async fn adjust(
         What::Less { .. } => 2,
         _ => 0,
     };
-    let mut making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, repeats);
+    let mut making = Making::new(
+        dbs,
+        &caller,
+        call.trace,
+        Some(&attempt),
+        &call.commits,
+        repeats,
+    );
     let done = async {
         loop {
             let mut work = making.begin().await?;
