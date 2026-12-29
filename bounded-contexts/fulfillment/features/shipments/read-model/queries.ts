@@ -791,6 +791,7 @@ export async function listSellerCommandCenterShipments(
              page.current_exception_type,
              page.current_exception_notes,
              line_stats.first_item_title,
+             line_stats.first_item_card_variant,
              COALESCE(line_stats.line_count, 0)::integer AS line_count,
              COALESCE(line_stats.total_quantity, 0)::integer AS total_quantity,
              to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
@@ -803,8 +804,12 @@ export async function listSellerCommandCenterShipments(
              SELECT
                COUNT(*) AS line_count,
                SUM(line.quantity) AS total_quantity,
-               (array_agg(line.item_title ORDER BY line.line_index ASC, line.line_id ASC))[1] AS first_item_title
+               (array_agg(line.item_title ORDER BY line.line_index ASC, line.line_id ASC))[1] AS first_item_title,
+               (array_agg(sold.card_variant ORDER BY line.line_index ASC, line.line_id ASC))[1]
+                 AS first_item_card_variant
              FROM fulfillment_shipment_line_pages AS line
+             LEFT JOIN fulfillment_order_source_lines AS sold
+               ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
              WHERE line.shipment_id = page.shipment_id
            ) AS line_stats
              ON true

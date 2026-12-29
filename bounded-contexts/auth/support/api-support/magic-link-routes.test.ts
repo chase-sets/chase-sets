@@ -61,7 +61,8 @@ const {
   mockStartOrResumeReservedAuth: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeMagicLinkToken: mockConsumeMagicLinkToken,
   finishPendingMagicLinkRegistration: mockFinishPendingMagicLinkRegistration,
   hasPendingMagicLinkRegistration: mockHasPendingMagicLinkRegistration,
@@ -81,7 +82,8 @@ vi.mock("../auth-support/identity-projection", async () => ({
   insertRegisteredAuthIdentityUserMirror: mockInsertRegisteredAuthIdentityUserMirror,
 }));
 
-vi.mock("../runtime-support/services", () => ({
+vi.mock("../runtime-support/services", async (original) => ({
+  ...(await original<typeof import("../runtime-support/services")>()),
   startInteractiveAuth: mockStartInteractiveAuth,
   startOrResumeReservedAuth: mockStartOrResumeReservedAuth,
 }));
@@ -254,6 +256,7 @@ describe("magic link auth routes", () => {
       createPersonalIdentity: vi.fn(async () => {
         throw identityError(status, body);
       }),
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_contract", snapshots: [] })),
     });
     return buildApp(services).request("/magic-link/consume", {
@@ -415,6 +418,7 @@ describe("magic link auth routes", () => {
     });
     const verifyEmailContactMethod = vi.fn(async () => ({ ok: true, userId: "usr_existing", snapshots: [] }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod,
     });
     mockStartInteractiveAuth.mockResolvedValue({
@@ -481,6 +485,7 @@ describe("magic link auth routes", () => {
     }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_wave", snapshots: [] })),
     });
     mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
@@ -544,6 +549,7 @@ describe("magic link auth routes", () => {
     }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_support_invite", snapshots: [] })),
     });
     mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
@@ -600,6 +606,7 @@ describe("magic link auth routes", () => {
     }));
     mockCreateIdentityAuthRequestClient.mockReturnValue({
       createPersonalIdentity,
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async () => ({ ok: true, userId: "usr_consent", snapshots: [] })),
     });
     mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", sessionToken: "session_token" });
@@ -743,6 +750,7 @@ describe("Pending Registration magic-link consume", () => {
         accountId: "acc_reserved",
         membershipId: "mbr_reserved",
       })),
+      readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
       verifyEmailContactMethod: vi.fn(async (input: { userId: string }) => ({
         ok: true,
         userId: input.userId,
@@ -815,7 +823,7 @@ describe("Pending Registration magic-link consume", () => {
       credentialId: "pwd_reserved",
     });
     // The staged hash is stored as-is under its reserved id: never rehashed, never replaced.
-    expect(mockInsertPasswordCredentialIfAbsent).toHaveBeenCalledWith(services.db, {
+    expect(mockInsertPasswordCredentialIfAbsent).toHaveBeenCalledWith(services.pool, {
       credentialId: "pwd_reserved",
       secretHash: STAGED_HASH,
       userId: RESERVED_USER,
@@ -824,7 +832,7 @@ describe("Pending Registration magic-link consume", () => {
       userId: RESERVED_USER,
       credentialId: "pk_reserved",
     });
-    expect(mockInsertPasskeyCredentialIfAbsent).toHaveBeenCalledWith(services.db, {
+    expect(mockInsertPasskeyCredentialIfAbsent).toHaveBeenCalledWith(services.pool, {
       ...pendingRegistration().passkey,
       userId: RESERVED_USER,
     });

@@ -12,9 +12,7 @@ import {
   validateManagedPostgresAuthoritySources,
   writeManagedPostgresAuthorityManifest,
 } from "./managed-postgres-authority-sources.mjs";
-import { parseNameStatusZ } from "./change-scope.mjs";
-import { parseVerifyStaticChain, selectVerifyStaticLinks } from "./verify-static-surfaces.mjs";
-import { ALWAYS_RUN, VERIFY_STATIC_SURFACES } from "./verify-static-surfaces.mjs";
+import { parseVerifyStaticChain } from "./lib/verify-static-chain.mjs";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -256,7 +254,7 @@ describe("managed Postgres authority source generator", () => {
     expect(empty.report.violations.map(({ code }) => code)).toContain("unmanifested-secret-ingress");
   });
 
-  describe("authority source validation and scoped selection fail closed", () => {
+  describe("authority source validation fails closed", () => {
     const invalidFragments = [
       ["null source", null, "source shape"],
       ["array source", [], "source shape"],
@@ -449,7 +447,7 @@ describe("managed Postgres authority source generator", () => {
       expect(results[1]).toEqual(results[0]);
     });
 
-    it("authority source validation and scoped selection fail closed", async () => {
+    it("authority source validation fails closed", async () => {
       const root = await boundaryFixture();
       expect((await runCli(sourceCli, root)).exitCode).toBe(0);
       expect((await runCli(sourceCli, root, ["--check"])).exitCode).toBe(0);
@@ -470,31 +468,15 @@ describe("managed Postgres authority source generator", () => {
       expect((await runGuard(root)).exitCode).toBe(0);
     });
 
-    it.each([
-      ["added source", `A\0${fragmentPath}\0`],
-      ["edited source", `M\0${fragmentPath}\0`],
-      ["deleted source", `D\0${fragmentPath}\0`],
-      ["renamed source", `R100\0${fragmentPath}\0${AUTHORITY_ROOT}/new-owner/probe.json\0`],
-      ["renamed out of sources", `R100\0${fragmentPath}\0elsewhere/reviewed.json\0`],
-      ["arbitrary executable", "M\0unknown-zone/entry.mjs\0"],
-    ])("selects generator and independent guard for %s", async (_label, diff) => {
+    it("runs the independent guard on every change", async () => {
       const pkg = await readJson(repositoryRoot, "package.json");
-      const chain = parseVerifyStaticChain(pkg);
-      const selected = selectVerifyStaticLinks({
-        chain,
-        changedFiles: parseNameStatusZ(diff),
-        repoRoot: repositoryRoot,
-      });
-      expect(VERIFY_STATIC_SURFACES["check:managed-postgres-authority"].classification).toBe(ALWAYS_RUN);
-      expect(chain.map(({ name }) => name)).toContain("check:managed-postgres-authority");
-      expect(selected.selected.map(({ name }) => name)).toContain("check:managed-postgres-authority");
+      expect(parseVerifyStaticChain(pkg).map(({ name }) => name)).toContain("check:managed-postgres-authority");
       expect(pkg.scripts["check:managed-postgres-authority"]).toBe(`node ./${guardCli}`);
 
       const root = await boundaryFixture();
       await writeManagedPostgresAuthorityManifest(root);
       await addWorkflow(root);
       expect((await runCli(guardCli, root)).exitCode).toBe(1);
-      expect(selected.selected.map(({ name }) => name)).toContain("check:managed-postgres-authority");
     });
   });
 

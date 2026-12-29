@@ -13,10 +13,16 @@ import { registerSessionApiRoutes } from "./support/api-support/session-routes";
 import { registerSocialLoginRoutes } from "./support/api-support/social-login-routes";
 import { registerStagingPersonaSignInRoutes } from "./features/sign-in/api/staging-persona-sign-in";
 export type { AuthApiEnv } from "./support/api-support/support";
-import type { AuthApiEnv } from "./support/api-support/support";
+import { signInEnded, type AuthApiEnv } from "./support/api-support/support";
+import { SignInEndedError } from "./support/auth-support/store";
 
 export function buildAuthApi(services: AuthServices) {
   const app = new Hono<AuthApiEnv>();
+  app.onError((error, c) => {
+    if (error instanceof SignInEndedError) return c.json(signInEnded(), 401);
+    // Anything else is the host's to answer.
+    throw error;
+  });
 
   registerRegistrationConsentRoutes(app);
   registerRegistrationRoutes(app, services);

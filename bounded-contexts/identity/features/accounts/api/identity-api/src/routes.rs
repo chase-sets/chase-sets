@@ -573,7 +573,7 @@ mod tests {
         ] {
             let (found, kept, body) = told(changed(user, key, body).await.unwrap());
             assert_eq!((found, kept), (status, is_uncached), "{text}");
-            assert!(body.contains(text), "{body}");
+            assert!(body.contains(text), "{text}");
         }
         for key in ["", KEY] {
             assert!(changed("usr_1", key, Ok("{")).await.is_err());
@@ -646,8 +646,8 @@ mod tests {
                 call.body = Body::new(async move { body.map(Into::into) });
             });
             let (found, _, body) = told(answer.await.unwrap());
-            assert_eq!(found, status, "{path} {body}");
-            assert!(body.contains(text), "{path} {body}");
+            assert_eq!(found, status, "{path} {text}");
+            assert!(body.contains(text), "{path} {text}");
         }
     }
 
@@ -758,8 +758,8 @@ mod tests {
                 call.body = Body::new(async move { body.map(Into::into) });
             });
             let (found, _, body) = told(answer.await.unwrap());
-            assert_eq!(found, status, "{path} {body}");
-            assert!(body.contains(text), "{path} {body}");
+            assert_eq!(found, status, "{path} {text}");
+            assert!(body.contains(text), "{path} {text}");
         }
     }
 

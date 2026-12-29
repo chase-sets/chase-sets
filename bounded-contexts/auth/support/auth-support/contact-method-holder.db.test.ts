@@ -26,7 +26,9 @@ import { upsertPasswordCredential } from "./store";
 
 const { identityWrites } = vi.hoisted(() => ({
   identityWrites: {
+    readContactProof: vi.fn(async () => ({ proven: true, contactMethods: [] })),
     verifyEmailContactMethod: vi.fn(async () => ({ ok: true })),
+    verifyPhoneContactMethod: vi.fn(async () => ({ ok: true })),
     enableSmsCode: vi.fn(async () => ({ ok: true })),
   },
 }));

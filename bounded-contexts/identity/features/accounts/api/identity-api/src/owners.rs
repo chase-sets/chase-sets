@@ -554,7 +554,7 @@ mod tests {
             vec![created(), verified("2026-02-30T00:00:00Z")],
             vec![created(), verified("2026-12-28 00:00:00Z")],
         ] {
-            assert_eq!(told(&events), Err(Invalid), "{:?}", events.last());
+            assert_eq!(told(&events), Err(Invalid), "{}", events.last().unwrap().0);
         }
         assert!(told(&[created(), verified("2026-12-28T00:00:00.5+02:00")]).is_ok());
         let events = history("user", &[created()]);
@@ -678,7 +678,12 @@ mod tests {
             ],
             vec![invited(LATER), ("renamed", json!({}))],
         ] {
-            assert_eq!(invitation(&events), Err(Invalid), "{:?}", events.last());
+            assert_eq!(
+                invitation(&events),
+                Err(Invalid),
+                "{}",
+                events.last().unwrap().0
+            );
         }
     }
 
@@ -764,7 +769,7 @@ mod tests {
             late,
             vec![made("acc_1"), ("suspended", json!({ "enforcement": {} }))],
         ] {
-            assert_eq!(is(&events), Err(Invalid), "{:?}", events.last());
+            assert_eq!(is(&events), Err(Invalid), "{}", events.last().unwrap().0);
         }
     }
 }

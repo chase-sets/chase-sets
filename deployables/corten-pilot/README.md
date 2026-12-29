@@ -96,6 +96,7 @@ port task. Where a problem goes:
 | `marketplace/` | Accept a team invitation, `/invite/{id}` (`?token=`, `?credentialMethod=`), with a passkey or a password |
 | `marketplace/` | The account's own page, `/account` |
 | `marketplace/` | The user's security page, `/account/security` |
+| `marketplace/` | What a person checks after proving an email or phone for the first time, `/account/check-details` |
 | `marketplace/` | Where the user is signed in, `/account/sessions` and `/account/sessions/{id}` |
 | `marketplace/` | The account's team, `/account/team` |
 | `marketplace/` | The policies the user agreed to, `/account/consents` |

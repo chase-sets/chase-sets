@@ -97,7 +97,7 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/channels/features/ebay-listing-stock/read-model/store.ts",
     pattern: "interval '90 days'",
     reason:
-      "How long Channels keeps what became of an eBay listing the seller confirmed for inventory, in one retention sweep. No item, listing or money changes when it passes: Inventory keeps the item, and its certificate keeps the listing from being added again.",
+      "How long Channels keeps what became of an eBay listing the seller confirmed for inventory, in one retention sweep. No item, listing or money changes when it passes: Inventory keeps the item, its certificate keeps the listing from being added again while the item is in stock, and after that the listing still comes to the same item.",
     owner: "channels",
     ref: "#14261",
   },

@@ -550,7 +550,7 @@ mod tests {
             "0f8fad5b-d9cb-4a3b-8c1d-7a9f2f6b1c2\u{e9}",
             " 0f8fad5b-d9cb-4a3b-8c1d-7a9f2f6b1c2d",
         ] {
-            assert_eq!(Key::read(other), None, "{other}");
+            assert!(Key::read(other).is_none());
         }
     }
 
@@ -587,12 +587,12 @@ mod tests {
             json!({ "displayName": "x", "status": "active" }),
             json!({ "displayName": "\u{1f0a1}".repeat(501) }),
         ] {
-            assert_eq!(read(&body), None, "{body}");
+            assert!(read(&body).is_none());
         }
         let long = format!("usr_{}", "1".repeat(97));
         for target in ["", "usr", "acc_1", &long] {
             let asked = Request::read(Action::UpdateUser, Some(target), &json!({}));
-            assert_eq!(asked, None, "{target}");
+            assert!(asked.is_none());
         }
         assert_eq!(
             Action::asked("update-user", Some("usr_1")),
@@ -653,7 +653,7 @@ mod tests {
         ] {
             let mut body = invited();
             body[field] = value;
-            assert_eq!(read(&body), None, "{body}");
+            assert!(read(&body).is_none(), "{field}");
         }
         for (field, is_needed) in [
             ("invitationId", true),

@@ -1544,6 +1544,7 @@ type FacetSummaryRow = Readonly<{
   label: string;
   coverage: string | number;
   distinct_count: string | number;
+  top_values: readonly Readonly<{ id: string; label: string; count: number }>[];
 }>;
 
 async function loadSearchFacets(
@@ -1566,69 +1567,14 @@ async function loadSearchFacets(
   const selectedFields = groupFieldFilters(params.fieldFilters);
   const selectedReferences = groupReferenceFilters(params.referenceFilters);
   const selectedDimensions = groupDimensionFilters(params.dimensionFilters);
-  // Each item's first element of a group stands for the item, and grouping by value first
-  // leaves few rows to count. COUNT(DISTINCT ...) sorts every element of every item instead,
-  // which spills to disk on a large catalog.
   const summarySql = `
     SELECT *
     FROM (
-      SELECT
-        'field'::text AS kind,
-        id,
-        MAX(label) AS label,
-        SUM(items)::integer AS coverage,
-        COUNT(value)::integer AS distinct_count
-      FROM (
-        SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
-        FROM ${filter.from}
-        CROSS JOIN LATERAL (
-          SELECT element->>'fieldId' AS id, element->>'value' AS value, element->>'label' AS label,
-            ROW_NUMBER() OVER (PARTITION BY element->>'fieldId') = 1 AS counts_item
-          FROM jsonb_array_elements(item.field_filter_values) AS elements(element)
-          WHERE COALESCE(element->>'valueType', '') <> 'reference'
-        ) AS facet
-        ${filter.where}
-        GROUP BY facet.id, facet.value
-      ) AS field_values
-      GROUP BY id
+      ${facetSummarySql("field", filter)}
       UNION ALL
-      SELECT
-        'reference'::text AS kind,
-        id,
-        MAX(label) AS label,
-        SUM(items)::integer AS coverage,
-        COUNT(value)::integer AS distinct_count
-      FROM (
-        SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
-        FROM ${filter.from}
-        CROSS JOIN LATERAL (
-          SELECT element->>'typeKey' AS id, element->>'referenceId' AS value, element->>'label' AS label,
-            ROW_NUMBER() OVER (PARTITION BY element->>'typeKey') = 1 AS counts_item
-          FROM jsonb_array_elements(item.reference_filter_values) AS elements(element)
-        ) AS facet
-        ${filter.where}
-        GROUP BY facet.id, facet.value
-      ) AS reference_values
-      GROUP BY id
+      ${facetSummarySql("reference", filter)}
       UNION ALL
-      SELECT
-        'dimension'::text AS kind,
-        id,
-        MAX(label) AS label,
-        SUM(items)::integer AS coverage,
-        COUNT(value)::integer AS distinct_count
-      FROM (
-        SELECT facet.id, facet.value, MAX(facet.label) AS label, COUNT(*) FILTER (WHERE facet.counts_item) AS items
-        FROM ${dimensionFilter.from}
-        CROSS JOIN LATERAL (
-          SELECT element->>'dimensionId' AS id, element->>'optionId' AS value, element->>'label' AS label,
-            ROW_NUMBER() OVER (PARTITION BY element->>'dimensionId') = 1 AS counts_item
-          FROM jsonb_array_elements(item.dimension_filter_values) AS elements(element)
-        ) AS facet
-        ${dimensionFilter.where}
-        GROUP BY facet.id, facet.value
-      ) AS dimension_values
-      GROUP BY id
+      ${facetSummarySql("dimension", dimensionFilter)}
     ) AS summaries
     WHERE id IS NOT NULL
       AND label IS NOT NULL
@@ -1640,6 +1586,15 @@ async function loadSearchFacets(
     .filter((row) => Number(row.distinct_count) > 0)
     .sort(compareFacetSummaries);
   const chosen = new Map<string, FacetSummaryRow>();
+  // The summary counts a group's values under the group's own selection, and leaves every
+  // option, price, stock and activity filter out of its dimensions. Where that is not what
+  // the group shows, its values are read on their own.
+  const summaryDimensionsMatch =
+    selectedDimensions.size === 0 &&
+    !params.marketActivity &&
+    !params.inStock &&
+    params.priceMin === undefined &&
+    params.priceMax === undefined;
 
   for (const summary of topSummaries) {
     if (
@@ -1661,24 +1616,23 @@ async function loadSearchFacets(
   const groups = (
     await Promise.all(
       [...chosen.values()].map(async (summary): Promise<DiscoveryFacetGroup | null> => {
-        const values =
+        const selected = (
           summary.kind === "field"
-            ? await loadFieldFacetValues(db, params, summary.id, selectedFields.get(summary.id) ?? [], searchQueries)
+            ? selectedFields
             : summary.kind === "reference"
-              ? await loadReferenceFacetValues(
-                  db,
-                  params,
-                  summary.id,
-                  selectedReferences.get(summary.id) ?? [],
-                  searchQueries,
-                )
-              : await loadDimensionFacetValues(
-                  db,
-                  params,
-                  summary.id,
-                  selectedDimensions.get(summary.id) ?? [],
-                  searchQueries,
-                );
+              ? selectedReferences
+              : selectedDimensions
+        ).get(summary.id);
+        const values =
+          summary.kind === "dimension"
+            ? summaryDimensionsMatch
+              ? summaryFacetValues(summary)
+              : await loadDimensionFacetValues(db, params, summary.id, selected ?? [], searchQueries)
+            : !selected
+              ? summaryFacetValues(summary)
+              : summary.kind === "field"
+                ? await loadFieldFacetValues(db, params, summary.id, selected, searchQueries)
+                : await loadReferenceFacetValues(db, params, summary.id, selected, searchQueries);
 
         return values.length > 0
           ? {
@@ -1697,6 +1651,105 @@ async function loadSearchFacets(
     const rightSummary = chosen.get(facetKey(right.kind, right.id));
     return compareFacetSummaries(leftSummary, rightSummary);
   });
+}
+
+function summaryFacetValues(summary: FacetSummaryRow): DiscoveryFacetValue[] {
+  return summary.top_values.map(({ id, label, count }) => ({ id, label, count: Number(count), selected: false }));
+}
+
+const FIELD_FACET_SORT_COLUMNS = `
+          MAX(facet.value->>'sortKind') AS sort_kind,
+          MAX(facet.value->>'sortValue') AS sort_value,
+          MAX(NULLIF(facet.value->>'sortValue', '')::numeric) FILTER (WHERE facet.value->>'sortKind' = 'number-desc') AS sort_number`;
+const FIELD_FACET_ORDER = fieldFacetValueOrderSql({
+  sortKind: "sort_kind",
+  sortValue: "sort_value",
+  sortNumber: "sort_number",
+  count: "count",
+  label: "label",
+  id: "value",
+});
+const FACET_SUMMARIES = {
+  field: {
+    // An item's fields are nearly always its own, so grouping equal lists would only cost time.
+    items: (filter: BuiltSearchFilter) =>
+      `SELECT item.field_filter_values AS elements, 1 AS items FROM ${filter.from} ${filter.where}`,
+    group: "fieldId",
+    value: "value",
+    label: "valueLabel",
+    elements: " WHERE COALESCE(element->>'valueType', '') <> 'reference'",
+    sortColumns: FIELD_FACET_SORT_COLUMNS,
+    order: FIELD_FACET_ORDER,
+  },
+  reference: {
+    items: (filter: BuiltSearchFilter) => itemsByEqualList("reference_filter_values", filter),
+    group: "typeKey",
+    value: "referenceId",
+    label: "referenceLabel",
+    elements: "",
+    sortColumns: FIELD_FACET_SORT_COLUMNS,
+    order: FIELD_FACET_ORDER,
+  },
+  dimension: {
+    items: (filter: BuiltSearchFilter) => itemsByEqualList("dimension_filter_values", filter),
+    group: "dimensionId",
+    value: "optionId",
+    label: "optionLabel",
+    elements: "",
+    sortColumns: `
+          MAX(facet.value->>'valueKind') AS value_kind,
+          MIN(NULLIF(facet.value->>'displayOrder', '')::integer) AS display_order,
+          MAX(NULLIF(facet.value->>'numericValue', '')::numeric) AS numeric_value`,
+    order: dimensionFacetValueOrderSql({
+      valueKind: "value_kind",
+      numericValue: "numeric_value",
+      displayOrder: "display_order",
+      count: "count",
+      label: "label",
+      id: "value",
+    }),
+  },
+} as const;
+
+// Whole sets share their references, and whole games their options, so equal lists are
+// unpacked once and count for every item that has them.
+function itemsByEqualList(column: string, filter: BuiltSearchFilter): string {
+  return `SELECT item.${column} AS elements, COUNT(*) AS items FROM ${filter.from} ${filter.where} GROUP BY item.${column}`;
+}
+
+// Every group of one kind with its first values, in one pass over the items. An item's first
+// element of a group, or of a value, stands for the item: COUNT(DISTINCT ...) would sort every
+// element of every item and spill to disk on a large catalog.
+function facetSummarySql(kind: DiscoveryFacetKind, filter: BuiltSearchFilter): string {
+  const { items, group, value, label, elements, sortColumns, order } = FACET_SUMMARIES[kind];
+  return `SELECT
+        '${kind}'::text AS kind,
+        id,
+        MAX(group_label) AS label,
+        SUM(group_items)::integer AS coverage,
+        COUNT(value)::integer AS distinct_count,
+        jsonb_agg(jsonb_build_object('id', value, 'label', label, 'count', count) ORDER BY facet_rank) FILTER (WHERE facet_rank <= ${FACET_VALUE_LIMIT}) AS top_values
+      FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY id ORDER BY ${order}) AS facet_rank
+        FROM (
+          SELECT
+          facet.value->>'${group}' AS id,
+          facet.value->>'${value}' AS value,
+          MAX(facet.value->>'label') AS group_label,
+          SUM(listed.items) FILTER (WHERE facet.first_of_group) AS group_items,
+          MAX(facet.value->>'${label}') AS label,
+          COALESCE(SUM(listed.items) FILTER (WHERE facet.first_of_value), 0)::integer AS count,${sortColumns}
+          FROM (${items(filter)}) AS listed
+          CROSS JOIN LATERAL (
+            SELECT element AS value,
+              ROW_NUMBER() OVER (PARTITION BY element->>'${group}') = 1 AS first_of_group,
+              ROW_NUMBER() OVER (PARTITION BY element->>'${group}', element->>'${value}') = 1 AS first_of_value
+            FROM jsonb_array_elements(listed.elements) AS unpacked(element)${elements}
+          ) AS facet
+          GROUP BY facet.value->>'${group}', facet.value->>'${value}'
+        ) AS facet_values
+      ) AS ranked
+      GROUP BY id`;
 }
 
 function compareFacetSummaries(left: FacetSummaryRow | undefined, right: FacetSummaryRow | undefined): number {

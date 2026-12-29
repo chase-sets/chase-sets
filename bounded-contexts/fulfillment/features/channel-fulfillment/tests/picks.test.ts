@@ -712,6 +712,42 @@ describe("seller channel picks", () => {
     ).toBe(400);
   });
 
+  it("keeps two printings of one card on two rows, and each says which it is", async () => {
+    const { accept, preview, products, sales, resolvers } = setup();
+    const itemOf = (productId: string) => productId.replace("prod", "cat");
+    const measured = resolvers.productMeasureResolver.getMockImplementation()!;
+    resolvers.productMeasureResolver.mockImplementation(async (ids) =>
+      (await measured(ids)).map((row) => ({
+        ...row,
+        measure_snapshot: { ...row.measure_snapshot!, catalogItemId: itemOf(row.product_id) },
+      })),
+    );
+    // eBay's rows have no SKU, so only the item tells the two apart.
+    sales.mockImplementation(async (_, lines) => lines.map(() => ({ sku: "", refusedQuantity: 0 })));
+    products.mockImplementation(async (_, inputs) =>
+      inputs.map((product) => ({
+        ...product,
+        condition: "Near Mint",
+        printing: product.catalogItemId === "cat_1" ? "Standard Set" : "Parallel Set - Reverse Foil",
+        language: "English",
+      })),
+    );
+    const line = accepted.lines[0]!;
+    const lines = ["prod_1", "prod_2"].map((productId) => ({
+      ...line,
+      itemTitle: "Abra",
+      productId,
+      catalogItemId: itemOf(productId),
+      saleKey: { ...line.saleKey, orderLineIdentity: productId },
+    }));
+    const recordIds = [await accept({ ...accepted, lines })];
+    const { rows } = (await (await preview({ recordIds })).json()) as ChannelPickList;
+    expect(rows.map((row) => [row.itemTitle, row.sku, row.printing, row.quantity]).sort()).toEqual([
+      ["Abra", "", "Parallel Set - Reverse Foil", 2],
+      ["Abra", "", "Standard Set", 2],
+    ]);
+  });
+
   it("reports picker shortages and progress only against this selection, never as a packing write", async () => {
     const { accept, preview, store } = setup();
     const recordIds = [await accept()];

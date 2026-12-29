@@ -2,6 +2,7 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/discovery-reads");
 const search = () => import("./native-parity/discovery-search");
+const shopping = () => import("./native-parity/discovery-shopping");
 const changes = () => import("./native-parity/discovery-changes");
 
 describeParity(
@@ -21,9 +22,14 @@ describeParity(
     sets: async () => (await search()).sets,
     "what a seller sees beside an item": async () => (await reads()).overlays,
     "an account's own lists": async () => (await reads()).lists,
+    "what goes to Google": async () => (await shopping()).shoppingRows,
+    "what there is to do for Google": async () => (await shopping()).shoppingMaintenance,
+    "what Google says": async () => (await shopping()).shoppingDiagnostics,
+    "the jobs that send it": async () => (await shopping()).shoppingJobs,
     "every caller on every route": async () => (await reads()).callers,
     "what only the native host refuses": async () => (await reads()).refused,
     "rows nobody can read": async () => (await changes()).unread,
+    "what goes to Google and cannot be read": async () => (await shopping()).shoppingUnread,
     "words that stand for others": async () => (await changes()).vocabulary,
     "an index nobody can read": async () => (await changes()).damaged,
     "reads after a write": async () => (await changes()).readAfterWrite,

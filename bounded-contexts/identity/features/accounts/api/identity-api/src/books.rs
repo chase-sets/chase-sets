@@ -268,7 +268,7 @@ mod tests {
         ] {
             let mut events = three();
             events.push(more);
-            assert_eq!(told(&events), Err(Invalid), "{:?}", events.last());
+            assert_eq!(told(&events), Err(Invalid), "{}", events.last().unwrap().0);
         }
         assert_eq!(told(&[("default-set", set)]), Err(Invalid));
         let mut again = three();

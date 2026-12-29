@@ -11,6 +11,7 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as fulfillmentModule } from "../../../index";
 import { buildFulfillmentOrderProjectionHandlers } from "../integrations/source/source-projection";
+import { resolveOperatorReturnShipmentForIntake } from "../../return-shipments/read-model/queries";
 import { getBuyerShipment, getSellerShipment, listSellerPackingSlips } from "./queries";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -95,5 +96,30 @@ describeDb("the printing on a shipment's lines", () => {
     expect(printings(await getSellerShipment(pool, "shp_2", "acc_seller"))).toEqual([null]);
     const slips = await listSellerPackingSlips(pool, { sellerAccountId: "acc_seller", shipmentIds: ["shp_1"] });
     expect(JSON.stringify(slips)).toContain("Parallel Set - Reverse Foil");
+
+    // The same lines sent back: the station names the printing each was sold as, and only the lines returned.
+    const expected = async (orderId: string, shipmentId: string, orderLineIds: readonly string[]) => {
+      await pool.query("DELETE FROM fulfillment_return_shipment_operator_pages");
+      await pool.query(
+        `INSERT INTO fulfillment_return_shipment_operator_pages (
+           return_shipment_id, remedy_id, support_request_id, order_id, outbound_shipment_id, affected_order_line_ids,
+           return_directive, status, facility_id, facility_config_version, selection_policy_version, label_status,
+           cost_payer, ship_by_deadline_at, return_by_deadline_at, policy_version, idempotency_key, requested_at,
+           updated_at
+         ) VALUES ('rsh_1', 'rmd_1', 'sup_1', $1, $2, $3::jsonb, 'return-to-facility', 'delivered', 'fac_1', 'v1', 'v1',
+                   'purchased', 'platform', now(), now(), 'v1', 'key_1', now(), now())`,
+        [orderId, shipmentId, JSON.stringify(orderLineIds)],
+      );
+      const found = await resolveOperatorReturnShipmentForIntake(pool, "rsh_1", "fac_1");
+      return found.outcome === "resolved"
+        ? found.shipment.expected_items?.map((item) => [item.line_id, item.card_variant, item.quantity])
+        : found.outcome;
+    };
+    expect(await expected("ord_1", "shp_1", ["oli_old", "oli_foil"])).toEqual([
+      ["spl_1", "Parallel Set - Reverse Foil", 1],
+      ["spl_2", null, 1],
+    ]);
+    expect(await expected("ord_1", "shp_1", ["oli_old"])).toEqual([["spl_2", null, 1]]);
+    expect(await expected("ord_2", "shp_2", ["oli_foil"])).toEqual([["spl_3", null, 1]]);
   });
 });

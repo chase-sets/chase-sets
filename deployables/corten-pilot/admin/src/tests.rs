@@ -9782,7 +9782,11 @@ fn return_intake(method: &Method, rest: &str, query: &str, body: &str) -> Respon
         json!({
             "return_shipment_id": id, "order_id": "ord_1", "status": "delivered", "tracking_identifier": "9400TRACK1",
             "delivered_at": "2026-10-29T15:00:00.000Z", "received_at": null,
-            "expected_items": [{ "item_title": "Sleeved Booster", "quantity": 2 }],
+            "expected_items": [
+                { "item_title": "Sleeved Booster", "quantity": 2 },
+                { "item_title": "Abra", "card_variant": "Parallel Set - Reverse Foil", "quantity": 1 },
+                { "item_title": "Abra", "card_variant": null, "quantity": 3 },
+            ],
             "package_requirements": { "weightOunces": 6, "lengthInches": 9, "widthInches": 6, "heightInches": 2 },
             "destination_snapshot": { "displayInstructions": "Hold sealed product at the cage." },
             "facility_intake": intake,
@@ -10319,7 +10323,7 @@ async fn the_return_intake_station_opens_a_facility_and_resolves_a_scan() {
         pilot.send(get("/commerce/return-intake?facilityId=fac_1&identifier=RS-1", Some("intake-viewer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     for text in [
-        "Sleeved Booster \u{d7} 2",
+        "Sleeved Booster \u{d7} 2; Abra, Parallel Set - Reverse Foil \u{d7} 1; Abra \u{d7} 3",
         "6 oz \u{b7} 9 \u{d7} 6 \u{d7} 2 in",
         "Hold sealed product at the cage.",
         "Complete facility intake",

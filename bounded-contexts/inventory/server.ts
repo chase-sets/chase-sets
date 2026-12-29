@@ -76,6 +76,7 @@ export { inventorySeedIds } from "./support/seed-support/ids";
 export { createInventoryRepresentativeSeedServices } from "./support/seed-support/representative-services";
 
 export {
+  createInventoryCertificateRecordRunners,
   createInventoryChannelSkuRematchRunners,
   createInventoryCheckoutHoldExpiryRunners,
   createInventoryJobRunners,

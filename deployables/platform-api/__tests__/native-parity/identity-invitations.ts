@@ -325,7 +325,7 @@ export async function inviters(bench: Bench) {
     const who = name as CallerName;
     const refused = refusal(caller, "memberships.manage");
     // Those whose account has a history.
-    const status = refused ?? (["platform admin", platformAgent, "recovery"].includes(name) ? 409 : 200);
+    const status = refused ?? (["platform admin", platformAgent].includes(name) ? 409 : 200);
     const key = keyOf(`i-w${n}`);
     const body = wanted("caller", { accountId: undefined });
     await same(bench, `an invitation by ${name}`, status, invite(bench, key, body, who));
@@ -339,6 +339,34 @@ export async function inviters(bench: Bench) {
     await same(bench, `nobody sent again by ${name}`, otherwise, resend(bench, key, gone, undefined, who));
     await same(bench, `nobody cancelled by ${name}`, otherwise, cancel(bench, key, gone, who));
   }
+
+  // All of them are owners. Only one with a verified address, or with none at all, asks others in.
+  const unverified: readonly CallerName[] = [
+    "member by Google",
+    "member with a linked login",
+    "member Auth's copy does not have",
+    "recovery",
+  ];
+  const theirs = await made(bench, "i-prv");
+  const before = await events(bench);
+  for (const [n, caller] of unverified.entries()) {
+    const key = keyOf(`i-u${n}`);
+    const body = wanted("unverified", { accountId: undefined });
+    await same(bench, `somebody asked in by the ${caller}`, 403, invite(bench, key, body, caller));
+    await same(bench, `what came of asking, to the ${caller}`, 200, look(bench, key, making, caller), nothing);
+    await same(bench, `one sent again by the ${caller}`, 403, resend(bench, key, theirs, undefined, caller));
+    await same(bench, `one cancelled by the ${caller}`, 403, cancel(bench, key, theirs, caller));
+  }
+  bench.compare.note("those who may not ask", (await events(bench)) === before ? null : "stored something");
+  const without: CallerName = "member without an email";
+  await same(
+    bench,
+    `one sent again by a ${without}`,
+    200,
+    resend(bench, keyOf("i-v0"), theirs, undefined, without),
+    isNew,
+  );
+  await same(bench, `one cancelled by a ${without}`, 200, cancel(bench, keyOf("i-v1"), theirs, without), isNew);
 }
 
 export async function misread(bench: Bench) {

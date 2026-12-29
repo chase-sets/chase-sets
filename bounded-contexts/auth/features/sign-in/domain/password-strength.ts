@@ -10,7 +10,11 @@ export type PasswordWeakness = "password_too_short" | "password_too_common";
 
 /** A new password that is too easy to guess, refused before it is stored. */
 export class WeakPasswordError extends Error {
-  constructor(public readonly code: PasswordWeakness) {
+  constructor(
+    public readonly code: PasswordWeakness,
+    /** Whether the password was first compared with a stored one, so that the try counts as a guess at it. */
+    public readonly guessed = false,
+  ) {
     super("The new password is too easy to guess.");
   }
 }

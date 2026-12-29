@@ -144,13 +144,16 @@ export type StockRow = Readonly<{
   reason: StockRefusal | null;
   itemId: string | null;
   draftId: string | null;
+  /** When the seller confirmed it. */
+  askedAt: Date;
 }>;
 
 /** The listings confirmed last come first, in the order the seller saw them. */
 export async function readStockRows(db: PgQueryable, target: Target): Promise<readonly StockRow[]> {
   const { rows } = await db.query<StockRow>(
     `SELECT listing_id AS "listingId",listing,catalog_item_id AS "catalogItemId",grade_id AS "gradeId",
-       storage_location_id AS "storageLocationId",status,reason,item_id AS "itemId",draft_id AS "draftId"
+       storage_location_id AS "storageLocationId",status,reason,item_id AS "itemId",draft_id AS "draftId",
+       asked_at AS "askedAt"
      FROM channels_ebay_listing_stock WHERE connection_id=$1 AND account_id=$2
      ORDER BY asked_at DESC,position,listing_id`,
     [target.connectionId, target.accountId],
@@ -187,9 +190,12 @@ export async function settleStockRow(
   db: PgQueryable,
   target: Target,
   listingId: string,
-  result: Readonly<{ itemId: string; draftId: string }> | Readonly<{ reason: StockRefusal }>,
+  result:
+    | Readonly<{ itemId: string; draftId: string }>
+    /** With the item that is sold out, when that is the reason. */
+    | Readonly<{ reason: StockRefusal; itemId: string | null }>,
 ) {
-  const added = "itemId" in result;
+  const added = "draftId" in result;
   await db.query(
     `UPDATE channels_ebay_listing_stock SET status=$4,reason=$5,item_id=$6,draft_id=$7,updated_at=now()
      WHERE connection_id=$1 AND account_id=$2 AND listing_id=$3 AND status<>'added'`,
@@ -199,7 +205,7 @@ export async function settleStockRow(
       listingId,
       added ? "added" : "refused",
       added ? null : result.reason,
-      added ? result.itemId : null,
+      result.itemId,
       added ? result.draftId : null,
     ],
   );

@@ -487,7 +487,7 @@ mod tests {
             ("membership.revoked", json!({})),
             ("user", json!({})),
         ] {
-            assert!(!is(kind, &payload), "{kind} {payload}");
+            assert!(!is(kind, &payload), "{kind}");
         }
         assert!(!is_event("user.suspended", &json!({})));
     }
