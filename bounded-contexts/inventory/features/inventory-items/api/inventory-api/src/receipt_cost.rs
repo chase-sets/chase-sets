@@ -282,8 +282,14 @@ mod tests {
             json!({}),
             json!({ "kind": "unknown", "totalAmount": "1" }),
             usd("free", json!({ "totalAmount": "1" })),
-            usd("actual", json!({ "currencyCode": "usd", "unitAmount": "1" })),
-            usd("actual", json!({ "currencyCode": "USD\n", "unitAmount": "1" })),
+            usd(
+                "actual",
+                json!({ "currencyCode": "usd", "unitAmount": "1" }),
+            ),
+            usd(
+                "actual",
+                json!({ "currencyCode": "USD\n", "unitAmount": "1" }),
+            ),
             usd("actual", json!({ "unitAmount": 1 })),
             usd("actual", json!({ "unitAmount": "-0" })),
             usd("actual", json!({ "unitAmount": null, "totalAmount": "1" })),

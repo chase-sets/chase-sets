@@ -188,7 +188,9 @@ mod tests {
     fn orders_stay_and_less_is_taken_away() {
         let holds = holds();
         let mode = Mode::ProtectOrders;
-        let plan = Plan::new(8, 5, mode, Some("owner"), &holds).unwrap().unwrap();
+        let plan = Plan::new(8, 5, mode, Some("owner"), &holds)
+            .unwrap()
+            .unwrap();
         assert!(plan.released().is_empty());
         let mut told = plan.told();
         let orders = told["affectedOrders"].take();
@@ -197,9 +199,18 @@ mod tests {
             r#"{"mode":"protect-orders","authorizedByRole":null,"requestedQuantity":5,"appliedQuantity":2,"refusedQuantity":3,"heldQuantity":6,"availableQuantity":2,"releasedHoldQuantity":0,"affectedOrders":null}"#
         );
         let told = orders.as_array().unwrap().iter();
-        let told: Vec<_> = told.map(|order| (&order["orderId"], &order["disposition"])).collect();
+        let told: Vec<_> = told
+            .map(|order| (&order["orderId"], &order["disposition"]))
+            .collect();
         let stays = json!("protected");
-        assert_eq!(told, [(&json!("ord_1"), &stays), (&json!("ord_2"), &stays), (&json!("ord_3"), &stays)]);
+        assert_eq!(
+            told,
+            [
+                (&json!("ord_1"), &stays),
+                (&json!("ord_2"), &stays),
+                (&json!("ord_3"), &stays)
+            ]
+        );
     }
 
     #[test]
@@ -208,7 +219,12 @@ mod tests {
         let given = |requested: i64| {
             let plan = Plan::new(8, requested, Mode::HonorOffline, Some("owner"), &holds)?.unwrap();
             let ids = plan.released().iter().map(|(hold, _)| hold.id.as_str());
-            Ok((ids.collect::<Vec<_>>(), plan.applied, plan.refused, plan.released))
+            Ok((
+                ids.collect::<Vec<_>>(),
+                plan.applied,
+                plan.refused,
+                plan.released,
+            ))
         };
         assert_eq!(given(3), Ok((vec!["d"], 3, 0, 1)));
         // The whole of a hold, also where less would do.
@@ -221,10 +237,16 @@ mod tests {
     fn an_event_says_what_there_was_before_and_after() {
         let holds = holds();
         let plan = Plan::new(8, 3, Mode::HonorOffline, Some("manager"), &holds);
-        let told = plan.unwrap().unwrap().recorded(json!({ "itemId": "inv_1" }), 8, "now");
+        let told = plan
+            .unwrap()
+            .unwrap()
+            .recorded(json!({ "itemId": "inv_1" }), 8, "now");
         assert_eq!(told["itemId"], "inv_1");
         assert_eq!(told["authorizedByRole"], "manager");
-        assert_eq!((&told["totalQuantityBefore"], &told["totalQuantityAfter"]), (&json!(8), &json!(5)));
+        assert_eq!(
+            (&told["totalQuantityBefore"], &told["totalQuantityAfter"]),
+            (&json!(8), &json!(5))
+        );
         assert_eq!(told["recordedAt"], "now");
     }
 }

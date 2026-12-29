@@ -68,7 +68,9 @@ pub async fn item(work: &mut Work<'_>, account: &str, id: &str) -> Result<Stock,
     let events = histories(work, &[stream(id)]).await?;
     let item = stock::item(&events, id, account).map_err(unreadable)?;
     let item = item.ok_or(Stop::refused(NOT_FOUND))?;
-    let card = events.first().map(|event| event.payload["gradedCard"].clone());
+    let card = events
+        .first()
+        .map(|event| event.payload["gradedCard"].clone());
     Ok(Stock {
         item,
         card: card.unwrap_or_default(),

@@ -15,7 +15,9 @@ use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, ToSql,
     Trace, Type, append_all,
 };
-use chase_sets_owner_writes::{Failure, Finished, OwnerWrite, Write, close, drive, open, transaction};
+use chase_sets_owner_writes::{
+    Failure, Finished, OwnerWrite, Write, close, drive, open, transaction,
+};
 use chase_sets_projection_runner::{js, postgres::row::node_row};
 use http::StatusCode;
 use serde_json::{Map, Value};
@@ -45,8 +47,7 @@ pub const UNCOMPLETED: &str = "Inventory mutation receipt could not be completed
 pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
 pub const TIMED_OUT: &str =
     "Configuration epoch: participation query timed out; closure remains pending";
-pub const PENDING: &str =
-    "Inventory stock change pending; durable reservation invalidation must settle before application.";
+pub const PENDING: &str = "Inventory stock change pending; durable reservation invalidation must settle before application.";
 
 /// The name of an attempt, as its caller wrote it.
 #[derive(Clone, Debug, Eq, PartialEq)]

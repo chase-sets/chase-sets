@@ -123,7 +123,8 @@ mod tests {
 
     #[test]
     fn a_number_with_no_digit_but_zero_names_no_card() {
-        let card = |number: Value| json!({ "gradingCompany": "PSA", "certificationNumber": number });
+        let card =
+            |number: Value| json!({ "gradingCompany": "PSA", "certificationNumber": number });
         for none in [json!(null), json!(""), json!("N/A"), json!("000")] {
             assert_eq!(certificate(&card(none)), Ok(None));
         }

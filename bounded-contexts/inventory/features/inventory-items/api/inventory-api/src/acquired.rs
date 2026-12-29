@@ -36,7 +36,10 @@ impl Instant {
         let digits = |from: usize, len: usize| -> Option<i64> {
             let part = text.as_bytes().get(from..from + len)?;
             let is_number = part.iter().all(u8::is_ascii_digit);
-            is_number.then(|| part.iter().fold(0, |n, digit| n * 10 + i64::from(digit - b'0')))
+            is_number.then(|| {
+                part.iter()
+                    .fold(0, |n, digit| n * 10 + i64::from(digit - b'0'))
+            })
         };
         let marks = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
         let is_marked = |&(at, mark): &(usize, u8)| text.as_bytes().get(at) == Some(&mark);
@@ -158,12 +161,36 @@ mod tests {
     #[test]
     fn a_time_is_read_as_javascript_reads_it() {
         for (text, ms, canonical) in [
-            ("2026-02-01T10:00:00Z", 1_769_940_000_000, "2026-02-01T10:00:00Z"),
-            ("2026-02-01T10:00:00.120Z", 1_769_940_000_120, "2026-02-01T10:00:00.12Z"),
-            ("2026-02-01T10:00:00.123456789+05:30", 1_769_920_200_123, "2026-02-01T04:30:00.123456789Z"),
-            ("2026-02-30T00:00:00-01:00", 1_772_413_200_000, "2026-03-02T01:00:00Z"),
-            ("2026-02-01T24:00:00.000Z", 1_769_990_400_000, "2026-02-02T00:00:00Z"),
-            ("2026-02-01T00:00:00.9999+23:59", 1_769_817_660_999, "2026-01-31T00:01:00.9999Z"),
+            (
+                "2026-02-01T10:00:00Z",
+                1_769_940_000_000,
+                "2026-02-01T10:00:00Z",
+            ),
+            (
+                "2026-02-01T10:00:00.120Z",
+                1_769_940_000_120,
+                "2026-02-01T10:00:00.12Z",
+            ),
+            (
+                "2026-02-01T10:00:00.123456789+05:30",
+                1_769_920_200_123,
+                "2026-02-01T04:30:00.123456789Z",
+            ),
+            (
+                "2026-02-30T00:00:00-01:00",
+                1_772_413_200_000,
+                "2026-03-02T01:00:00Z",
+            ),
+            (
+                "2026-02-01T24:00:00.000Z",
+                1_769_990_400_000,
+                "2026-02-02T00:00:00Z",
+            ),
+            (
+                "2026-02-01T00:00:00.9999+23:59",
+                1_769_817_660_999,
+                "2026-01-31T00:01:00.9999Z",
+            ),
         ] {
             let at = Instant::read(text).unwrap();
             assert_eq!((at.ms, at.canonical().as_str()), (ms, canonical), "{text}");
@@ -212,7 +239,8 @@ mod tests {
             ("2026-12-27T12:00:00.001Z", Some(TOO_LATE)),
         ] {
             let told = Acquired::read(Some(text)).unwrap().fact(NOW);
-            let fact = json!({ "kind": "occurred", "occurredAt": text, "source": "seller-supplied" });
+            let fact =
+                json!({ "kind": "occurred", "occurredAt": text, "source": "seller-supplied" });
             let expected = refusal.map_or(Ok(fact), |why| Err(Stop::refused(why)));
             assert_eq!(told, expected, "{text}");
         }

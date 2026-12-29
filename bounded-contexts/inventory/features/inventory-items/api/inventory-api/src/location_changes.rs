@@ -237,9 +237,7 @@ async fn add(work: &mut Work<'_>, account: &str, place: &Place) -> Result<Value,
     let id = create_id("loc");
     let mut payload = place.payload(&id)?;
     payload["accountId"] = account.into();
-    let version = work
-        .append(stream(&id), 0, event(CREATED, payload))
-        .await?;
+    let version = work.append(stream(&id), 0, event(CREATED, payload)).await?;
     let address = js::stringify(&place.address);
     let binds = [
         bind(&id),

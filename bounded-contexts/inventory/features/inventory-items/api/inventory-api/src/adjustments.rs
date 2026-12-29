@@ -131,12 +131,7 @@ fn told(answer: Answer) -> Unread {
 
 impl Change {
     /// In the order the route looks at it, which decides what a body with several faults is told.
-    fn read(
-        body: &Value,
-        account: &str,
-        item: &str,
-        role: Option<&str>,
-    ) -> Result<Self, Unread> {
+    fn read(body: &Value, account: &str, item: &str, role: Option<&str>) -> Result<Self, Unread> {
         let given = |name: &str| body.get(name).filter(|given| !given.is_null());
         let refuse = |message| Err(told(refused(message)));
         let no_text = || Failed("a field that has no text".into());
@@ -636,24 +631,51 @@ mod tests {
     fn a_body_is_refused_for_its_first_fault() {
         let unknown = json!({ "kind": "unknown" });
         for (more, said) in [
-            (json!({ "quantityDelta": 0, "acquisitionOccurredAt": null }), FAILED),
-            (json!({ "quantityDelta": -1, "acquisitionOccurredAt": "" }), FAILED),
-            (json!({ "quantityDelta": "-1", "receiptCost": unknown }), FAILED),
+            (
+                json!({ "quantityDelta": 0, "acquisitionOccurredAt": null }),
+                FAILED,
+            ),
+            (
+                json!({ "quantityDelta": -1, "acquisitionOccurredAt": "" }),
+                FAILED,
+            ),
+            (
+                json!({ "quantityDelta": "-1", "receiptCost": unknown }),
+                FAILED,
+            ),
             (json!({ "correctsEntryId": "evt_1" }), FAILED),
-            (json!({ "correctsEntryId": null, "reasonCode": "gone" }), FAILED),
-            (json!({ "reasonCode": "sold-external-channel", "note": 1 }), NO_REASON),
+            (
+                json!({ "correctsEntryId": null, "reasonCode": "gone" }),
+                FAILED,
+            ),
+            (
+                json!({ "reasonCode": "sold-external-channel", "note": 1 }),
+                NO_REASON,
+            ),
             (json!({ "reasonCode": 1 }), NO_REASON),
             (json!({ "note": false, "collisionMode": "any" }), NO_NOTE),
             (json!({ "collisionMode": "any" }), NO_MODE),
             (json!({ "collisionMode": 1 }), NO_MODE),
             (json!({ "collisionMode": "honor-offline" }), NOT_LESS),
-            (json!({ "collisionMode": "honor-offline", "quantityDelta": null }), NOT_LESS),
+            (
+                json!({ "collisionMode": "honor-offline", "quantityDelta": null }),
+                NOT_LESS,
+            ),
             (json!({ "acquisitionOccurredAt": 1 }), acquired::NO_TEXT),
-            (json!({ "quantityDelta": 0.5, "acquisitionOccurredAt": "soon" }), NOT_WHOLE),
+            (
+                json!({ "quantityDelta": 0.5, "acquisitionOccurredAt": "soon" }),
+                NOT_WHOLE,
+            ),
             (json!({ "quantityDelta": "many" }), NOT_WHOLE),
             (json!({ "quantityDelta": -1.5 }), NOT_WHOLE),
-            (json!({ "quantityDelta": 9_007_199_254_740_992_i64 }), NOT_WHOLE),
-            (json!({ "acquisitionOccurredAt": "soon" }), acquired::NO_INSTANT),
+            (
+                json!({ "quantityDelta": 9_007_199_254_740_992_i64 }),
+                NOT_WHOLE,
+            ),
+            (
+                json!({ "acquisitionOccurredAt": "soon" }),
+                acquired::NO_INSTANT,
+            ),
         ] {
             let told = read(&with(&more), Some("owner")).unwrap_err();
             assert_eq!(told, (400, said.to_owned()), "{more}");
@@ -801,9 +823,8 @@ mod tests {
         ] {
             assert_eq!(answered(&and(result.clone(), &more)).to_string(), told);
         }
-        let orders = |ids: &[&str]| -> Value {
-            ids.iter().map(|id| json!({ "orderId": id })).collect()
-        };
+        let orders =
+            |ids: &[&str]| -> Value { ids.iter().map(|id| json!({ "orderId": id })).collect() };
         for (mode, refused, orders, said) in [
             (
                 "protect-orders",
@@ -824,7 +845,8 @@ mod tests {
                 "1 orders can't be filled now. They'll be cancelled and refunded.",
             ),
         ] {
-            let collision = json!({ "mode": mode, "refusedQuantity": refused, "affectedOrders": orders });
+            let collision =
+                json!({ "mode": mode, "refusedQuantity": refused, "affectedOrders": orders });
             let answer = answered(&json!({ "collision": collision }));
             assert_eq!(answer["status"], "hold-collision-recorded");
             assert_eq!(answer["message"], said);
