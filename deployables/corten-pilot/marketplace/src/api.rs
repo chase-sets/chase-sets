@@ -7000,8 +7000,9 @@ pub struct SellerListing {
     /// `native` or `channel-only`. An API of an earlier release does not say.
     #[serde(default)]
     pub publication_scope: Option<String>,
-    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
-    /// `channel-inbound-dark`. `None` when no reason was recorded.
+    /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing`,
+    /// `channel-inbound-dark` or `quantity-sold` (the cap is then only its last number). `None` when
+    /// no reason was recorded.
     pub pause_reason: Option<String>,
     /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
     pub inventory_capacity_recovery_block: Option<String>,
