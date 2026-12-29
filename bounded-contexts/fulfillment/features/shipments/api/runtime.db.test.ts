@@ -610,6 +610,35 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
        )`,
     );
     const shipmentHarness = await atomicHarness("shp_7171");
+    const labelled = createFulfillmentShipmentRuntime({
+      eventStore: shipmentHarness.eventStore,
+      checkpointStore: {} as never,
+      db: pool,
+    });
+    for (const command of [
+      { type: "StartShipmentPacking", startedAt: "2026-09-10T00:00:10.000Z" },
+      { type: "ConfirmShipmentPackingLine", lineId: "spl_shp_7171", confirmedAt: "2026-09-10T00:00:20.000Z" },
+      { type: "PrepareShipmentPackage", packageCount: 1, preparedAt: "2026-09-10T00:00:30.000Z" },
+      {
+        type: "AttachShipmentLabel",
+        shippingMethod: "standard",
+        carrierName: "USPS",
+        labelReference: "label_shipment",
+        trackingIdentifier: "trk_shipment",
+        postageProviderName: "fake-postage",
+        postageProviderMode: "test",
+        postageProviderShipmentId: "eps_shipment",
+        postageProviderLabelId: "label_shipment",
+        attachedAt: "2026-09-10T00:00:40.000Z",
+      },
+      { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:00:50.000Z" },
+    ]) {
+      await labelled.commandHandler({
+        streamId: "fulfillment.shipment-shp_7171",
+        context,
+        command: command as never,
+      });
+    }
 
     async function process(event: PostageProviderWebhookEvent) {
       const services = createFulfillmentShipmentRuntime({
