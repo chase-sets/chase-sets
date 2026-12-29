@@ -67,7 +67,8 @@ offer in dollars then becomes the orders the incumbent's
   with the fact's tenant, audit and trace. A claim that reaches a seller's cap
   appends their `ordering.seller-capacity.reached`, and one beyond it no more.
   The places Marketplace reserved for the source in
-  `ordering_offer_order_admissions` become `used` with the claims.
+  `ordering_offer_order_admissions` become `used` with the claims, also for a
+  seller who has no cap any more.
 
 For single-card blueprints, the plan reads the optional Catalog printing label
 once before claiming stock. A nonblank label is copied unchanged as
@@ -154,8 +155,9 @@ clock for the word now. It covers:
 - each input a fact waits for, and the overdue ones, alone and in a batch
 - purchase limits from pages and claims, and a seller who reaches their cap and
   passes it, alone and in a batch, with carts beside them still refused
-- the reserved places those orders use, an expired one among them, and the ones
-  of another source, of another seller and of a seller with no cap, which stay
+- the reserved places those orders use, an expired one and one of a seller with
+  no cap among them, and the ones of another source and of another seller, which
+  stay
 - each refusal with the message of a committed listing's, a deferred fact, and
   retries that stay blocked and that order
 - a ledger write that fails after the appends and rolls everything back

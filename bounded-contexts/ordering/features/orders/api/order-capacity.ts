@@ -109,6 +109,28 @@ export async function loadSellerOpenOrderCount(db: PgQueryable, sellerAccountId:
   return countOpenClaims(db, sellerAccountId);
 }
 
+/** The group's claims, and the places reserved for its Offers, which its Orders now take. */
+async function recordOpenOrders(client: PgQueryable, group: SellerOrderCapacityGroup): Promise<void> {
+  for (const orderId of group.orderIds) {
+    await client.query(
+      `INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
+       VALUES ($1, $2, 'claimed', now())
+       ON CONFLICT (order_id) DO NOTHING`,
+      [orderId, group.sellerAccountId],
+    );
+  }
+  if (group.offerSourceIds?.length) {
+    await client.query(
+      `UPDATE ordering_offer_order_admissions
+       SET status = 'used'
+       WHERE seller_account_id = $1
+         AND source_id = ANY($2::text[])
+         AND status = 'reserved'`,
+      [group.sellerAccountId, group.offerSourceIds],
+    );
+  }
+}
+
 /**
  * Claims one Open Order slot per order id for each seller group in the
  * plan, transactionally (before CreateOrder is dispatched for any of
@@ -118,7 +140,8 @@ export async function loadSellerOpenOrderCount(db: PgQueryable, sellerAccountId:
  * splitting already isolates failures elsewhere in ordering. A group that
  * may exceed the cap is always claimed, so the open count can pass it. Places
  * reserved for Offers being accepted count against every other group, and
- * become this group's own in the same transaction as its claims.
+ * become this group's own in the same transaction as its claims, also for a
+ * seller who has cleared their cap since: a cap set again counts both.
  *
  * `onClaimed` is called once per seller that successfully claims (outside
  * the claiming transaction, since it appends the At Capacity signal event
@@ -144,25 +167,18 @@ export async function claimSellerOrderCapacity(
 
     const cap = await loadSellerOrderCapacityCap(db, group.sellerAccountId);
     if (cap === null) {
-      // Unlimited: still record the Open Order claim (untracked orders
-      // would under-count if the seller sets a cap later while these are
-      // still open), but skip the row lock and the threshold check
+      // Unlimited: still record the Open Order claim and use the reserved
+      // places (a cap set later while these are still open would count them
+      // wrong), but skip the row lock and the threshold check
       // entirely -- zero lock overhead, no rejection possible.
       const insertUnlimited = async (client: PgQueryable) => {
         await lockSource?.(client);
         if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
           throw new Error("Evidence window source binding is missing.");
         }
-        for (const orderId of group.orderIds) {
-          await client.query(
-            `INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
-           VALUES ($1, $2, 'claimed', now())
-           ON CONFLICT (order_id) DO NOTHING`,
-            [orderId, group.sellerAccountId],
-          );
-        }
+        await recordOpenOrders(client, group);
       };
-      if (governedSource || lockSource) await withPgTransaction(db, insertUnlimited);
+      if (governedSource || lockSource || group.offerSourceIds?.length) await withPgTransaction(db, insertUnlimited);
       else await insertUnlimited(db);
       continue;
     }
@@ -175,14 +191,7 @@ export async function claimSellerOrderCapacity(
       const lockedCap = await seedAndLockCapacityRow(client, group.sellerAccountId);
       if (lockedCap === null) {
         // Cleared concurrently between the pre-check and the lock: allow.
-        for (const orderId of group.orderIds) {
-          await client.query(
-            `INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
-             VALUES ($1, $2, 'claimed', now())
-             ON CONFLICT (order_id) DO NOTHING`,
-            [orderId, group.sellerAccountId],
-          );
-        }
+        await recordOpenOrders(client, group);
         return true;
       }
 
@@ -196,24 +205,7 @@ export async function claimSellerOrderCapacity(
         return false;
       }
 
-      for (const orderId of group.orderIds) {
-        await client.query(
-          `INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status, claimed_at)
-           VALUES ($1, $2, 'claimed', now())
-           ON CONFLICT (order_id) DO NOTHING`,
-          [orderId, group.sellerAccountId],
-        );
-      }
-      if (group.offerSourceIds?.length) {
-        await client.query(
-          `UPDATE ordering_offer_order_admissions
-           SET status = 'used'
-           WHERE seller_account_id = $1
-             AND source_id = ANY($2::text[])
-             AND status = 'reserved'`,
-          [group.sellerAccountId, group.offerSourceIds],
-        );
-      }
+      await recordOpenOrders(client, group);
       return true;
     });
 

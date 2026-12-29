@@ -670,7 +670,8 @@ async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Resul
 /// seller's orders in the group are claimed, over the seller's cap too. The
 /// lock keeps a cart that counts the claims behind them, and the source's
 /// reserved places become these orders' own. A seller with no cap is recorded
-/// without a lock or a signal, and their places are left to expire.
+/// without a lock or a signal, and their places are used too: they may have
+/// cleared the cap since, and a cap set again counts both.
 async fn claim(
     handler: &mut Handler<'_>,
     group: &Shared,
@@ -689,18 +690,14 @@ async fn claim(
     }
     for (seller, orders) in sellers {
         let cap: Option<i32> = first(&run(handler, &statement(CAP_SQL, &[seller])).await?)?;
-        // A cap cleared before the lock leaves the places alone too.
-        let mut locked: Option<i32> = None;
         if cap.is_some() {
             run(handler, &statement(SEED_CAPACITY_SQL, &[seller])).await?;
-            locked = first(&run(handler, &statement(LOCK_CAPACITY_SQL, &[seller])).await?)?;
+            run(handler, &statement(LOCK_CAPACITY_SQL, &[seller])).await?;
         }
         for order in orders {
             run(handler, &statement(CLAIM_SQL, &[order, seller])).await?;
         }
-        if locked.is_some() {
-            run(handler, &statement(USE_ADMISSIONS_SQL, &[seller, source])).await?;
-        }
+        run(handler, &statement(USE_ADMISSIONS_SQL, &[seller, source])).await?;
         if cap.is_some() {
             reconcile_capacity(handler, seller).await?;
         }

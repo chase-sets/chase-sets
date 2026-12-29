@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { normalizeAddressSnapshot, type AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
+import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import {
   countOpenClaims,
   countReservedOfferOrders,
   loadSellerOrderCapacityCap,
   seedAndLockCapacityRow,
 } from "./order-capacity";
+import { orderAddressKey } from "./order-grouping";
 
 /** Long enough for an acceptance to commit and its Order to be created; a crash frees the place by itself. */
 export const OFFER_ORDER_ADMISSION_MINUTES = 15;
@@ -53,8 +54,10 @@ type FutureOrder = Readonly<{ sourceId: string; sourceType: "offer" | "batch"; o
  * (`claimSellerOrderCapacity`). A seller without a limit takes no lock and leaves no row.
  *
  * A batch is accepted one Offer per call, and Ordering creates its Orders only when all of them are accepted. Once
- * one member has asked for its place, the others are never refused, also when that place has expired. The seller can
+ * one member has asked for its place, the others are not refused, also when that place has expired. The seller can
  * then pass the limit by at most the batch's other members; a refusal part-way would leave sold Offers without Orders.
+ * This lasts until the retention sweep removes the batch's rows, 30 days after they expire: a member accepted later
+ * counts as a new batch and can be refused.
  */
 export function createOfferOrderAdmission(db: PgTransactionalPool): OfferOrderAdmissionService {
   return {
@@ -136,15 +139,15 @@ async function futureOrders(
      WHERE listing_id = ANY($1::text[])`,
     [offers.map((offer) => offer.listingId)],
   );
-  const shipFrom = new Map(listings.rows.map((row) => [row.listing_id, row.ship_from_address]));
+  const shipFrom = new Map(listings.rows.map((row) => [row.listing_id, shipFromKey(row.ship_from_address)]));
   const orders = new Map<string, FutureOrder>();
   for (const offer of offers) {
-    // Hashed, so the table holds no address. A Listing Ordering has not read yet counts as an Order of its own.
+    // Hashed, so the table holds no address. A Listing without a usable address counts as an Order of its own.
     const orderKey = createHash("sha256")
       .update(
         JSON.stringify([
           offer.buyerAccountId,
-          normalizeAddressSnapshot(offer.shippingDestinationSnapshot, "Shipping destination"),
+          orderAddressKey(offer.shippingDestinationSnapshot, "Shipping destination"),
           shipFrom.get(offer.listingId) ?? offer.listingId,
         ]),
       )
@@ -156,4 +159,13 @@ async function futureOrders(
     });
   }
   return [...orders.values()];
+}
+
+/** Null for an address no Order can be created with, such as the column's default. */
+function shipFromKey(address: unknown): string | null {
+  try {
+    return orderAddressKey(address as AddressSnapshot, "Shipping origin");
+  } catch {
+    return null;
+  }
 }

@@ -23,7 +23,7 @@ Marketplace declares the Offer Order Admission port (`features/offers/domain/ord
 - `acceptOffer` asks as its last step before the commit, with a new attempt id each time. Ordering holds the place for 15 minutes, and creating the order uses it up.
 - Offers of one acceptance batch that become one order take one place, and so do repeated attempts at the same Offer.
 - A batch is accepted one Offer per call, and Ordering creates its orders only once all of them are accepted. The first call names the batch's Offers (`acceptanceBatchOffers`, up to 100), and Ordering holds places for all of them or refuses before anything is accepted.
-- Once a batch has a place, Ordering never refuses the rest of it, even when its places have expired. Otherwise the Offers already accepted would have no order. The seller can pass the cap by at most the batch's other orders.
+- Once a batch has a place, Ordering never refuses the rest of it, even when its places have expired. Otherwise the Offers already accepted would have no order. The seller can pass the cap by at most the batch's other orders. This lasts until the batch's places are deleted, 30 days after they expire: an Offer accepted later counts as a new batch and can be refused.
 - When the commit is refused, Marketplace gives the place back. After a crash or an answer it cannot trust it does nothing: the order uses the place, or the place expires.
 - A refusal carries `limit`, `openOrders` (open orders plus held places), `needed` and `fits`.
 - A host that does not bind the port, or has no Ordering database, refuses with `offer_order_admission_unavailable` instead of accepting unchecked.

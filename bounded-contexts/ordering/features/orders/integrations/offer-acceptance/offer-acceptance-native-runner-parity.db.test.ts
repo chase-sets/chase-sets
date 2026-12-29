@@ -1157,6 +1157,7 @@ it.skipIf(!config)(
         await place("att_b4_again", "off_b4", "acc_busy");
         await place("att_b5_expired", "off_b5", "acc_busy", at);
         await place("att_b7_no_cap", "off_b7", "acc_free");
+        await place("att_b7_other_source", "off_b7_unaccepted", "acc_free");
         await place("att_b8", "bat_b8", "acc_tight", unexpired, "one");
         await place("att_b8", "bat_b8", "acc_tight", unexpired, "two");
         await place("att_b8_other_seller", "bat_b8", "acc_other");
@@ -1167,7 +1168,7 @@ it.skipIf(!config)(
             "SELECT DISTINCT attempt_id FROM ordering_offer_order_admissions WHERE status='reserved' ORDER BY 1",
           );
           expect(rows.map((row) => row.attempt_id)).toEqual([
-            "att_b7_no_cap",
+            "att_b7_other_source",
             "att_b8_other_seller",
             "att_other_source",
           ]);

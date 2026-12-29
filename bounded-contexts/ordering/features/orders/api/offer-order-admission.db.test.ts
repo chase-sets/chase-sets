@@ -50,14 +50,14 @@ describeDb("open order places reserved for Offers being accepted", () => {
       [seller, value],
     );
   }
-  async function listing(listingId: string, line1: string = shipFromAddress.line1) {
+  async function listing(listingId: string, address: Readonly<Record<string, unknown>> = shipFromAddress) {
     await db.query(
       `INSERT INTO ordering_market_listing_inputs
          (listing_id, seller_account_id, inventory_item_id, catalog_catalog_item_id, product_id, item_title,
           ship_from_code, ship_from_address, price_amount, price_currency_code, listing_stream_version,
           marketplace_sales_fee_unit_amount, seller_net_unit_amount, terms_resolved_at, quantity_cap, status, updated_at)
        VALUES ($1, $2, $1, 'cat_one', 'cat_one::', 'Card', 'CHI', $3::jsonb, 10, 'USD', 1, 1, 9, now(), 5, 'active', now())`,
-      [listingId, seller, JSON.stringify({ ...shipFromAddress, line1 })],
+      [listingId, seller, JSON.stringify(address)],
     );
   }
   const offer = (sourceId: string, changed: Partial<OfferOrderAdmissionInput["offers"][number]> = {}) => ({
@@ -169,7 +169,7 @@ describeDb("open order places reserved for Offers being accepted", () => {
   it("counts a batch as the Orders it becomes: one per buyer, destination and ship-from address", async () => {
     await listing("lst_one");
     await listing("lst_same_origin");
-    await listing("lst_other_origin", "9 Other Street");
+    await listing("lst_other_origin", { ...shipFromAddress, line1: "9 Other Street" });
     await limit(3);
     const first = offer("batch");
     expect(await admit("a", first)).toEqual(admitted);
@@ -182,6 +182,73 @@ describeDb("open order places reserved for Offers being accepted", () => {
     await createOrder("batch", "ord_1", "ord_2", "ord_3");
     expect((await rows()).every((row) => row.endsWith(":used"))).toBe(true);
     expect(await reconcileSellerOrderCapacity(db, seller)).toEqual({ atCapacity: true });
+  });
+
+  it("counts two spellings of one ship-from address as the one Order they become", async () => {
+    await listing("lst_one");
+    await listing("lst_other_spelling", {
+      ...shipFromAddress,
+      line1: `  ${shipFromAddress.line1} `,
+      country: shipFromAddress.country.toLowerCase(),
+      company: "",
+    });
+    await limit(1);
+    const sale = ["lst_one", "lst_other_spelling"].map((listingId) => offer("batch", { listingId }));
+    expect(await admit("sale", ...sale)).toEqual(admitted);
+    expect(await rows()).toEqual(["sale:reserved"]);
+  });
+
+  it("counts a Listing without a usable ship-from address as an Order of its own", async () => {
+    await listing("lst_no_address", {});
+    await listing("lst_no_city", { ...shipFromAddress, city: null });
+    await limit(3);
+    const sale = ["lst_no_address", "lst_no_city", "lst_unread", "lst_no_address"].map((listingId) =>
+      offer("batch", { listingId }),
+    );
+    expect(await admit("sale", ...sale)).toEqual(admitted);
+    expect(await rows()).toHaveLength(3);
+  });
+
+  it.each(["before its Order is created", "while its Order is being created"] as const)(
+    "counts an Order once when the limit is cleared %s and set again",
+    async (cleared) => {
+      await limit(2);
+      await admit("one", offer("off_one"));
+      await admit("other", offer("off_other"));
+      if (cleared === "before its Order is created") await limit(null);
+      await claimSellerOrderCapacity(
+        db,
+        [{ sellerAccountId: seller, orderIds: ["ord_one"], mayExceedCap: true, offerSourceIds: ["off_one"] }],
+        undefined,
+        undefined,
+        cleared === "while its Order is being created"
+          ? async (client) => {
+              await client.query("UPDATE ordering_seller_order_capacity_inputs SET max_open_orders = NULL");
+            }
+          : undefined,
+      );
+      expect(await rows()).toEqual(["one:used", "other:reserved"]);
+      await limit(3);
+      expect(await admit("next", offer("off_next"))).toEqual(admitted);
+      expect(await cart("ord_cart")).toBe(false);
+    },
+  );
+
+  it("keeps a place when the Order's own claims are not kept, for a seller without a limit", async () => {
+    await limit(1);
+    await admit("one", offer("off_one"));
+    await limit(null);
+    await db.query(`CREATE FUNCTION refuse_place() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+      CREATE TRIGGER refuse_place BEFORE UPDATE ON ordering_offer_order_admissions
+      FOR EACH ROW EXECUTE FUNCTION refuse_place()`);
+    try {
+      await expect(createOrder("off_one", "ord_one")).rejects.toThrow("refused");
+    } finally {
+      await db.query("DROP TRIGGER refuse_place ON ordering_offer_order_admissions; DROP FUNCTION refuse_place()");
+    }
+    expect(await rows()).toEqual(["one:reserved"]);
+    expect((await db.query("SELECT 1 FROM ordering_seller_open_order_claims")).rows).toEqual([]);
   });
 
   it.each(["held", "expired"] as const)(
