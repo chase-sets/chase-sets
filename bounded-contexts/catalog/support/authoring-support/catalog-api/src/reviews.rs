@@ -50,6 +50,9 @@ struct Kind {
     many: &'static str,
     one: &'static str,
     unproposed: &'static str,
+    /// The status of one nobody decided about yet.
+    waiting: &'static str,
+    unacceptable: &'static str,
     /// Whether one that was accepted or revoked can still be rejected.
     always_rejects: bool,
 }
@@ -63,6 +66,8 @@ const ALIAS: Kind = Kind {
     many: "aliases",
     one: "alias",
     unproposed: "Catalog Alias must be proposed first.",
+    waiting: "pending",
+    unacceptable: "Cannot accept an alias in",
     always_rejects: true,
 };
 
@@ -75,6 +80,8 @@ const MAPPING: Kind = Kind {
     many: "Provider Scope Mappings",
     one: "mapping",
     unproposed: "Provider Scope Mapping must be proposed first.",
+    waiting: "proposed",
+    unacceptable: "Cannot accept a Provider Scope Mapping in",
     always_rejects: false,
 };
 
@@ -122,11 +129,17 @@ impl Decision<'_> {
         let (many, one, status) = (of.many, of.one, &now.status);
         let (event, decided) = match self.intent {
             Intent::Accept if now.is_accepted() => return Ok(None),
-            Intent::Accept => (of.accepted, "accepted"),
+            Intent::Accept => {
+                must(
+                    [of.waiting, "rejected", "revoked"].contains(&status.as_str()),
+                    &format!("{} '{status}' state.", of.unacceptable),
+                )?;
+                (of.accepted, "accepted")
+            }
             Intent::Reject if status == "rejected" => return Ok(None),
             Intent::Reject => {
                 must(
-                    of.always_rejects || status == "proposed",
+                    of.always_rejects || status == of.waiting,
                     &format!("Only proposed {many} can be rejected; {one} is '{status}'."),
                 )?;
                 (of.rejected, "rejected")
@@ -557,6 +570,11 @@ mod tests {
             (Accept, "revoked", ALIAS.accepted),
             (Accept, "accepted", ""),
             (Accept, "auto-accepted", ""),
+            (
+                Accept,
+                "proposed",
+                "Cannot accept an alias in 'proposed' state.",
+            ),
             (Reject, "pending", ALIAS.rejected),
             (Reject, "accepted", ALIAS.rejected),
             (Reject, "revoked", ALIAS.rejected),
@@ -579,6 +597,12 @@ mod tests {
         use Intent::{Accept, Reject, Revoke};
         for (intent, status, told) in [
             (Accept, "rejected", MAPPING.accepted),
+            (Accept, "proposed", MAPPING.accepted),
+            (
+                Accept,
+                "pending",
+                "Cannot accept a Provider Scope Mapping in 'pending' state.",
+            ),
             (Reject, "proposed", MAPPING.rejected),
             (Reject, "rejected", ""),
             (
