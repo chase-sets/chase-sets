@@ -301,9 +301,9 @@ export async function incumbentCategoryCountStatements() {
       if (!statement) return null;
       const sql = canonicalSql(statement.sql);
       assert(sql.includes("COUNT(DISTINCT item.catalog_item_id)::integer"), input.name);
-      assert(sql.includes("ORDER BY category_slug ASC"), input.name);
+      // Nothing follows the order, so the counts are never paged.
+      assert(sql.endsWith("ORDER BY category_slug ASC"), input.name);
       assert(!sql.includes("item.category_names"), input.name);
-      assert(!sql.includes(" OFFSET ") && !sql.includes(" LIMIT "), input.name);
       assert(!statement.bindings.includes("1 & sv4"), input.name);
       if (index === 2) {
         assert(sql.includes("selected_market.catalog_catalog_item_id = item.catalog_item_id"), input.name);
