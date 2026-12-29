@@ -195,7 +195,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function findExistingShipmentIdForOrder(",
             "async function hasActivePaymentFraudReviewHold(",
-            0x60cf_a20c_47cb_9e4e,
+            0xdfd7_3465_d0d5_3957,
         ),
         (
             RUNTIME,
@@ -301,8 +301,8 @@ fn every_statement_is_the_incumbent_text() {
         (&projection, PENDING_PAYMENT_SQL, 1),
         (&projection, CANCELLED_SQL, 1),
         (&projection, READY_SQL, 1),
-        // One statement for each of the two commands.
-        (&runtime, PAGE_SQL, 2),
+        // The cancellation finds the shipment by its page.
+        (&runtime, PAGE_SQL, 1),
         (&runtime, ORDER_SQL, 1),
         (&runtime, LINES_SQL, 1),
     ] {
