@@ -87,7 +87,7 @@ fn offer(changes: Value) -> Result<Offer, Stop> {
 }
 
 fn listing(changes: Value) -> Result<Listing, Stop> {
-    Listing::read(with(listed(), changes).as_object().unwrap())
+    Listing::read(with(listed(), changes).as_object().unwrap()).map(Option::unwrap)
 }
 
 fn priced(offered: Value, stocked: Value) -> Result<Priced, Stop> {
@@ -100,6 +100,7 @@ fn terms() -> Terms {
         policy: Policy::stored(None).unwrap(),
         rates: Rates::stored(None).unwrap(),
         now: AT.into(),
+        card_variants: std::collections::HashMap::new(),
     }
 }
 
@@ -248,7 +249,13 @@ fn the_rules_are_the_incumbent_text() {
             supply,
             "export async function getOrderingSupplyCandidateByListingId",
             "\nfunction availableFeeLocks",
-            0xc5bf_4a0f_91b9_0bf6,
+            0x1241_8af3_38c5_ee8d,
+        ),
+        (
+            supply,
+            "export async function explainUnavailableCommittedListing",
+            "\n}\n",
+            0xf8a7_3214_8941_bad4,
         ),
         (
             supply,
@@ -284,7 +291,7 @@ fn the_rules_are_the_incumbent_text() {
             capacity,
             "export async function claimSellerOrderCapacity",
             "\n}\n",
-            0x7578_c621_9c86_e5c1,
+            0xde61_e57e_73d9_6d9c,
         ),
         (
             runtime,
@@ -308,7 +315,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0x857b_994f_6fcc_9aa2,
+            0xbb63_d3a9_4d68_8987,
         ),
         (
             policies,
@@ -327,7 +334,7 @@ fn the_rules_are_the_incumbent_text() {
             domain,
             "function normalizeOrderLines",
             "\nfunction updateReservationRequest",
-            0xfa2d_2590_d119_9bc6,
+            0xaadb_ad9c_e083_a94b,
         ),
         (
             domain,
@@ -390,6 +397,16 @@ fn the_rules_are_the_incumbent_text() {
     let lock =
         format!("db.query(\"{BATCH_LOCK_SQL}\", [\n    `{BATCH_LOCK_KEY}${{acceptanceBatchId}}`,");
     assert!(unfinished.replace('\r', "").contains(&lock));
+    let supply = supply.replace('\r', "");
+    assert!(supply.contains(&format!("`{EXPLAIN_SQL}`")));
+    let own = include_str!("lib.rs");
+    let explained = supply.split_once("function explainUnavailableCommittedListing");
+    for reason in explained.unwrap().1.split("return \"").skip(1) {
+        let reason = reason.split_once('"').unwrap().0;
+        assert!(own.contains(&format!("\"{reason}\"")), "{reason}");
+    }
+    assert!(runtime.contains(&format!("${{params.listingId}} {NOT_ENOUGH}.`")));
+    assert!(index.contains(&format!("${{listingId}} {NOT_AVAILABLE}.`")));
     // And both read the same count of an ended batch.
     let ended = format!(
         "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],"
@@ -728,8 +745,6 @@ fn an_offer_the_incumbent_refuses_quarantines() {
         );
     }
     for refused in [
-        json!({"availableQuantity": 0}),
-        json!({"availableQuantity": null}),
         json!({"itemTitle": " "}),
         json!({"shipFromAddress": null}),
         json!({"shipFromAddress": {"name": "Shop"}}),
@@ -742,6 +757,37 @@ fn an_offer_the_incumbent_refuses_quarantines() {
             "{refused}"
         );
     }
+}
+
+#[test]
+fn a_listing_that_cannot_be_ordered_says_why() {
+    // Nothing available is the same as no listing, whatever else the row holds.
+    for none in [json!(0), json!(-1), json!(null)] {
+        let empty = json!({"availableQuantity": none, "sellerAccountId": null});
+        let read = Listing::read(with(listed(), empty).as_object().unwrap());
+        assert_eq!(read, Ok(None), "{none}");
+    }
+    for ((item, terms, usd, unheld, cap), reason) in [
+        ((false, false, false, 0, 0), "is not available in Ordering"),
+        ((true, false, false, 0, 0), "has no fee terms in Ordering"),
+        ((true, true, false, 0, 0), "is not priced in US dollars"),
+        ((true, true, true, 0, 0), "has no stock left"),
+        ((true, true, true, -2, 5), "has no stock left"),
+        ((true, true, true, 1, 0), "has no quantity left to sell"),
+        ((true, true, true, 1, 1), "is not available in Ordering"),
+    ] {
+        assert_eq!(explain(item, terms, usd, unheld, cap), reason);
+    }
+    // Too little is said only of the listing the offer was accepted on.
+    let short = |offered: Value| {
+        let listing = listing(json!({})).unwrap();
+        listing.short(&offer(offered).unwrap(), Usage::default())
+    };
+    assert!(!short(json!({"quantityRequested": 4})));
+    assert!(short(json!({"quantityRequested": 5})));
+    assert!(!short(
+        json!({"quantityRequested": 5, "productId": "cat_x"})
+    ));
 }
 
 #[test]

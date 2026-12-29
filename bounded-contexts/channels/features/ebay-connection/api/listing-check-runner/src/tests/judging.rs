@@ -11,6 +11,7 @@ use chase_sets_channels_ebay_setup_check_runner::problems::{LOCATION, Problem, R
 use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
 use chase_sets_channels_outbound_operations_runner::offer::Refusal;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const RAW: [(&str, &str); 2] = [
     ("dim_seed_form", "chc_seed_form_raw"),
@@ -48,6 +49,7 @@ fn scope() -> Scope {
         },
         problems: Vec::new(),
         scan: nothing_found(),
+        listed: HashSet::new(),
     }
 }
 
@@ -97,17 +99,19 @@ fn card() -> New {
     ready(|_| {})
 }
 
+fn slab(it: &mut Facts, certificate: &Value) {
+    choose(&mut it.listing, &SLAB);
+    it.listing.graded = Some(json!({
+        "gradingCompany": "PSA",
+        "grade": "9",
+        "certificationNumber": certificate,
+        "population": null,
+        "conditionDescriptors": [],
+    }));
+}
+
 fn graded(certificate: &Value) -> New {
-    ready(|it| {
-        choose(&mut it.listing, &SLAB);
-        it.listing.graded = Some(json!({
-            "gradingCompany": "PSA",
-            "grade": "9",
-            "certificationNumber": certificate,
-            "population": null,
-            "conditionDescriptors": [],
-        }));
-    })
+    ready(|it| slab(it, certificate))
 }
 
 fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -345,6 +349,30 @@ fn a_card_the_seller_has_to_look_at_is_left() {
         it.listing.pause = Some("seller".into());
     });
     refused("no name", all, |it| it.listing.texts[0] = None);
+}
+
+#[test]
+fn a_slab_that_ebay_has_already_is_left_and_every_other_card_is_not() {
+    let mut scope = scope();
+    // One without a number that identifies it is no other's.
+    scope.listed = ["12345678", "N/A"].map(str::to_owned).into();
+    let same = |it: &mut Facts| slab(it, &json!("# 1234 5678"));
+    refused("the same slab", &scope, same);
+    for other in [json!("87654321"), json!("N/A"), Value::Null] {
+        let judged = judge(&scope, &facts(|it| slab(it, &other)));
+        assert!(judged.is_ok(), "{other}");
+    }
+    assert_eq!(judge(&scope, &facts(|_| {})), Ok(card()));
+
+    // It does not wait for a setup that is broken as well.
+    scope.problems = vec![Problem {
+        item: "return",
+        key: "return-1".into(),
+        reason: Reason::Missing,
+    }];
+    refused("the same slab", &scope, same);
+    let raw = judge(&scope, &facts(|_| {}));
+    assert_eq!(raw, Err(Stopped::Setup));
 }
 
 /// Where a request went, without what every address starts with.

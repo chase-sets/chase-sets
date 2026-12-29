@@ -191,6 +191,21 @@ describe("Pricing Economics bounded-context integration", () => {
     });
   });
 
+  it("waits for the recorded terms only where the caller asks for them", async () => {
+    const services = createServices({
+      ...failingCommercialTermsResolver,
+      resolveRecordedListingTerms: async () => ({ kind: "wait", reason: "account-terms" }),
+    });
+    await expect(services.resolveFromRecordedTerms(request)).rejects.toMatchObject({
+      name: "TermsNotRecordedError",
+      reason: "account-terms",
+    });
+    await expect(services.resolve(request)).resolves.toMatchObject({ kind: "unavailable" });
+
+    const recorded = createServices(createNoopCommercialTermsResolver());
+    expect(await recorded.resolveFromRecordedTerms(request)).toEqual(await recorded.resolve(request));
+  });
+
   it("keeps an explicit native Commercial Terms failure bounded", async () => {
     const services = createServices(failingCommercialTermsResolver);
     await expect(services.resolve(request)).resolves.toMatchObject({

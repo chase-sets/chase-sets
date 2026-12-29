@@ -342,6 +342,14 @@ describe("render platform Helm values", () => {
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
+    // Reads wait only for the events their projections handle on staging alone.
+    expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+      "false",
+    );
+    expect(staging.components["platform-api"].envOverrides.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toBe("true");
+    expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
+      "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
+    );
     for (const filename of [
       "infrastructure/helm/platform/values.yaml",
       "infrastructure/helm/platform/runtime-values.json",
@@ -861,7 +869,7 @@ describe("render platform Helm values", () => {
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
     // Staging lists production's groups first, in the same order, with the payment page still in its place among
-    // them, then its own step.
+    // them, then its own two steps.
     const stagingShared = doksStagingNativeProjectionGroups.filter((group) => group !== "payment-page");
     expect(doksProductionNativeProjectionGroups).not.toContain("payment-page");
     expect(doksStagingNativeProjectionGroups[doksStagingNativeProjectionGroups.indexOf("policy-payments") - 1]).toBe(
@@ -872,14 +880,16 @@ describe("render platform Helm values", () => {
       doksProductionNativeProjectionGroups,
     );
     expect(stagingShared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
-      "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence",
+      "item-facts,channel-connect,sync-run,policy-channels,waitlist,policy-presence," +
+        "wallets,cart-picture,listing-picture,policy-terms,seller-evidence," +
+        "channel-catalog,channel-stock,channel-listing,channel-state,support-return",
     );
     const [stagingList, ...stagingBindings] = doksStagingWorkerNativeGroupsEnv;
     expect(stagingList).toEqual({
       name: "WORKER_NATIVE_PROJECTION_GROUPS",
       value: doksStagingNativeProjectionGroups.join(","),
     });
-    // That step needs two databases that production's groups do not.
+    // Those steps need two databases that production's groups do not.
     expect(stagingBindings).toEqual([
       ...doksProductionWorkerNativeGroupsEnv.slice(1),
       ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
@@ -1050,7 +1060,11 @@ describe("render platform Helm values", () => {
     });
     expect(stagingValues.components["platform-api"]).toMatchObject({
       replicas: 2,
-      envOverrides: { PROJECTION_INLINE_APPLY_ENABLED: "true", CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" },
+      envOverrides: {
+        PROJECTION_INLINE_APPLY_ENABLED: "true",
+        CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
+      },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
         limits: { cpu: "1", memory: "1536Mi" },

@@ -65,6 +65,9 @@ function quote(accountId: string, amount: string) {
 }
 const terms: CommercialTermsResolver = {
   resolveListingTerms: async ({ accountId, amount }) => quote(accountId, amount),
+  resolveRecordedListingTerms: async () => {
+    throw new Error("Unused recorded terms");
+  },
   resolveOrderTerms: async () => {
     throw new Error("Unused order terms");
   },

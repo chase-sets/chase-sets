@@ -248,7 +248,10 @@ pub async fn run_unlisted_stock(
                 write(handler, POSTPONE, &[&review.seller, &review.pricing]).await
             });
             postponed.await?;
-            steps.complete_as(Completion::Skip);
+            let mut codes = done.failed.iter().map(|own| own.code.as_deref());
+            if !codes.all(|code| code.is_some_and(|own| WAITS.contains(&own))) {
+                steps.complete_as(Completion::Skip);
+            }
         }
         Ok(done)
     };
@@ -347,6 +350,9 @@ async fn price_page(steps: &mut Steps<'_>, review: &Review) -> Result<Done, Faul
     }
     .into())
 }
+
+/// What the review says a wait for Commercial Terms is for. Such a pass did what it could.
+const WAITS: [&str; 2] = ["prices-wait-account-terms", "prices-wait-fee-document"];
 
 /// What Pricing opens each of `stock` at. It fails as a whole while Pricing cannot say it
 /// of one of them, so no item is priced without what its seller's policy asks for.

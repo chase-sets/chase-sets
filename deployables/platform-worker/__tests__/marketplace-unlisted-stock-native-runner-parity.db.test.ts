@@ -199,10 +199,11 @@ function marketplaceOf(side: Side) {
 }
 
 /** The worker's own runner of the job. */
-function incumbent(side: Side) {
+function incumbent(side: Side, waited: (line: string) => void) {
   const runners = marketplaceModule.workerJobFactories.createMarketplaceUnlistedStockWorkRunners({
     services: { marketplace: marketplaceOf(side) },
     controlPlane: createPostgresPlatformControlPlane(side.control),
+    logger: { error: (_: string, { item, errorCode }: Data) => waited(` ${String(item)}=${String(errorCode)}`) },
   } as never);
   expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
     { name: job, kind: "job", leaseName: undefined },
@@ -859,14 +860,15 @@ it.skipIf(!config)(
         /** One pass of the incumbent. */
         const ts = async (side: Side = inc, owner = WORKER) => {
           await comeDue(side);
-          const runner = incumbent(side);
+          let waits = "";
+          const runner = incumbent(side, (line) => (waits += line));
           try {
             const turn = await tryRunWithRenewedLease(
               createPostgresWorkerLeasePort(side.control),
               { leaseName: "job:" + job, ownerId: owner, ttlMs: 30_000, renewIntervalMs: 1_500 },
               () => runner.runOnce({} as never),
             );
-            return turn.acquired ? `processed ${turn.result.processed}` : "contended";
+            return turn.acquired ? `processed ${turn.result.processed}${waits}` : "contended";
           } catch (error) {
             return `threw "${error instanceof Error ? error.message : "?"}"`;
           }
@@ -1063,13 +1065,38 @@ it.skipIf(!config)(
           await parity(what);
           await gone();
         }
-        // Without all that a seller's rules ask for, the native job waits with the prices, and says for what.
+        // Without all that a seller's rules ask for, both wait with the prices, and say for what.
         await stocked("late", { ...of("snapped"), account_id: "acc_late" });
         await start("acc_late");
-        note("d-prices", await probe(), await state(), await said());
+        await agree("d-prices", state, said);
         await account("acc_late");
+        // A share that is no number, and one that no integer of PostgreSQL holds.
+        const charged = (share: string) =>
+          both(
+            "commercial-terms",
+            "UPDATE platform_policy_documents SET value=jsonb_set(value,'{marketplaceSalesFeePercentageBps}',$1::text::jsonb)",
+            [share],
+          );
+        for (const [tag, share] of [
+          ["d-prices-unread", '"none"'],
+          ["d-prices-too-large", "2147483648"],
+        ] as const) {
+          await charged(share);
+          await lapse();
+          await agree(tag, state, said);
+        }
+        // Nothing waits for the terms of a seller who may not sell. The rules price without their fees.
+        const stands = (status: string) =>
+          both("commercial-terms", "UPDATE commercial_terms_account_pages SET status=$1 WHERE account_id='acc_late'", [
+            status,
+          ]);
+        await stands("suspended");
         await lapse();
-        note("d-prices-over", await probe(), await state(), await said());
+        await agree("d-prices-suspended", state, said);
+        await stands("active");
+        await charged("950");
+        await start("acc_late");
+        await agree("d-prices-over", state, said);
         await gone();
         // Nor does it list for a review that does not say who confirmed it.
         await confirmed(["one"]);
@@ -1419,8 +1446,11 @@ const RECEIPTS: string[] = [
   "d-create-for-now-over=ran 3 3 3 | processed 3 | completed revision 4 | a x4 9.00 USD market listed; b x4 9.00 USD market listed; c-barred x4 9.00 USD market listed after 1; d x4 9.00 USD market listed; e x4 9.00 USD market listed; f x4 9.00 USD market listed | e: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; f: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; c-barred: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published",
   'd-publish-for-now=ran 6 3 3 inv_c-barred=record-unavailable | threw "Retryable Postgres conflict while appending events." | listing revision 3 for 30s | a x4 9.00 USD market listed; b x4 9.00 USD market listed; c-barred x4 9.00 USD market after 1; d x4 9.00 USD market listed; e x4 9.00 USD market; f x4 9.00 USD market | a: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; b: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; c-barred: inventory-listings.registered 1, created 9.00 USD x4; d: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published',
   "d-publish-for-now-over=ran 3 3 3 | processed 3 | completed revision 4 | a x4 9.00 USD market listed; b x4 9.00 USD market listed; c-barred x4 9.00 USD market listed after 1; d x4 9.00 USD market listed; e x4 9.00 USD market listed; f x4 9.00 USD market listed | e: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; f: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; c-barred: inventory-listing-capacity.committed, evidence-requirements-refreshed, published",
-  "d-prices=ran 1 0 0 acc_late=prices-wait-account-terms | pricing revision 1 for 30s | ",
-  "d-prices-over=ran 1 1 1 | ready revision 2 | late x4 8.99 USD rules",
+  "d-prices=ran 1 0 0 acc_late=prices-wait-account-terms | processed 0 acc_late=prices-wait-account-terms | pricing revision 1 for 30s | ",
+  "d-prices-unread=ran 1 0 0 acc_late=prices-wait-fee-document | processed 0 acc_late=prices-wait-fee-document | pricing revision 1 for 30s | ",
+  "d-prices-too-large=ran 1 0 0 acc_late=prices-wait-fee-document | processed 0 acc_late=prices-wait-fee-document | pricing revision 1 for 30s | ",
+  "d-prices-suspended=ran 1 1 1 | processed 1 | ready revision 2 | late x4 8.99 USD rules",
+  "d-prices-over=ran 1 1 1 | processed 1 | ready revision 4 | late x4 8.99 USD rules",
   "d-anonymous=ran 1 0 0 acc_seller=nobody-confirmed | listing revision 3 for 30s | one x4 9.00 USD market",
   "e-drafts=ran 9 9 6 | processed 9 | completed revision 4 | capped x4 9.00 USD market listed; emptied x4 9.00 USD market not-listed quantity-exceeds-stock; fewer x4 9.00 USD market listed; kept x4 9.00 USD market listed; overcapped x4 9.00 USD market not-listed quantity-exceeds-stock; paused x4 9.00 USD market listed; published x4 9.00 USD market listed; reserved x4 9.00 USD market listed; withdrawn x4 9.00 USD market not-listed command-rejected | capped: inventory-listing-capacity.committed, evidence-requirements-refreshed, published; emptied: evidence-requirements-refreshed; fewer: inventory-listing-capacity.committed, evidence-requirements-refreshed, published; kept: inventory-listing-capacity.committed, evidence-requirements-refreshed, published; overcapped: evidence-requirements-refreshed; reserved: inventory-listing-capacity.committed, evidence-requirements-refreshed, published",
   "f-killed-creating=listing revision 3 | a x4 9.00 USD market listed; b x4 9.00 USD market; c x4 9.00 USD market; d x4 9.00 USD market; e x4 9.00 USD market | a: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published",

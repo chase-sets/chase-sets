@@ -1537,7 +1537,10 @@ describe("native scheduled jobs", () => {
 
 describe("a native job's runner", () => {
   const admitted = {
-    pass: async <T>(_: AbortSignal, work: () => Promise<T>) => ({ admitted: true as const, value: await work() }),
+    pass: async <T>(_: AbortSignal, _asker: string, work: () => Promise<T>) => ({
+      admitted: true as const,
+      value: await work(),
+    }),
   };
   const setup = async (
     answer: (line: string) => string | undefined,

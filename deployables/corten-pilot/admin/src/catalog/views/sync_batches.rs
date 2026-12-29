@@ -7,7 +7,7 @@ use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
     heading::{BackLink, HeadStack, PageTitle, PartTitle},
-    ui::table::CellLabel,
+    ui::{checkbox::Checkbox, table::CellLabel},
 };
 
 use super::{Tone, TonePill};
@@ -170,6 +170,10 @@ pub(super) fn Carried<'a>(input: &'a BatchInput) -> impl Render {
         }
         if !input.plan_fingerprint.is_empty() {
             <input type="hidden" name={f.plan_fingerprint} value={&input.plan_fingerprint}>
+        }
+        if input.imports_again() {
+            <input type="hidden" name={f.import_again} value="true">
+            <input type="hidden" name={f.previewed_at} value={&input.previewed_at}>
         }
         if ids {
             <input type="hidden" name={f.scope_record_ids} value={&input.scope_record_ids}>
@@ -381,6 +385,12 @@ fn NewBatch<'a>(t: Cat, form: &'a BatchInput) -> impl Render {
                         hint={None}
                     />
                 </div>
+                <div class={Field}>
+                    <Checkbox label={t.ssb_ui_page_import_again()}>
+                        <input type="checkbox" name={f.import_again} value="true" checked={form.imports_again()}>
+                    </Checkbox>
+                    <span class={Hint}>{t.ssb_ui_page_import_again_description()}</span>
+                </div>
                 <div class={Inline}>
                     <button type="submit" class={primary()} name={f.intent} value="preview">
                         {t.ssb_ui_page_preview_batch()}
@@ -410,11 +420,23 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
     } else {
         (Tone::Warning, t.ssb_ui_page_batch_needs_attention())
     };
-    let plan = [
+    let mut plan = vec![
         (t.ssb_ui_page_plan_fingerprint().to_owned(), preview.plan_fingerprint.clone()),
         (t.ssb_ui_page_resolved_at().to_owned(), preview.resolved_at.clone()),
         (t.ssb_ui_page_scope_count().to_owned(), c.scopes.to_string()),
     ];
+    if let Some(count) = preview.already_imported_scopes {
+        plan.push((t.ssb_ui_page_already_imported().to_owned(), count.to_string()));
+    }
+    let imported = preview.already_imported_scopes.filter(|count| *count > 0).map(|count| {
+        if preview.import_again {
+            t.ssb_ui_page_already_imported_again(crate::text::cat::SsbUiPageAlreadyImportedAgain { count, scopes: c.scopes })
+                .to_string()
+        } else {
+            t.ssb_ui_page_already_imported_skipped(crate::text::cat::SsbUiPageAlreadyImportedSkipped { count, scopes: c.scopes })
+                .to_string()
+        }
+    });
     let shown = |value: Option<&serde_json::Value>| match value {
         Some(serde_json::Value::Number(n)) => n.to_string(),
         _ => t.ssb_ui_page_unavailable().to_owned(),
@@ -441,6 +463,9 @@ fn PreviewPart<'a>(t: Cat, p: Pilot, preview: &'a Preview, manage: bool) -> impl
     html! {
         <Part id="ssb-preview" title={t.ssb_ui_page_preview()}>
             <Notice tone={tone} title={title} text={&summary} />
+            if let Some(imported) = &imported {
+                <p>{imported}</p>
+            }
             <Values items={&plan} />
             if !providers.is_empty() {
                 <Values items={&providers} />
@@ -637,6 +662,7 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                     let ended = matches!(unit.state.as_str(), "failed" | "cancelled");
                     let retry = manage && ended;
                     let reason = unit.error_message.as_deref().filter(|m| ended && !m.trim().is_empty());
+                    let skipped = unit.skipped_provider_unit_count;
                     <tr>
                         <td>
                             <CellLabel>{head[0]}</CellLabel>
@@ -651,6 +677,13 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                             <TonePill text={&unit.state} tone={unit_tone(&unit.state)} />
                             if let Some(reason) = reason {
                                 <p class={Muted}>{t.ssb_ui_page_unit_reason(reason)}</p>
+                            }
+                            if skipped > 0 && skipped == unit.provider_unit_count {
+                                <p class={Muted}>{t.ssb_ui_page_unit_skipped()}</p>
+                            } else if skipped > 0 {
+                                <p class={Muted}>
+                                    {t.ssb_ui_page_unit_partly_skipped(crate::text::cat::SsbUiPageUnitPartlySkipped { skipped, total: unit.provider_unit_count }).to_string()}
+                                </p>
                             }
                         </td>
                         <td>

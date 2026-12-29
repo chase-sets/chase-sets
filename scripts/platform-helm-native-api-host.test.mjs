@@ -63,8 +63,10 @@ const withApi = (values, change) => ({
 const crates = {
   checkout: "bounded-contexts/checkout/features/sessions/api/checkout-api",
   collections: "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  "commercial-terms": "bounded-contexts/commercial-terms/features/home/api/commercial-terms-api",
   discovery: "bounded-contexts/discovery/features/item-detail/api/discovery-api",
   inventory: "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
+  marketplace: "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   notifications: "bounded-contexts/notifications/features/notification-center/api/notifications-api",
   ordering: "bounded-contexts/ordering/features/orders/api/ordering-api",
   payments: "bounded-contexts/payments/features/payments/api/payments-api",

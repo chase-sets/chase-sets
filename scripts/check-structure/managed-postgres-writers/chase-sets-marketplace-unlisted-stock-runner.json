@@ -5,7 +5,7 @@
   "consumers": {
     "examples/marketplace_unlisted_stock_runner_parity.rs": "a14f4008373003ca6a29f196c9dba41eb003e949757df808576dadaac16ce9f0",
     "src/lib.rs": "e158c669a7baa7bd9a6de59e4fe59c18faa74424960cbfa7d1af290098c67967",
-    "src/postgres.rs": "48ffc46ce3920fcc213d66233e51cee3eb50d3248b9cc9a53b09a4f9d2a2149a",
-    "src/tests.rs": "62f456d359bb1cd5762beb3a1fc44c7e0665bf553be54c4fae8d50af672219b4"
+    "src/postgres.rs": "ce38fc4c6d547439faf920842c29c0112dd8e106c11572317b07ba59ef652f6e",
+    "src/tests.rs": "0b8efb86dcc40c93ce6b1fa486c60fb90d2613174cdced59bae1512c7243e494"
   }
 }

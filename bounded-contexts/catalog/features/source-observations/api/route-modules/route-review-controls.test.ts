@@ -13,6 +13,8 @@ import { localizedTextMapFromEnglish } from "@chase-sets/localization";
 import { sourceObservationListItem } from "../../ui/primary-workbench-test-fixtures";
 import { sourceObservationEvidenceFor } from "../admin/source-observation-evidence-read";
 
+const tcgdexPicture = "https://assets.tcgdex.net/en/base/base1/43/high.webp";
+
 describe("source observation routes: review and control-plane reads", () => {
   it.each([0, 4])(
     "forwards promote version %s, reason, resolutions and audit context unchanged",
@@ -565,6 +567,31 @@ describe("source observation routes: review and control-plane reads", () => {
       },
     });
     expect(getSourceObservationDetail).toHaveBeenCalledWith("obs_1");
+  });
+
+  it.each([
+    ["the first on a known picture host", "tcgdex", ["https://synthetic.invalid/1.png", tcgdexPicture], tcgdexPicture],
+    ["none on another provider's host", "lorcast", [tcgdexPicture], null],
+    ["none at TCGplayer", "tcgplayer", ["https://tcgplayer-cdn.tcgplayer.com/product/1_200w.jpg"], null],
+    ["none of a list that holds no address", "tcgdex", [7], null],
+    ["none of what is no list", "tcgdex", tcgdexPicture, null],
+    ["none of a record without pictures", "tcgdex", undefined, null],
+  ])("names the picture a page may show: %s", async (_what, provider_key, imageUrls, picture_url) => {
+    const normalized = { kind: "pokemon-card", name: "Synthetic", imageUrls };
+    const services = {
+      getSourceObservationDetail: vi.fn(async () => ({ provider_key, normalized, source_payload: {} })),
+    };
+    const app = buildApp(services as unknown as SourceObservationRouteServices);
+
+    const body = await (await app.request("/source-observations/obs_1")).json();
+
+    // The record itself stays as the provider gave it.
+    expect(body).toEqual({
+      provider_key,
+      normalized: JSON.parse(JSON.stringify(normalized)),
+      source_payload: {},
+      picture_url,
+    });
   });
 
   it("composes a Source Observation's evidence sheet for the actor and answers 404 for an unknown one", async () => {

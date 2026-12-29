@@ -1,6 +1,9 @@
 //! The rows that answer a page of requests, each read once for all of them.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    num::ParseIntError,
+};
 
 pub use chase_sets_projection_runner::postgres::Error;
 use chase_sets_projection_runner::{
@@ -85,7 +88,7 @@ const RATES: &str = "SELECT policy_key, document_id,
 /// Commercial Terms has no row for the account yet.
 const NO_ACCOUNT: Refused = Refused("account-terms");
 /// The schedule or an agreement of the account's own states a share that is no
-/// whole number.
+/// whole number, or too large for one of PostgreSQL's.
 const NO_SHARE: Refused = Refused("fee-document");
 
 /// `createEconomicsRuntime`'s `resolve` of each request at `at`, a time of whole
@@ -192,13 +195,21 @@ async fn read(
         }
     }
     for (id, key) in agreed {
-        if !found.accounts.contains_key(id) {
-            waiting.insert(id.clone(), NO_ACCOUNT);
-        } else if unread.contains(&key) || unread.contains(SCHEDULE_KEY) {
-            waiting.insert(id.clone(), NO_SHARE);
+        let is_unread = unread.contains(&key) || unread.contains(SCHEDULE_KEY);
+        if let Some(refused) = wait(found.accounts.get(id), is_unread) {
+            waiting.insert(id.clone(), refused);
         }
     }
     Ok((found, waiting))
+}
+
+/// What an account's terms wait for, if a document they come from `is_unread`. Those of
+/// one that does not sell wait for nothing.
+fn wait(account: Option<&Account>, is_unread: bool) -> Option<Refused> {
+    match account {
+        None => Some(NO_ACCOUNT),
+        Some(own) => (is_unread && own.sells()).then_some(NO_SHARE),
+    }
 }
 
 /// What the requests name, each once.
@@ -282,13 +293,16 @@ fn account(row: &Row) -> Result<Account, Error> {
     })
 }
 
-/// None when a share is no whole number.
+/// A share as it is stored, which has to fit PostgreSQL's `integer`.
+fn share(stated: Option<&str>) -> std::result::Result<Option<i64>, ParseIntError> {
+    stated
+        .map(|text| text.parse::<i32>().map(i64::from))
+        .transpose()
+}
+
+/// None when a share cannot be read.
 fn rates(row: &Row) -> Result<Option<Rates>, Error> {
-    let share = |at| -> Result<_, Error> {
-        let stated: Option<String> = column(row, at)?;
-        Ok(stated.map(|text| text.parse()).transpose())
-    };
-    let (Ok(fee), Ok(shipping)) = (share(2)?, share(5)?) else {
+    let (Ok(fee), Ok(shipping)) = (share(column(row, 2)?), share(column(row, 5)?)) else {
         return Ok(None);
     };
     Ok(Some(Rates {
@@ -298,4 +312,37 @@ fn rates(row: &Row) -> Result<Option<Rates>, Error> {
         marketplace_sales_fee_cap_amount: column(row, 4)?,
         shipping_allowance_percentage_bps: shipping,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_account_that_sells_waits_for_a_document() {
+        let account = |status: &str, account_type: &str| Account {
+            account_type: account_type.to_owned(),
+            status: status.to_owned(),
+            founders_window_started_at: None,
+            founders_window_ends_at: None,
+        };
+        for is_unread in [false, true] {
+            assert_eq!(wait(None, is_unread), Some(NO_ACCOUNT));
+            let sells = account("active", "business");
+            assert_eq!(wait(Some(&sells), is_unread), is_unread.then_some(NO_SHARE));
+            for (status, account_type) in [("suspended", "business"), ("active", "")] {
+                assert_eq!(wait(Some(&account(status, account_type)), is_unread), None);
+            }
+        }
+    }
+
+    #[test]
+    fn a_share_is_an_integer_of_postgresql() {
+        assert_eq!(share(None), Ok(None));
+        assert_eq!(share(Some("950")), Ok(Some(950)));
+        assert_eq!(share(Some("2147483647")), Ok(Some(2_147_483_647)));
+        for unreadable in ["x", "", "9.5", "2147483648", "99999999999999999999"] {
+            assert!(share(Some(unreadable)).is_err(), "{unreadable}");
+        }
+    }
 }

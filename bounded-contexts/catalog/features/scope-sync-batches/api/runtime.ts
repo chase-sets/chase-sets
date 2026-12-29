@@ -11,6 +11,7 @@ import type { CatalogSyncRun, SourceObservationIntegrationJob } from "../../sour
 import { cardRequestProductLine } from "../../source-observations/api/providers/tcgplayer/sealed-request-coordinates";
 import type { IntegrationJobServices } from "../../source-observations/api/source-observation-runtime-contracts";
 import { catalogScopesHoldConflictedMergeCandidates } from "../../source-observations/read-model/queries";
+import { countCatalogSyncScopesAlreadyImported } from "../../source-observations/api/source-observation-settled-sync-units";
 import type {
   ScopeSyncBatchBudget,
   ScopeSyncBatchPlannedScope,
@@ -58,17 +59,38 @@ export function createScopeSyncBatchRuntime(deps: {
   async function preview(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchPreview> {
-    return (await planner.resolve(input)).preview;
+    const { preview: planned, plans } = await planner.resolve(input);
+    return {
+      ...planned,
+      alreadyImportedScopes: await countCatalogSyncScopesAlreadyImported(
+        deps.db,
+        plans.map((plan) => plan.participationPreview),
+      ),
+    };
   }
 
   async function confirm(input: {
     selection: ScopeSyncBatchSelection;
     budget?: Partial<ScopeSyncBatchBudget> | null;
+    importAgain?: boolean;
+    /** When the confirmed preview was made (its `resolvedAt`). Needed to import again. */
+    previewedAt?: string;
     planFingerprint: string;
     context: EventStoreContext;
   }): Promise<ScopeSyncBatchSnapshot> {
+    if (input.importAgain) {
+      const { planFingerprint, previewedAt, context } = input;
+      if (!previewedAt || !deps.counts) throw new Error("Importing again needs its preview's time and a reservation.");
+      // Before planning, so a repeated confirm is answered even when the plan has changed since. The reservation
+      // looks again under its lock, which is what stops two confirms at the same moment.
+      const started = await store.findImportingAgain({ planFingerprint, previewedAt, context });
+      if (started) return started;
+      const current = await confirmation.resolveConfirmation(input);
+      return create({ ...current, preview: { ...current.preview, confirmedPreviewAt: previewedAt } }, context);
+    }
     const current = await confirmation.resolveConfirmation(input);
     const hasRefresh = current.plans.some((plan) =>
       plan.participationPreview.units.some(
@@ -85,11 +107,18 @@ export function createScopeSyncBatchRuntime(deps: {
       : await store.findCompletedByFingerprint(current.preview.planFingerprint, input.context);
     if (settled && (await remainsSettled(settled, input.context)) && !(await holdsRecheckableConflicts(current.plans)))
       return settled;
+    return create(current, input.context);
+  }
+
+  function create(
+    current: Awaited<ReturnType<typeof confirmation.resolveConfirmation>>,
+    context: EventStoreContext,
+  ): Promise<ScopeSyncBatchSnapshot> {
     return (deps.counts?.reserveBatch ?? store.create)({
       batchId: createId("job"),
       preview: current.preview,
       plans: current.plans,
-      context: input.context,
+      context,
     });
   }
 

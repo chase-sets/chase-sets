@@ -116,6 +116,22 @@ export function parseSelectedOptionsInput(value: unknown): InventorySelectedOpti
   return [];
 }
 
+/** The options stored on a row. One that cannot be read is left out, so the row and the others are still told. */
+export function readStoredSelectedOptions(value: unknown): InventorySelectedOptionEntry[] {
+  return Array.isArray(value) ? parseSelectedOptionsInput(value) : [];
+}
+
+/** What a stored product schema says; null when the schema can't be read. */
+export function readStoredSchema<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    // These reads only use stored values, so a wrong shape is the one way they raise a TypeError.
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
 export function createInventoryProductDescriptor(
   input: Readonly<{
     catalogItemId: string;

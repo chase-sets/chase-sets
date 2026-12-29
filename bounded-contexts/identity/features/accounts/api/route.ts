@@ -1,3 +1,4 @@
+import { actsAsPlatformAdmin } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import { submitAccountManagement } from "../../account-management/api/route-support";
@@ -6,7 +7,6 @@ import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { parseAccountId } from "@chase-sets/primitives/typed-ids";
 import { accountEnforcementReasonCodes, accountEnforcementReversalReasonCodes } from "@chase-sets/event-core";
 import type { IdentityApiEnv } from "../../../api";
-import { PLATFORM_ADMIN_ROLE_KEY } from "../../../support/runtime-support/common";
 import { accountBadgeKeys, type AccountBadgeKey } from "../domain/domain";
 import { AccountProfileFieldError } from "../domain/errors";
 import { DisplayNameRejectedError } from "../domain/display-name-safeguard";
@@ -22,11 +22,11 @@ function readAccountBadgeKey(value: unknown): AccountBadgeKey | null {
 }
 
 function canManageAccount(actor: IdentityApiEnv["Variables"]["actor"], accountId: string) {
-  return actor?.roleKey === PLATFORM_ADMIN_ROLE_KEY || actor?.accountId === accountId;
+  return actsAsPlatformAdmin(actor) || actor?.accountId === accountId;
 }
 
 function isPlatformAdmin(actor: IdentityApiEnv["Variables"]["actor"]) {
-  return actor?.roleKey === PLATFORM_ADMIN_ROLE_KEY;
+  return actsAsPlatformAdmin(actor);
 }
 
 function forbidden() {
@@ -267,7 +267,7 @@ export function accountRoutes(services: AccountServices, accountManagement?: Acc
   app.get("/", async (c) => {
     const actor = c.var.actor;
     const { search, status, limit, offset } = c.req.query();
-    if (actor && actor.roleKey !== PLATFORM_ADMIN_ROLE_KEY) {
+    if (actor && !actsAsPlatformAdmin(actor)) {
       const account = await services.getAccountForRead(actor.accountId);
       const items = account ? [account] : [];
       return c.json({ items, total: items.length, count: items.length });

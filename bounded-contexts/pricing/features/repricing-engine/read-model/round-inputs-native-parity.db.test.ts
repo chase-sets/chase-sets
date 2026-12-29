@@ -6,6 +6,7 @@ import {
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
+import { createPolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { module as inventoryModule } from "@chase-sets/inventory";
 import { createInventoryChannelSkuNameReader } from "@chase-sets/inventory/server";
 import { expect, it, vi } from "vitest";
@@ -13,6 +14,7 @@ import { addRows, databaseFixture, pricingLogins, withNativeExample } from "../.
 import { every } from "../../../tests/native-parity";
 import { createOpeningPriceServices, type OpeningPrice, type UnlistedStock } from "../api/opening-prices";
 import { createEconomicsServices } from "../../economics/api/services";
+import { TermsNotRecordedError } from "../../economics/domain/recorded-terms";
 import type { EconomicsResolution } from "../../economics/domain/resolution";
 import type { DemandCurveWithPoints } from "../../market-estimates/read-model/demand-curve-queries";
 import type { ShippingThresholdTrace } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
@@ -75,6 +77,9 @@ type Unlisted = Readonly<{ seller: string; stock: readonly UnlistedStock[] }>;
 const priced = ({ listings }: Inputs): ReadonlySet<string> =>
   new Set(listings.filter((own) => own.economics?.availability === "resolved").map((own) => own.sellerAccountId));
 
+/** What refuses all requests of a page whose own time is before that of its policy, which a rule may not need. */
+const NO_POLICY = "policy-not-yet-effective";
+
 /** The Economics the TypeScript has, and by its stock why a listing has none that the native loader takes. */
 function economicsOf(
   pricing: PgTransactionalPool,
@@ -99,7 +104,7 @@ function economicsOf(
         [request.accountId],
       );
       if (resolution && rows.length > 0) return resolution;
-      unresolved.set(request.inventoryItemId!, resolution ? "account-terms" : "policy-not-yet-effective");
+      unresolved.set(request.inventoryItemId!, resolution ? "account-terms" : NO_POLICY);
       return { kind: "unavailable", facts: {} } as EconomicsResolution;
     },
   };
@@ -107,8 +112,8 @@ function economicsOf(
 }
 
 /**
- * What a seller's stock would be listed at, by the TypeScript services, or the reason a page has to wait: its policy
- * can not price an item yet, or its round has no plan.
+ * What a seller's stock would be listed at, by the TypeScript services, or the reason a page has to wait: Commercial
+ * Terms has not recorded what the seller is charged, its policy can not price an item yet, or its round has no plan.
  */
 async function incumbentOpening(
   { capturedAt, policy, policies }: MarketPage,
@@ -117,11 +122,25 @@ async function incumbentOpening(
   terms: PgQueryable,
   sellerMarketNames: OwnMarketNamesReader,
 ): Promise<readonly OpeningPrice[] | string> {
-  const { economics, unresolved } = economicsOf(pricing, terms);
+  const eventStore = createPostgresEventStore({ pool: pricing });
+  const { resolveFromRecordedTerms } = createEconomicsServices({
+    eventStore,
+    db: pricing,
+    policies: createPolicyRuntime({ eventStore, db: pricing }),
+    commercialTermsResolver: createCommercialTermsResolver({ db: terms }),
+    channelConnectionIdentityReader: { resolve: async () => null },
+  });
+  let refused: string | undefined;
   unmatched.clear();
   const { priceUnlistedStock } = createOpeningPriceServices({
     db: pricing,
-    economics,
+    economics: {
+      resolveFromRecordedTerms: (request) =>
+        resolveFromRecordedTerms(request).catch((error: unknown) => {
+          if (!(error instanceof TermsNotRecordedError)) refused = NO_POLICY;
+          throw error;
+        }),
+    },
     resolvePolicy: async () => policy,
     resolveSellerMarketPolicies: async () => policies,
     sellerMarketNames,
@@ -130,9 +149,10 @@ async function incumbentOpening(
   vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(capturedAt) });
   try {
     const prices = await priceUnlistedStock({ sellerAccountId: seller, items: stock });
-    return unmatched.size > 0 ? "match" : ([...unresolved.values()][0] ?? prices);
+    if (unmatched.size > 0) return "match";
+    return "waitsFor" in prices ? prices.waitsFor : prices;
   } catch {
-    return unmatched.size > 0 ? "match" : ([...unresolved.values()][0] ?? "plan");
+    return unmatched.size > 0 ? "match" : (refused ?? "plan");
   } finally {
     vi.useRealTimers();
   }
@@ -371,7 +391,7 @@ it.skipIf(!fixture)(
         };
 
         /** What each stored seller's stock opens at, or why the native loader waits. */
-        const opened = async (own: MarketPage, seed: number, name: string) => {
+        const opened = async (own: MarketPage, seed: number, name: string, forOneReason = false) => {
           const [page, opening] = unlisted(own, seed);
           await store(page, pricing, inventory);
           const { capturedAt, policy, policies } = page;
@@ -383,7 +403,7 @@ it.skipIf(!fixture)(
           const theirs = await incumbentOpening(page, opening, pricing, terms, names);
           if (typeof theirs === "string") {
             // Of several reasons to wait, each side names the first it finds.
-            expect(answer, name).toEqual({ withheld: expect.any(String) as string });
+            expect(answer, name).toEqual({ withheld: forOneReason ? theirs : (expect.any(String) as string) });
             return [`waits for ${answer.withheld}`];
           }
           // An answer of another kind says what stopped the pass.
@@ -534,6 +554,20 @@ it.skipIf(!fixture)(
         await terms.query("DELETE FROM commercial_terms_account_pages");
         const unpriced = await agreed(full!, "A page of sellers of unknown terms");
         expect(unpriced.flatMap(({ inputs }) => [...priced(inputs)])).toEqual([]);
+        /** Why both runtimes wait with the prices of some stock of a page, each seller of which has some. */
+        const stockWaits = async (name: string) => {
+          const said = new Set<string>();
+          for (let seed = 0; seed < listed.length; seed++)
+            for (const outcome of await opened(full!, seed, `Stock ${seed} ${name}`, true)) said.add(outcome);
+          return [...said].filter((outcome) => outcome.startsWith("waits for "));
+        };
+        expect(await stockWaits("of sellers of unknown terms")).toEqual(["waits for account-terms"]);
+        await storeTerms(terms);
+        await terms.query(
+          'UPDATE platform_policy_documents SET value = value || \'{"shippingAllowancePercentageBps":"x"}\'',
+        );
+        expect(await stockWaits("of sellers whose fees cannot be read")).toEqual(["waits for fee-document"]);
+        await terms.query("DELETE FROM commercial_terms_account_pages");
         // The whole page waits where Commercial Terms cannot be read, but only when it asks for Economics.
         await terms.query("ALTER TABLE commercial_terms_account_pages RENAME TO gone");
         expect(await native(full!)).toBe("Source");

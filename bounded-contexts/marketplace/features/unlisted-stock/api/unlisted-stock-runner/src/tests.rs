@@ -134,9 +134,9 @@ fn the_job_is_the_incumbent_text() {
         ),
         (
             RUNTIME_TS,
-            "  async function run(): Promise<number> {",
+            "  async function run(onWait:",
             "  return { read, listReviewItems,",
-            0xaa64_7035_7477_1686,
+            0x2409_a327_3623_738b,
         ),
         (
             QUERIES_TS,

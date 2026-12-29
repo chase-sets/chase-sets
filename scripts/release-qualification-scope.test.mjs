@@ -605,12 +605,6 @@ describe("reviewed-ruling applicability schema", () => {
         rationale:
           "Import-to-promotion admin UI renders the import workflow; the import mutations live under the registered source-observations api surface.",
       },
-      {
-        pattern: "^scripts\\/provider-object-disposition\\/browser-boundary\\/bootstrap\\.mjs$",
-        expectedClass: "not_applicable",
-        rationale:
-          "Memory-only browser bootstrap under parent-only exact GET; no persistent seed, import, reconciliation or environment mutation.",
-      },
     ]);
     expect(Object.isFrozen(rulings)).toBe(true);
     for (const entry of rulings) {
@@ -1064,9 +1058,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       // The native runner that asks what became of a payment added sixteen, all persistent, and the one that asks
       // what became of a wallet funding seven.
       // Pricing's server entry point left when it stopped exporting a browser test's price seed.
-      discovered: 218,
-      persistentCount: 214,
-      ruledCount: 4,
+      // The provider browser boundary's two bootstrap scripts, one persistent and one ruled, left with it.
+      discovered: 216,
+      persistentCount: 213,
+      ruledCount: 3,
     });
   });
 
@@ -1089,10 +1084,9 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
     }
   });
 
-  it("pins both browser bootstrap callers and discriminates the exact inventory ruling", () => {
-    const bootstrap = "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs";
-    const controls = "scripts/provider-object-disposition/browser-boundary/bootstrap-controls.mjs";
-    const adjacent = "scripts/provider-object-disposition/browser-boundary/SYNTHETIC-bootstrap.mjs";
+  it("applies an exact inventory ruling to its own file only", () => {
+    const bootstrap = "scripts/browser-e2e-bootstrap-observation.mjs";
+    const adjacent = "scripts/SYNTHETIC-browser-e2e-bootstrap-observation.mjs";
     const classify = (filePath, readFileAt = realReadFileAt) =>
       classifyReleaseQualificationScope({
         base: DUMMY_BASE,
@@ -1107,11 +1101,10 @@ describe("caller inventory (seed/bootstrap/import/reconciliation) — issue #583
       const expected = entries.find((entry) => entry.pattern.test(filePath))?.expectedClass ?? "persistent_required";
       return record.class === expected || record.class === "persistent_required";
     };
-    expect(discovered).toEqual(expect.arrayContaining([bootstrap, controls]));
+    expect(discovered).toContain(bootstrap);
     const record = classify(bootstrap);
     expect(record.class).toBe("not_applicable");
-    expect(classify(controls).class).toBe("persistent_required");
-    expect(rulings.some((entry) => entry.pattern.test(controls))).toBe(false);
+    expect(rulings.some((entry) => entry.pattern.test(adjacent))).toBe(false);
     expect(meetsInventory(bootstrap, record)).toBe(true);
     expect(
       meetsInventory(
@@ -1337,7 +1330,6 @@ describe("registration contract drift (fail-closed registration)", () => {
   });
 
   it("registers every workflow, action, deployable, and infrastructure directory", () => {
-    expect(releaseQualificationScopeRegistry.workflows["browser-boundary-timeout-verifier.yml"]).toBe("ci");
     const tracked = execFileSync("git", ["ls-files"], {
       cwd: repoRoot,
       encoding: "utf8",
@@ -1520,7 +1512,7 @@ describe("git plumbing", () => {
       "scripts/stripe-money-smoke-test.mjs",
       "scripts/ops.mjs",
       "scripts/rollback-readiness.mjs",
-      "scripts/staging-mixed-version-wake-drill.mjs",
+      "scripts/staging-wake-drills.mjs",
       "scripts/platform-kubernetes-deployment.mjs",
     ]) {
       expect(references.has(scriptPath), `${scriptPath} must be release-referenced`).toBe(true);

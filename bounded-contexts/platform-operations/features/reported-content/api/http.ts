@@ -2,6 +2,12 @@ import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import {
+  OPERATOR_ACTION_ID_HEADER,
+  OPERATOR_ACTION_SEEN_HEADER,
+  readOperatorActionId,
+  readSeenAction,
+} from "../../../support/runtime-support/operator-action";
+import {
   isReportedContentModerationAction,
   ReportedContentActionRejectedError,
   type ReportedContentActionRejectionCode,
@@ -93,12 +99,19 @@ function rejectionMessage(code: ReportedContentActionRejectionCode): string {
       return t("experience.api.reported.content.action.rejected.targetDisposed");
     case "invalid-listing-removal-directive":
       return t("experience.api.reported.content.action.rejected.invalidListingRemovalDirective");
+    case "action-id-reused":
+      return t("experience.api.reported.content.action.rejected.actionIdReused");
+    case "action-outdated":
+      return t("experience.api.reported.content.action.rejected.actionOutdated");
   }
 }
 
 /** The bounded code and its sentence are the whole explanation; request text is never echoed. */
-function rejected({ code }: ReportedContentActionRejectedError) {
-  return { error: { code: "validation_failed", reason: code, message: rejectionMessage(code) } };
+function rejected({ code: reason }: ReportedContentActionRejectedError) {
+  // The page tells this one with who took the latest action, so it has a code of its own.
+  const outdated = reason === "action-outdated";
+  const error = { code: outdated ? "action_outdated" : "validation_failed", reason, message: rejectionMessage(reason) };
+  return [{ error }, outdated ? 409 : 400] as const;
 }
 
 export function createReportedContentRoutes(services: ReportedContentServices) {
@@ -165,8 +178,13 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
 
     try {
       const body = parseActionBody(await c.req.json().catch(() => null));
+      const actionId = readOperatorActionId(c.req.header(OPERATOR_ACTION_ID_HEADER), "rca");
+      const seen = readSeenAction(c.req.header(OPERATOR_ACTION_SEEN_HEADER));
+      if (actionId === null || seen === null) throw new ReportedContentActionRejectedError("invalid-request");
       const result = await services.recordModerationAction(
         {
+          actionId,
+          seen,
           targetType: c.req.param("targetType"),
           targetId: c.req.param("targetId"),
           action: body.action,
@@ -177,7 +195,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
       );
       return c.json({ id: result.actionId, recordedAt: result.recordedAt });
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError) return c.json(rejected(error), 400);
+      if (error instanceof ReportedContentActionRejectedError) return c.json(...rejected(error));
       throw error;
     }
   });
@@ -199,7 +217,7 @@ export function createReportedContentRoutes(services: ReportedContentServices) {
         ),
       );
     } catch (error) {
-      if (error instanceof ReportedContentActionRejectedError) return c.json(rejected(error), 400);
+      if (error instanceof ReportedContentActionRejectedError) return c.json(...rejected(error));
       throw error;
     }
   });

@@ -3,7 +3,7 @@ import { browserPayloadDigest, type OperationUnit } from "../domain/operation-pr
 import { createTcgplayerShipWithoutTrackingExecutor } from "../domain/tcgplayer-ship-without-tracking-executor";
 import type { ShipWithoutTrackingPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
 
-const payload: ShipWithoutTrackingPayload = {
+const payload = {
   kind: "ship-without-tracking",
   version: 1,
   connectionId: "connection_synthetic",
@@ -14,10 +14,16 @@ const payload: ShipWithoutTrackingPayload = {
   labelReference: "label_synthetic",
   attemptKey: "attempt_synthetic",
   shippedMessage: null,
+} as const satisfies ShipWithoutTrackingPayload;
+const publicUrl = "https://track.easypost.com/track/v1/trk_1";
+const withMessage: ShipWithoutTrackingPayload = {
+  ...payload,
+  version: 2,
+  publicUrl,
+  shippedMessage: `Track: ${publicUrl}`,
 };
 
-async function unit(overrides: Partial<ShipWithoutTrackingPayload> = {}): Promise<OperationUnit> {
-  const next = { ...payload, ...overrides };
+async function unit(next: ShipWithoutTrackingPayload = payload): Promise<OperationUnit> {
   const digest = await browserPayloadDigest(next);
   const now = Date.now();
   return {
@@ -61,11 +67,19 @@ const detail = (status: string, rows: readonly object[] = []) =>
 const ready = () => detail("Ready to Ship");
 const shipped = () => detail("Shipped - In Transit", [{ carrier: "Unknown", status: "No Tracking Number" }]);
 
-async function run(current: OperationUnit, responses: { before: Response; write?: Response; after?: Response }) {
+async function run(
+  current: OperationUnit,
+  responses: { before: Response; write?: Response; after?: Response; seller?: Response; message?: Response },
+  messageAccess: "granted" | "required" = "granted",
+) {
   let details = 0;
   let writes = 0;
+  const messages: unknown[] = [];
   const executor = createTcgplayerShipWithoutTrackingExecutor({
     providerOrigin: "https://order-management-api.tcgplayer.com",
+    sellerOrigin: "https://sp-api.tcgplayer.com",
+    messageOrigin: "https://messages-api.tcgplayer.com",
+    messageAccess: async () => messageAccess,
     clock: { now: () => Date.now() },
   });
   const result = await executor.dispatchOnce(current, AbortSignal.timeout(5_000), undefined, undefined, undefined, {
@@ -81,8 +95,14 @@ async function run(current: OperationUnit, responses: { before: Response; write?
       if (!responses.write) throw new Error("lost-response");
       return responses.write;
     },
+    seller: async () => responses.seller ?? Response.json({ seller: { sellerKey: "seller_synthetic" } }),
+    message: async (build) => {
+      messages.push(await build().json());
+      if (!responses.message) throw new Error("lost-response");
+      return responses.message;
+    },
   });
-  return { result, details, writes, executor };
+  return { result, details, writes, messages, executor };
 }
 
 function expectLetterMessageDisabled(value: Awaited<ReturnType<typeof run>>) {
@@ -142,6 +162,80 @@ describe("tcgplayer ship-without-tracking executor", () => {
     });
     expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "disabled" });
     expectLetterMessageDisabled(value);
+  });
+
+  it("sends the buyer the message once, after the letter shows as shipped without tracking", async () => {
+    const value = await run(await unit(withMessage), {
+      before: ready(),
+      write: new Response(null, { status: 200 }),
+      after: shipped(),
+      message: new Response(null, { status: 200 }),
+    });
+    expect(value.writes).toBe(1);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message: "sent" });
+    expect(value.messages).toEqual([
+      {
+        sellerKey: "seller_synthetic",
+        subjectId: 2,
+        messageBody: `Track: ${publicUrl}`,
+        associationType: "SellerOrder",
+        associationValue: "order_synthetic",
+      },
+    ]);
+  });
+
+  it.each([
+    ["the letter already shows as shipped without tracking", shipped(), "sent", 1],
+    ["the order shipped another way", detail("Shipped - In Transit", [{ carrier: "USPS" }]), "message-not-sent", 0],
+    ["the order shows a tracking entry only", detail("Ready to Ship", [{ carrier: "USPS" }]), "message-not-sent", 0],
+  ])("without writing, when %s", async (_name, before, message, sent) => {
+    const value = await run(await unit(withMessage), { before, message: new Response(null, { status: 200 }) });
+    expect(value.writes).toBe(0);
+    expect(value.result.outcomes[0]?.outcome).toEqual({ kind: "applied", message });
+    expect(value.messages).toHaveLength(sent);
+  });
+
+  it("sends no message when the letter is not confirmed, refused or never answered", async () => {
+    for (const responses of [
+      { before: ready(), write: new Response(null, { status: 200 }), after: ready() },
+      { before: ready(), write: new Response(null, { status: 400 }), after: ready() },
+      { before: ready(), write: new Response(null, { status: 500 }) },
+      { before: ready() },
+    ]) {
+      const value = await run(await unit(withMessage), { ...responses, message: new Response(null, { status: 200 }) });
+      expect(value.result.outcomes[0]?.outcome.kind).not.toBe("applied");
+      expect(value.messages).toEqual([]);
+    }
+  });
+
+  it("keeps the letter shipped whatever happens to its message, and sends that once at most", async () => {
+    const applied = () => ({ before: ready(), write: new Response(null, { status: 200 }), after: shipped() });
+    const result = async (
+      letter: ShipWithoutTrackingPayload,
+      more: { seller?: Response; message?: Response } = {},
+      access: "granted" | "required" = "granted",
+    ) => {
+      const value = await run(await unit(letter), { ...applied(), ...more }, access);
+      return [value.result.outcomes[0]?.outcome, value.messages.length];
+    };
+    const outcome = (message: string) => ({ kind: "applied", message });
+    expect(await result(withMessage)).toEqual([outcome("message-unconfirmed"), 1]);
+    expect(await result(withMessage, { message: new Response(null, { status: 500 }) })).toEqual([
+      outcome("message-unconfirmed"),
+      1,
+    ]);
+    expect(await result(withMessage, { seller: new Response(null, { status: 401 }) })).toEqual([
+      outcome("message-not-sent"),
+      0,
+    ]);
+    expect(await result(withMessage, {}, "required")).toEqual([outcome("message-not-sent"), 0]);
+    expect(await result({ ...withMessage, shippedMessage: null } as ShipWithoutTrackingPayload)).toEqual([
+      outcome("disabled"),
+      0,
+    ]);
+    expect(
+      await result({ ...withMessage, publicUrl: null, shippedMessage: null } as ShipWithoutTrackingPayload),
+    ).toEqual([outcome("tracking-url-unavailable"), 0]);
   });
 
   it("never retries a lost response", async () => {

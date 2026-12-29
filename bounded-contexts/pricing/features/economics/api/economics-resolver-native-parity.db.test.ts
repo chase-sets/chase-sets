@@ -342,16 +342,33 @@ it.skipIf(!fixture)(
         native: refused("account-terms", [agreed]),
         incumbent: "resolved,unavailable",
       });
-      const noNumber = (share: string) => `UPDATE platform_policy_documents SET value = '{"${share}":"x"}'`;
+      const noNumber = (share: string, stated = "x") =>
+        `UPDATE platform_policy_documents SET value = '{"${share}":"${stated}"}'`;
       for (const share of ["marketplaceSalesFeePercentageBps", "shippingAllowancePercentageBps"])
         expect(await once(terms, `${noNumber(share)} WHERE policy_key = '${agreementKey(agreed)}'`)).toEqual({
           native: refused("fee-document", [agreed]),
           incumbent: "resolved,unavailable",
         });
-      expect(await once(terms, noNumber("marketplaceSalesFeePercentageBps"))).toEqual({
-        native: refused("fee-document"),
-        incumbent: "unavailable",
-      });
+      // One that no integer of PostgreSQL holds is no number either.
+      for (const stated of ["x", "2147483648"])
+        expect(await once(terms, noNumber("marketplaceSalesFeePercentageBps", stated))).toEqual({
+          native: refused("fee-document"),
+          incumbent: "unavailable",
+        });
+      // An account that does not sell has no terms, whatever its documents say.
+      const closed = await once(
+        terms,
+        `UPDATE commercial_terms_account_pages SET status = 'suspended' WHERE account_id = '${agreed}';
+          ${noNumber("marketplaceSalesFeePercentageBps")} WHERE policy_key = '${agreementKey(agreed)}'`,
+      );
+      expect(closed.incumbent).toBe("resolved,unavailable");
+      expect(closed.native).toEqual(
+        answers.map((own, index) =>
+          page.requests[index]!.account_id === agreed
+            ? expect.objectContaining({ resolution: expect.objectContaining({ kind: "unavailable" }) as unknown })
+            : own,
+        ),
+      );
       // The page waits for a table that is not there.
       expect(
         await once(

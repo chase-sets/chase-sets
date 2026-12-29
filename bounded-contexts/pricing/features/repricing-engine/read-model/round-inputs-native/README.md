@@ -50,7 +50,8 @@ the page (`Error::Handler`), since Pricing Health reads it whether or not a rule
 Stock that is not listed yet has no such gap in it: while one of its items cannot be
 priced as its policy asks, `opening_prices` gives no price at all and says why, with a code
 of these or `plan` for a round that has no plan. The caller comes back for the whole page.
-A seller whose policy needs Economics waits until Commercial Terms has their account.
+A seller whose policy needs Economics waits until Commercial Terms has their account and
+can read what they are charged, as the TypeScript has it (`waitsFor`).
 
 A policy prices its listings of one product together, so all of them are left out. None
 of them has been evaluated. The caller has to come back for them, and must not record

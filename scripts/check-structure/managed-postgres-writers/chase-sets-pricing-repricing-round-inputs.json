@@ -14,6 +14,6 @@
     "src/postgres/opening.rs": "e59ae982c75fc7306d036063ca28cb617230e6d0dba1f693a06e973eb387e7a1",
     "src/private_curve.rs": "d88f7f6f2890ae7897915bb2df61f55bbbf3780ded7a544c3dc94c816ee0ee94",
     "src/shipping.rs": "c23d5f32ea579e87f799fdc192a106abad8f26c615caa0b960dfb7ebf955cfc3",
-    "src/tests.rs": "95236db9a049e8e46ae1a8dc0233c1b9295edbf8c98d4846a0daed33dfe43e35"
+    "src/tests.rs": "39e67610aa64c89c845327aaa50484e1832366663f597452bd090e6dbaea0c34"
   }
 }

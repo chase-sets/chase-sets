@@ -1,6 +1,6 @@
 use crate::{
-    Cancelled, Convert, Decision, Fact, Kept, Place, REPLAY, Replay, Request as Asked, Stop,
-    cancelled, created,
+    Cancelled, Convert, DISPATCH_REPLAY, Decision, Fact, Group, Kept, Place, REPLAY, Replay,
+    Request as Asked, Stop, cancelled, created, dispatch,
     receipt::{Attempt, fingerprint},
     reservation,
     stock::{self, Held, Item, Stored},
@@ -55,33 +55,69 @@ const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.cu
 /// lists at a time.
 const STREAMS: usize = 250;
 
-pub async fn run_once(endpoints: Endpoints<'_>, owner: &str) -> Result<Receipt, Error> {
-    postgres::run_once(OrderReservations, endpoints, owner).await
+/// Every hold placed for or converted to one order, however many it has.
+const ORDER_HOLDS: &str = "SELECT DISTINCT stream_id
+     FROM event_store_events
+     WHERE tenant_id = $1
+       AND event_type IN ('inventory.hold.placed', 'inventory.hold.converted')
+       AND payload -> 'sourceRef' ->> 'orderId' = $2
+     ORDER BY stream_id";
+
+pub async fn run_once(
+    group: Group,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Receipt, Error> {
+    match group {
+        Group::Reservation => postgres::run_once(OrderReservations, endpoints, owner).await,
+        Group::Dispatch => postgres::run_once(OrderDispatches, endpoints, owner).await,
+    }
 }
 
 /// None means contention. The receipt is returned only once the drain and the
 /// lease release are confirmed (see the shared runner's `run_fenced`).
-pub async fn run_fenced(endpoints: Endpoints<'_>, owner: &str) -> Result<Option<Applied>, Error> {
-    postgres::run_fenced(OrderReservations, endpoints, owner).await
+pub async fn run_fenced(
+    group: Group,
+    endpoints: Endpoints<'_>,
+    owner: &str,
+) -> Result<Option<Applied>, Error> {
+    match group {
+        Group::Reservation => postgres::run_fenced(OrderReservations, endpoints, owner).await,
+        Group::Dispatch => postgres::run_fenced(OrderDispatches, endpoints, owner).await,
+    }
 }
 
 /// One leased step of the group's reset and replay (see the shared runner's
 /// `recover_fenced`).
 pub async fn recover_fenced(
+    group: Group,
     endpoints: Endpoints<'_>,
     owner: &str,
     request: Request,
 ) -> Result<Option<Recovered>, Error> {
-    postgres::recover_fenced(OrderReservations, endpoints, owner, request).await
+    match group {
+        Group::Reservation => {
+            postgres::recover_fenced(OrderReservations, endpoints, owner, request).await
+        }
+        Group::Dispatch => {
+            postgres::recover_fenced(OrderDispatches, endpoints, owner, request).await
+        }
+    }
 }
 
 /// An operator's retry of one blocked stream (see the shared runner's `retry_fenced`).
 pub async fn retry_fenced(
+    group: Group,
     endpoints: Endpoints<'_>,
     owner: &str,
     stream: &str,
 ) -> Result<Option<Retried>, Error> {
-    postgres::retry_fenced(OrderReservations, endpoints, owner, stream).await
+    match group {
+        Group::Reservation => {
+            postgres::retry_fenced(OrderReservations, endpoints, owner, stream).await
+        }
+        Group::Dispatch => postgres::retry_fenced(OrderDispatches, endpoints, owner, stream).await,
+    }
 }
 
 fn stopped(stop: Stop) -> Error {
@@ -128,6 +164,74 @@ impl Projection for OrderReservations {
         }
         Ok(())
     }
+}
+
+/// Public so the host's registry reads that this group signals.
+pub struct OrderDispatches;
+impl Projection for OrderDispatches {
+    const REPLAY: Replay = DISPATCH_REPLAY;
+    // context.json: replay-only. A replay finds each hold consumed already.
+    const RESET: Option<Reset> = Some(Reset::ReplayOnly);
+    // Registered as a projection whose handler appends, as the group above is.
+    const SIGNALS: bool = true;
+    const TERMINALS: Terminals = Terminals::Context("marketplace");
+    async fn apply(&self, handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
+        let Some(at) = dispatch::left(row).map_err(stopped)? else {
+            return Ok(());
+        };
+        let history = handler.source_prefix().await?;
+        let (order, seller) = dispatch::order(&history).map_err(stopped)?;
+        let mut context = handler.source_context().await?;
+        context.audit.for_account_id = seller.to_owned();
+        let holds = rows(handler, ORDER_HOLDS, &[&context.audit.tenant_id, &order]).await?;
+        for row in &holds {
+            let stream: String = column(row, 0)?;
+            consume(handler, &context, &stream, &at).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Ends one of a shipped order's holds and lowers its item's total with it, so
+/// what is available stays the same.
+async fn consume(
+    handler: &mut Handler<'_>,
+    context: &Context,
+    stream: &str,
+    at: &str,
+) -> Result<(), Error> {
+    // `inventoryHoldIdFromStreamId`: any other stream is passed over.
+    let id = stream.strip_prefix("inventory.hold-");
+    let Some(id) = id.filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
+    let seller = &context.audit.for_account_id;
+    let history = handler.target_stream(stream).await?;
+    let Some(leaving) = dispatch::leaving(&history, seller).map_err(stopped)? else {
+        return Ok(());
+    };
+    let tenant = &context.audit.tenant_id;
+    let stock = snapshot(handler, tenant, seller, leaving.item).await?;
+    // What is held is never more than there is, so this covers the total too.
+    let stock = stock.filter(|stock| stock.held >= leaving.quantity);
+    let stock = stock.ok_or(Error::Handler)?;
+    let writes = leaving.consume(id, at, stock.item.version, version(&history));
+    let events = writes
+        .each_ref()
+        .map(|write| [decided(write.event.clone())]);
+    let appends: Vec<_> = writes
+        .iter()
+        .zip(&events)
+        .map(|(write, events)| {
+            let append = Append {
+                stream: &write.stream,
+                loaded: write.loaded,
+                events,
+            };
+            (append, &write.metadata)
+        })
+        .collect();
+    handler.append_all_with(context, &appends).await
 }
 
 /// The context a receipt and what it covers are written with: the one its command
@@ -554,12 +658,13 @@ mod tests {
     }
 
     #[test]
-    fn it_signals_and_settles_on_marketplace() {
-        const { assert!(OrderReservations::SIGNALS && !OrderReservations::REACTION) }
-        assert_eq!(
-            OrderReservations::TERMINALS,
-            Terminals::Context("marketplace")
-        );
-        assert!(OrderReservations::STREAM_PREFIXES.is_empty());
+    fn both_signal_and_settle_on_marketplace() {
+        fn check<P: Projection>(_: P) {
+            const { assert!(P::SIGNALS && !P::REACTION) }
+            assert_eq!(P::TERMINALS, Terminals::Context("marketplace"));
+            assert!(P::STREAM_PREFIXES.is_empty());
+        }
+        check(OrderReservations);
+        check(OrderDispatches);
     }
 }

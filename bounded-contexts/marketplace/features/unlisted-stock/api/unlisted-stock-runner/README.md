@@ -51,11 +51,12 @@ the unit tests pin.
   sale, so a sale the database refuses leaves no
   `marketplace.listing.evidence-requirements-refreshed`. The incumbent stores that first.
 - A seller whose rules need the Economics of a listing waits until Commercial Terms has
-  their account. The review asks again every 30 seconds. Each time the worker logs an
-  error, "Native scheduled job item failed", with the seller as its `item` and
-  `prices-wait-account-terms` as its `errorCode`. The record normally follows the
-  account within seconds, so a wait that goes on needs somebody to look at Commercial
-  Terms.
+  their account and can read what they are charged. The review asks again every 30
+  seconds, and the job's run counts as completed. Each time the worker logs an error with
+  the seller as its `item` and `prices-wait-account-terms` or `prices-wait-fee-document`
+  as its `errorCode`, as the incumbent does. Its message is "Native scheduled job item
+  failed". The record normally follows the account within seconds, so a wait that goes on
+  needs somebody to look at Commercial Terms.
 - A review that does not say who confirmed it waits, and none of its tries is counted.
 - No aggregate snapshot is read or stored. A snapshot is a cache.
 
@@ -69,10 +70,11 @@ schedule, the row count of every table, and the notices that wake those who foll
 
 Its cases include prices by rules and by the market, prices the seller typed or left out,
 501 items, two sellers, each refusal the job can come to, a seller Commercial Terms does
-not have, what the database refuses for now and for good, drafts that are changed before
-they go on sale, a page that takes several passes, a worker that dies while it makes a
-draft and while it publishes one, a lease taken over, a second worker of either runtime,
-both runtimes at the same items at once, and a review handed back in the middle.
+not have, one whose fees it cannot read, what the database refuses for now and for good,
+drafts that are changed before they go on sale, a page that takes several passes, a
+worker that dies while it makes a draft and while it publishes one, a lease taken over, a
+second worker of either runtime, both runtimes at the same items at once, and a review
+handed back in the middle.
 
 The TypeScript worker can take the job back at any time.
 

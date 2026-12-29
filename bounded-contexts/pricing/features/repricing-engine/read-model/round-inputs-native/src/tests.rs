@@ -757,8 +757,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "opening prices",
             include_str!("../../../api/opening-prices.ts"),
-            9935,
-            0x0075_04fa_dd08_5230,
+            10677,
+            0xc7b9_0f20_0bf5_3f78,
         ),
         (
             "errors",
