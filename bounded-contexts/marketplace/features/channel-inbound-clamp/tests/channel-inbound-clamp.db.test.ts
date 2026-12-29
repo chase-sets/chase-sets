@@ -23,6 +23,14 @@ const context: EventStoreContext = {
   audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
 };
 
+/** One requested Listing whose item other Listings share. */
+const rebuildRun = {
+  accountId: "acc_seller",
+  connectionId: "connection-tcg",
+  runId: "run-rebuild",
+  listingIds: ["lst_requested"],
+} as const;
+
 describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
   let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
 
@@ -101,6 +109,144 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     expect((await services.listings.loadListingState("lst_sibling")).status).toBe("active");
   });
 
+  it.each([
+    ["is missing", "DELETE FROM marketplace_listing_pages WHERE listing_id = ANY($1::text[])", ["lst_sibling"]],
+    [
+      "still shows an old status",
+      "UPDATE marketplace_listing_pages SET status='draft' WHERE listing_id = ANY($1::text[])",
+      ["lst_sibling"],
+    ],
+    [
+      "is missing for every Listing",
+      "DELETE FROM marketplace_listing_pages WHERE listing_id = ANY($1::text[])",
+      ["lst_requested", "lst_sibling"],
+    ],
+  ])("pauses every Listing of the item while a page row %s", async (_case, rebuildSql, listingIds) => {
+    const services = createMarketplaceServices(pools.marketplace);
+    await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+    await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
+    await pools.marketplace.query(rebuildSql, [listingIds]);
+
+    await expect(services.channelInboundClamp.engage(rebuildRun, context)).resolves.toEqual({
+      kind: "engaged",
+      requestedListingCount: 1,
+      affectedListingCount: 2,
+      clampedListingCount: 2,
+      recoveryListingCount: 0,
+    });
+    expect((await services.listings.loadListingState("lst_requested")).status).toBe("paused");
+    expect((await services.listings.loadListingState("lst_sibling")).status).toBe("paused");
+  });
+
+  it("leaves Listings alone that are not on sale, whatever their page row says", async () => {
+    const services = createMarketplaceServices(pools.marketplace);
+    await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+    await seedActiveListing(pools.marketplace, services, "lst_seller_paused", "itm_shared");
+    await seedActiveListing(pools.marketplace, services, "lst_other_item", "itm_other");
+    await services.listings.pauseListing({ accountId: "acc_seller", listingId: "lst_seller_paused" }, context);
+    const pausedVersion = await streamVersion(pools.marketplace, "lst_seller_paused");
+
+    await expect(services.channelInboundClamp.engage(rebuildRun, context)).resolves.toMatchObject({
+      kind: "engaged",
+      affectedListingCount: 1,
+      clampedListingCount: 1,
+    });
+    expect(await streamVersion(pools.marketplace, "lst_seller_paused")).toBe(pausedVersion);
+    expect((await services.listings.loadListingState("lst_other_item")).status).toBe("active");
+    expect(await readOwners(pools.marketplace, "lst_seller_paused")).toEqual([]);
+  });
+
+  it("is not done while one Listing cannot be read, pauses the others, and finishes on the next try", async () => {
+    const services = createMarketplaceServices(pools.marketplace);
+    await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+    await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
+    let unreadable = true;
+    const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+      ...services.listings,
+      readAuthoritativeListing: async (params) => {
+        if (unreadable && params.listingId === "lst_sibling") throw new Error("synthetic read outage");
+        return services.listings.readAuthoritativeListing(params);
+      },
+    });
+
+    await expect(clamp.engage(rebuildRun, context)).resolves.toEqual({
+      kind: "recovery",
+      requestedListingCount: 1,
+      affectedListingCount: 2,
+      clampedListingCount: 1,
+      recoveryListingCount: 1,
+    });
+    expect((await services.listings.loadListingState("lst_requested")).status).toBe("paused");
+    unreadable = false;
+    await expect(clamp.engage(rebuildRun, context)).resolves.toMatchObject({
+      kind: "engaged",
+      affectedListingCount: 2,
+      clampedListingCount: 2,
+    });
+    expect((await services.listings.loadListingState("lst_sibling")).status).toBe("paused");
+  });
+
+  it.each(["created", "put back on sale"] as const)(
+    "is not done when another Listing of the item is %s while the first is being paused",
+    async (change) => {
+      const services = createMarketplaceServices(pools.marketplace);
+      await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+      if (change === "put back on sale") {
+        await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
+        await services.listings.pauseListing({ accountId: "acc_seller", listingId: "lst_sibling" }, context);
+      }
+      let changed = false;
+      const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+        ...services.listings,
+        pauseListing: async (params, eventContext) => {
+          const paused = await services.listings.pauseListing(params, eventContext);
+          if (!changed) {
+            changed = true;
+            if (change === "created")
+              await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
+            else await services.listings.publishListing({ accountId: "acc_seller", listingId: "lst_sibling" }, context);
+          }
+          return paused;
+        },
+      });
+
+      await expect(clamp.engage(rebuildRun, context)).resolves.toMatchObject({
+        kind: "recovery",
+        clampedListingCount: 1,
+        recoveryListingCount: 1,
+      });
+      await expect(clamp.engage(rebuildRun, context)).resolves.toMatchObject({
+        kind: "engaged",
+        clampedListingCount: 2,
+      });
+      expect((await services.listings.loadListingState("lst_sibling")).status).toBe("paused");
+    },
+  );
+
+  it("puts back everything it paused during a rebuild once the page rows are there again", async () => {
+    const services = createMarketplaceServices(pools.marketplace);
+    await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
+    await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
+    await pools.marketplace.query("DELETE FROM marketplace_listing_pages");
+    await services.channelInboundClamp.engage(rebuildRun, context);
+
+    // Not yet: the run keeps its pauses and can be asked again.
+    await expect(services.channelInboundClamp.recover(rebuildRun, context)).rejects.toMatchObject({
+      code: "listing-membership-incomplete",
+    });
+    expect(await readOwners(pools.marketplace, "lst_sibling")).toEqual([
+      expect.objectContaining({ run_id: rebuildRun.runId, state: "engaged" }),
+    ]);
+
+    for (const listingId of ["lst_requested", "lst_sibling"])
+      await projectListingEventsAfter(pools.marketplace, listingId, 0);
+    await expect(services.channelInboundClamp.recover(rebuildRun, context)).resolves.toMatchObject({
+      kind: "released",
+      releasedListingCount: 2,
+      heldListingCount: 0,
+    });
+    expect((await services.listings.loadListingState("lst_sibling")).status).toBe("active");
+  });
   it("retains a newer seller pause as recovery and repeated recovery is inert", async () => {
     const services = createMarketplaceServices(pools.marketplace);
     await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_one");
