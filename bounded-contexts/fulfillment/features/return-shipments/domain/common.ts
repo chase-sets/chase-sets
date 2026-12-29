@@ -1,7 +1,7 @@
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
-import { FulfillmentDomainError, assert, assertNever } from "../../shipments/domain/common";
+import { FulfillmentDomainError, assert, assertNever, isFulfillmentRefusal } from "../../shipments/domain/common";
 
-export { FulfillmentDomainError, assert, assertNever };
+export { FulfillmentDomainError, assert, assertNever, isFulfillmentRefusal };
 
 /**
  * Lifecycle stages of a buyer-to-platform reverse shipment.

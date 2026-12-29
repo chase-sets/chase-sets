@@ -6,6 +6,7 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { AccountId, TenantId } from "@chase-sets/primitives/typed-ids";
+import { isUnhandledVariant } from "@chase-sets/primitives/unhandled-variant";
 import type {
   InventoryHoldOrderSourceRef,
   InventoryHoldPurpose,
@@ -724,10 +725,10 @@ async function consumeInventoryHoldAtomically(
   };
 }
 
-/** Fixed words only: `assertNever` puts a whole event in its message. */
+/** Fixed words, or a refusal in its own. */
 function sweepProblemOf(error: unknown): string {
   if (error instanceof InventoryDomainError) {
-    return error.message.startsWith("Unhandled variant") ? "unhandled variant" : error.message;
+    return isUnhandledVariant(error) ? "unhandled variant" : error.message;
   }
   return error instanceof Error ? error.name : "unknown";
 }

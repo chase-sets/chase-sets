@@ -248,7 +248,7 @@ fn the_rules_are_the_incumbent_text() {
             COMMON,
             "export function assert(",
             "export function assertSupportEvidenceReferences(",
-            0xbe04_7d0b_4da9_9a9c,
+            0xa0c7_9c3c_f5e2_d8aa,
         ),
         (
             DEADLINES,

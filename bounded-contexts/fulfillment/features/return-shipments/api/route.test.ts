@@ -1,8 +1,11 @@
 import { ROLE_PERMISSIONS, resolveRolePermissions } from "@chase-sets/auth-context";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { FulfillmentApiEnv } from "../../../api";
-import { FulfillmentDomainError } from "../domain/common";
+import { assertNever, FulfillmentDomainError } from "../domain/common";
+import { ReturnIntakeEvidenceError } from "./evidence";
 import { createReturnIntakeRoutes } from "./route";
 import type { FulfillmentReturnShipmentServices } from "./runtime";
 
@@ -17,6 +20,9 @@ function services(overrides: Record<string, unknown> = {}): FulfillmentReturnShi
     getEvidence: vi.fn(async () => null),
     verifyEvidence: vi.fn(async () => undefined),
     getUnidentifiedPackage: vi.fn(async () => null),
+    unidentifiedPackageCommandHandler: vi.fn(async () => {
+      throw new FulfillmentDomainError("Station is required.");
+    }),
     ...overrides,
   } as unknown as FulfillmentReturnShipmentServices;
 }
@@ -44,6 +50,7 @@ function appWithActor(
     await next();
   });
   app.route("/operations/return-intake", createReturnIntakeRoutes(service));
+  app.onError(errorHandler);
   return app;
 }
 
@@ -283,6 +290,94 @@ describe("return intake API authorization", () => {
     const failed = await refusing(new Error("connection terminated"));
     expect(failed.status).toBe(500);
     await expect(failed.text()).resolves.not.toContain("connection terminated");
+  });
+
+  const photo = () => {
+    const body = new FormData();
+    body.set("facilityId", "fac_east");
+    body.set("evidence", new File([new Uint8Array([0xff, 0xd8, 0xff])], "front.jpg", { type: "image/jpeg" }));
+    return body;
+  };
+  const upload = (service: ReturnType<typeof services>, body: BodyInit) =>
+    appWithActor(service, ["return-intake.manage"]).request("/operations/return-intake/evidence", {
+      method: "POST",
+      body,
+    });
+  const steps = {
+    complete: (error: Error) =>
+      post(
+        services({
+          resolveForIntake: vi.fn(async () => expected),
+          completeFacilityIntake: vi.fn(async () => Promise.reject(error)),
+        }),
+        "complete",
+        { idempotencyKey: "rii_01JZ6DKP7S7Z4AZ5N5E6K7M8N9" },
+      ),
+    corrections: (error: Error) =>
+      post(
+        services({
+          streamIdFor: vi.fn((id: string) => id),
+          resolveForIntake: vi.fn(async () => expected),
+          commandHandler: vi.fn(async () => Promise.reject(error)),
+        }),
+        "corrections",
+        { reason: "Wrong owner" },
+      ),
+    unidentified: (error: Error) =>
+      record(services({ unidentifiedPackageCommandHandler: vi.fn(async () => Promise.reject(error)) }), {}),
+    evidence: (error: Error) => upload(services({ uploadEvidence: vi.fn(async () => Promise.reject(error)) }), photo()),
+  };
+
+  it.each([
+    ["complete", "intake_failed"],
+    ["corrections", "correction_failed"],
+    ["unidentified", "unidentified_package_failed"],
+    ["evidence", "evidence_upload_failed"],
+  ] as const)("tells a refusal of %s apart from a failure", async (step, code) => {
+    const refused = await steps[step](new FulfillmentDomainError("Station is required."));
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({ error: { code, message: "Station is required." } });
+
+    for (const error of [
+      new Error('canceling statement on "fulfillment_return_shipments"'),
+      Object.assign(new Error("duplicate key value"), { code: "23505" }),
+      new FulfillmentDomainError(unhandledVariantMessage({ type: "fulfillment.return-shipment.repainted.v1" })),
+    ]) {
+      const failed = await steps[step](error);
+      expect(failed.status).toBe(500);
+      await expect(failed.json()).resolves.toMatchObject({ error: { code: "internal_error" } });
+    }
+  });
+
+  it("answers a return whose history this release cannot read as a failure", async () => {
+    const response = await appWithActor(
+      services({
+        resolveForIntake: vi.fn(async () => expected),
+        getReturnShipmentVersion: vi.fn(async () =>
+          assertNever({ type: "fulfillment.return-shipment.repainted.v1", data: { name: "Ada" } } as never),
+        ),
+      }),
+      ["return-intake.view"],
+    ).request("/operations/return-intake/resolve?facilityId=fac_east&identifier=rsh_1");
+
+    expect(response.status).toBe(500);
+    await expect(response.text()).resolves.not.toMatch(/repainted|Ada/);
+  });
+
+  it("says why a photo was refused or could not be stored", async () => {
+    for (const [code, status] of [
+      ["too-large", 400],
+      ["storage-unavailable", 503],
+    ] as const) {
+      const response = await steps.evidence(new ReturnIntakeEvidenceError("Synthetic reason.", code));
+      expect(response.status).toBe(status);
+      await expect(response.json()).resolves.toEqual({ error: { code, message: "Synthetic reason." } });
+    }
+    const unreadable = await upload(services(), "not a form");
+    expect(unreadable.status).toBe(400);
+    await expect(unreadable.json()).resolves.toEqual({
+      error: { code: "validation_failed", message: "Facility and evidence file are required." },
+    });
   });
 
   it("stops serving evidence at the retention boundary", async () => {

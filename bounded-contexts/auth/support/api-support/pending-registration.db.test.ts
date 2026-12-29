@@ -513,6 +513,24 @@ function consentSubmission(
       expect(await linkState(staged.token)).toEqual({ pending: false, consumed: true });
     });
 
+    it("refuses a link whose User is suspended, writes nothing, and finishes it once the User is reactivated", async () => {
+      const staged = await stage("suspended");
+      const existing = await registerDirectly(staged.email, "Existing Owner", "usr_synthetic_suspended");
+      await mirrorIdentityUser(existing, staged.email, "Existing Owner");
+      const setStatus = (status: string) =>
+        pools.auth.query("UPDATE auth_identity_users SET status = $2 WHERE user_id = $1", [existing.userId, status]);
+      await setStatus("suspended");
+
+      expect(await consume(staged.token)).toEqual({
+        status: 403,
+        body: { error: { code: "user_unavailable", message: "This user cannot sign in right now." } },
+      });
+      await expectRetryable(staged.token, staged.pending.reservedSessionId);
+
+      await setStatus("active");
+      expect((await consume(staged.token)).status).toBe(200);
+    });
+
     it("keeps a claim race retryable until the winner is visible, then signs the winner in", async () => {
       const staged = await stage("race");
       const winner = await registerDirectly(staged.email, "Race Winner", "usr_synthetic_winner");

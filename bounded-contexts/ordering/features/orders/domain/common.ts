@@ -1,6 +1,7 @@
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
 import type { OrderingOrderSourceType } from "@chase-sets/checkout-order-source";
 import { centsToMoneyAmount, moneyToCents, roundRational, tryMoneyToCents } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type CartLineId = TypedUlid<"cli">;
 export type OrderLineId = TypedUlid<"oli">;
@@ -28,7 +29,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new OrderingDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new OrderingDomainError(unhandledVariantMessage(value));
 }
 
 export function ensurePositiveInteger(value: number, message: string) {

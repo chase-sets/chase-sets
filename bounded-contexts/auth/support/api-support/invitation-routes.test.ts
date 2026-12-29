@@ -150,8 +150,8 @@ function createServices() {
         invited_by_display_name: "Avery Collector",
         updated_at: new Date().toISOString(),
       })),
-      getUser: vi.fn(async () => ({ user_id: "usr_new" })),
-      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string } | null> => null),
+      getUser: vi.fn(async () => ({ user_id: "usr_new", status: "active" })),
+      getUserByEmail: vi.fn(async (_email: string): Promise<{ user_id: string; status: string } | null> => null),
     },
     notificationOutbox: {
       enqueueNotification: vi.fn(async (_input: { message: { templateData: Record<string, unknown> } }) => undefined),
@@ -898,7 +898,7 @@ describe("invitation auth routes", () => {
 
   it("verifies an existing user's password before consuming the invitation", async () => {
     const services = createServices();
-    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+    services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
     const identityMutations = createIdentityMutations();
     mockCreateIdentityAuthRequestClient.mockReturnValue(identityMutations);
     mockGetPasswordCredentialByUserId.mockResolvedValue({
@@ -1163,7 +1163,7 @@ describe("invitation auth routes", () => {
     it("never reads the wave for an existing User", async () => {
       const lookup = vi.fn<WaveLookup>(async () => admittedSignup);
       const { services, identityMutations } = arrange("invitation", lookup);
-      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing" });
+      services.identity.getUserByEmail.mockResolvedValue({ user_id: "usr_existing", status: "active" });
 
       const response = await accept(services, password);
 
