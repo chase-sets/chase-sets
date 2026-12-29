@@ -62,7 +62,9 @@ describe("owner writer enrollment census", () => {
       "bounded-contexts/inventory/features/inventory-items/read-model/schema.ts",
     ]);
     const stock = matches(others, /inventory\.(?:item|hold|channel-stock-allocation)-/u);
-    expect(matches(stock, /appendToStream/u, eventStoreMutation)).toEqual([]);
+    expect(matches(stock, /appendToStream|createAggregateCommandHandler|commandHandler/u, eventStoreMutation)).toEqual(
+      [],
+    );
   });
   it.each([...sourceScopes])("closes every append, handler and SQL writer in %s", (_scope, files) => {
     const selected = new Set(files);

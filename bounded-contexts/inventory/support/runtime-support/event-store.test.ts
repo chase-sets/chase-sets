@@ -9,7 +9,9 @@ describe("Inventory event store", () => {
 
   it("hands out no append that skips closing the stock reservations", () => {
     expect(Object.keys(createInventoryEventReader(pool)).sort()).toEqual(reads);
-    const { events, stockReservations } = createInventoryEventStore(pool);
+    const store = createInventoryEventStore(pool);
+    expect(Object.keys(store).sort()).toEqual(["events", "stockReservations"]);
+    const { events, stockReservations } = store;
     expect(Object.keys(events).sort()).toEqual(reads);
     // Features get this one: its two appends go through the reservations.
     expect(Object.keys(createInventoryMutationRuntime(pool, events, stockReservations).eventStore).sort()).toEqual([
