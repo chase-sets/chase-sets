@@ -11477,7 +11477,9 @@ async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_no
     let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 2).await;
     assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
     for (_, cursor, data) in &events {
-        for id in [r#"id="listing-head""#, r#"id="listing-buy""#, r#"id="listing-seller""#] {
+        // Its header holds the photos, which are left alone while they are the same.
+        assert_eq!(data.contains(r#"id="listing-head""#), cursor == "c1", "{cursor}: {data}");
+        for id in [r#"id="listing-buy""#, r#"id="listing-seller""#] {
             assert!(data.contains(id), "{cursor} {id}: {data}");
         }
         let form = r#"<form method="post" action="/listings/psa-8/buy">"#;
