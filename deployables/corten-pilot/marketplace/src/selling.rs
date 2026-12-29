@@ -28,6 +28,7 @@
 //! applied holds the rail's sell forms and offers the same add again, with the same attempt
 //! (409), as the cart does.
 use corten::{
+    ClientIp,
     extract::State,
     http::{HeaderMap, StatusCode, header},
     prelude::*,
@@ -333,6 +334,7 @@ pub(crate) async fn add(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<crate::app::url::items::ItemSellList<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -399,7 +401,7 @@ pub(crate) async fn add(
     let attempt = cart_attempt::attempt_id(&first(field::ATTEMPT));
     let guest = (!account).then(|| guest_sell_list(&headers));
     let write = CartWrite::sell_list_add(&line, guest.clone());
-    let outcome = match cart_attempt::submit(&caller, &attempt, &write).await {
+    let outcome = match cart_attempt::submit(&caller, &attempt, &write, client).await {
         Ok(outcome) => outcome,
         Err(StatusCode::UNAUTHORIZED) => return sign_in(&req, &slug, address),
         Err(status) => return Err(corten::Error::status(status)),
