@@ -221,7 +221,7 @@ impl Routes {
             MAINTENANCE => shopping::maintenance_preview(db, query).await,
             DIAGNOSTICS => shopping::diagnostics(db, query).await,
             SYNC_JOB => shopping::job(db, given("jobId")).await,
-            SYNC_JOB_EVENTS => shopping::watched(db, &call).await,
+            SYNC_JOB_EVENTS => shopping::watched(db, call).await,
             _ => Err(unhandled()),
         }
     }
