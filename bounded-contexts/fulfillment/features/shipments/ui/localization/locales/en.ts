@@ -146,7 +146,6 @@ export const shipmentsEnglishTranslations = {
     "Your change is saved. This page will show it in a moment.",
   "fulfillment.routes.marketplace.accountSaleShipmentPacking.update.pending.title": "Updating this shipment",
   "fulfillment.features.shipments.api.route.authentication.context.missing": "Authentication context missing.",
-  "fulfillment.features.shipments.api.route.authentication.context.missing.2": "Authentication context missing.",
   "fulfillment.features.shipments.api.route.authentication.context.missing.3": "Authentication context missing.",
   "fulfillment.features.shipments.api.route.authentication.context.missing.4": "Authentication context missing.",
   "fulfillment.features.shipments.api.route.authentication.context.missing.5": "Authentication context missing.",

@@ -153,23 +153,64 @@ export function isShipmentActionAllowed(action: ShipmentActionName, input: Shipm
   return true;
 }
 
+// A refusal is one sentence to the seller: what can't be done, then why.
+const REFUSED_ACTION: Readonly<Record<ShipmentActionName, string>> = {
+  "start-packing": "You can't start packing this shipment",
+  "complete-packing": "This shipment can't be marked packed",
+  "buy-label": "You can't buy a label for this shipment",
+  "void-label": "You can't void this shipment's label",
+  "cancel-shipment": "This shipment can't be cancelled",
+  dispatch: "This shipment can't be marked shipped",
+  "record-delivery": "This shipment can't be marked delivered",
+  return: "This shipment can't be marked returned",
+  "raise-exception": "You can't report a problem with this shipment",
+};
+
+const REFUSED_LABEL_VOID: Readonly<Record<PostageLabelStatus, string>> = {
+  "not-purchased": "its label wasn't bought on Chase Sets",
+  purchased: "its label can't be voided now",
+  "void-requested": "its refund was already requested",
+  voided: "it was already voided",
+  "void-rejected": "the carrier refused the refund",
+  "purchase-error": "its purchase failed",
+};
+
+function refusalReason(action: ShipmentActionName, input: ShipmentActionLegalityInput): string {
+  const { status } = input;
+  switch (status) {
+    case "cancelled":
+      return action === "cancel-shipment" ? "it's already cancelled" : "it's cancelled";
+    case "delivered":
+      return "it was already delivered";
+    case "returned":
+      return "it was already returned";
+    case "dispatched":
+      return "it already shipped";
+    case "exception":
+      return "a problem with it was reported";
+    case "awaiting-package":
+    case "packing":
+    case "awaiting-label":
+    case "label-attached":
+      break;
+    default:
+      return unhandledVariantMessage(status);
+  }
+  if (action === "record-delivery" || action === "return") return "it hasn't shipped yet";
+  if (status === "label-attached") {
+    if (action === "void-label") return REFUSED_LABEL_VOID[input.labelStatus ?? "not-purchased"];
+    return action === "buy-label" ? "it already has one" : "it already has a label";
+  }
+  if (action === "void-label") return "it has no label";
+  if (action === "cancel-shipment" && !hasOrderCancellationConflict(input)) return "its order hasn't been cancelled";
+  if (status === "awaiting-label") return action === "dispatch" ? "it has no label yet" : "it's already packed";
+  return status === "awaiting-package" && action !== "buy-label" ? "packing hasn't started" : "it isn't packed yet";
+}
+
 // Rejects an illegal transition in the module — the single guard both transports call
 // before dispatching a command, so the UI never has to encode the state machine.
 export function assertShipmentActionAllowed(action: ShipmentActionName, input: ShipmentActionLegalityInput): void {
-  const rule = SHIPMENT_ACTION_RULES[action];
-  assert(
-    rule.allowedFrom.includes(input.status),
-    `Cannot ${action.replaceAll("-", " ")} a shipment that is ${input.status}.`,
-  );
-  if (action === "cancel-shipment") {
-    assert(hasOrderCancellationConflict(input), "Cannot cancel shipment without an order cancellation conflict.");
-  }
-  if (rule.requiresLabelStatus) {
-    assert(
-      input.labelStatus === rule.requiresLabelStatus,
-      `Cannot ${action.replaceAll("-", " ")} a shipment whose label is ${input.labelStatus ?? "not purchased"}.`,
-    );
-  }
+  assert(isShipmentActionAllowed(action, input), `${REFUSED_ACTION[action]} because ${refusalReason(action, input)}.`);
 }
 
 export type ShipmentActionDisclosure = "primary" | "disclosed";
