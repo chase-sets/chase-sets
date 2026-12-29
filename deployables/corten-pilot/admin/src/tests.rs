@@ -9781,6 +9781,7 @@ fn sync_preview(ready: bool) -> Value {
         "status": if ready { "ready" } else { "blocked" },
         "confirmAllowed": ready,
         "counts": { "scopes": 2, "readyScopes": if ready { 2 } else { 1 }, "blockedScopes": if ready { 0 } else { 1 }, "providerUnits": 3 },
+        "alreadyImportedScopes": 1,
         "providerUnitTotals": { "tcgdex": 2, "scrydex": 1 },
         "providerRequestEstimates": { "tcgdex": 40, "scrydex": null },
         "samples": [{
@@ -9805,9 +9806,9 @@ fn sync_batch(status: &str) -> Value {
         "batchId": "ssb_1", "status": status, "fastNoOp": false, "circuitOpenProviders": if status == "running" { json!(["scrydex"]) } else { json!([]) },
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
-            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 2, "skippedProviderUnitCount": 2 },
             { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 3, "skippedProviderUnitCount": 1 }
         ],
     })
 }
@@ -9834,7 +9835,13 @@ fn sync_batches_api(method: &Method, rest: &str, headers: &HeaderMap, body: &str
         (Method::POST, "/preview") if body.contains(r#""mode":"ids","scopeRecordIds":[]"#) => {
             refusal(StatusCode::BAD_REQUEST, "invalid_request", "Selection is empty.")
         }
-        (Method::POST, "/preview") => Json(sync_preview(!body.contains("scp_x"))).into_response(),
+        (Method::POST, "/preview") => {
+            let mut preview = sync_preview(!body.contains("scp_x"));
+            if body.contains(r#""importAgain":true"#) {
+                preview["importAgain"] = json!(true);
+            }
+            Json(preview).into_response()
+        }
         (Method::POST, "/confirm") if body.contains(r#""planFingerprint":"stale""#) => {
             refusal(StatusCode::CONFLICT, "scope_sync_batch_stale_preview", "The preview is stale.")
         }
@@ -9899,6 +9906,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
     // Why the failed unit ended, and no stale reason on one that is running again.
     assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
     assert!(!html.contains("earlier-attempt-reason"), "{html}");
+    // A scope whose units were all imported before says so, and one skipped in part says how many.
+    assert_eq!(html.matches("Skipped: already imported, so no provider was asked.").count(), 1, "{html}");
+    assert!(html.contains("1 of 3 provider units were already imported and skipped."), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -9964,6 +9974,7 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
         (sent.path.as_str(), body["planFingerprint"].as_str()),
         ("/api/catalog/scope-sync-batches/confirm", Some("plan_abc"))
     );
+    assert!(body.get("importAgain").is_none(), "an ordinary batch skips what is already imported: {body}");
 
     // A blocked preview: its blockers, no Confirm. A stale confirm is the banner, the form kept.
     let blocked = form
@@ -9992,6 +10003,35 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &down, false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     assert!(html.contains("could not run the scope sync batch command"), "{html}");
+}
+
+#[tokio::test]
+async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chosen() {
+    let pilot = Pilot::new().await;
+    let form = "intent=preview&selectionMode=ids&scopeRecordIds=scp_paf,scp_sv1";
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", form, false)).await;
+    assert!(html.contains("1 of 2 scopes are already imported and will be skipped. The estimates still count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    assert!(!html.contains(r#"type="hidden" name="importAgain""#), "{html}");
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert!(body.get("importAgain").is_none(), "{body}");
+
+    // Chosen, the preview says it, the box stays checked, and Confirm carries the choice.
+    let again = format!("{form}&importAgain=true");
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &again, false)).await;
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!(body["importAgain"], json!(true));
+    assert!(html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true" checked"#), "{html}");
+    assert!(html.contains(r#"type="hidden" name="importAgain" value="true""#), "{html}");
+    // The time of the preview goes along, so a second press of Confirm is not a second import.
+    assert!(html.contains(r#"type="hidden" name="previewedAt" value="2026-10-31T12:00:00.000Z""#), "{html}");
+    let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc&previewedAt=2026-10-31T12:00:00.000Z");
+    let (status, _, _) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &confirm, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!((&body["importAgain"], &body["planFingerprint"]), (&json!(true), &json!("plan_abc")));
+    assert_eq!(body["previewedAt"], "2026-10-31T12:00:00.000Z");
 }
 
 #[tokio::test]
@@ -12424,7 +12464,7 @@ fn sync_run() -> Response {
             "cancelled": 0, "stale": 0 }, "providerTargets": { "completed": 1, "total": 2 } },
         "childJobs": [
             { "providerKey": "tcgplayer", "unitKey": "tcgplayer:pokemon:card", "displayName": "Pokemon singles",
-              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "attached-to-child-payload", "errorMessage": null },
+              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "reused-settled-child-job", "errorMessage": null },
             { "providerKey": "lorcast", "unitKey": "lorcast:pokemon:card", "displayName": "Lorcast cards",
               "childJobId": null, "status": "failed", "syncRunLinkState": "child-enqueue-failed", "errorMessage": "No profile." }
         ] }))
@@ -14454,6 +14494,12 @@ async fn each_command_sends_the_apis_body_and_lands_on_the_working_set() {
     assert_eq!(scope["providerParticipation"]["selectedUnitKeys"], json!(["tcgplayer:pokemon:card"]));
     assert_eq!(scope["providerParticipation"]["excludedUnitKeys"], json!(["lorcast:pokemon:card"]));
     assert_eq!(scope["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_sv1" }));
+    assert!(sent.get("importAgain").is_none(), "{sent}");
+    let again = format!("{body}&importAgain=true&previewedAt=2026-12-28T10:00:00Z");
+    let other = Pilot::new().await;
+    other.send(post(&format!("/catalog/integrations/catalog-sync?{at}"), &again, false)).await;
+    let sent: Value = serde_json::from_str(&daily_writes(&other)[0].body).unwrap();
+    assert_eq!((&sent["importAgain"], &sent["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
 
     // The page it lands on says so, and reads after the write.
     let before = pilot.calls.lock().unwrap().len();
@@ -14511,6 +14557,18 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains(r#"data-catalog-sync-run-id="run_1""#) && html.contains("Parent sync run run_1"), "{html}");
     assert!(html.contains(r#"data-catalog-sync-run-child="lorcast:pokemon:card""#) && html.contains("No child job"), "{html}");
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
+    assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    // A provider that spends credits is imported again only in a batch, which has a credit limit: its preview is one press away.
+    let batch = html.split(r#"data-catalog-sync-import-again-batch"#).nth(1).and_then(|rest| rest.split("</form>").next());
+    let batch = batch.unwrap_or_default();
+    for field in
+        [r#"name="scopeRecordIds" value="sr_sv1""#, r#"name="importAgain" value="true""#, r#"name="intent" value="preview""#]
+    {
+        assert!(batch.contains(field), "{field}: {html}");
+    }
+    let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+    assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
     // The scope's state, read with the scope the surface names; Retry provider only for the failed unit.
     let state = pilot.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/catalog-sync-scope/state")).cloned().unwrap();
     let sent: Value = serde_json::from_str(&state.body).unwrap();

@@ -993,6 +993,40 @@ it.skipIf(!config)(
         await retired("e");
         console.info("e: a sale that is already recorded");
 
+        // Reads that wait together are taken in the order they came, also from 99 to 100.
+        await connected("e2");
+        await item("item-e3");
+        await linked("e2", "101", "item-e3");
+        await inChannels("ALTER TABLE channel_connector_inbound_events ALTER COLUMN admitted_sequence RESTART WITH 98");
+        await admit(
+          "e2",
+          order("e2-changed", [line("101", 2)]),
+          order("e2-cancelled"),
+          order("e2-changed", [line("101")], { pullId: "pull-later" }),
+          order("e2-cancelled", [line("101")], { pullId: "pull-later", cancelled: true }),
+        );
+        await again("e2-numbers");
+        note("e2-reads", await said("e2"), await issues("e2"));
+        await retired("e2");
+        // The newest of very many reads of an order is seen, so the one before it asks nothing.
+        await connected("e3");
+        await linked("e3", "101", "item-e3");
+        await cutoff("e3", ago(48));
+        await inChannels(
+          `INSERT INTO channel_order_observations (provider_event_id,connection_id,account_id,sequence,pull_id,order_reference,record,state,received_at)
+            SELECT 'many-'||n,'e3','account-1',n,$1,'e3-many',$2::text::jsonb,CASE n WHEN 999 THEN 'pending' ELSE 'completed' END,$3
+              FROM generate_series(0,1000) n`,
+          [
+            historyAbsorptionPullId,
+            JSON.stringify(order("e3-many", [line("101")], { pullId: historyAbsorptionPullId })),
+            ago(1),
+          ],
+        );
+        await again("e3-many");
+        note("e3-reads", await said("e3"), await issues("e3"));
+        await retired("e3");
+        console.info("e2: the order of reads");
+
         // The seller's history records what sold from the cutoff on. An order
         // from while their stock was being read is for them to say, and nothing
         // is recorded while automatic sales are off.
@@ -1652,6 +1686,10 @@ const RECEIPTS: readonly string[] = [
   "e-moved=ran 1 1 2 | processed 2 | ",
   "e-tampered=ran 1 1 3 | processed 3 | ",
   "e-refused=e-lost completed: 101 sale; e-moved gap: 101 gap tcgplayer-order-recording-refused; e-price completed: 101 sale; e-price gap: 101 gap tcgplayer-order-recording-refused; e-tampered gap: 101 gap tcgplayer-order-recording-refused | e-moved tcgplayer-order-recording-refused open; e-price tcgplayer-order-recording-refused open; e-tampered tcgplayer-order-recording-refused open",
+  "e2-numbers=ran 1 1 4 | processed 4 | item-e3 -2, e2-changed sold 2 of 2 101, item-e3 -1, e2-cancelled sold 1 of 1 101",
+  "e2-reads=e2-cancelled completed: 101 sale; e2-cancelled completed: order sale tcgplayer-order-cancelled, 101 sale; e2-changed completed: 101 sale; e2-changed gap: 101 gap tcgplayer-order-recording-refused | e2-cancelled tcgplayer-order-cancelled open; e2-changed tcgplayer-order-recording-refused open",
+  "e3-many=ran 1 1 1 | processed 1 | ",
+  "e3-reads=e3-many completed to e3-many completed, 1001 reads | ",
   "f-first=ran 1 1 13 | processed 13 | item-f -1, f-both sold 1 of 1 101, item-f -1, f-sale sold 1 of 1 101, item-f -1, f-off sold 1 of 1 101, item-f -2, f-twice sold 2 of 2 101, item-f -1, f-two sold 1 of 1 101, item-f -1, f-two sold 1 of 1 102, item-f -1, f-more sold 1 of 1 101, item-f -1, f-cancelled sold 1 of 1 101, item-f -3, f-repeated sold 3 of 3 101",
   "f-reads=f-both completed: 101 sale; f-both completed: 101 sale; f-cancelled completed: 101 sale; f-gone completed; f-gone completed; f-interval completed: order sale tcgplayer-order-in-snapshot-interval; f-more completed: 101 sale; f-off completed: 101 sale; f-repeated gap: 101 sale, 102 gap tcgplayer-order-identity-ambiguous, 102 gap tcgplayer-order-identity-ambiguous; f-sale completed: 101 sale; f-twice completed; f-twice completed: 101 sale; f-two completed: 101 sale, 102 sale",
   "f-issues=f-interval tcgplayer-order-in-snapshot-interval open; f-repeated tcgplayer-order-identity-ambiguous open",

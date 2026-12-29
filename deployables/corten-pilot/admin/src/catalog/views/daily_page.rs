@@ -38,6 +38,7 @@ use super::integrations_page::{
     Banner, Blockers, Cell, Counts, Empty, Evidence, Module, Pairs, Pill, Shell, maybe_when, state_label, when,
 };
 use super::job_status_filter::JobStatusFilter;
+use super::sync_batches::Carried;
 use crate::{
     catalog::{
         api::AliasReview,
@@ -48,6 +49,7 @@ use crate::{
             StageState, SyncInput, SyncRun, UnitInput, UnitState, WorksetUnit, at, with_query,
         },
         integrations,
+        sync_batches::{BatchInput, url::SyncBatches},
         views::AliasReviewPart,
     },
     text::{Cat, Pilot},
@@ -602,12 +604,18 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let sync = &model.catalog_sync;
     let scope = &sync.scope;
     let none = || p.integrations_sync_not_selected().to_owned();
+    // A set that names no form syncs the units of every form it has.
+    let form = match (&scope.product_form, &scope.product_domain) {
+        (Some(form), _) => form.clone(),
+        (None, Some(_)) => p.integrations_sync_form_any().to_owned(),
+        (None, None) => none(),
+    };
     let start = manage && sync_startable(model);
     let selected = sync.preview.units.iter().filter(|u| u.selected && u.eligibility == "eligible").count();
     let left = [
         (p.integrations_sync_scope(), scope.label.clone()),
         (p.integrations_sync_domain(), scope.product_domain.clone().unwrap_or_else(none)),
-        (p.integrations_sync_form(), scope.product_form.clone().unwrap_or_else(none)),
+        (p.integrations_sync_form(), form),
         (p.integrations_sync_language(), scope.language_code.clone().unwrap_or_else(none)),
     ];
     let right = [
@@ -626,6 +634,15 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
     let selected_text = t.wb_sync_selected(selected).to_string();
     let action = at(&daily::url::Sync.href(), context);
     let f = SyncInput::FIELDS;
+    let read_at = jiff::Timestamp::now().to_string();
+    // A batch holds the credits an import spends against a limit; this form has none.
+    let spends = !estimate.credit_consuming_providers.is_empty();
+    let batch = scope
+        .reference
+        .scope_record_id
+        .as_deref()
+        .filter(|_| spends && start)
+        .map(|id| BatchInput { import_again: "true".into(), ..BatchInput::for_scopes(&[id]) });
     let status = state_label(&sync.status);
     html! {
         <Module
@@ -743,6 +760,11 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                             </table>
                         </Table>
                     </div>
+                    <input type="hidden" name={f.previewed_at} value={&read_at}>
+                    <Checkbox label={p.integrations_sync_import_again()}>
+                        <input type="checkbox" name={f.import_again} value="true" disabled={!start}>
+                    </Checkbox>
+                    <small class={Muted}>{p.integrations_sync_import_again_note()}</small>
                 }
                 <div class={Row}>
                     <button
@@ -754,6 +776,22 @@ fn SyncModule<'a>(t: Cat, p: Pilot, model: &'a Daily, context: &'a str, manage: 
                     </button>
                 </div>
             </form>
+            if let Some(batch) = &batch {
+                <form method="post" action={SyncBatches::default().href()} class={Stack} data-catalog-sync-import-again-batch>
+                    <p class={Muted}>{p.integrations_sync_import_again_credits()}</p>
+                    <Carried input={batch} />
+                    <div class={Row}>
+                        <button
+                            type="submit"
+                            class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                            name={BatchInput::FIELDS.intent}
+                            value="preview"
+                        >
+                            {p.integrations_sync_import_again_batch()}
+                        </button>
+                    </div>
+                </form>
+            }
         </Module>
     }
 }
@@ -802,7 +840,12 @@ fn RunProgress<'a>(t: Cat, p: Pilot, run: &'a SyncRun) -> impl Render {
                         <tbody>
                             for child in &run.child_jobs {
                                 let state = state_label(&child.status);
-                                let link = state_label(&child.sync_run_link_state);
+                                // The job named here is the earlier import: this run asked nobody.
+                                let link = if child.sync_run_link_state == "reused-settled-child-job" {
+                                    p.integrations_sync_run_skipped().to_owned()
+                                } else {
+                                    state_label(&child.sync_run_link_state)
+                                };
                                 let job = child.child_job_id.as_deref().unwrap_or(p.integrations_sync_run_no_child());
                                 <tr data-catalog-sync-run-child={&child.unit_key}>
                                     <td>
