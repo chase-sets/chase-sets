@@ -1371,7 +1371,7 @@ it.skipIf(!config)(
           const shown = written.at(-1)?.payload as JsonObject | undefined;
           note(
             "x-names-" + label,
-            written.map(({ event_type }) => String(event_type).split(".").at(-1)).join(", "),
+            written.map(({ event_type }) => String(event_type).split(".").at(-1)).join(", ") || "as it was",
             ...(shown?.resolutionStatus ? [`${shown.title}, ${shown.resolutionStatus}`] : []),
           );
         }
@@ -1610,4 +1610,18 @@ const RECEIPTS: readonly string[] = [
   "w-withdrawn=ran 1 1 0 0 | processed 1",
   "w-withdrawn-says=withdrawn: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "w-withdrawn-kept=1 asked, 7 kept",
+  "x-names=ran 8 8 3 0 | processed 8",
+  "x-names-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: promoted create; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: promoted create; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: promoted create",
+  "x-names-kept=0 asked, 0 kept",
+  "x-names-renamed=metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 251, degraded",
+  "x-names-templated=metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 252 252, resolved",
+  "x-names-incomplete=field-value-set",
+  "x-names-retitled=as it was",
+  "x-names-refielded=as it was",
+  "x-names-reviewed=as it was",
+  "x-names-respelled=as it was",
+  "x-names-english=as it was",
+  "x-names-again=ran 8 8 0 0 | processed 8",
+  "x-names-again-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: skipped-not-eligible Catalog Merge Candidate application is already complete.; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: skipped-not-eligible Catalog Merge Candidate application is already complete.; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "x-names-again-kept=0 asked, 0 kept",
 ];

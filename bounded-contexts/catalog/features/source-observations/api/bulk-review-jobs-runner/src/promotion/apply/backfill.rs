@@ -416,7 +416,7 @@ async fn added<S: Store>(
         corrections.push(change);
     }
     let mut name = None;
-    let mut corrected = Vec::new();
+    let mut changes = Vec::new();
     for change in &corrections {
         if !past.accepts(&target, &baseline, change)? || !naming.allows(&target, change) {
             continue;
@@ -424,12 +424,12 @@ async fn added<S: Store>(
         if naming.is_of(change) {
             name = Some(change);
         } else {
-            corrected.push(change.command());
+            changes.push(change.command());
         }
     }
     let renamed = match name {
         Some(name) => {
-            let others = [commands.as_slice(), &corrected].concat();
+            let others = [commands.as_slice(), &changes].concat();
             renamed(store, &target, &baseline, name, others).await?
         }
         None => Vec::new(),
@@ -438,12 +438,11 @@ async fn added<S: Store>(
     for command in &commands {
         events.extend(target.decide(command)?);
     }
-    let mut corrections = Vec::new();
-    for command in &corrected {
-        corrections.extend(target.decide(command)?);
+    let mut corrected = Vec::new();
+    for command in &changes {
+        corrected.extend(target.decide(command)?);
     }
-    corrections.extend(renamed);
-    let corrected = corrections;
+    corrected.extend(renamed);
 
     if events.is_empty() && corrected.is_empty() {
         if assets["diagnosticCode"].is_null() {
