@@ -16,7 +16,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { module as paymentsModule } from "../../../index";
 import { PAYMENTS_FRAUD_ALERT_PROJECTION } from "../integrations/fraud-alerts/fraud-alert-projection";
-import { listPaymentFraudSignals } from "./queries";
+import { listPaymentFraudSignals } from "./fraud-signals";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
