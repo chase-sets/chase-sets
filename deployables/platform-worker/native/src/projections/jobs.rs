@@ -6,6 +6,9 @@ use crate::{dispatchers, durable_jobs, import_batches, retention, work_signals};
 use chase_sets_auth_revocation_recovery_runner::postgres as revocations;
 use chase_sets_auth_webhook_dispatch_runner::postgres as webhooks;
 use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+use chase_sets_catalog_bulk_review_jobs_runner::{
+    postgres as catalog_reviews, promotion::rollout as promotion_stops,
+};
 use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_drift_runner::postgres as channel_drift;
@@ -172,6 +175,7 @@ jobs! {
     "job:inventory.import-batch-jobs.lane-1" => import_batches::run_import_batches, ImportBatches, FURTHER;
     "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
     "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
+    "job:catalog.source-observation-bulk-jobs.lane-1" => catalog_reviews::run_bulk_reviews, BulkReviews, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
@@ -325,6 +329,30 @@ pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
     let stops = provider_scopes::STOPS.into_iter();
     stops.chain([provider_scopes::WINDOWS])
 }
+
+/// The lane that promotes what an operator chose of the providers' records. The worker gives it,
+/// before its first pass, each setting that may stop a promotion by its own name
+/// (`promotion_stops`), whether this is production, `on` or `off` (`PROMOTES_IN_PRODUCTION`),
+/// and where it makes and keeps the cards' pictures (`PICTURES` and, for another address than
+/// the region's own at AWS, `PICTURES_ENDPOINT`).
+pub const PROMOTING: &str = "job:catalog.source-observation-bulk-jobs.lane-1";
+pub fn promotion_stops() -> impl Iterator<Item = &'static str> {
+    promotion_stops::SETTINGS.into_iter()
+}
+pub const PROMOTES_IN_PRODUCTION: &str = "NATIVE_CATALOG_PRODUCTION";
+/// The program that makes a picture's sizes, the libvips it does so with, the address anyone
+/// reads the bucket at, and the bucket, whose last setting is `on` or `off`.
+pub const PICTURES: [&str; 8] = [
+    "NATIVE_CATALOG_PICTURE_MAKER",
+    "NATIVE_CATALOG_PICTURE_LIBRARY",
+    "NATIVE_CATALOG_PICTURE_PUBLIC_URL",
+    "NATIVE_CATALOG_PICTURE_BUCKET",
+    "NATIVE_CATALOG_PICTURE_REGION",
+    "NATIVE_CATALOG_PICTURE_ACCESS_KEY_ID",
+    "NATIVE_CATALOG_PICTURE_SECRET_ACCESS_KEY",
+    "NATIVE_CATALOG_PICTURE_PATH_STYLE",
+];
+pub const PICTURES_ENDPOINT: &str = "NATIVE_CATALOG_PICTURE_ENDPOINT";
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of

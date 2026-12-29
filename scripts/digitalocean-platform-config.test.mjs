@@ -1957,10 +1957,12 @@ describe("Platform Deploy staging recovery", () => {
     const copies = ["Dockerfile", "Dockerfile.corten-app"].flatMap((file) =>
       readFileSync(file, "utf8")
         .split(/\r?\n/)
-        .filter((line) => /^COPY .*--from=(?:category-host|api-host|build-(?:admin|marketplace|public)) /.test(line)),
+        .filter((line) =>
+          /^COPY .*--from=(?:category-host|api-host|picture-maker|build-(?:admin|marketplace|public)) /.test(line),
+        ),
     );
-    // The platform image copies its hosts in two stages, native-hosts and runtime.
-    expect(copies).toHaveLength(9);
+    // The platform image copies its hosts and the picture maker in two stages, native-hosts and runtime.
+    expect(copies).toHaveLength(11);
     for (const copy of copies) expect(copy).toMatch(/^COPY --link /);
     // The deepest lookup needs its commits in the checkout.
     for (const job of ["build-image", "build-corten-pilot-images"]) {
@@ -1975,9 +1977,9 @@ describe("Platform Deploy staging recovery", () => {
         .split("\nFROM ")
         .find((text) => text.split("\n")[0].endsWith(` AS ${stage}`))
         .split("\n")
-        .filter((line) => / --from=(?:category-host|api-host) /.test(line));
+        .filter((line) => / --from=(?:category-host|api-host|picture-maker) /.test(line));
     // BuildKit finds the saved hosts only while both stages copy them with the same lines.
-    expect(hostCopies("native-hosts")).toHaveLength(3);
+    expect(hostCopies("native-hosts")).toHaveLength(4);
     expect(hostCopies("runtime")).toEqual(hostCopies("native-hosts"));
 
     const read = (file) => parse(readFileSync(`.github/workflows/${file}`, "utf8"));

@@ -1,5 +1,6 @@
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
-import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createInventoryEventReader } from "../../../support/runtime-support/event-store";
 import type { GradedCardDetails, InventoryItemEvent } from "../domain/domain";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 
@@ -14,7 +15,7 @@ const inventoryItemEventCodec = createPassthroughDomainEventCodec<InventoryItemE
  * No projection is read, no command is issued and no event is appended.
  */
 export function createInventoryItemGradedCardAuthority(pool: PgTransactionalPool) {
-  const eventStore = createPostgresEventStore({ pool });
+  const eventStore = createInventoryEventReader(pool);
 
   return {
     async resolveInventoryItemGradedCard(
