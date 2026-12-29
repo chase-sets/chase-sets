@@ -4,7 +4,8 @@ Twelve reads of the shipments an account is sent and sends, of how it ships, and
 a facility, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
-tables, so requests may be split between them. Nothing here writes, sends a file or asks a carrier.
+tables, so requests may be split between them. Nothing here writes, sends a file or asks a carrier. Where
+the TypeScript API writes while it reads, this leaves the request to it (point 9 below).
 
 | Route | Handler |
 | --- | --- |
@@ -87,7 +88,10 @@ needs `SELECT` on:
    cannot be read, or lacks a rule, which nothing writes, is 503 `sources_unavailable`. Saved preferences
    that cannot be read are 500.
 9. A setup is asked for without a query, and otherwise it is 400 `invalid-input`. One that cannot be read,
-   or that what was asked does not explain, is 503 `source-unavailable`.
+   or that what was asked does not explain, is 503 `source-unavailable`. An active account that saved a
+   setup before anybody turned shipping on or off for it gets shipping turned on by its first read. That
+   stores an event, so this host sends such a request on to the TypeScript API, and answers the next one.
+   Whether the account is active is what `fulfillment_account_pages` says.
 10. No answer about preferences or a setup may be kept. The 500 above is the host's own: it says nothing of
     the account, and is `private, no-cache` like every other, where the TypeScript API says `no-store`.
 11. A facility's queue and what a parcel is are asked for with `facilityId`, and the second with `identifier`
