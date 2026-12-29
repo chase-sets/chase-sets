@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { MoneyAmount } from "@chase-sets/primitives/money";
 import { askNative, compareDrawn, every } from "../../../tests/native-parity";
 import { drawFrom } from "../../../tests/seeded-draw";
 import type { ConditionSaleBucket } from "../../forecast-ledger/domain/condition-rate";
@@ -19,7 +20,13 @@ import type { GoalForecast } from "../../repricing-policies/domain/goals/curve-m
 import { holdValueGoal } from "../../repricing-policies/domain/goals/hold-value";
 import type { GoalUnavailableReason } from "../../repricing-policies/domain/goals/registry";
 import type { ShippingThresholdTrace } from "../../repricing-policies/domain/guardrails/shipping-threshold-snap";
+import { PORTFOLIO_SOLVER_POLICY } from "../../repricing-policies/domain/portfolio/policy";
 import type { PortfolioPlan } from "../../repricing-policies/domain/portfolio/portfolio";
+import {
+  portfolioHorizonModel,
+  sweepDailyReturnHurdles,
+  type HurdleSweepListing,
+} from "../../repricing-policies/domain/portfolio/preview";
 import { generateRound, type GeneratedRound } from "../tests/round-generator";
 import type { RepricingAnchorTrace, RepricingExhaustedAnchor, RepricingListingEvaluation } from "./evaluate";
 import { planRepricingRound, readsDemandCurve, requiresGoalEconomics } from "./round";
@@ -251,6 +258,42 @@ function drawPrice(seed: number) {
   };
 }
 
+/** The listings of a few generated rounds as one portfolio, as Pricing Health's what-if assembles one. */
+function drawPortfolio(seed: number) {
+  const { chance, int, many, pick, spread } = drawFrom(seed);
+  const listings = many(int(0, 4), (index) => {
+    const { round } = generateRound(seed + index);
+    return round.listings.map((listing, place): HurdleSweepListing => {
+      const curve = round.sellerMarketCurves[listing.listingId] ?? round.demandCurve;
+      return {
+        listingId: `${listing.listingId}_${index}_${place}`,
+        currentPriceAmount: listing.priceAmount as MoneyAmount,
+        curve:
+          curve?.currencyCode?.toUpperCase() === "USD"
+            ? { currencyCode: "USD", version: curve.version, points: curve.points }
+            : null,
+        // Pricing Health asks for none where a listing names no stock.
+        economics: listing.economics && "currency" in listing.economics ? listing.economics : null,
+      };
+    });
+  }).flat();
+  // Ascending, as the sweep orders the ones it is given.
+  const hurdles = pick([
+    [...PORTFOLIO_SOLVER_POLICY.sweepDailyReturnHurdles],
+    [...new Set(many(int(1, 3), () => (chance(0.1) ? 0 : spread(0.0001, 0.08))))].sort((left, right) => left - right),
+  ]);
+  return { currencyCode: "USD", listings, dailyReturnHurdles: hurdles };
+}
+
+function previewed(portfolio: ReturnType<typeof drawPortfolio>) {
+  try {
+    const { samples, kneeDays } = portfolioHorizonModel(portfolio);
+    return { samples, kneeDays, ...sweepDailyReturnHurdles(portfolio) };
+  } catch (error) {
+    return { thrown: (error as Error).message };
+  }
+}
+
 describe.skipIf(!binary)("the native repricing round planner", () => {
   it("knows every goal and guardrail Pricing registers", () => {
     const kinds = Object.keys({
@@ -389,6 +432,41 @@ describe.skipIf(!binary)("the native repricing round planner", () => {
     });
     if (rounds >= ENOUGH_ROUNDS)
       expect([...seen].sort()).toEqual(["none", ...forecastKindDefinitions().map(({ name }) => name)].sort());
+  });
+
+  it("previews a portfolio's horizons and hurdles as the TypeScript does", { timeout: 3_600_000 }, async () => {
+    const seen = await compareDrawn({
+      binary,
+      firstSeed,
+      count: rounds,
+      draw: drawPortfolio,
+      request: (preview) => ({ preview }),
+      answer: previewed,
+      *reached(preview) {
+        if ("thrown" in preview) return yield "thrown";
+        yield preview.samples.length === 0 ? "no model" : preview.kneeDays === null ? "no knee" : "knee";
+        for (const { raised, lowered, held, modeled, wait } of preview.scenarios) {
+          if (raised > 0) yield "raised";
+          if (lowered > 0) yield "lowered";
+          if (held > 0) yield "held";
+          yield wait === null ? "no wait" : "wait";
+          if (modeled > 1) yield "several modeled";
+        }
+      },
+    });
+    if (rounds >= ENOUGH_ROUNDS)
+      expect([...seen].sort()).toEqual([
+        "held",
+        "knee",
+        "lowered",
+        "no knee",
+        "no model",
+        "no wait",
+        "raised",
+        "several modeled",
+        "thrown",
+        "wait",
+      ]);
   });
 
   it(`plans ${rounds} generated rounds as the TypeScript does`, { timeout: 3_600_000 }, async () => {

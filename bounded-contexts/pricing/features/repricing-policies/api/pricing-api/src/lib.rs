@@ -9,6 +9,8 @@ mod bulk;
 mod categories;
 mod configuration;
 mod dry_runs;
+mod economics;
+mod health;
 mod history;
 #[cfg(test)]
 mod incumbent_tests;
@@ -32,6 +34,8 @@ use serde_json::{Map, Value, json};
 const NAME: &str = "pricing";
 /// Who says what is above a category.
 const CATALOG: &str = "catalog";
+/// Who says what a seller is charged.
+const TERMS: &str = "commercial-terms";
 /// Whose names the listings of a repricing activity have.
 const MARKETPLACE: &str = "marketplace";
 

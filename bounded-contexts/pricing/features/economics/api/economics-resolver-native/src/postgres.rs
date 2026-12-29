@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
+    future::Future,
     num::ParseIntError,
 };
 
@@ -10,9 +11,10 @@ use chase_sets_projection_runner::{
     postgres::{Handler, contexts::Reader},
     time,
 };
+use serde_json::Value;
 use tokio_postgres::{
     Row,
-    types::{FromSql, ToSql},
+    types::{FromSql, ToSql, Type},
 };
 
 use crate::{
@@ -91,29 +93,109 @@ const NO_ACCOUNT: Refused = Refused("account-terms");
 /// whole number, or too large for one of PostgreSQL's.
 const NO_SHARE: Refused = Refused("fee-document");
 
+/// A parameter of a statement.
+#[derive(Clone, Copy, Debug)]
+pub enum Param<'a> {
+    Text(&'a str),
+    Texts(&'a [&'a str]),
+}
+
+impl<'a> Param<'a> {
+    /// The value, with the type its placeholder has.
+    pub fn typed(&'a self) -> (&'a (dyn ToSql + Sync), Type) {
+        match self {
+            Self::Text(text) => (text, Type::TEXT),
+            Self::Texts(texts) => (texts, Type::TEXT_ARRAY),
+        }
+    }
+}
+
+/// A statement and what it is given.
+pub type Statement<'a> = (&'static str, &'a [Param<'a>]);
+
+/// Where the rows are read: a handler's transaction, or another reader's sessions.
+pub trait Source {
+    type Error: From<Error>;
+
+    /// Rows of Pricing.
+    fn rows(&self, statement: Statement<'_>)
+    -> impl Future<Output = Result<Vec<Row>, Self::Error>>;
+
+    /// The type and payload of every event of a stream of Pricing's.
+    fn events(
+        &self,
+        stream: &str,
+    ) -> impl Future<Output = Result<Vec<(String, Value)>, Self::Error>>;
+
+    /// Rows of Commercial Terms, for each of two statements.
+    fn terms(
+        &self,
+        statements: [Statement<'_>; 2],
+    ) -> impl Future<Output = Result<[Vec<Row>; 2], Self::Error>>;
+}
+
+fn values<'a>(params: &'a [Param<'a>]) -> Vec<&'a (dyn ToSql + Sync)> {
+    params.iter().map(|own| own.typed().0).collect()
+}
+
+impl Source for Handler<'_> {
+    type Error = Error;
+
+    async fn rows(&self, (sql, params): Statement<'_>) -> Result<Vec<Row>, Error> {
+        Handler::rows(self, sql, &values(params)).await
+    }
+
+    async fn events(&self, stream: &str) -> Result<Vec<(String, Value)>, Error> {
+        let history = self.target_stream(stream).await?;
+        let events = history.into_iter().map(|event| (event.kind, event.payload));
+        Ok(events.collect())
+    }
+
+    async fn terms(&self, statements: [Statement<'_>; 2]) -> Result<[Vec<Row>; 2], Error> {
+        let [first, second] = statements;
+        let read = async |terms: &Reader| {
+            let first = terms.rows(first.0, &values(first.1)).await?;
+            Ok([first, terms.rows(second.0, &values(second.1)).await?])
+        };
+        self.read_context(TERMS, read).await
+    }
+}
+
 /// `createEconomicsRuntime`'s `resolve` of each request at `at`, a time of whole
-/// milliseconds, from what the handler's transaction sees and what Commercial
-/// Terms holds. A refusal is its request's own, also where Commercial Terms
-/// cannot say yet what its account is charged. An error is the whole page's.
-pub async fn resolve(
-    handler: &Handler<'_>,
+/// milliseconds, from what the source holds. A refusal is its request's own, also
+/// where Commercial Terms cannot say yet what its account is charged. An error is
+/// the whole page's.
+pub async fn resolve<S: Source>(
+    source: &S,
     at: &str,
     requests: &[Request],
-) -> Result<Vec<crate::Result<Resolution>>, Error> {
-    let (evidence, waiting) = read(handler, at, requests).await?;
+) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
+    let (evidence, waiting) = read(source, at, requests).await?;
     Ok(answered(&evidence, &waiting, at, requests))
 }
 
 /// `resolve` for one who cannot wait: Economics are unavailable to an account that
 /// Commercial Terms has no row for, as the TypeScript has it.
-pub async fn resolve_now(
-    handler: &Handler<'_>,
+pub async fn resolve_now<S: Source>(
+    source: &S,
     at: &str,
     requests: &[Request],
-) -> Result<Vec<crate::Result<Resolution>>, Error> {
-    let (evidence, mut waiting) = read(handler, at, requests).await?;
+) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
+    let (evidence, mut waiting) = read(source, at, requests).await?;
     waiting.retain(|_, refused| *refused != NO_ACCOUNT);
     Ok(answered(&evidence, &waiting, at, requests))
+}
+
+/// `resolve` for one who only shows what is known: Economics are unavailable to an account whose
+/// terms Commercial Terms cannot say, whatever the reason, as the TypeScript has it.
+pub async fn resolve_shown<S: Source>(
+    source: &S,
+    at: &str,
+    requests: &[Request],
+) -> Result<Vec<crate::Result<Resolution>>, S::Error> {
+    let (mut evidence, waiting) = read(source, at, requests).await?;
+    evidence.accounts.retain(|id, _| !waiting.contains_key(id));
+    Ok(evidence.resolve(at, requests))
 }
 
 fn answered(
@@ -132,14 +214,14 @@ fn answered(
 }
 
 /// The rows of a page, and the accounts whose terms it has to wait for.
-async fn read(
-    handler: &Handler<'_>,
+async fn read<S: Source>(
+    source: &S,
     at: &str,
     requests: &[Request],
-) -> Result<(Evidence, HashMap<String, Refused>), Error> {
+) -> Result<(Evidence, HashMap<String, Refused>), S::Error> {
     let mut found = Evidence::default();
     let mut waiting = HashMap::new();
-    let documents = rows(handler, DOCUMENTS, &[&POLICY_KEY]).await?;
+    let documents = source.rows((DOCUMENTS, &[Param::Text(POLICY_KEY)])).await?;
     found.documents = documents.iter().map(document).collect::<Result<_, _>>()?;
     // Every request is refused at a time, or under a policy, that is unreadable.
     let Some(at) = Instant::parse(at) else {
@@ -150,25 +232,26 @@ async fn read(
     };
     let since = time::iso(policy.observed_since(&at)).ok_or(Error::State)?;
     let at = time::iso(at.ms()).ok_or(Error::State)?;
+    let (since, at) = (Param::Text(&since), Param::Text(&at));
 
-    let checkpoints = [INVENTORY_CHECKPOINT, SALES_CHECKPOINT].as_slice();
-    for row in rows(handler, CHECKPOINTS, &[&checkpoints, &at]).await? {
+    let checkpoints = Param::Texts(&[INVENTORY_CHECKPOINT, SALES_CHECKPOINT]);
+    for row in source.rows((CHECKPOINTS, &[checkpoints, at])).await? {
         let checkpoint = (column(&row, 1)?, column(&row, 2)?);
         found.checkpoints.insert(column(&row, 0)?, checkpoint);
     }
-    let items = distinct(requests, |own| &own.inventory_item_id);
-    for row in rows(handler, STOCK, &[&items, &at]).await? {
+    let items = distinct(requests, |own| own.inventory_item_id.as_str());
+    for row in source.rows((STOCK, &[Param::Texts(&items), at])).await? {
         found.stock.insert(column(&row, 0)?, stock(&row)?);
     }
-    let accounts = distinct(requests, |own| &own.account_id);
-    let acquisitions = rows(handler, ACQUISITIONS, &[&accounts, &since, &at]).await?;
+    let accounts = distinct(requests, |own| own.account_id.as_str());
+    let observed = [Param::Texts(&accounts), since, at];
+    let acquisitions = source.rows((ACQUISITIONS, &observed)).await?;
     found.acquisitions = by_key(&acquisitions, acquisition)?;
-    let sales = rows(handler, SALES, &[&accounts, &since, &at]).await?;
+    let sales = source.rows((SALES, &observed)).await?;
     found.sales = by_key(&sales, sale)?;
     for stream in distinct(requests, |own| stream_id(&own.account_id, &own.currency)) {
-        let history = handler.target_stream(&stream).await?;
-        let events = history.into_iter().map(|event| (event.kind, event.payload));
-        found.overrides.insert(stream, events.collect());
+        let events = source.events(&stream).await?;
+        found.overrides.insert(stream, events);
     }
 
     // An id of another form never has terms, so nothing waits for them.
@@ -176,13 +259,14 @@ async fn read(
         .iter()
         .filter_map(|id| Some((*id, agreement_key(id)?)))
         .collect();
-    let mut keys: Vec<_> = agreed.iter().map(|(_, key)| key.clone()).collect();
-    keys.push(SCHEDULE_KEY.to_owned());
-    let read = async |terms: &Reader| {
-        let charged = terms.rows(ACCOUNTS, &[&accounts]).await?;
-        Ok((charged, terms.rows(RATES, &[&keys, &at]).await?))
-    };
-    let (charged, charges) = handler.read_context(TERMS, read).await?;
+    let mut keys: Vec<_> = agreed.iter().map(|(_, key)| key.as_str()).collect();
+    keys.push(SCHEDULE_KEY);
+    let [charged, charges] = source
+        .terms([
+            (ACCOUNTS, &[Param::Texts(&accounts)]),
+            (RATES, &[Param::Texts(&keys), at]),
+        ])
+        .await?;
     for row in &charged {
         found.accounts.insert(column(row, 0)?, account(row)?);
     }
@@ -197,7 +281,7 @@ async fn read(
     for (id, key) in agreed {
         let is_unread = unread.contains(&key) || unread.contains(SCHEDULE_KEY);
         if let Some(refused) = wait(found.accounts.get(id), is_unread) {
-            waiting.insert(id.clone(), refused);
+            waiting.insert(id.to_owned(), refused);
         }
     }
     Ok((found, waiting))
@@ -216,15 +300,6 @@ fn wait(account: Option<&Account>, is_unread: bool) -> Option<Refused> {
 fn distinct<'a, T: Ord>(requests: &'a [Request], of: impl Fn(&'a Request) -> T) -> Vec<T> {
     let all: BTreeSet<_> = requests.iter().map(of).collect();
     all.into_iter().collect()
-}
-
-async fn rows(
-    handler: &Handler<'_>,
-    sql: &'static str,
-    params: &[&(dyn ToSql + Sync)],
-) -> Result<Vec<Row>, Error> {
-    let statement = handler.prepare(sql).await?;
-    handler.query(&statement, params).await
 }
 
 /// The rows of each key, which is their first column.

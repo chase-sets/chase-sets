@@ -8,9 +8,9 @@ the whole. A page of requests is answered from rows that are read once for all o
 them.
 
 The opt-in `native-postgres` feature adds `postgres::resolve`, which reads those
-rows: Pricing's in the caller's transaction, and Commercial Terms' on the session
-the shared runner keeps for that context. It writes nothing. No host calls it yet,
-so the TypeScript still resolves the Economics of every listing.
+rows from a `Source`: a job's transaction, with Commercial Terms' on the session the
+shared runner keeps for that context, or the sessions of the native Pricing API. It
+writes nothing.
 
 ## Exactness
 
@@ -38,8 +38,10 @@ TypeScript's own to the last digit.
   accounts are answered, and so is one that is not active, whose terms no record would
   change. Only while Commercial Terms cannot be read at all does the page wait
   (`Error::Source`). `resolveFromRecordedTerms` waits for the same two.
-- `postgres::resolve_now` is for a caller that has to answer now. An account without a
+- `postgres::resolve_now` is for a job that has to answer now. An account without a
   row there has no Economics, as in the TypeScript.
+- `postgres::resolve_shown` is for a page that shows what is known. An account that
+  `postgres::resolve` refuses has no Economics, as in the TypeScript.
 - Purchases and sales outside the policy's window, and excluded sales, are not read.
 - The policy is read again for every page. The TypeScript may take the one its cache
   still holds.

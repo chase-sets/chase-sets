@@ -28,7 +28,7 @@ Resolved Display Identity contains:
 - `display_identity_hash`
 - `resolved_at`
 - resolver version metadata
-- `resolution_status` — `resolved` (a template matched and every non-optional title token rendered non-empty) or `degraded` (no template matched, a targeted template's required field was unsatisfied, or a non-optional title token rendered empty). Added additively to the fact; historical facts without it are treated as `resolved`.
+- `resolution_status` — `resolved` (a template matched and every non-optional title token rendered non-empty) or `degraded` (no template matched, a targeted template's required field was unsatisfied, or a non-optional title token rendered empty, or no template was applied; see Publication Strategy). Added additively to the fact; historical facts without it are treated as `resolved`.
 - `missing_tokens` — the required field keys or non-optional title tokens left unsatisfied when degraded (or the `template` sentinel when no template targeted the item); empty when resolved.
 
 A degraded identity still carries a displayable title (the bare native metadata title), so `resolution_status` changes observability, not what renders. The resolution outcome is folded into `display_identity_hash`, so a status transition updates the stored identity. It publishes a new fact only when the title or subtitle also changed.
@@ -99,7 +99,7 @@ Recomputation must be resumable. Template-level events must not synchronously re
 
 ## Publication Strategy
 
-Catalog publishes an item-level display identity fact when the resolved display identity hash changes and its locale, title or subtitle differs from the last published fact. The hash also covers inputs that do not change the words, such as unrelated Field values, and those changes publish nothing. The `catalog.display-identity-recompute` worker job does the publishing; see `docs/runbooks/catalog-display-identity-propagation.md`.
+Catalog publishes an item-level display identity fact when the resolved display identity hash changes and its locale, title or subtitle differs from the last published fact. The hash also covers inputs that do not change the words, such as unrelated Field values, and those changes publish nothing. The `catalog.display-identity-recompute` worker job does the publishing; see `docs/runbooks/catalog-display-identity-propagation.md`. Two steps publish the fact themselves, with or without that job: publishing an item that has only its own ID for a title, and promoting a Magic card again to replace a printed name nobody can read. If that card's item never had a published identity, the fact holds the item's own title and subtitle with `resolution_status` `degraded`, no template and no missing tokens, because no template was applied. The recompute job publishes the template's words later.
 
 Recommended event:
 

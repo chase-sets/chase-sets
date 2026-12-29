@@ -51,7 +51,7 @@
     "src/promotion/target.rs": "16e6f907e23b19c09ac53cf727e3b96bf5606207f4c2d85e6cea24b5ebcd104f",
     "src/promotion/target/tests.rs": "c05ce511a8976263b9cb222cb20ed6f41b4cb21ae178c1e0467f93c97df815c6",
     "src/promotion/tests.rs": "f1003eb817ffaeba80820fccfc548d8065656f0cedf9162912b3f8ba6c495ad7",
-    "src/promotion/text.rs": "3adc93cfc0fa2107318d3ba2c56cc40c18dd5ff121cb998197b38099338a44e2",
+    "src/promotion/text.rs": "3b2ac0a73f813dfe1c8d1ee65bfe235390f23636b1f0322fa0fddd3488ab5b05",
     "src/tests.rs": "5f8c611c3c308aedd34dc794dcbb2efa8a0fd6274f6e816c5027b733a93078de"
   }
 }

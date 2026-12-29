@@ -1,9 +1,15 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { classifyChanges, listChangedFiles, resolveChangeScope } from "./change-scope.mjs";
 import { createCiGatePlan } from "./ci-gate-plan.mjs";
 import { platformPrChangeDoesNotAffectDb, platformPrWorkflow, setupPnpmAction } from "./lib/platform-pr-db-scope.mjs";
+import { listWorkspacePackages } from "./lib/repo.mjs";
+
+vi.mock("./lib/repo.mjs", async (importOriginal) => {
+  const repo = await importOriginal();
+  return { ...repo, listWorkspacePackages: vi.fn(repo.listWorkspacePackages) };
+});
 
 const workflow = `name: Platform PR
 on: [pull_request, merge_group]
@@ -171,6 +177,11 @@ describe("Platform PR DB-scope proof", () => {
   });
 });
 
+const smokeOf = ({ clusterPreviewRequired, composeSmokeRequired }) => ({
+  clusterPreviewRequired,
+  composeSmokeRequired,
+});
+
 function resolve(
   candidate,
   otherFiles = [],
@@ -181,6 +192,7 @@ function resolve(
     baseWorkflow = workflow,
     workspaceInventory = dbWorkspaces,
     exactFiles,
+    skippedPackage = false,
   } = {},
 ) {
   const changedFiles = [platformPrWorkflow, ...otherFiles];
@@ -209,40 +221,95 @@ function resolve(
     if (args[0] === "show" && args[1] === `head:${platformPrWorkflow}`) return candidate;
     throw new Error("Unexpected Git read");
   };
+  if (skippedPackage) {
+    vi.mocked(listWorkspacePackages).mockImplementationOnce(({ onSkippedWorkspace }) => {
+      onSkippedWorkspace({ packageJsonPath: path.resolve("deployables/unreadable/package.json"), reason: "fixture" });
+      return workspaces;
+    });
+  }
   return {
-    resolved: resolveChangeScope("event-base", "head", { firstParent, execFileSync, workspaces }).scope,
+    resolved: resolveChangeScope("event-base", "head", {
+      firstParent,
+      execFileSync,
+      workspaces: skippedPackage ? undefined : workspaces,
+    }).scope,
     full: classifyChanges({ changedFiles, workspaces }),
   };
 }
 
-describe("browser workflow steps and image smoke", () => {
+describe("cluster preview across workflow changes", () => {
   const baseWorkflow =
     workflow +
     `
-  catalog-uat-synthetic:
-    runs-on: ubuntu-latest
-    steps:
-      - run: test-catalog
   e2e-tests:
     runs-on: ubuntu-latest
     steps:
       - run: test-browser
 `;
-  const candidate = baseWorkflow.replace("test-catalog", "new-catalog").replace("test-browser", "new-browser");
-  const files = [".dockerignore", "playwright.config.ts"];
+  const browserSteps = baseWorkflow.replace("test-browser", "new-browser");
 
   it.each([
-    { paths: files, image: true },
-    { paths: ["playwright.config.ts"], image: false },
-  ])("keeps selected browser steps independent of smoke selection (image: $image)", ({ paths, image }) => {
-    const { resolved, full } = resolve(candidate, paths, { baseWorkflow });
-    expect(full).toMatchObject({
-      dockerImageRequired: image,
-      clusterPreviewRequired: true,
-      catalogUatSyntheticRequired: true,
-      e2eTestsRequired: true,
+    ["changed steps", browserSteps],
+    ["a job condition", baseWorkflow.replace("  e2e-tests:", "  e2e-tests:\n    if: false")],
+    ["the DB job", baseWorkflow.replace("pnpm test:db", "pnpm test:db:other")],
+    ["the final job", baseWorkflow.replace("require-success", "other-requirement")],
+    [
+      "a new job",
+      `${baseWorkflow}  native-crate-tests:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test\n`,
+    ],
+    ["a removed job", workflow],
+  ])("leaves the smoke choice to the other files for %s", (_name, candidate) => {
+    for (const [files, clusterPreviewRequired, composeSmokeRequired] of [
+      [[], false, false],
+      [["scripts/lib/native-crate-test-scope.mjs"], false, false],
+      [[".dockerignore"], false, true],
+      [["Dockerfile"], true, false],
+      [["infrastructure/helm/platform/values.yaml"], true, false],
+      [["scripts/preview-native-discovery-host.mjs"], true, false],
+    ]) {
+      const { resolved, full } = resolve(candidate, files, { baseWorkflow, firstParent: true });
+      expect(full.clusterPreviewRequired).toBe(true);
+      expect(resolved, files.join()).toEqual({ ...full, clusterPreviewRequired, composeSmokeRequired });
+    }
+  });
+
+  it.each([
+    ["the preview's steps", baseWorkflow.replace("deploy-preview", "deploy-other")],
+    ["what the preview waits for", baseWorkflow.replace("needs: db-tests", "needs: change-scope")],
+    ["the job that selects the preview", baseWorkflow.replace("node scope.mjs", "node other-scope.mjs")],
+    ["a removed preview", cutJob("preview-deploy-smoke")],
+    ["shared permissions", baseWorkflow.replace("contents: read", "contents: write")],
+    ["an event", baseWorkflow.replace("pull_request,", "workflow_dispatch,")],
+    ["shared environment values", baseWorkflow.replace("jobs:", "env:\n  MODE: other\njobs:")],
+    ["an invalid workflow", "jobs: ["],
+    ["an unreadable workflow", null],
+  ])("keeps the cluster preview for %s", (_name, candidate) => {
+    const { resolved, full } = resolve(candidate, [], { baseWorkflow });
+    expect(resolved).toMatchObject({ clusterPreviewRequired: true, composeSmokeRequired: full.composeSmokeRequired });
+  });
+
+  function cutJob(name) {
+    const start = baseWorkflow.indexOf(`  ${name}:\n`);
+    const next = baseWorkflow.slice(start + 1).search(/^ {2}\S/m);
+    return baseWorkflow.slice(0, start) + baseWorkflow.slice(start + 1 + next);
+  }
+
+  it("drops both the smoke and the DB tests for an edit that affects neither", () => {
+    expect(resolve(lintOnly).resolved).toMatchObject({
+      clusterPreviewRequired: false,
+      composeSmokeRequired: false,
+      dbTestsRequired: false,
     });
-    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false, composeSmokeRequired: image });
+  });
+
+  it("keeps the full selection when a workspace package cannot be read", () => {
+    const { resolved, full } = resolve(lintOnly, [], { skippedPackage: true });
+    expect(full).toMatchObject({ clusterPreviewRequired: true, dbTestsRequired: true });
+    expect(resolved).toEqual(full);
+  });
+
+  it("still previews when the pull request asks for one", () => {
+    const { resolved } = resolve(browserSteps, [], { baseWorkflow });
     for (const labels of [[], ["preview"]]) {
       const { gates } = createCiGatePlan({
         mode: "pull-request",
@@ -251,49 +318,9 @@ describe("browser workflow steps and image smoke", () => {
         scope: resolved,
       });
       const required = gates.filter((gate) => gate.selection === "REQUIRED").map((gate) => gate.id);
-      expect(required).toContain("catalog-uat-synthetic");
       expect(required).toContain("e2e-tests");
       expect(required.includes("preview-deploy-smoke")).toBe(labels.includes("preview"));
-      expect(required.includes("compose-preview-smoke")).toBe(image && !labels.includes("preview"));
     }
-  });
-
-  it("keeps the workflow's own E2E and DB gates when no other path changed", () => {
-    const { resolved, full } = resolve(baseWorkflow.replace("test-browser", "new-browser"), [], { baseWorkflow });
-    expect(full).toMatchObject({ e2eTestsRequired: true, dbTestsRequired: true, dockerImageRequired: false });
-    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false });
-  });
-
-  it("runs the changed Corten browser steps against the development stack without a deployment", () => {
-    const base = baseWorkflow.replace("catalog-uat-synthetic:", "corten-public-browser:");
-    const { resolved, full } = resolve(base.replace("test-catalog", "build-host"), ["scripts/dev-system.mjs"], {
-      baseWorkflow: base,
-      firstParent: true,
-    });
-    expect(full).toMatchObject({
-      cortenPublicBrowserRequired: true,
-      dockerImageRequired: false,
-      deployRequired: false,
-    });
-    expect(resolved).toEqual({ ...full, clusterPreviewRequired: false });
-  });
-
-  it.each([
-    ["unselected catalog tests", candidate, [".dockerignore"]],
-    ["unselected steps without an image", candidate, []],
-    ["chart without an image", candidate, ["playwright.config.ts", "infrastructure/helm/platform/values.yaml"]],
-    ["deploy step without an image", candidate.replace("deploy-preview", "deploy-other"), ["playwright.config.ts"]],
-    ["image definition", candidate, [...files, "Dockerfile"]],
-    ["chart", candidate, [...files, "infrastructure/helm/platform/values.yaml"]],
-    ["preview wiring", candidate, [...files, "scripts/preview-native-discovery-host.mjs"]],
-    ["deploy step", candidate.replace("deploy-preview", "deploy-other"), files],
-    ["job condition", candidate.replace("  e2e-tests:", "  e2e-tests:\n    if: false"), files],
-    ["permission", candidate.replace("contents: read", "contents: write"), files],
-    ["invalid workflow", "jobs: [", files],
-  ])("keeps cluster proof for %s", (_name, source, paths) => {
-    const { resolved, full } = resolve(source, paths, { baseWorkflow });
-    expect(resolved).toEqual(full);
-    expect(resolved.clusterPreviewRequired).toBe(true);
   });
 });
 
@@ -334,7 +361,7 @@ describe("DB selection across workflow changes", () => {
     ],
   ])("keeps DB selected in both gate modes when %s", (_name, candidate, files, options) => {
     const { resolved, full } = resolve(candidate, files, options);
-    expect(resolved).toEqual(full);
+    expect({ ...resolved, ...smokeOf(full) }).toEqual(full);
     for (const mode of ["pull-request", "merge-group"]) {
       const db = createCiGatePlan({ mode, provenance: "same-repository", scope: resolved }).gates.find(
         ({ id }) => id === "db-tests",

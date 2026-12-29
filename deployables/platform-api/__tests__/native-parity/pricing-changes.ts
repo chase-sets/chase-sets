@@ -19,6 +19,7 @@ import {
 } from "./pricing-fixtures";
 import { categories, prerequisites } from "./pricing-authoring";
 import { dryRun, dryRuns } from "./pricing-dry-runs";
+import { health, otherwise } from "./pricing-health";
 import { marketPolicies, pages, series, sold, stats } from "./pricing-markets";
 import { dollars, halt, policies as kept, policy, requests } from "./pricing-policies";
 import { job as recommendationJob, jobPath, recommendation, recommendations } from "./pricing-recommendations";
@@ -135,6 +136,7 @@ export async function policies(bench: Bench) {
   await shipped("orders of the usual days again", `"eligibleOrders":${dollars}`);
 
   await marketPolicies(bench, add, (name, path) => unreadable(bench, name, at(path, "nobody"), 500));
+  await otherwise(bench, forgotten);
 }
 
 /** Stored data nobody writes. */
@@ -271,7 +273,7 @@ export async function readAfterWrite(bench: Bench) {
   const every = [
     ...[bulk, job("done"), summary, budget, activityOf(busy), kept, policy("plain"), halt, requests],
     ...[categories, prerequisites, dryRuns, dryRun("done"), `${dryRun("done")}/traces`],
-    ...[recommendations, recommendation(1), recommendationJob("done"), series, stats, pages, sold],
+    ...[recommendations, recommendation(1), recommendationJob("done"), series, stats, pages, sold, health],
   ];
   // The answer names every projection that is behind, in one order.
   const all = Object.fromEntries(sources.map((source) => [source, noted]));
@@ -316,6 +318,9 @@ export async function relayed(bench: Bench) {
     ["a halt that is asked for", 401, at(halt, "nobody", post)],
     ["recommendations that are refreshed", 401, at(`${recommendations}/refresh`, "nobody", post)],
     ["recommendations that are applied", 401, at(`${recommendations}/apply`, "nobody", post)],
+    ["a policy that is computed", 401, at(`${health}/${id("rpp", 700)}/compute`, "nobody", post)],
+    ["goals that are compared", 401, at(`${health}/${id("rpp", 700)}/compare`, "nobody", post)],
+    ["a goal that is applied", 401, at(`${health}/${id("rpp", 700)}/apply-goal`, "nobody", post)],
     ["a recommendation that is published", 401, at(`${recommendation(1)}/publish`, "nobody", post)],
     ["a request that is watched", 404, at(`${jobPath}/${id("job", 999)}/events`, "owner")],
     ["what is no part of a market", 404, at(stats.replace(/stats$/, "listings"), "nobody")],
@@ -362,6 +367,13 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["pricing_market_state_snapshots", "catalog_catalog_item_id, product_id, day"],
     ["pricing_product_market_aggregates", "catalog_catalog_item_id, product_id, currency_code"],
     ["pricing_inventory_hold_inputs", "hold_id"],
+    [
+      "pricing_forecast_grades",
+      "goal_id, goal_version, forecast_kind, model, role, horizon_days, rules_version, closed_on",
+    ],
+    ["pricing_demand_curve_versions", "catalog_item_id, product_id, version"],
+    ["pricing_demand_curve_points", "catalog_item_id, product_id, version, percentile"],
+    ["pricing_inventory_acquisition_lots", "inventory_item_id, event_stream_version"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "pricing");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

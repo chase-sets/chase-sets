@@ -62,6 +62,14 @@ export const businessLiteralAllowlist = [
     ref: "#8691",
   },
   {
+    file: "bounded-contexts/marketplace/features/offers/api/runtime.ts",
+    pattern: "MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT",
+    reason:
+      "Request-size bound on the list of Offers a Sell List line names with its first acceptance. The list only sizes the request for order places; the seller's own open order limit decides whether the sale fits.",
+    owner: "marketplace",
+    ref: "#14358",
+  },
+  {
     file: "bounded-contexts/discovery/features/search/domain/relevance-evaluation.ts",
     pattern: "RELEVANCE_RESULT_LIMIT",
     reason:
