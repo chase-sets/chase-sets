@@ -468,7 +468,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "support-refund-effect-projection.ts",
             include_str!("../../support/support-refund-effect-projection.ts"),
-            &[(from_start, to_end, 0xa490_9f96_9493_84f2)],
+            &[(from_start, to_end, 0x479f_2bb7_00df_225f)],
         ),
         (
             "refunds runtime.ts",

@@ -365,6 +365,7 @@ async fn remedy(
     context: &Context,
 ) -> Result<(), Halt> {
     const UNPAID: &str = "no captured payment is recorded for it.";
+    const ENDED: &str = "its support request's refund had already ended.";
     let request = &*release.request;
     let refund = remedy_refund(&release.remedy)?;
     let effect = first(handler, &with(EFFECT, [request])).await?;
@@ -374,19 +375,24 @@ async fn remedy(
         refund: optional(&effect, "refund_id")?,
         status: optional(&effect, "status")?,
     };
-    // Its own refund is a repeat, or in front of an operator already. Any other took the only
-    // one that the request gets.
-    let own = held.refund == Some(&*refund);
     let paid = optional(&effect, "payment_id")?.is_some_and(|payment| !payment.is_empty());
     let Some(id) = held.order.filter(|_| paid) else {
         return not_made(handler, release, held, UNPAID).await;
     };
-    if matches!(held.status, Some("refund-requested" | "processing")) {
-        if own {
-            return Ok(());
-        }
-        let why = "its support request already has another refund.";
+    let made = held.refund.filter(|made| !made.is_empty());
+    let under_way = matches!(held.status, Some("refund-requested" | "processing"));
+    if made.map_or(under_way, |made| made != refund) {
+        // Another refund took the only one that the request gets, whatever became of it.
+        let why = if under_way {
+            "its support request already has another refund."
+        } else {
+            ENDED
+        };
         return not_made(handler, release, held, why).await;
+    }
+    if made.is_some() && held.status != Some("failed") {
+        // Its own refund: told again, or in front of an operator already.
+        return Ok(());
     }
     let ended = |sql, words: &str| with(sql, [request, words, &release.at]);
     let Some((_, left)) = order(handler, id).await? else {
@@ -409,11 +415,7 @@ async fn remedy(
     }
     let claimed = with(CLAIM_REMEDY, [request, &refund, &release.at]);
     let Some(claimed) = first(handler, &claimed).await? else {
-        if own {
-            return Ok(());
-        }
-        let why = "its support request's refund had already ended.";
-        return not_made(handler, release, held, why).await;
+        return not_made(handler, release, held, ENDED).await;
     };
     let reason = format!("Support {request}: platform-coverage remedy refund released.");
     let ask = Ask {
