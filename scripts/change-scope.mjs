@@ -1049,10 +1049,8 @@ export function classifyChanges({
       return true;
     }
 
-    const workspaceDir = normalizePath(path.relative(baseDir, workspace.dir));
-    return (testOnlyFilesByWorkspace.get(workspaceName) ?? [])
-      .map((filePath) => filePath.slice(`${workspaceDir}/`.length))
-      .some((relativeFilePath) => testDbScripts.some((script) => script.includes(relativeFilePath)));
+    // The test:db scripts select these files by name.
+    return (testOnlyFilesByWorkspace.get(workspaceName) ?? []).some((filePath) => /\.db\.test\.tsx?$/.test(filePath));
   }
 
   // A scheduler-owned artifact is the process that selects, orders, times, and
