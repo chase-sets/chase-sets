@@ -1732,6 +1732,16 @@ pub struct AlertIntent {
     pub intent_id: String,
 }
 
+/// `req`, naming the visitor's address, for a write the API limits by address. Without it the API
+/// counts the write as this app's, so every visitor would share one allowance. The calls that need
+/// it take the address as an argument, so a new caller cannot leave it out.
+fn from_visitor(req: RequestBuilder, client: Option<corten::ClientIp>) -> RequestBuilder {
+    match client {
+        Some(corten::ClientIp(ip)) => req.header("x-forwarded-for", ip.to_string()),
+        None => req,
+    }
+}
+
 /// The Discovery API's Product Alert calls (`/account/product-alerts`,
 /// `/guest/product-alert-intents`).
 pub trait ProductAlerts {
@@ -1740,7 +1750,12 @@ pub trait ProductAlerts {
     /// products, and takes the summary from the catalog. The answer is the write's receipt.
     async fn create_product_alert(&self, alert: &impl Serialize) -> Result<Option<Receipt>, ApiError>;
     /// Saves a guest's alert as an intent owned by `guest` (the same fields and `sourcePath`).
-    async fn product_alert_intent(&self, guest: &str, alert: &impl Serialize) -> Result<AlertIntent, ApiError>;
+    async fn product_alert_intent(
+        &self,
+        guest: &str,
+        alert: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<AlertIntent, ApiError>;
     /// Creates the account's alert from `guest`'s intent. The same account claiming it again is
     /// answered as the first time, with no second alert. The answer is the write's receipt.
     async fn claim_product_alert(&self, guest: &str, intent: &str) -> Result<Option<Receipt>, ApiError>;
@@ -1752,12 +1767,17 @@ impl ProductAlerts for Caller<'_> {
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
     }
 
-    async fn product_alert_intent(&self, guest: &str, alert: &impl Serialize) -> Result<AlertIntent, ApiError> {
+    async fn product_alert_intent(
+        &self,
+        guest: &str,
+        alert: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<AlertIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/marketplace/guest/product-alert-intents", DISCOVERY)
             .header(ANONYMOUS_PRODUCT_ALERT_HEADER, guest)
             .json(alert);
-        Ok(self.write::<AlertIntent>(req).await?.0)
+        Ok(self.write::<AlertIntent>(from_visitor(req, client)).await?.0)
     }
 
     async fn claim_product_alert(&self, guest: &str, intent: &str) -> Result<Option<Receipt>, ApiError> {
@@ -2010,7 +2030,7 @@ pub trait Checkout {
     /// The account's cart's readiness now, with `decisions` (and the guest cart's lines).
     async fn cart_readiness(&self, decisions: &Decisions, anonymous_cart: Option<&str>) -> Result<Snapshot, ApiError>;
     /// Sends `write` as one cart attempt, applied once however often `attempt` is sent.
-    async fn cart_write(&self, attempt: &str, write: &CartWrite) -> CartAnswer;
+    async fn cart_write(&self, attempt: &str, write: &CartWrite, client: Option<corten::ClientIp>) -> CartAnswer;
     /// What the API kept of `attempt` sent as `write`; `None` when it cannot say.
     async fn cart_attempt(&self, attempt: &str, write: &CartWrite) -> Option<CartAttempt>;
     /// Starts a checkout session for one listing (Buy now), once per `entry` key: the same key
@@ -2112,13 +2132,13 @@ impl Checkout for Caller<'_> {
         Ok(body.readiness)
     }
 
-    async fn cart_write(&self, attempt: &str, write: &CartWrite) -> CartAnswer {
+    async fn cart_write(&self, attempt: &str, write: &CartWrite, client: Option<corten::ClientIp>) -> CartAnswer {
         let mut body = write.body.clone();
         if let Some(fields) = body.as_object_mut() {
             fields.insert("attemptId".to_owned(), attempt.into());
         }
         let path = format!("{}{}{}", write.owner(), write.lines.path(), write.path);
-        let mut req = self.request(Method::POST, &path, CHECKOUT).json(&body);
+        let mut req = from_visitor(self.request(Method::POST, &path, CHECKOUT).json(&body), client);
         if let Some(id) = &write.guest {
             req = req.header(write.lines.guest_header(), id);
         }
@@ -2812,14 +2832,11 @@ impl CheckoutSessions for Caller<'_> {
         // Confirm creates the orders and starts the payment with the provider, which can take longer
         // than the client's 10 s; cutting it off leaves orders without a payment. marketplace's
         // action sets no timeout on this write.
-        let mut req = self
+        let req = self
             .request(Method::POST, &format!("{CHECKOUT_SESSIONS}/{}/confirm", segment(id)), CHECKOUT)
             .timeout(CONFIRM_TIMEOUT)
             .json(body);
-        if let Some(corten::ClientIp(ip)) = client {
-            req = req.header("x-forwarded-for", ip.to_string());
-        }
-        let res = req.send().await.map_err(ApiError::from)?;
+        let res = from_visitor(req, client).send().await.map_err(ApiError::from)?;
         let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         if status.is_success() {
             let receipt = Receipt::from_response(res.headers());
@@ -3960,7 +3977,12 @@ pub trait Listings {
     /// makes: the same create sent again publishes once.
     async fn publish_listing(&self, id: &str, fee_quote_fingerprint: Option<&str>) -> Result<Option<Receipt>, ApiError>;
     /// Saves a guest's listing as a draft intent owned by `guest`.
-    async fn listing_draft_intent(&self, guest: &str, body: &serde_json::Value) -> Result<DraftIntent, ApiError>;
+    async fn listing_draft_intent(
+        &self,
+        guest: &str,
+        body: &serde_json::Value,
+        client: Option<corten::ClientIp>,
+    ) -> Result<DraftIntent, ApiError>;
 }
 
 impl Listings for Caller<'_> {
@@ -3991,12 +4013,17 @@ impl Listings for Caller<'_> {
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
     }
 
-    async fn listing_draft_intent(&self, guest: &str, body: &serde_json::Value) -> Result<DraftIntent, ApiError> {
+    async fn listing_draft_intent(
+        &self,
+        guest: &str,
+        body: &serde_json::Value,
+        client: Option<corten::ClientIp>,
+    ) -> Result<DraftIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/marketplace/guest/listing-draft-intents", MARKETPLACE)
             .header(ANONYMOUS_LISTING_DRAFT_HEADER, guest)
             .json(body);
-        Ok(self.write(req).await?.0)
+        Ok(self.write(from_visitor(req, client)).await?.0)
     }
 }
 
@@ -5999,11 +6026,8 @@ impl TeamCalls for Caller<'_> {
     async fn invitation_link(&self, invitation: &str, client: Option<corten::ClientIp>) -> Result<(), ApiError> {
         let landing = format!("/invite/{}", segment(invitation));
         let body = serde_json::json!({ "invitationId": invitation, "landingPath": landing });
-        let mut req = self.request(Method::POST, "/api/auth/invitations/acceptance-link/request", AUTH).json(&body);
-        if let Some(corten::ClientIp(ip)) = client {
-            req = req.header("x-forwarded-for", ip.to_string());
-        }
-        self.write::<serde_json::Value>(req).await.map(|_| ())
+        let req = self.request(Method::POST, "/api/auth/invitations/acceptance-link/request", AUTH).json(&body);
+        self.write::<serde_json::Value>(from_visitor(req, client)).await.map(|_| ())
     }
 }
 
@@ -10277,6 +10301,7 @@ pub trait PaymentCalls {
         credit: Option<&str>,
         method: &str,
         fingerprint: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError>;
     /// A new payment for a failed or closed one's orders at the quote `fingerprint`
     /// (`POST /account/checkout/recover`), the provider sent back to `return_path`.
@@ -10285,6 +10310,7 @@ pub trait PaymentCalls {
         payment: &AccountPayment,
         fingerprint: &str,
         return_path: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError>;
 }
 
@@ -10342,6 +10368,7 @@ impl PaymentCalls for Caller<'_> {
         credit: Option<&str>,
         method: &str,
         fingerprint: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError> {
         let body = serde_json::json!({
             "orderIds": order_ids,
@@ -10349,7 +10376,7 @@ impl PaymentCalls for Caller<'_> {
             "paymentMethodCategory": method,
             "marketplaceCheckoutFeeQuoteFingerprint": fingerprint,
         });
-        self.write(self.request(Method::POST, ACCOUNT_PAYMENTS, PAYMENTS).json(&body)).await
+        self.write(from_visitor(self.request(Method::POST, ACCOUNT_PAYMENTS, PAYMENTS).json(&body), client)).await
     }
 
     async fn recover_payment(
@@ -10357,6 +10384,7 @@ impl PaymentCalls for Caller<'_> {
         payment: &AccountPayment,
         fingerprint: &str,
         return_path: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError> {
         let body = serde_json::json!({
             "orderIds": payment.order_ids,
@@ -10366,7 +10394,8 @@ impl PaymentCalls for Caller<'_> {
             "marketplaceCheckoutFeeQuoteFingerprint": fingerprint,
             "returnUrlPath": return_path,
         });
-        self.write(self.request(Method::POST, "/api/marketplace/account/checkout/recover", PAYMENTS).json(&body)).await
+        let req = self.request(Method::POST, "/api/marketplace/account/checkout/recover", PAYMENTS).json(&body);
+        self.write(from_visitor(req, client)).await
     }
 }
 
