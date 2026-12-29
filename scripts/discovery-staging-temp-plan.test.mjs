@@ -666,7 +666,7 @@ test.each([
   },
 );
 
-test("reader provision workflow exposes one protected first-attempt staging job with the registered secret ingress", async () => {
+test("reader provision workflow exposes one protected first-attempt staging job", async () => {
   const { on, jobs, permissions } = parse(await readFile(provisionWorkflow, "utf8"));
   assert.deepEqual(Object.keys(on), ["workflow_dispatch"]);
   assert.deepEqual(Object.keys(on.workflow_dispatch.inputs).sort(), [
@@ -876,7 +876,7 @@ test("workflow has only the protected main dispatch and one secret-bearing fixed
   );
 });
 
-test("preservation has only a first-attempt manual staging job, with the declared secret ingress and deploy exclusion", async () => {
+test("preservation has only a first-attempt manual staging job, excluded while a deploy runs", async () => {
   const { on, jobs, permissions } = parse(await readFile(preserveWorkflow, "utf8"));
   assert.deepEqual(Object.keys(on), ["workflow_dispatch"]);
   assert.deepEqual(on.workflow_dispatch.inputs.mode.options, ["dry-run", "apply"]);

@@ -1291,5 +1291,7 @@ describe("cleanup workflow bounded footprint pins", () => {
     expect(destructive).toContain(`--dry-run="\${${registryResolvedName}}"`);
     expect(destructive).toContain("--out artifacts/release-health/digitalocean-registry-cleanup.json");
     expect(destructive).not.toContain("--retention-days");
+    // The registry's own token, never the account's.
+    expect(JSON.stringify(registryWorkflow)).not.toContain("secrets.DIGITALOCEAN_ACCESS_TOKEN");
   });
 });

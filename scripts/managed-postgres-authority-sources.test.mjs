@@ -18,7 +18,7 @@ afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recur
 
 async function write(root, path, contents) {
   await mkdir(dirname(join(root, path)), { recursive: true });
-  await writeFile(join(root, path), typeof contents === "string" ? contents : `${JSON.stringify(contents)}\n`);
+  await writeFile(join(root, path), typeof contents === "string" ? contents : `${JSON.stringify(contents, null, 2)}\n`);
 }
 
 async function track(root) {
@@ -123,6 +123,16 @@ describe("workflow secret grants", () => {
     ["an unknown purpose", { "step:1": { A_SECRET: "unreviewed" } }, "has an unknown purpose"],
     ["a purpose that is not text", { "step:1": { A_SECRET: ["alerting"] } }, "has an unknown purpose"],
     ["invalid JSON", "{broken", "is not valid JSON"],
+    [
+      "a repeated step",
+      '{\n  "step:1": {\n    "A_SECRET": "alerting"\n  },\n  "step:1": {\n    "B_SECRET": "alerting"\n  }\n}\n',
+      "repeats a name or is not formatted",
+    ],
+    [
+      "a repeated secret",
+      '{\n  "step:1": {\n    "A_SECRET": "alerting",\n    "A_SECRET": "test-credentials"\n  }\n}\n',
+      "repeats a name or is not formatted",
+    ],
   ])("refuses a grant file with %s", async (_label, contents, reason) => {
     const root = await fixture(contents);
     expect(await readSecretGrants(root)).toEqual({ grants: [], errors: [{ file: grantPath, reason }] });

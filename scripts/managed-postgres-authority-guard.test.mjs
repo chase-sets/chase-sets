@@ -474,6 +474,25 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(await report()).toEqual([refused(jobs[0]), refused(jobs[2]), refused(jobs[1])]);
   });
 
+  it.each([
+    ["a service", { services: { database: { image: "postgres", env: { VALUE: "${{ secrets.SOME_SECRET }}" } } } }],
+    ["an output", { outputs: { value: "${{ secrets.SOME_SECRET }}" } }],
+  ])("refuses a secret granted for a listed job's env in %s of that job", async (_label, elsewhere) => {
+    const file = ".github/workflows/platform-staging-admin-smoke.yml";
+    const jobId = "staging-admin-smoke-evidence";
+    const env = { VALUE: "${{ secrets.SOME_SECRET }}" };
+    const root = await createFixture({
+      files: {
+        [file]: JSON.stringify({ on: "workflow_dispatch", jobs: { [jobId]: { env, ...elsewhere, steps: [] } } }),
+      },
+      extraGrants: [grant({ file, jobId, stepAnchor: "job", secretName: "SOME_SECRET" })],
+    });
+
+    const { report } = await runGuard(root);
+
+    expect(report.violations).toEqual([{ code: "secret-scope-too-wide", file, jobId, stepAnchor: "job" }]);
+  });
+
   it("refuses a granted secret in a pull request workflow, or one it calls, outside the two preview jobs", async () => {
     const secretNames = ["STRIPE_SECRET_KEY", "GITHUB_TOKEN"];
     const job = {

@@ -71,15 +71,21 @@ export async function readSecretGrants(repositoryRoot) {
       refuse("the workflow has no such job");
       continue;
     }
+    const text = (await readFile(resolve(root, file), "utf8")).replaceAll("\r\n", "\n");
     let steps;
     try {
-      steps = JSON.parse(await readFile(resolve(root, file), "utf8"));
+      steps = JSON.parse(text);
     } catch {
       refuse("is not valid JSON");
       continue;
     }
     if (!filled(steps) || !Object.values(steps).every(filled)) {
       refuse("must name at least one step, and at least one secret under each step");
+      continue;
+    }
+    // JSON.parse keeps only the last of two equal names, so a repeated one would read as a grant and do nothing.
+    if (text !== `${JSON.stringify(steps, null, 2)}\n`) {
+      refuse("repeats a name or is not formatted");
       continue;
     }
     for (const [stepAnchor, secrets] of Object.entries(steps)) {

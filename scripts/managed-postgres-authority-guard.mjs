@@ -247,15 +247,13 @@ function discoverIngressAndSteps(parsedFiles, violations) {
             violations,
           });
         }
+        const jobContext = { file: parsed.file, jobId, stepAnchor: "job", ingresses, violations };
+        collectSecretReferences(job.env, { ...jobContext, scope: "job-env" });
         collectSecretReferences(job, {
-          file: parsed.file,
-          jobId,
-          stepAnchor: "job",
+          ...jobContext,
           scope: "job",
-          ingresses,
-          violations,
           conditionKey: "if",
-          excludeKeys: new Set(["steps", "secrets"]),
+          excludeKeys: new Set(["env", "steps", "secrets"]),
         });
         if (jobUses) {
           usesSites.push({ file: parsed.file, jobId, stepAnchor: `uses:${jobUses}`, target: jobUses, kind: "job" });
@@ -403,7 +401,7 @@ async function validateUsesTargets(repositoryRoot, usesSites, parsedFiles, viola
   }
 }
 
-// A grant covers every use of its secret in its step: the step's process holds the value after the first.
+// A grant covers every use of its secret in its step, or in its job's env: that process holds the value after the first.
 function reconcileIngress(ingresses, grants, violations) {
   const granted = new Set(grants.map(grantKey));
   const used = new Set(ingresses.map(grantKey));
@@ -487,7 +485,7 @@ function enforceSecretPlacement({ ingresses, usesSites }, parsedFiles, violation
     if (ingress.secretName === "GITHUB_TOKEN") continue;
     const job = `${ingress.file} ${ingress.jobId}`;
     const allowedInJobEnv =
-      ingress.scope === "job" && JOB_ENV_SECRET_JOBS.has(job) && !ROOT_AUTHORITY_SECRETS.has(ingress.secretName);
+      ingress.scope === "job-env" && JOB_ENV_SECRET_JOBS.has(job) && !ROOT_AUTHORITY_SECRETS.has(ingress.secretName);
     if (!["step", "job-call"].includes(ingress.scope) && !allowedInJobEnv) {
       violations.push(violation("secret-scope-too-wide", ingress));
     }
