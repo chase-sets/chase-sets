@@ -47,6 +47,31 @@ describeDb("channel-stock-allocation-concurrency / channel-stock-allocation-pois
     services = inventoryModule.createServices(pool, {});
   });
 
+  async function haveItems(...itemIds: readonly string[]) {
+    for (const itemId of itemIds) {
+      await eventStore.appendToStream({
+        streamId: `inventory.item-${itemId}`,
+        expectedVersion: "no_stream",
+        events: [
+          {
+            eventType: "inventory.item.created",
+            payload: {
+              itemId,
+              accountId: "account-synthetic",
+              catalogItemId: "cat-synthetic",
+              productId: "cat-synthetic",
+              selectedOptions: [],
+              gradedCard: null,
+              storageLocationId: "loc-synthetic",
+              totalQuantity: 10,
+            },
+          },
+        ],
+        context,
+      });
+    }
+  }
+
   afterAll(async () => closeMultiContextTestPools(pools));
 
   function command(inventoryItemId: string, expectedRevision: number, units = 2) {
@@ -94,6 +119,7 @@ describeDb("channel-stock-allocation-concurrency / channel-stock-allocation-pois
   }
 
   it("channel-stock-allocation-contract keeps absence compatible and applies successive absolute revisions", async () => {
+    await haveItems("item-healthy");
     await expect(
       services.channelStockAllocations.readAuthoritative({
         accountId: "account-synthetic",
@@ -139,6 +165,7 @@ describeDb("channel-stock-allocation-concurrency / channel-stock-allocation-pois
   });
 
   it("lets one of two same-revision writers win and gives the loser zero append", async () => {
+    await haveItems("item-race");
     const [left, right] = await Promise.all([
       services.channelStockAllocations.set(command("item-race", 0, 2), context),
       services.channelStockAllocations.set(command("item-race", 0, 7), context),
@@ -184,6 +211,7 @@ describeDb("channel-stock-allocation-concurrency / channel-stock-allocation-pois
       "inconsistent-history",
     ],
   ])("refuses real stored %s poison with zero append", async (itemId, eventType, data, reason) => {
+    await haveItems(itemId);
     await appendRaw(itemId, eventType, data as Record<string, unknown>);
     const before = await count(itemId);
     await expect(services.channelStockAllocations.set(command(itemId, 1), context)).resolves.toMatchObject({
@@ -195,6 +223,7 @@ describeDb("channel-stock-allocation-concurrency / channel-stock-allocation-pois
   });
 
   it("refuses an invalid tail and a non-contiguous revision sequence with zero append", async () => {
+    await haveItems("item-invalid-tail", "item-wrong-order");
     await appendRaw("item-invalid-tail", "inventory.channel-stock-allocation.set", payload("item-invalid-tail"));
     await appendRaw(
       "item-invalid-tail",
@@ -232,6 +261,7 @@ describeDb("channel-stock-allocation-concurrency / channel-stock-allocation-pois
 
   it("kills the tail-only history bypass mutant with an invalid prefix and valid final Set", async () => {
     const itemId = "item-invalid-prefix";
+    await haveItems(itemId);
     await appendRaw(itemId, "inventory.channel-stock-allocation.set", payload(itemId, { mode: "shared-pool" }));
     await appendRaw(
       itemId,
