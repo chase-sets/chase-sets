@@ -1,7 +1,7 @@
 //! What a seller has in stock and not on sale, and what it could be listed at: `route.ts` and
 //! `runtime.ts` of the unlisted stock.
 
-use crate::{HELD, Row, counted, text};
+use crate::{HELD, Row, SAFE, counted, text};
 use chase_sets_api_mounts::{
     Answer, Failed, Page, Query, coerce,
     rows::{self, Bind, whole},
@@ -19,9 +19,6 @@ pub const VIEWS: [&str; 6] = [
     "listed",
     "not-listed",
 ];
-
-/// The largest number JavaScript counts to one by one.
-const SAFE: f64 = 9_007_199_254_740_991.0;
 
 /// `viewSql`
 const VIEW: &str = "CASE \

@@ -58,6 +58,15 @@ export async function callers(bench: Bench) {
     ["GET", ofType, 404],
     ["GET", "/reference-records?limit=1", 200],
     ["GET", ofRecord, 404],
+    ["GET", "/scope-records?limit=1", 200],
+    ["GET", "/scope-records/nothing", 404],
+    ["GET", "/scope-records/nothing/journey", 404],
+    ["GET", "/alias-review?limit=1", 200],
+    ["GET", "/provider-scope-mappings/inbox", 200],
+    ["GET", "/provider-scope-discovery/scope-observations", 200],
+    ["GET", "/provider-scope-discovery/canonical-scope-record-proposals", 200],
+    ["GET", "/bulk-authoring-jobs/active", 200],
+    ["GET", "/bulk-authoring-jobs/nothing", 404],
   ]);
   const behavior = { filterable: true, searchable: true, sortable: true };
   const fieldRule = { fieldId: field.active, required: true };

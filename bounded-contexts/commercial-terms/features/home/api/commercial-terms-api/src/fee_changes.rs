@@ -1,18 +1,13 @@
 //! The changes to the two fees that are one policy for everyone: the writes of
 //! `checkout-processing-fee` and `authenticity-fee`.
 
-use crate::{
-    body::{self, Fields, Window},
-    changes::{Change, Document, Maker, Stop, history, missing, overlap},
-};
+use crate::{NAME, body};
 use chase_sets_api_mounts::Answer;
 use chase_sets_commercial_terms_public_fee_windows::{DecodeError, Policy};
-use chase_sets_event_store::{Pool, create_id};
-use http::StatusCode;
+use chase_sets_event_store::Pool;
+use chase_sets_policy_documents::{Change, Definition, Maker, Stop, body::Fields};
 use serde_json::{Map, Number, Value, json};
 
-/// The streams of these documents are named after what they are, and not after the context.
-const SOURCE: &str = "platform-policy";
 const ANY: &str = "any";
 pub const NOT_ANY: &str = "Authenticity fee band category must be \"any\".";
 
@@ -104,52 +99,21 @@ pub async fn change(
     body: &Value,
     maker: &Maker,
 ) -> Result<Answer, Stop> {
-    let body = Fields::of(body, "effectiveFrom")?;
-    let window = Window::read(body)?;
-    let value = value(policy, body)?;
-    let is_active = body::is_active(&body.text("status")?)?;
-    if is_active && let Some(other) = overlap(db, policy.key(), &window, id).await? {
-        return Err(Stop::Refused(format!(
-            "Active policy document {other} already covers policy '{}' for that effective window.",
-            policy.key()
-        )));
-    }
-    let made = id.map_or_else(|| create_id("pol"), str::to_owned);
-    let stream = format!("platform-policy.document-{made}");
-    let (document, version) = match id {
-        None => (Document::new(made.clone(), policy.key(), schema(policy)), 0),
-        Some(_) => {
-            let history = history(db, &stream).await?;
-            let document = Document::stored(&history)?;
-            of_policy(&document, policy)?;
-            (document, history.len())
-        }
+    let fields = Fields::of(body, "effectiveFrom")?;
+    let window = body::window(fields)?;
+    let value = value(policy, fields)?;
+    let is_active = body::is_active(&fields.text("status")?)?;
+    let definition = Definition {
+        context: NAME,
+        key: policy.key(),
+        schema: schema(policy),
     };
     let change = Change {
         is_active,
         window: &window,
         value: &value,
     };
-    let event = maker.document(&document, &change);
-    maker
-        .append(db, SOURCE, &[(&stream, version, event)])
-        .await?;
-    let status = if id.is_some() {
-        StatusCode::OK
-    } else {
-        StatusCode::CREATED
-    };
-    Ok(Answer::new(
-        status,
-        json!({ "id": made, "version": version + 1 }),
-    ))
-}
-
-/// A document is one of the fee whose route it is changed by, or there is none.
-fn of_policy(document: &Document, policy: Policy) -> Result<(), Stop> {
-    (document.policy == policy.key())
-        .then_some(())
-        .ok_or_else(missing)
+    chase_sets_policy_documents::change(db, definition, id, &change, maker).await
 }
 
 #[cfg(test)]
@@ -217,12 +181,5 @@ mod tests {
             told(Policy::Authenticity, &json!({})),
             Err(threshold.into())
         );
-    }
-
-    #[test]
-    fn a_document_is_changed_by_the_route_of_its_own_fee() {
-        let checkout = Document::new("pol_1".into(), Policy::Checkout.key(), "");
-        assert_eq!(of_policy(&checkout, Policy::Checkout), Ok(()));
-        assert_eq!(of_policy(&checkout, Policy::Authenticity), Err(missing()));
     }
 }

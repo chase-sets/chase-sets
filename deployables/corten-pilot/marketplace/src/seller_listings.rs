@@ -35,7 +35,7 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
+use platform::{post_write::Surface, receipt::Receipt};
 
 use crate::{
     api::{
@@ -813,7 +813,7 @@ async fn send_batch(
 }
 
 /// The list's parts for `<corten-live>` (marketplace's `useRealtimePatchedSnapshot` on
-/// `account:{id}:listings`): on each change to the account's listings, the page of listings and
+/// `account:{id}:listings`): as the stream opens and on each change to the account's listings, the page of listings and
 /// the fee lock report are read again and drawn again: the counts, the rows (a box the seller
 /// checked keeps its mark) and the report. Marketplace patches the rows it is sent, and reloads
 /// the page when the stream asks it to sync; the pilot reads again, so each redraw is complete.
@@ -830,16 +830,9 @@ pub(crate) async fn live(
     let (t, p): (SellerListingsMsg, Pilot) = (req.t(), req.t());
     let filters = Filters::read(&place);
     let topic = format!("account:{}:listings", viewer.actor.account_id);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers, filters) = (config.clone(), headers.clone(), filters.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
