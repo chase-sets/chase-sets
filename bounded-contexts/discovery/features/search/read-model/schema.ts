@@ -177,7 +177,6 @@ CREATE TABLE IF NOT EXISTS discovery_search_items (
   field_filter_values jsonb NOT NULL DEFAULT '[]'::jsonb,
   reference_filter_values jsonb NOT NULL DEFAULT '[]'::jsonb,
   dimension_filter_values jsonb NOT NULL DEFAULT '[]'::jsonb,
-  dimension_list_key text GENERATED ALWAYS AS (md5(dimension_filter_values::text)) STORED,
   image_urls jsonb NOT NULL DEFAULT '[]'::jsonb,
   product_asset_sets jsonb NOT NULL DEFAULT '[]'::jsonb,
   image_fallback jsonb NULL,
@@ -293,6 +292,12 @@ CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_idx
 
 CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_simple_idx
   ON discovery_search_product_contents USING gin (search_text_simple);`;
+
+// Only a migration adds this column, never the boot SQL: adding it rewrites the table and its
+// indexes while searches wait, which takes seconds on a full catalog.
+export const discoverySearchDimensionListKeySql = `ALTER TABLE discovery_search_items
+  ADD COLUMN IF NOT EXISTS dimension_list_key text
+  GENERATED ALWAYS AS (md5(dimension_filter_values::text)) STORED`;
 
 export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -505,33 +510,9 @@ $$`,
     description: "Name each distinct list of dimension values, so Search unpacks a list once and not once per item.",
     statements: [
       `SET lock_timeout = '5s'`,
-      // The new column rewrites the table and its indexes while searches wait. The
-      // embedding index is most of that time, so it is rebuilt afterwards, without the lock.
-      `DO $$
-DECLARE
-  embedding_index regclass;
-BEGIN
-  -- Wait for a running rebuild first, so the lookup below finds the table it swapped in.
-  LOCK TABLE discovery_search_items IN ACCESS EXCLUSIVE MODE;
-  FOR embedding_index IN
-    SELECT entry.indexrelid::regclass
-    FROM pg_index AS entry
-    INNER JOIN pg_class AS index_class ON index_class.oid = entry.indexrelid
-    INNER JOIN pg_am AS method ON method.oid = index_class.relam
-    WHERE entry.indrelid = 'discovery_search_items'::regclass
-      AND method.amname = 'hnsw'
-  LOOP
-    EXECUTE format('DROP INDEX %s', embedding_index);
-  END LOOP;
-END
-$$`,
-      `ALTER TABLE discovery_search_items
-  ADD COLUMN IF NOT EXISTS dimension_list_key text
-  GENERATED ALWAYS AS (md5(dimension_filter_values::text)) STORED`,
-      // A new name: the table a rebuild retired can still hold the old one.
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_active_embedding_idx
-  ON discovery_search_items USING hnsw (search_embedding halfvec_ip_ops)
-  WHERE status = 'active' AND search_embedding IS NOT NULL`,
+      discoverySearchDimensionListKeySql,
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS discovery_search_items_dimension_list_key_idx
+  ON discovery_search_items (dimension_list_key)`,
     ],
   },
 ];

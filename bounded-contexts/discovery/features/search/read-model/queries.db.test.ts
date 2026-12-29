@@ -2024,18 +2024,42 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
   }, 120_000);
 
   it("adds the dimension list key to a table from an earlier release and keeps it through a rebuild", async () => {
-    const insert = () =>
-      filterPool.query(
-        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, dimension_filter_values)
-         VALUES ('listed', 'listed', 'Listed', 'active', '[{"dimensionId":"Finish","optionId":"Rare"}]')`,
-      );
-    const found = async () => {
+    const option = (optionId: string) => ({ dimensionId: "Finish", optionId, label: "Finish", optionLabel: optionId });
+    const lists = {
+      foil: [option("foil")],
+      also_foil: [option("foil")],
+      foil_twice: [option("foil"), option("foil")],
+      both: [option("foil"), option("plain")],
+      plain: [option("plain")],
+      none: [],
+    };
+    const insert = async () => {
+      for (const [id, list] of Object.entries(lists)) {
+        await filterPool.query(
+          `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, dimension_filter_values)
+           VALUES ($1, $1, $1, 'active', $2::jsonb)`,
+          [id, JSON.stringify(list)],
+        );
+      }
+    };
+    const search = async () => {
       const page = await searchDiscoveryItems(
         filterPool,
-        { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }] },
+        { dimensionFilters: [{ dimensionId: "Finish", optionId: "foil" }] },
         { queryVocabulary },
       );
-      return page.items.map(({ catalog_item_id }) => catalog_item_id);
+      return {
+        items: page.items.map(({ catalog_item_id }) => catalog_item_id).sort(),
+        counts: page.facets?.flatMap(({ values }) => values.map(({ id, count }) => [id, count])),
+      };
+    };
+    // The facet leaves its own selection out, and a list counts once for each item that has it.
+    const expected = {
+      items: ["also_foil", "both", "foil", "foil_twice"],
+      counts: [
+        ["foil", 4],
+        ["plain", 2],
+      ],
     };
 
     await filterPool.query("DELETE FROM discovery_search_items");
@@ -2045,17 +2069,11 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       "20261229_discovery_search_dimension_list_key",
     ]);
     await bootstrapContextDatabase(discoveryModule, filterPool);
-    expect(await found()).toEqual(["listed"]);
-    const embeddingIndexes = await filterPool.query(
-      `SELECT indisvalid AS valid FROM pg_index
-       WHERE indrelid = 'discovery_search_items'::regclass AND pg_get_indexdef(indexrelid) LIKE '%USING hnsw%'`,
-    );
-    expect(embeddingIndexes.rows).toEqual([{ valid: true }]);
+    expect(await search()).toEqual(expected);
 
     await withPgTransaction(filterPool, (db) => rebuildDiscoverySearchIndex(db));
-    expect(await found()).toEqual([]);
     await insert();
-    expect(await found()).toEqual(["listed"]);
+    expect(await search()).toEqual(expected);
   }, 120_000);
 });
 
