@@ -1982,6 +1982,36 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     expect(restored.map(({ name }) => name).sort()).toEqual([...FACET_TOKEN_INDEXES].sort());
     expect(await analyzedIndexes()).toEqual([...FACET_TOKEN_INDEXES].sort());
   }, 300_000);
+
+  it("keeps one index of each kind through rebuilds and boots", async () => {
+    const definitions = async () =>
+      (
+        await filterPool.query<{ definition: string }>(
+          `SELECT substring(pg_get_indexdef(indexrelid) FROM ' USING (.*)$') AS definition
+           FROM pg_index WHERE indrelid = 'discovery_search_items'::regclass ORDER BY 1`,
+        )
+      ).rows.map(({ definition }) => definition);
+    const once = await definitions();
+    expect(once).toEqual([...new Set(once)]);
+    expect(once).toEqual(expect.arrayContaining(["btree (status)", "gin (search_text)", "gin (search_text_simple)"]));
+
+    // The second rebuild drops the first table, and with it the names the migration used.
+    for (let round = 0; round < 2; round++) {
+      await withPgTransaction(filterPool, (db) => rebuildDiscoverySearchIndex(db));
+      await bootstrapContextDatabase(discoveryModule, filterPool);
+      expect(await definitions()).toEqual(once);
+    }
+
+    // A database from an earlier release has copies, and the indexes no query can use.
+    for (const spare of ["(status)", "(status)", "USING gin (search_text)", "USING gin (field_filter_values)"]) {
+      await filterPool.query(`CREATE INDEX ON discovery_search_items ${spare}`);
+    }
+    await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261229_discovery_search_index_copies",
+    ]);
+    await bootstrapContextDatabase(discoveryModule, filterPool);
+    expect(await definitions()).toEqual(once);
+  }, 120_000);
 });
 
 describe("the printing of items that share a title and a subtitle", () => {
