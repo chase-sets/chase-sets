@@ -64,7 +64,10 @@ export async function guests(bench: Bench) {
     ...refusedAsks.map(([name, change]) => [name, kept(change)] as const),
   ] as const)
     await compare.same(`kept: ${name}`, 400, keep(bench, nobody, body));
-  for (const [name, change] of [["a path that is no text", { sourcePath: { toString: 1, valueOf: 1 } }], ...failingAsks] as const)
+  for (const [name, change] of [
+    ["a path that is no text", { sourcePath: { toString: 1, valueOf: 1 } }],
+    ...failingAsks,
+  ] as const)
     await compare.same(`kept: ${name}`, 500, keep(bench, nobody, kept(change)));
   const stored = (await count(bench, intents)) - before;
   compare.note("what is refused", stored === 0 ? null : `stored ${stored}`);
