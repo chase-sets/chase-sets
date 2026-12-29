@@ -29,6 +29,7 @@ import {
   type AuthServices,
   type InteractiveAuthResult,
 } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
@@ -38,6 +39,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  userUnavailable,
   type AuthApiApp,
   type AuthApiContext,
   type IdentityAuthMutationClient,
@@ -211,6 +213,8 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
       return jsonWithMutationReceipts(c, authResult, 200, [identity, verifiedEmail]);
     }
 
+    if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
+
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({
       userId: user.user_id,
       email: record.email,
@@ -236,6 +240,8 @@ const invalidLink = (): PendingRegistrationOutcome => ({
   status: 401,
   body: { error: t("auth.support.apiSupport.magicLinkRoutes.magic.link.is.invalid.or.has") },
 });
+
+const unavailableUser = (): PendingRegistrationOutcome => ({ kind: "refused", status: 403, body: userUnavailable() });
 
 const findVisibleUser = (services: AuthServices, link: PendingMagicLinkRegistration) =>
   link.userId ? services.identity.getUser(link.userId) : services.identity.getUserByEmail(link.email);
@@ -360,6 +366,7 @@ async function finalizePendingRegistration(
   };
 
   const visibleUser = await findVisibleUser(services, link);
+  if (isUserUnavailable(visibleUser)) return unavailableUser();
   if (visibleUser && visibleUser.user_id !== pending.reservedUserId) {
     return signInExistingUser(visibleUser.user_id);
   }
@@ -393,6 +400,7 @@ async function finalizePendingRegistration(
     // Another User holds the contact claim. Sign that User in once the
     // projection shows it; until then nothing is written and the link stays retryable.
     const winner = await services.identity.getUserByEmail(link.email);
+    if (isUserUnavailable(winner)) return unavailableUser();
     return winner && winner.user_id !== pending.reservedUserId
       ? signInExistingUser(winner.user_id)
       : { kind: "refused", status: 409, body: conflict };

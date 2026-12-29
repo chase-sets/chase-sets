@@ -8,6 +8,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import { type AuthMethodKey, type ContactMethodType } from "../../../support/runtime-support/common";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { contactMethodInUseMessage, isHeldByAnotherUser } from "./contact-method-holder";
 import type { UserServices } from "./runtime";
 
 export type UserMcpHandlers = Readonly<{
@@ -21,6 +22,11 @@ const CONTACT_METHOD_TYPES: readonly ContactMethodType[] = ["email", "phone"];
 function requireOperator(actor: ResolvedActor | null, permission: string): ResolvedActor {
   if (!actor) throw new Error("An authenticated operator is required.");
   if (!actor.permissions.includes(permission)) throw new Error(`Missing required permission: ${permission}.`);
+  return actor;
+}
+
+function requirePlatformAdmin(actor: ResolvedActor): ResolvedActor {
+  if (!actsAsPlatformAdmin(actor)) throw new Error("Platform-admin authority is required.");
   return actor;
 }
 
@@ -91,16 +97,20 @@ export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
   };
 
   const addUserContactMethod: McpToolHandler = async ({ actor, arguments: args }) => {
-    const scopedActor = requireOperator(actor, "security.manage");
+    const scopedActor = requirePlatformAdmin(requireOperator(actor, "security.manage"));
     const userId = readMcpTypedIdArgument(args, "userId", "usr");
-    requireUserAccess(scopedActor, userId);
+    const contactMethodType = enumString(args, "contactMethodType", CONTACT_METHOD_TYPES);
+    const value = requiredString(args, "value");
+    if (await isHeldByAnotherUser(services, userId, contactMethodType, value)) {
+      throw new Error(contactMethodInUseMessage());
+    }
     const result = await services.commandHandler({
       streamId: `identity.user-${userId}`,
       command: {
         type: "AddContactMethod",
         contactMethodId: createId("ctm"),
-        contactMethodType: enumString(args, "contactMethodType", CONTACT_METHOD_TYPES),
-        value: requiredString(args, "value"),
+        contactMethodType,
+        value,
       },
       context: createActorEventStoreContext(scopedActor),
     });
@@ -108,9 +118,8 @@ export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
   };
 
   const verifyUserContactMethod: McpToolHandler = async ({ actor, arguments: args }) => {
-    const scopedActor = requireOperator(actor, "security.manage");
+    const scopedActor = requirePlatformAdmin(requireOperator(actor, "security.manage"));
     const userId = readMcpTypedIdArgument(args, "userId", "usr");
-    requireUserAccess(scopedActor, userId);
     const result = await services.commandHandler({
       streamId: `identity.user-${userId}`,
       command: {
@@ -160,9 +169,8 @@ export function createUserMcpHandlers(services: UserServices): UserMcpHandlers {
   };
 
   const reactivateUser: McpToolHandler = async ({ actor, arguments: args }) => {
-    const scopedActor = requireOperator(actor, "security.manage");
+    const scopedActor = requirePlatformAdmin(requireOperator(actor, "security.manage"));
     const userId = readMcpTypedIdArgument(args, "userId", "usr");
-    requireUserAccess(scopedActor, userId);
     const result = await services.commandHandler({
       streamId: `identity.user-${userId}`,
       command: { type: "ReactivateUser" },

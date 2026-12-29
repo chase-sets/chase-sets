@@ -1373,6 +1373,16 @@ export async function getActiveAuthMembershipForUserAccount(db: PgQueryable, use
   return result.rows[0] ?? null;
 }
 
+/** The User's active Membership in the Account, unless the User is suspended. A User not projected yet still acts. */
+export async function getActingAuthMembershipForUserAccount(db: PgQueryable, userId: string, accountId: string) {
+  const membership = await getActiveAuthMembershipForUserAccount(db, userId, accountId);
+  if (!membership) return null;
+  const inactive = await db.query("SELECT 1 FROM auth_identity_users WHERE user_id = $1 AND status <> 'active'", [
+    userId,
+  ]);
+  return inactive.rows.length === 0 ? membership : null;
+}
+
 export async function getAuthIdentityInvitation(db: PgQueryable, invitationId: string) {
   const result = await db.query<AuthIdentityInvitationPresentationRow>(
     `SELECT invitations.*,

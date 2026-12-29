@@ -64,6 +64,12 @@ const agents = [
   ["a platform admin's agent", adminsAgent],
   ["an owner's agent", ownersAgent],
 ] as const;
+const signedInOwner: ResolvedActor = {
+  ...member,
+  roleKey: "owner",
+  permissions: resolveRolePermissions("owner"),
+};
+const everyoneElse = [...agents, ["a signed-in owner", signedInOwner]] as const;
 
 const sideOf = (id: string): Side => (id.endsWith("_other") ? "other" : "own");
 const rowOf = (id: string) => ({
@@ -100,6 +106,8 @@ function createServices() {
     },
     getUser: oneRow(),
     listUsers: noRows(),
+    getUserByEmail: vi.fn(async () => null),
+    getUserByPhone: vi.fn(async () => null),
     getMembership: oneRow(),
     listMemberships: noRows(),
     countActiveOwnersForAccount: vi.fn(async () => 2),
@@ -171,16 +179,9 @@ const memberRoutes: readonly RouteCase[] = [
   ["POST", "/accounts/:accountId/shipping-addresses/:shippingAddressId/default", () => ({})],
   ["POST", "/accounts/:accountId/shipping-addresses/:shippingAddressId/archive", () => ({})],
   ["PUT", "/users/:id", () => ({ displayName: "Name", givenName: "Given", familyName: "Family" })],
-  [
-    "POST",
-    "/users/:id/contact-methods",
-    () => ({ contactMethodId: "ctm_1", contactMethodType: "email", value: "a@b.test" }),
-  ],
-  ["POST", "/users/:id/contact-methods/:contactMethodId/verify", () => ({})],
   ["POST", "/users/:id/auth-methods", () => ({ authMethod: "passkey" })],
   ["DELETE", "/users/:id/auth-methods/:authMethod", noBody],
   ["POST", "/users/:id/suspend", () => ({})],
-  ["POST", "/users/:id/reactivate", () => ({})],
   ["GET", "/users/:id", noBody],
   [
     "POST",
@@ -211,6 +212,13 @@ const adminRoutes: readonly RouteCase[] = [
   ["POST", "/accounts", (side) => ({ accountId: `acc_${side}`, name: "Name", accountType: "personal" })],
   ["POST", "/accounts/:id/badges", () => ({ badgeKey: "founding-account" })],
   ["DELETE", "/accounts/:id/badges/:badgeKey", noBody],
+  [
+    "POST",
+    "/users/:id/contact-methods",
+    () => ({ contactMethodId: "ctm_1", contactMethodType: "email", value: "a@b.test" }),
+  ],
+  ["POST", "/users/:id/contact-methods/:contactMethodId/verify", () => ({})],
+  ["POST", "/users/:id/reactivate", () => ({})],
 ];
 
 const lists = [
@@ -286,7 +294,7 @@ describe("who an Identity route reaches", () => {
       expect((await send(signedInAdmin, method, pathFor(pattern, "other"), body("other"))).ok).toBe(true);
     });
 
-    it.each(agents)("refuses %s", async (_who, agent) => {
+    it.each(everyoneElse)("refuses %s", async (_who, agent) => {
       for (const side of ["own", "other"] as const) {
         expect((await send(agent, method, pathFor(pattern, side), body(side))).status).toBe(403);
       }
@@ -329,15 +337,9 @@ const memberTools: readonly ToolCase[] = [
     "identity.update-user-profile",
     (side) => ({ userId: `usr_${side}`, displayName: "Name", givenName: "Given", familyName: "Family" }),
   ],
-  [
-    "identity.add-user-contact-method",
-    (side) => ({ userId: `usr_${side}`, contactMethodType: "email", value: "a@b.test" }),
-  ],
-  ["identity.verify-user-contact-method", (side) => ({ userId: `usr_${side}`, contactMethodId: "ctm_1" })],
   ["identity.enable-user-auth-method", (side) => ({ userId: `usr_${side}`, authMethod: "passkey" })],
   ["identity.disable-user-auth-method", (side) => ({ userId: `usr_${side}`, authMethod: "passkey" })],
   ["identity.suspend-user", (side) => ({ userId: `usr_${side}` })],
-  ["identity.reactivate-user", (side) => ({ userId: `usr_${side}` })],
   ["identity.get-api-key", (side) => ({ apiKeyId: `key_${side}` })],
   ["identity.revoke-api-key", (side) => ({ apiKeyId: `key_${side}` })],
   ["identity.get-membership", (side) => ({ membershipId: `mbr_${side}` })],
@@ -364,6 +366,12 @@ const adminTools: readonly ToolCase[] = [
   ["identity.close-account", (side) => ({ accountId: `acc_${side}`, ...enforcement })],
   ["identity.assign-account-badge", (side) => ({ accountId: `acc_${side}`, badgeKey: "founding-account" })],
   ["identity.remove-account-badge", (side) => ({ accountId: `acc_${side}`, badgeKey: "founding-account" })],
+  [
+    "identity.add-user-contact-method",
+    (side) => ({ userId: `usr_${side}`, contactMethodType: "email", value: "a@b.test" }),
+  ],
+  ["identity.verify-user-contact-method", (side) => ({ userId: `usr_${side}`, contactMethodId: "ctm_1" })],
+  ["identity.reactivate-user", (side) => ({ userId: `usr_${side}` })],
 ];
 
 const listTools = [
@@ -426,7 +434,7 @@ describe("who an Identity tool reaches", () => {
       await expect(call(operator, tool, args("other"))).resolves.toBeDefined();
     });
 
-    it.each(agents)("refuses %s", async (_who, agent) => {
+    it.each(everyoneElse)("refuses %s", async (_who, agent) => {
       await expect(call(agent, tool, args("other"))).rejects.toThrow("Platform-admin authority is required.");
       await expect(call(agent, tool, args("own"))).rejects.toThrow("Platform-admin authority is required.");
     });

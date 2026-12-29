@@ -5,6 +5,7 @@ import { submitAccountManagement } from "../../account-management/api/route-supp
 import type { AccountManagementServices } from "../../account-management/api/runtime";
 import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import type { IdentityApiEnv } from "../../../api";
+import { contactMethodInUseMessage, isHeldByAnotherUser } from "./contact-method-holder";
 import type { UserServices } from "./runtime";
 import { UserProfileFieldError } from "../domain/errors";
 import { hasPermission } from "../../../support/request-support/permissions";
@@ -14,6 +15,10 @@ function canManageUser(actor: IdentityApiEnv["Variables"]["actor"], userId: stri
   return !actor || actsAsPlatformAdmin(actor) || actor.userId === userId;
 }
 
+function isPlatformAdmin(actor: IdentityApiEnv["Variables"]["actor"]) {
+  return Boolean(actor && actsAsPlatformAdmin(actor));
+}
+
 function forbidden() {
   return {
     error: {
@@ -21,6 +26,10 @@ function forbidden() {
       message: t("identity.features.users.api.route.forbidden"),
     },
   };
+}
+
+function contactMethodInUse() {
+  return { error: { code: "contact_method_in_use", message: contactMethodInUseMessage() } };
 }
 
 function badRequest(message: string) {
@@ -52,6 +61,12 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
 
     const body = await c.req.json();
     const userId = parseTypedIdBoundary(body.userId, "usr", "userId");
+    if (
+      typeof body.primaryEmail === "string" &&
+      (await isHeldByAnotherUser(services, userId, "email", body.primaryEmail))
+    ) {
+      return c.json(contactMethodInUse(), 409);
+    }
     const result = await services.commandHandler({
       streamId: `identity.user-${userId}`,
       command: {
@@ -101,10 +116,17 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
 
   app.post("/:id/contact-methods", async (c) => {
     const userId = parseTypedIdBoundary(c.req.param("id"), "usr", "userId");
-    if (!canManageUser(c.var.actor, userId)) {
+    if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }
     const body = await c.req.json();
+    if (
+      typeof body.value === "string" &&
+      (body.contactMethodType === "email" || body.contactMethodType === "phone") &&
+      (await isHeldByAnotherUser(services, userId, body.contactMethodType, body.value))
+    ) {
+      return c.json(contactMethodInUse(), 409);
+    }
     const result = await services.commandHandler({
       streamId: `identity.user-${userId}`,
       command: {
@@ -121,7 +143,7 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
   app.post("/:id/contact-methods/:contactMethodId/verify", async (c) => {
     const userId = parseTypedIdBoundary(c.req.param("id"), "usr", "userId");
     const contactMethodId = parseTypedIdBoundary(c.req.param("contactMethodId"), "ctm", "contactMethodId");
-    if (!canManageUser(c.var.actor, userId)) {
+    if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }
     const result = await services.commandHandler({
@@ -182,7 +204,7 @@ export function userRoutes(services: UserServices, accountManagement?: AccountMa
 
   app.post("/:id/reactivate", async (c) => {
     const userId = parseTypedIdBoundary(c.req.param("id"), "usr", "userId");
-    if (!canManageUser(c.var.actor, userId)) {
+    if (!isPlatformAdmin(c.var.actor)) {
       return c.json(forbidden(), 403);
     }
     const result = await services.commandHandler({

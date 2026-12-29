@@ -25,6 +25,7 @@ import {
   verifyPasskeyRegistration,
 } from "../auth-support/webauthn";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
+import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
   createIdentityMutations,
   createOwnedUserDisplayName,
@@ -36,6 +37,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  userUnavailable,
   type AuthApiApp,
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
@@ -343,6 +345,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       const message = t("auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested");
       return c.json(passkeyRefused("passkey_refused", message), 401);
     }
+
+    if (isUserUnavailable(await services.identity.getUser(passkey.user_id))) return c.json(userUnavailable(), 403);
 
     await updatePasskeySignCount(services.db, {
       externalCredentialId: verifiedPasskey.externalCredentialId,
