@@ -60,13 +60,11 @@ export const events = ({ text }: Pick<Answer, "text">) =>
 
 /** How many places are taken in the platform's own database, which both sides share. */
 export const taken = async ({ databases }: Bench, key?: string) => {
-  const counted = await databases
-    .control()
-    .query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM platform_realtime_stream_leases
+  const counted = await databases.control().query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM platform_realtime_stream_leases
         WHERE expires_at > now() AND ($1::text IS NULL OR connection_key = $1)`,
-      [key ?? null],
-    );
+    [key ?? null],
+  );
   return counted.rows[0]!.count;
 };
 

@@ -153,10 +153,7 @@ export async function createDatabases(
       return Object.fromEntries([
         ...contexts
           .filter((context) => grants[context])
-          .map((context) => [
-            `DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`,
-            its(urls.native[context]),
-          ]),
+          .map((context) => [`DATABASE_URL_${context.replaceAll("-", "_").toUpperCase()}`, its(urls.native[context])]),
         ...(hasStreams ? [["PLATFORM_CONTROL_DATABASE_URL", its(controlUrl.href)]] : []),
       ]) as Readonly<Record<string, string>>;
     },

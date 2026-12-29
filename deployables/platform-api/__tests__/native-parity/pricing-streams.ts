@@ -23,7 +23,9 @@ const tables = {
   "dry run": "pricing_repricing_dry_run",
 } as const satisfies Record<Store, string>;
 const idOf = (store: Store, n: number) =>
-  store === "dry run" ? `repricing-dry-run:00000000-0000-4000-8000-${String(9_000 + n).padStart(12, "0")}` : id("job", 950 + n);
+  store === "dry run"
+    ? `repricing-dry-run:00000000-0000-4000-8000-${String(9_000 + n).padStart(12, "0")}`
+    : id("job", 950 + n);
 const pathOf = (store: Store, n: number) =>
   ({
     bulk: `${bulk}/jobs/${idOf(store, n)}/events`,
@@ -190,7 +192,12 @@ export async function goingOn(bench: Bench) {
     must(bench, `${store}: two places`, (await taken(bench, keyOf(accounts.owner))) === 2);
     await end(bench, store, 4, "completed", 6);
     const over = await Promise.all(sides.map((side) => open[side].over));
-    must(bench, `${store}: its end`, over.every((how) => how === "ended"), over.join());
+    must(
+      bench,
+      `${store}: its end`,
+      over.every((how) => how === "ended"),
+      over.join(),
+    );
     const [typescript, native] = sides.map((side) => events({ text: open[side].text() }));
     bench.compare.note(`${store}: all of it`, bench.compare.twins.difference(typescript!, native!));
 
@@ -199,8 +206,17 @@ export async function goingOn(bench: Bench) {
     const silent = await watchBoth(bench, at(pathOf(store, 5), "owner"));
     await end(bench, store, 5, "failed");
     const both = await Promise.all(sides.map((side) => silent[side].over));
-    must(bench, `${store}: an end without an event`, both.every((how) => how === "ended"), both.join());
-    must(bench, `${store}: nothing told`, sides.every((side) => silent[side].text() === ""));
+    must(
+      bench,
+      `${store}: an end without an event`,
+      both.every((how) => how === "ended"),
+      both.join(),
+    );
+    must(
+      bench,
+      `${store}: nothing told`,
+      sides.every((side) => silent[side].text() === ""),
+    );
   }
   must(bench, "places after the last stream", await until(async () => (await taken(bench)) === 0));
   await forget(bench);
@@ -264,7 +280,12 @@ export async function counted(bench: Bench) {
   const stopping = Date.now();
   await bench.restart();
   const over = await Promise.all(old.map((stream) => stream.over));
-  must(bench, "the streams of a host that stops", over.every((how) => how === "ended"), over.join());
+  must(
+    bench,
+    "the streams of a host that stops",
+    over.every((how) => how === "ended"),
+    over.join(),
+  );
   must(bench, "the end of a host with streams", Date.now() - stopping < 10_000, `took ${Date.now() - stopping} ms`);
   must(bench, "the places of a host that stopped", (await taken(bench, key)) === 3);
   leaveAll(fresh);
@@ -285,7 +306,11 @@ export async function counted(bench: Bench) {
   const took = Date.now() - killed;
   must(bench, "how long they lasted", took > 1_000 && took < 6_000, `${took} ms`);
   const again = await watchBoth(bench, ask);
-  must(bench, "a stream after them", sides.every((side) => again[side].status === 200));
+  must(
+    bench,
+    "a stream after them",
+    sides.every((side) => again[side].status === 200),
+  );
   leaveAll(Object.values(again));
   must(bench, "places after the last stream", await until(async () => (await taken(bench)) === 0));
   await forget(bench);
@@ -339,7 +364,12 @@ export async function signedOut(bench: Bench) {
   const began = Date.now();
   const ends = await Promise.all([over.over, refused.over]);
   const took = Date.now() - began;
-  must(bench, "the ends of both", ends.every((how) => how === "ended"), ends.join());
+  must(
+    bench,
+    "the ends of both",
+    ends.every((how) => how === "ended"),
+    ends.join(),
+  );
   must(bench, "how long they went on", took < 63_000, `${took} ms`);
   await states("active", "manager");
   // Theirs were looked at in the meantime as well, or will be.
@@ -357,7 +387,9 @@ export async function uncounted(bench: Bench) {
   await bench.restart({ PLATFORM_CONTROL_DATABASE_URL: "" });
   for (const store of stores)
     await compare.same(`relayed: a ${store}`, 404, at(missing[store], "owner"), { relayed: true });
-  await compare.same("relayed: an upload", 200, at(`${bulk}/jobs/${upload("done")}/events`, "owner"), { relayed: true });
+  await compare.same("relayed: an upload", 200, at(`${bulk}/jobs/${upload("done")}/events`, "owner"), {
+    relayed: true,
+  });
   await compare.same("relayed: a dry run", 200, at(`${dryRuns}/${runOf("done")}/events`, "owner"), { relayed: true });
   await bench.restart();
 }
