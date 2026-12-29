@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  CONFIGURATION_EPOCH_LOCK_SQL,
   CONFIGURATION_EPOCH_STEP_TIMEOUT_MS,
   createPostgresConfigurationEpochStore,
   initializeConfigurationConsumer,
   validateConfigurationGrantVectorInTransaction,
   withConfigurationEpochTransaction,
 } from "./configuration-epoch";
-import { createPostgresEventStore } from "./event-store";
+import { createPostgresEventStore, type PostgresEventStore } from "./event-store";
 import { createPgPool } from "./pool";
 import { eventCorePostgresSchemaSql } from "./schema";
 import { withPgTransaction, type PgTransactionalPool, type PgPoolClient } from "./types";
@@ -26,6 +27,7 @@ const context = {
 function input(streamId: string): AppendToStreamInput {
   return { streamId, expectedVersion: "no_stream", context, events: [{ eventType: "test.committed", payload: {} }] };
 }
+const configurationEpochKey = (streamId: string) => (streamId === "owned" ? key : undefined);
 async function end(pool: PgTransactionalPool) {
   if ("end" in pool && typeof pool.end === "function") await pool.end();
 }
@@ -383,6 +385,60 @@ describeDb("A-S separate owner and consumer database protocol", () => {
       }),
     ).rejects.toThrow("business write");
     expect((await source.status(key)).status).not.toBe("OPEN");
+  });
+  it.each([
+    ["appendToStream", (store, append) => store.appendToStream(append)],
+    ["appendToStreams", (store, append) => store.appendToStreams!([input("other"), append])],
+    ["appendToStreamsIndependently", (store, append) => store.appendToStreamsIndependently!([append])],
+    [
+      "appendToStreamInTransaction",
+      (store, append) => withPgTransaction(ownerPool, (client) => store.appendToStreamInTransaction(client, append)),
+    ],
+    [
+      "appendToStreamsInTransaction",
+      (store, append) =>
+        withPgTransaction(ownerPool, (client) => store.appendToStreamsInTransaction(client, [input("other"), append])),
+    ],
+  ] satisfies [string, (store: PostgresEventStore, append: AppendToStreamInput) => Promise<unknown>][])(
+    "%s refuses a stream whose epoch the transaction did not close, and stores nothing",
+    async (_name, write) => {
+      const store = createPostgresEventStore({ pool: ownerPool, configurationEpochKey });
+      await expect(write(store, input("owned"))).rejects.toThrow(`Append refused: ${key} was not closed first.`);
+      expect(await store.readAll()).toEqual([]);
+    },
+  );
+  it("accepts a stream once its own transaction closed the epoch, and not after another one did", async () => {
+    const store = createPostgresEventStore({ pool: ownerPool, configurationEpochKey });
+    const source = owner();
+    await source.beginClosure(key);
+    await source.driveClosure(key);
+    await source.installClosure(key);
+    await expect(store.appendToStream(input("owned"))).rejects.toThrow("was not closed first");
+    await source.beginClosure(key);
+    await source.driveClosure(key);
+    await withPgTransaction(ownerPool, async (client) => {
+      await source.installClosureInTransaction(client, key);
+      await store.appendToStreamInTransaction(client, input("owned"));
+    });
+    expect(await store.readStream({ streamId: "owned" })).toHaveLength(1);
+  });
+  it("does not take a reader's lock, or the lock of another key, for a closed epoch", async () => {
+    const store = createPostgresEventStore({ pool: ownerPool, configurationEpochKey });
+    for (const [lock, held] of [
+      [CONFIGURATION_EPOCH_LOCK_SQL, key],
+      [EXCLUSIVE_LOCK_SQL, `${key}/other`],
+    ])
+      await expect(
+        withPgTransaction(ownerPool, async (client) => {
+          await client.query(lock, [held]);
+          await store.appendToStreamInTransaction(client, input("owned"));
+        }),
+      ).rejects.toThrow("was not closed first");
+  });
+  it("leaves other streams and version checks without events alone", async () => {
+    const store = createPostgresEventStore({ pool: ownerPool, configurationEpochKey });
+    await store.appendToStreams!([input("other"), { ...input("owned"), events: [] }]);
+    expect(await store.readAll()).toMatchObject([{ streamId: "other" }]);
   });
   it("retirement fences outstanding grants before topology removal", async () => {
     const source = owner();

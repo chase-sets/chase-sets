@@ -1,7 +1,7 @@
 import { vi } from "vitest";
 import { withConfigurationEpochTransaction } from "@chase-sets/event-core-postgres";
 
-export { createConnectionPersistence } from "../api/owner-epochs";
+export { createChannelsEventStore, createConnectionPersistence } from "../api/owner-epochs";
 
 export async function createConnectionEpochsForWitness(
   ...args: Parameters<typeof import("../api/owner-epochs").createConnectionEpochs>

@@ -3,7 +3,6 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
-  createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -26,7 +25,11 @@ import {
 } from "../../connections/domain/domain";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
 import { assertOpaqueId } from "../../connections/domain/validation";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import { ebayHosts, type EbayOAuthConfiguration } from "../domain/configuration";
 import {
   capabilitiesForConsent,
@@ -102,7 +105,7 @@ export function createEbayConnectionRuntime(deps: {
   async function connection(db: PgQueryable, connectionId: string) {
     const streamId = `channels.connection-${connectionId}`;
     await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id=$1 FOR UPDATE", [streamId]);
-    const reader = createPostgresEventStore({
+    const reader = createChannelsEventStore({
       pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
     });
     const events = await readCompleteStream(reader, { streamId });
