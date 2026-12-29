@@ -58,8 +58,8 @@ All answers share the container's memory with the relay, so what they hold is bo
 The rows of a request count as they arrive, by what is made of them, until the caller has taken the
 last byte. Half of the container's 128 MiB is for that: 16 MiB for requests that hold up to 2 MiB each,
 32 MiB for the others, and 16 MiB for what is made after an answer has begun to go out. Every request
-begins in the first part, and what it holds beyond 256 KiB leaves 4 MiB of that part to others. A small
-answer therefore does not wait for a large one.
+begins in the first part, and what it takes at once beyond 256 KiB leaves 4 MiB of that part to others;
+only a write that has to wait may take some of those. A small answer therefore does not wait for a large one.
 
 1. A `GET` that needs more than it has gives up its rows, waits for as much as it turned out to need,
    and is run again from its beginning. So its handler may run more than once.
@@ -87,8 +87,8 @@ answer therefore does not wait for a large one.
    TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
 6. A body counts before it is read, by its `Content-Length`, and once more before it is parsed, by its
    objects, lists and members: a small one of JSON costs many times its text. Without room for it in time,
-   the answer is 503 `unavailable` and it was not parsed. One of JSON that would need more than 32 MiB is
-   413 `payload_too_large`, where the TypeScript API would take it. A body over 10 MiB never has room, so
+   or at once if it needs more than 24 MiB, the answer is 503 `unavailable` and it was not parsed. One of
+   JSON that would need more than 32 MiB is 413 `payload_too_large`, where the TypeScript API would take it. A body over 10 MiB never has room, so
    its route stays with the TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
 7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
    A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
