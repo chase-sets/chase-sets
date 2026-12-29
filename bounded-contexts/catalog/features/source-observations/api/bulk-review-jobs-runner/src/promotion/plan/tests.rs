@@ -164,6 +164,12 @@ fn an_item_that_is_there_is_told_again_or_only_joined() {
     let named = refresh.named(&item).unwrap();
     assert_eq!(named.fields.len(), 3);
     assert_eq!(named.blueprint, Blueprint::Id("bpr".into()));
+    let bare = json!({
+        "type": "ReviseCatalogItemMetadata", "languageCode": "en", "title": localized("Bare"),
+        "subtitle": null,
+    });
+    let bare = super::named(Mode::Refresh, "cat", &[bare], &item).unwrap();
+    assert_eq!((bare.title.as_str(), bare.subtitle), ("Bare", None));
 
     let link = case.draft(Mode::Link).unwrap();
     let expected = [

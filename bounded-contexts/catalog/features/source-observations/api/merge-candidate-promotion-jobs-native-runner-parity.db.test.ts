@@ -2,8 +2,9 @@ import { expect, it } from "vitest";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { CatalogItemId, ReferenceRecordId } from "../../../ids";
+import type { CatalogItemId, FieldId, ReferenceRecordId } from "../../../ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import type { CatalogItemCommand } from "../../catalog-items/domain/domain";
 import type { ProviderScopeMappingRow } from "../../provider-scope-mapping/read-model/queries";
 import {
   decideCatalogMergeCandidate,
@@ -1270,6 +1271,117 @@ it.skipIf(!config)(
         });
         await restore(ofScryfall);
         console.info("w: a profile that is withdrawn meanwhile");
+
+        // A card whose printed name nobody can read gets its English one once Scryfall's says so, unless somebody
+        // gave its Item a name or the template that shows it lacks something.
+        await scene("names");
+        const printed = "|DEACc.";
+        const ofPhyrexian = (number: string, facts: JsonObject, scryfallRarity = "uncommon") => {
+          const { normalized, ...rest }: CatalogProviderSourceObservationInput = JSON.parse(
+            JSON.stringify(
+              magicObservation("scryfall-card-print", {
+                collectorNumber: number,
+                scryfallRarity,
+                scryfallCard: { lang: "ph", ...facts },
+              }),
+            ).replaceAll("14240", "914" + number),
+          );
+          return { ...rest, normalized: { ...normalized, imageUrls: [front] } as typeof normalized };
+        };
+        const aside = { unreadable_printed_name: printed };
+        const phyrexian = {
+          renamed: "251",
+          templated: "252",
+          incomplete: "253",
+          retitled: "254",
+          refielded: "255",
+          reviewed: "256",
+          respelled: "257",
+          english: "258",
+        } as const;
+        type Phyrexian = keyof typeof phyrexian;
+        for (const [label, number] of Object.entries(phyrexian)) {
+          const id = await keep(ofPhyrexian(number, label === "english" ? aside : { printed_name: printed }));
+          const { candidateId, snapshot } = magicCandidate(await rowsOf([id]), scope);
+          const { observationId, providerKey, sourceProfileKey, sourceProfileVersion } = snapshot.membership[0]!;
+          const chosen: CatalogMergeCandidateReviewSnapshot["fieldProvenance"][number] = {
+            fieldPath: "catalogItem.name",
+            value: printed,
+            observationId,
+            providerKey,
+            sourceProfileKey,
+            sourceProfileVersion,
+            confidence: "manual",
+            evidence: {},
+          };
+          await created(
+            label,
+            candidateId,
+            label === "reviewed" ? { ...snapshot, fieldProvenance: [chosen] } : snapshot,
+          );
+        }
+        await submit();
+        await drained(picturing, otherControl);
+        await project();
+        const itemOf = (label: Phyrexian) => catalogMergeCandidateTargetId(idOf(label));
+        const onItem = (label: Phyrexian, command: CatalogItemCommand) =>
+          services.items.commandHandler({ streamId: "catalog.item-" + itemOf(label), command, context: others });
+        const fieldOf = async (label: Phyrexian, value: unknown) =>
+          (
+            await all(
+              inc,
+              `SELECT payload->>'fieldId' AS id FROM event_store_events
+                WHERE stream_id=$1 AND event_type='catalog.catalog-item.field-value-set' AND payload->'value'=$2::text::jsonb`,
+              ["catalog.item-" + itemOf(label), JSON.stringify(value)],
+            )
+          )[0]!.id as FieldId;
+        // A field that a published Item needs cannot be cleared.
+        for (const label of Object.keys(phyrexian) as Phyrexian[])
+          if (label !== "incomplete") await onItem(label, { type: "PublishCatalogItem" });
+        // These two were shown by their template before, and one of them has lost a word of it since.
+        await inc.query(
+          `UPDATE catalog_item_display_identity_recompute_work
+            SET available_at=now()+CASE WHEN catalog_item_id=ANY($1) THEN interval '0' ELSE interval '1 day' END`,
+          [[itemOf("templated"), itemOf("incomplete")]],
+        );
+        await services.items.processDisplayIdentityRecomputeBatch(others, { limit: 50 });
+        await onItem("incomplete", {
+          type: "ClearCatalogItemFieldValue",
+          fieldId: await fieldOf("incomplete", phyrexian.incomplete),
+        });
+        const mine = english("Phyrexian card");
+        await onItem("retitled", { type: "ReviseCatalogItemMetadata", title: mine });
+        await onItem("refielded", {
+          type: "SetCatalogItemFieldValue",
+          fieldId: await fieldOf("refielded", english(printed)),
+          value: mine,
+        });
+        for (const [label, number] of Object.entries(phyrexian))
+          await keep(
+            ofPhyrexian(
+              number,
+              label === "respelled" ? { printed_name: "Another" } : aside,
+              label === "renamed" || label === "incomplete" ? "rare" : undefined,
+            ),
+          );
+        await pictured("x-names", await submit());
+        const named = await all(
+          native,
+          `SELECT stream_id,event_type,metadata,payload FROM event_store_events
+            WHERE stream_id=ANY($1) AND metadata ? 'correctedByCandidateId' ORDER BY global_position`,
+          [(Object.keys(phyrexian) as Phyrexian[]).map((label) => "catalog.item-" + itemOf(label))],
+        );
+        for (const label of Object.keys(phyrexian) as Phyrexian[]) {
+          const written = named.filter(({ stream_id }) => stream_id === "catalog.item-" + itemOf(label));
+          const shown = written.at(-1)?.payload as JsonObject | undefined;
+          note(
+            "x-names-" + label,
+            written.map(({ event_type }) => String(event_type).split(".").at(-1)).join(", ") || "as it was",
+            ...(shown?.resolutionStatus ? [`${shown.title}, ${shown.resolutionStatus}`] : []),
+          );
+        }
+        await pictured("x-names-again", await submit());
+        console.info("x: names that nobody can read");
       },
     );
     expect(receipts).toEqual(RECEIPTS);
@@ -1503,4 +1615,18 @@ const RECEIPTS: readonly string[] = [
   "w-withdrawn=ran 1 1 0 0 | processed 1",
   "w-withdrawn-says=withdrawn: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "w-withdrawn-kept=1 asked, 7 kept",
+  "x-names=ran 8 8 3 0 | processed 8",
+  "x-names-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: promoted create; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: promoted create; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: promoted create",
+  "x-names-kept=0 asked, 0 kept",
+  "x-names-renamed=field-value-set, metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 251, degraded",
+  "x-names-templated=metadata-revised, field-value-set, display-identity-resolved | Synthetic Time Spiral card 252 252, resolved",
+  "x-names-incomplete=field-value-set",
+  "x-names-retitled=as it was",
+  "x-names-refielded=as it was",
+  "x-names-reviewed=as it was",
+  "x-names-respelled=as it was",
+  "x-names-english=as it was",
+  "x-names-again=ran 8 8 0 0 | processed 8",
+  "x-names-again-says=english: skipped-not-eligible Catalog Merge Candidate application is already complete.; incomplete: skipped-not-eligible Catalog Merge Candidate application is already complete.; refielded: skipped-not-eligible Catalog Merge Candidate application is already complete.; renamed: skipped-not-eligible Catalog Merge Candidate application is already complete.; respelled: skipped-not-eligible Catalog Merge Candidate application is already complete.; retitled: skipped-not-eligible Catalog Merge Candidate application is already complete.; reviewed: skipped-not-eligible Catalog Merge Candidate application is already complete.; templated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "x-names-again-kept=0 asked, 0 kept",
 ];

@@ -113,6 +113,14 @@ worker is stopping. A picture may take 45 seconds, and a pass 70. A pass that en
 does, as in a picture after a very slow first step, leaves the claim to run out. The next claim
 begins the unit once more, and the tenth that ends like this fails it.
 
+A candidate that is applied already gets what its Item still lacks, as a picture or a card's
+variant, and the facts that its records state differently now, unless somebody set or reviewed them.
+A Magic card whose title and name are both still a printed name that Scryfall's record has since
+set aside as unreadable gets the name the record has now. The other corrections come first, then the
+title, the name and what readers are shown, all in one append. An Item that never had a display
+identity is shown by its own words. One that had gets its template's, and keeps its old name while
+that template lacks something.
+
 ### One observation by itself
 
 A `promote` job goes through the same steps for each observation. `src/promotion/single.rs` says
@@ -196,8 +204,8 @@ include Items that Catalog has and has not, candidates that cannot be promoted, 
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
 categories, provider send windows, jobs that end early, pictures that can and cannot be made or
-kept, and sets whose keys others hold. `src/promotion/text.rs` pins the TypeScript that all this
-follows.
+kept, sets whose keys others hold, and published cards whose printed names nobody can read.
+`src/promotion/text.rs` pins the TypeScript that all this follows.
 
 `../observation-promotion-jobs-native-runner-parity.db.test.ts` does so for `promote` and
 `reapply`, over the checked-in record of every provider's profile. Its cases also include Items of

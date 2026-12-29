@@ -61,6 +61,21 @@
       "lockScope": "job:fulfillment.channel-label-purchase-reconciliation"
     },
     {
+      "id": "fulfillment.carrier-event-retry",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 300000
+      },
+      "runnerExport": "createFulfillmentCarrierEventRetryRunners",
+      "group": "scheduled",
+      "order": 123,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:fulfillment.carrier-event-retry"
+    },
+    {
       "id": "fulfillment.return-shipment-deadline-sweep",
       "schedule": {
         "kind": "interval",
