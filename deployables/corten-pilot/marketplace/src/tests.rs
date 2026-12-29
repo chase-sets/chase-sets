@@ -27290,10 +27290,9 @@ async fn an_acceptance_that_is_not_a_session_says_where_the_attempt_stands_and_c
     assert_eq!(auth_calls(&pilot, "/api/auth/invitations/accept").len(), 3);
 
     // A first password that is easy to guess: the form again, with what is wrong with it.
-    for (password, says) in [
-        ("short", "Use at least 12 characters for your password."),
-        ("guessable", "That password is too easy to guess."),
-    ] {
+    for (password, says) in
+        [("short", "Use at least 12 characters for your password."), ("guessable", "That password is too easy to guess.")]
+    {
         let body = format!("attempt={INVITE_ATTEMPT}&password={password}");
         let (status, _, html) = pilot.send(sign_in_post("/invite/ivt_1?token=good", None, &body)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
