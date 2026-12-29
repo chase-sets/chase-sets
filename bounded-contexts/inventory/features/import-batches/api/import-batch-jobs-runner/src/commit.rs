@@ -92,6 +92,8 @@ pub struct NewItem<'a> {
     pub catalog_item: &'a str,
     pub location: &'a str,
     pub received: &'a Received,
+    /// Its certificate number, of a graded card whose row names it.
+    pub number: Option<&'a str>,
 }
 
 impl NewItem<'_> {
@@ -99,7 +101,7 @@ impl NewItem<'_> {
     pub fn intent(&self, options: &Value) -> Result<Value, Refused> {
         let Received { quantity, cost, .. } = self.received;
         let [_, occurrence] = self.received.occurrences();
-        Ok(json!({
+        let mut intent = json!({
             "accountId": js::trim(self.account),
             "catalogItemId": js::trim(self.catalog_item),
             "selectedOptions": intended(options).ok_or(Refused)?,
@@ -110,7 +112,11 @@ impl NewItem<'_> {
             "acquisitionCostCurrencyCode": cost.as_ref().map(|(_, currency)| currency),
             "acquisitionOccurrence": occurrence,
             "itemIdOverride": self.id,
-        }))
+        });
+        if let Some(number) = self.number {
+            intent["certificationNumber"] = number.into();
+        }
+        Ok(intent)
     }
 
     /// `inventory.item.created`.
@@ -127,7 +133,7 @@ impl NewItem<'_> {
             json!({
                 "gradingCompany": of.company,
                 "grade": of.grade,
-                "certificationNumber": null,
+                "certificationNumber": self.number,
                 "population": null,
                 "conditionDescriptors": [],
             })

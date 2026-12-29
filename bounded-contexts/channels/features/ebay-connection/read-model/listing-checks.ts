@@ -30,7 +30,12 @@ export const listingCheckMigrations: readonly BcSchemaMigration[] = [
   },
 ];
 
-type Request = { action: ReturnType<typeof parseMatchCommand>; context: EventStoreContext };
+type Request = {
+  action: ReturnType<typeof parseMatchCommand>;
+  context: EventStoreContext;
+  // Set once a worker goes on to ask eBay for the confirmed move.
+  moving?: true;
+};
 type Result = ReturnType<typeof matchEbayListings>["screen"] & {
   adoption?: { moved: number; refused: { title: string | null; errorId: number | null }[] };
 };
@@ -185,12 +190,14 @@ export async function saveProgress(db: PgQueryable, job: Claim, checkpoint: List
   if (rows[0]!.restarts >= 3) throw new EbaySetupError("inventory-changing");
 }
 
-// Keeps the lease for a confirmed move that runs after the matching commit.
-export async function extendCheck(db: PgQueryable, job: Claim) {
+// Keeps the lease for a confirmed move that runs after the matching commit, and marks that the move was
+// asked for: a worker that takes the check over must not ask again.
+export async function extendCheck(db: PgQueryable, job: Claim, fence: string) {
   const { rows } = await db.query(
-    `UPDATE channels_ebay_listing_checks SET due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
+    `UPDATE channels_ebay_listing_checks SET fence=$3,request=request||'{"moving":true}'::jsonb,
+   due_at=least(deadline_at,clock_timestamp()+interval '90 seconds')
    WHERE binding_id=$1 AND lease_id=$2 AND due_at>clock_timestamp() RETURNING binding_id`,
-    [job.bindingId, job.lease],
+    [job.bindingId, job.lease, fence],
   );
   if (!rows.length) throw new EbaySetupError("generation-conflict");
 }

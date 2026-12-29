@@ -60,12 +60,7 @@ import {
 } from "../domain/domain";
 import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 import { buildInventoryItemLedgerProjectionHandlers } from "../read-model/ledger-projection";
-import {
-  getInventoryItem,
-  getInventoryItemForListingStock,
-  hasSlabInStock,
-  listInventoryItems,
-} from "../read-model/queries";
+import { getInventoryItem, getInventoryItemForListingStock, listInventoryItems } from "../read-model/queries";
 import type { InventoryEnsuredListingStock } from "./contracts";
 import { createStockIntakeServices, type StockIntakeServices } from "./stock-intake";
 
@@ -182,8 +177,10 @@ export type InventoryItemServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
-  /** One item's total from its own events, for a caller that can't wait for the stock list to show it. */
-  readCurrentTotal: (params: Readonly<{ accountId: AccountId; itemId: string }>) => Promise<number>;
+  /** One item's stock from its own events, for a caller that can't wait for the stock list to show it. */
+  readCurrentStock: (
+    params: Readonly<{ accountId: AccountId; itemId: string }>,
+  ) => Promise<Readonly<{ totalQuantity: number; certificationNumber: string | null }>>;
   getItem: (
     itemId: string,
     accountId: string,
@@ -310,19 +307,8 @@ export function createInventoryItemRuntime(
           version: existing.version,
         };
       }
-      if (
-        gradedCard?.certificationNumber &&
-        (await hasSlabInStock(deps.db, {
-          accountId: params.accountId,
-          gradingCompany: gradedCard.gradingCompany,
-          certificationNumber: gradedCard.certificationNumber,
-        }))
-      ) {
-        throw new InventoryDomainError(
-          `${gradedCard.gradingCompany} certification number ${gradedCard.certificationNumber} is already in your inventory.`,
-        );
-      }
 
+      // Storing the item refuses a certificate that another item in stock has.
       const result = await commandHandler({
         streamId,
         command: {
@@ -497,10 +483,13 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
-    readCurrentTotal: async ({ accountId, itemId }) => {
+    readCurrentStock: async ({ accountId, itemId }) => {
       const { state } = await loadItemStock(repository, itemId);
       if (state.id !== itemId || state.accountId !== accountId) throw new StockHistoryUnreadableError();
-      return state.totalQuantity;
+      return {
+        totalQuantity: state.totalQuantity,
+        certificationNumber: state.gradedCard?.certificationNumber ?? null,
+      };
     },
     getItem: async (itemId, accountId) => {
       const item = await getInventoryItem(deps.db, itemId, accountId);
