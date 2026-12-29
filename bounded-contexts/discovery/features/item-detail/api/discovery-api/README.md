@@ -32,7 +32,10 @@ The read models are crates of their own, beside the TypeScript they follow. This
 statements and gives them their rows. The host relays every other request under `/api/marketplace`:
 all writes, the seven other contexts that share the prefix, and these reads of Discovery.
 
-1. `/items` records each search, and may ask the retrieval provider what its words mean.
+1. `/items` records each search, and may ask the retrieval provider what its words mean. Before
+   this host serves it, it has to share the filter counts between requests as the TypeScript API does: one
+   count at a time for the same filters, fresh for a minute and answered for up to ten while the next one
+   is counted. The items of a page are always read anew.
 2. `/google-shopping/sync-jobs/{jobId}/events` is a stream.
 3. `/items/suggest` while `DISCOVERY_SUGGESTION_READER_ORIGIN` is set. The TypeScript API then asks
    the reader at that address.
