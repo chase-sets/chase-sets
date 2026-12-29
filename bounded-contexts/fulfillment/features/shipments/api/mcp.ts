@@ -17,6 +17,8 @@ import {
   type ShipmentActionName,
   type ShipmentLifecycleDispatcher,
 } from "../domain/shipment-action";
+import { FulfillmentMutationConflictError } from "../domain/mutation-attempt";
+import { keyUsedForAnotherRequest } from "../domain/next-step-choice";
 import type { FulfillmentShipmentServices } from "./runtime";
 
 export type FulfillmentShipmentMcpHandlers = Readonly<{
@@ -191,6 +193,52 @@ type SellerShipmentActionResult = Readonly<{
   trackingIdentifier?: string;
 }>;
 
+// What the stored command of a finished or started attempt was, as an action.
+const ACTION_BY_COMMAND: Readonly<Record<string, ShipmentActionName>> = {
+  "start-packing": "start-packing",
+  "prepare-package": "complete-packing",
+  "purchase-usps-label": "buy-label",
+  "void-label": "void-label",
+  "cancel-shipment": "cancel-shipment",
+  "dispatch-shipment": "dispatch",
+  "deliver-shipment": "record-delivery",
+  "return-shipment": "return",
+  "raise-shipment-exception": "raise-exception",
+};
+
+// The key decides what is done, and the page only what a new key may start.
+async function resolveSellerShipmentAction(
+  services: FulfillmentShipmentServices,
+  input: SellerShipmentActionInput,
+  current: Parameters<typeof resolveShipmentActionPlan>[0],
+  context: EventStoreContext,
+): Promise<Readonly<{ action: ShipmentActionName; finished: boolean }>> {
+  const { action: asked, shipmentId, sellerAccountId, mutationAttemptId, ...request } = input;
+  const key = { shipmentId, sellerAccountId, mutationAttemptId };
+  // Read after the page: when the page already shows what this key did, its result is found here.
+  const prior = await services.recoverShipmentMutation(key, context);
+  const finished = prior.receiptKind !== "absent";
+  const done = ACTION_BY_COMMAND[prior.commandKind ?? ""];
+  const action =
+    asked === "advance"
+      ? await services.chooseNextStep(
+          {
+            ...key,
+            request,
+            choose: () => {
+              const next = finished ? done : resolveShipmentActionPlan(current).primary;
+              if (next) return next;
+              if (finished) throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+              throw new Error(`Shipment status ${current.status} has no seller next action.`);
+            },
+          },
+          context,
+        )
+      : asked;
+  if (finished && action !== done) throw new FulfillmentMutationConflictError(keyUsedForAnotherRequest);
+  return { action, finished };
+}
+
 async function runSellerShipmentAction(
   services: FulfillmentShipmentServices,
   input: SellerShipmentActionInput,
@@ -206,15 +254,12 @@ async function runSellerShipmentAction(
     labelStatus: shipment.label_status as PostageLabelStatus,
     conflicts: shipment.conflicts,
   };
-  const action = input.action === "advance" ? resolveShipmentActionPlan(current).primary : input.action;
-  if (!action) {
-    throw new Error(`Shipment status ${current.status} has no seller next action.`);
-  }
+  const { action, finished } = await resolveSellerShipmentAction(services, input, current, context);
   const resultStatus = SHIPMENT_ACTION_RULES[action].resultsIn;
   const status = resultStatus === "unchanged" ? current.status : resultStatus;
 
   if (action === "buy-label") {
-    assertShipmentActionAllowed(action, current);
+    if (!finished) assertShipmentActionAllowed(action, current);
     const result = await services.purchaseUspsLabel(
       {
         shipmentId: input.shipmentId,
@@ -232,7 +277,7 @@ async function runSellerShipmentAction(
   }
 
   if (action === "void-label") {
-    assertShipmentActionAllowed(action, current);
+    if (!finished) assertShipmentActionAllowed(action, current);
     return {
       action,
       status,
@@ -315,7 +360,7 @@ async function runSellerShipmentAction(
         context,
       ),
   };
-  const result = await executeShipmentAction(dispatcher, { action, current });
+  const result = await executeShipmentAction(dispatcher, { action, current, finished });
   return { action, status, ...result };
 }
 
