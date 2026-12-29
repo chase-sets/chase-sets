@@ -29,6 +29,7 @@ const SHIPMENTS: &str = r#"SELECT
   page.current_exception_type,
   page.current_exception_notes,
   line_stats.first_item_title,
+  line_stats.first_item_card_variant,
   COALESCE(line_stats.line_count, 0)::integer AS line_count,
   COALESCE(line_stats.total_quantity, 0)::integer AS total_quantity,
   to_char(page.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS created_at,
@@ -40,8 +41,12 @@ LEFT JOIN LATERAL (
   SELECT
     COUNT(*) AS line_count,
     SUM(line.quantity) AS total_quantity,
-    (array_agg(line.item_title ORDER BY line.line_index ASC, line.line_id ASC))[1] AS first_item_title
+    (array_agg(line.item_title ORDER BY line.line_index ASC, line.line_id ASC))[1] AS first_item_title,
+    (array_agg(sold.card_variant ORDER BY line.line_index ASC, line.line_id ASC))[1]
+      AS first_item_card_variant
   FROM fulfillment_shipment_line_pages AS line
+  LEFT JOIN fulfillment_order_source_lines AS sold
+    ON sold.order_id = page.order_id AND sold.line_id = line.order_line_id
   WHERE line.shipment_id = page.shipment_id
 ) AS line_stats
   ON true
@@ -156,6 +161,7 @@ fn item(row: &Row) -> Result<Option<Item>, Failed> {
         "currentExceptionType": row["current_exception_type"],
         "currentExceptionNotes": row["current_exception_notes"],
         "firstItemTitle": row["first_item_title"],
+        "firstItemCardVariant": row["first_item_card_variant"],
         "lineCount": row["line_count"],
         "totalQuantity": row["total_quantity"],
         "bucket": bucket,
@@ -242,6 +248,7 @@ mod tests {
                     "current_exception_type",
                     "current_exception_notes",
                     "first_item_title",
+                    "first_item_card_variant",
                     "line_count",
                 ] {
                     row.insert(column.into(), Value::Null);
