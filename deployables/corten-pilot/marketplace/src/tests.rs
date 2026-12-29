@@ -234,6 +234,13 @@ fn listings(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: &
                 "Listing evidence is incomplete for the active policy.",
             ));
         }
+        if listing["inventoryItemId"] == "inv_slab" {
+            return Some(refusal(
+                StatusCode::CONFLICT,
+                "listing_certification_number_required",
+                "Add a certification number before publishing this Listing.",
+            ));
+        }
         listing["published"] = json!(true);
         listing["publishedWith"] = sent["feeQuoteFingerprint"].clone();
         return Some(committed(StatusCode::OK, "marketplace", "31", json!({ "listingId": id, "version": 2 })));
@@ -4904,6 +4911,8 @@ fn unlisted_stock_api(session: &str, method: &Method, uri: &Uri, body: &str) -> 
                     item("inv_8".into(), "Card 8", Some("4.50"), Some("out-of-stock"), None),
                     item("inv_9".into(), "Card 9", Some("4.50"), Some("inventory-item-not-found"), None),
                     item("inv_10".into(), "Card 10", Some("4.50"), Some("unexpected-error"), Some("lst_draft_too")),
+                    item("inv_11".into(), "Card 11", Some("4.50"), Some("certification-number-required"), Some("lst_graded")),
+                    item("inv_12".into(), "Card 12", Some("4.50"), Some("certification-number-invalid"), None),
                 ]
             }
             _ => vec![],
@@ -17031,6 +17040,13 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             if sent["priceAmount"] == "1.00" {
                 return Some(refusal(StatusCode::BAD_REQUEST, "command-rejected", "Listing price is below the marketplace minimum."));
             }
+        if sent["inventoryItemId"] == "inv_misnumbered" {
+            return Some(refusal(
+                StatusCode::BAD_REQUEST,
+                "listing_certification_number_invalid",
+                "Enter a certification number in the format Chase Sets accepts for this grading company.",
+            ));
+        }
             let id = sent["listingIdOverride"].as_str().unwrap_or("lst_new").to_owned();
             let mut record = sent;
             record["photos"] = json!(photos);
@@ -17665,6 +17681,37 @@ async fn publish_goes_to_the_listing_says_when_evidence_blocks_it_and_keeps_a_re
     assert!(page.contains("The listing was saved as a draft and not published. Open the draft"), "{page}");
     assert!(html.contains(r#"href="/account/listings/lst_2b6f3c1e4d2a4b8e9f001234567890ab""#), "{html}");
 }
+
+/// Graded stock may be added without its certification number: its listing is a draft that asks for
+/// it, whichever button made it.
+#[tokio::test]
+async fn a_graded_card_without_its_number_becomes_a_draft_that_asks_for_it() {
+    let pilot = Pilot::new().await;
+    for (attempt, intent, event) in [
+        (ATTEMPT, "create-listing", ""),
+        ("1b6f3c1e-4d2a-4b8e-9f00-1234567890ab", "create-and-publish-listing", "evidenceEvent=publication_blocked&"),
+    ] {
+        let form = inventory_create(attempt, intent, "inv_slab", "45.00");
+        let (status, headers, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &form, &[])).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{intent}: {html}");
+        let id = crate::listing::listing_id(attempt).unwrap();
+        let to = headers[header::LOCATION].to_str().unwrap();
+        assert!(to.starts_with(&format!("/account/listings/{id}?{event}afterWrite=")), "{to}");
+    }
+    let (_, _, html) = pilot.send(get("/account/listings/lst_graded?evidenceEvent=publication_blocked", Some("lister"))).await;
+    assert!(html.contains(r##"<a href="#certification-form">Add the certification number</a>"##), "{html}");
+
+    // A number that is wrong on the stock makes no listing, and this form has no field for it.
+    let form = inventory_create("2b6f3c1e-4d2a-4b8e-9f00-1234567890ab", "create-listing", "inv_misnumbered", "45.00");
+    let (status, _, html) = pilot.send(post_multipart(LISTING_NEW, "lister", &form, &[])).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains(WRONG_NUMBER) && !page.contains("Enter a certification number"), "{page}");
+}
+
+/// A certification number is part of the stock it was added with, so it is put right there.
+const WRONG_NUMBER: &str = "The certification number on this stock doesn’t fit its grading company, so we can’t make a \
+                            listing from it. Take it out of your stock, then add it again with the right number.";
 
 #[tokio::test]
 async fn a_catalog_product_ensures_its_listing_stock_and_creates_from_its_snapshot() {
@@ -42957,6 +43004,10 @@ async fn unlisted_stock_too_old_done_or_only_to_look_at() {
         html.contains(r#"href="/account/listings/lst_draft""#) && html.contains(r#"/account/inventory/items/inv_8""#),
         "{html}"
     );
+    // A graded card without its number has a draft to type it on. One whose number is wrong has none.
+    let required = "It needs its certification number before it can go on sale. Finish this listing";
+    assert!(words.contains(required) && html.contains(r#"href="/account/listings/lst_graded""#), "{words}");
+    assert!(words.contains(WRONG_NUMBER) && html.contains(r#"/account/inventory/items/inv_12""#), "{words}");
     assert!(!html.contains(r#"name="price""#), "{html}");
 
     let (_, _, html) = pilot.send(get(UNLISTED, Some("unlisted_none"))).await;
