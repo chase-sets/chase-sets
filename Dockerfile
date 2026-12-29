@@ -232,7 +232,6 @@ COPY --link --from=category-host /out/discovery-projections.build /usr/local/sha
 COPY --link --from=picture-maker /out/chase-sets-catalog-picture-maker /usr/local/bin/chase-sets-catalog-picture-maker
 COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
 COPY --chown=node:node scripts/discovery-search-identity-terms-populate.mjs ./scripts/discovery-search-identity-terms-populate.mjs
-COPY --chown=node:node scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest ./scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest
 
 RUN find contracts infrastructure packages bounded-contexts deployables \
     -type d \( -name __tests__ -o -name tests -o -name e2e -o -name coverage -o -name .turbo \) -prune -exec rm -rf {} + \
@@ -287,7 +286,6 @@ console.log("Picture maker image assertion passed");
 PICTURE_MAKER_ASSERT
 
 RUN --mount=type=bind,source=scripts/discovery-search-identity-terms-populate.mjs,target=/build-input/scripts/discovery-search-identity-terms-populate.mjs \
-    --mount=type=bind,source=scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest,target=/build-input/scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest \
     node --experimental-import-meta-resolve --input-type=module - /build-input <<'POPULATION_IMAGE_ASSERT'
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -297,18 +295,14 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const entrypoint = "scripts/discovery-search-identity-terms-populate.mjs";
-const manifest = "scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest";
-const assets = [entrypoint, manifest];
 const shippedFiles = readdirSync("scripts", { recursive: true })
   .filter((name) => statSync(resolve("scripts", name)).isFile())
   .map((name) => `scripts/${name.replaceAll("\\", "/")}`);
-assert.deepEqual(shippedFiles.sort(), [...assets].sort(), "Only population assets may ship under scripts");
-for (const asset of assets) {
-  const content = readFileSync(asset);
-  assert.ok(content.equals(readFileSync(resolve(process.argv[2], asset))), `${asset}: build input differs`);
-  if (process.getuid) assert.equal(statSync(asset).uid, process.getuid(), `${asset}: must be owned by node`);
-  console.log(`Population image asset ${asset} sha256=${createHash("sha256").update(content).digest("hex")}`);
-}
+assert.deepEqual(shippedFiles, [entrypoint], "Only the population command may ship under scripts");
+const content = readFileSync(entrypoint);
+assert.ok(content.equals(readFileSync(resolve(process.argv[2], entrypoint))), `${entrypoint}: build input differs`);
+if (process.getuid) assert.equal(statSync(entrypoint).uid, process.getuid(), `${entrypoint}: must be owned by node`);
+console.log(`Population image asset ${entrypoint} sha256=${createHash("sha256").update(content).digest("hex")}`);
 
 const entrypointUrl = pathToFileURL(resolve(entrypoint));
 const command = await import(entrypointUrl);
@@ -319,11 +313,8 @@ const resolverUrl = new URL("../infrastructure/platform-runtime/typescript-resol
 const resolver = await import(resolverUrl);
 assert.equal(typeof resolver.resolve, "function");
 register(resolverUrl);
-const rows = readFileSync(manifest, "utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line));
-assert.deepEqual(rows[0], ["caller", entrypoint]);
-const roots = [...new Set(rows
-  .filter(([kind, field, edge]) => kind === "candidate" && field === "edges" && edge.from === entrypoint)
-  .map(([, , edge]) => edge.specifier))];
+// Importing the command loaded its static imports. The modules it loads later are read from its own source.
+const roots = new Set([...content.toString("utf8").matchAll(/\bimport\(\s*"(\.[^"]+)"/g)].map(([, specifier]) => specifier));
 const modules = new Map();
 for (const specifier of roots) {
   modules.set(specifier, await import(import.meta.resolve(specifier, entrypointUrl.href)));
@@ -335,7 +326,7 @@ for (const [specifier, name] of [
 ]) {
   assert.equal(typeof modules.get(specifier)?.[name], "function", `${specifier}: missing ${name}`);
 }
-console.log(`Population image native import assertion passed (${roots.length} manifest caller roots; no main or connections)`);
+console.log(`Population image native import assertion passed (${roots.size} modules it loads later; no main or connections)`);
 POPULATION_IMAGE_ASSERT
 
 EXPOSE 8080

@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,22 +11,44 @@ import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 const execFileAsync = promisify(execFile);
 const repositoryRoot = path.resolve(".");
 const wrapperPath = path.join(repositoryRoot, "infrastructure/platform-runtime/typescript-resolver-register.mjs");
-const expectedRegistrationFiles = Object.freeze([
-  "infrastructure/platform-runtime/typescript-resolver-register.mjs",
-  "scripts/discovery-search-embedding-backfill.mjs",
-  "scripts/discovery-search-identity-terms-populate.mjs",
-  "scripts/discovery-search-relevance-embeddings.mjs",
-  "scripts/discovery-search-relevance.mjs",
-  "scripts/generate-agent-connector-packaging.mjs",
-  "scripts/representative-snapshot.mjs",
-  "scripts/run-catalog-observation-pack-capture.mjs",
-  "scripts/run-catalog-production-completion-report.mjs",
-  "scripts/run-catalog-real-provider-proof.mjs",
-  "scripts/verify-observation-pack.mjs",
-  "scripts/verify-observation-pack.test.mjs",
-]);
-const registrationPattern =
-  /register\("(?:\.\.\/|\.\/)(?:infrastructure\/platform-runtime\/)?typescript-resolver(?:-register)?\.mjs"/gu;
+const registrationPattern = /register\(\s*"[^"]*\/typescript-resolver(?:-register)?\.mjs"/u;
+const registeringScripts = trackedScripts().filter((file) =>
+  registrationPattern.test(readFileSync(path.join(repositoryRoot, file), "utf8")),
+);
+// Follows every literal import from one script and reports those Node cannot resolve, without running any of them.
+const walkerSource = `import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+const root = pathToFileURL(process.argv[2]).href + "/";
+const queue = [pathToFileURL(process.argv[3]).href];
+const seen = new Set(queue);
+const unresolved = [];
+for (const moduleUrl of queue) {
+  if (!/\\.[cm]?[jt]sx?$/u.test(new URL(moduleUrl).pathname)) continue;
+  const source = await readFile(new URL(moduleUrl), "utf8");
+  const specifiers = [
+    /(?:^|[\\s;{(])(?:import|export)\\s[^'"();]*?from\\s*["']([^"']+)["']/gmu,
+    /(?:^|[^.\\w])import\\s*\\(\\s*["']([^"']+)["']/gmu,
+    /^\\s*import\\s+["']([^"']+)["']/gmu,
+  ].flatMap((pattern) => [...source.matchAll(pattern)].map((match) => match[1]));
+  for (const specifier of new Set(specifiers)) {
+    try {
+      const resolved = import.meta.resolve(specifier, moduleUrl);
+      // import.meta.resolve answers with an address for a file that does not exist instead of throwing.
+      if (resolved.startsWith("file:") && !statSync(new URL(resolved), { throwIfNoEntry: false })?.isFile()) {
+        throw Object.assign(new Error("no such file"), { code: "ERR_MODULE_NOT_FOUND" });
+      }
+      if (resolved.startsWith(root) && !resolved.includes("/node_modules/") && !seen.has(resolved)) {
+        seen.add(resolved);
+        queue.push(resolved);
+      }
+    } catch (error) {
+      unresolved.push(moduleUrl.slice(root.length) + " imports " + specifier + ": " + error.code);
+    }
+  }
+}
+console.log(JSON.stringify({ modules: seen.size, unresolved }));
+`;
 const wrapperPattern =
   /^import \{ register \} from "node:module";\r?\n\r?\nregister\("\.\/typescript-resolver\.mjs", import\.meta\.url\);\r?\n$/u;
 const temporaryRoots = [];
@@ -53,36 +76,6 @@ describe("TypeScript resolver register wrapper", () => {
     }
   });
 
-  it("derives exactly twelve registration lines in twelve sorted files", async () => {
-    const sources = await trackedMjsSources();
-    const inventory = registrationInventory(sources);
-    expect(inventory).toHaveLength(12);
-    expect(inventory.map(({ file }) => file)).toEqual(expectedRegistrationFiles);
-
-    const omitted = new Map(sources);
-    omitted.set(
-      expectedRegistrationFiles[1],
-      omitted.get(expectedRegistrationFiles[1]).replace("typescript-resolver.mjs", "typescript-resolver-omitted.mjs"),
-    );
-    expect(registrationInventory(omitted)).toHaveLength(11);
-    expect(registrationInventory(omitted).map(({ file }) => file)).not.toContain(expectedRegistrationFiles[1]);
-
-    const extra = new Map(sources);
-    extra.set(
-      "scripts/synthetic-extra.mjs",
-      ["reg", 'ister("../infrastructure/platform-runtime/typescript-resolver.mjs", import.meta.url);\n'].join(""),
-    );
-    expect(registrationInventory(extra)).toHaveLength(13);
-
-    extra.set(
-      "scripts/synthetic-extra.mjs",
-      ["reg", 'ister("../infrastructure/platform-runtime/typescript-resolver-register.mjs", import.meta.url);\n'].join(
-        "",
-      ),
-    );
-    expect(registrationInventory(extra)).toHaveLength(13);
-  });
-
   it.each([
     ["eager --import", "eager"],
     ["lazy import", "lazy"],
@@ -108,6 +101,44 @@ console.log(JSON.stringify({ before, after }));
     expect(counts.after).toEqual(counts.before);
   });
 });
+
+describe("scripts that register the TypeScript resolver", () => {
+  it("are found by what they contain", () => {
+    expect(registeringScripts).toContain("scripts/discovery-search-identity-terms-populate.mjs");
+  });
+
+  it.each(registeringScripts)("%s and everything it imports resolves", async (file) => {
+    const { modules, unresolved } = await walkImports(repositoryRoot, path.join(repositoryRoot, file));
+    expect(unresolved).toEqual([]);
+    expect(modules).toBeGreaterThan(1);
+  });
+
+  it("names an import that no longer resolves, wherever it is reached from", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "typescript-resolver-walk-"));
+    temporaryRoots.push(root);
+    await mkdir(path.join(root, "parts"));
+    await writeFile(path.join(root, "caller.mjs"), 'export const run = () => import("./parts");\n');
+    await writeFile(
+      path.join(root, "parts/index.ts"),
+      'export { kept } from "./kept";\nimport "./gone";\nthrow new Error("the walk must not run modules");\n',
+    );
+    await writeFile(path.join(root, "parts/kept.ts"), "export const kept: boolean = true;\n");
+    expect(await walkImports(root, path.join(root, "caller.mjs"))).toEqual({
+      modules: 3,
+      unresolved: ["parts/index.ts imports ./gone: ERR_MODULE_NOT_FOUND"],
+    });
+  });
+});
+
+async function walkImports(root, file) {
+  const walker = path.join(harness.root, "walk-imports.mjs");
+  await writeFile(walker, walkerSource);
+  const { stdout } = await runNode(
+    ["--experimental-import-meta-resolve", "--import", pathToFileURL(wrapperPath).href, walker, root, file],
+    root,
+  );
+  return JSON.parse(stdout);
+}
 
 async function createCountingHarness() {
   const root = await mkdtemp(path.join(tmpdir(), "typescript-resolver-register-"));
@@ -161,27 +192,14 @@ console.log(readFileSync(${JSON.stringify(harness.counterPath)}, "utf8").trim().
   return runNode(["--import", wrapperSpecifier, "--input-type=module", "--eval", source], harness.root);
 }
 
-async function trackedMjsSources() {
-  const files = execFileSync("git", ["ls-files", "*.mjs"], {
+function trackedScripts() {
+  return execFileSync("git", ["ls-files", "scripts/*.mjs"], {
     cwd: repositoryRoot,
     encoding: "utf8",
     maxBuffer: GIT_LISTING_MAX_BUFFER,
   })
     .split(/\r?\n/u)
-    .filter(Boolean);
-  return new Map(
-    await Promise.all(
-      files.map(async (file) => [file.replaceAll("\\", "/"), await readFile(path.join(repositoryRoot, file), "utf8")]),
-    ),
-  );
-}
-
-function registrationInventory(sources) {
-  const inventory = [];
-  for (const [file, source] of sources) {
-    for (const match of source.matchAll(registrationPattern)) inventory.push({ file, index: match.index });
-  }
-  return inventory.sort((left, right) => left.file.localeCompare(right.file) || left.index - right.index);
+    .filter((file) => file && !file.endsWith(".test.mjs"));
 }
 
 async function runNode(arguments_, cwd) {

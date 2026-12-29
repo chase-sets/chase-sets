@@ -8,7 +8,6 @@ import { afterEach, test } from "vitest";
 
 const repo = fileURLToPath(new URL("../", import.meta.url));
 const entrypoint = "scripts/discovery-search-identity-terms-populate.mjs";
-const manifest = "scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest";
 const resolver = "infrastructure/platform-runtime/typescript-resolver.mjs";
 const lease = "infrastructure/platform-runtime/worker-lease.ts";
 const adapter = "bounded-contexts/discovery/support/runtime-support/search-identity-terms-population.ts";
@@ -35,11 +34,9 @@ function fixture() {
   fixtures.push(directory);
   const root = path.join(directory, "app");
   const input = path.join(directory, "build-input");
-  for (const filename of [entrypoint, manifest]) {
-    const content = readFileSync(path.join(repo, filename));
-    put(root, filename, content);
-    put(input, filename, content);
-  }
+  const content = readFileSync(path.join(repo, entrypoint));
+  put(root, entrypoint, content);
+  put(input, entrypoint, content);
   put(root, "package.json", '{"type":"module"}');
   put(root, resolver, readFileSync(path.join(repo, resolver)));
   put(root, transitive, "export const marker: string = 'synthetic';");
@@ -90,11 +87,12 @@ function inspectRuntimeStage(source) {
   assert.match(runtime, /-name "\*\.test\.\*"/);
   assert.match(runtime, /ENV NODE_ENV=production/);
   const copies = runtime.match(/^COPY[^\r\n]*scripts[^\r\n]*$/gm) ?? [];
-  assert.equal(copies.length, 2, "copy exactly two script assets");
-  for (const asset of [entrypoint, manifest]) {
-    assert.ok(copies.includes(`COPY --chown=node:node ${asset} ./${asset}`), `${asset}: final-stage selective copy`);
-    assert.ok(runtime.includes(`source=${asset},target=/build-input/${asset}`), `${asset}: compare build input`);
-  }
+  assert.deepEqual(
+    copies,
+    [`COPY --chown=node:node ${entrypoint} ./${entrypoint}`],
+    "copy only the population command",
+  );
+  assert.ok(runtime.includes(`source=${entrypoint},target=/build-input/${entrypoint}`), "compare build input");
   const assertionPosition = runtime.indexOf("<<'POPULATION_IMAGE_ASSERT'");
   assert.ok(assertionPosition > runtime.indexOf("pnpm install --frozen-lockfile --prod"));
   assert.ok(assertionPosition > runtime.indexOf('-name "*.test.*"'));
@@ -106,27 +104,27 @@ function inspectRuntimeStage(source) {
   return runtime;
 }
 
-test("final runtime stage selectively copies both assets and enforces native imports after production pruning", () => {
+test("final runtime stage copies only the population command and enforces native imports after production pruning", () => {
   inspectRuntimeStage(dockerfile);
   const buildStageOnly = dockerfile.replaceAll(/^COPY --chown=node:node scripts\/[^\r\n]+\r?\n/gm, "");
-  assert.throws(() => inspectRuntimeStage(buildStageOnly), /copy exactly two/);
+  assert.throws(() => inspectRuntimeStage(buildStageOnly), /copy only the population command/);
   const assertionOnlyInBuild = dockerfile.replace(" AS runtime", " AS unchecked-runtime");
   assert.throws(() => inspectRuntimeStage(assertionOnlyInBuild), /final runtime stage/);
   const scriptsTree = dockerfile.replace(
     `COPY --chown=node:node ${entrypoint} ./${entrypoint}`,
     "COPY scripts ./scripts",
   );
-  assert.throws(() => inspectRuntimeStage(scriptsTree), /final-stage selective copy/);
+  assert.throws(() => inspectRuntimeStage(scriptsTree), /copy only the population command/);
 });
 
-test("exact Dockerfile assertion accepts valid synthetic assets and imports without calling main or opening connections", () => {
+test("exact Dockerfile assertion accepts the command and imports what it loads without calling main or opening connections", () => {
   const result = runAssertion(fixture());
   assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  assert.match(result.stdout, /native import assertion passed \(3 manifest caller roots; no main or connections\)/);
-  assert.equal((result.stdout.match(/sha256=[a-f0-9]{64}/g) ?? []).length, 2);
+  assert.match(result.stdout, /native import assertion passed \(3 modules it loads later; no main or connections\)/);
+  assert.equal((result.stdout.match(/sha256=[a-f0-9]{64}/g) ?? []).length, 1);
 });
 
-test.each([entrypoint, manifest, resolver, transitive, pool, "node_modules/pg"])(
+test.each([entrypoint, resolver, transitive, pool, "node_modules/pg"])(
   "exact Dockerfile assertion rejects omitted runtime asset/import %s",
   (omitted) => {
     const f = fixture();
@@ -137,9 +135,9 @@ test.each([entrypoint, manifest, resolver, transitive, pool, "node_modules/pg"])
   },
 );
 
-test.each([entrypoint, manifest])("exact Dockerfile assertion rejects changed bytes in %s", (asset) => {
+test("exact Dockerfile assertion rejects a changed population command", () => {
   const f = fixture();
-  put(f.root, asset, "changed build payload");
+  put(f.root, entrypoint, "changed build payload");
   const result = runAssertion(f);
   assert.equal(result.status, 1, result.error?.message ?? result.stderr);
   assert.match(result.stderr, /build input differs/);
@@ -150,21 +148,21 @@ test("exact Dockerfile assertion rejects unrelated scripts", () => {
   put(f.root, "scripts/unrelated.mjs", "export const unrelated = true;");
   const result = runAssertion(f);
   assert.equal(result.status, 1, result.error?.message ?? result.stderr);
-  assert.match(result.stderr, /Only population assets may ship/);
+  assert.match(result.stderr, /Only the population command may ship/);
 });
 
-test("manifest caller edges drive imports beyond the three required roots", () => {
+test("a module the command starts to load is imported without being listed", () => {
   const f = fixture();
-  const extraRoot = ["candidate", "edges", { from: entrypoint, specifier: "../infrastructure/missing-new-root.ts" }];
-  const content = `${readFileSync(path.join(f.root, manifest), "utf8").trim()}\n${JSON.stringify(extraRoot)}\n`;
-  for (const root of [f.root, f.input]) put(root, manifest, content);
+  const added = 'export const later = () => import("../infrastructure/missing-new-root.ts");';
+  const content = `${readFileSync(path.join(f.root, entrypoint), "utf8").trim()}\n${added}\n`;
+  for (const root of [f.root, f.input]) put(root, entrypoint, content);
   const result = runAssertion(f);
   assert.equal(result.status, 1, result.error?.message ?? result.stderr);
   assert.match(result.stderr, /missing-new-root/);
   put(f.root, "infrastructure/missing-new-root.ts", "export const present: boolean = true;");
   const repaired = runAssertion(f);
   assert.equal(repaired.status, 0, repaired.stderr);
-  assert.match(repaired.stdout, /4 manifest caller roots/);
+  assert.match(repaired.stdout, /4 modules it loads later/);
 });
 
 test("exact Dockerfile assertion rejects missing expected exports", () => {
