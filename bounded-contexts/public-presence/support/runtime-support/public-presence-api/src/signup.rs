@@ -1,20 +1,24 @@
-//! One signup as its events tell it, and how a change is made of it: `evolveWaitlistSignup` of
-//! `waitlist/domain/domain.ts`, behind the command handler of `waitlist/api/runtime.ts`.
+//! One signup as its events tell it, whose address it is, and how a change is made of it:
+//! `evolveWaitlistSignup` of `waitlist/domain/domain.ts` and `waitlist/domain/signup-address.ts`, behind the
+//! command handler of `waitlist/api/runtime.ts`.
 
 use crate::NAME;
-use chase_sets_api_mounts::{Caller, Commits, Failed};
+use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, Expected, NewEvent, Session, StoreError, append, now, read_stream,
 };
+use chase_sets_projection_runner::js;
+use http::StatusCode;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// More events than one signup will ever have.
 const MOST: usize = 100_000;
 
 pub const PROVIDED: &str = "public-presence.waitlist-signup.cohort-quality-provided";
 pub const ADMITTED: &str = "public-presence.waitlist-signup.admitted";
+pub const RESERVED: &str = "public-presence.waitlist-address.reserved";
 
-/// Somebody else changed the signup since it was read.
 pub const BEHIND: &str = "Expected stream version does not match current version.";
 
 /// Why a change was not made.
@@ -22,7 +26,20 @@ pub const BEHIND: &str = "Expected stream version does not match current version
 pub enum Stop {
     /// It cannot be, and this is what the caller is told.
     Refused(&'static str),
+    /// Somebody else changed the signup since it was read.
+    Behind,
     Failed(Failed),
+}
+
+impl Stop {
+    /// What the caller is told, with a refusal in the words of its route.
+    pub fn told(self, refused: impl FnOnce(&str) -> Answer) -> Result<Answer, Failed> {
+        match self {
+            Self::Refused(message) => Ok(refused(message)),
+            Self::Behind => Ok(Answer::error(StatusCode::CONFLICT, "conflict", BEHIND)),
+            Self::Failed(failed) => Err(failed),
+        }
+    }
 }
 
 impl<E: Into<Failed>> From<E> for Stop {
@@ -159,33 +176,93 @@ impl Maker {
     }
 }
 
-/// Stores what `decide` makes of a signup, if anything, and tells the version it then has.
-pub async fn change(
-    session: &mut Session,
-    id: &str,
-    maker: &Maker,
-    decide: impl FnOnce(&Signup) -> Result<Option<NewEvent>, Stop>,
-) -> Result<i64, Stop> {
+/// A signup as it was read, which a change is stored behind.
+pub struct Known {
+    pub signup: Signup,
+    stream: String,
+    version: i64,
+}
+
+pub async fn read(session: &mut Session, id: &str) -> Result<Known, Failed> {
     let stream = format!("public-presence.waitlist-signup-{id}");
     let history = read_stream(session, &stream, MOST).await?;
     let events = history.iter().map(|event| (&*event.kind, &event.payload));
-    let version = history.len() as i64;
-    let Some(event) = decide(&Signup::of(events)?)? else {
-        return Ok(version);
-    };
-    let appending = Append {
-        stream: &stream,
-        expected: Expected::Version(version),
-        context: &maker.context,
-        events: &[event],
-    };
-    let stored = append(session, appending).await;
-    let stored = stored.map_err(|error| match error {
-        StoreError::Conflict => Stop::Refused(BEHIND),
-        error => error.into(),
-    })?;
-    maker.commits.record(NAME, &stored);
-    Ok(stored.last().map_or(version, |event| event.version))
+    Ok(Known {
+        signup: Signup::of(events)?,
+        stream,
+        version: history.len() as i64,
+    })
+}
+
+impl Known {
+    /// Stores what a change made of the signup, if anything, and tells the version it then has.
+    pub async fn store(
+        &self,
+        session: &mut Session,
+        maker: &Maker,
+        event: Option<NewEvent>,
+    ) -> Result<i64, Stop> {
+        let Some(event) = event else {
+            return Ok(self.version);
+        };
+        let appending = Append {
+            stream: &self.stream,
+            expected: Expected::Version(self.version),
+            context: &maker.context,
+            events: &[event],
+        };
+        let stored = append(session, appending).await;
+        let stored = stored.map_err(|error| match error {
+            StoreError::Conflict => Stop::Behind,
+            error => error.into(),
+        })?;
+        maker.commits.record(NAME, &stored);
+        Ok(stored.last().map_or(self.version, |event| event.version))
+    }
+}
+
+/// Which signup an address has, and the digest of the key that the browser which signed up was given:
+/// `WaitlistAddressReservation`.
+#[derive(Debug, PartialEq)]
+pub struct Reserved {
+    signup: String,
+    key: String,
+}
+
+impl Reserved {
+    pub fn of(kind: &str, event: &Value) -> Option<Self> {
+        let text = |name: &str| event[name].as_str().map(str::to_owned);
+        (kind == RESERVED).then_some(())?;
+        Some(Self {
+            signup: text("signupId")?,
+            key: text("answersKeyDigest")?,
+        })
+    }
+
+    /// `holdsAnswersKey`. It compares digests, so how long it takes says nothing of the key.
+    pub fn is_held(&self, signup: &str, key: &str) -> bool {
+        self.signup == signup && self.key == digest(key)
+    }
+}
+
+/// None for an address nobody signed up with since these are kept.
+pub async fn reserved(session: &mut Session, email: &str) -> Result<Option<Reserved>, Failed> {
+    let history = read_stream(session, &stream_of(email), MOST).await?;
+    let first = history.first();
+    let first = first.map(|event| Reserved::of(&event.kind, &event.payload).ok_or_else(unknown));
+    first.transpose()
+}
+
+/// `waitlistAddressStreamId`
+fn stream_of(email: &str) -> String {
+    let email = js::trim(email).to_lowercase();
+    format!("public-presence.waitlist-address-{}", digest(&email))
+}
+
+/// `sha256Hex`
+fn digest(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub fn event(kind: &'static str, payload: Value) -> NewEvent {
@@ -287,6 +364,30 @@ pub mod tests {
             Signup::of([("identity.user.created", &elsewhere)]),
             Err(unknown())
         );
+    }
+
+    /// The digests are Node 24's.
+    #[test]
+    fn a_signup_is_known_by_the_key_it_was_answered_with() {
+        assert_eq!(
+            stream_of(" One@EXAMPLE.test\n"),
+            "public-presence.waitlist-address-\
+                18168b370f3593cf585f5a938912a4aa302808b779aa87f159954a2405726e13",
+        );
+        let key = "3a0aac44832e55528a834fec737786c999e7b8dea8bd601bb59f195237d58b2e";
+        let event = json!({ "signupId": "wls_1", "answersKeyDigest": key, "reservedAt": "" });
+        let reserved = Reserved::of(RESERVED, &event).unwrap();
+        for (signup, key, is_held) in [
+            ("wls_1", "the key", true),
+            ("wls_2", "the key", false),
+            ("wls_1", "The key", false),
+            ("wls_1", "", false),
+            ("wls_1", key, false),
+        ] {
+            assert_eq!(reserved.is_held(signup, key), is_held, "{signup} {key}");
+        }
+        assert_eq!(Reserved::of("public-presence.other", &event), None);
+        assert_eq!(Reserved::of(RESERVED, &json!({ "signupId": "a" })), None);
     }
 
     #[test]

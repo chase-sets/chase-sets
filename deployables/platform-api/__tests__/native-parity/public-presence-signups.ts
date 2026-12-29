@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { holding, trap, until, type Caught } from "./collections-failures";
-import { send, type Answer, type Ask, type Door } from "./compare";
+import { send, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import { align, blocking, events, waiting } from "./identity-attempts";
@@ -21,14 +22,20 @@ type Saved = Readonly<{ version: number }>;
 
 const quality = (one: string) => `/waitlist/${one}/cohort-quality`;
 const admission = (wave: string | number) => `/admin/waitlist/waves/${wave}/admit`;
-/** Each request comes from an address of its own. */
-const say = ({ at }: Bench, one: string, body?: unknown) =>
-  elsewhere(at(quality(one), "nobody", { method: "POST", body }));
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+/** What the browser that signed up was answered, of which the context keeps a digest alone. */
+const keyOf = (one: string) => `the-key-of-${one}`;
+/** Each request comes from an address of its own. One with parts shows the key, unless it shows another. */
+const say = ({ at }: Bench, one: string, body?: unknown) => {
+  const isObject = typeof body === "object" && body !== null && !Array.isArray(body);
+  const shown = isObject ? { answersKey: keyOf(one), ...body } : body;
+  return elsewhere(at(quality(one), "nobody", { method: "POST", body: shown }));
+};
 const letIn = ({ at }: Bench, wave: string | number, body?: unknown) =>
   at(admission(wave), operator, { method: "POST", body });
-const codeOnly = { told: (answer: Answer) => JSON.stringify(answer.json<{ error: Row }>().error.code) };
 const stored = (bench: Bench) => events(bench, "native", own);
 const streamOf = (one: string) => `${own}.waitlist-signup-${one}`;
+const streamOfAddress = (one: string) => `${own}.waitlist-address-${digest(`${one}@example.test`)}`;
 
 const visitor = {
   tenantId: "tnt_public_presence",
@@ -63,23 +70,31 @@ const signed = (one: string, change: Data = {}): Event => [
 const written = (told: readonly Event[]) =>
   told.map(([kind, payload]) => ({ eventType: `${own}.waitlist-${kind}`, payload }));
 
-/** Stores events of a signup on both sides. */
-async function tell({ databases }: Bench, one: string, told: readonly Event[], version = 0) {
+/** Stores the first events of a stream on both sides. */
+async function tell({ databases }: Bench, streamId: string, told: readonly Event[]) {
   for (const side of sides)
     await createPostgresEventStore({ pool: databases.on(side, own) }).appendToStream({
-      streamId: streamOf(one),
-      expectedVersion: version || "no_stream",
+      streamId,
+      expectedVersion: "no_stream",
       context: visitor,
       events: written(told),
     });
 }
 
 let made = 0;
-/** Somebody new who signed up, with what happened to them since. */
-async function begun(bench: Bench, change: Data = {}, since: readonly Event[] = []) {
+/** Somebody new who signed up, with what happened to them since, and nothing kept of their address. */
+async function early(bench: Bench, change: Data = {}, since: readonly Event[] = []) {
   made += 1;
   const one = `wls_told${made}`;
-  await tell(bench, one, [signed(one, change), ...since]);
+  await tell(bench, streamOf(one), [signed(one, change), ...since]);
+  return one;
+}
+
+/** The same with their address, which names the signup and the key it was answered with. */
+async function begun(bench: Bench, change: Data = {}, since: readonly Event[] = [], reserved: Data = {}) {
+  const one = await early(bench, change, since);
+  const kept = { signupId: one, answersKeyDigest: digest(keyOf(one)), reservedAt: ago(day), ...reserved };
+  await tell(bench, streamOfAddress(one), [["address.reserved", kept]]);
   return one;
 }
 
@@ -89,10 +104,7 @@ export async function untold(bench: Bench) {
   const one = await begun(bench);
   const before = await stored(bench);
   for (const [name, body] of [
-    ["nothing", ""],
-    ["no JSON", "{"],
     ["no parts", {}],
-    ["a list", []],
     ["what nobody asks for", { more: 1, role: "buy" }],
     ["games that are a text", { games: "yu-gi-oh" }],
     ["games that are null", { games: null }],
@@ -106,35 +118,69 @@ export async function untold(bench: Bench) {
     await compare.same(`what ${id} sells`, 400, say(bench, id, { games: [] }));
   // The native host leaves a path with a zero to the TypeScript API.
   await compare.same("what a zero sells", 400, say(bench, "wls_%00", {}), { relayed: true });
-  // The TypeScript API fails at these.
   for (const [name, body] of [
+    ["nothing", ""],
+    ["no JSON", "{"],
+    ["a list", "[]"],
     ["null", "null"],
     ["a text", '"games"'],
     ["a number", "1"],
     ["a truth", "true"],
+  ] as const)
+    await compare.same(`a seller tells ${name}`, 400, say(bench, one, body));
+  // The TypeScript API fails at these: a value without a text, and a text the database does not hold.
+  for (const [name, body] of [
     ["a game without a text", { games: [{ toString: 1 }] }],
+    ["of a shop with a zero", { storeUrl: "https://a.b\0c" }],
+    ["of a shop with half a character", `{"answersKey":"${keyOf(one)}","storeUrl":"https://a.b\\ud800c"}`],
   ] as const) {
     await compare.alone(`a seller tells ${name}`, "typescript", say(bench, one, body), "front", 500);
     const told = await compare.alone(`a seller tells ${name}`, "native", say(bench, one, body), "front", 400);
     const { code } = told.json<{ error: Row }>().error;
     compare.note(`a seller tells ${name}`, code === "validation_failed" ? null : `is refused as ${String(code)}`);
   }
-  // No text of the database holds these, and each host has words of its own.
-  for (const [name, body] of [
-    ["a zero", { storeUrl: "https://a.b\0c" }],
-    ["half a character", '{"storeUrl":"https://a.b\\ud800c"}'],
-  ] as const)
-    await compare.same(`a seller tells of a shop with ${name}`, 400, say(bench, one, body), codeOnly);
-  // A history nobody writes, which the TypeScript API blames on whoever asks.
+  // A history nobody writes.
   const odd = await begun(bench, {}, [["signup.parked", {}]]);
-  await compare.alone("an odd history", "typescript", say(bench, odd, { games: [] }), "front", 400);
-  await compare.alone("an odd history", "native", say(bench, odd, { games: [] }), "front", 500);
+  await compare.same("an odd history", 500, say(bench, odd, { games: [] }));
   const now = await stored(bench);
-  compare.note("what was refused", now === before + 2 ? null : `stored ${now - before - 2}`);
+  compare.note("what was refused", now === before + 3 ? null : `stored ${now - before - 3}`);
   await align(bench, own);
   await bench.sync();
   // No wave can let that one in, so nobody finds them in the line.
   await everywhere(bench, `DELETE FROM ${tables.signups} WHERE signup_id = $1`, [odd]);
+}
+
+/** Whoever does not show the key of a signup changes nothing of it, and does not learn whether there is one. */
+export async function strangers(bench: Bench) {
+  const { compare } = bench;
+  const [one, other, buyer] = [await begun(bench), await begun(bench), await begun(bench, { role: "buy" })];
+  const unkept = await early(bench);
+  // This address was given to another signup, and that one has the key of this.
+  const moved = await begun(bench, {}, [], { signupId: other });
+  const before = await stored(bench);
+  const refused: string[] = [];
+  for (const [name, id, answersKey] of [
+    ["without a key", one, undefined],
+    ["with a key that is null", one, null],
+    ["with a key that is no text", one, [keyOf(one)]],
+    ["with an empty key", one, ""],
+    ["with a key of their own", one, "another"],
+    ["with a key in other letters", one, keyOf(one).toUpperCase()],
+    ["with the digest of the key", one, digest(keyOf(one))],
+    ["with the key of another", one, keyOf(other)],
+    ["who buys, with the key of another", buyer, keyOf(other)],
+    ["whose address nobody kept", unkept, keyOf(unkept)],
+    ["whose address is another's", moved, keyOf(moved)],
+    ["who is not there", "wls_nobody", keyOf("wls_nobody")],
+    ["who has a row alone", person(5), keyOf(person(5))],
+  ] as const) {
+    const { native } = await compare.same(`someone ${name}`, 400, say(bench, id, { games: [], answersKey }));
+    refused.push(native.text);
+  }
+  compare.note("strangers", new Set(refused).size === 1 ? null : "are told more of one than of another");
+  compare.note("what strangers told", (await stored(bench)) === before ? null : "was stored");
+  for (const id of [one, other]) await compare.same("someone with their own key", 200, say(bench, id, { games: [] }));
+  await bench.sync();
 }
 
 /** Who may tell what a signup sells, and who may let a wave in. */
@@ -201,7 +247,7 @@ export async function told(bench: Bench) {
     say(bench, buyer, { games: ["pokemon"] }),
   );
   expected(bench, "a buyer tells of games", quiet, () => quiet.json<Saved>().version, 1);
-  const [, { cohortQuality: _, ...early }] = signed("wls_none");
+  const [, { cohortQuality: _, ...before }] = signed("wls_none");
   const issued = { publicReferralCode: "parity", issuedAt: ago(day) };
   for (const [name, change, since] of [
     ["who said nothing when they signed up", { cohortQuality: null }, []],
@@ -210,7 +256,7 @@ export async function told(bench: Bench) {
       { role: "buy" },
       [
         ["referral-code.issued", issued],
-        ["signup.updated", { ...early, role: "both", updatedAt: ago(minute) }],
+        ["signup.updated", { ...before, role: "both", updatedAt: ago(minute) }],
         ["signup.admitted", { waveNumber: 1, admittedAt: ago(minute) }],
       ],
     ],
@@ -260,7 +306,7 @@ export async function heldUp(bench: Bench) {
   const row = (client: PgPoolClient) =>
     client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamOf(one)]);
   for (const [name, hold, status] of [
-    ["beside somebody else", beside, 400],
+    ["beside somebody else", beside, 409],
     ["after a moment", row, 200],
   ] as const) {
     await blocking(
@@ -322,8 +368,7 @@ export async function failures(bench: Bench) {
     const ask = say(bench, one, { games: [] });
     const undo = [await trap(native, !isStored, write(one))];
     if (!isStored) undo.push(await trap(typescript, true, write(one)));
-    // The TypeScript API blames the caller for what its database fails at.
-    await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? 200 : 400);
+    await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? 200 : 500);
     await dies(bench, name, ask);
     await bench.restart();
     if (!isStored) await compare.alone(`refused by the database at ${name}`, "native", ask, "front", 500);
@@ -425,8 +470,8 @@ export async function admitted(bench: Bench) {
     await compare.same(`wave ${wave}`, 400, letIn(bench, wave, ready));
   for (const [name, body] of [
     ["nothing", ""],
-    ["no JSON", "{"],
-    ["a list", []],
+    ["blanks", " \n"],
+    ["no parts", {}],
     ["no share", { ...ready, checkoutFailureRatePercent: undefined }],
     ["a share too high", { ...ready, checkoutFailureRatePercent: 2 }],
     ["a share that is a word", { ...ready, checkoutFailureRatePercent: "few" }],
@@ -436,10 +481,16 @@ export async function admitted(bench: Bench) {
   ] as const)
     for (const wave of [2, 3]) await compare.same(`wave ${wave} with ${name}`, 409, letIn(bench, wave, body));
   for (const [name, body] of [
+    ["no JSON", "{"],
+    ["a list", "[]"],
     ["null", "null"],
-    ["a share without a number", { checkoutFailureRatePercent: { toString: 1 } }],
+    ["a text", '"ready"'],
   ] as const)
-    for (const wave of [1, 2]) await compare.same(`wave ${wave} with ${name}`, 409, letIn(bench, wave, body), codeOnly);
+    for (const wave of [1, 2]) await compare.same(`wave ${wave} with ${name}`, 400, letIn(bench, wave, body));
+  // The TypeScript API fails at a value that is no number and no text.
+  const strange = { ...ready, checkoutFailureRatePercent: { toString: 1 } };
+  await compare.alone("a share without a number", "typescript", letIn(bench, 1, strange), "front", 500);
+  await compare.alone("a share without a number", "native", letIn(bench, 1, strange), "front", 400);
 
   const soon = new Date(Date.now() + day).toISOString();
   const later = { ...taking([12, 9, 200]), publicLaunchAt: "2099-01-01T00:00:00.000Z" };
@@ -447,17 +498,17 @@ export async function admitted(bench: Bench) {
     ...later,
     waves: later.waves.map((wave, n) => (n === place ? { ...wave, opensAt } : wave)),
   });
-  for (const [name, value, told] of [
-    ["that begins tomorrow", opening(2, soon), undefined],
-    ["of a policy that is none", [], undefined],
+  for (const [name, value, status] of [
+    ["that begins tomorrow", opening(2, soon), 409],
+    ["of a policy that is none", [], 409],
     [
       "of a policy with a number nobody can read",
       { ...later, waves: later.waves.map((wave) => ({ ...wave, inviteCount: { toString: 1 } })) },
-      codeOnly,
+      500,
     ],
   ] as const) {
     await inForce(bench, value);
-    await compare.same(`a wave ${name}`, 409, letIn(bench, 3, ready), told);
+    await compare.same(`a wave ${name}`, status, letIn(bench, 3, ready));
   }
   // A day in a form of its own, which only JavaScript reads.
   await inForce(bench, opening(1, "8 August 2026"));
@@ -474,7 +525,7 @@ export async function admitted(bench: Bench) {
     [first, ago(99 * day)],
   );
   await compare.same("a wave that begins with nobody", 409, letIn(bench, 3, ready));
-  await tell(bench, first, [signed(first, { email: ` ${checks[0].toUpperCase()} ` })]);
+  await tell(bench, streamOf(first), [signed(first, { email: ` ${checks[0].toUpperCase()} ` })]);
   await compare.same("a wave that begins with a release check", 409, letIn(bench, 3, ready));
   await everywhere(bench, `DELETE FROM ${tables.signups} WHERE signup_id = $1`, [first]);
   await passedOver(bench);
@@ -502,7 +553,7 @@ export async function admitted(bench: Bench) {
   await compare.same("a second wave too soon", 409, letIn(bench, 2, ready));
   const some = (await stored(bench)) - before;
   await bench.sync();
-  await lets("the first wave once more", 1, "{", 12, 0);
+  await lets("the first wave once more", 1, "\ufeff\t", 12, 0);
   await lets("the second wave", 2, { ...ready, checkoutFailureRatePercent: "0x1" }, 9, 9 - some, "back");
   await bench.sync();
   await lets("the second wave again", 2, ready, 9, 0);
@@ -521,7 +572,7 @@ export async function admitted(bench: Bench) {
   const third = { checkoutFailureRatePercent: 49, supportWithinSoloOperatorCapacity: true };
   const undo = [await trap(native, true, inserted(middle)), await trap(typescript, true, inserted(middle))];
   const half = await stored(bench);
-  await compare.alone("a wave that breaks on the other side", "typescript", letIn(bench, 3, third), "front", 409);
+  await compare.alone("a wave that breaks on the other side", "typescript", letIn(bench, 3, third), "front", 500);
   await dies(bench, "a wave", letIn(bench, 3, third));
   await bench.restart();
   const kept = (await stored(bench)) - half;
@@ -565,14 +616,14 @@ export async function races(bench: Bench) {
     const same = await atOnce(
       bench,
       "one thing told many times",
-      [200, 400],
+      [200, 409],
       many(() => say(bench, one, { games: [] })),
     );
     const isRight = same.some(({ status }) => status === 200);
     compare.note("one thing told many times", isRight ? null : "was never stored");
     const sizes = ["under_100", "100_to_500", "500_to_2000", "2000_plus"];
     const each = many((n) => say(bench, one, { inventorySize: sizes[n % 4], games: n % 2 ? ["pokemon"] : [] }));
-    await atOnce(bench, "many things told at once", [200, 400], each);
+    await atOnce(bench, "many things told at once", [200, 409], each);
   }
   await inForce(bench, taking([12, 9, 230]));
   await atOnce(bench, "one wave many times", [201, 409], many(() => letIn(bench, 3, ready)).slice(0, 6));

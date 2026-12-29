@@ -14,6 +14,7 @@ use chase_sets_api_mounts::{
     Rule, Subscription, Waits, coerce, rows,
 };
 use chase_sets_event_store::{Pool, now};
+use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -221,7 +222,15 @@ impl Routes {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
-        let body = said(&body);
+        let body = match rule.path {
+            // The first wave needs no report, so a request without a body is whole.
+            ADMIT if js::trim(&String::from_utf8_lossy(&body)).is_empty() => json!({}),
+            COHORT | ADMIT => match coerce::parse(&body).filter(Value::is_object) {
+                Some(body) => body,
+                None => return Ok(cohort::refused(standing::NO_ID)),
+            },
+            _ => said(&body),
+        };
         let maker = Maker::new(call.caller.as_ref(), call.commits);
         match (&rule.method, rule.path) {
             (_, COHORT) => cohort::tell(db, call.params.get("signupId"), &body, &maker).await,
@@ -233,8 +242,8 @@ impl Routes {
     }
 }
 
-/// A body that is no JSON says nothing, as in the TypeScript. One with half of a surrogate pair is null, which
-/// each change refuses: nothing of it could be stored, and nobody may be told that it was.
+/// Of a message, a body that is no JSON says nothing, as in the TypeScript. One with half of a surrogate pair is
+/// null, which is refused: nothing of it could be stored, and nobody may be told that it was.
 fn said(body: &[u8]) -> Value {
     let is_half = || {
         body.windows(3)
@@ -362,6 +371,8 @@ mod tests {
             (COHORT, "wls_A", "{}", 400, "validation_failed"),
             (COHORT, "1", "", 400, "validation_failed"),
             (COHORT, "wls_1", "null", 400, "validation_failed"),
+            (COHORT, "wls_1", "", 400, "validation_failed"),
+            (COHORT, "wls_1", "[]", 400, "validation_failed"),
             (
                 COHORT,
                 "wls_1",
@@ -371,7 +382,16 @@ mod tests {
             ),
             (ADMIT, "4", "{}", 400, "validation_failed"),
             (ADMIT, "one", "null", 400, "validation_failed"),
-            (ADMIT, "1", "null", 409, "wave_admission_blocked"),
+            (ADMIT, "1", "null", 400, "validation_failed"),
+            (ADMIT, "1", "[]", 400, "validation_failed"),
+            (ADMIT, "2", "{", 400, "validation_failed"),
+            (
+                ADMIT,
+                "2",
+                r#"{ "checkoutFailureRatePercent": { "toString": 1 } }"#,
+                400,
+                "validation_failed",
+            ),
         ] {
             let rule = rule(path);
             let (start, _) = path.split_once('{').unwrap();

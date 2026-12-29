@@ -30,6 +30,7 @@ describeParity(
     "many changes at once": async () => (await writes()).races,
     "relayed requests": async () => (await changes()).relayed,
     "what tells nothing new": async () => (await signups()).untold,
+    "whoever has no key": async () => (await signups()).strangers,
     "every caller on what is told": async () => (await signups()).writers,
     "what sellers tell": async () => (await signups()).told,
     "how often one address may tell": async () => (await signups()).limited,

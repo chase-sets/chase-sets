@@ -40,10 +40,10 @@ struct Report {
 }
 
 impl Report {
-    /// None where the TypeScript fails: the body is null, or a value that no number can be made of.
+    /// None where the TypeScript fails: the share is a value that no number can be made of.
     fn of(body: &Value) -> Option<Self> {
         let failures = body.get("checkoutFailureRatePercent");
-        (!body.is_null()).then_some(Self {
+        Some(Self {
             failures: failures.map_or(Some(f64::NAN), coerce::number)?,
             is_near_real_time: body.get("projectionsNearRealTime") == Some(&Value::Bool(true)),
             is_supported: body.get("supportWithinSoloOperatorCapacity") == Some(&Value::Bool(true)),
@@ -189,12 +189,12 @@ pub async fn admit(db: &Pool, wave: &str, body: &Value, maker: &Maker) -> Result
         return Ok(cohort::refused(NO_WAVE));
     };
     let Some(report) = Report::of(body) else {
-        return Ok(blocked(NO_ID));
+        return Ok(cohort::refused(NO_ID));
     };
     let policy = match waves::in_force(db, &maker.at).await? {
         Ok(policy) => policy,
         Err(Refusal::Told(message)) => return Ok(blocked(&message)),
-        Err(Refusal::Thrown) => return Ok(blocked(NO_ID)),
+        Err(Refusal::Thrown) => return Err(rows::unread()),
     };
     let mut waves = policy.waves.iter();
     let wave = waves.find(|wave| wave.number == number);
@@ -222,11 +222,13 @@ pub async fn admit(db: &Pool, wave: &str, body: &Value, maker: &Maker) -> Result
             "wvi_{number}_{}",
             id.get("wls_".len()..).unwrap_or_default()
         );
-        let decide = |signup: &Signup| decide(signup, number, &invitation, &maker.at);
-        match signup::change(&mut session, id, maker, decide).await {
-            Ok(_) => {}
-            Err(Stop::Refused(message)) => return Ok(blocked(message)),
-            Err(Stop::Failed(failed)) => return Err(failed),
+        let known = signup::read(&mut session, id).await?;
+        let stored = match decide(&known.signup, number, &invitation, &maker.at) {
+            Ok(event) => known.store(&mut session, maker, event).await,
+            Err(stop) => Err(stop),
+        };
+        if let Err(stop) = stored {
+            return stop.told(blocked);
         }
     }
     Ok(Answer::new(
@@ -296,15 +298,9 @@ mod tests {
             body[name] = value;
             assert_eq!(passes(&body, gates), Some(is_ready), "{body}");
         }
-        for nothing in [json!({}), json!([]), json!("a"), json!(1)] {
-            assert_eq!(passes(&nothing, gates), Some(false), "{nothing}");
-        }
-        for none in [
-            json!(null),
-            json!({ "checkoutFailureRatePercent": { "toString": 1 } }),
-        ] {
-            assert_eq!(passes(&none, gates), None, "{none}");
-        }
+        assert_eq!(passes(&json!({}), gates), Some(false));
+        let none = json!({ "checkoutFailureRatePercent": { "toString": 1 } });
+        assert_eq!(passes(&none, gates), None);
         let open = Gates {
             needs_near_real_time: false,
             needs_support: false,

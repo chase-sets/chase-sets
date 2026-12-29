@@ -112,27 +112,28 @@ Of a change of a message:
 Of `/cohort-quality` and `/admit`:
 
 1. Both read the signup's events, decide, and store at most one event more. They wait for nothing. When
-   somebody else changed the signup meanwhile, nothing is stored and the caller is told so: 400 for the first
-   and 409 for the second. Whoever lost an answer may ask again, and nothing is stored twice.
-2. A visitor tells what they sell under the context's own ids, as in the TypeScript, and a wave is let in under
+   somebody else changed the signup meanwhile, nothing is stored and the caller is told so with 409 `conflict`.
+   Whoever lost an answer may ask again, and nothing is stored twice.
+2. What a signup sells is changed by whoever shows the `answersKey` it was answered with. The first event of the
+   stream that the digest of the signup's address names holds a digest of the key. A signup nobody made, one from
+   before these streams and a wrong key are refused in the same words, 400 `validation_failed`. No log has the key.
+3. A visitor tells what they sell under the context's own ids, as in the TypeScript, and a wave is let in under
    the caller's. The events do not name the trace of the request, as there.
-3. A part that is not told keeps what it was, and games and sizes nobody can have are dropped. Without a shop
+4. A part that is not told keeps what it was, and games and sizes nobody can have are dropped. Without a shop
    there is no address of one. Whoever only buys is answered `saved`, and nothing is stored.
-4. An address may tell something 60 times in 10 minutes, counted apart from what it asks, and each host counts
+5. An address may tell something 60 times in 10 minutes, counted apart from what it asks, and each host counts
    for itself.
-5. A body that is no JSON says nothing, and so does one with a number no double holds. One that is a text, a
-   number, a truth value or null, names a game without a text or holds half of a surrogate pair is 400
-   `validation_failed`. So is an address with a null character, in words of this host's own.
-6. A wave is let in from its day on. The first needs a campaign that brought enough, and the others the report
+6. A body that is no JSON object is 400 `validation_failed`. Only `/admit` takes an empty one, which says nothing.
+   What the TypeScript fails at with 500 is 400 `validation_failed` too: a number no double holds, half of a
+   surrogate pair, a game without a text, a share that no number can be made of, and a shop's address with a null
+   character, which is refused in words of this host's own.
+7. A wave is let in from its day on. The first needs a campaign that brought enough, and the others the report
    the policy asks for. The numbers of the campaign are read for the first wave alone.
-7. Everyone is let in on their own, so what came before a failure stays, and whoever asks again goes on from
+8. Everyone is let in on their own, so what came before a failure stays, and whoever asks again goes on from
    there. A wave whose rows are not there yet can name somebody of the wave before, and is 409 then.
-8. The policy is read again for every request. A document that holds no such waves is 409
-   `wave_admission_blocked`, and one with a day that only JavaScript reads is 500.
-9. A body that is null, and a share that no number can be made of, are 409 `wave_admission_blocked` in words of
-   this host's own.
-10. What the database fails at, and a history that holds more than 100,000 events or one nobody writes, is 500,
-    where the TypeScript answers 400 to the first and 409 to the second.
+9. The policy is read again for every request. A document that holds no such waves is 409
+   `wave_admission_blocked`, and one with a day that only JavaScript reads is 500, where the TypeScript compares it.
+10. A history of more than 100,000 events is 500.
 
 ## Proof
 

@@ -32,6 +32,8 @@ const ANALYTICS: &str = feature!("waitlist/api/analytics.ts");
 const RUNTIME: &str = feature!("waitlist/api/runtime.ts");
 const COMMON: &str = feature!("waitlist/domain/common.ts");
 const SIGNUP: &str = feature!("waitlist/domain/domain.ts");
+const ADDRESS: &str = feature!("waitlist/domain/signup-address.ts");
+const CODES: &str = feature!("waitlist/domain/public-referral-code.ts");
 const SYNTHETIC: &str = feature!("waitlist/domain/synthetic-signup.ts");
 const WAVES: &str = feature!("waitlist/domain/wave-policy.ts");
 const ROWS: &str = feature!("waitlist/read-model/queries.ts");
@@ -135,13 +137,13 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "app.post(\"/waitlist/:signupId/cohort-quality\", async (c) => {",
             ROUTE,
-            0x2ed8_cbdf_8e8b_208b,
+            0x533e_4977_45bf_2b29,
         ),
         (
             API,
             "app.post(\"/waitlist/waves/:waveNumber/admit\", async (c) => {",
             ROUTE,
-            0x57db_eeab_e4ac_7a47,
+            0x61b1_0601_f1f9_d209,
         ),
         (
             API,
@@ -185,6 +187,23 @@ fn the_typescript_is_the_one_this_follows() {
             FUNCTION,
             0xede4_7dbc_5cd7_e670,
         ),
+        (API, "function refusalMessage(", FUNCTION, 0x6bd7_26b2_e442_36fa),
+        (API, "async function readJsonObject(", FUNCTION, 0xe3ee_98aa_4a06_7eeb),
+        (
+            ADDRESS,
+            "export function waitlistAddressStreamId(",
+            FUNCTION,
+            0xd233_a8ff_c5cf_3cf7,
+        ),
+        (ADDRESS, "export function holdsAnswersKey(", FUNCTION, 0x4100_9e4e_ae0b_7323),
+        (CODES, "export function sha256Hex(", FUNCTION, 0xac48_87ac_2831_9e23),
+        (COMMON, "export function normalizeEmail(", FUNCTION, 0xb725_eef8_d6f4_dc36),
+        (
+            RUNTIME,
+            "  async function readAddressReservation(",
+            "\n  }\n",
+            0x8103_2314_1f7e_186b,
+        ),
         (
             ADDRESSES,
             "export function publicClientRequestKey(",
@@ -219,13 +238,13 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async provideWaitlistCohortQuality(params, context) {",
             "\n    },\n",
-            0x8fcf_89c8_e184_cedf,
+            0x921c_6272_8b70_da60,
         ),
         (
             RUNTIME,
             "    async admitWave(params, context) {",
             "\n    },\n",
-            0x1250_e01e_6f38_22a2,
+            0x64b0_56a9_4bed_2c4a,
         ),
         (
             RUNTIME,
@@ -642,10 +661,16 @@ fn a_signup_is_refused_with_the_same_words() {
         "    async admitWave(params, context) {",
         "\n    },\n",
     );
+    let tells = part(
+        RUNTIME,
+        "    async provideWaitlistCohortQuality(params, context) {",
+        "\n    },\n",
+    );
     let route = part(API, "app.post(\"/waitlist/waves/", ROUTE);
     let store = include_str!("../../../../../../infrastructure/event-core-postgres/event-store.ts");
     for (source, words) in [
-        (&*decided, cohort::NOBODY),
+        (&*tells, cohort::UNMATCHED),
+        (ADDRESS, signup::RESERVED),
         (&*decided, admission::NOBODY),
         (&*decided, admission::CHECK),
         (&*decided, admission::ELSEWHERE),

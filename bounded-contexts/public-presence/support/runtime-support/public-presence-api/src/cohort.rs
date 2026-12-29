@@ -3,8 +3,8 @@
 
 use crate::{
     campaign::{GAMES, SIZES},
-    signup::{self, Maker, PROVIDED, Sells, Signup, Stop},
-    standing::{NO_ID, is_id},
+    signup::{self, Maker, PROVIDED, Reserved, Sells, Signup, Stop},
+    standing::NO_ID,
 };
 use chase_sets_api_mounts::{Answer, Failed, coerce};
 use chase_sets_event_store::{NewEvent, Pool};
@@ -12,12 +12,14 @@ use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
 
-pub const NOBODY: &str = "Join the waitlist before adding wave-placement details.";
+pub const UNMATCHED: &str = "These answers could not be matched to your signup.";
 const NO_LINK: &str = "A shop's address must not hold a null character.";
 
 /// What a request says. A part it does not name keeps what it was.
 #[derive(Debug, Default, PartialEq)]
 struct Said {
+    /// What the browser that signed up shows.
+    key: Option<String>,
     games: Option<Vec<String>>,
     size: Option<Option<String>>,
     has_shop: Option<bool>,
@@ -25,15 +27,13 @@ struct Said {
 }
 
 impl Said {
-    /// None where the TypeScript fails: the body has no parts, or a game is a value without a text.
+    /// None where the TypeScript fails: a game is a value without a text.
     fn of(body: &Value) -> Option<Self> {
-        if !(body.is_object() || body.is_array()) {
-            return None;
-        }
         let text = |name: &str| Some(body.get(name)?.as_str().map(str::to_owned));
         let games = body.get("games").and_then(Value::as_array);
         let games = games.map(|games| games.iter().map(coerce::string).collect::<Option<_>>());
         Some(Self {
+            key: text("answersKey").flatten(),
             games: match games {
                 Some(games) => Some(games?),
                 None => None,
@@ -100,8 +100,18 @@ fn address(text: &str) -> Option<&str> {
     (js::length(&rest[point + 1..]) >= 2).then_some(text)
 }
 
-fn decide(said: Said, signup: &Signup, at: &str) -> Result<Option<NewEvent>, Stop> {
-    let id = signup.id.as_ref().ok_or(Stop::Refused(NOBODY))?;
+/// An unknown signup and a key that is not its own are refused in the same words.
+fn decide(
+    said: Said,
+    id: &str,
+    signup: &Signup,
+    reserved: Option<&Reserved>,
+    at: &str,
+) -> Result<Option<NewEvent>, Stop> {
+    let holds = |key: &str| reserved.is_some_and(|reserved| reserved.is_held(id, key));
+    if signup.id.is_none() || !said.key.as_deref().is_some_and(holds) {
+        return Err(Stop::Refused(UNMATCHED));
+    }
     // Only sellers are asked what they have.
     if signup.role == "buy" {
         return Ok(None);
@@ -124,25 +134,36 @@ pub fn refused(message: &str) -> Answer {
 
 /// `POST /waitlist/{signupId}/cohort-quality`
 pub async fn tell(db: &Pool, id: &str, body: &Value, maker: &Maker) -> Result<Answer, Failed> {
-    let Some(said) = Said::of(body).filter(|_| is_id(id)) else {
+    let Some(said) = Said::of(body) else {
         return Ok(refused(NO_ID));
     };
-    let mut session = db.session().await?;
-    let decide = |signup: &Signup| decide(said, signup, &maker.at);
-    match signup::change(&mut session, id, maker, decide).await {
+    match save(db, id, said, maker).await {
         Ok(version) => {
             let told = json!({ "id": id, "version": version, "status": "saved" });
             Ok(Answer::ok(told))
         }
-        Err(Stop::Refused(message)) => Ok(refused(message)),
-        Err(Stop::Failed(failed)) => Err(failed),
+        Err(stop) => stop.told(refused),
     }
+}
+
+async fn save(db: &Pool, id: &str, said: Said, maker: &Maker) -> Result<i64, Stop> {
+    let mut session = db.session().await?;
+    let known = signup::read(&mut session, id).await?;
+    let reserved = match &known.signup.id {
+        Some(_) => signup::reserved(&mut session, &known.signup.email).await?,
+        None => None,
+    };
+    let event = decide(said, id, &known.signup, reserved.as_ref(), &maker.at)?;
+    known.store(&mut session, maker, event).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::signup::tests::{recorded, sells};
+    use crate::signup::{
+        RESERVED,
+        tests::{recorded, sells},
+    };
 
     const AT: &str = "2026-12-29T10:00:00.000Z";
 
@@ -150,10 +171,24 @@ mod tests {
         Signup::of([("public-presence.waitlist-signup.recorded", &recorded(role))]).unwrap()
     }
 
+    /// What is made of a body with the key of signup 1, whose digest is Node 24's.
+    fn made(mut body: Value, signup: &Signup) -> Result<Option<NewEvent>, Stop> {
+        body["answersKey"] = "the key".into();
+        let key = "3a0aac44832e55528a834fec737786c999e7b8dea8bd601bb59f195237d58b2e";
+        let event = json!({ "signupId": "wls_1", "answersKeyDigest": key });
+        let reserved = Reserved::of(RESERVED, &event);
+        decide(
+            Said::of(&body).unwrap(),
+            "wls_1",
+            signup,
+            reserved.as_ref(),
+            AT,
+        )
+    }
+
     /// What a seller then sells, or none when nothing changes.
     fn told(body: Value) -> Option<Value> {
-        let said = Said::of(&body).unwrap();
-        let event = decide(said, &signup("sell"), AT).unwrap()?;
+        let event = made(body, &signup("sell")).unwrap()?;
         assert_eq!(event.kind, PROVIDED);
         assert_eq!(event.payload["signupId"], "wls_1");
         assert_eq!(event.payload["providedAt"], AT);
@@ -208,8 +243,6 @@ mod tests {
     fn what_says_nothing_new_changes_nothing() {
         for body in [
             json!({}),
-            json!([]),
-            json!(["games"]),
             json!({ "games": "yu-gi-oh", "more": 1 }),
             json!({ "games": null }),
             sells(),
@@ -218,30 +251,31 @@ mod tests {
         ] {
             assert_eq!(told(body.clone()), None, "{body}");
         }
-        let said = || Said::of(&json!({ "games": [] })).unwrap();
-        assert_eq!(decide(said(), &signup("buy"), AT), Ok(None));
-        assert_eq!(
-            decide(said(), &Signup::default(), AT),
-            Err(Stop::Refused(NOBODY))
-        );
+        let games = || json!({ "games": [] });
+        assert_eq!(made(games(), &signup("buy")), Ok(None));
+        let nobody = made(games(), &Signup::default());
+        assert_eq!(nobody, Err(Stop::Refused(UNMATCHED)));
     }
 
     #[test]
-    fn a_body_without_parts_says_nothing_at_all() {
-        for body in [
-            json!(null),
-            json!("a"),
-            json!(1),
-            json!(true),
-            json!({ "games": [{ "toString": 1 }] }),
+    fn whoever_shows_no_key_is_told_nothing_of_the_signup() {
+        for (role, body) in [
+            ("sell", json!({ "games": [] })),
+            ("buy", json!({})),
+            ("sell", json!({ "answersKey": ["the key"] })),
+            ("sell", json!({ "answersKey": "the key" })),
         ] {
-            assert_eq!(Said::of(&body), None, "{body}");
+            let said = Said::of(&body).unwrap();
+            let refused = decide(said, "wls_1", &signup(role), None, AT);
+            assert_eq!(refused, Err(Stop::Refused(UNMATCHED)), "{body}");
         }
-        let zero = Said::of(&json!({ "storeUrl": "https://a.b\0" })).unwrap();
-        assert_eq!(
-            decide(zero, &signup("both"), AT),
-            Err(Stop::Refused(NO_LINK))
-        );
+    }
+
+    #[test]
+    fn what_no_text_can_be_made_of_is_refused() {
+        assert_eq!(Said::of(&json!({ "games": [{ "toString": 1 }] })), None);
+        let zero = made(json!({ "storeUrl": "https://a.b\0" }), &signup("both"));
+        assert_eq!(zero, Err(Stop::Refused(NO_LINK)));
     }
 
     /// The expected values are Node 24's.
