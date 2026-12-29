@@ -513,8 +513,10 @@ describeDb("a checkout's own holds on Postgres", () => {
     );
     return claims.rows;
   }
-  const limit = (column: "max_units_per_order" | "max_units_per_day" | "max_units_per_customer_account", units: number) =>
-    pools.ordering.query(`UPDATE ordering_market_listing_inputs SET ${column} = $1`, [units]);
+  const limit = (
+    column: "max_units_per_order" | "max_units_per_day" | "max_units_per_customer_account",
+    units: number,
+  ) => pools.ordering.query(`UPDATE ordering_market_listing_inputs SET ${column} = $1`, [units]);
 
   for (const sourceType of ["cart-checkout", "buy-now"] as const) {
     for (const locked of [true, false]) {
@@ -645,7 +647,11 @@ describeDb("a checkout's own holds on Postgres", () => {
       [seller],
     );
     const orders = runtime();
-    const lines = ["lst_card", "lst_second", "lst_other"].map((listingId) => ({ quantity: 1, locked: true, listingId }));
+    const lines = ["lst_card", "lst_second", "lst_other"].map((listingId) => ({
+      quantity: 1,
+      locked: true,
+      listingId,
+    }));
 
     const result = await orders.createOrdersFromCheckout(checkout(lines), context);
     expect(result.orderIds).toHaveLength(1);
