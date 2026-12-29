@@ -107,6 +107,32 @@ export function createFulfillmentPostageOperationReconciliationRunners({
   return runners;
 }
 
+type CreateFulfillmentCarrierEventRetryRunnersConfig = Readonly<{}>;
+/** Tries carrier events that found no shipment or return again, so one that came too early is not lost. */
+export function createFulfillmentCarrierEventRetryRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<CreateFulfillmentCarrierEventRetryRunnersConfig>,
+  "services" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const shipments = (services.fulfillment as FulfillmentServices | undefined)?.shipments;
+  if (!shipments?.retryUnmatchedCarrierEvents) return [];
+  const type = "fulfillment.carrier-event-retry";
+  return [
+    createScheduledJobRunner(type, 5 * 60 * 1000, controlPlane, async () => {
+      const { problems, ...result } = await shipments.retryUnmatchedCarrierEvents({ limit: 100 }, SYSTEM_CONTEXT);
+      // Each names an event that failed, or one that found nothing on its last try.
+      for (const problem of problems) {
+        logger.warn("A carrier event needs attention.", { type, ...problem });
+      }
+      logger.info("Carrier events without a shipment tried again.", { type, result });
+      return result.checked;
+    }),
+  ];
+}
+
 type CreateFulfillmentPostageLabelVoidReconciliationRunnersConfig = Readonly<{}>;
 export function createFulfillmentPostageLabelVoidReconciliationRunners({
   services,

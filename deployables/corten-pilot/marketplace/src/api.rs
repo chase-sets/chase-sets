@@ -5938,9 +5938,10 @@ struct CommittedOwner {
 /// The account's team (Identity's `memberships` and `invitations`), as the signed-in member. Each
 /// write is an account-management attempt, as the address book's are.
 pub trait TeamCalls {
-    /// The signed-in account's members and invitations: Identity lists only the caller's account
-    /// to a member.
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
+    /// The signed-in account's members, as far as Identity shows them to the caller, and its
+    /// invitations when `invitations`: Identity lists only the caller's account to a member, and
+    /// refuses its invitations to who may not manage it.
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
     /// Send `action` on `target` as `attempt` with `body` (a create's fields, or a role); with
     /// the invitation a committed create recorded.
     async fn write_team(
@@ -5956,12 +5957,15 @@ pub trait TeamCalls {
 }
 
 impl TeamCalls for Caller<'_> {
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
-        let (members, invitations) = tokio::join!(
-            self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY),
-            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY),
-        );
-        Ok((members?.items, invitations?.items))
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
+        let invited = async {
+            if !invitations {
+                return Ok(Vec::new());
+            }
+            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY).await.map(|list| list.items)
+        };
+        let (members, invited) = tokio::join!(self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY), invited);
+        Ok((members?.items, invited?))
     }
 
     async fn write_team(

@@ -11,7 +11,6 @@ import { tcgplayerSellerAccountClosed } from "../../tcgplayer-orders/read-model/
 import { parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
-  createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
@@ -26,7 +25,11 @@ import {
 } from "../../../support/request-support/connector-oauth";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
-import { createConnectionEpochs, type ConnectionEpochs } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  type ConnectionEpochs,
+} from "../../connections/api/owner-epochs";
 import { loadOwned } from "../../connections/api/runtime";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import {
@@ -104,7 +107,7 @@ export function createConnectorFeedRuntime(
       await deps.beforeConnectionLock?.(db, checked);
       const streamId = `channels.connection-${checked.connectionId}`;
       await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamId]);
-      const reader = createPostgresEventStore({
+      const reader = createChannelsEventStore({
         pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
       });
       const events = await readCompleteStream(reader, { streamId });
@@ -158,7 +161,7 @@ export function createConnectorFeedRuntime(
     revision: number,
     grantId: string | null,
   ) {
-    const reader = createPostgresEventStore({
+    const reader = createChannelsEventStore({
       pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
     });
     const connectionEvents = await readCompleteStream(reader, {

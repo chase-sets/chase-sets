@@ -122,6 +122,12 @@ only after all receipts; its `APPLIED(e)` record opens `e+1` in that same
 transaction. Lost replies and unavailable stores remain pending or blocked;
 restart the driver against the same journal. Elapsed time releases nothing.
 
+A Postgres store with `configurationEpochKey` refuses an event on an owner stream
+unless its transaction holds that key's EXCLUSIVE lock, which the closing writer
+takes first. A context that builds every store this way needs no list of its
+writers. The store checks the lock, not the installed record, and it does not see
+direct SQL, a schema migration's data step or the native event store.
+
 Grant capture checks registered consumer identity under the source SHARED
 guard. Terminal `appendToStreams` takes ordered consumer-local SHARED key
 locks, then sorted stream locks, then the global append lock. It reads only

@@ -599,6 +599,7 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
     // And Marketplace, where the requests that hold an item's category end.
     expect(nativeDispatchPassSessions("job:catalog.authoring-bulk-jobs.lane-1", true)).toBe(3);
+    expect(nativeDispatchPassSessions("job:catalog.source-observation-bulk-jobs.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("support-evidence-operation-cleanup", true)).toBe(2);
     // And the grants.
     expect(nativeDispatchPassSessions("auth.agent-webhook-dispatcher", true)).toBe(3);

@@ -36,6 +36,14 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
+import {
+  CATALOG_PICTURE_LIBRARY,
+  CATALOG_PICTURE_MAKER,
+  nativeCatalogPictures,
+  nativeCatalogPromotionEnvironment,
+  validNativeCatalogPictures,
+  type NativeCatalogPictures,
+} from "../src/native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
 import {
   durableLaneWork,
@@ -109,6 +117,7 @@ const GOOGLE_LANES = [
 ] as const;
 const SCOPES = "catalog.provider-scope-refresh";
 const AUTHORING = "job:catalog.authoring-bulk-jobs.lane-1";
+const REVIEWS = "job:catalog.source-observation-bulk-jobs.lane-1";
 const RECOVERY = "auth.agent-grant-revocation-recovery";
 const WEBHOOKS = "auth.agent-webhook-dispatcher";
 const CLEANUP = "support-evidence-operation-cleanup";
@@ -240,6 +249,14 @@ const EVIDENCE: NativeEvidence = {
   accessKeyId: "fixture-key",
   secretAccessKey: "fixture-secret",
   pathStyle: false,
+};
+const PICTURES: NativeCatalogPictures = {
+  bucket: "fixture-catalog",
+  region: "us-east-1",
+  accessKeyId: "fixture-key",
+  secretAccessKey: "fixture-secret",
+  pathStyle: false,
+  publicBaseUrl: "https://assets.example.test/catalog",
 };
 const url = (name: string) =>
   `postgresql://cs_production_${name}:s3cret-value@private-db.example.ondigitalocean.com:25060/chase_sets_production_${name}?sslmode=verify-full&sslrootcert=/var/run/ca.crt`;
@@ -713,6 +730,115 @@ describe("native scheduled jobs", () => {
     expect(Object.keys(NATIVE_JOBS).filter((name) => nativeJobAsksCatalogProviders(name as NativeJobName))).toEqual([
       SCOPES,
     ]);
+  });
+
+  it("gives the lane that promotes each stop on that and where its pictures go, and no other job", () => {
+    const environment = (
+      name: NativeJobName,
+      inherited: Readonly<Record<string, string>> = {},
+      pictures: NativeCatalogPictures | undefined = PICTURES,
+    ) => {
+      const listed = [{ name, intervalMs: 1_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets(bindings, false, [], {}, listed),
+        inherited,
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        pictures,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => /^(?:CATALOG_|NATIVE_CATALOG_)/u.test(key)));
+    };
+    // The names the host reads them by, and the values its own tests start from.
+    const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+    const strings = (text: string, list: RegExp) =>
+      [...list.exec(text)![1]!.matchAll(/"([^"]+)"/gu)].map((match) => match[1]!);
+    const [registry, tests] = ["jobs", "tests"].map((file) => read(`../native/src/projections/${file}.rs`));
+    const pictures = /const PICTURES: \[&str; 8\] = \[([^\]]*)\];/u;
+    const [names, values] = [strings(registry!, pictures), strings(tests!, pictures)];
+    const where = Object.fromEntries(names.map((name, at) => [name, values[at]]));
+    expect([names.length, values.length]).toEqual([8, 8]);
+    const crate = "../../../bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner/src";
+    const rollout = read(`${crate}/promotion/rollout.rs`);
+    const stops = [...new Set(rollout.match(/"CATALOG_INTEGRATION_[A-Z_]+"/gu))].map((name) => name.slice(1, -1));
+    expect(stops).toHaveLength(10);
+    // One that is not set is given as empty, since the host refuses to start without it.
+    const unset = {
+      ...Object.fromEntries(stops.map((name) => [name, ""])),
+      ...where,
+      NATIVE_CATALOG_PRODUCTION: "off",
+    };
+    expect(environment(REVIEWS)).toEqual(unset);
+    const set = Object.fromEntries(stops.map((name, at) => [name, ` Stop ${at} `]));
+    expect(environment(REVIEWS, { ...set, CATALOG_INTEGRATION_WORKER_MODE: "disabled" })).toEqual({ ...unset, ...set });
+    // Production is what Catalog itself takes for it.
+    for (const [deployed, production] of [
+      [{ DEPLOYMENT_ENVIRONMENT: " Production " }, "on"],
+      [{ NODE_ENV: "production" }, "on"],
+      [{ DEPLOYMENT_ENVIRONMENT: " ", NODE_ENV: "production" }, "on"],
+      [{ DEPLOYMENT_ENVIRONMENT: "staging", NODE_ENV: "production" }, "off"],
+    ] as const)
+      expect(environment(REVIEWS, deployed)).toEqual({ ...unset, NATIVE_CATALOG_PRODUCTION: production });
+    const endpoint = "https://objects.example.test";
+    expect(environment(REVIEWS, {}, { ...PICTURES, endpoint, pathStyle: true })).toEqual({
+      ...unset,
+      NATIVE_CATALOG_PICTURE_PATH_STYLE: "on",
+      NATIVE_CATALOG_PICTURE_ENDPOINT: endpoint,
+    });
+    expect(registry).toContain('pub const PICTURES_ENDPOINT: &str = "NATIVE_CATALOG_PICTURE_ENDPOINT";');
+    expect(registry).toContain('pub const PROMOTES_IN_PRODUCTION: &str = "NATIVE_CATALOG_PRODUCTION";');
+    expect(registry).toContain(`pub const PROMOTING: &str = "${REVIEWS}";`);
+    expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("promotesCatalog" in job ? [name] : []))).toEqual([
+      REVIEWS,
+    ]);
+    for (const name of [RESTORES, AUTHORING] as const) expect(environment(name, set)).toEqual({});
+    expect(() => environment(REVIEWS, {}, { ...PICTURES, bucket: "" })).toThrow("refused");
+  });
+
+  it("hands over the lane that promotes only where the host keeps pictures as this worker does", () => {
+    const { pathStyle: _, ...bucket } = PICTURES;
+    const s3 = { kind: "s3", ...bucket } as const;
+    const all = () => true;
+    expect(nativeCatalogPictures(s3, {}, all)).toEqual(PICTURES);
+    const endpoint = "https://objects.example.test";
+    expect(nativeCatalogPictures({ ...s3, endpoint, forcePathStyle: true }, {}, all)).toEqual({
+      ...PICTURES,
+      endpoint,
+      pathStyle: true,
+    });
+    expect(
+      nativeCatalogPictures({ ...s3, accessKeyId: undefined, secretAccessKey: undefined }, {}, all),
+    ).toBeUndefined();
+    const files = { kind: "filesystem", rootDir: "assets", publicBaseUrl: PICTURES.publicBaseUrl } as const;
+    expect(nativeCatalogPictures(files, {}, all)).toBeUndefined();
+    // The host counts no picture against a send window.
+    const armed = { CATALOG_PROVIDER_SEND_WINDOW_ENABLED: "true", DEPLOYMENT_ENVIRONMENT: "staging" };
+    expect(nativeCatalogPictures(s3, armed, all)).toBeUndefined();
+    // An image without the program or the library, as a development stack's.
+    for (const missing of [CATALOG_PICTURE_MAKER, CATALOG_PICTURE_LIBRARY])
+      expect(nativeCatalogPictures(s3, {}, (path) => path !== missing)).toBeUndefined();
+    const valid = (changes: Partial<NativeCatalogPictures>) => validNativeCatalogPictures({ ...PICTURES, ...changes });
+    expect([valid({}), valid({ publicBaseUrl: "http://localhost:9000/catalog" })]).toEqual([true, true]);
+    for (const publicBaseUrl of ["", "assets.example.test", "ftp://assets.example.test", "https://a.test/?x"])
+      expect(valid({ publicBaseUrl }), publicBaseUrl).toBe(false);
+    expect(valid({ region: "" })).toBe(false);
   });
 
   it("tells the host how to send email with a job that sends notifications, and never without one", () => {
@@ -1226,6 +1352,8 @@ describe("native scheduled jobs", () => {
       SCOPES,
       // Up to a minute of an operator's queued changes.
       AUTHORING,
+      // Likewise, and it asks providers for pictures.
+      REVIEWS,
       WEBHOOKS,
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
@@ -1436,6 +1564,27 @@ describe("native scheduled jobs", () => {
     const proof = readFileSync(new URL("bulk-authoring-jobs-native-runner-parity.db.test.ts", support), "utf8");
     const asked = /const PENDING =([^;]*);/u.exec(proof)![1]!;
     expect([...asked.matchAll(/"([^"]*)"/gu)].map((match) => match[1]).join("")).toBe(pendingSql);
+  });
+
+  it("asks for review work of every kind the TypeScript lane claims, in the question its parity proof asks", () => {
+    const api = new URL("../../../bounded-contexts/catalog/features/source-observations/api/", import.meta.url);
+    const read = (file: string) => readFileSync(new URL(file, api), "utf8");
+    const names = (text: string) => [...text.matchAll(/"([^"]*)"/gu)].map((match) => match[1]!);
+    const candidates = read("source-observation-merge-candidate-bulk-job-runtime.ts");
+    const observations = read("source-observation-bulk-review-job-runtime.ts");
+    const kinds = [
+      ...names(/const sourceObservationBulkJobKinds[^=]*= \[([^\]]*)\]/u.exec(observations)![1]!),
+      ...[...candidates.matchAll(/const \w*JobKind = ("[^"]+");/gu)].flatMap((match) => names(match[1]!)),
+      ...names(/const storedJobKinds[^=]*= \[([^\]]*)\]/u.exec(candidates)![1]!),
+    ];
+    const { pendingSql } = NATIVE_JOBS[REVIEWS];
+    const asked = pendingSql.split(/job\.job_kind IN \(([^)]*)\) AND /u);
+    expect(asked).toHaveLength(5);
+    expect(asked[3]).toBe(asked[1]);
+    expect(asked[1]!.split(", ").sort()).toEqual([...new Set(kinds)].map((kind) => `'${kind}'`).sort());
+    // The proof keeps a copy, since a bounded context imports nothing of a deployable.
+    const proof = read("bulk-review-jobs-native-runner-parity.test-support.ts");
+    expect(names(/const PENDING =([^;]*);/u.exec(proof)![1]!).join("")).toBe(pendingSql);
   });
 
   it("asks for import work of every kind the TypeScript lane claims, in the question its parity proof asks", () => {
@@ -1890,6 +2039,7 @@ describe("a job on the native host at boot", () => {
       googleMerchant?: NativeGoogleMerchant;
       email?: NativeEmail;
       evidence?: NativeEvidence;
+      catalogPictures?: NativeCatalogPictures;
       ebay?: NativeEbay;
       prepaidBalance?: boolean;
       ebayListingLabels?: boolean;
@@ -1931,6 +2081,7 @@ describe("a job on the native host at boot", () => {
       ...(options.googleMerchant ? { googleMerchant: options.googleMerchant } : {}),
       ...(options.email ? { email: options.email } : {}),
       ...(options.evidence ? { evidence: options.evidence } : {}),
+      ...(options.catalogPictures ? { catalogPictures: options.catalogPictures } : {}),
       ...(options.ebay ? { ebay: options.ebay } : {}),
       ...(options.prepaidBalance === undefined ? {} : { prepaidBalance: options.prepaidBalance }),
       ...(options.ebayListingLabels === undefined ? {} : { ebayListingLabels: options.ebayListingLabels }),
@@ -2182,6 +2333,25 @@ describe("a job on the native host at boot", () => {
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
       expect(Object.keys(env).filter((name) => /EMAIL|SES_|SETTLEMENT/u.test(name))).toEqual([]);
       expect(errors).toEqual(refusal("host", "email", DISPATCHER));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
+  it("takes over the lane that promotes only beside a bucket for its pictures that the host accepts", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("CATALOG_INTEGRATION_PROMOTION_DISABLED", "scrydex");
+    cleanups.push(async () => vi.unstubAllEnvs());
+    const both = [...jobs, { name: REVIEWS, intervalMs: 1_000 }] as const;
+    const served = await start({ jobs: both, catalogPictures: PICTURES });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, REVIEWS]);
+    expect(served.env).toMatchObject(nativeCatalogPromotionEnvironment(PICTURES, process.env));
+    expect(served.env.CATALOG_INTEGRATION_PROMOTION_DISABLED).toBe("scrydex");
+    for (const refused of [undefined, { ...PICTURES, endpoint: "http://objects.example.test" }]) {
+      const { started, env, errors } = await start({ jobs: both, ...(refused ? { catalogPictures: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /PICTURE|CATALOG_INTEGRATION/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "catalog-pictures", REVIEWS));
       expect(JSON.stringify(errors)).not.toContain("fixture");
     }
   });

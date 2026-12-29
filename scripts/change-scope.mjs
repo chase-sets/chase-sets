@@ -291,10 +291,14 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/catalog/features/product-measures/read-model/measures-runner",
   "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner",
   "bounded-contexts/catalog/features/provider-scope-mapping/read-model/provider-scope-mapping-runner",
+  "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
   "bounded-contexts/catalog/features/reference-data/read-model/reference-data-runner",
   "bounded-contexts/catalog/features/scope-registry/read-model/scope-registry-runner",
+  "bounded-contexts/catalog/features/source-observations/api/bulk-review-jobs-runner",
   "bounded-contexts/catalog/features/source-observations/read-model/source-observation-runner",
   "bounded-contexts/catalog/support/authoring-support/bulk-authoring-jobs-runner",
+  "bounded-contexts/catalog/support/authoring-support/catalog-api",
+  "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/channels/features/account-closure/integrations/account-closure-runner",
   "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
@@ -530,10 +534,12 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-runner",
   "infrastructure/bounded-context-runtime/native",
+  "infrastructure/bounded-context-runtime/native-api-mounts",
   "infrastructure/bounded-context-runtime/native-projection-runner",
   "infrastructure/easypost-postage/native",
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
+  "infrastructure/event-core-postgres/native-event-store",
   "infrastructure/event-core-postgres/native-read-model",
   "infrastructure/event-core-postgres/native-reported-content",
   "infrastructure/event-core-postgres/native-review-scoring",
@@ -551,9 +557,6 @@ export const categoryHostImageCrates = Object.freeze([
 // closure adds to the ones above.
 export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/request-actor",
-  "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
-  "bounded-contexts/catalog/support/authoring-support/catalog-api",
-  "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/channels/features/connections/api/channels-api",
   "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "bounded-contexts/collections/features/saved-lists/api/collections-api",
@@ -590,12 +593,13 @@ export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/payouts/api/settlement-api",
   "bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows",
   "deployables/platform-api/native",
-  "infrastructure/bounded-context-runtime/native-api-mounts",
-  "infrastructure/event-core-postgres/native-event-store",
   "infrastructure/observability/native",
 ]);
+// The picture-maker stage builds the program the worker's host runs for each picture. No host links it, so it
+// is in neither closure.
+export const pictureMakerImageCrate = "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker";
 // Any file in those crates except build output under a target directory.
-const nativeHostImagePatterns = [...categoryHostImageCrates, ...apiHostImageCrates].map(
+const nativeHostImagePatterns = [...categoryHostImageCrates, ...apiHostImageCrates, pictureMakerImageCrate].map(
   (dir) => new RegExp("^" + dir.replaceAll("/", "\\/") + "\\/(?!(?:[^/]+\\/)*target\\/)"),
 );
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.

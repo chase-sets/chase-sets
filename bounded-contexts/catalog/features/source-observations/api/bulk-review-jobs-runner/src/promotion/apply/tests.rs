@@ -411,6 +411,179 @@ fn a_later_job_corrects_what_the_plan_wrote_and_the_source_changed() {
     assert_eq!(world.streams, before);
 }
 
+const UNREADABLE: &str = "|DEACc.";
+
+/// What Scryfall says of a card whose printed name nobody can read: that name, and later its
+/// English one with the printed name set aside.
+fn say(world: &mut World, kind: &str, name: &str, rarity: &str, card: Value) {
+    let mut payload = world.streams[RECORD][0].payload.clone();
+    payload["normalized"]["name"] = name.into();
+    payload["normalized"]["rarity"] = rarity.into();
+    payload["sourceRecordHash"] = format!("{name} {rarity}").into();
+    payload["sourcePayload"] = json!({ "card": card });
+    let kind = format!("catalog.source-observation.{kind}");
+    world.add(RECORD, &kind, payload);
+}
+
+/// The Item that has such a name.
+fn misnamed(provider: &str) -> (World, String) {
+    let mut world = world_of("magic-card-print");
+    world.versions[0].provider = provider.into();
+    for history in world.streams.values_mut() {
+        let written = json!(history[0].payload).to_string();
+        let written = written.replace(r#""scrydex""#, &json!(provider).to_string());
+        history[0].payload = serde_json::from_str(&written).unwrap();
+    }
+    let card = json!({ "printed_name": UNREADABLE });
+    say(&mut world, "recorded", UNREADABLE, "Rare", card);
+    world.streams.get_mut(RECORD).unwrap().remove(0);
+    let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"];
+    created["proposedCatalogItemFacts"]["name"] = UNREADABLE.into();
+    created["membership"][0]["sourceRecordHash"] = format!("{UNREADABLE} Rare").into();
+    let told = run(&mut world);
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let (stream, item) = item(&world);
+    assert_eq!(item.told["title"], plan::localized(UNREADABLE));
+    (world, stream)
+}
+
+fn set_aside(world: &mut World, rarity: &str) {
+    let card = json!({ "unreadable_printed_name": UNREADABLE });
+    say(world, "changed", "Fury Sliver", rarity, card);
+}
+
+/// What another job adds to the Item.
+fn added(world: &mut World, stream: &str) -> Vec<Entry> {
+    let before = world.streams[stream].len();
+    run_as(world, "job_2", &Err("none".into()));
+    world.streams[stream][before..].to_vec()
+}
+
+#[test]
+fn a_name_nobody_can_read_gives_way_to_the_one_its_source_has_now() {
+    let (mut world, stream) = misnamed("scryfall");
+    let before = item(&world).1.told;
+    set_aside(&mut world, "Land");
+    let written = added(&mut world, &stream);
+    let title = plan::localized("Fury Sliver");
+    let [rarity, revised, field, shown] = written.as_slice() else {
+        panic!("{written:?}");
+    };
+    assert_eq!(rarity.payload["value"], "Land");
+    let kinds = [
+        "field-value-set",
+        "metadata-revised",
+        "field-value-set",
+        "display-identity-resolved",
+    ];
+    assert_eq!(
+        world.kinds(&stream)[world.streams[&stream].len() - 4..],
+        kinds
+    );
+    assert!(
+        written
+            .iter()
+            .all(|entry| entry.corrects.as_deref() == Some("c1"))
+    );
+    assert_eq!(revised.payload["title"], title);
+    for kept in ["languageCode", "subtitle", "description"] {
+        assert_eq!(revised.payload[kept], before[kept], "{kept}");
+    }
+    assert_eq!(
+        field.payload,
+        json!({ "fieldId": "id-name", "value": title })
+    );
+    let hash = shown.payload["displayIdentityHash"].as_str().unwrap();
+    assert_eq!(hash.len(), 64);
+    assert_eq!(
+        shown.payload,
+        json!({
+            "catalogItemId": stream[item::STREAM.len()..],
+            "languageCode": "en",
+            "title": "Fury Sliver",
+            "subtitle": before["subtitle"]["values"]["en"],
+            "displayTemplateKey": null,
+            "displayTemplateTargetKind": null,
+            "displayTemplateTargetId": null,
+            "displayIdentityHash": hash,
+            "resolverVersion": 3,
+            "resolvedAt": "2026-01-01T00:00:00.000Z",
+            "resolutionStatus": "degraded",
+            "missingTokens": [],
+        })
+    );
+    // It has the name now, and there is nothing left to do.
+    assert_eq!(added(&mut world, &stream), []);
+}
+
+#[test]
+fn an_item_shown_by_a_template_is_renamed_once_the_template_has_all_its_words() {
+    let (mut world, stream) = misnamed("scryfall");
+    world.add(&stream, item::DISPLAY_RESOLVED, json!({ "title": "x" }));
+    set_aside(&mut world, "Land");
+    world.is_nameless = true;
+    let written = added(&mut world, &stream);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(written[0].payload["value"], "Land");
+    world.is_nameless = false;
+    let written = added(&mut world, &stream);
+    let [_, _, shown] = written.as_slice() else {
+        panic!("{written:?}");
+    };
+    assert_eq!(shown.payload["displayTemplateKey"], "template");
+    assert_eq!(shown.payload["resolutionStatus"], "resolved");
+}
+
+#[test]
+fn a_name_stays_unless_it_is_still_the_one_that_was_set_aside() {
+    let own = plan::localized("Mine");
+    let edits: [(&str, Value); 2] = [
+        (
+            "catalog.catalog-item.metadata-revised",
+            json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
+        ),
+        (
+            item::FIELD_SET,
+            json!({ "fieldId": "id-name", "value": own }),
+        ),
+    ];
+    for (kind, payload) in edits {
+        let (mut world, stream) = misnamed("scryfall");
+        world.add(&stream, kind, payload);
+        set_aside(&mut world, "Rare");
+        assert_eq!(added(&mut world, &stream), [], "{kind}");
+    }
+    // Somebody names it after it was read and before it is held.
+    let (mut world, stream) = misnamed("scryfall");
+    set_aside(&mut world, "Land");
+    let edit = Entry {
+        kind: "catalog.catalog-item.metadata-revised".into(),
+        payload: json!({ "languageCode": "en", "title": own, "subtitle": null, "description": null }),
+        corrects: None,
+    };
+    world.others = vec![Some((stream.clone(), edit.clone()))];
+    let written = added(&mut world, &stream);
+    let [first, second] = written.as_slice() else {
+        panic!("{written:?}");
+    };
+    assert_eq!((first, &second.payload["value"]), (&edit, &json!("Land")));
+    // The provider only spells it another way now, or none of these is Scryfall's.
+    let (mut world, stream) = misnamed("scryfall");
+    let card = json!({ "printed_name": "Fury Sliver" });
+    say(&mut world, "changed", "Fury Sliver", "Rare", card);
+    assert_eq!(added(&mut world, &stream), []);
+    let (mut world, stream) = misnamed("scrydex");
+    set_aside(&mut world, "Rare");
+    assert_eq!(added(&mut world, &stream), []);
+    // Whoever reviewed the candidate chose the name.
+    let (mut world, stream) = misnamed("scryfall");
+    let created = &mut world.streams.get_mut(CANDIDATE).unwrap()[0].payload["snapshot"];
+    created["fieldProvenance"] =
+        json!([{ "fieldPath": "catalogItem.name", "confidence": "manual" }]);
+    set_aside(&mut world, "Rare");
+    assert_eq!(added(&mut world, &stream), []);
+}
+
 #[test]
 fn a_profile_that_is_withdrawn_meanwhile_adds_nothing_more() {
     let mut world = sealed();

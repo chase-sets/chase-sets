@@ -3,10 +3,10 @@
 
 use crate::{
     Row, accounts,
-    api_keys::{self, KEYS},
+    api_keys::KEYS,
     counted,
     invitations::INVITATIONS,
-    memberships::MEMBERSHIPS,
+    memberships::{self, MEMBERSHIPS, current},
 };
 use chase_sets_api_mounts::{
     Answer, Caller, Failed, Query,
@@ -87,13 +87,18 @@ pub async fn home(
     let only = (!is_admin).then_some(caller.account_id.as_str());
     let (accounts, total) = searched(db, only, query.decoded("search")).await?;
     let (mut invitations, mut memberships, mut keys) = (vec![], vec![], vec![]);
-    if caller.may("memberships.view") {
+    if caller.may("memberships.manage") {
         let sql = INVITATIONS.with("invitations.status = 'pending'");
         let of = ("invitations.account_id", only);
         invitations = attention(db, &sql, None, of, "invitations.expires_at ASC").await?;
+    }
+    if caller.may("memberships.view") {
         let sql = MEMBERSHIPS.with("memberships.status = 'pending-review'");
         let of = ("memberships.account_id", only);
         memberships = attention(db, &sql, None, of, "memberships.updated_at ASC").await?;
+        let reader = memberships::Reader::of(caller, is_admin);
+        let told = memberships.into_iter().map(|row| reader.membership(row));
+        memberships = told.collect();
     }
     if caller.may("security.manage") {
         let of = ("memberships.account_id", only);
@@ -158,6 +163,58 @@ pub async fn account_of(
     Ok(Answer::ok(json!({ "account_id": account })))
 }
 
+/// `AccountAccessHubReader`: what a caller may see of the people of an account, of whom `people` also says
+/// whether it is told who is asked to join, and `former_members` whether those are among the users.
+struct Reader<'a> {
+    members: memberships::Reader<'a>,
+    api_keys: bool,
+}
+
+impl<'a> Reader<'a> {
+    fn of(caller: &'a Caller, is_admin: bool) -> Self {
+        Self {
+            members: memberships::Reader::of(caller, is_admin),
+            api_keys: caller.may("security.manage"),
+        }
+    }
+
+    /// What is left out of the page, as it says itself.
+    fn withheld(&self) -> Vec<&'static str> {
+        [
+            (self.members.people, "member_contacts"),
+            (self.members.people, "invitations"),
+            (self.api_keys, "api_keys"),
+            (self.members.former_members, "former_members"),
+        ]
+        .into_iter()
+        .filter_map(|(may, part)| (!may).then_some(part))
+        .collect()
+    }
+
+    fn user(&self, mut row: Row) -> Row {
+        if !self.members.reaches(&row) {
+            row.insert("primary_email".into(), Value::Null);
+            row.insert("contact_methods".into(), json!([]));
+        }
+        row
+    }
+
+    fn key(&self, mut row: Row) -> Row {
+        if !self.members.reaches(&row) {
+            row.insert("user_primary_email".into(), Value::Null);
+        }
+        row
+    }
+}
+
+/// That `user` has a membership of the account, of which `more` holds.
+fn belongs(user: &str, more: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM identity_memberships AS memberships \
+            WHERE memberships.account_id = $1 AND memberships.user_id = {user}{more})"
+    )
+}
+
 /// `GET /access-hub/accounts/{accountId}`. Only a row makes an account here, not a stream.
 pub async fn account(
     db: &Pool,
@@ -172,13 +229,18 @@ pub async fn account(
     let Some(row) = accounts::row(db, account).await? else {
         return Ok(crate::found(None, accounts::NOT_FOUND));
     };
+    let reader = Reader::of(caller, is_admin);
     let asked = |name: &str| query.decoded(name);
     let people = focus([asked("userId"), Some(caller.user_id.as_str())]);
     let members = focus([asked("membershipId")]);
     let (memberships, membership_total, _) = Part {
         columns: MEMBERSHIPS.columns,
         from: MEMBERSHIPS.from,
-        of: "memberships.account_id = $1",
+        // Whoever manages members also finds those that were revoked, to reinstate one.
+        of: &format!(
+            "memberships.account_id = $1{}",
+            current(reader.members.finds_former())
+        ),
         order: "memberships.status ASC, memberships.updated_at DESC, memberships.membership_id ASC",
         named: "(memberships.membership_id = ANY($3) OR memberships.user_id = ANY($4))",
         key: "membership_id",
@@ -186,44 +248,51 @@ pub async fn account(
     }
     .read(db, account, &[&members, &people])
     .await?;
+    let only = current(reader.members.former_members);
+    let named = "(memberships.membership_id = ANY($3) OR memberships.user_id = ANY($4))";
     let (users, user_total, _) = Part {
         columns: PERSON,
         from: "identity_users AS users",
-        of: "EXISTS (SELECT 1 FROM identity_memberships AS memberships \
-            WHERE memberships.account_id = $1 AND memberships.user_id = users.user_id)",
+        of: &belongs("users.user_id", only),
         order: "users.display_name ASC, users.user_id ASC",
-        named: "EXISTS (SELECT 1 FROM identity_memberships AS memberships \
-            WHERE memberships.account_id = $1 AND memberships.user_id = users.user_id \
-                AND (memberships.membership_id = ANY($3) OR memberships.user_id = ANY($4)))",
+        named: &belongs("users.user_id", &format!("{only} AND {named}")),
         key: "user_id",
         some: "false",
     }
     .read(db, account, &[&members, &people])
     .await?;
-    let (invitations, invitation_total, pending) = Part {
-        columns: INVITATIONS.columns,
-        from: INVITATIONS.from,
-        of: "invitations.account_id = $1",
-        order: "CASE WHEN invitations.status = 'pending' THEN 0 ELSE 1 END, \
-            invitations.updated_at DESC, invitations.invitation_id ASC",
-        named: "invitations.invitation_id = ANY($3)",
-        key: "invitation_id",
-        some: "invitations.status = 'pending'",
+    let (mut invitations, mut invitation_total, mut pending) = (vec![], None, None);
+    if reader.members.people {
+        let part = Part {
+            columns: INVITATIONS.columns,
+            from: INVITATIONS.from,
+            of: "invitations.account_id = $1",
+            order: "CASE WHEN invitations.status = 'pending' THEN 0 ELSE 1 END, \
+                invitations.updated_at DESC, invitations.invitation_id ASC",
+            named: "invitations.invitation_id = ANY($3)",
+            key: "invitation_id",
+            some: "invitations.status = 'pending'",
+        };
+        let ids = focus([asked("invitationId")]);
+        let (rows, total, some) = part.read(db, account, &[&ids]).await?;
+        (invitations, invitation_total, pending) = (rows, Some(total), Some(some));
     }
-    .read(db, account, &[&focus([asked("invitationId")])])
-    .await?;
-    let (keys, key_total, active) = Part {
-        columns: KEYS.columns,
-        from: KEYS.from,
-        of: api_keys::OF_ACCOUNT,
-        order: "CASE WHEN api_keys.status = 'active' THEN 0 ELSE 1 END, \
-            api_keys.updated_at DESC, api_keys.api_key_id ASC",
-        named: "api_keys.api_key_id = ANY($3)",
-        key: "api_key_id",
-        some: "api_keys.status = 'active'",
+    let (mut keys, mut key_total, mut active) = (vec![], None, None);
+    if reader.api_keys {
+        let part = Part {
+            columns: KEYS.columns,
+            from: KEYS.from,
+            of: &belongs("api_keys.user_id", only),
+            order: "CASE WHEN api_keys.status = 'active' THEN 0 ELSE 1 END, \
+                api_keys.updated_at DESC, api_keys.api_key_id ASC",
+            named: "api_keys.api_key_id = ANY($3)",
+            key: "api_key_id",
+            some: "api_keys.status = 'active'",
+        };
+        let ids = focus([asked("apiKeyId")]);
+        let (rows, total, some) = part.read(db, account, &[&ids]).await?;
+        (keys, key_total, active) = (rows, Some(total), Some(some));
     }
-    .read(db, account, &[&focus([asked("apiKeyId")])])
-    .await?;
     let mut streams = vec![format!("identity.account-{account}")];
     for (kind, rows, key) in [
         ("membership", &memberships, "membership_id"),
@@ -242,6 +311,12 @@ pub async fn account(
             ORDER BY global_position DESC LIMIT $2"
     );
     let events = rows::all(db, &sql, &[Bind::Texts(&streams), Bind::Whole(AUDIT)]).await?;
+    let users: Vec<Row> = users.into_iter().map(|row| reader.user(row)).collect();
+    let memberships = memberships
+        .into_iter()
+        .map(|row| reader.members.membership(row));
+    let memberships: Vec<Row> = memberships.collect();
+    let keys: Vec<Row> = keys.into_iter().map(|row| reader.key(row)).collect();
     Ok(Answer::ok(json!({
         "account": row,
         "users": users,
@@ -255,24 +330,25 @@ pub async fn account(
         "pending_invitation_total": pending,
         "api_key_total": key_total,
         "active_api_key_total": active,
+        "withheld": reader.withheld(),
     })))
 }
 
 /// One list of an account's page.
-struct Part {
+struct Part<'a> {
     columns: &'static str,
     from: &'static str,
-    /// Which rows are the account's.
-    of: &'static str,
+    /// Which rows are the account's, of those the caller may see.
+    of: &'a str,
     order: &'static str,
     /// Which of them the caller asks for by id. The ids follow the account and the size of a page.
-    named: &'static str,
+    named: &'a str,
     key: &'static str,
     /// Which of them are counted once more.
     some: &'static str,
 }
 
-impl Part {
+impl Part<'_> {
     /// The first page, with those the caller asks for in front of it if it does not hold them. Then how
     /// many there are, and how many of the ones that are counted once more.
     async fn read(
@@ -332,6 +408,66 @@ mod tests {
 
     fn row(name: &str, value: &str) -> Row {
         Row::from_iter([(name.to_owned(), value.into())])
+    }
+
+    #[test]
+    fn a_page_says_what_it_leaves_out() {
+        const ALL: [&str; 4] = [
+            "member_contacts",
+            "invitations",
+            "api_keys",
+            "former_members",
+        ];
+        for (people, api_keys, former_members, withheld) in [
+            (true, true, true, &[][..]),
+            (true, true, false, &ALL[3..]),
+            (true, false, false, &ALL[2..]),
+            (false, true, false, &[ALL[0], ALL[1], ALL[3]]),
+            (false, false, false, &ALL),
+        ] {
+            let members = memberships::Reader {
+                user_id: "usr_1",
+                people,
+                former_members,
+            };
+            let reader = Reader { members, api_keys };
+            assert_eq!(reader.withheld(), withheld);
+        }
+    }
+
+    #[test]
+    fn where_a_user_is_reached_is_told_to_them_and_to_who_manages_members() {
+        for (people, user, is_told) in [
+            (false, "usr_1", true),
+            (false, "usr_2", false),
+            (true, "usr_2", true),
+        ] {
+            let members = memberships::Reader {
+                user_id: "usr_1",
+                people,
+                former_members: false,
+            };
+            let reader = Reader {
+                members,
+                api_keys: true,
+            };
+            let given = json!({ "user_id": user, "primary_email": "a", "user_primary_email": "a",
+                "contact_methods": ["a"] });
+            let row = || given.as_object().unwrap().clone();
+            let (email, methods) = if is_told {
+                (json!("a"), json!(["a"]))
+            } else {
+                (Value::Null, json!([]))
+            };
+            let told = reader.user(row());
+            assert_eq!(told["primary_email"], email, "{user} {people}");
+            assert_eq!(told["contact_methods"], methods, "{user} {people}");
+            assert_eq!(
+                reader.key(row())["user_primary_email"],
+                email,
+                "{user} {people}"
+            );
+        }
     }
 
     #[test]

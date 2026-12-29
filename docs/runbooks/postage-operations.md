@@ -35,6 +35,35 @@ EasyPost webhook destination:
 
 Fulfillment verifies EasyPost HMAC headers before normalizing provider payloads. The provider event id is idempotent in `fulfillment_postage_provider_events`; duplicates should return as duplicates without replaying shipment domain commands.
 
+### Events Without A Shipment
+
+An event is matched by the label's purchase or void in `fulfillment_postage_label_operations`, or by the shipment's page, and is applied to what the shipment's own history holds. An event that finds nothing is stored with `handoff_state` `unmatched`. The usual reasons are a label that is still being attached, or a return whose page is not there yet. `fulfillment.carrier-event-retry` runs every five minutes and tries each such tracking or refund event again, twelve times in about two and a half days: after 5, 15, 35 and 75 minutes, then at growing intervals. It also finishes an event whose request stopped halfway, which stays `reserved`. It reads only stored events and never asks EasyPost.
+
+The job logs `A carrier event needs attention.` with the event's id and one of these problems:
+
+- `failed`: the try stopped on an error. It is tried again unless `lastTry` is true.
+- `no-subject-found`: the last try found no shipment or return. The event stays `unmatched` until retention deletes it 90 days after it arrived.
+
+Use this query to list the events that nothing was found for. `provider-event` rows carry no tracking number and are never tried again.
+
+```sql
+SELECT provider_event_id,
+       provider_mode,
+       event_kind,
+       status,
+       handoff_state,
+       claim_generation AS tries,
+       occurred_at,
+       received_at
+FROM fulfillment_postage_provider_events
+WHERE handoff_state IN ('unmatched', 'reserved')
+  AND event_kind IN ('tracking-status', 'refund-status')
+ORDER BY received_at DESC
+LIMIT 50;
+```
+
+Look the event up in the EasyPost console by its id. A label that was bought outside Chase Sets, or that its shipment no longer uses, needs nothing.
+
 ## Package Plan Defaults
 
 Ordering commits a package plan when an order is created. Fulfillment projects that plan onto the shipment and uses it as the default source of package dimensions and weight for USPS label purchase.

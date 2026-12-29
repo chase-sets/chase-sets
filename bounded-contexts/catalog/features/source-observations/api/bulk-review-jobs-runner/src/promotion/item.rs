@@ -5,6 +5,7 @@ use super::{
     keys::{Key, Pair},
     list, text,
 };
+use chase_sets_catalog_admin_item_runner::identity::{Identity, RESOLVER_VERSION};
 use chase_sets_catalog_api::decisions::{
     About, Command, Event, Fallback, Item as Record, Key as External, Record as _, Refused,
 };
@@ -18,6 +19,7 @@ const CREATED: &str = "catalog.catalog-item.created";
 pub const FIELD_SET: &str = "catalog.catalog-item.field-value-set";
 pub const FALLBACK_SET: &str = "catalog.catalog-item.image-fallback-set";
 pub const ASSETS_SET: &str = "catalog.catalog-item.product-asset-sets-set";
+pub const DISPLAY_RESOLVED: &str = "catalog.catalog-item.display-identity-resolved";
 const CATEGORY_ASSIGNED: &str = "catalog.catalog-item.category-assigned";
 
 /// An item as its stream says it is, or the lack of one.
@@ -142,6 +144,32 @@ impl Item {
             kind: kind.into(),
             payload,
         }))
+    }
+
+    /// `RecordCatalogItemDisplayIdentity`: what readers are shown it as from now on.
+    pub fn shown(&self, identity: &Identity, at: &str) -> Written {
+        let trimmed = |text: &str| Some(js::trim(text).to_owned()).filter(|text| !text.is_empty());
+        let (key, kind, target) = match &identity.template {
+            Some((key, kind, target)) => (trimmed(key), trimmed(kind), target.as_deref()),
+            None => (None, None, None),
+        };
+        Written {
+            kind: DISPLAY_RESOLVED.into(),
+            payload: json!({
+                "catalogItemId": self.id(),
+                "languageCode": identity.language,
+                "title": js::trim(&identity.title),
+                "subtitle": identity.subtitle,
+                "displayTemplateKey": key,
+                "displayTemplateTargetKind": kind,
+                "displayTemplateTargetId": target.and_then(trimmed),
+                "displayIdentityHash": identity.hash,
+                "resolverVersion": RESOLVER_VERSION,
+                "resolvedAt": at,
+                "resolutionStatus": identity.status,
+                "missingTokens": identity.missing,
+            }),
+        }
     }
 
     /// What each of these commands writes when they follow one another.
