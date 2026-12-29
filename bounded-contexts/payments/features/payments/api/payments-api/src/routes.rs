@@ -61,11 +61,14 @@ const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
 /// Refused with a code alone.
 const fn of_fundings(path: &'static str) -> Rule {
     Rule {
+        method: Method::GET,
+        path,
+        access: BUYER,
         refusals: Refusals {
             signed_out: None,
             forbidden: None,
         },
-        ..read(path, BUYER, Waits::All)
+        waits: Waits::All,
     }
 }
 

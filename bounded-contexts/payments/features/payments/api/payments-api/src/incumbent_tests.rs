@@ -891,7 +891,8 @@ fn a_caller_reads_the_same_words() {
         assert!(RUNTIME.contains(&format!("\"{told}\"")), "{told}");
     }
     let published = format!("eventType: \"{}\",", affordances::PUBLISHED);
-    assert_eq!(RUNTIME.matches(&published).count(), 1);
+    // What every change of a card publishes, and what the end of an agent's grant does.
+    assert_eq!(RUNTIME.matches(&published).count(), 2);
     for told in [orders::NONE_ASKED, orders::NOT_AN_ORDER] {
         assert!(COMMON.contains(&format!("\"{told}\"")), "{told}");
     }

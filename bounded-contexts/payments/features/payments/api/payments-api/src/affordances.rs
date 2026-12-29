@@ -175,7 +175,8 @@ mod tests {
         let mut gone = Vec::new();
         for payload in &told {
             assert!(bytes(payload) <= PAYLOAD_LIMIT);
-            let (used, others) = names(payload).split_at(4);
+            let names = names(payload);
+            let (used, others) = names.split_at(4);
             assert_eq!(used, ["used0", "used1", "used2", "used3"]);
             gone.extend(others.iter().map(ToString::to_string));
         }
