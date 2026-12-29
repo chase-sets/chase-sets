@@ -7,7 +7,7 @@ import type { ReferenceRecordCommand } from "../domain/domain";
 import { createReferenceDataRuntime } from "./runtime";
 
 const ID = "ref_test_release_date";
-const name = { defaultLocale: "en", values: { en: "Test Set" } };
+const name = { defaultLocale: "en" as const, values: { en: "Test Set" } };
 
 function harness() {
   const { eventStore } = createInMemoryEventStore();

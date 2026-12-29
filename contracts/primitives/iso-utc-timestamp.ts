@@ -24,9 +24,9 @@ export function isoUtcFromDate(d: Date): IsoUtcTimestamp {
 const ISO_INSTANT_RE =
   /^(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-](?:0\d|1[0-5]):?[0-5]\d)?)?$/i;
 
-/** A day that exists, as `YYYY-MM-DD`. `Date.parse` alone rolls February 30 over to March 2. */
+/** A day that exists, as `YYYY-MM-DD`, from the year 1000 on. `Date.parse` alone rolls February 30 over to March 2. */
 export function isCalendarDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
+  if (typeof value !== "string" || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
   const day = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value;
 }
