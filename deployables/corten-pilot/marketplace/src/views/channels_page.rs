@@ -2645,21 +2645,23 @@ fn EbayStockResults<'a>(t: ChannelsMsg, p: Pilot, id: &'a str, stock: &'a ebay_s
                         </span>
                         <span class={Strong}>{result.title.as_deref().unwrap_or(t.ebay_matches_unknown())}</span>
                         <span>{t.ebay_matches_certificate(&result.certificate)}</span>
-                        if let Some(item) = &result.item_id {
-                            <p>
-                                <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
-                                    {p.ebay_stock_open_item()}
-                                </a>
-                            </p>
-                        } else {
+                        if !result.added {
                             <p>
                                 {match result.reason.as_deref() {
                                     Some("certificate") => p.ebay_stock_reason_certificate(),
                                     Some("location") => p.ebay_stock_reason_location(),
                                     Some("card") => p.ebay_stock_reason_card(),
                                     Some("unchecked") => p.ebay_stock_reason_unchecked(),
+                                    Some("sold-out") => p.ebay_stock_reason_sold_out(),
                                     _ => p.ebay_stock_reason_unnamed(),
                                 }}
+                            </p>
+                        }
+                        if let Some(item) = &result.item_id {
+                            <p>
+                                <a href={url::StockItem { id: item, place: Default::default(), check: Default::default() }}>
+                                    {p.ebay_stock_open_item()}
+                                </a>
                             </p>
                         }
                     </li>

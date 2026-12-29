@@ -37758,7 +37758,10 @@ fn ebay_stock(id: &str, body: &str) -> Response {
             };
             view["stage"] = json!("ready");
             view["list"] = json!({"proof":"shown","total":0,"choices":[],"skipped":[]});
+            let mut sold_out = result("6", json!("sold-out"));
+            sold_out["itemId"] = json!("inv_old");
             view["results"] = json!([
+                sold_out,
                 result("1", Value::Null),
                 result("2", json!("certificate")),
                 result("3", json!("location")),
@@ -37960,13 +37963,15 @@ async fn ebay_stock_says_where_it_stands_and_what_became_of_each_listing() {
                 "That storage location can’t be used.",
                 "Choose another card.",
                 "Your last eBay check didn’t see it for sale.",
+                "This card is already an item in your inventory, with none in stock.",
                 "No graded card can be added right now",
             ] {
                 assert!(words.contains(expected), "{expected}: {words}");
             }
             // Marketplace makes the draft later and can refuse it, so nothing here says or links to one that exists.
             assert!(words.contains("Added") && !html.contains("lst_1"), "{html}");
-            assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_1"]);
+            assert_eq!(words.matches("Not added").count(), 5, "{words}");
+            assert_eq!(hrefs(&html, "Open in inventory"), ["/account/inventory/items/inv_old", "/account/inventory/items/inv_1"]);
         }
     }
     let (status, _, html) = pilot.send(get("/account/channels/ebay/ebay_down/stock", Some("slab_lister"))).await;
