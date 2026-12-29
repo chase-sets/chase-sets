@@ -418,7 +418,7 @@ let id = "";
     .getByRole("row", { name: new RegExp(id) })
     .getByRole("checkbox")
     .check();
-  await page.getByRole("button", { name: "Remove drafts from selected" }).click();
+  await page.getByRole("button", { name: "Remove drafts from 1 selected", exact: true }).click();
   await page.locator("#catalog-bulk-preview").getByRole("button", { name: "Remove Drafts", exact: true }).click();
   await page.waitForURL((u) => u.searchParams.has("job"));
   await page.locator("#catalog-bulk-job").getByText("1 succeeded, 0 skipped, 0 failed.").waitFor({ timeout: 60_000 });
