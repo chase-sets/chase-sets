@@ -10454,6 +10454,53 @@ async fn search_sends_its_terms_and_draws_results_filters_and_load_more() {
     assert!(!html.contains(r#"more=24" data-corten-head"#), "{html}");
 }
 
+/// A count of one is said as one, and any other count as before.
+#[test]
+fn a_count_of_one_is_said_as_one() {
+    use crate::text::*;
+    let (account, channels, inventory) =
+        (AccountMsg::for_locale("en"), ChannelsMsg::for_locale("en"), InventoryMsg::for_locale("en"));
+    let (repricing, search, shipments) =
+        (RepricingMsg::for_locale("en"), SearchMsg::for_locale("en"), ShipmentsMsg::for_locale("en"));
+    let (turnaround, pilot) = (TurnaroundMsg::for_locale("en"), Pilot::for_locale("en"));
+    let said = |count: u64| {
+        [
+            shipments.slip_ready_to_print(count).to_string(),
+            account.page_browse_active_listings(count).to_string(),
+            channels.publication_review_count(count).to_string(),
+            inventory.item_expires_in_hours(count).to_string(),
+            inventory.item_expires_in_minutes(count).to_string(),
+            repricing.editor_preview_completed(repricing_msg::EditorPreviewCompleted { time: "today", count }).to_string(),
+            repricing.body_condition_competing_listing_count_at_least(count).to_string(),
+            repricing.activity_frozen(count).to_string(),
+            search
+                .set_browse_card_list_description(search_msg::SetBrowseCardListDescription { name: "Alpha", count })
+                .to_string(),
+            turnaround.hop_days(turnaround_msg::HopDays { days: "3.5", count }).to_string(),
+            pilot.offer_matches_rating(pilot::OfferMatchesRating { rating: "4.0", count }).to_string(),
+        ]
+    };
+    assert_eq!(
+        said(1),
+        [
+            "1 packing slip ready to print.",
+            "Browse 1 active marketplace listing.",
+            "1 detail to match",
+            "Expires in 1 hour",
+            "Expires in 1 minute",
+            "Previewed today over 1 listing",
+            "At least 1 competing listing",
+            "Prices held \u{b7} 1 listing",
+            "Browse the Alpha card list \u{2014} 1 card cataloged.",
+            "3.5 days median, from 1 match",
+            "4.0 out of 5 from 1 review",
+        ]
+    );
+    assert_eq!(said(0)[0], "0 packing slips ready to print.");
+    assert_eq!(said(2)[3], "Expires in 2 hours");
+    assert_eq!(said(1200)[7], "Prices held \u{b7} 1,200 listings");
+}
+
 /// One result's tile.
 fn result_tile(html: &str, n: usize) -> &str {
     let at = html.find(&format!(r#"<li id="result-{n}""#)).unwrap_or_else(|| panic!("result {n}: {html}"));
