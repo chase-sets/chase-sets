@@ -40,6 +40,35 @@ pub struct Offer {
     pub supported: bool,
 }
 
+/// Why an offer can't be managed (`EbayOfferBlocker`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Blocker {
+    Ended,
+    /// Neither up nor said to be over.
+    Inactive,
+    OnHold,
+    Format,
+    Marketplace,
+    Lot,
+    /// A descriptor of its condition has no value that can be read.
+    Unreadable,
+    Grader,
+    Grade,
+    Certificate,
+    Price,
+    Quantity,
+    SoldOut,
+    /// More than one of a card that one certificate names.
+    Copies,
+    /// A card without its details, which the listing search does not have either.
+    Descriptors,
+    /// The listing search has only a part of them.
+    Grading,
+    /// The listing search says something else than the Inventory API.
+    Contradiction,
+}
+
 /// One offer as it was read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +84,22 @@ pub struct Observed {
     /// eBay says the listing is over. Left out while it is up, or when eBay does not say.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ended: bool,
+    /// The Inventory API gave no details of the card, or its grader and grade without the
+    /// certificate.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undescribed: bool,
+    /// Why it can't be managed, the first reason first. What an earlier release kept has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blockers: Vec<Blocker>,
+}
+
+impl Observed {
+    /// What its blockers make of it (`usable`).
+    pub(crate) fn settled(mut self) -> Self {
+        self.sold_out = self.blockers == [Blocker::SoldOut];
+        self.offer.supported = self.blockers.is_empty();
+        self
+    }
 }
 
 /// How far a check got (`ListingCheckpoint`).
@@ -272,9 +317,11 @@ struct Stated {
     certificate: Option<String>,
     /// Of eBay's descriptor ids, not translated labels.
     key: Option<String>,
-    /// Every descriptor has one value, and a slab names its grader, its grade and its
-    /// certificate together.
-    complete: bool,
+    /// Not every descriptor has one value, or a slab names its grader, its grade and its
+    /// certificate only in part.
+    blockers: Vec<Blocker>,
+    /// It has no descriptor, or a slab's certificate is left out.
+    undescribed: bool,
 }
 
 fn stated(item: &Fields) -> Result<Stated, Refusal> {
@@ -312,14 +359,44 @@ fn stated(item: &Fields) -> Result<Stated, Refusal> {
         of(condition::GRADER).is_some(),
         of(condition::AWARDED).is_some(),
     );
-    let some = grader || grade || certificate.is_some();
-    let all = grader && grade && condition::identifying(certificate.as_deref()).is_some();
+    let slab = grader || grade || certificate.is_some();
+    let number = condition::identifying(certificate.as_deref()).is_some();
+    let blockers = [
+        (!readable, Blocker::Unreadable),
+        (readable && slab && !grader, Blocker::Grader),
+        (readable && slab && !grade, Blocker::Grade),
+        (readable && slab && !number, Blocker::Certificate),
+    ];
+    let unnumbered = !found.iter().any(|(id, _)| id == condition::CERTIFICATE);
+    let undescribed = found.is_empty() || (readable && grader && grade && unnumbered);
     found.retain(|(id, _)| id != condition::CERTIFICATE);
     Ok(Stated {
         key: text(member(item, "condition"), 128).map(|stated| condition::key(stated, &found)),
         certificate,
-        complete: readable && (!some || all),
+        blockers: those(blockers),
+        undescribed,
     })
+}
+
+/// The blockers there are, in their order.
+fn those<const N: usize>(blockers: [(bool, Blocker); N]) -> Vec<Blocker> {
+    let there = blockers.into_iter().filter(|(there, _)| *there);
+    there.map(|(_, blocker)| blocker).collect()
+}
+
+/// How many eBay shows buyers (`shownQuantity`): the smaller number of the offer's and the
+/// item's. It need not repeat a published offer's when the item has one. One of the offer's
+/// that can't be read is unknown, and the item's does not stand in for it.
+fn shown_quantity(item: &Fields, offered: &Value) -> Option<i64> {
+    let stocked = item
+        .get("availability")
+        .and_then(|it| it.get("shipToLocationAvailability")?.get("quantity"))
+        .and_then(whole);
+    if offered.is_null() {
+        return stocked;
+    }
+    let offered = whole(offered)?;
+    Some(stocked.map_or(offered, |stocked| offered.min(stocked)))
 }
 
 /// `/^\d+(?:\.\d{1,2})?$/`
@@ -356,27 +433,45 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
         Some(value.to_owned())
     };
     let stated = stated(item)?;
-    let quantity = whole(member(row, "availableQuantity"));
+    let quantity = shown_quantity(item, member(row, "availableQuantity"));
     let status = member(listing, "listingStatus");
     // eBay gives a size for lots only, so none, zero and one are all a single item.
     let lot = member(row, "lotSize");
     let single = lot.is_null() || matches!(whole(lot), Some(0 | 1));
-    let sellable = member(row, "status") == "PUBLISHED"
-        && member(listing, "listingOnHold") != &Value::Bool(true)
-        && member(row, "format") == "FIXED_PRICE"
-        && member(row, "marketplaceId") == "EBAY_US"
-        && single
-        && stated.complete
-        && price.is_some();
-    let some = quantity.is_some_and(|n| n > 0 && (stated.certificate.is_none() || n == 1));
-    Ok(Some(Observed {
+    let ended =
+        member(row, "status") == "UNPUBLISHED" || status == "ENDED" || status == "EBAY_ENDED";
+    let live = member(row, "status") == "PUBLISHED"
+        && (status == "ACTIVE" || (status == "OUT_OF_STOCK" && quantity == Some(0)));
+    let mut blockers = those([
+        (ended, Blocker::Ended),
+        (!ended && !live, Blocker::Inactive),
+        (
+            member(listing, "listingOnHold") == &Value::Bool(true),
+            Blocker::OnHold,
+        ),
+        (member(row, "format") != "FIXED_PRICE", Blocker::Format),
+        (
+            member(row, "marketplaceId") != "EBAY_US",
+            Blocker::Marketplace,
+        ),
+        (!single, Blocker::Lot),
+    ]);
+    blockers.extend(stated.blockers);
+    if price.is_none() {
+        blockers.push(Blocker::Price);
+    }
+    blockers.extend(match quantity {
+        None | Some(..0) => Some(Blocker::Quantity),
+        Some(0) => Some(Blocker::SoldOut),
+        Some(2..) if stated.certificate.is_some() => Some(Blocker::Copies),
+        Some(_) => None,
+    });
+    let observed = Observed {
         sold: whole(member(listing, "soldQuantity")).filter(|sold| *sold >= 0),
-        sold_out: sellable
-            && quantity == Some(0)
-            && (status == "ACTIVE" || status == "OUT_OF_STOCK"),
-        ended: member(row, "status") == "UNPUBLISHED"
-            || status == "ENDED"
-            || status == "EBAY_ENDED",
+        sold_out: false,
+        ended,
+        undescribed: stated.undescribed,
+        blockers,
         offer: Offer {
             listing_id,
             offer_id,
@@ -388,9 +483,10 @@ fn offer(row: &Fields, sku: &str, item: &Fields) -> Result<Option<Observed>, Ref
             price_usd: price,
             condition: stated.key,
             certificate: stated.certificate,
-            supported: sellable && status == "ACTIVE" && some,
+            supported: false,
         },
-    }))
+    };
+    Ok(Some(observed.settled()))
 }
 
 fn unpublished(row: &Fields) -> bool {

@@ -70,8 +70,10 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly = false) {
+export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly: boolean, hasMarketplace: boolean) {
   const { runtime, sync, close } = composeTypeScriptApi(urls);
+  // As `main.ts` does before it takes requests.
+  if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>

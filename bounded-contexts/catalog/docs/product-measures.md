@@ -68,7 +68,7 @@ The seeded profiles cover, for every game:
 
 Pokemon also has an Elite Trainer Box profile, matched by Category.
 
-An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case, a product whose name says it holds several packs or a product whose form the import could not tell, resolves no measure rather than a guessed one. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
+An import records a sealed product's form in a field and assigns the same Category to every form, so booster packs and booster boxes are matched by that field. Any other form, such as a bundle, a deck, a case, a product whose name says it holds several packs or a product whose form the import could not tell, resolves no measure rather than a guessed one. Pokemon and Magic imports used to record the form as the item's Card Variant, so those two games also have a `-card-variant` profile per form until no item holds it there. The seeded Pokemon packs and boxes and the seeded Magic, One Piece and Lorcana boxes record no form and are matched by their booster Category instead. No profile matches Magic's Booster Packs Category, because imports assign it to every Magic sealed product.
 
 Irregular products such as metal cards, jumbo cards, and collection boxes should receive a more specific profile or override before checkout is allowed.
 

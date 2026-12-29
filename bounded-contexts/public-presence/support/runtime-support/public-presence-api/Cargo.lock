@@ -182,6 +182,7 @@ dependencies = [
  "chase-sets-projection-runner",
  "http",
  "serde_json",
+ "sha2",
  "tokio",
 ]
 

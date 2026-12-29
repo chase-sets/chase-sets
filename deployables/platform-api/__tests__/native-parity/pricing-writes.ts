@@ -8,6 +8,7 @@ import { committing, inserted } from "./identity-attempts";
 import { preset, scoped } from "./pricing-drafts";
 import { dryRuns } from "./pricing-dry-runs";
 import { health } from "./pricing-health";
+import { halt, policies } from "./pricing-policies";
 import { jobPath, recommendation, recommendations } from "./pricing-recommendations";
 import { words } from "./pricing-words";
 import type { Woken } from "./woken";
@@ -46,6 +47,12 @@ export async function writers(bench: Bench) {
     ["POST", scoped, 400],
     ["POST", `${health}/${id("rpp", 999)}/compute`, 404],
     ["POST", `${health}/${id("rpp", 999)}/compare`, 400],
+    ["POST", `${health}/${id("rpp", 999)}/apply-goal`, 400],
+    ["POST", policies, 409],
+    ["POST", halt, 400],
+    ...["revise", "shipping-terms", "pause", "resume", "delete"].map(
+      (what) => ["POST", `${policies}/${id("rpp", 999)}/${what}`, 404] as const,
+    ),
   ]);
 }
 

@@ -10,6 +10,7 @@ const markets = () => import("./native-parity/pricing-markets");
 const health = () => import("./native-parity/pricing-health");
 const changes = () => import("./native-parity/pricing-changes");
 const writes = () => import("./native-parity/pricing-writes");
+const configuration = () => import("./native-parity/pricing-configuration");
 const runs = () => import("./native-parity/pricing-run-requests");
 const uploads = () => import("./native-parity/pricing-uploads");
 const drafts = () => import("./native-parity/pricing-drafts");
@@ -51,12 +52,21 @@ describeParity(
     "every caller on an upload": async () => (await uploads()).writers,
     "uploads that are refused": async () => (await uploads()).refusals,
     "prices that are uploaded": async () => (await uploads()).sent(heard),
+    "changes that are refused": async () => (await configuration()).refused,
+    "policies and halts that change": async () => (await configuration()).changed,
+    "policies of dry runs": async () => (await configuration()).created,
+    "changes that have to wait": async () => (await configuration()).heldUp,
+    "changes nothing can bring in force": async () => (await configuration()).cleared,
+    "prices that are decided on": async () => (await configuration()).decided,
+    "a goal in force": async () => (await configuration()).applied,
     "everything stored": async () => (await changes()).stored,
     "changes at once": async () => (await writes()).crowds,
     "dry runs at once": async () => (await runs()).crowds,
     "uploads at once": async () => (await uploads()).crowds,
+    "policies and halts at once": async () => (await configuration()).crowds,
     "a host that dies": async () => (await writes()).failures,
     "a host that dies at a dry run": async () => (await runs()).failures,
     "a host that dies at an upload": async () => (await uploads()).failures,
+    "a host that dies at a change of a policy": async () => (await configuration()).failures,
   },
 );

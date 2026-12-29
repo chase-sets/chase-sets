@@ -6,11 +6,12 @@
 
 use crate::{
     errors,
-    native::{Matched, Native},
+    native::{HandedOver, Matched, Native},
     ownership::Ownership,
 };
 use corten::http::{
-    Body, HeaderMap, HeaderName, HeaderValue, Request, Response, StatusCode, Uri, header, uri,
+    Body, HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode, Uri, header,
+    uri,
 };
 use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
@@ -145,6 +146,20 @@ impl Relay {
     }
 }
 
+/// A read as it came, for a handler that leaves it to the TypeScript API. Its body is left out: the
+/// first request has it, and nothing there reads one.
+fn again(request: &Request) -> Option<Request> {
+    if !matches!(*request.method(), Method::GET | Method::HEAD) {
+        return None;
+    }
+    let mut again = Request::new(Body::empty());
+    *again.method_mut() = request.method().clone();
+    *again.uri_mut() = request.uri().clone();
+    *again.headers_mut() = request.headers().clone();
+    again.headers_mut().remove(header::CONTENT_LENGTH);
+    Some(again)
+}
+
 /// The TypeScript API did not answer. A request that was already written may still have taken
 /// effect, so a caller treats a refused write as one with an unknown outcome.
 fn unavailable() -> Response {
@@ -216,9 +231,20 @@ where
         let (query, headers) = (request.uri().query(), request.headers());
         if let Some(owned) = (self.relay.0.ownership).route(request.method(), path, query, headers)
         {
-            let native = self.relay.0.native.clone();
+            let relay = self.relay.clone();
+            let native = relay.0.native.clone();
+            let again = again(&request);
             request.extensions_mut().insert(Matched { native, owned });
-            return Box::pin(self.inner.call(request));
+            let answering = self.inner.call(request);
+            return Box::pin(async move {
+                let response = answering.await?;
+                let is_handed_over = response.extensions().get::<HandedOver>().is_some();
+                Ok(match again {
+                    _ if !is_handed_over => response,
+                    Some(request) => relay.forward(request).await,
+                    None => errors::internal(),
+                })
+            });
         }
         let relay = self.relay.clone();
         Box::pin(async move { Ok(relay.forward(request).await) })

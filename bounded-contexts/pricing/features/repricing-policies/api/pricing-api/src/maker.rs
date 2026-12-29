@@ -3,7 +3,7 @@
 use crate::NAME;
 use chase_sets_api_mounts::{Caller, Commits};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Session, StoreError, Trace, append,
+    Append, Context, Expected, NewEvent, Session, StoreError, Stored, Trace, append,
 };
 use serde_json::{Map, Value, json};
 
@@ -65,8 +65,13 @@ impl Maker {
             events,
         };
         let stored = append(session, next).await?;
-        self.commits.record(NAME, &stored);
+        self.committed(&stored);
         Ok(())
+    }
+
+    /// Tells the caller of events that are committed.
+    pub fn committed(&self, stored: &[Stored]) {
+        self.commits.record(NAME, stored);
     }
 }
 
