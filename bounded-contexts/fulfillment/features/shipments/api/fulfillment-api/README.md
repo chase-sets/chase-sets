@@ -1,11 +1,15 @@
 # Fulfillment API
 
 Twelve reads of the shipments an account is sent and sends, of how it ships, and of what comes back to
-a facility, under `/api/marketplace`, for the
+a facility, and nine changes a seller makes to a shipment, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
-tables, so requests may be split between them. Nothing here writes, sends a file or asks a carrier. Where
-the TypeScript API writes while it reads, this leaves the request to it (point 9 below).
+tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
+hands routes back: `fulfillment:writes` all nine changes, or a single one by its name, such as
+`POST /api/marketplace/account/sales/shipments/{id}/cancel`.
+
+Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
+writes while it reads, this leaves the request to it (point 9 of what it refuses).
 
 | Route | Handler |
 | --- | --- |
@@ -22,14 +26,29 @@ the TypeScript API writes while it reads, this leaves the request to it (point 9
 | `GET /operations/return-intake` | `returns.rs` |
 | `GET /operations/return-intake/resolve` | `returns.rs` |
 
-The host relays the rest: every write, the carrier's webhook, and these reads.
+The changes are below `/account/sales/shipments/{id}`. Their handler is `changes.rs`, and `packing.rs`
+decides them.
+
+| Route | What it asks for |
+| --- | --- |
+| `POST /packing/start` | Packing begins |
+| `POST /packing/lines/{lineId}` | A line is packed (`confirmed`), up to a `confirmedQuantity`, or no longer |
+| `POST /pack` | All is packed, in `packageCount` packages |
+| `POST /label` | A label the seller bought elsewhere is typed in |
+| `POST /dispatch` | The parcel is on its way |
+| `POST /deliver` | It arrived |
+| `POST /return` | It came back, with a `reason` |
+| `POST /exception` | It is held up: an `exceptionType` with `notes` |
+| `POST /cancel` | It is not sent, because its order was cancelled |
+
+The host relays the rest: the other changes, the carrier's webhook, and these reads.
 
 1. `GET /account/sales/channel-picks/ready`.
 2. `GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
 3. `GET /operations/accounts/{accountId}/unshipped-orders` and
    `GET /operations/accounts/{accountId}/seller-shipping-support`.
 
-A test names them and fails when the TypeScript gains a read that is in neither list.
+A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
 
 ## Who may read what
 
@@ -52,6 +71,31 @@ A test names them and fails when the TypeScript gains a read that is in neither 
 
 A test compares the columns kept from a buyer with those the TypeScript names.
 
+## How a shipment is changed
+
+1. A change needs an `Idempotency-Key`, a lower-case UUIDv4, and `fulfillment.manage`. The key is looked
+   at first, then who asks, then the body.
+2. The shipment must be the caller's own. A shipment of another seller or tenant, and one that does not
+   exist, are refused in the same words.
+3. What the shipment is by now is read from its own events, so a change does not wait for its page to be up to date.
+   The answer names what to wait for before the page is read.
+4. The change and a receipt of its key are stored together or not at all. The same request with the same key
+   is answered from the receipt and changes nothing. The key with another request is refused.
+5. A change that is already so stores the receipt alone and tells the version there is. One the shipment's
+   state does not allow is refused for good: its key is told the same the next time.
+6. When another writer is first, the change is decided again from what is stored then, three times in all.
+   After that it is told as a failure on our side, and may be sent again with its key.
+7. A shipment is not sent while Stripe reviews its payment. That and its page are looked at before the
+   receipt, so a request that was carried out is refused when it is repeated during a later review.
+8. A seller cancels only a shipment that is being packed or needs a label, and only after its order was
+   cancelled. That is looked at before the receipt too, so the same cancellation sent again is refused.
+9. While an order group holds a shipment, it is not started, packed, held up or cancelled. The caller is asked
+   to try again, and no receipt is stored.
+10. A label that is typed in is always refused, because the request has no field for what it cost.
+
+What other contexts do about a change follows from its event alone, so it does not depend on which host
+stored it.
+
 ## Database access
 
 The host reads `DATABASE_URL_FULFILLMENT` and `DATABASE_URL_ORDERING`, besides what every context needs.
@@ -68,6 +112,12 @@ needs `SELECT` on:
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams` and
    `event_subscription_checkpoints`.
+
+For the changes it needs besides:
+
+1. `SELECT` on `fulfillment_payment_fraud_review_holds`.
+2. `INSERT` on `event_store_events`, and `INSERT` and `UPDATE` on `event_store_streams`.
+3. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -105,6 +155,18 @@ needs `SELECT` on:
     for the shipments alone. The TypeScript API waits for the same ones where
     `Chase-Sets-Read-Target-Context` names Fulfillment, and otherwise for those of the context it names, or
     of others under the prefix.
+
+Of a change:
+
+1. Whatever a change is refused for, once its body is read, is 400 `validation_failed`. The words tell the
+   caller why, or that it failed on our side. The log has the cause then.
+2. A body that is no JSON is 500 for `pack`, `label` and `exception`, as in the TypeScript. For a line and a
+   return it is an empty object. `null` is 500 for a line. The other four do not look at a body.
+3. JSON that holds half of a surrogate pair, or a number too large for a double, is refused for a line and a
+   return. The TypeScript reads it. Taking it for an empty object would clear the line.
+4. A history nobody writes, such as a shipment without lines, is told as a failure on our side. The TypeScript
+   repeats the rule that was broken.
+5. A body of more than the host's limit is 413.
 
 ## Proof
 
