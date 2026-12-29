@@ -30,8 +30,8 @@ A test reads the TypeScript routes and fails when one is neither served nor in t
 
 1. The page of the case tells which history is its own. What the case is by now is read from that history,
    so a change does not wait for the page.
-2. A follow-up is asked for once, of a case that someone took up and did not close, or find to be a duplicate,
-   spam or redacted. The customer must have agreed to exactly the `consentVersion` the caller names. It goes to
+2. A follow-up is asked for once, of a case that someone took up. One that is closed, or was found to be a
+   duplicate, spam or redacted, is refused. The customer must have agreed to exactly the `consentVersion` the caller names. It goes to
    the account that answered, by `web` unless `channel` says `email`, `sms` or `rcs`.
 3. Only a closed case is opened again. A second event in the same transaction asks someone to look at it.
 4. There is no key to send with a change. Whoever lost the answer may ask again: a change that was stored is

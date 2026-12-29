@@ -74,7 +74,10 @@ const tokens =
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const hour = 60 * 60 * 1_000;
 const month = 30 * 24 * hour;
-/** How far ahead of its writing a time may lie: a feedback case is due after four hours or two days. */
+/**
+ * How far ahead of its writing a time may lie, on both sides alike: a feedback case is due after four hours
+ * or two days. A time that only one side puts ahead still differs, because the two may not be `apart`.
+ */
 const ahead = [0, 4 * hour, 2 * 24 * hour, month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
