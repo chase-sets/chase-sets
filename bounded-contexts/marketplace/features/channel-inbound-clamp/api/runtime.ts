@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { assertPgCommitted, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { chunkItems } from "@chase-sets/platform-runtime/bulk-append-lane";
 import type { MarketplaceListingServices } from "../../listings/api/runtime";
 import {
   MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS,
@@ -12,10 +13,10 @@ import {
   type MarketplaceChannelInboundClampResult,
 } from "../domain/contracts";
 
-type Candidate = Readonly<{
+/** A Listing of an item in the run, with what the clamp's own records say about its current version. */
+type ItemListing = Readonly<{
   listingId: string;
   inventoryItemId: string;
-  status: string;
   streamVersion: number;
   updatedAt: string;
   clampState: "pending" | "engaged" | "recovery" | null;
@@ -24,6 +25,10 @@ type Candidate = Readonly<{
   sharedObservedStreamVersion: number | null;
   sharedPausedStreamVersion: number | null;
 }>;
+
+const LISTING_STREAM_PREFIX = "marketplace.listing-";
+/** How many Listing streams are read at once. */
+const STREAM_READ_BATCH_SIZE = 25;
 
 /** The clamp writes only through keyed Listing commands and decides only from complete Listing streams. */
 export type MarketplaceChannelInboundClampListings = Pick<
@@ -75,9 +80,9 @@ async function engage(
   context: EventStoreContext,
 ): Promise<MarketplaceChannelInboundClampResult> {
   validateInput(input);
-  const { candidates, requestedListingCount, affectedListingCount } = await readCandidates(pool, input);
+  const { candidates, unreadableListingIds, offSaleVersions } = await readCandidates(pool, listings, input);
   let clampedListingCount = 0;
-  const recoveryListingIds = new Set<string>();
+  const recoveryListingIds = new Set<string>(unreadableListingIds);
 
   for (const candidate of candidates) {
     if (candidate.clampState === "recovery") {
@@ -144,19 +149,14 @@ async function engage(
     clampedListingCount += 1;
   }
 
-  const current = await countCurrentCoverage(
-    pool,
-    input,
-    candidates.map((candidate) => candidate.inventoryItemId),
+  const recoveryListingCount = Math.max(
+    recoveryListingIds.size,
+    await countUnownedListings(pool, listings, input, offSaleVersions),
   );
-  const recoveryListingCount =
-    current.unowned > 0 || current.covered !== affectedListingCount
-      ? Math.max(recoveryListingIds.size, current.unowned, Math.abs(current.covered - affectedListingCount), 1)
-      : recoveryListingIds.size;
   return {
     kind: recoveryListingCount === 0 ? "engaged" : "recovery",
-    requestedListingCount,
-    affectedListingCount,
+    requestedListingCount: input.listingIds.length,
+    affectedListingCount: candidates.length + unreadableListingIds.length,
     clampedListingCount,
     recoveryListingCount,
   };
@@ -375,39 +375,101 @@ async function settlePending(
 
 async function readCandidates(
   pool: PgTransactionalPool,
+  listings: MarketplaceChannelInboundClampListings,
   input: MarketplaceChannelInboundClampInput,
 ): Promise<
-  Readonly<{ candidates: readonly Candidate[]; requestedListingCount: number; affectedListingCount: number }>
+  Readonly<{
+    candidates: readonly ItemListing[];
+    /** They may be on sale, so the run is not done until they are read. */
+    unreadableListingIds: readonly string[];
+    offSaleVersions: ReadonlyMap<string, number>;
+  }>
 > {
+  const itemListings = await readItemListings(pool, input);
+  const candidates: ItemListing[] = [];
+  const unreadableListingIds: string[] = [];
+  const offSaleVersions = new Map<string, number>();
+  for (const batch of chunkItems(itemListings, STREAM_READ_BATCH_SIZE)) {
+    const read = await Promise.all(
+      batch.map(async (listing) => {
+        // The clamp's own record says what to do with these.
+        const held = listing.clampState !== null || listing.sharedPausedStreamVersion !== null;
+        return { listing, sale: held ? null : await readSale(listings, input.accountId, listing.listingId) };
+      }),
+    );
+    for (const { listing, sale } of read) {
+      if (sale === null) candidates.push(listing);
+      else if (sale.kind === "on-sale") candidates.push({ ...listing, streamVersion: sale.version });
+      else if (sale.kind === "off-sale") offSaleVersions.set(listing.listingId, sale.version);
+      else unreadableListingIds.push(listing.listingId);
+    }
+  }
+  return { candidates, unreadableListingIds, offSaleVersions };
+}
+
+/** Whether a Listing is on sale, from its complete stream alone. */
+async function readSale(
+  listings: MarketplaceChannelInboundClampListings,
+  accountId: string,
+  listingId: string,
+): Promise<Readonly<{ kind: "on-sale" | "off-sale"; version: number }> | Readonly<{ kind: "unreadable" }>> {
+  try {
+    const listing = await listings.readAuthoritativeListing({ accountId, listingId });
+    if (listing.kind !== "present") return { kind: "unreadable" };
+    return { kind: listing.state.status === "active" ? "on-sale" : "off-sale", version: listing.version };
+  } catch {
+    return { kind: "unreadable" };
+  }
+}
+
+/**
+ * Every Listing the account ever created for the items of the requested ones. Membership comes from the creations
+ * and versions from the streams, never from the Listing pages: those are a projection, and while it is rebuilt a
+ * Listing on sale is missing there or shows an old status.
+ */
+async function readItemListings(
+  pool: PgTransactionalPool,
+  input: MarketplaceChannelInboundClampInput,
+): Promise<readonly ItemListing[]> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const inventoryItemIds = await assertRequestedListings(client, input);
-    const count = await client.query<{ total: string | number }>(
-      `SELECT count(*) AS total
-         FROM marketplace_listing_pages AS listing
-         JOIN event_store_streams AS stream ON stream.stream_id='marketplace.listing-' || listing.listing_id
-        WHERE listing.account_id=$1 AND listing.inventory_item_id = ANY($2::text[])
-          AND (listing.status='active' OR EXISTS (
-            SELECT 1 FROM marketplace_channel_inbound_clamps AS clamp
-             WHERE clamp.account_id=$1 AND clamp.listing_id=listing.listing_id
-               AND ((clamp.connection_id=$3 AND clamp.run_id=$4
-                     AND clamp.state IN ('pending','engaged','recovery'))
-                 OR (clamp.state='engaged' AND clamp.paused_stream_version=stream.current_version))
-          ))`,
-      [input.accountId, inventoryItemIds, input.connectionId, input.runId],
+    const requested = await client.query<{ inventory_item_id: string | null }>(
+      `SELECT DISTINCT stream_id,payload->>'inventoryItemId' AS inventory_item_id
+         FROM event_store_events
+        WHERE event_type='marketplace.listing.created' AND payload->>'accountId'=$1
+          AND stream_id = ANY($2::text[])`,
+      [input.accountId, input.listingIds.map((listingId) => `${LISTING_STREAM_PREFIX}${listingId}`)],
     );
-    const affectedListingCount = toNonNegativeInteger(count.rows[0]?.total);
-    if (affectedListingCount > MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS) {
+    const inventoryItemIds = new Set<string>();
+    for (const row of requested.rows) if (row.inventory_item_id) inventoryItemIds.add(row.inventory_item_id);
+    if (
+      requested.rows.length !== input.listingIds.length ||
+      requested.rows.some(({ inventory_item_id: inventoryItemId }) => !inventoryItemId)
+    ) {
+      throw new MarketplaceChannelInboundClampError("listing-membership-incomplete");
+    }
+    const itemByListing = new Map<string, string>();
+    for (const batch of chunkItems([...inventoryItemIds].sort(), MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE)) {
+      // The item condition is the one `marketplace_listing_created_item_idx` serves.
+      const created = await client.query<{ stream_id: string; inventory_item_id: string }>(
+        `SELECT stream_id,payload->>'inventoryItemId' AS inventory_item_id
+           FROM event_store_events
+          WHERE event_type='marketplace.listing.created' AND payload->>'accountId'=$1
+            AND starts_with(stream_id,'${LISTING_STREAM_PREFIX}')
+            AND payload->'inventoryItemId' = ANY($2::jsonb[])`,
+        [input.accountId, batch.map((inventoryItemId) => JSON.stringify(inventoryItemId))],
+      );
+      for (const row of created.rows)
+        itemByListing.set(row.stream_id.slice(LISTING_STREAM_PREFIX.length), row.inventory_item_id);
+    }
+    if (itemByListing.size > MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS) {
       throw new MarketplaceChannelInboundClampError("listing-cap-exceeded");
     }
-    const candidates: Candidate[] = [];
-    let cursor = "";
-    for (;;) {
-      const page = await client.query<{
+    const itemListings: ItemListing[] = [];
+    for (const batch of chunkItems([...itemByListing.keys()].sort(), MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE)) {
+      const current = await client.query<{
         listing_id: string;
-        inventory_item_id: string;
-        status: string;
         current_version: string | number;
         updated_at: string | Date;
         clamp_state: "pending" | "engaged" | "recovery" | null;
@@ -416,13 +478,12 @@ async function readCandidates(
         shared_observed_stream_version: string | number | null;
         shared_paused_stream_version: string | number | null;
       }>(
-        `SELECT listing.listing_id,listing.inventory_item_id,listing.status,stream.current_version,
-                listing.updated_at,clamp.state AS clamp_state,clamp.observed_stream_version,
-                clamp.paused_stream_version,
+        `SELECT listing.listing_id,stream.current_version,stream.updated_at,
+                clamp.state AS clamp_state,clamp.observed_stream_version,clamp.paused_stream_version,
                 shared.observed_stream_version AS shared_observed_stream_version,
                 shared.paused_stream_version AS shared_paused_stream_version
-           FROM marketplace_listing_pages AS listing
-           JOIN event_store_streams AS stream ON stream.stream_id='marketplace.listing-' || listing.listing_id
+           FROM unnest($2::text[]) AS listing (listing_id)
+           JOIN event_store_streams AS stream ON stream.stream_id='${LISTING_STREAM_PREFIX}' || listing.listing_id
            LEFT JOIN marketplace_channel_inbound_clamps AS clamp
             ON clamp.account_id=$1 AND clamp.connection_id=$3 AND clamp.run_id=$4
             AND clamp.listing_id=listing.listing_id AND clamp.state IN ('pending','engaged','recovery')
@@ -434,41 +495,28 @@ async function readCandidates(
               ORDER BY owner.connection_id,owner.run_id
               LIMIT 1
            ) AS shared ON true
-          WHERE listing.account_id=$1 AND listing.inventory_item_id = ANY($2::text[])
-            AND (listing.status='active' OR clamp.listing_id IS NOT NULL OR shared.paused_stream_version IS NOT NULL)
-            AND listing.listing_id > $5
-          ORDER BY listing.listing_id
-          LIMIT ${MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE}`,
-        [input.accountId, inventoryItemIds, input.connectionId, input.runId, cursor],
+          ORDER BY listing.listing_id`,
+        [input.accountId, batch, input.connectionId, input.runId],
       );
-      for (const row of page.rows) {
-        candidates.push({
+      if (current.rows.length !== batch.length) {
+        throw new MarketplaceChannelInboundClampError("listing-membership-incomplete");
+      }
+      for (const row of current.rows) {
+        itemListings.push({
           listingId: row.listing_id,
-          inventoryItemId: row.inventory_item_id,
-          status: row.status,
+          inventoryItemId: itemByListing.get(row.listing_id)!,
           streamVersion: toPositiveInteger(row.current_version),
           updatedAt: instant(row.updated_at),
           clampState: row.clamp_state,
-          observedStreamVersion:
-            row.observed_stream_version === null ? null : toPositiveInteger(row.observed_stream_version),
-          pausedStreamVersion: row.paused_stream_version === null ? null : toPositiveInteger(row.paused_stream_version),
-          sharedObservedStreamVersion:
-            row.shared_observed_stream_version === null ? null : toPositiveInteger(row.shared_observed_stream_version),
-          sharedPausedStreamVersion:
-            row.shared_paused_stream_version === null ? null : toPositiveInteger(row.shared_paused_stream_version),
+          observedStreamVersion: toVersion(row.observed_stream_version),
+          pausedStreamVersion: toVersion(row.paused_stream_version),
+          sharedObservedStreamVersion: toVersion(row.shared_observed_stream_version),
+          sharedPausedStreamVersion: toVersion(row.shared_paused_stream_version),
         });
       }
-      if (page.rows.length < MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE) break;
-      cursor = page.rows.at(-1)?.listing_id ?? "";
-      if (candidates.length >= MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS) {
-        throw new MarketplaceChannelInboundClampError("listing-cap-exceeded");
-      }
-    }
-    if (candidates.length !== affectedListingCount) {
-      throw new MarketplaceChannelInboundClampError("listing-membership-incomplete");
     }
     assertPgCommitted(await client.query("COMMIT"));
-    return { candidates, requestedListingCount: input.listingIds.length, affectedListingCount };
+    return itemListings;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -480,7 +528,7 @@ async function readCandidates(
 async function insertSharedEngagedClamp(
   pool: PgQueryable,
   input: MarketplaceChannelInboundClampInput,
-  candidate: Candidate,
+  candidate: ItemListing,
 ) {
   const result = await pool.query(
     `INSERT INTO marketplace_channel_inbound_clamps
@@ -541,7 +589,7 @@ async function assertRequestedListings(db: PgQueryable, input: MarketplaceChanne
   return [...new Set(result.rows.map((row) => row.inventory_item_id))].sort();
 }
 
-async function insertPendingClamp(pool: PgQueryable, input: MarketplaceChannelInboundClampInput, candidate: Candidate) {
+async function insertPendingClamp(pool: PgQueryable, input: MarketplaceChannelInboundClampInput, candidate: ItemListing) {
   await pool.query(
     `INSERT INTO marketplace_channel_inbound_clamps
      (account_id,connection_id,run_id,listing_id,inventory_item_id,state,observed_stream_version,
@@ -591,34 +639,33 @@ async function releaseOwnership(
   return result.rowCount ?? 0;
 }
 
-async function countCurrentCoverage(
-  pool: PgQueryable,
+/**
+ * How many of the items' Listings this run neither holds paused nor knows to be off sale, read again after the
+ * pauses: a Listing may have been created or put back on sale meanwhile, or be held by another run that can end.
+ */
+async function countUnownedListings(
+  pool: PgTransactionalPool,
+  listings: MarketplaceChannelInboundClampListings,
   input: MarketplaceChannelInboundClampInput,
-  inventoryItemIds: readonly string[],
-) {
-  if (inventoryItemIds.length === 0) return { covered: 0, unowned: 0 };
-  const result = await pool.query<{ covered: string | number; unowned: string | number }>(
-    `SELECT count(*) AS covered,
-            count(*) FILTER (WHERE NOT (
-              clamp.state='engaged' AND clamp.paused_stream_version=stream.current_version
-            )) AS unowned
-       FROM marketplace_listing_pages AS listing
-       JOIN event_store_streams AS stream ON stream.stream_id='marketplace.listing-' || listing.listing_id
-       LEFT JOIN marketplace_channel_inbound_clamps AS clamp
-         ON clamp.account_id=$1 AND clamp.connection_id=$3 AND clamp.run_id=$4
-        AND clamp.listing_id=listing.listing_id AND clamp.state='engaged'
-      WHERE listing.account_id=$1 AND listing.inventory_item_id = ANY($2::text[])
-        AND (listing.status='active' OR clamp.listing_id IS NOT NULL OR EXISTS (
-          SELECT 1 FROM marketplace_channel_inbound_clamps AS owner
-           WHERE owner.account_id=$1 AND owner.listing_id=listing.listing_id
-             AND owner.state='engaged' AND owner.paused_stream_version=stream.current_version
-        ))`,
-    [input.accountId, [...new Set(inventoryItemIds)], input.connectionId, input.runId],
+  offSaleVersions: ReadonlyMap<string, number>,
+): Promise<number> {
+  const unowned = (await readItemListings(pool, input)).filter(
+    (listing) =>
+      !(listing.clampState === "engaged" && listing.pausedStreamVersion === listing.streamVersion) &&
+      offSaleVersions.get(listing.listingId) !== listing.streamVersion,
   );
-  return {
-    covered: toNonNegativeInteger(result.rows[0]?.covered),
-    unowned: toNonNegativeInteger(result.rows[0]?.unowned),
-  };
+  let count = 0;
+  for (const batch of chunkItems(unowned, STREAM_READ_BATCH_SIZE)) {
+    const offSale = await Promise.all(
+      batch.map(
+        async (listing) =>
+          listing.sharedPausedStreamVersion === null &&
+          (await readSale(listings, input.accountId, listing.listingId)).kind === "off-sale",
+      ),
+    );
+    count += offSale.filter((proven) => !proven).length;
+  }
+  return count;
 }
 
 function validateInput(value: MarketplaceChannelInboundClampInput) {
@@ -654,6 +701,10 @@ function toPositiveInteger(value: string | number): number {
     throw new MarketplaceChannelInboundClampError("listing-membership-unsafe");
   }
   return parsed;
+}
+
+function toVersion(value: string | number | null): number | null {
+  return value === null ? null : toPositiveInteger(value);
 }
 
 function toNonNegativeInteger(value: string | number | undefined): number {

@@ -11,7 +11,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
-import type { CreateListingCommand, PublishListingCommand } from "../../listings/domain/domain";
+import type { CreateListingCommand, MarketplaceListingCommand, PublishListingCommand } from "../../listings/domain/domain";
 import { buildMarketplaceListingProjectionHandlers } from "../../listings/read-model/projection";
 import { createMarketplaceChannelInboundClampRuntime } from "../api/runtime";
 
@@ -143,7 +143,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
     await seedActiveListing(pools.marketplace, services, "lst_seller_paused", "itm_shared");
     await seedActiveListing(pools.marketplace, services, "lst_other_item", "itm_other");
-    await services.listings.pauseListing({ accountId: "acc_seller", listingId: "lst_seller_paused" }, context);
+    await commandListing(pools.marketplace, services, "lst_seller_paused", { type: "PauseListing", reason: "seller" });
     const pausedVersion = await streamVersion(pools.marketplace, "lst_seller_paused");
 
     await expect(services.channelInboundClamp.engage(rebuildRun, context)).resolves.toMatchObject({
@@ -193,7 +193,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
       await seedActiveListing(pools.marketplace, services, "lst_requested", "itm_shared");
       if (change === "put back on sale") {
         await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
-        await services.listings.pauseListing({ accountId: "acc_seller", listingId: "lst_sibling" }, context);
+        await commandListing(pools.marketplace, services, "lst_sibling", { type: "PauseListing", reason: "seller" });
       }
       let changed = false;
       const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
@@ -202,9 +202,8 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
           const paused = await services.listings.pauseListing(params, eventContext);
           if (!changed) {
             changed = true;
-            if (change === "created")
-              await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
-            else await services.listings.publishListing({ accountId: "acc_seller", listingId: "lst_sibling" }, context);
+            if (change === "created") await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
+            else await commandListing(pools.marketplace, services, "lst_sibling", publishListingCommand);
           }
           return paused;
         },
@@ -538,6 +537,17 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
          FROM generate_series(0,250) AS value`,
     );
     await pools.marketplace.query(
+      `INSERT INTO event_store_events
+       (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,
+        occurred_at,recorded_at,performed_by_user_id,for_account_id)
+       SELECT 'created-' || value,'marketplace.listing-listing-' || lpad(value::text,4,'0'),1,
+              'tnt_test','marketplace','listing','marketplace.listing.created',
+              jsonb_build_object('listingId','listing-' || lpad(value::text,4,'0'),'accountId','acc_seller',
+                                 'inventoryItemId','itm_paged'),
+              now(),now(),'usr_test','acc_seller'
+         FROM generate_series(0,250) AS value`,
+    );
+    await pools.marketplace.query(
       `INSERT INTO marketplace_listing_pages
        (listing_id,account_id,inventory_item_id,catalog_catalog_item_id,product_id,price_amount,
         price_currency_code,listing_stream_version,marketplace_sales_fee_unit_amount,seller_net_unit_amount,
@@ -706,6 +716,20 @@ async function seedActiveListing(
      VALUES ($1,$2,$3,'cat_test','cat_test::','10.00','USD',$4,'1.00','9.00','fee_test',1,$5,'active',now())`,
     [listingId, accountId, inventoryItemId, published.version, JSON.stringify(evidenceRequirements)],
   );
+}
+
+async function commandListing(
+  pool: PgTransactionalPool,
+  services: ReturnType<typeof createMarketplaceServices>,
+  listingId: string,
+  command: MarketplaceListingCommand,
+) {
+  await services.listings.commandHandler({
+    streamId: `marketplace.listing-${listingId}`,
+    expectedVersion: await streamVersion(pool, listingId),
+    command,
+    context,
+  });
 }
 
 async function streamVersion(pool: PgTransactionalPool, listingId: string) {

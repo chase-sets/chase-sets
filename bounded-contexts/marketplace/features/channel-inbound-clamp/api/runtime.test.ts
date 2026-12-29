@@ -26,8 +26,8 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     expect(database.query).not.toHaveBeenCalled();
   });
 
-  it("fails closed when the independently counted membership drifts from the paged candidates", async () => {
-    const client = queryClient({ total: 2, pages: [candidateRows(1)] });
+  it("fails closed when a created Listing of the item has no stream", async () => {
+    const client = queryClient({ created: 2, rows: candidateRows(1) });
     const listings = unreachableListings();
     const runtime = createMarketplaceChannelInboundClampRuntime(pool(client) as never, listings);
 
@@ -38,16 +38,10 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
     expect(listings.pauseListing).not.toHaveBeenCalled();
   });
 
-  it("pages across the 250-row keyset boundary and requires current ownership for every counted Listing", async () => {
+  it("reads across the 250-Listing batch boundary and requires current ownership for every counted Listing", async () => {
     const rows = candidateRows(251, { clampState: "engaged", pausedStreamVersion: 2 });
-    const client = queryClient({ total: 251, pages: [rows.slice(0, 250), rows.slice(250)] });
+    const client = queryClient({ created: 251, rows });
     const database = pool(client);
-    database.query.mockImplementation(async (sql: string) => {
-      if (sql.includes("SELECT count(*) AS covered")) {
-        return { rows: [{ covered: 251, unowned: 0 }] };
-      }
-      throw new Error(`Unexpected outer query: ${sql}`);
-    });
     const listings = {
       pauseListing: vi.fn(),
       publishListing: vi.fn(),
@@ -66,7 +60,9 @@ describe("marketplace-channel-inbound-clamp membership reconciliation", () => {
       clampedListingCount: 251,
       recoveryListingCount: 0,
     });
-    expect(client.pageCursors).toEqual(["", "listing-0249"]);
+    // Once to decide, and once more after the pauses.
+    expect(client.batchSizes).toEqual([250, 1, 250, 1]);
+    expect(database.query).not.toHaveBeenCalled();
     expect(listings.pauseListing).not.toHaveBeenCalled();
     expect(listings.readAuthoritativeListing).toHaveBeenCalledTimes(251);
   });
@@ -335,16 +331,13 @@ function clampWorld() {
     trip(transition ? `SET state='${transition}'` : "query");
     const live = row !== null && ["pending", "engaged", "recovery"].includes(row.state) ? row : null;
     if (sql.includes("WITH requested AS")) return { rows: [{ listing_id: LISTING, inventory_item_id: "inventory-1" }] };
-    if (sql.includes("SELECT count(*) AS total"))
-      return { rows: [{ total: stream.status === "active" || live !== null ? 1 : 0 }] };
+    if (sql.includes("event_type='marketplace.listing.created'"))
+      return { rows: [{ stream_id: `marketplace.listing-${LISTING}`, inventory_item_id: "inventory-1" }] };
     if (sql.includes("shared.observed_stream_version")) {
-      if (parameters[4] !== "" || !(stream.status === "active" || live !== null)) return { rows: [] };
       return {
         rows: [
           {
             listing_id: LISTING,
-            inventory_item_id: "inventory-1",
-            status: stream.status,
             current_version: stream.version,
             updated_at: "2026-09-10T12:00:00.000Z",
             clamp_state: live?.state ?? null,
@@ -382,10 +375,6 @@ function clampWorld() {
       if (row?.state !== "engaged" || row.paused !== parameters[4]) return { rows: [], rowCount: 0 };
       row = { ...row, state: "released", paused: null };
       return { rows: [], rowCount: 1 };
-    }
-    if (sql.includes("SELECT count(*) AS covered")) {
-      const owned = row?.state === "engaged" && row.paused === stream.version;
-      return { rows: [{ covered: 1, unowned: owned ? 0 : 1 }] };
     }
     if (sql.includes("SELECT listing_id,observed_stream_version,paused_stream_version")) {
       const held = row?.state === "engaged" || row?.state === "pending";
@@ -449,8 +438,6 @@ function candidateRows(
 ) {
   return Array.from({ length: count }, (_, index) => ({
     listing_id: `listing-${String(index).padStart(4, "0")}`,
-    inventory_item_id: "inventory-shared",
-    status: overrides.clampState ? "paused" : "active",
     current_version: overrides.pausedStreamVersion ?? 1,
     updated_at: "2026-09-10T12:00:00.000Z",
     clamp_state: overrides.clampState ?? null,
@@ -461,20 +448,26 @@ function candidateRows(
   }));
 }
 
-function queryClient(options: Readonly<{ total: number; pages: readonly (readonly unknown[])[] }>) {
-  let page = 0;
-  const pageCursors: string[] = [];
+function queryClient(options: Readonly<{ created: number; rows: ReturnType<typeof candidateRows> }>) {
+  const batchSizes: number[] = [];
   return {
-    pageCursors,
+    batchSizes,
     query: vi.fn(async (sql: string, parameters?: readonly unknown[]) => {
       if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") return { rows: [] };
-      if (sql.includes("WITH requested AS")) {
-        return { rows: [{ listing_id: "listing-requested", inventory_item_id: "inventory-shared" }] };
+      if (sql.includes("SELECT DISTINCT stream_id"))
+        return { rows: [{ stream_id: "marketplace.listing-listing-requested", inventory_item_id: "inventory-shared" }] };
+      if (sql.includes("event_type='marketplace.listing.created'")) {
+        return {
+          rows: Array.from({ length: options.created }, (_, index) => ({
+            stream_id: `marketplace.listing-listing-${String(index).padStart(4, "0")}`,
+            inventory_item_id: "inventory-shared",
+          })),
+        };
       }
-      if (sql.includes("SELECT count(*) AS total")) return { rows: [{ total: options.total }] };
       if (sql.includes("shared.observed_stream_version")) {
-        pageCursors.push(String(parameters?.[4] ?? ""));
-        return { rows: options.pages[page++] ?? [] };
+        const listingIds = parameters?.[1] as readonly string[];
+        batchSizes.push(listingIds.length);
+        return { rows: options.rows.filter((row) => listingIds.includes(row.listing_id)) };
       }
       throw new Error(`Unexpected transaction query: ${sql}`);
     }),
