@@ -14,6 +14,7 @@ use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
     Base, CATALOG_BASE, ENVIRONMENT, PHOTO_BASE, PHOTO_STORAGE, PROFILE,
 };
+use chase_sets_policy_documents as policies;
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -57,6 +58,8 @@ const GATE: &str = "/api/marketplace/listing-gate-policy";
 const GATE_ONE: &str = "/api/marketplace/listing-gate-policy/{id}";
 
 const EVIDENCE: &str = "/api/marketplace/listing-evidence-policy";
+const DRAFTS: &str = "/api/marketplace/listing-evidence-policy/drafts";
+const ROLLBACK: &str = "/api/marketplace/listing-evidence-policy/documents/{id}/rollback-draft";
 const SELECTORS: &str = "/api/marketplace/listing-evidence-policy/selectors";
 
 const PAGES: Waits = Waits::On(&["marketplace-listing-projection"]);
@@ -108,13 +111,39 @@ const fn unlisted_read(path: &'static str) -> Rule {
     permitted(path, LISTINGS_VIEW, refusals, Waits::All)
 }
 
+const OPERATORS: Refusals = Refusals {
+    signed_out: Some("Authentication is required."),
+    forbidden: Some("You do not have permission to manage Listing Evidence Policy."),
+};
+
 /// A read of an operator's.
 const fn operator_read(path: &'static str, waits: Waits) -> Rule {
-    let refusals = Refusals {
-        signed_out: Some("Authentication is required."),
-        forbidden: Some("You do not have permission to manage Listing Evidence Policy."),
-    };
-    permitted(path, "listing-evidence-policy.view", refusals, waits)
+    permitted(path, "listing-evidence-policy.view", OPERATORS, waits)
+}
+
+/// A new draft of the policy of evidence.
+const fn draft(path: &'static str) -> Rule {
+    change(Method::POST, path, "listing-evidence-policy.draft", OPERATORS)
+}
+
+/// A change of how many drafts and photos a listing may have.
+const fn gate_change(method: Method, path: &'static str) -> Rule {
+    change(method, path, "platform-policy.manage", WORDS)
+}
+
+const fn change(
+    method: Method,
+    path: &'static str,
+    permission: &'static str,
+    refusals: Refusals,
+) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission(permission),
+        refusals,
+        waits: Waits::None,
+    }
 }
 
 /// A read of offers.
@@ -129,13 +158,7 @@ const fn review_read(path: &'static str, waits: Waits) -> Rule {
 
 /// Writing a review, or in one.
 const fn review_write(path: &'static str) -> Rule {
-    Rule {
-        method: Method::POST,
-        path,
-        access: Access::Permission("reputation.manage"),
-        refusals: WORDS,
-        waits: Waits::None,
-    }
+    change(Method::POST, path, "reputation.manage", WORDS)
 }
 
 /// Reporting a review, which every account may.
@@ -260,11 +283,15 @@ pub static CONTEXT: Context = Context {
             unlisted_read(UNLISTED_ITEMS),
             policy_read(GATE),
             policy_read(GATE_ONE),
+            gate_change(Method::POST, GATE),
+            gate_change(Method::PUT, GATE_ONE),
             operator_read(
                 EVIDENCE,
                 Waits::On(&["platform-policy-document-projection"]),
             ),
             operator_read(SELECTORS, Waits::All),
+            draft(DRAFTS),
+            draft(ROLLBACK),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -357,6 +384,9 @@ impl Routes {
         let (db, query, photos) = (&self.db, &call.query, self.photos.as_ref());
         let named = |name| call.params.get(name);
         match rule.path {
+            GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
+                return self.decide(rule, call).await;
+            }
             SUMMARY => return public::summary(db, named("productId")).await,
             OFFERED => return public::listings(db, photos, named("productId"), query).await,
             RATED => return reviews::summary(db, named("accountId")).await,
@@ -407,6 +437,20 @@ impl Routes {
             GATE_ONE => gate::single(db, named("id")).await,
             EVIDENCE => evidence_policy::overview(db).await,
             SELECTORS => evidence_policy::selectors(db).await,
+            _ => Err(unhandled()),
+        }
+    }
+
+    /// What an operator changes of the policies.
+    async fn decide(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let maker = policies::Maker::new(caller, call.trace.clone(), call.commits.clone());
+        let (db, maker, id) = (&self.db, &maker.named(NAME), call.params.get("id"));
+        match rule.path {
+            GATE => gate::change(db, maker, None, call.body).await,
+            GATE_ONE => gate::change(db, maker, Some(id), call.body).await,
+            DRAFTS => evidence_policy::draft(db, maker, call.body).await,
+            ROLLBACK => evidence_policy::rollback(db, maker, id).await,
             _ => Err(unhandled()),
         }
     }
@@ -531,7 +575,7 @@ mod tests {
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
                 // Nobody has said anything yet.
-                SUBMIT | UPDATE | REPLY | REPORT => {
+                SUBMIT | UPDATE | REPLY | REPORT | DRAFTS => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

@@ -167,7 +167,7 @@ pub struct Snapshot {
 /// `localeCompare`'s order over the characters ids and member names are made
 /// of: punctuation, digits, then letters, and lower case before upper only
 /// where nothing else differs. `None` for any other character.
-fn collation(text: &str) -> Option<(Vec<u8>, Vec<bool>)> {
+pub fn collation(text: &str) -> Option<(Vec<u8>, Vec<bool>)> {
     let primary = |byte: u8| match byte {
         b'_' => Some(0),
         b'-' => Some(1),
@@ -207,7 +207,7 @@ fn plain(text: &str) -> bool {
 }
 
 /// `tryMoneyToCents`.
-fn cents(amount: &str) -> Option<u64> {
+pub fn cents(amount: &str) -> Option<u64> {
     let (whole, fraction) = match js::trim(amount).split_once('.') {
         Some((whole, fraction)) if (1..=2).contains(&fraction.len()) => (whole, fraction),
         Some(_) => return None,

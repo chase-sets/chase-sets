@@ -17,7 +17,8 @@ A context brings:
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.
 3. The event is stored after the version that was read. When another writer was first, the change is refused.
-4. The next read is told which event to wait for, under `platform-policy`.
+4. The next read is told which event to wait for, under `platform-policy`, or under the name of the context where
+   its `Maker` is `named`, as the TypeScript does with `commitSourceContextName`.
 
 `Document`, `Maker`, `history` and `overlap` are open to a context that stores something besides, as Commercial
 Terms does with its schedules and agreements.

@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, authored_text::Rejection, authoring, batches, consent, gate, listing, listings,
-    offers, public, reports, reviews, routes, unlisted,
+    CONTEXT, authored_text::Rejection, authoring, batches, consent, evidence_policy, gate,
+    listing, listings, offers, public, reports, reviews, routes, unlisted,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -57,6 +57,7 @@ const DESK_ROUTES: &str = include_str!("../../../../seller-desk/api/route.ts");
 const UNLISTED_ROUTES: &str = include_str!("../../../../unlisted-stock/api/route.ts");
 const UNLISTED: &str = include_str!("../../../../unlisted-stock/api/runtime.ts");
 const REPORT_ROUTES: &str = include_str!("../../../../reports/api/route.ts");
+const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const GATE_ROUTES: &str = include_str!("../../listing-gate-policy-route.ts");
 const GATE_POLICY: &str = include_str!("../../../domain/listing-gate-policy.ts");
 const EVIDENCE_POLICY_ROUTES: &str =
@@ -959,6 +960,72 @@ fn the_typescript_is_the_one_this_follows() {
             0x6c6d_9e25_615b_1015,
         ),
         (
+            GATE_ROUTES,
+            "function policyValueFromBody(",
+            "\n}\n",
+            0x9b3b_578a_e64f_e438,
+        ),
+        (
+            GATE_ROUTES,
+            "function documentCommandBody(",
+            "\n}\n",
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            GATE_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x1f1d_4d08_c58b_9b02,
+        ),
+        (
+            GATE_ROUTES,
+            "  app.put(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x7711_68b6_2c00_3b8f,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "function message(",
+            "\n}\n",
+            0x9557_6705_1327_3519,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/drafts\", async (c) => {",
+            "\n  });\n",
+            0x760c_20b8_cbda_2424,
+        ),
+        (
+            EVIDENCE_POLICY_ROUTES,
+            "  app.post(\"/documents/:id/rollback-draft\", async (c) => {",
+            "\n  });\n",
+            0xbfa6_afb5_6d2a_be69,
+        ),
+        (
+            POLICIES,
+            "function policyFromDocument(",
+            "\n}\n",
+            0xf6c0_9782_5c8e_f313,
+        ),
+        (
+            POLICIES,
+            "  async function getDocument(",
+            "\n  }\n",
+            0xcc7a_f21f_333b_fb21,
+        ),
+        (
+            POLICIES,
+            "  async function createDraft(",
+            "\n  }\n",
+            0x0120_8a5e_4241_978a,
+        ),
+        (
+            POLICIES,
+            "    async createRollbackDraft(",
+            "\n    },\n",
+            0x8421_1f18_9569_c227,
+        ),
+        (
             EVIDENCE_POLICY_ROUTES,
             "function requireAccess(",
             "\n}\n",
@@ -1321,7 +1388,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 53] = [
+const LEFT_CHANGES: [&str; 49] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
     "POST /account/offers/submitted/bulk",
@@ -1366,13 +1433,9 @@ const LEFT_CHANGES: [&str; 53] = [
     "POST /account/unlisted-stock/prices",
     "POST /account/unlisted-stock/confirm",
     "POST /listings/{id}/report",
-    "POST /listing-gate-policy",
-    "PUT /listing-gate-policy/{id}",
-    "POST /listing-evidence-policy/drafts",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
     "POST /listing-evidence-policy/drafts/{id}/activate",
-    "POST /listing-evidence-policy/documents/{id}/rollback-draft",
     "POST /listing-evidence-policy/evaluation",
     "POST /policies/offer-payment-consent/activate",
 ];
@@ -1623,6 +1686,27 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         assert_eq!(rule.waits, Waits::None, "{}", rule.path);
         let path = rule.path.strip_prefix(BASE).unwrap();
         let path = path.replace('{', ":").replace('}', "");
+        if path.contains("-policy") {
+            // Its words are those of the reads beside it.
+            let (own, routes, permission) = match path.strip_prefix("/listing-gate-policy") {
+                Some(own) => (own, GATE_ROUTES, "platform-policy.manage"),
+                None => (
+                    path.strip_prefix("/listing-evidence-policy").unwrap(),
+                    EVIDENCE_POLICY_ROUTES,
+                    "listing-evidence-policy.draft",
+                ),
+            };
+            let own = if own.is_empty() { "/" } else { own };
+            let method = rule.method.as_str().to_lowercase();
+            let handler = part(routes, &format!("app.{method}(\"{own}\", "), "\n  });\n");
+            let asks = format!("requireAccess(c, \"{permission}\")");
+            assert_eq!(handler.matches(&asks).count(), 1, "{path}");
+            assert_eq!(rule.access, Access::Permission(permission), "{path}");
+            let root = format!("{BASE}/{}", path.split('/').nth(1).unwrap());
+            let read = reads().find(|read| read.path == root);
+            assert_eq!(rule.refusals, read.unwrap().refusals, "{path}");
+            continue;
+        }
         if path == "/reviews/:id/report" {
             let handler = part(
                 REPORT_ROUTES,
@@ -1656,9 +1740,25 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 5);
+    assert_eq!(count, 9);
 }
 
+/// What a document of each policy says of its values, and what its changes are refused with.
+#[test]
+fn the_policies_are_declared_in_the_same_words() {
+    for (source, policy) in [(GATE_POLICY, gate::POLICY), (POLICY, evidence_policy::POLICY)] {
+        let declared = part(source, "= definePolicy({", "\n});");
+        let summary = format!("schemaSummary:\n    \"{}\",", policy.schema);
+        assert_eq!(declared.matches(&summary).count(), 1, "{}", policy.key);
+        let context = format!("contextName: \"{}\",", policy.context);
+        assert_eq!(declared.matches(&context).count(), 1, "{}", policy.key);
+    }
+    for told in [evidence_policy::MISSING, evidence_policy::NOT_ACTIVE] {
+        assert_eq!(POLICIES.matches(&format!("\"{told}\"")).count(), 1, "{told}");
+    }
+    let service = "createPolicyRuntime({ eventStore, db, cache, commitSourceContextName: \"marketplace\" })";
+    assert_eq!(SERVICES.matches(service).count(), 2);
+}
 /// What is written in reviews and reported of them, by the names of the TypeScript.
 #[test]
 fn a_review_and_a_report_are_refused_in_the_same_words() {
@@ -1894,6 +1994,10 @@ fn a_caller_reads_the_same_words() {
         (
             "features.listings.api.listingGatePolicyRoute.forbidden",
             routes::FORBIDDEN,
+        ),
+        (
+            "features.listings.api.listingGatePolicyRoute.error.invalid",
+            gate::INVALID,
         ),
         (
             "features.listings.api.listingGatePolicyRoute.document.not.found",
