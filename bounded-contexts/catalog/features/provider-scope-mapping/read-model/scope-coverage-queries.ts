@@ -14,12 +14,14 @@ import type { ProviderScopeMappingConfidenceTier, ProviderScopeMappingReviewStat
 // cross-context one — it stays a plain SQL join rather than a new projection
 // group.
 //
-// Sync/settlement status is read from the existing per-provider observation
-// scope summary (`catalog_source_observation_integration_scope_summaries`,
-// m84), keyed by the accepted mapping's own provider coordinates
-// (productLineId/seriesId/setId-or-setName) — the same coalesce expressions
-// the summary table already indexes by. No new table, no new projection
-// group.
+// Sync/settlement status comes from the scope's Catalog Merge Candidates: a
+// candidate names its scope, its members are that scope's stored observations,
+// and its application says whether they became a Catalog Item. The per-provider
+// observation scope summary (`catalog_source_observation_integration_scope_summaries`,
+// m84) only fills in what no candidate holds. It cannot be the main source: it
+// is keyed by what an observation carries (an MTGJSON card its set's name) while
+// a mapping can hold the set's code, and applying a candidate does not mark its
+// observations promoted.
 // ---------------------------------------------------------------------------
 
 export type ScopeRecordSummaryRow = Readonly<{
@@ -144,37 +146,64 @@ export type ScopeObservationSyncStatus = Readonly<{
 }>;
 
 /**
- * Sync/settlement counts for one provider's coordinates within a scope,
- * read from the existing per-provider observation scope summary. Coordinates
- * mirror the coalesce(setId, setName) key the summary table already uses, so
- * this needs no new indexing.
+ * One scope's sync/settlement counts per provider key, in one read. A stored
+ * observation counts once, however many candidates hold it, and is promoted when
+ * one of them was applied. The larger of the candidates' count and the summary's
+ * wins, so observations stored before their candidates exist, or promoted without
+ * one, still show when the mapping's coordinates name them.
  */
-export async function getScopeObservationSyncStatus(
+export async function listScopeObservationSyncStatuses(
   db: PgQueryable,
-  key: Readonly<{
-    providerKey: string;
-    productLineId: string | null;
-    seriesId: string | null;
-    setIdOrName: string | null;
-  }>,
-): Promise<ScopeObservationSyncStatus> {
-  const result = await db.query<{ total_observations: string | number; promoted_observations: string | number }>(
-    `SELECT
-       COALESCE(SUM(total_observations), 0) AS total_observations,
-       COALESCE(SUM(promoted_observations), 0) AS promoted_observations
-     FROM ${sourceObservationIntegrationScopeSummaryTable}
-     WHERE provider_key = $1
-       AND COALESCE(product_line_id, '') = COALESCE($2, '')
-       AND COALESCE(series_id, '') = COALESCE($3, '')
-       AND expansion_id = COALESCE($4, '')`,
-    [key.providerKey, key.productLineId ?? "", key.seriesId ?? "", key.setIdOrName ?? ""],
+  scopeRecordId: string,
+): Promise<ReadonlyMap<string, ScopeObservationSyncStatus>> {
+  const result = await db.query<{
+    provider_key: string;
+    total_observations: string | number;
+    promoted_observations: string | number;
+  }>(
+    `WITH held AS (
+       SELECT member.provider_key,
+              COUNT(DISTINCT member.observation_id) AS total,
+              COUNT(DISTINCT member.observation_id)
+                FILTER (WHERE candidate.applied_catalog_item_id IS NOT NULL) AS promoted
+         FROM catalog_merge_candidates candidate
+         JOIN catalog_merge_candidate_observations member ON member.candidate_id = candidate.candidate_id
+        WHERE candidate.scope_record_id = $1
+        GROUP BY member.provider_key
+     ), summarized AS (
+       SELECT summary.provider_key,
+              SUM(summary.total_observations) AS total,
+              SUM(summary.promoted_observations) AS promoted
+         FROM ${sourceObservationIntegrationScopeSummaryTable} summary
+        WHERE EXISTS (
+          SELECT 1
+            FROM catalog_provider_scope_mappings mapping
+           WHERE mapping.scope_record_id = $1
+             AND mapping.review_status IN ('accepted', 'auto-accepted')
+             AND mapping.provider_key = summary.provider_key
+             AND COALESCE(mapping.product_line_id, '') = summary.product_line_id
+             AND COALESCE(mapping.series_id, '') = summary.series_id
+             AND COALESCE(mapping.set_id, mapping.set_name) = summary.expansion_id
+        )
+        GROUP BY summary.provider_key
+     )
+     SELECT provider_key,
+            GREATEST(held.total, summarized.total, 0) AS total_observations,
+            GREATEST(held.promoted, summarized.promoted, 0) AS promoted_observations
+       FROM held
+       FULL JOIN summarized USING (provider_key)`,
+    [scopeRecordId],
   );
 
-  const row = result.rows[0];
-  return {
-    totalObservations: Number(row?.total_observations ?? 0),
-    promotedObservations: Number(row?.promoted_observations ?? 0),
-  };
+  return new Map(
+    result.rows.map((row) => [
+      row.provider_key,
+      {
+        totalObservations: Number(row.total_observations),
+        promotedObservations: Number(row.promoted_observations),
+      },
+    ]),
+  );
 }
 
 function normalizePositiveInt(value: number | undefined, fallback: number): number {

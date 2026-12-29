@@ -6,6 +6,7 @@
 
 use crate::{
     Answer, Failed, Hosted, Mount, Rule, coerce,
+    handled::{self, Behind, HandledEventWaits, Requirement},
     reaction::{Following, Reaction, Seen},
 };
 use chase_sets_event_store::{Pool, Type};
@@ -13,7 +14,7 @@ use http::{HeaderMap, Method, StatusCode};
 use serde_json::{Value, json};
 use std::{
     cmp::Ordering,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -68,11 +69,24 @@ pub enum Waits {
     All,
 }
 
-/// `READ_CONSISTENCY_TIMEOUT_MS` and `READ_CONSISTENCY_POLL_INTERVAL_MS`.
+/// `READ_CONSISTENCY_TIMEOUT_MS`, `READ_CONSISTENCY_POLL_INTERVAL_MS` and
+/// `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Patience {
     pub timeout: Duration,
     pub poll: Duration,
+    /// Wait only for events a projection handles. Off, its checkpoint has to reach the receipt.
+    pub handled_events_only: bool,
+}
+
+/// How a wait went.
+#[derive(Debug, PartialEq)]
+pub struct Waited {
+    /// Whether there was anything to wait for: a receipt that names what the read depends on.
+    pub has_looked: bool,
+    /// None unless the read waited by handled events and something was behind.
+    pub handled: Option<HandledEventWaits>,
+    pub outcome: Result<(), Unfresh>,
 }
 
 /// Why a read did not go on.
@@ -117,6 +131,13 @@ impl Statuses {
             degraded: false,
         })
     }
+
+    /// Takes a later reading of a checkpoint.
+    fn advance(&mut self, checkpoint: &str, position: i64) {
+        let mut status = self.of(checkpoint);
+        status.position = position.to_string();
+        self.0.insert(checkpoint.to_owned(), status);
+    }
 }
 
 /// One projection a read waits for, as its caller is told of it.
@@ -149,13 +170,42 @@ impl Item {
     }
 }
 
-/// Returns once every projection the rule names has applied what the request's receipt names.
+/// Returns once every projection the rule names has applied what the request's receipt names. A route
+/// with limits of its own waits by those, not by the host's.
 pub async fn wait(
     mount: &Mount,
     rule: &Rule,
     headers: &HeaderMap,
     hosted: &Hosted,
     patience: Patience,
+) -> Waited {
+    let patience = patience.of(rule.path);
+    let mut waited = Waited {
+        has_looked: false,
+        handled: None,
+        outcome: Ok(()),
+    };
+    waited.outcome = until_fresh(
+        mount,
+        rule,
+        headers,
+        hosted,
+        patience,
+        &mut waited.has_looked,
+        &mut waited.handled,
+    )
+    .await;
+    waited
+}
+
+async fn until_fresh(
+    mount: &Mount,
+    rule: &Rule,
+    headers: &HeaderMap,
+    hosted: &Hosted,
+    patience: Patience,
+    has_looked: &mut bool,
+    handled: &mut Option<HandledEventWaits>,
 ) -> Result<(), Unfresh> {
     if rule.method != Method::GET || rule.waits == Waits::None {
         return Ok(());
@@ -172,14 +222,16 @@ pub async fn wait(
     if wanted.is_empty() && following.is_none() {
         return Ok(());
     }
+    *has_looked = true;
     let db = hosted.database(mount.name);
     let mut keys: Vec<&str> = wanted.iter().map(|one| one.checkpoint).collect();
     keys.extend(following.iter().flat_map(Following::checkpoints));
     keys.sort_unstable();
     keys.dedup();
     let started = Instant::now();
+    let mut requirements = BTreeMap::new();
     loop {
-        let statuses = read(&db, &keys).await.map_err(Unfresh::Failed)?;
+        let mut statuses = read(&db, &keys).await.map_err(Unfresh::Failed)?;
         let seen = match &mut following {
             Some(following) => following
                 .look(hosted, &db, &statuses)
@@ -195,7 +247,28 @@ pub async fn wait(
             )));
         }
         let mut pending = seen.reaction;
-        pending.extend(behind(&wanted, &statuses));
+        let mut late = behind(&wanted, &statuses, &requirements);
+        let count = pending.len() + late.len() + seen.readers.len();
+        if patience.handled_events_only && handled.is_none() && count > 0 {
+            // What a reaction appends comes after the receipt, which cannot say what its readers need.
+            let asked: Vec<_> = match rule.waits {
+                Waits::Through { .. } => Vec::new(),
+                _ => late.iter().map(|(at, _)| wanted[*at].behind(*at)).collect(),
+            };
+            let (found, query_failed) = handled::requirements(hosted, &db, &asked).await;
+            let is_skipped = |one: &&Requirement| one.required == one.judged;
+            *handled = Some(HandledEventWaits {
+                skipped: found.values().filter(is_skipped).count(),
+                kept_checkpoint_rule: count - found.len(),
+                query_failed,
+            });
+            for (at, one) in &found {
+                statuses.advance(wanted[*at].checkpoint, one.judged);
+            }
+            requirements = found;
+            late = behind(&wanted, &statuses, &requirements);
+        }
+        pending.extend(late.into_iter().map(|(_, item)| item));
         pending.extend(seen.readers);
         if pending.is_empty() {
             return Ok(());
@@ -213,6 +286,29 @@ struct Wanted<'a> {
     subscribed: &'static str,
     checkpoint: &'static str,
     source: &'a Source,
+}
+
+impl Wanted<'_> {
+    fn behind(&self, at: usize) -> Behind<'_> {
+        Behind {
+            at,
+            context: self.projection.context,
+            projection: self.projection.name,
+            checkpoint: self.checkpoint,
+            source: self.subscribed,
+            receipt: &self.source.position,
+        }
+    }
+
+    /// `requiredPositionFor`: the position its checkpoint has to reach.
+    fn required(&self, requirement: Option<&Requirement>, status: &Status) -> String {
+        requirement
+            .filter(|one| status.has_reached(&one.judged.to_string()))
+            .map_or_else(
+                || self.source.position.clone(),
+                |one| one.required.to_string(),
+            )
+    }
 }
 
 /// In the order the TypeScript API reports them: by projection, then as the receipt lists them.
@@ -260,16 +356,22 @@ async fn read(db: &Pool, keys: &[&str]) -> Result<Statuses, Failed> {
         .ok_or_else(|| Failed("a projection checkpoint is unreadable".into()))
 }
 
-fn behind(wanted: &[Wanted<'_>], statuses: &Statuses) -> Vec<Item> {
-    let behind = wanted.iter().filter_map(|one| {
+/// Those that have not got as far as they must, each with its place in `wanted`.
+fn behind(
+    wanted: &[Wanted<'_>],
+    statuses: &Statuses,
+    requirements: &BTreeMap<usize, Requirement>,
+) -> Vec<(usize, Item)> {
+    let behind = wanted.iter().enumerate().filter_map(|(at, one)| {
         let status = statuses.of(one.checkpoint);
-        (!status.has_reached(&one.source.position)).then(|| Item {
+        let item = Item {
             context: one.projection.context,
             projection: one.projection.name,
             source: one.subscribed,
-            required: one.source.position.clone(),
+            required: one.required(requirements.get(&at), &status),
             status,
-        })
+        };
+        (!item.status.has_reached(&item.required)).then_some((at, item))
     });
     behind.collect()
 }
@@ -531,7 +633,12 @@ mod tests {
             ("lists-page:lists:v1".to_owned(), at("11", true)),
             ("lists-names:lists:v1".to_owned(), at("12", false)),
         ]));
-        let answer = LATE.answer(&MOUNT, waits, &behind(&wanted, &statuses));
+        let none = BTreeMap::new();
+        let late = |statuses: &Statuses| -> Vec<Item> {
+            let late = behind(&wanted, statuses, &none).into_iter();
+            late.map(|(_, item)| item).collect()
+        };
+        let answer = LATE.answer(&MOUNT, waits, &late(&statuses));
         assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             answer.body["error"]["pending"],
@@ -555,9 +662,9 @@ mod tests {
         statuses
             .0
             .insert("lists-page:lists:v1".into(), at("12", true));
-        assert!(behind(&wanted, &statuses).is_empty());
+        assert!(late(&statuses).is_empty());
         // A checkpoint that was never written has applied nothing.
-        assert_eq!(behind(&wanted, &Statuses::default()).len(), 2);
+        assert_eq!(late(&Statuses::default()).len(), 2);
         for (position, degraded, state) in [
             ("11", false, "behind"),
             ("12", false, "caught-up"),
@@ -571,6 +678,34 @@ mod tests {
                 status: at(position, degraded),
             };
             assert_eq!(item.json()["state"], state);
+        }
+    }
+
+    #[test]
+    fn a_requirement_replaces_the_receipt_s_position_until_the_checkpoint_is_reset() {
+        let sources = [Source {
+            context: "lists".into(),
+            position: "12".into(),
+            events: Vec::new(),
+        }];
+        let wanted = wanted(&MOUNT, Waits::On(&["lists-page"]), &sources);
+        let only = Requirement {
+            judged: 8,
+            required: 10,
+        };
+        let requirements = BTreeMap::from([(0, only)]);
+        let mut statuses = Statuses::default();
+        for (position, required) in [
+            (8, Some("10")),
+            (9, Some("10")),
+            (10, None),
+            (11, None),
+            (7, Some("12")),
+        ] {
+            statuses.advance("lists-page:lists:v1", position);
+            let late = behind(&wanted, &statuses, &requirements);
+            let late = late.first().map(|(_, item)| item.required.as_str());
+            assert_eq!(late, required, "{position}");
         }
     }
 
@@ -589,6 +724,7 @@ mod tests {
         let patience = Patience {
             timeout: Duration::ZERO,
             poll: Duration::ZERO,
+            handled_events_only: true,
         };
         let rule = |method, waits| Rule {
             method,
@@ -602,7 +738,7 @@ mod tests {
         let read = rule(Method::GET, Waits::All);
         assert_eq!(
             wait(&MOUNT, &read, &headers, &hosted, patience).await,
-            Ok(())
+            NOTHING
         );
         headers.insert(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         for passes in [
@@ -611,18 +747,23 @@ mod tests {
         ] {
             assert_eq!(
                 wait(&MOUNT, &passes, &headers, &hosted, patience).await,
-                Ok(())
+                NOTHING
             );
         }
-        assert!(matches!(
-            wait(&MOUNT, &read, &headers, &hosted, patience).await,
-            Err(Unfresh::Failed(_))
-        ));
+        let waited = wait(&MOUNT, &read, &headers, &hosted, patience).await;
+        assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
+        assert_eq!((waited.has_looked, waited.handled), (true, None));
         // A second receipt makes neither one the caller's.
         headers.append(READ_AFTER_WRITE, receipt(&now, ONE).parse().unwrap());
         assert_eq!(
             wait(&MOUNT, &read, &headers, &hosted, patience).await,
-            Ok(())
+            NOTHING
         );
     }
+
+    const NOTHING: Waited = Waited {
+        has_looked: false,
+        handled: None,
+        outcome: Ok(()),
+    };
 }

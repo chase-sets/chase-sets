@@ -5,6 +5,7 @@ import { repoRoot } from "../lib/repo.mjs";
 import {
   discoverOwnerWriters,
   enrollmentErrors,
+  eventStoreMutation,
   ownerWriterSourcePaths,
   ownerWriterSources,
 } from "./owner-writer-enrollment-census.mjs";
@@ -13,6 +14,11 @@ const manifest = JSON.parse(
   readFileSync(path.join(repoRoot, "scripts/check-structure/owner-writer-enrollment.json"), "utf8"),
 );
 const sourcePaths = ownerWriterSourcePaths();
+const matches = (files, ...patterns) =>
+  files.filter((file) => {
+    const text = readFileSync(path.join(repoRoot, file), "utf8");
+    return patterns.some((pattern) => pattern.test(text));
+  });
 const sourceScopes = Map.groupBy(sourcePaths, (file) => file.split("/").slice(0, 2).join("/"));
 describe("owner writer enrollment census", () => {
   it("binds Pricing predicate writers to the shared append adapters and their omission controls", () => {
@@ -31,26 +37,34 @@ describe("owner writer enrollment census", () => {
       expect(proof, kind).toContain(JSON.stringify(kind));
     }
   });
-  it("discovers stock streams through aliases, computed appends and SQL dataflow and rejects an unenrolled writer", () => {
-    expect(manifest.owners).toContain("inventory");
-    expect(manifest.keys).toContain("stock/<accountId>/<inventoryItemId>");
-    for (const source of [
-      'const stream = "inventory.item-" + itemId; const payload = {streamId: stream}; const sink = store.appendToStreams; sink([payload]);',
-      'const method = "appendToStream"; store[method]({streamId: `inventory.channel-stock-allocation-${itemId}`});',
-      "const statement = \"INSERT INTO event_store_events (stream_id) VALUES (\\'inventory.item-foreign\\')\"; const execute = db.query; execute(statement);",
-    ]) {
-      const planted = discoverOwnerWriters({ "packages/arbitrary/generated.ts": source });
-      expect(planted.length).toBeGreaterThan(0);
-      expect(planted.some((row) => row.keys.includes("stock"))).toBe(true);
-      expect(enrollmentErrors(planted, manifest).some((error) => error.startsWith("UNKNOWN writer"))).toBe(true);
-      const omitStockClassification = discoverOwnerWriters(
-        { "packages/arbitrary/generated.ts": source },
-        { mutant: "omit-stock-classification" },
-      );
-      expect(
-        enrollmentErrors(omitStockClassification, manifest).some((error) => error.startsWith("UNKNOWN writer")),
-      ).toBe(false);
-    }
+  // Channels keeps no writer list: its store refuses a Connection event that nothing closed the grants for.
+  it("gives every Channels writer the store that refuses an unclosed Connection", () => {
+    const guarded = "bounded-contexts/channels/features/connections/api/owner-epochs.ts";
+    const guard = readFileSync(path.join(repoRoot, guarded), "utf8");
+    expect(guard).toContain("createPostgresEventStore({ ...config, configurationEpochKey: connectionOwnerKey })");
+    const channels = sourcePaths.filter((file) => file.startsWith("bounded-contexts/channels/"));
+    const others = sourcePaths.filter((file) => !file.startsWith("bounded-contexts/channels/"));
+    expect(matches(channels, /createPostgresEventStore/u, eventStoreMutation)).toEqual([guarded]);
+    expect(matches(others, /channels\.connection-(?!health|attention)/u)).toEqual([]);
+  });
+  // Inventory keeps no writer list either: one file builds its store, and hands out only a reader and the stock
+  // reservations, which close what others reserved on the stock before they append.
+  it("keeps Inventory's writing store behind the stock reservations", () => {
+    const inventory = sourcePaths.filter((file) => file.startsWith("bounded-contexts/inventory/"));
+    const others = sourcePaths.filter((file) => !file.startsWith("bounded-contexts/inventory/"));
+    expect(matches(inventory, /createPostgresEventStore/u)).toEqual([
+      "bounded-contexts/inventory/support/runtime-support/event-store.ts",
+    ]);
+    expect(matches(inventory, eventStoreMutation)).toEqual([]);
+    // A migration's data step gets a store of its own and has to close the stock itself.
+    expect(matches(inventory, /\.appendToStreams?InTransaction\b/u)).toEqual([
+      "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts",
+      "bounded-contexts/inventory/features/inventory-items/read-model/schema.ts",
+    ]);
+    const stock = matches(others, /inventory\.(?:item|hold|channel-stock-allocation)-/u);
+    expect(matches(stock, /appendToStream|createAggregateCommandHandler|commandHandler/u, eventStoreMutation)).toEqual(
+      [],
+    );
   });
   it.each([...sourceScopes])("closes every append, handler and SQL writer in %s", (_scope, files) => {
     const selected = new Set(files);
@@ -105,84 +119,6 @@ describe("owner writer enrollment census", () => {
       fence.indexOf("return store.appendToStreamsInTransaction(client, inputs)"),
     );
   });
-  it("closes Connection handlers, the installed disconnect transaction and bootstrap without treating health as seller status", () => {
-    expect(manifest.owners).toContain("channels");
-    expect(manifest.keys).toContain("connection/<connectionId>");
-    expect(manifest.consumedFields.connection).toEqual([
-      "accountId",
-      "providerKey",
-      "environment",
-      "status",
-      "version",
-    ]);
-    const installed = manifest.writers.find(
-      (row) =>
-        row.file === "bounded-contexts/channels/features/connector-feed/api/runtime.ts" &&
-        row.symbol.endsWith(" > disconnect"),
-    );
-    expect(installed).toMatchObject({ disposition: "enrolled", keys: ["connection"] });
-    expect(installed.enrollment).toContain("createConnectorFeedRuntime > transact");
-    const deletion = manifest.writers.find(
-      (row) => row.sink === "deps.connectorFeed.disconnectChannelConnectionInTransaction",
-    );
-    expect(deletion).toMatchObject({ disposition: "enrolled", keys: ["connection"] });
-    expect(deletion.enrollment).toContain("createEbayAccountDeletionConsumer > consume");
-    const callback = manifest.writers.find(
-      (row) => row.file === "bounded-contexts/channels/features/ebay-connection/api/runtime.ts",
-    );
-    expect(callback).toMatchObject({ disposition: "enrolled", keys: ["connection"] });
-    expect(callback.enrollment).toContain("createEbayConnectionRuntime > callback");
-    const callbackSource = readFileSync(
-      path.join(repoRoot, "bounded-contexts/channels/features/ebay-connection/api/runtime.ts"),
-      "utf8",
-    );
-    const enrollment = "return connectionEpochs.transaction([creationKey]";
-    expect(callbackSource).toContain("const creationKey = `connection/${attempt.candidate_connection_id}`");
-    expect(callbackSource).toContain(enrollment);
-    expect(callbackSource.indexOf(enrollment)).toBeLessThan(
-      callbackSource.indexOf("await deps.eventStore.appendToStreamInTransaction(db"),
-    );
-    const setupFile = "bounded-contexts/channels/features/ebay-connection/api/setup-runtime.ts";
-    const setupWriters = manifest.writers.filter((row) => row.file === setupFile);
-    expect(setupWriters).toHaveLength(3);
-    expect(setupWriters.every((row) => row.disposition === "enrolled")).toBe(true);
-    const setupSource = readFileSync(path.join(repoRoot, setupFile), "utf8");
-    const setupEnrollment = "return epochs.transaction([`connection/${target.connectionId}`]";
-    expect(setupSource).toContain(setupEnrollment);
-    for (const sink of ["deps.eventStore.appendToStreamInTransaction(db", "connections.activateChannelConnection("])
-      expect(setupSource.indexOf(setupEnrollment)).toBeLessThan(setupSource.indexOf(sink));
-    const seed = manifest.writers.find(
-      (row) =>
-        row.file === "bounded-contexts/channels/features/manual-sync/api/seed.ts" && row.keys.includes("connection"),
-    );
-    expect(seed).toMatchObject({ disposition: "enrolled" });
-    for (const feature of ["connection-health", "connection-attention", "credentials", "ebay-account-deletion"]) {
-      const rows = manifest.writers.filter(
-        (row) => row.file.startsWith(`bounded-contexts/channels/features/${feature}/`) && row !== deletion,
-      );
-      expect(rows.length, feature).toBeGreaterThan(0);
-      expect(
-        rows.every((row) => row.disposition === "excluded" && row.foldTest),
-        feature,
-      ).toBe(true);
-    }
-  });
-  it.each([
-    "function planted() { return store.appendToStreamInTransaction(db, { streamId: 'channels.connection-' + id, events: disconnectEvents }); }",
-    "const hidden = 'channels.' + 'connection-' + id; const save = store.appendToStreams; function callback() { return save([{streamId: hidden, events}]); }",
-    "function planted() { return deps.disconnectChannelConnection(input, context); }",
-    "function planted() { return db.query('UPDATE channel_connections SET status = $1 WHERE connection_id = $2', [status, id]); }",
-    "function callback() { return receiptQuery(db, 'INSERT INTO channels_ebay_account_deletion_receipts (notification_id) VALUES ($1)', [id]); }",
-    "function refresh() { return query(db, 'UPDATE channels_connection_credentials SET token_generation=$1', [generation]); }",
-  ])(
-    "rejects planted unenrolled Connection writers, callbacks and wrapped SQL outside the connections path",
-    (code) => {
-      const sites = discoverOwnerWriters({ "packages/innocent/provider-callback.ts": code });
-      expect(sites).toHaveLength(1);
-      expect(sites[0].keys).toContain("connection");
-      expect(enrollmentErrors(sites, { writers: [] })).toEqual([expect.stringContaining("UNKNOWN writer")]);
-    },
-  );
   it.each([
     `const hidden = 'identity.account-' + id; function planted() { return store.appendToStream({ streamId: hidden, events }); }`,
     `const hidden = 'identity.user-' + id; function planted() { return renamed.appendToStreams([{ streamId: hidden, events }]); }`,

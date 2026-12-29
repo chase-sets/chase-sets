@@ -20,7 +20,8 @@ import {
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import { module as settlementModule } from "../../settlement/index";
-import { createSettlementBalanceCreditResolver, createSettlementWalletSpendHoldPort } from "../../settlement/server";
+import { createSettlementWalletSpendHoldPort } from "../../settlement/features/wallets/api/balance-credit-hold-port";
+import { createSettlementBalanceCreditResolver } from "../../settlement/features/wallets/api/balance-credit-resolver";
 import { buildWalletProjectionHandlers } from "../../settlement/features/wallets/read-model/projection";
 import { buildSettlementPaymentInputProjectionHandlers } from "../../settlement/features/wallets/integrations/payment-source/payment-source-projection";
 import type { CheckoutApiEnv } from "../../checkout/api";

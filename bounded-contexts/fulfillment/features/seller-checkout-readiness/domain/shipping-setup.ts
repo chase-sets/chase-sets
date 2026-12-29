@@ -28,6 +28,13 @@ export type SellerShippingSupport = Readonly<{
   "seller-label-later": "enabled" | "revoked";
 }>;
 
+/** Shipping as it is first turned on, by the system or an admin: both label choices. */
+export const launchedShippingSupport: SellerShippingSupport = {
+  launchPolicyId: sellerShippingLaunchPolicyId,
+  "prepaid-label": "enabled",
+  "seller-label-later": "enabled",
+};
+
 export type SellerShippingState = Readonly<{
   owner: SellerCheckoutReadinessOwner;
   revision: number;
@@ -35,6 +42,14 @@ export type SellerShippingState = Readonly<{
   support: SellerShippingSupport | null;
   mergedIntoAccountId: AccountId | null;
 }>;
+
+/**
+ * The account that shipping turns on for by itself: it saved a setup, and nobody has turned shipping
+ * on or off for it. A guest has no account yet, and an admin's decision is never replaced.
+ */
+export function accountAwaitingShipping(state: SellerShippingState): AccountId | null {
+  return state.owner.kind === "account" && state.setup && !state.support ? state.owner.accountId : null;
+}
 
 export class SellerShippingError extends Error {
   constructor(

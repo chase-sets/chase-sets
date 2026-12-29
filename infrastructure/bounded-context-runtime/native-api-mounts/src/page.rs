@@ -25,7 +25,24 @@ impl Page {
         let limit = query.get("limit").map_or(usual, coerce::number_of);
         whole(limit.clamp(1.0, most)).ok_or_else(unread)
     }
+
+    /// A limit held between 1 and `most`, and an offset of at least 0, where both were written as
+    /// whole numbers a double holds exactly. None otherwise, and the caller says so in its own words.
+    pub fn exact(query: &Query, usual: f64, most: f64) -> Option<Self> {
+        let read = |name, usual| {
+            let number = query.get(name).map_or(usual, coerce::number_of);
+            (number.fract() == 0.0 && number.abs() <= MAX_SAFE).then_some(number)
+        };
+        let (limit, offset) = (read("limit", usual)?, read("offset", 0.0)?);
+        Some(Self {
+            limit: whole(limit.clamp(1.0, most))?,
+            offset: whole(offset.max(0.0))?,
+        })
+    }
 }
+
+/// `Number.MAX_SAFE_INTEGER`
+const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
 /// What a caller reads whose limit or offset is none.
 fn unread() -> Answer {
@@ -74,6 +91,31 @@ mod tests {
             let refusal = told.as_ref().err().map(|answer| answer.status);
             assert_eq!(refusal, read.is_none().then_some(StatusCode::BAD_REQUEST));
             assert_eq!(told.ok(), read, "{asked}");
+        }
+    }
+
+    #[test]
+    fn an_exact_page_is_asked_for_in_whole_numbers() {
+        let page = |limit, offset| Some(Page { limit, offset });
+        for (asked, read) in [
+            ("", page(50, 0)),
+            ("limit=&offset=", page(1, 0)),
+            ("limit=3&offset=7", page(3, 7)),
+            ("limit=0&offset=-1", page(1, 0)),
+            ("limit=1e9&offset=1e3", page(250, 1_000)),
+            ("limit=%207+&offset=0x10", page(7, 16)),
+            ("limit=3.0&offset=-0", page(3, 0)),
+            ("offset=9007199254740991", page(50, 9_007_199_254_740_991)),
+            ("offset=9007199254740992", None),
+            ("limit=9007199254740992", None),
+            ("limit=0.5", None),
+            ("limit=250.5", None),
+            ("limit=ten", None),
+            ("limit=Infinity", None),
+            ("offset=-1.5", None),
+            ("offset=-Infinity", None),
+        ] {
+            assert_eq!(Page::exact(&query(asked), 50.0, 250.0), read, "{asked}");
         }
     }
 }

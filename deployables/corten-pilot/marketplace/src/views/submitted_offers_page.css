@@ -5,6 +5,9 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+.offer-head {
+  margin-block-end: var(--space-5);
+}
 .status {
   margin-block-end: var(--space-4);
 }

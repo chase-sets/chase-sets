@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { classifyChanges } from "./change-scope.mjs";
 import { repoRoot } from "./lib/repo.mjs";
@@ -78,7 +79,7 @@ function withChangedFileEnvironmentCleared(action) {
   }
 }
 
-async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false } = {}) {
+async function startCompositionServer({ deliberatelyBroken = true, adminSignIn = false, waitlistAnswer = null } = {}) {
   const requests = [];
   const sockets = new Set();
   const server = createServer((request, response) => {
@@ -92,6 +93,11 @@ async function startCompositionServer({ deliberatelyBroken = true, adminSignIn =
     if (pathname === "/api/health/ready") {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end('{"ready":true}');
+      return;
+    }
+    if (waitlistAnswer && pathname === "/api/public-presence/waitlist") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(waitlistAnswer));
       return;
     }
     if (adminSignIn && pathname === "/api/auth/password-sign-in") {
@@ -127,8 +133,30 @@ afterEach(async () => {
   }
 });
 
+// The CLI reads the sandbox settings, which starts one Node process per bounded context to evaluate its manifest. The
+// manifests do not change between cases, so the first case evaluates them and later cases read what it printed.
+const contextManifests = mkdtempSync(path.join(tmpdir(), "route-smoke-manifests-"));
+afterAll(() => rmSync(contextManifests, { recursive: true, force: true }));
+const reuseContextManifests = `
+  import childProcess from "node:child_process";
+  import { createHash } from "node:crypto";
+  import { existsSync, readFileSync, writeFileSync } from "node:fs";
+  import { syncBuiltinESMExports } from "node:module";
+  const evaluate = childProcess.execFileSync;
+  childProcess.execFileSync = (file, args, options) => {
+    if (!args?.at(-1)?.endsWith("/context.source.mjs")) return evaluate(file, args, options);
+    const name = createHash("sha256").update(args.join("\\n")).digest("hex");
+    const saved = ${JSON.stringify(contextManifests)} + "/" + name;
+    if (!existsSync(saved)) writeFileSync(saved, evaluate(file, args, options));
+    return readFileSync(saved, "utf8");
+  };
+  syncBuiltinESMExports();
+`;
+
 function runPlatformSmoke(baseUrl, { env = {}, observer = "" } = {}) {
-  const imports = observer ? ["--import", `data:text/javascript,${encodeURIComponent(observer)}`] : [];
+  const imports = [reuseContextManifests, observer]
+    .filter(Boolean)
+    .flatMap((source) => ["--import", `data:text/javascript,${encodeURIComponent(source)}`]);
   const child = spawn(process.execPath, [...imports, "./scripts/platform-smoke.mjs", baseUrl, baseUrl], {
     cwd: repoRoot,
     env: {
@@ -937,7 +965,7 @@ describe("public route smoke workflow composition", () => {
     },
     {
       name: "non-platform workflow",
-      changedFiles: [".github/workflows/review-cadence-digest.yml"],
+      changedFiles: [".github/workflows/public-docs-stale-review.yml"],
       reached(scope) {
         return scope.workflowLintRequired;
       },
@@ -1032,6 +1060,20 @@ describe("platform smoke landing web opt-out", () => {
     expect(fixture.requests).toEqual(["/api/health/ready", "/api/public-presence/waitlist"]);
     expect(result.stderr).toContain("waitlist signup did not return");
     expect(result.code).toBe(1);
+  });
+
+  it.each([
+    { status: "joined", code: 1 },
+    { status: "already-joined", code: 0 },
+  ])("ends with $code when a waitlist answer without a receipt says $status", async ({ status, code }) => {
+    const fixture = await startCompositionServer({ waitlistAnswer: { id: "wls_smoke", version: 1, status } });
+    const result = await runPlatformSmoke(fixture.baseUrl, {
+      env: { ...landingOnlyEnv, SMOKE_LANDING_WEB: "absent", SMOKE_WRITE_WAITLIST: "true" },
+    });
+
+    expect(fixture.requests).toEqual(["/api/health/ready", "/api/public-presence/waitlist"]);
+    expect(result.stderr.includes("waitlist signup did not return")).toBe(code === 1);
+    expect(result.code, result.stderr).toBe(code);
   });
 
   it("refuses any other SMOKE_LANDING_WEB value before requesting anything", async () => {

@@ -125,8 +125,8 @@
         },
         {
           "id": "access-verify-email",
-          "task": "Get the first account's email verified.",
-          "pages": ["marketplace:/account", "marketplace:/sign-in"]
+          "task": "Get the first account's email verified, opening the link in a browser that is not signed in (another session name).",
+          "pages": ["marketplace:/account", "marketplace:/sign-in", "marketplace:/account/check-details"]
         },
         {
           "id": "access-names",
@@ -571,6 +571,14 @@
           ]
         },
         {
+          "id": "ship-channel-return",
+          "task": "A buyer on another marketplace wants to send an order back. Get them a label for it, and find out what it costs you.",
+          "pages": [
+            "marketplace:/account/sales/shipments/postage/return-label",
+            "marketplace:/account/sales/shipments/postage/documents"
+          ]
+        },
+        {
           "id": "ship-postage-settings",
           "task": "Tell the site which packages you use and what they weigh, so labels are right without typing.",
           "pages": ["marketplace:/account/sales/shipments/postage/settings"]
@@ -657,9 +665,11 @@
         },
         {
           "id": "channel-ebay-listings",
-          "task": "Match your existing eBay listings to your stock, and put new ones there.",
+          "task": "Match your existing eBay listings to your stock, add the graded cards you don't have here yet, give those without a custom label one, and put new ones there.",
           "pages": [
             "marketplace:/account/channels/ebay/{id}/listings",
+            "marketplace:/account/channels/ebay/{id}/labels",
+            "marketplace:/account/channels/ebay/{id}/stock",
             "marketplace:/account/channels/ebay/{id}/new-listings"
           ]
         },
@@ -768,7 +778,7 @@
         },
         {
           "id": "admin-shipping",
-          "task": "A seller has saved their shipping setup and still can't confirm a sale. Turn shipping on for them, and say why.",
+          "task": "Shipping was turned off for a seller, and the reason for it is settled. Turn it on again for the label choice they saved, and say why.",
           "pages": ["admin:/access/accounts/{id}"]
         },
         {
@@ -881,6 +891,8 @@
           "pages": [
             "admin:/catalog/catalog-items",
             "admin:/catalog/catalog-items/{id}",
+            "admin:/catalog/catalog-items/{id}/blueprint",
+            "admin:/catalog/catalog-items/{id}/categories",
             "admin:/catalog/catalog-items/{id}/fields",
             "admin:/catalog/catalog-items/{id}/publish",
             "marketplace:/search",
@@ -957,7 +969,13 @@
         {
           "id": "catalog-component",
           "task": "Two models share the same details. Define the details once and use them in both.",
-          "pages": ["admin:/catalog/components", "admin:/catalog/components/{id}"]
+          "pages": [
+            "admin:/catalog/components",
+            "admin:/catalog/components/{id}",
+            "admin:/catalog/components/{id}/dimension-rules",
+            "admin:/catalog/components/{id}/field-rules",
+            "admin:/catalog/blueprints/{id}/components"
+          ]
         },
         {
           "id": "catalog-titles",

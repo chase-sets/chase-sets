@@ -87,7 +87,8 @@ export async function bootstrapPlatformAdminIdentity(
         displayName,
         givenName: name.givenName,
         familyName: name.familyName,
-        primaryEmail: email,
+        // Whoever runs the platform names this address and its password, so it needs no emailed proof.
+        primaryContactMethod: { type: "email", value: email, verifiedAt: new Date().toISOString() },
       },
       context,
     });

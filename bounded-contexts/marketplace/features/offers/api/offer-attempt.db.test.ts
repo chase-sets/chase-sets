@@ -14,6 +14,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceOfferRuntime } from "./runtime";
+import { uncheckedOfferOrderAdmission } from "../tests/unchecked-order-admission";
 import { createBuyerOfferPolicyRuntime } from "../../offer-policy/api/runtime";
 import { createMarketplaceAttempt, hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
 import { offerAttemptResultSchema } from "./attempt-result";
@@ -79,6 +80,7 @@ dbDescribe("Offer attempt first results on PostgreSQL", () => {
   function runtime(eventStore = store) {
     return createMarketplaceOfferRuntime({
       eventStore,
+      offerOrderAdmission: uncheckedOfferOrderAdmission,
       db: pools.marketplace,
       checkpointStore: createPostgresProjectionStore({ db: pools.marketplace }),
       commercialTermsResolver: createNoopCommercialTermsResolver(),

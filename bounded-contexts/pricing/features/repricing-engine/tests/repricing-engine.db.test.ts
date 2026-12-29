@@ -847,6 +847,15 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         expect(winnerGateway.calls).toHaveLength(0);
         precondition.release();
         await beforeSettlement(factAppended, winnerWork, "winner fact append", testSignal);
+        // The freeze commits with the fact, so neither is there before the other.
+        expect(await readProductRoundState(pool, syntheticProduct)).toMatchObject({
+          same_direction_rounds: 2,
+          frozen_until: null,
+        });
+        expect(loserInputReads).toBe(0);
+        expect(loserGateway.calls).toHaveLength(0);
+        releaseAppend();
+        expect(await winnerWork).toBe(1);
         const frozen = await readProductRoundState(pool, syntheticProduct);
         expect(Date.parse(frozen!.frozen_until!)).toBeGreaterThan(Date.now());
         expect(
@@ -858,10 +867,6 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           ).rows,
         ).toEqual([{ future: true }]);
         expect(frozen!.same_direction_rounds).toBe(0);
-        expect(loserInputReads).toBe(0);
-        expect(loserGateway.calls).toHaveLength(0);
-        releaseAppend();
-        expect(await winnerWork).toBe(1);
         expect(await loserWork).toBe(1);
         expect(winnerGateway.calls).toHaveLength(1);
         expect(loserGateway.calls).toHaveLength(0);
@@ -1455,6 +1460,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     type StopAt =
       | "before Marketplace is asked"
       | "after Marketplace changed the prices"
+      | "while the round is being recorded"
       | "after the round is recorded";
 
     /** Runs the round on a worker that stops for good at `stopAt`: none of its later statements reach the database. */
@@ -1463,7 +1469,8 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       let appended = false;
       const store = createPostgresEventStore({ pool });
       const marketplace = gateway(() => {
-        if (stopAt !== "after the round is recorded") stopped = true;
+        if (stopAt === "before Marketplace is asked" || stopAt === "after Marketplace changed the prices")
+          stopped = true;
         if (stopAt === "before Marketplace is asked") throw new Error("synthetic worker stop");
         return "applied";
       });
@@ -1473,6 +1480,10 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           ...store,
           appendToStreamInTransaction: async (client, request) => {
             const result = await store.appendToStreamInTransaction(client, request);
+            if (stopAt === "while the round is being recorded") {
+              stopped = true;
+              throw new Error("synthetic worker stop");
+            }
             appended = true;
             return result;
           },
@@ -1534,6 +1545,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     it.each<StopAt>([
       "before Marketplace is asked",
       "after Marketplace changed the prices",
+      "while the round is being recorded",
       "after the round is recorded",
     ])("counts each change once when it stops %s", async (stopAt) => {
       const pool = pools.pricing;
@@ -1552,12 +1564,42 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         ],
       ]);
       expect(second.calls).toHaveLength(stopAt === "after the round is recorded" ? 0 : 1);
+      expect(await readProductRoundState(pool, product)).toMatchObject({
+        same_direction_rounds: 1,
+        last_direction: "up",
+        frozen_until: null,
+      });
       expect(await evaluationJobs(pool)).toEqual([expect.objectContaining({ status: "completed", attempt_count: 2 })]);
       // The listings a job reserved for are its own bookkeeping, not part of its published status.
       expect(
         (await pool.query("SELECT 1 FROM pricing_repricing_evaluation_job_events WHERE snapshot::text LIKE '%lst_%'"))
           .rows,
       ).toEqual([]);
+    });
+
+    it("records what a round changed when it stops while it freezes the product", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00"] });
+      const startedAt = new Date().toISOString();
+      for (let round = 1; round <= 2; round += 1)
+        await recordProductRoundDirection(pool, product, "up", launch, startedAt);
+      await runAndStop(pool, "evt_synthetic_freeze", "while the round is being recorded");
+      expect(await readProductRoundState(pool, product)).toMatchObject({
+        same_direction_rounds: 2,
+        frozen_until: null,
+      });
+      await runAgain(
+        pool,
+        gateway(() => "applied"),
+      );
+
+      expect(await recorded(pool)).toEqual([[["lst_policy_1", "changed", null]]]);
+      const { frozen_until: frozenAt } = (await readProductRoundState(pool, product))!;
+      expect((await evaluationFacts(pool)).map(({ payload }) => payload)).toEqual([
+        expect.objectContaining({
+          spiralBreaker: { tripped: true, frozenUntil: new Date(frozenAt!).toISOString() },
+        }),
+      ]);
     });
 
     it("does not hand a changed listing's place to another one once that listing is off sale", async () => {
@@ -1606,6 +1648,181 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         { day: "2026-07-17", changes: 1 },
         { day: "2026-07-18", changes: 1 },
       ]);
+    });
+  });
+
+  describe("when recording a round meets a conflict", () => {
+    type Append = ReturnType<typeof createPostgresEventStore>["appendToStreamInTransaction"];
+
+    async function runRound(
+      pool: PgTransactionalPool,
+      append: (store: Append, attempt: number) => Append,
+      db: PgTransactionalPool = pool,
+    ) {
+      const store = createPostgresEventStore({ pool });
+      let attempts = 0;
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore: {
+          ...store,
+          appendToStreamInTransaction: (client, request) =>
+            append(store.appendToStreamInTransaction, (attempts += 1))(client, request),
+        },
+        db,
+      });
+      const marketplace = gateway((listingId) => (listingId === "lst_policy_1" ? "applied" : "conflict"));
+      const onSpiralBreakerTrip = vi.fn();
+      await runtime.enqueueMarketPriceSignal(signal("evt_synthetic_conflict"));
+      const processed = runtime.processNextEvaluationJob({
+        claimOwnerId: "worker:synthetic-conflict",
+        claimTtlMs: 30_000,
+        marketplaceGatewayForAccount: () => marketplace,
+        onSpiralBreakerTrip,
+      });
+      await processed.catch(() => undefined);
+      expect(marketplace.calls).toHaveLength(1);
+      return { processed, attempts, onSpiralBreakerTrip };
+    }
+
+    /** Commits the first transaction that appends an evaluation, and loses the answer. */
+    function losingTheAnswer(pool: PgTransactionalPool) {
+      let recording = false;
+      return {
+        append: (append: Append): Append => {
+          return (client, request) => {
+            recording = true;
+            return append(client, request);
+          };
+        },
+        db: interceptedPool(pool, async (sql, _values, next) => {
+          const result = await next();
+          if (recording && /^\s*commit\b/i.test(sql)) {
+            recording = false;
+            throw new Error("Connection terminated unexpectedly");
+          }
+          return result;
+        }),
+      };
+    }
+
+    const reportedTrips = async (pool: PgTransactionalPool) =>
+      (
+        await pool.query<{ trips: unknown[] }>(
+          "SELECT result->'spiralBreakerTrips' AS trips FROM pricing_repricing_evaluation_jobs",
+        )
+      ).rows.flatMap(({ trips }) => trips);
+
+    const changesUsed = async (pool: PgTransactionalPool) =>
+      (
+        await pool.query<{ changes_reserved: number }>(
+          "SELECT changes_reserved FROM pricing_repricing_daily_change_budgets",
+        )
+      ).rows.map(({ changes_reserved: changes }) => changes);
+
+    const passing = () => createEventStoreError("concurrency_conflict", "Retryable Postgres conflict.");
+
+    it.each([
+      ["the event store reports", passing],
+      ["PostgreSQL reports", () => Object.assign(new Error("deadlock detected"), { code: "40P01" })],
+    ])("records the round once a conflict that %s has passed", async (_case, conflict) => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      const { processed, attempts } = await runRound(pool, (append, attempt) => async (client, request) => {
+        const stored = await append(client, request);
+        if (attempt === 1) throw conflict();
+        return stored;
+      });
+
+      await expect(processed).resolves.toBe(1);
+      expect(attempts).toBe(2);
+      const facts = (await evaluationFacts(pool)).map(
+        ({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"],
+      );
+      expect(facts).toEqual([expect.objectContaining({ listingsChanged: 1, listingsSkipped: 1 })]);
+      expect(await changesUsed(pool)).toEqual([1]);
+      expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 1 });
+    });
+
+    it("fails the round and keeps none of its record when the conflict does not pass", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      const { processed, attempts } = await runRound(pool, () => async () => {
+        throw passing();
+      });
+
+      await expect(processed).rejects.toMatchObject({ code: "concurrency_conflict" });
+      expect(attempts).toBe(3);
+      expect(await evaluationFacts(pool)).toEqual([]);
+      expect(await changesUsed(pool)).toEqual([2]);
+      expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 0 });
+      expect(await evaluationJobs(pool)).toEqual([expect.objectContaining({ status: "failed" })]);
+    });
+
+    it("records the round once when only the answer to its commit is lost", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      const { append, db } = losingTheAnswer(pool);
+      const { processed, attempts, onSpiralBreakerTrip } = await runRound(pool, append, db);
+
+      await expect(processed).resolves.toBe(1);
+      expect(attempts).toBe(1);
+      expect(await evaluationFacts(pool)).toHaveLength(1);
+      expect(await changesUsed(pool)).toEqual([1]);
+      expect(await readProductRoundState(pool, product)).toMatchObject({ same_direction_rounds: 1 });
+      expect(onSpiralBreakerTrip).not.toHaveBeenCalled();
+    });
+
+    it("reports the freeze it made when only the answer to its commit is lost", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      for (let round = 1; round <= 2; round += 1)
+        await recordProductRoundDirection(pool, product, "up", launch, new Date().toISOString());
+      const { append, db } = losingTheAnswer(pool);
+      const { processed, attempts, onSpiralBreakerTrip } = await runRound(pool, append, db);
+
+      await expect(processed).resolves.toBe(1);
+      expect(attempts).toBe(1);
+      const frozenUntil = new Date((await readProductRoundState(pool, product))!.frozen_until!).toISOString();
+      expect((await evaluationFacts(pool)).map(({ payload }) => payload)).toEqual([
+        expect.objectContaining({ spiralBreaker: { tripped: true, frozenUntil } }),
+      ]);
+      const trip = { ...product, direction: "up", roundCount: 3, affectedSellerCount: 1, frozenUntil };
+      expect(onSpiralBreakerTrip).toHaveBeenCalledExactlyOnceWith(trip);
+      expect(await reportedTrips(pool)).toEqual([trip]);
+    });
+
+    it("leaves the round as another run recorded it", async () => {
+      const pool = pools.pricing;
+      await seedRound(pool, { listingPrices: ["8.00", "9.00"] });
+      for (let round = 1; round <= 2; round += 1)
+        await recordProductRoundDirection(pool, product, "up", launch, new Date().toISOString());
+      let refused: Parameters<Append>[1] | undefined;
+      const { processed, attempts, onSpiralBreakerTrip } = await runRound(
+        pool,
+        () => async (_client, request) => {
+          refused = request;
+          throw passing();
+        },
+        interceptedPool(pool, async (sql, _values, next) => {
+          if (refused && sql.includes("FROM event_store_streams WHERE stream_id")) {
+            await createPostgresEventStore({ pool }).appendToStream(refused);
+            refused = undefined;
+          }
+          return next();
+        }),
+      );
+
+      await expect(processed).resolves.toBe(1);
+      expect(attempts).toBe(1);
+      expect(await evaluationFacts(pool)).toHaveLength(1);
+      expect(await changesUsed(pool)).toEqual([2]);
+      // This run's own count and freeze were undone, so it reports none.
+      expect(await readProductRoundState(pool, product)).toMatchObject({
+        same_direction_rounds: 2,
+        frozen_until: null,
+      });
+      expect(onSpiralBreakerTrip).not.toHaveBeenCalled();
+      expect(await reportedTrips(pool)).toEqual([]);
     });
   });
 
@@ -1820,12 +2037,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           },
         );
         if (failure !== "complete") {
+          const gatePid = (await gateHolder!.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
           const readActivity = async () =>
             (
-              await observer!.query<{ state: string; wait_event_type: string; query: string }>(
-                `SELECT state, wait_event_type, query FROM pg_stat_activity
+              await observer!.query<{ state: string; blocked: boolean; query: string }>(
+                // The lock it waits for: wait_event_type is empty for a moment each time PostgreSQL wakes the session.
+                `SELECT state, $2::integer = ANY(pg_blocking_pids(pid)) AS blocked, query FROM pg_stat_activity
            WHERE pid = $1 AND datname = current_database() AND usename = current_user`,
-                [readerPid],
+                [readerPid, gatePid],
               )
             ).rows;
           while (true) {
@@ -1833,7 +2052,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
             expect(readerFinished, "gated SQL settled before the active-backend checkpoint").toBe(false);
             expect(settled).toBe(false);
             const activity = await readActivity();
-            if (activity[0]?.state === "active" && activity[0].wait_event_type === "Lock") {
+            if (activity[0]?.state === "active" && activity[0].blocked) {
               expect(activity[0].query).toContain("AS pricing_mode");
               expect(activity[0].query).toContain("pg_advisory_xact_lock(8232, 1)");
               break;
@@ -1844,7 +2063,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           await inputRejected;
           // Probe the actual backend while the original error propagates through the runtime.
           for (let checkpoint = 0; checkpoint < 10; checkpoint += 1) {
-            expect((await readActivity())[0]).toMatchObject({ state: "active", wait_event_type: "Lock" });
+            expect((await readActivity())[0]).toMatchObject({ state: "active", blocked: true });
             expect(settled, "operation settled while its competing-asks backend was active").toBe(false);
             expect(terminalAttempted).toBe(false);
             await new Promise((resolve) => setTimeout(resolve, 10));

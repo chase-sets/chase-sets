@@ -6,7 +6,7 @@ use crate::{
     Refusal,
     census::{Census, Graded, Item, Listing},
     condition,
-    offers::{Observed, Offer},
+    offers::{Blocker, Observed, Offer},
     sha256, sku,
 };
 use chase_sets_channels_desired_state_runner::compose::channel_listing;
@@ -61,7 +61,7 @@ pub struct Link {
 }
 
 impl Link {
-    fn names(&self, offer: &Offer) -> bool {
+    pub(crate) fn names(&self, offer: &Offer) -> bool {
         self.external_listing_id == offer.listing_id
             && self.external_offer_id == offer.offer_id
             && self.variation == offer.variation
@@ -92,10 +92,22 @@ pub struct Scan {
     /// Scans from before listings outside the Inventory API were read have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legacy: Option<String>,
-    /// Listings Chase Sets moved. eBay gave their offers a location of its own, which
-    /// matching ignores.
+    /// Listings Chase Sets asked eBay to move, unless eBay refused. That is kept before eBay
+    /// is asked, so that a move without a clear answer is known too. eBay gives their offers
+    /// a location of its own, which matching ignores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adopted: Vec<String>,
+}
+
+impl Scan {
+    /// The same scan with these listings among those that eBay was asked to move.
+    pub fn moving(&self, listings: &[String]) -> Self {
+        let mut scan = self.clone();
+        scan.adopted.extend_from_slice(listings);
+        js::sort(&mut scan.adopted);
+        scan.adopted.dedup();
+        scan
+    }
 }
 
 /// What the seller asked for.
@@ -151,9 +163,15 @@ pub struct Row {
     pub quantity: Option<i64>,
     pub price_usd: Option<String>,
     pub certificate: Option<String>,
+    /// eBay says it is over, so it keeps no slab from being listed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ended: bool,
     pub status: &'static str,
     pub choices: Vec<Choice>,
     pub leave_key: Option<String>,
+    /// Why it can't be managed, where the listing itself is the reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocker: Option<Blocker>,
 }
 
 /// One listing made outside the Inventory API, as the seller sees it.
@@ -440,9 +458,11 @@ impl<'a> Work<'a> {
             quantity: offer.quantity,
             price_usd: offer.price_usd.clone(),
             certificate: offer.certificate.clone(),
+            ended: row.observed.ended,
             status,
             choices: Vec::new(),
             leave_key: None,
+            blocker: None,
         };
         let writable = self.scope.writable;
         let nothing = offer.product.is_none() && row.identity.is_empty() && row.previous.is_none();
@@ -475,7 +495,13 @@ impl<'a> Work<'a> {
             } else {
                 "unsupported"
             };
-            return Ok(shown(status));
+            let blocker = (writable && !row.duplicate && !offer.supported)
+                .then(|| row.observed.blockers.first().copied())
+                .flatten();
+            return Ok(Row {
+                blocker,
+                ..shown(status)
+            });
         }
         if row.previous.is_none() && self.dismissed(&row.dismissal) {
             self.dismissed.push(row.dismissal.clone());
@@ -874,8 +900,10 @@ pub fn matched(facts: &Facts<'_>) -> Result<Matched, Refusal> {
             let agrees = |copy: &&Stock| {
                 copy.condition.is_some()
                     && copy.condition == offer.condition
+                    // A certificate names one card, wherever eBay says that it ships from.
                     && (Some(&copy.location) == offer.location.as_ref()
-                        || adopted.contains(&offer.listing_id))
+                        || adopted.contains(&offer.listing_id)
+                        || condition::identifying(offer.certificate.as_deref()).is_some())
                     && Some(copy.quantity) == offer.quantity
                     && copy.graded == offer.certificate.is_some()
                     && copy.certificate == offer.certificate

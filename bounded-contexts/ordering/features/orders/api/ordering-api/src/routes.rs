@@ -138,6 +138,7 @@ pub static CONTEXT: Context = Context {
             "ordering-marketplace-offer-acceptance": "marketplace" "v4";
             "ordering-unfinished-offer-batch": "checkout" "v1";
             "ordering-marketplace-supply-input-projection": "catalog" "v1", "marketplace" "v3";
+            "ordering-catalog-card-variant-projection": "catalog" "v1";
             "ordering-order-money-timeline-projection":
                 "payments" "v1", "platform-operations" "v1", "settlement" "v1";
             "ordering-order-projection": "ordering" "v1";
@@ -150,8 +151,9 @@ pub static CONTEXT: Context = Context {
             "platform-policy-document-projection": "ordering" "v1";
         },
     },
-    // The reaction's events are Marketplace's.
-    reads: &["marketplace"],
+    // The reaction's events are Marketplace's. A checkout's holds are Checkout's, and the fee of an
+    // authenticity check is a policy of Commercial Terms.
+    reads: &["marketplace", "checkout", "commercial-terms"],
     settings: &[
         Setting {
             name: PHOTO_BASE,

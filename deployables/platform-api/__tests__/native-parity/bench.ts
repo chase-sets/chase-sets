@@ -2,8 +2,8 @@ import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
-import { createDatabases, type ContextUrls, type Databases } from "./databases";
-import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts } from "./hosts";
+import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
+import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
 
 export type Fixture = Readonly<{
   callers: Readonly<Record<CallerName, Caller>>;
@@ -35,6 +35,40 @@ const always = {
   "platform-operations": ["SELECT ON platform_policy_documents"],
 } as const satisfies Grants;
 
+/** What it needs for one context, which may be among those it always needs. */
+function neededFor(own: Grants): Grants {
+  const needed: Record<string, readonly string[]> = { ...always };
+  for (const [name, grants] of Object.entries(own)) needed[name] = [...(needed[name] ?? []), ...grants];
+  return needed;
+}
+
+/** What it needs besides, in every database it has, to wait for handled events alone. The README lists the same. */
+const toJudge = [
+  `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+    event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+    event_store_events, event_subscription_checkpoints`,
+  "USAGE ON SEQUENCE event_store_events_global_position_seq",
+];
+
+/** What the worker writes when it first runs the groups of a context. */
+async function runGroups(databases: Databases, { projectionGroups }: TypeScriptApi, context: PlatformApiContextName) {
+  for (const side of sides)
+    for (const { targetContextName, projectionName, projectionRevision } of projectionGroups) {
+      if (targetContextName !== context) continue;
+      const db = databases.on(side, context);
+      await db.query("INSERT INTO event_projection_group_revisions VALUES ($1, $2, $3, now()) ON CONFLICT DO NOTHING", [
+        context,
+        projectionName,
+        projectionRevision,
+      ]);
+      await db.query(
+        `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+          VALUES ($1, $2, 'active', now()) ON CONFLICT DO NOTHING`,
+        [context, projectionName],
+      );
+    }
+}
+
 export type Bench = Readonly<{
   compare: Comparison;
   fixture: Fixture;
@@ -44,6 +78,10 @@ export type Bench = Readonly<{
   native: () => NativeHost;
   /** Puts a new native host in front. */
   restart: (settings?: Readonly<Record<string, string>>) => Promise<void>;
+  /** Puts both hosts in front anew, with or without the wait for handled events alone. */
+  waitForHandledEvents: (only: boolean) => Promise<void>;
+  /** Writes on both sides what the worker writes when it first runs the context's projections. */
+  firstRun: () => Promise<void>;
   /** Runs the context's projections to their end, on both sides. */
   sync: () => Promise<void>;
   /** A request for a path of the context. */
@@ -59,32 +97,52 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
   };
   try {
     let fixture: Fixture | undefined;
-    const contexts = ["auth", "identity", "platform-operations", ...others, context] as const;
-    const databases = await createDatabases(config, contexts, { ...always, ...grants }, async (urls) => {
+    const { handledEvents } = config;
+    const setting = (only: boolean) => ({ READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: String(only) });
+    const contexts = [...new Set(["auth", "identity", "platform-operations", ...others, context] as const)];
+    const needed = neededFor(grants);
+    const widened = Object.entries(needed).map(([name, own]) => [name, [...own, ...toJudge]] as const);
+    const given: Grants = handledEvents ? Object.fromEntries(widened) : needed;
+    const databases = await createDatabases(config, contexts, given, async (urls) => {
       fixture = await seed(urls);
     });
     opened.push(databases.close);
     const { callers, secrets } = fixture!;
-    const alone = await startTypeScriptApi(databases.urls.typescript);
-    opened.push(alone.close);
-    const behind = await startTypeScriptApi(databases.urls.native);
+    const incumbent = (side: Side, only: boolean) =>
+      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"));
+    let alone = await incumbent("typescript", handledEvents);
+    opened.push(() => alone.close());
+    const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
+    if (handledEvents) await runGroups(databases, alone, context);
     const hosts = await nativeHosts(config, databases, behind.port, context);
     opened.push(hosts.close);
-    let native = await hosts.start();
+    let native = await hosts.start(setting(handledEvents));
+    const restart = async (settings: Readonly<Record<string, string>> = {}) => {
+      await native.stop("SIGTERM");
+      native = await hosts.start({ ...setting(handledEvents), ...settings });
+    };
     return {
-      compare: new Comparison(() => ({
-        typescript: { front: alone.port, back: alone.port },
-        native: { front: native.port, back: behind.port },
-      })),
+      compare: new Comparison(
+        () => ({
+          typescript: { front: alone.port, back: alone.port },
+          native: { front: native.port, back: behind.port },
+        }),
+        handledEvents,
+      ),
       fixture: { callers, secrets },
       databases,
       hosts,
       native: () => native,
-      restart: async (settings) => {
-        await native.stop("SIGTERM");
-        native = await hosts.start(settings);
+      restart,
+      waitForHandledEvents: async (only) => {
+        const next = await incumbent("typescript", only);
+        const last = alone;
+        alone = next;
+        await last.close();
+        await restart(setting(only));
       },
+      firstRun: () => runGroups(databases, alone, context),
       sync: async () => {
         await Promise.all([alone.sync(context), behind.sync(context)]);
       },

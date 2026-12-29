@@ -29,6 +29,7 @@ use tokio_postgres::{
 };
 
 pub(crate) mod batch;
+pub(crate) mod certificate;
 pub(crate) mod commit;
 pub(crate) mod create;
 pub(crate) mod cutover;

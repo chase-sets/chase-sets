@@ -81,13 +81,13 @@ fn dispositions(t: Com) -> [Choice; 3] {
 }
 
 #[component(css = IntakePage)]
-fn Select<'a>(label: &'a str, name: corten::FieldName<String>, choices: &'a [Choice]) -> impl Render {
+fn Select<'a>(label: &'a str, name: corten::FieldName<String>, choices: &'a [Choice], chosen: &'a str) -> impl Render {
     html! {
         <label class={Field}>
             <span>{label}</span>
             <select name={name} required>
                 for (value, words) in choices {
-                    <option value={*value}>{*words}</option>
+                    <option value={*value} selected={*value == chosen}>{*words}</option>
                 }
             </select>
         </label>
@@ -97,39 +97,61 @@ fn Select<'a>(label: &'a str, name: corten::FieldName<String>, choices: &'a [Cho
 /// The receipt fields both custody forms share: station, time (in `zone`, named under it, which
 /// the form sends back), conditions, weight, custody ID.
 #[component(css = IntakePage)]
-fn Receipt<'a>(t: Com, zone: &'a DrawZone) -> impl Render {
+fn Receipt<'a>(t: Com, p: Pilot, zone: &'a DrawZone, form: &'a IntakeForm) -> impl Render {
     let f = IntakeForm::FIELDS;
     html! {
         <label class={Field}>
             <span>{t.ri_facility_station()}</span>
-            <input type="text" name={f.station_id} required autocomplete="off">
+            <input type="text" name={f.station_id} value={&form.station_id} required autocomplete="off">
         </label>
         {zone.field(f.zone)}
         <label class={Field}>
             <span>{t.ri_receipt_timestamp()}</span>
-            <input type="datetime-local" name={f.received_at} required>
+            <small class={Muted}>{p.intake_received_hint()}</small>
+            <input type="datetime-local" name={f.received_at} value={&form.received_at} required>
             <small>{zone.name()}</small>
         </label>
-        <Select label={t.ri_package_condition()} name={f.package_condition} choices={&package_conditions(t)} />
-        <Select label={t.ri_seal_condition()} name={f.seal_condition} choices={&seal_conditions(t)} />
+        <Select
+            label={t.ri_package_condition()}
+            name={f.package_condition}
+            choices={&package_conditions(t)}
+            chosen={&form.package_condition}
+        />
+        <Select
+            label={t.ri_seal_condition()}
+            name={f.seal_condition}
+            choices={&seal_conditions(t)}
+            chosen={&form.seal_condition}
+        />
         <label class={Field}>
             <span>{t.ri_measured_weight()}</span>
-            <input type="number" name={f.measured_weight_ounces} min="0.1" step="0.1" inputmode="decimal">
+            <input
+                type="number"
+                name={f.measured_weight_ounces}
+                value={&form.measured_weight_ounces}
+                min="0.1"
+                step="0.1"
+                inputmode="decimal"
+            >
         </label>
         <label class={Field}>
             <span>{t.ri_internal_custody_identifier()}</span>
-            <input type="text" name={f.custody_identifier} required autocomplete="off">
+            <input type="text" name={f.custody_identifier} value={&form.custody_identifier} required autocomplete="off">
         </label>
     }
 }
 
+/// The photo field; `again` when the form was refused, since its photos are gone.
 #[component(css = IntakePage)]
-fn Photos<'a>(label: &'a str, description: &'a str) -> impl Render {
+fn Photos<'a>(p: Pilot, label: &'a str, description: &'a str, again: bool) -> impl Render {
     let f = IntakeForm::FIELDS;
     html! {
         <label class={Field}>
             <span>{label}</span>
             <small class={Muted}>{description}</small>
+            if again {
+                <small>{p.intake_photos_again()}</small>
+            }
             <input type="file" name={f.evidence} accept="image/jpeg,image/png,image/webp" capture="environment" multiple required>
         </label>
     }
@@ -190,9 +212,11 @@ fn Summary<'a>(t: Com, shipment: &'a Shipment) -> impl Render {
 }
 
 #[component(css, js)]
-pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationScreen) -> impl Render {
+pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationScreen, typed: &'a IntakeForm) -> impl Render {
     let f = IntakeForm::FIELDS;
     let open = !screen.facility_id.is_empty();
+    // The page starts at what was refused, or ready for the next scan.
+    let refused = screen.error.is_some();
     let here = url::Intake {
         station: url::Station {
             facility_id: open.then(|| screen.facility_id.clone()),
@@ -214,6 +238,31 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
     let intake = screen.resolved.as_ref().and_then(Shipment::intake);
     let review = intake.as_ref().is_some_and(|i| i.disposition == "quarantine" || i.disposition == "manual-review");
     let version = screen.expected_version.map(|v| v.to_string()).unwrap_or_default();
+    // Each form is drawn as it was refused, or new. A package received meanwhile takes a correction,
+    // which is another form than the one that was typed.
+    let scanned = screen.resolved.as_ref().map(|shipment| shipment.return_shipment_id.as_str());
+    let kept = |intent: &str| {
+        let same = typed.intent == intent && (intent == "unidentified" || scanned == Some(typed.return_shipment_id.trim()));
+        same.then(|| typed.clone())
+    };
+    let (completing, recording) = (kept("complete"), kept("unidentified"));
+    let (complete_again, record_again) = (completing.is_some(), recording.is_some());
+    let complete = completing.unwrap_or_else(|| IntakeForm {
+        quantity: "1".to_owned(),
+        owner: t.ri_eyebrow().to_owned(),
+        next_action: t.ri_complete_custody_handoff().to_owned(),
+        ..IntakeForm::default()
+    });
+    let record = recording.unwrap_or_else(|| IntakeForm {
+        owner: t.ri_eyebrow().to_owned(),
+        next_action: t.ri_hold_for_review().to_owned(),
+        ..IntakeForm::default()
+    });
+    let correct = kept("correct").unwrap_or_default();
+    let reconcile = |package: &str| {
+        let same = typed.intent == "reconcile" && typed.unidentified_package_id.trim() == package;
+        if same { (typed.return_shipment_id.as_str(), typed.reason.as_str()) } else { ("", "") }
+    };
     html! {
         <div class={Station} on:connect={js::watch(target, signal)}>
             <header class={HeadRow {}}>
@@ -229,7 +278,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 </div>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Callout::DANGER} role="alert">
+                <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                     <p class={Strong}>{t.ri_not_saved()}</p>
                     <p>{error}</p>
                     <a class={outline()} href={&here}>{t.ri_reload_current_state()}</a>
@@ -248,7 +297,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                     <form class={Inline} method="get" action={url::Intake::default()}>
                         <label class={Field}>
                             <span>{t.ri_facility_identifier()}</span>
-                            <input type="text" name="facilityId" required autofocus autocomplete="off">
+                            <input type="text" name="facilityId" required autofocus={!refused} autocomplete="off">
                         </label>
                         <button type="submit" class={primary()}>{t.ri_open_facility_station()}</button>
                     </form>
@@ -269,7 +318,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             autocomplete="off"
                             spellcheck="false"
                             required
-                            autofocus={open}
+                            autofocus={open && !refused}
                             disabled={!open}
                         >
                     </span>
@@ -358,19 +407,24 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                 <input type="hidden" name={f.expected_version} value={&version}>
                                 <label class={Field}>
                                     <span>{t.ri_correction_reason()}</span>
-                                    <textarea name={f.reason} rows="3" required></textarea>
+                                    <textarea name={f.reason} rows="3" required>{&correct.reason}</textarea>
                                 </label>
                                 <label class={Field}>
                                     <span>{t.ri_corrected_owner()}</span>
-                                    <input type="text" name={f.owner}>
+                                    <input type="text" name={f.owner} value={&correct.owner}>
                                 </label>
                                 <label class={Field}>
                                     <span>{t.ri_corrected_next_action()}</span>
-                                    <input type="text" name={f.next_action}>
+                                    <input type="text" name={f.next_action} value={&correct.next_action}>
                                 </label>
                                 <label class={Field}>
                                     <span>{t.ri_corrected_custody_identifier()}</span>
-                                    <input type="text" name={f.custody_identifier} autocomplete="off">
+                                    <input
+                                        type="text"
+                                        name={f.custody_identifier}
+                                        value={&correct.custody_identifier}
+                                        autocomplete="off"
+                                    >
                                 </label>
                                 <button type="submit" class={primary()}>{t.ri_record_correction()}</button>
                             </form>
@@ -392,19 +446,42 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                 <input type="hidden" name={f.expected_version} value={&version}>
                                 <input type="hidden" name={f.idempotency_key} value={&screen.form_token}>
                                 <div class={Grid}>
-                                    <Receipt t={t} zone={zone} />
+                                    <Receipt t={t} p={p} zone={zone} form={&complete} />
                                 </div>
-                                <Photos label={t.ri_custody_evidence()} description={t.ri_evidence_description()} />
+                                <Photos
+                                    p={p}
+                                    label={t.ri_custody_evidence()}
+                                    description={t.ri_evidence_description()}
+                                    again={complete_again}
+                                />
                                 <div class={Grid}>
-                                    <Select label={t.ri_observed_state()} name={f.discrepancy_type} choices={&discrepancies(t)} />
-                                    <Select label={t.ri_disposition()} name={f.disposition} choices={&dispositions(t)} />
+                                    <Select
+                                        label={t.ri_observed_state()}
+                                        name={f.discrepancy_type}
+                                        choices={&discrepancies(t)}
+                                        chosen={&complete.discrepancy_type}
+                                    />
+                                    <Select
+                                        label={t.ri_disposition()}
+                                        name={f.disposition}
+                                        choices={&dispositions(t)}
+                                        chosen={&complete.disposition}
+                                    />
                                     <label class={Field}>
                                         <span>{t.ri_expected_item_reference()}</span>
-                                        <input type="text" name={f.expected_item_reference}>
+                                        <input
+                                            type="text"
+                                            name={f.expected_item_reference}
+                                            value={&complete.expected_item_reference}
+                                        >
                                     </label>
                                     <label class={Field}>
                                         <span>{t.ri_observed_item_reference()}</span>
-                                        <input type="text" name={f.observed_item_reference}>
+                                        <input
+                                            type="text"
+                                            name={f.observed_item_reference}
+                                            value={&complete.observed_item_reference}
+                                        >
                                     </label>
                                     <label class={Field}>
                                         <span>{t.ri_quantity()}</span>
@@ -413,23 +490,23 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                             name={f.quantity}
                                             min="1"
                                             step="1"
-                                            value="1"
+                                            value={&complete.quantity}
                                             inputmode="numeric"
                                             required
                                         >
                                     </label>
                                     <label class={Field}>
                                         <span>{t.ri_owner()}</span>
-                                        <input type="text" name={f.owner} value={t.ri_eyebrow()} required>
+                                        <input type="text" name={f.owner} value={&complete.owner} required>
                                     </label>
                                 </div>
                                 <label class={Field}>
                                     <span>{t.ri_next_action()}</span>
-                                    <input type="text" name={f.next_action} value={t.ri_complete_custody_handoff()} required>
+                                    <input type="text" name={f.next_action} value={&complete.next_action} required>
                                 </label>
                                 <label class={Field}>
                                     <span>{t.ri_condition_notes()}</span>
-                                    <textarea name={f.notes} rows="3"></textarea>
+                                    <textarea name={f.notes} rows="3">{&complete.notes}</textarea>
                                 </label>
                                 <p id="intake-help" role="note" class={Muted}>{t.ri_physical_truth_reminder()}</p>
                                 <button type="submit" class={primary()}>{t.ri_complete_facility_intake()}</button>
@@ -446,20 +523,25 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                         <input type="hidden" name={f.facility_id} value={&screen.facility_id}>
                         <input type="hidden" name={f.idempotency_key} value={&screen.form_token}>
                         <div class={Grid}>
-                            <Receipt t={t} zone={zone} />
+                            <Receipt t={t} p={p} zone={zone} form={&record} />
                             <label class={Field}>
                                 <span>{t.ri_exception_owner()}</span>
-                                <input type="text" name={f.owner} value={t.ri_eyebrow()} required>
+                                <input type="text" name={f.owner} value={&record.owner} required>
                             </label>
                         </div>
-                        <Photos label={t.ri_package_evidence()} description={t.ri_package_evidence_description()} />
+                        <Photos
+                            p={p}
+                            label={t.ri_package_evidence()}
+                            description={t.ri_package_evidence_description()}
+                            again={record_again}
+                        />
                         <label class={Field}>
                             <span>{t.ri_identification_notes()}</span>
-                            <textarea name={f.notes} rows="3"></textarea>
+                            <textarea name={f.notes} rows="3">{&record.notes}</textarea>
                         </label>
                         <label class={Field}>
                             <span>{t.ri_next_action()}</span>
-                            <input type="text" name={f.next_action} value={t.ri_hold_for_review()} required>
+                            <input type="text" name={f.next_action} value={&record.next_action} required>
                         </label>
                         <button type="submit" class={outline()}>{t.ri_record_unidentified()}</button>
                     </form>
@@ -529,6 +611,7 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             </thead>
                             <tbody>
                                 for item in &screen.unidentified {
+                                    let (return_shipment, reason) = reconcile(&item.unidentified_package_id);
                                     <tr>
                                         <td class={Words}>
                                             <CellLabel>{t.ri_custody_identifier()}</CellLabel>
@@ -564,13 +647,14 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                                                         <input
                                                             type="text"
                                                             name={f.return_shipment_id}
+                                                            value={return_shipment}
                                                             required
                                                             autocomplete="off"
                                                         >
                                                     </label>
                                                     <label class={Field}>
                                                         <span>{t.ri_reason()}</span>
-                                                        <input type="text" name={f.reason} required>
+                                                        <input type="text" name={f.reason} value={reason} required>
                                                     </label>
                                                     <button type="submit" class={outline()}>{t.ri_reconcile()}</button>
                                                 </form>

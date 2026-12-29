@@ -112,7 +112,7 @@ export function governanceControlsSlice(
     healthTriage,
     importJobs: derived.importJobRows,
     readinessBlockers: derived.readinessBlockers,
-    rolloutEnabled: derived.rolloutEnabled,
+    rolloutStops: derived.rolloutStops,
     routeContext: core.routeContext,
     sourceObservationReview: core.sourceObservationReview,
   });

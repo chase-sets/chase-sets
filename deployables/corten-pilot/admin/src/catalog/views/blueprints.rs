@@ -14,8 +14,8 @@ use platform::{
 
 use super::{
     ActionBar, AttachForm, Bar, BlueprintForm, BlueprintRow, Bulk, BulkRows, CatalogDialog, DetailPage, DimensionRulesForm,
-    Draft, Empty, FieldRulesForm, Filters, KeyValues, LifecycleForm, ListPage, ListScreen, OrderForm, Pager, Part, Pick,
-    RemoveForm, Search, Table, Toasts, Transition, Trigger, bulk_dialogs,
+    Draft, Empty, FieldRulesForm, Filters, KeyValues, LifecycleForm, ListPage, ListScreen, Opens, OrderForm, Pager, Part, Pick,
+    Records, RemoveForm, Search, Table, Toasts, Transition, Trigger, bulk_dialogs,
     components::{applicability, refused, unlisted},
     detail_page::Opener,
     ids, pages_around, statuses, value,
@@ -38,17 +38,20 @@ pub fn blueprint_actions(t: Cat) -> [(&'static str, &'static str); 3] {
 /// The transitions a blueprint's status allows (`getTransitions`).
 pub fn blueprint_transitions(t: Cat, status: &str) -> Vec<Transition> {
     match status {
-        "draft" => vec![Transition { action: "publish", label: t.blueprint_publish(), confirm: false }],
+        "draft" => vec![
+            Transition { action: "publish", label: t.blueprint_publish(), confirm: false },
+            Transition { action: "archive", label: t.blueprint_archive(), confirm: true },
+        ],
         "active" => vec![Transition { action: "deprecate", label: t.blueprint_deprecate(), confirm: true }],
         "deprecated" => vec![Transition { action: "archive", label: t.blueprint_archive(), confirm: true }],
         _ => Vec::new(),
     }
 }
 
-/// A Set dialog the page shows open, with its form.
+/// A Set dialog the page shows open, with its form and the records it picks from.
 pub enum SetRules {
-    Fields(Draft<FieldRulesInput>),
-    Dimensions(Draft<DimensionRulesInput>),
+    Fields(Draft<FieldRulesInput>, Records),
+    Dimensions(Draft<DimensionRulesInput>, Records),
     Order(Draft<OrderInput>),
 }
 
@@ -66,7 +69,7 @@ pub enum Set {
 pub struct BlueprintForms {
     pub edit: Option<Draft<BlueprintInput>>,
     pub lifecycle: Option<Errors>,
-    pub attach: Option<Draft<AttachInput>>,
+    pub attach: Option<(Draft<AttachInput>, Records)>,
     pub set: Option<SetRules>,
     pub removal: Option<(String, Errors)>,
 }
@@ -79,7 +82,6 @@ pub fn blueprint_list<'a>(
     query: &'a url::BlueprintQuery,
     screen: &'a ListScreen<Blueprint>,
     create: Option<Draft<BlueprintInput>>,
-    notice: Option<String>,
     bulk: Bulk<'a>,
 ) -> impl Render + 'a {
     let open = create.is_some();
@@ -100,7 +102,7 @@ pub fn blueprint_list<'a>(
             <Pick
                 label={t.list_status()}
                 name={f.status}
-                all={t.list_all_statuses()}
+                all={t.list_all_but_archived()}
                 options={&states}
                 value={value(&query.status)}
             />
@@ -138,7 +140,7 @@ pub fn blueprint_list<'a>(
             <BlueprintForm t={t} id={ids::CREATE} action={&create_action} create form={&create} />
         </CatalogDialog>
         {bulk_dialogs(t, p, bulk.preview, bulk.job)}
-        <Toasts p={p} notice={notice.as_ref()} />
+        <Toasts p={p} notice={None} />
     }
 }
 
@@ -208,9 +210,8 @@ pub fn blueprint_page<'a>(
     let (editable, draft) = (blueprint.status != "archived", blueprint.status == "draft");
     // One in use still takes more options of its dimensions.
     let takes_options = draft || blueprint.status == "active";
-    let (edit_open, attach_open) = (edit.is_some(), attach.is_some());
+    let edit_open = edit.is_some();
     let edit = edit.unwrap_or_else(|| Draft::new(BlueprintInput::of(blueprint)));
-    let attach = attach.unwrap_or_else(|| Draft::new(AttachInput::default()));
     let lifecycle = lifecycle.unwrap_or_default();
     let steps = blueprint_transitions(t, &blueprint.status);
     let not_set = || t.blueprint_not_set().to_owned();
@@ -250,7 +251,7 @@ pub fn blueprint_page<'a>(
             <Part title={t.blueprint_components()} description="">
                 if draft {
                     <ActionBar>
-                        <Trigger dialog={ids::ATTACH_DIALOG} label={t.blueprint_attach_component()} secondary />
+                        <Opens action={&attach_action} fields={&[]} label={t.blueprint_attach_component()} secondary />
                     </ActionBar>
                 }
                 {components(t, blueprint, draft, removal)}
@@ -295,16 +296,11 @@ pub fn blueprint_page<'a>(
             </CatalogDialog>
         }
         if draft {
-            <CatalogDialog
-                p={p}
-                id={ids::ATTACH_DIALOG}
-                title={t.blueprint_attach_component_2()}
-                description={None}
-                open={attach_open}
-                close={p.catalog_close()}
-            >
-                <AttachForm t={t} id={ids::ATTACH} action={&attach_action} form={&attach} />
-            </CatalogDialog>
+            if let Some((form, components)) = &attach {
+                <AttachDialog t={t} p={p} id={id} form={form} components={components} />
+            } else {
+                <dialog id={ids::ATTACH_DIALOG}></dialog>
+            }
         }
         if takes_options {
             {set_dialogs(t, p, id, draft, set)}
@@ -317,20 +313,20 @@ pub fn blueprint_page<'a>(
 /// drawn open, and an empty one for each of the others for the server's dialog to replace.
 fn set_dialogs<'a>(t: Cat, p: Pilot, id: &'a str, draft: bool, set: Option<SetRules>) -> impl Render + 'a {
     let (fields, dimensions, order) = match set {
-        Some(SetRules::Fields(draft)) => (Some(draft), None, None),
-        Some(SetRules::Dimensions(draft)) => (None, Some(draft), None),
+        Some(SetRules::Fields(draft, fields)) => (Some((draft, fields)), None, None),
+        Some(SetRules::Dimensions(draft, dimensions)) => (None, Some((draft, dimensions)), None),
         Some(SetRules::Order(draft)) => (None, None, Some(draft)),
         None => (None, None, None),
     };
     html! {
-        if let Some(form) = dimensions.as_ref() {
-            <DimensionRulesDialog t={t} p={p} id={id} form={form} />
+        if let Some((form, dimensions)) = dimensions.as_ref() {
+            <DimensionRulesDialog t={t} p={p} id={id} form={form} dimensions={dimensions} />
         } else {
             <dialog id={ids::SET_DIMENSIONS_DIALOG}></dialog>
         }
         if draft {
-            if let Some(form) = fields.as_ref() {
-                <FieldRulesDialog t={t} p={p} id={id} form={form} />
+            if let Some((form, fields)) = fields.as_ref() {
+                <FieldRulesDialog t={t} p={p} id={id} form={form} fields={fields} />
             } else {
                 <dialog id={ids::SET_FIELDS_DIALOG}></dialog>
             }
@@ -343,9 +339,39 @@ fn set_dialogs<'a>(t: Cat, p: Pilot, id: &'a str, draft: bool, set: Option<SetRu
     }
 }
 
+/// Attach Component, drawn open with its form when it is opened.
+#[component]
+pub fn AttachDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<AttachInput>,
+    components: &'a [(String, String)],
+) -> impl Patch {
+    let action = url::Attach { id }.href();
+    html! {
+        <CatalogDialog
+            p={p}
+            id={ids::ATTACH_DIALOG}
+            title={t.blueprint_attach_component_2()}
+            description={None}
+            open
+            close={p.catalog_close()}
+        >
+            <AttachForm t={t} p={p} id={ids::ATTACH} action={&action} form={form} components={components} />
+        </CatalogDialog>
+    }
+}
+
 /// Set Field Rules, drawn open with its form.
 #[component]
-pub fn FieldRulesDialog<'a>(t: Cat, p: Pilot, id: &'a str, form: &'a Draft<FieldRulesInput>) -> impl Patch {
+pub fn FieldRulesDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<FieldRulesInput>,
+    fields: &'a [(String, String)],
+) -> impl Patch {
     let action = url::FieldRules::of(id).href();
     html! {
         <CatalogDialog
@@ -356,14 +382,20 @@ pub fn FieldRulesDialog<'a>(t: Cat, p: Pilot, id: &'a str, form: &'a Draft<Field
             open
             close={p.catalog_close()}
         >
-            <FieldRulesForm t={t} id={ids::SET_FIELDS} action={&action} form={form} />
+            <FieldRulesForm t={t} p={p} id={ids::SET_FIELDS} action={&action} form={form} fields={fields} />
         </CatalogDialog>
     }
 }
 
 /// Set Dimension Rules, drawn open with its form.
 #[component]
-pub fn DimensionRulesDialog<'a>(t: Cat, p: Pilot, id: &'a str, form: &'a Draft<DimensionRulesInput>) -> impl Patch {
+pub fn DimensionRulesDialog<'a>(
+    t: Cat,
+    p: Pilot,
+    id: &'a str,
+    form: &'a Draft<DimensionRulesInput>,
+    dimensions: &'a [(String, String)],
+) -> impl Patch {
     let action = url::DimensionRules::of(id).href();
     html! {
         <CatalogDialog
@@ -374,7 +406,7 @@ pub fn DimensionRulesDialog<'a>(t: Cat, p: Pilot, id: &'a str, form: &'a Draft<D
             open
             close={p.catalog_close()}
         >
-            <DimensionRulesForm t={t} id={ids::SET_DIMENSIONS} action={&action} form={form} />
+            <DimensionRulesForm t={t} p={p} id={ids::SET_DIMENSIONS} action={&action} form={form} dimensions={dimensions} />
         </CatalogDialog>
     }
 }

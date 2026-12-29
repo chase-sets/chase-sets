@@ -8,6 +8,7 @@ import { looseFolds } from "./closed-folds.mjs";
 import { coveredStops } from "./covered-stops.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { menuWindowGivesFocusBack } from "./menu-windows.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -219,8 +220,36 @@ async function assertCheckoutRouteWidths(page) {
       `checkout route overflow at ${width}`,
     );
     if (width < 768) assert.deepEqual(await wrappedNavLabels(page), [], `phone navigation labels wrap at ${width}`);
+    assert.equal(await unevenSteps(page, width < 640), null, `checkout steps at ${width}`);
   }
   await page.setViewportSize(original);
+}
+
+/**
+ * What is wrong with the row of checkout steps: a step on a second line, a word broken in two or, on
+ * a phone, a step the line does not reach.
+ */
+function unevenSteps(page, phone) {
+  return page.evaluate((phone) => {
+    const current = document.querySelector("main ol > li [aria-current='step']");
+    if (!current) return null;
+    const steps = [...current.closest("ol").children];
+    const name = (li) => li.querySelector("a, span").firstChild.data.trim();
+    const top = steps[0].getBoundingClientRect().top;
+    const second = steps.find((li) => Math.abs(li.getBoundingClientRect().top - top) > 1);
+    if (second) return `"${name(second)}" starts a second line`;
+    for (const li of steps) {
+      const text = li.querySelector("a, span").firstChild;
+      for (const word of text.data.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(text, word.index);
+        range.setEnd(text, word.index + word[0].length);
+        if (range.getClientRects().length > 1) return `"${word[0]}" is broken in two`;
+      }
+    }
+    const loose = phone && steps.slice(1).find((li) => getComputedStyle(li, "::after").content === "none");
+    return loose ? `no line leads to "${name(loose)}"` : null;
+  }, phone);
 }
 
 /** The phone navigation's labels that do not fit on one line. */
@@ -463,6 +492,43 @@ async function storefront(page, js, theme) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// Browse with open offers is for selling: Sell leads, the asking price says it is one, and the item opens on its
+// Sell side. Back finds the results as they were.
+async function browseToSell(page, js, theme) {
+  const tile = page.locator("#result-1");
+  const links = tile.locator(".search-page__intents > a");
+  const sells = async (where) => {
+    await expect(links, where).toHaveText(["Sell", "Buy", "Watch"]);
+    await expect(tile.locator(".search-page__price"), where).toHaveText("For sale from $26.90");
+  };
+  for (const [width, height] of [
+    [320, 640],
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/search?marketActivity=offers");
+    await sells("at " + width);
+    assert(
+      (await linesOf(links)).every((lines) => lines === 1),
+      "Sell, Buy and Watch keep their words whole at " + width,
+    );
+    const edges = await links.evaluateAll((all) => all.map((link) => getComputedStyle(link).borderTopColor));
+    assert(edges[0] !== edges[1] && edges[1] === edges[2], "only Sell is outlined at " + width);
+    if (js && width !== 320) await capture(page, "search-offers-" + width, theme);
+  }
+  await tile.locator("h3 a").click();
+  await page.waitForURL((url) => url.pathname === "/items/luna-plush" && url.searchParams.get("market") === "sell");
+  await expect(page.locator("h1")).toHaveText("Luna plush");
+  // The held dock names the side on a phone, the switcher beside the rail on a wide screen.
+  await expect(page.locator('#item-dock a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator('[data-market-intents] a[aria-current="page"]:visible')).toHaveText("Sell");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goBack({ waitUntil: "commit" });
+  await sells("after Back");
+}
+
 // A young catalog: one new arrival, an item without a picture, and one nobody sells.
 async function emptyCatalog(page, js, theme) {
   await visit(page, "/");
@@ -495,6 +561,25 @@ async function emptyCatalog(page, js, theme) {
   await expect(page.locator("#item-dock")).toContainText("No listings");
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
   if (js) await capture(page, "catalog-product-unlisted", theme);
+  // Someone who chose Sell to make an offer is one link from the offer.
+  for (const [width, height] of [
+    [1280, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/items/unlisted?market=sell&dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+    const none = page.getByText("There are no offers to accept right now.", { exact: true });
+    await none.scrollIntoViewIfNeeded();
+    await expect(page.getByText("Want to buy it? Make an offer", { exact: true })).toBeVisible();
+    if (js) await capture(page, "catalog-sell-unwanted-" + width, theme);
+    await page.getByRole("link", { name: "Make an offer", exact: true }).click();
+    await expect(page).toHaveURL(/#make-offer$/);
+    assert(!new URL(page.url()).searchParams.has("market"), "the offer is on the Buy side");
+    const offer = page.locator("#make-offer");
+    await expect(offer.locator("summary")).toBeInViewport({ ratio: 1 });
+    await offer.locator("summary").click();
+    await expect(offer.locator("#offer-price")).toBeVisible();
+  }
 }
 
 // A set's items: two tiles to a row on a phone, none of them pushing the page sideways, each with a
@@ -513,6 +598,108 @@ async function setPage(page) {
       assert((await link.boundingBox()).height >= 40, "a set's links can be tapped at " + width);
   }
   await page.setViewportSize({ width: 390, height: 844 });
+}
+
+// Cards that differ only in their printing are told apart wherever they are offered, and the longest
+// printing's name is whole in the narrowest tile.
+const longest = "Premium Parallel Set - Master Ball";
+async function printings(page, js, theme) {
+  const show = (at) => at.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    await visit(page, "/search?q=printings");
+    const tiles = page.locator("#results > li");
+    for (const [n, printing] of ["Nonfoil", "Foil", "Standard Set", longest].entries())
+      await expect(tiles.nth(n).getByText(printing, { exact: true })).toBeVisible();
+    const name = tiles.nth(3).getByText(longest, { exact: true });
+    const { lines, whole } = await name.evaluate((el) => {
+      const [box, tile] = [el.getBoundingClientRect(), el.closest("li").getBoundingClientRect()];
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      const text = words.getBoundingClientRect();
+      return {
+        lines: Math.round(box.height / parseFloat(getComputedStyle(el).lineHeight)),
+        whole:
+          text.right <= tile.right + 1 && text.bottom <= box.bottom + 1 && getComputedStyle(el).overflow === "visible",
+      };
+    });
+    assert(whole, "the longest printing is whole at " + width);
+    if (width === 320) assert(lines > 1, "the longest printing takes more than a line at 320");
+    // The tiles in the long one's row end level. Cards rise into place one after another, so this
+    // waits for the row to settle.
+    await expect
+      .poll(() =>
+        tiles.evaluateAll((all) => {
+          const top = Math.round(all[3].getBoundingClientRect().top);
+          const row = all.filter((tile) => Math.abs(tile.getBoundingClientRect().top - top) <= 1);
+          const feet = row.map((tile) => tile.querySelector(".search-page__intents").getBoundingClientRect().bottom);
+          return row.length > 1 && Math.max(...feet) - Math.min(...feet) <= 1;
+        }),
+      )
+      .toBe(true);
+    if (js) await capture(page, "printing-browse-" + width, theme);
+    await show(tiles.nth(3));
+    if (js) await capture(page, "printing-browse-long-" + width, theme);
+
+    await visit(page, "/items/master-ball");
+    const head = page.locator(".item-detail__identity");
+    await expect(head.getByText(longest, { exact: true })).toBeVisible();
+    if (js) await capture(page, "printing-item-" + width, theme);
+    await visit(page, "/items/charizard");
+    const like = page.getByRole("region", { name: "More like this" });
+    await expect(like.getByText("Standard Set Foil", { exact: true })).toBeVisible();
+    await show(like);
+    if (js) await capture(page, "printing-similar-" + width, theme);
+
+    // Where money is spent: the bulk add, a listing, its seller's page, checkout start, the cart
+    // and checkout. The last three read the printing by the item's id.
+    const start = new URLSearchParams({
+      source: "buy-now",
+      listingId: "printed-4",
+      catalogItemId: "cat_printed_4",
+      itemTitle: "Pikachu",
+      itemSubtitle: "Scarlet & Violet 151 #25",
+      quantity: "1",
+      priceAmount: "749.00",
+      priceCurrencyCode: "USD",
+      sellerName: "Chase Sets",
+    });
+    for (const [place, path, session, count = 1] of [
+      ["bulk", "/search/cart?q=printings"],
+      ["listing", "/listings/printed-4"],
+      ["seller", "/accounts/printings"],
+      ["checkout-start", "/checkout/buy/readiness?" + start],
+      ["cart", "/account/cart", "buyer", 2],
+      ["checkout", "/checkout/buy/session/chk_1", "payer"],
+    ]) {
+      if (session) await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+      await visit(page, path);
+      // A phone folds checkout's summary above the form.
+      if (place === "checkout" && width < 1024) await page.locator("[data-phone-summary] > summary").click();
+      // The bulk add is a sheet over results that say it too.
+      const region = page.locator(place === "bulk" ? "#bulk-cart" : "main");
+      const shown = region.getByText(longest, { exact: true }).filter({ visible: true });
+      await expect(shown).toHaveCount(count);
+      const said = shown.first();
+      const fits = await said.evaluate((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        const [text, box] = [words.getBoundingClientRect(), el.getBoundingClientRect()];
+        return text.right <= box.right + 1 && document.documentElement.scrollWidth <= innerWidth + 1;
+      });
+      assert(fits, "the longest printing is whole on " + place + " at " + width);
+      if (place !== "listing") await show(said);
+      if (js) await capture(page, "printing-" + place + "-" + width, theme);
+    }
+    await page.context().clearCookies({ name: "chase_sets_session" });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  if (!js) return;
+  await page.locator(".market-nav__search-slot input").fill("slime");
+  const suggested = page.locator('#header-search-list [role="option"]');
+  await expect(suggested.nth(1)).toContainText("Magic 2011 #161 \u00b7 Nonfoil");
+  await expect(suggested.nth(2)).toContainText("Magic 2011 #161 \u00b7 Foil");
+  await capture(page, "printing-suggestions-390", theme);
 }
 
 // An outline button is filled with `--background`. In the page that is a card's color, in both modes
@@ -700,7 +887,7 @@ async function listingEvidence(page, js, theme) {
   await expect(panel).toHaveCount(0);
   await page.getByRole("link", { name: "Check seller photos" }).click();
   await expect(panel).toContainText("IF-70214");
-  await expect(panel).toContainText("confirm photos for this listing");
+  await expect(panel).toContainText("added photos to this listing");
   await expect(choices).toHaveCount(0);
   await expect(page.locator('form:has(button[value="add-listing"]) input[name="lock"]')).toHaveValue("lst_psa");
   await page.goBack({ waitUntil: "commit" });
@@ -890,7 +1077,7 @@ async function inspectCart(page, js, theme) {
   await expect(reputation).toBeVisible();
   await expect(lower).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  const remove = first.getByRole("button", { name: "Remove", exact: true });
+  const remove = first.getByRole("button", { name: /^Remove: / });
   await remove.focus();
   await expect(remove).toBeFocused();
   // The checkout bar leaves the screen edge while a line's control has focus, so nothing covers the control.
@@ -1004,7 +1191,7 @@ async function deliveredCart(page, js, theme) {
   await expect(totals).toHaveText(["$463.99Estimated", "$457.87Estimated"]);
   await expect(costs.getByRole("row", { name: /Shipping/ })).toContainText("$8.37");
   await expect(summary).toContainText("Save an estimated $6.12 delivered");
-  await expect(summary).toContainText("Charizard · Card Vault");
+  await expect(summary).toContainText("Charizard, " + longest + " · Card Vault");
   await expect(summary).not.toContainText("$10.99");
   await expect(summary.locator('form:has(input[value="accepted"]) input[name="snapshot"]')).toHaveValue("cr_accepted");
   await expect(summary.locator('form:has(input[value="declined"]) input[name="snapshot"]')).toHaveValue("cr_declined");
@@ -1532,6 +1719,23 @@ async function refusedAppearance() {
   await page.context().close();
 }
 
+async function appearanceGivesFocusBack() {
+  const page = await open(true, "reduce", "light");
+  await page.context().addCookies([{ name: "chase_sets_session", value: "appearance-saved", url: origin }]);
+  const menu = page.locator("details[data-shell-menu]").filter({ has: page.getByLabel("Account menu") });
+  const opener = menu.getByRole("button", { name: "Appearance", exact: true });
+  const window = page.getByRole("dialog", { name: "Appearance" });
+  await menuWindowGivesFocusBack(page, "/account/security", {
+    button: menu.locator(":scope > summary"),
+    opener,
+    link: menu.getByRole("link", { name: "Payment methods", exact: true }),
+    window,
+    choice: window.getByLabel("System", { exact: true }),
+    focused: opener,
+  });
+  await page.context().close();
+}
+
 async function reviewMatches(js, theme) {
   const page = await open(js, theme === "dark" ? "no-preference" : "reduce", theme);
   const writes = [];
@@ -1847,7 +2051,9 @@ async function checkoutShortOfStock(js, theme, forcedColors = "none") {
     await expect(notice).toBeFocused();
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(notice).toContainText("Not enough left in stock");
-    await expect(notice.getByRole("listitem").first()).toHaveText("Lugia \u00b7 Neo Genesis 9/111 Holo Rare");
+    await expect(notice.getByRole("listitem").first()).toHaveText(
+      "Lugia \u00b7 Neo Genesis 9/111 Holo Rare, " + longest,
+    );
     await expect(page.locator("[data-commit]")).toHaveCount(0);
     const bar = page.locator(".checkout-page__bar");
     const onward = bar.getByText(wayOn, { exact: true });
@@ -1960,6 +2166,12 @@ async function focusStaysInSight(js) {
   ];
   const opened = {
     packing: () => capture(page, `packing-bar-${page.viewportSize().width}`, "light", js),
+    // The saved address and email are rows to check, not fields to fill in again.
+    "offer checkout": async () => {
+      await expect(main.getByText("42 Binder Lane")).toBeVisible();
+      await expect(main.locator('[type="email"], [data-step="delivery"]')).toHaveCount(0);
+      await capture(page, `offer-checkout-${page.viewportSize().width}`, "light", js);
+    },
     "pick list": async () => {
       await main.getByRole("button", { name: "Start picking", exact: true }).tap();
       await expect(main.locator("progress")).toBeVisible();
@@ -2242,13 +2454,29 @@ async function accountPages(js, theme, forcedColors = "none") {
 
   await visit(page, "/account");
   const hub = main.getByRole("navigation", { name: "Manage your account" });
-  await expect(hub.getByRole("link")).toHaveCount(9);
+  await expect(hub.getByRole("link")).toHaveCount(10);
   for (const link of await hub.getByRole("link").all()) {
     assert((await link.boundingBox()).height >= 44, "each account page is an easy target");
   }
 
   await visit(page, "/account/security");
   await asks("account-replace-key", main.getByRole("button", { name: "Replace key" }), "Replace Shop sync?");
+  const [current, next] = [main.getByLabel("Current password"), main.getByLabel("New password")];
+  await current.fill("wrong");
+  await next.fill("synthetic new password");
+  await main.getByRole("button", { name: "Change password" }).tap();
+  const why = main.getByText("That isn't your current password.");
+  await expect(current).toBeFocused();
+  await expect(why).toBeInViewport({ ratio: 1 });
+  const [said, bar] = [await why.boundingBox(), await page.locator(".market-nav__phone").boundingBox()];
+  assert(said.y + said.height <= bar.y, "why the password was refused is under the phone navigation");
+  for (const field of [current, next]) await expect(field).toHaveValue("");
+  await audit(main, "account-password-refused");
+  await capture(page, "account-password-refused", theme, js);
+  await current.fill("synthetic password");
+  await next.fill("synthetic new password");
+  await main.getByRole("button", { name: "Change password" }).tap();
+  await expect(main.getByText("Your password was saved. You're signed out everywhere else.")).toBeVisible();
 
   await visit(page, "/account/sessions");
   const signIns = main.getByRole("region", { name: "Signed in now" }).getByRole("listitem");
@@ -2294,6 +2522,134 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The passkeys a person has: each says when it was added and used, asks before it goes, and stays when it is the only way in. */
+async function ownPasskeys(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  const as = (value) => page.context().addCookies([{ name: "chase_sets_session", value, url: origin }]);
+  const main = page.locator("main");
+  const removes = main.getByRole("button", { name: "Remove passkey", exact: true });
+  const center = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const inside = async (part, name) => {
+    const [box, width] = [await part.boundingBox(), page.viewportSize().width];
+    assert(box && box.x >= 0 && box.x + box.width <= width, name + " is inside the screen at " + width);
+  };
+  for (const [width, height] of [
+    [320, 844],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await as("guard");
+    await visit(page, "/account/security");
+    await expect(removes).toHaveCount(2);
+    for (const remove of await removes.all()) {
+      await inside(remove, "Remove passkey");
+      assert((await remove.boundingBox()).height >= 44, "Remove passkey is an easy target");
+    }
+    await center(removes.last());
+    await capture(page, "account-passkeys-" + width, theme, js);
+    await removes.last().tap();
+    const asks = page.getByRole("dialog", { name: /^Remove the passkey added / });
+    await expect(asks).toBeVisible();
+    assert(await asks.evaluate((el) => el.matches(":modal")), "removing a passkey asks in a modal");
+    await inside(asks, "The question");
+    await expect(asks.getByText(/You can still sign in with your password, an email link,/)).toBeInViewport({
+      ratio: 1,
+    });
+    if (js) await auditPanel(page, asks, "Remove a passkey", theme);
+    await capture(page, "account-passkey-remove-" + width, theme, js);
+    await asks.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(asks).toBeHidden();
+    await removes.last().tap();
+    await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
+    await expect(main.getByText(/^Your passkey was removed\. You're signed out everywhere else\./)).toBeInViewport({
+      ratio: 1,
+    });
+
+    // A removal that was not confirmed says so first, and the same one can be sent again.
+    await visit(page, "/account/security");
+    await page
+      .locator("#remove-passkey-dialog-crd_key input[name=passkey_id]")
+      .evaluate((el) => (el.value = "crd_down"));
+    await center(removes.last());
+    await removes.last().tap();
+    await asks.getByRole("button", { name: "Remove passkey", exact: true }).tap();
+    await expect(main.getByText(/^We couldn't confirm that your passkey was removed/)).toBeInViewport({ ratio: 1 });
+    await inside(main.getByRole("button", { name: "Try again", exact: true }), "Try again");
+    await capture(page, "account-passkey-unconfirmed-" + width, theme, js);
+
+    await as("guard_email");
+    await visit(page, "/account/security");
+    await expect(removes).toHaveCount(0);
+    const stays = main.getByText(/^This is the only way you can sign in/);
+    await center(stays);
+    await capture(page, "account-passkey-only-" + width, theme, js);
+  }
+  await page.context().close();
+}
+
+/** The browser makes a passkey and the page hands it on. WebAuthn takes a named host, so this one is localhost. */
+async function addPasskey() {
+  const host = origin.replace("127.0.0.1", "localhost");
+  const context = await browser.newContext({ baseURL: host, serviceWorkers: "block" });
+  await context.addCookies([
+    { name: "chase_sets_session", value: "account_owner", url: host },
+    { name: "chase_sets_color_mode", value: "light", url: host },
+  ]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(7000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: false,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const made = async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.length;
+  const held = async () =>
+    (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials.map((one) => one.credentialId);
+  const add = page.getByRole("button", { name: "Add a passkey", exact: true });
+
+  await page.goto("/account/security");
+  await add.click();
+  await expect(page.getByText("We couldn't create a passkey", { exact: true })).toBeVisible();
+  assert.equal(await made(), 0, "a person who isn't verified makes no passkey");
+
+  await cdp.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
+  await add.click();
+  await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
+  assert.equal(await made(), 1);
+
+  // Another one leaves the first on the device: both are listed, so both must still sign in.
+  const first = await held();
+  await page.goto("/account/security");
+  await add.click();
+  await expect(page.getByText("Your passkey was added. You can sign in with it now.")).toBeVisible();
+  assert.equal(await made(), 2, "a second passkey does not replace the first on the device");
+  assert((await held()).includes(first[0]), "the first passkey is still on the device");
+
+  // Auth has neither (this one's answers are made up), so the browser stops offering the one it used.
+  const both = await held();
+  const use = page.getByRole("button", { name: "Use a passkey", exact: true });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/sign-in?signInIdentifier=collector%40example.test&signInMethod=passkey");
+  await use.click();
+  const unknown = page.getByText(/^We don't know this passkey\. It may have been removed\./);
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-320", "light");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(unknown).toBeInViewport({ ratio: 1 });
+  await capture(page, "sign-in-passkey-unknown-1280", "light");
+  await expect.poll(made, { message: "the browser forgets a passkey Auth does not have" }).toBe(1);
+  assert(both.includes((await held())[0]), "only that one");
+  await expect(use).toBeEnabled();
+  await context.close();
+}
 /** From an accepted offer to its order and from the order to its payment, with the time left to pay. */
 async function offerToPayment(js, theme, forcedColors = "none") {
   const page = await open(js, "reduce", theme, forcedColors);
@@ -2306,7 +2662,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
     ["purchase-confirming", "/account/purchases/ord_paying", link("Go to payment")],
     ["purchase-paid", "/account/purchases/ord_paid", main.getByText("You paid", { exact: true })],
     ["purchase-paid-together", "/account/purchases/ord_packed", main.getByText(/^You paid for 3 purchases together/)],
-    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo")],
+    ["offers-ordered", "/account/offers/submitted", link("Open order for Mewtwo, " + longest)],
     ["offer-ordered", "/account/offers/submitted/off_taken", link("Open order")],
   ]) {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2335,7 +2691,7 @@ async function offerToPayment(js, theme, forcedColors = "none") {
   // The links lead through: the offer, its order, and what a paid order was paid with.
   await page.setViewportSize({ width: 390, height: 844 });
   await visit(page, "/account/offers/submitted");
-  await link("Open order for Mewtwo").tap();
+  await link("Open order for Mewtwo, " + longest).tap();
   await expect(page).toHaveURL(/\/account\/purchases\/ord_open$/);
   await visit(page, "/account/purchases/ord_paid");
   await expect(link("View payment")).toHaveAttribute("href", "/account/payments/pay_alone");
@@ -2423,7 +2779,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
   await asks(
     "offers-withdraw",
     main.getByRole("button", { name: "Withdraw your offer for Pikachu" }),
-    "Withdraw your offer for Pikachu?",
+    "Withdraw your offer for Pikachu, " + longest + "?",
   );
 
   const automatic = main.getByRole("region", { name: "Automatic offer prices" });
@@ -2433,7 +2789,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
     "Stop this automatic price for good?",
   );
   await automatic.getByText("Set up an automatic price", { exact: true }).tap();
-  const include = automatic.getByLabel(/^Pikachu: /);
+  const include = automatic.getByLabel("Pikachu, " + longest + ": ");
   const limit = automatic.getByLabel("Highest price each for Pikachu");
   await expect(include).toBeChecked();
   await expect(limit).toBeVisible();
@@ -2451,7 +2807,7 @@ async function buyerOffers(js, theme, forcedColors = "none") {
 
   await visit(page, list);
   await main.getByRole("button", { name: "Pause your offer for Pikachu" }).tap();
-  const said = main.getByText("Your offer for Pikachu is paused.");
+  const said = main.getByText("Your offer for Pikachu, " + longest + " is paused.");
   await expect(said).toBeInViewport({ ratio: 1 });
   await capture(page, "offers-paused-one", theme, js);
   await page.context().close();
@@ -2633,6 +2989,23 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
   await as("card_none");
   await look([["payment-methods-empty", "/account/payment-methods", "Payment methods"]]);
+  // A return is followed on its case: the buyer's label and the day to ship by come first.
+  await as("case_ended");
+  await look([
+    ["support-return-send", "/account/support/sup_send", /\S/],
+    ["support-return-back", "/account/support/sup_back", /\S/],
+  ]);
+  await visit(page, "/account/support/sup_send");
+  const label = main.getByRole("link", { name: "Open return label", exact: true });
+  await expect(label).toHaveCount(1);
+  const box = await label.boundingBox();
+  assert(box && box.height >= 44 && box.y + box.height <= 844, "the return label is on a phone's first screen");
+  // Once it is back, both are told what the refund waits for.
+  await as("case_ended_seller");
+  await look([
+    ["support-return-check", "/account/support/sup_back", /\S/],
+    ["support-return-objected", "/account/support/sup_objected", /\S/],
+  ]);
   await page.context().close();
 }
 
@@ -2651,6 +3024,10 @@ try {
   await accountPages(true, "light");
   await accountPages(false, "dark");
   await accountPages(true, "dark", "active");
+  await ownPasskeys(true, "light");
+  await ownPasskeys(false, "dark");
+  await ownPasskeys(true, "dark", "active");
+  await addPasskey();
   await shippingAddresses(true, "light");
   await shippingAddresses(false, "dark");
   await shippingAddresses(true, "dark", "active");
@@ -2683,6 +3060,7 @@ try {
   await editAppearance(true);
   await editAppearance(false);
   await refusedAppearance();
+  await appearanceGivesFocusBack();
   for (const [js, motion, theme] of [
     [true, "no-preference", "dark"],
     [true, "reduce", "light"],
@@ -2742,7 +3120,9 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await browseToSell(page, js, theme);
     await setPage(page);
+    await printings(page, js, theme);
     await outlineFill(page, theme);
     await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");
@@ -2888,7 +3268,7 @@ try {
     await page.context().addCookies([{ name: "chase_sets_session", value: "buyer", url: origin }]);
     await visit(page, "/account/cart");
     await expect(page.locator("main h1")).toHaveCount(1);
-    const cartFocus = page.getByRole("button", { name: "Remove", exact: true }).first();
+    const cartFocus = page.getByRole("button", { name: /^Remove: / }).first();
     await cartFocus.focus();
     await expect(cartFocus).toBeFocused();
     await expect(cartFocus).toHaveCSS("outline-width", /^(?!0px$)/);

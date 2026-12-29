@@ -41,7 +41,8 @@ use platform::{
 use super::{
     command_center_page::{action_label, action_value, exception_label, exception_types},
     order_page::display_reference,
-    packing_page::{WriteForm, address_lines, handlers, status_label},
+    packing_page::{Pending, WriteForm, address_lines, handlers, status_label},
+    printing_line::PrintingLine,
     product_options::options,
 };
 use crate::{
@@ -347,6 +348,25 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, clock: Clock, viewer: &'a Vie
     }
 }
 
+/// The seller's page of a shipment while its latest change cannot be shown.
+#[component(css = ShipmentPage)]
+pub fn SalePending<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    viewer: &'a Viewer,
+    id: &'a str,
+    outcome: &'a Outcome,
+    late: bool,
+) -> impl Render {
+    html! {
+        let place = SalePlace { check: Some(outcome.settles().to_owned()), ..SalePlace::default() };
+        let refresh = url::SaleShipment { id, place }.href();
+        <Pending t={t} p={p} outcome={outcome} late={late} refresh={&refresh}>
+            <ShipmentStatus t={t} p={p} viewer={viewer} id={id} outcome={outcome} />
+        </Pending>
+    }
+}
+
 /// Where the shipment is now: its status, one sentence, its progress and the reader's next step.
 #[component(css = ShipmentPage)]
 fn Now<'a>(
@@ -576,6 +596,11 @@ fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                             if let Some(subtitle) = &line.item_subtitle {
                                 <p class={Muted}>{subtitle}</p>
                             }
+                            <PrintingLine
+                                printing={line.card_variant.as_deref()}
+                                said={line.item_subtitle.as_deref()}
+                                lead={false}
+                            />
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in &options(line.product_summary.as_deref()) {

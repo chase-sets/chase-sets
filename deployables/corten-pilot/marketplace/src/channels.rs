@@ -536,11 +536,11 @@ async fn render_connection_with(
     };
     let sales = async { if shows_sales { Some(caller.automatic_sales(id).await) } else { None } };
     let differences = async {
-        if !is_sales_connection(&connection) {
+        if !compares_listings(&connection) {
             return 0;
         }
         match caller.listing_differences(id).await {
-            Ok(found) => found.total + found.other_count,
+            Ok(found) => found.total + found.other_count + found.ended.total,
             Err(read) => {
                 tracing::warn!("a connection's listing differences read failed: {read}");
                 0
@@ -710,6 +710,11 @@ async fn manual_page(
 /// Channels turns sales on only for those.
 fn is_sales_connection(connection: &ChannelConnection) -> bool {
     connection.provider_key == "tcgplayer" && matches!(connection.status.as_str(), "active" | "paused")
+}
+
+/// Whether Channels compares this connection's listings with Chase Sets.
+fn compares_listings(connection: &ChannelConnection) -> bool {
+    matches!(connection.provider_key.as_str(), "tcgplayer" | "ebay") && matches!(connection.status.as_str(), "active" | "paused")
 }
 
 /// Turn automatic sales on or off. With a script, the switch Channels answered with, in place;

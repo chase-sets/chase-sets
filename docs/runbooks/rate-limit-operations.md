@@ -49,6 +49,8 @@ Staging keeps rate limits active so deploy smoke exercises the same limiter beha
 | --- | --- |
 | `auth.sign-in.ip-failures` | 5 failed attempts / 5 minutes |
 | `auth.sign-in.identifier-failures` | 5 failed attempts / 5 minutes |
+| `auth.password-change.user-failures` | 5 wrong current passwords / 5 minutes |
+| `auth.password-change.ip-failures` | 5 wrong current passwords / 5 minutes |
 | `auth.register.ip` | 3 attempts / 1 hour |
 | `auth.magic-link.request.identifier` | 3 attempts / 1 hour |
 | `auth.magic-link.request.ip` | 10 attempts / 1 hour |
@@ -68,5 +70,8 @@ Staging keeps rate limits active so deploy smoke exercises the same limiter beha
 | `payments.payment.create.account` | 10 attempts / 10 minutes |
 | `payments.payment.create.ip` | 20 attempts / 10 minutes |
 | `payments.card-decline.fingerprint` | 5 declined card attempts / 1 hour |
+| `discovery.search.query-embedding` | 60 provider requests / 1 minute, all callers together |
+
+`discovery.search.query-embedding` never refuses a request. A search over it returns its text results without the closest matches, and `query_embedding_outcome="over-limit"` counts those searches. Turning it off leaves only the bound of 8 requests at once.
 
 Webhook ingress and internal service traffic are intentionally not rate limited by these surfaces.

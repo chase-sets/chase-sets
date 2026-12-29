@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
-use corten::{http::header, prelude::ToJson};
+use corten::{
+    http::{StatusCode, header},
+    prelude::ToJson,
+};
 
 use crate::api::{ApiError, Caller, Method, segment};
 use platform::receipt::Receipt;
@@ -19,6 +22,17 @@ pub struct List<T> {
     pub items: Vec<T>,
     #[serde(default)]
     pub total: u32,
+}
+
+/// A record another one names, as the lists of blueprints, categories, components, dimensions and
+/// fields give it: what a form offers it by.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Named {
+    #[serde(alias = "blueprint_id", alias = "category_id", alias = "component_id", alias = "dimension_id", alias = "field_id")]
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    pub status: String,
 }
 
 /// The Catalog API's `Dimension`, the fields shown.
@@ -141,8 +155,25 @@ pub struct JourneyOverview {
     pub edition_count: usize,
     pub linked_edition_count: usize,
     pub pending_candidate_count: usize,
+    /// The scope's cards; none from a Catalog API of the release before they were counted.
+    #[serde(default)]
+    pub cards: Option<CandidateCounts>,
+    /// Whether the scope has cards and none of them waits for anything.
+    #[serde(default)]
+    pub complete: bool,
     pub promotion_readiness: Promotion,
     pub sync_freshness: Sync,
+}
+
+/// `CatalogScopeCandidateCounts`: the scope's card candidates by what they still wait for,
+/// without the candidate that describes the set itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToJson)]
+pub struct CandidateCounts {
+    pub total: usize,
+    pub ready: usize,
+    pub blocked: usize,
+    pub stale: usize,
+    pub promoted: usize,
 }
 
 /// `CatalogScopeJourneyCondition`.
@@ -382,6 +413,18 @@ pub struct ReviewJob {
 pub struct ReviewProgress {
     pub completed: u64,
     pub total: u64,
+    /// What a running job's finished candidates came to. Its result says so once it ends.
+    #[serde(default)]
+    pub counts: Option<ReviewCounts>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCounts {
+    pub promoted: u64,
+    pub deferred: u64,
+    pub skipped_not_eligible: u64,
+    pub failed: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
@@ -479,11 +522,14 @@ pub struct AttentionCoverage {
     pub import_job: KindCoverage,
     pub alias_candidate: KindCoverage,
     pub stale_scope_sync: KindCoverage,
+    /// None from an API that does not count this kind yet, as while a release rolls out.
+    #[serde(default)]
+    pub missing_required_field: Option<KindCoverage>,
 }
 
 impl AttentionCoverage {
     /// Each kind with its coverage, in the queue's order (`CATALOG_ATTENTION_ITEM_KINDS`).
-    pub fn kinds(&self) -> [(AttentionKind, &KindCoverage); 6] {
+    pub fn kinds(&self) -> impl Iterator<Item = (AttentionKind, &KindCoverage)> {
         [
             (AttentionKind::UnmappedScope, &self.unmapped_scope),
             (AttentionKind::MergeConflict, &self.merge_conflict),
@@ -492,6 +538,8 @@ impl AttentionCoverage {
             (AttentionKind::AliasCandidate, &self.alias_candidate),
             (AttentionKind::StaleScopeSync, &self.stale_scope_sync),
         ]
+        .into_iter()
+        .chain(self.missing_required_field.iter().map(|c| (AttentionKind::MissingRequiredField, c)))
     }
 }
 
@@ -580,6 +628,7 @@ pub enum AttentionKind {
     ImportJob,
     AliasCandidate,
     StaleScopeSync,
+    MissingRequiredField,
 }
 
 impl AttentionKind {
@@ -592,6 +641,7 @@ impl AttentionKind {
             AttentionKind::ImportJob,
             AttentionKind::AliasCandidate,
             AttentionKind::StaleScopeSync,
+            AttentionKind::MissingRequiredField,
         ]
         .into_iter()
         .find(|kind| kind.as_str() == text)
@@ -606,6 +656,7 @@ impl AttentionKind {
             AttentionKind::ImportJob => "import-job",
             AttentionKind::AliasCandidate => "alias-candidate",
             AttentionKind::StaleScopeSync => "stale-scope-sync",
+            AttentionKind::MissingRequiredField => "missing-required-field",
         }
     }
 }
@@ -639,6 +690,9 @@ pub struct DimensionOption {
     pub display_order: i64,
     pub numeric_value: Option<f64>,
     pub status: String,
+    /// The option applies only when each of these holds, and always when there are none.
+    #[serde(default)]
+    pub applies_when: Vec<AppliesIds>,
 }
 
 /// A `LocalizedTextMap`: the default locale and a text per locale.
@@ -856,7 +910,8 @@ pub struct DimensionRuleIds {
     pub applies_when: Vec<AppliesIds>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+/// One clause of when a rule or an option applies, by ids.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize, ToJson)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliesIds {
     pub dimension_id: String,
@@ -997,6 +1052,31 @@ pub struct Readiness {
     pub missing_tokens: Vec<String>,
     #[serde(default)]
     pub retryable: bool,
+    #[serde(default)]
+    pub precondition: Option<Precondition>,
+}
+
+/// What a draft still needs before its name matters (`CatalogItemPublicationPreconditionDto`).
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct Precondition {
+    pub code: String,
+    #[serde(default)]
+    pub missing_fields: Vec<MissingField>,
+}
+
+/// A required field the item has no value for.
+#[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
+pub struct MissingField {
+    pub field_id: String,
+    pub name: String,
+}
+
+/// What a person does next so that a draft can be published, by the API's code.
+#[derive(Clone, Copy, Debug)]
+pub enum Need<'a> {
+    Blueprint,
+    ActiveBlueprint,
+    Fields(&'a [MissingField]),
 }
 
 /// Why an item has no name to publish with yet, by the API's status (`CatalogItemPublicationReadiness`).
@@ -1027,6 +1107,23 @@ impl Readiness {
         }
     }
 
+    /// The first thing the API says the draft needs. None for nothing, and for a code this page does
+    /// not know, where publishing says what it is.
+    pub fn need(&self) -> Option<Need<'_>> {
+        let precondition = self.precondition.as_ref()?;
+        match precondition.code.as_str() {
+            "blueprint-missing" => Some(Need::Blueprint),
+            "blueprint-inactive" => Some(Need::ActiveBlueprint),
+            "fields-missing" => Some(Need::Fields(&precondition.missing_fields)),
+            _ => None,
+        }
+    }
+
+    /// Whether the API already says it would refuse to publish the item.
+    pub fn refuses(&self) -> bool {
+        self.need().is_some() || matches!(self.naming(), Naming::NoTemplate | Naming::Missing)
+    }
+
     /// The values the template needs, without the words of its syntax: `field.card-number` is
     /// `card-number` and `reference.expansion.attributes.code` is `expansion code`.
     pub fn missing_values(&self) -> String {
@@ -1044,6 +1141,7 @@ impl Readiness {
     /// What the page says when the API has none (admin-web's fallback).
     pub fn unavailable() -> Self {
         Readiness {
+            precondition: None,
             status: "unavailable".into(),
             reason_code: Some("display-identity-unavailable".into()),
             missing_tokens: Vec::new(),
@@ -1203,6 +1301,18 @@ pub struct PublishPreview {
     pub blocked_count: u32,
     #[serde(default)]
     pub candidates: Vec<PublishCandidate>,
+}
+
+impl PublishPreview {
+    /// How many of the blocked items are published already, and how many are retired or archived. The API
+    /// blocks them only because a publish takes drafts, so nobody has anything to fix on them.
+    pub fn past_draft(&self) -> (u32, u32) {
+        let count = |statuses: &[&str]| {
+            let blocked = self.candidates.iter().filter(|c| c.outcome == "blocked");
+            blocked.filter(|c| statuses.contains(&c.status.as_str())).count() as u32
+        };
+        (count(&["active"]), count(&["retired", "archived"]))
+    }
 }
 
 /// `BulkPublishResult`.
@@ -1445,6 +1555,18 @@ impl Kind {
     }
 }
 
+/// Why an item was not published, and the first of the required fields it has no value for.
+pub struct NotPublished {
+    pub error: ApiError,
+    pub missing_field: Option<String>,
+}
+
+impl From<reqwest::Error> for NotPublished {
+    fn from(error: reqwest::Error) -> Self {
+        NotPublished { error: error.into(), missing_field: None }
+    }
+}
+
 /// The catalog calls. A trait because the caller is the shared crate's.
 pub trait Catalog {
     /// A page of `kind`, with the list's query (`search=..&status=..&limit=50&offset=0`).
@@ -1457,6 +1579,8 @@ pub trait Catalog {
     /// refuses it when that revision has been replaced.
     async fn command_at(&self, method: Method, kind: Kind, rest: &str, body: &Value, revision: &str)
     -> Result<Written, ApiError>;
+    /// Publishes a catalog item.
+    async fn publish_item(&self, id: &str, body: &Value) -> Result<Written, NotPublished>;
     /// What a bulk change of `kind` would do: `body` is `{ action, selection }`.
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError>;
     /// Starts a bulk change of `kind`: its job (202), which runs it.
@@ -1504,6 +1628,22 @@ impl Catalog for Caller<'_> {
             .json(body);
         let (_, receipt): (Value, _) = self.write(req).await?;
         Ok(Written { receipt })
+    }
+
+    async fn publish_item(&self, id: &str, body: &Value) -> Result<Written, NotPublished> {
+        let path = format!("{API}/{}{}", Kind::Items.path(), under(id, &["publish"]));
+        let res = self.request(Method::POST, &path, CATALOG).json(body).send().await?;
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if status.is_success() {
+            return Ok(Written { receipt: Receipt::from_response(res.headers()) });
+        }
+        let body: Value = res.json().await.unwrap_or_default();
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        let error = &body["error"];
+        Err(NotPublished {
+            error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
+            missing_field: text(&error["missingFieldIds"][0]),
+        })
     }
 
     async fn bulk_preview(&self, kind: Kind, body: &Value) -> Result<Preview, ApiError> {
@@ -1573,6 +1713,7 @@ mod tests {
                 display_order: 1,
                 numeric_value: Some(9.5),
                 status: "active".into(),
+                applies_when: vec![AppliesIds { dimension_id: "dim_2".into(), option_ids: vec!["chc_9".into()] }],
             }],
         };
         let derived: serde_json::Value = serde_json::from_str(&detail.to_json()).unwrap();

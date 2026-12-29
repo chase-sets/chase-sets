@@ -6,7 +6,7 @@ import {
   buildPlatformHelmPreviewValues,
   doksWorkerCategoryHostEnv,
   doksWorkerSearchHostEnv,
-  nativeApiHost,
+  nativeApiPreviewHost,
 } from "./render-platform-helm-values.mjs";
 import { repoRoot } from "./lib/repo.mjs";
 
@@ -101,9 +101,6 @@ describe("preview Postgres connection demand (#10022)", () => {
         source: factoryLine("createWorkSignalListenerPool"),
       }),
     ]);
-    expect(rows("platform-api", "default post-write token store")).toEqual([
-      expect.objectContaining({ max: renderedMaximum("platform-api"), phase: "runtime" }),
-    ]);
     expect(rows("platform-bootstrap").every((row) => row.phase === "bootstrap")).toBe(true);
     expect(inventory.filter((row) => row.reason === "projection wake relay listener")).toEqual([]);
     expect(inventory.some((row) => /scenario/i.test(row.process))).toBe(false);
@@ -142,7 +139,7 @@ describe("preview Postgres connection demand (#10022)", () => {
     const maximum = Number(
       envEntry(JSON.parse(readSource(runtimeValuesPath)), "platform-api", "DATABASE_POOL_MAX").value,
     );
-    const databases = nativeApiHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
+    const databases = nativeApiPreviewHost.nativeHost.componentEnv.filter((name) => name.startsWith("DATABASE_URL_"));
     const pools = inventory.filter((row) => row.process === "platform-api-native");
     expect(pools.map(({ pool }) => pool)).toEqual(
       databases

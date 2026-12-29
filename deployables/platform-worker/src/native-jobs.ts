@@ -1,6 +1,7 @@
 import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module";
 import {
   ebayListingChecksWaitingSql,
+  ebayListingLabelsWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
@@ -28,11 +29,13 @@ import { createPrivateKey } from "node:crypto";
  * the worker would queue, one that asks Google only beside the merchant account the
  * worker syncs with, and one that sends notifications only once the host knows how the
  * worker sends email. The one that asks Catalog's providers comes with every stop an
- * operator can set on asking them. The one that settles wallet fundings comes with whether
+ * operator can set on asking them. The one that promotes their records comes with every stop on
+ * that, and is served only beside the bucket the worker keeps the cards' pictures in. The one that settles wallet fundings comes with whether
  * this worker holds added funds as Prepaid Balance. One that deletes evidence files is served only beside
  * what allows the worker to delete them and the bucket they are in. One that works with
  * sellers' eBay accounts comes with the worker's application at eBay and its keyring, or
- * with word that it has none. Any other that waits
+ * with word that it has none; the one that gives eBay listings custom labels comes with
+ * whether sellers may ask for them too. Any other that waits
  * on a server outside our databases says that it asks outside. One that looks for
  * something wrong acts only when it finds it, so its pass is then a warning. One that counts
  * what waits for a person warns of it on its own, whatever else its pass did. A long one
@@ -74,6 +77,8 @@ function notificationDispatcher<
  * job of `kinds`, or a unit of a job of `units.kinds`. That is one that waits, one whose
  * worker stopped renewing it, or one the lane itself parked at the end of its last pass, which
  * only a lane of this name goes on with. A job out of attempts counts, since a pass fails it.
+ * With `units.backoff`, a job under way does not count while one of its units waits to be tried
+ * again, as the claim takes none of its units until then.
  * `also` are the lane's further questions, each a SELECT, for work it finds outside its tables.
  */
 export function durableLaneWork(
@@ -81,13 +86,14 @@ export function durableLaneWork(
   tables: Readonly<{
     jobs: string;
     kinds?: readonly string[];
-    units?: Readonly<{ table: string; kinds: readonly string[] }>;
+    units?: Readonly<{ table: string; kinds: readonly string[]; backoff?: true }>;
     also?: readonly string[];
   }>,
 ) {
   const { jobs, kinds = [], units, also = [] } = tables;
   const listed = (names: readonly string[]) => names.map((name) => `'${name}'`).join(", ");
   const parked = `parked:${lane}`;
+  const open = "(unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now()))";
   const questions = [
     ...(kinds.length > 0
       ? [
@@ -102,7 +108,11 @@ export function durableLaneWork(
           `SELECT 1 FROM ${units.table} AS unit JOIN ${jobs} AS job ON job.job_id = unit.job_id` +
             ` WHERE job.status IN ('queued', 'running') AND job.job_kind IN (${listed(units.kinds)})` +
             ` AND ((unit.state = 'running' AND unit.claim_owner_id = '${parked}')` +
-            ` OR (unit.state = 'queued' OR (unit.state = 'running' AND unit.claimed_until <= now())))`,
+            (units.backoff
+              ? ` OR (${open} AND (job.status = 'queued' OR unit.job_id NOT IN (SELECT job_id FROM ${units.table}` +
+                " WHERE state = 'queued' AND attempt_count > 0 AND updated_at > now()" +
+                " - LEAST(60000, 1000 * power(2, LEAST(attempt_count - 1, 10))) * interval '1 millisecond'))))"
+              : ` OR ${open})`),
         ]
       : []),
     ...also,
@@ -112,6 +122,17 @@ export function durableLaneWork(
 
 /** Every kind of job that makes an import's batch, and the one that puts its rows into stock. */
 const IMPORT_JOB_KINDS = ["create", "create-snapshot-v1", "create-connector-shadow-v1", "commit"] as const;
+
+/** Every kind of job over the providers' records: what is reviewed, promoted or brought up to date. */
+const REVIEW_JOB_KINDS = [
+  "reject",
+  "defer",
+  "promote",
+  "reapply",
+  "merge-candidate-promote",
+  "merge-candidate-defer",
+  "merge-candidate-promote-application-v1",
+] as const;
 
 /** The lane that works through one kind of Discovery's Google Shopping jobs. */
 function googleShoppingLane(kind: string, workflow: string, also: readonly string[] = []) {
@@ -176,6 +197,18 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 60_000,
   }),
+  // Marketplace: works out what a seller's stock that nobody has listed would be listed at and, once the seller has
+  // confirmed it, puts it on sale.
+  "marketplace.unlisted-stock-work": Object.freeze({
+    targetContextName: "marketplace",
+    // The prices, the fees, the names of a seller's own market, and a seller Commercial Terms does not have yet.
+    furtherContextNames: Object.freeze(["pricing", "commercial-terms", "inventory", "identity"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM marketplace_unlisted_stock_reviews" +
+      " WHERE status IN ('pricing', 'listing') AND available_at <= now() LIMIT 1",
+    long: true,
+  }),
   // Settlement: returns the credit an expired spend hold reserved.
   "settlement.spend-hold-sweep": Object.freeze({
     targetContextName: "settlement",
@@ -206,6 +239,12 @@ export const NATIVE_JOBS = Object.freeze({
     furtherContextNames: Object.freeze(["payments"] as const),
     intervalKey: "paymentDeadlineSweepIntervalMs",
     asksStripe: true,
+    long: true,
+  }),
+  // Payments: decides the refunds that had to wait until Payments had read their order or payment.
+  "payments.refund-decisions": Object.freeze({
+    targetContextName: "payments",
+    intervalKey: "paymentReconciliationIntervalMs",
     long: true,
   }),
   // Payments: settles with Stripe whatever nobody has finished: payments that were announced, asked for or wait
@@ -296,6 +335,28 @@ export const NATIVE_JOBS = Object.freeze({
     pendingSql: durableLaneWork("job:pricing.repricing-evaluation-jobs.lane-1", {
       jobs: "pricing_repricing_evaluation_jobs",
       kinds: ["repricing-evaluation"],
+    }),
+    long: true,
+  }),
+  // Pricing: has Marketplace give a seller's listings the prices of an upload, and stores what became of each row.
+  "job:pricing.bulk-reprice-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["marketplace", "commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.bulk-reprice-jobs.lane-1", {
+      jobs: "pricing_bulk_reprice_jobs",
+      kinds: ["bulk-reprice"],
+    }),
+    long: true,
+  }),
+  // Pricing: stores what a repricing policy that is not saved would do to each listing of its seller. It changes none.
+  "job:pricing.repricing-dry-run-jobs.lane-1": Object.freeze({
+    targetContextName: "pricing",
+    furtherContextNames: Object.freeze(["commercial-terms", "inventory"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:pricing.repricing-dry-run-jobs.lane-1", {
+      jobs: "pricing_repricing_dry_run_jobs",
+      kinds: ["repricing-dry-run"],
     }),
     long: true,
   }),
@@ -447,6 +508,19 @@ export const NATIVE_JOBS = Object.freeze({
     asksOutside: true,
     usesEbay: true,
   }),
+  // Channels: asks eBay once a day for the policies and locations each seller chose there, and holds new listings while
+  // one of them is broken.
+  "channels.ebay-seller-setup-reconciliation": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 5_000,
+    // The check a pass takes up, in either eBay environment.
+    pendingSql:
+      "SELECT 1 FROM channels_ebay_setup_cycles cycle JOIN channels_ebay_seller_bindings binding" +
+      " ON binding.current_connection_id=cycle.connection_id AND binding.account_id=cycle.account_id" +
+      " WHERE NOT cycle.retired AND cycle.due_at IS NOT NULL AND COALESCE(cycle.lease_until,cycle.due_at)<=now() LIMIT 1",
+    asksOutside: true,
+    usesEbay: true,
+  }),
   // Channels: ends the connection of an eBay account whose deletion eBay announced, and erases its credential.
   "channels.ebay-account-deletion-consumer": Object.freeze({
     targetContextName: "channels",
@@ -485,6 +559,20 @@ export const NATIVE_JOBS = Object.freeze({
     long: true,
     asksOutside: true,
     usesEbay: true,
+  }),
+  // Channels: gives a seller's eBay listings the custom labels that tie them to their stock here, once the seller
+  // confirmed each. It changes listings on eBay.
+  "job:channels.ebay-listing-labels.lane-1": Object.freeze({
+    targetContextName: "channels",
+    // Whether the seller is switching over.
+    furtherContextNames: Object.freeze(["inventory"] as const),
+    intervalMs: 1_000,
+    // Its parameter is whether labels are turned on.
+    pendingSql: ebayListingLabelsWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    readsLabelsSetting: true,
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
@@ -560,6 +648,27 @@ export const NATIVE_JOBS = Object.freeze({
       ],
     }),
     long: true,
+  }),
+  // Catalog: works through the jobs operators queue to reject, defer or promote many of the providers' records.
+  "job:catalog.source-observation-bulk-jobs.lane-1": Object.freeze({
+    targetContextName: "catalog",
+    // An item that joins or leaves a category closes the repricing requests that counted on where it was.
+    furtherContextNames: Object.freeze(["marketplace"] as const),
+    intervalMs: 1_000,
+    pendingSql: durableLaneWork("job:catalog.source-observation-bulk-jobs.lane-1", {
+      jobs: "catalog_source_observation_bulk_review_jobs",
+      units: { table: "catalog_source_observation_bulk_review_work_units", kinds: REVIEW_JOB_KINDS, backoff: true },
+      also: [
+        // A job no unit is left to end, once it is old enough for a pass to end it.
+        "SELECT 1 FROM catalog_source_observation_bulk_review_jobs AS job WHERE job.status IN ('queued', 'running')" +
+          ` AND job.job_kind IN (${REVIEW_JOB_KINDS.map((kind) => `'${kind}'`).join(", ")})` +
+          " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
+          " AND NOT EXISTS (SELECT 1 FROM catalog_source_observation_bulk_review_work_units AS unit WHERE unit.job_id = job.job_id" +
+          " AND unit.state NOT IN ('completed', 'failed', 'skipped'))",
+      ],
+    }),
+    long: true,
+    promotesCatalog: true,
   }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
@@ -781,6 +890,10 @@ export function nativeJobAsksCatalogProviders(name: NativeJobName) {
   return "asksCatalogProviders" in NATIVE_JOBS[name];
 }
 
+export function nativeJobPromotesCatalog(name: NativeJobName) {
+  return "promotesCatalog" in NATIVE_JOBS[name];
+}
+
 export function nativeJobSends(name: NativeJobName) {
   return "sends" in NATIVE_JOBS[name];
 }
@@ -877,6 +990,11 @@ export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner
 /** Whether this job works by whether the worker holds added funds as Prepaid Balance. */
 export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
   return "readsPrepaidSetting" in NATIVE_JOBS[name];
+}
+
+/** Whether this job works by whether sellers may ask for custom labels on their eBay listings. */
+export function nativeJobReadsLabelsSetting(name: NativeJobName) {
+  return "readsLabelsSetting" in NATIVE_JOBS[name];
 }
 
 /** What this job warns of when a pass counts anything that waits for a person. */
@@ -1124,13 +1242,23 @@ export function nativeEmailEnvironment(email: NativeEmail): Readonly<Record<stri
   };
 }
 
+/** Whether the host takes this bucket. It takes every binding that allows this worker's own cleanup. */
+export function validNativeEvidence(evidence: NativeEvidence) {
+  return validNativeBucket(evidence);
+}
+
 /**
  * Whether the host takes this bucket (chase_sets_object_storage's `Bucket::new`): a bucket and a
  * region that can be part of a host name, credentials a header can carry, and an HTTPS origin, or
  * an HTTP one on this machine for a stand-in. It refuses its whole configuration over any other.
- * It takes every binding that allows this worker's own cleanup.
  */
-export function validNativeEvidence({ bucket, region, endpoint, accessKeyId, secretAccessKey }: NativeEvidence) {
+export function validNativeBucket({
+  bucket,
+  region,
+  endpoint,
+  accessKeyId,
+  secretAccessKey,
+}: Pick<NativeEvidence, "bucket" | "region" | "endpoint" | "accessKeyId" | "secretAccessKey">) {
   return (
     bucket.length >= 3 &&
     bucket.length <= 63 &&

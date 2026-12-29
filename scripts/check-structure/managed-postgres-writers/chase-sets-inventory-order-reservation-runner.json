@@ -3,11 +3,12 @@
   "holds": "The order reservation runner holds Inventory's mutation receipts and reads its holds and stock histories, and binds the order reservation commands to the shared runner, which appends to the hold, reservation, item and restock decision streams and settles Marketplace's exact requests.",
   "manifest": "f7f802eef7463d2809208d7fd28061d6762f4f889c3911bbc6e9ee5190e61cb9",
   "consumers": {
-    "examples/inventory_order_reservation_runner_parity.rs": "4ec9b5ea87edfdc5efb83fd3a2bf38812d7b000864c5a86e59f1f2202afb8650",
-    "src/lib.rs": "1f761f2a501b5afdbae6935393f637afc3bb159e143cda5bd15ec7dc7bf152d0",
-    "src/postgres.rs": "c8d5864936730fa6f904fcd1a9290c8beadecd17c7af45fe0f29aca5b06df6ef",
+    "examples/inventory_order_reservation_runner_parity.rs": "fae0ce4d0d4c421ed4bfc2abfc1a6890d6b994c06cc9c0fcfd25ca46f574c2be",
+    "src/dispatch.rs": "6439be9b86600664380d69254094cb8e54bd2af055d2e2b540cf030b2a91fa57",
+    "src/lib.rs": "5953f97cf9472b57a262485299584e43d585ab73c5818cfb8968a03f2f774f98",
+    "src/postgres.rs": "26f4946065141e33c64a7871185958035df6ad83f957f9a1b1bdfc64a0b2f4c0",
     "src/receipt.rs": "91d7b6fcf52655a7e06f913366139ed0837eccaef21302e9e94519cf1f42a45d",
-    "src/stock.rs": "5db438f0306b2be9fe457c36da7cbfd666254caca70b11189ab3ebf5b3aa51e4",
-    "src/tests.rs": "9fb6b4c30886e82ecc4cb82161b31bf6f9f2b1b95e5bf66aad06e385727fbecb"
+    "src/stock.rs": "13e0cc878495ab090beec9d0e38f4d74fee7cc22ece96fbdf704e446bb4825df",
+    "src/tests.rs": "7ec0e68007fe790e713ebc248d99bd8f08cd4bb47ab0f6b0085e6b868e3f2f08"
   }
 }

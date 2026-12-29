@@ -206,8 +206,6 @@ pub const ROLE_PERMISSIONS: &[(&str, &[&str])] = &[
             "listings.view",
             "offers.view",
             "orders.view",
-            "return-intake.manage",
-            "return-intake.view",
             "pricing.view",
             "reputation.view",
             "support.manage",

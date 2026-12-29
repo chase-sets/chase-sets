@@ -43,6 +43,7 @@ mod bulk_cart_sheet;
 mod bulk_reprice_page;
 mod cart_item;
 mod channels_page;
+mod check_details_page;
 mod checkout_page;
 mod checkout_start_page;
 mod command_center_page;
@@ -81,12 +82,14 @@ mod pick_page;
 mod place_lines;
 mod postage_page;
 mod pricing_health_page;
+mod printing_line;
 mod product_options;
 mod recommendations_page;
 mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod return_label_page;
 mod review_card;
 mod reviews_page;
 mod save_dialog;
@@ -130,9 +133,10 @@ pub use cart_item::{
 pub(crate) use channels_page::provider_word;
 pub use channels_page::{
     AutomaticSalesId, AutomaticSalesPanel, ChannelConnectionPage, ChannelPublicationPage, ChannelPublicationsPage, ChannelsPage,
-    ChannelsPending, EbayCheckPanel, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
-    ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
+    ChannelsPending, EbayCheckPanel, EbayLabelsPage, EbayMatchesPage, EbayNewListingsPage, EbayPage, EbaySalesId, EbaySalesPanel,
+    EbayStockPage, EbayStockResultsId, ExtensionPairingId, ExtensionPairingPanel, OrdersToCheckId, OrdersToCheckPanel,
 };
+pub use check_details_page::CheckDetailsPage;
 pub use checkout_page::{BuyConfirmationPage, CheckoutPage, CheckoutRecovery};
 pub use checkout_start_page::CheckoutStartPage;
 pub use command_center_page::CommandCenterPage;
@@ -159,10 +163,10 @@ pub use market_following::{AutomaticPricesId, MarketFollowing};
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
 pub use notification_page::{AlertsSection, FeedSection, NotificationPage, PreferenceSwitch, ProductAlertsId};
-pub use offer_matches_page::{OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
+pub use offer_matches_page::{AtOrderLimit, OfferMatchPage, OfferMatchesPage, offer_matches_live_parts};
 pub use order_page::{OrderList, OrderPage};
 pub use order_review_page::OrderReviewPage;
-pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending};
+pub use packing_page::{PackingLineId, PackingPage, PackingParts};
 pub use packing_slips_page::PackingSlipsPage;
 pub use payment_methods_page::PaymentMethodsPage;
 pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
@@ -181,6 +185,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use return_label_page::ReturnLabelPage;
 pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
@@ -194,14 +199,14 @@ pub use seller_listings_page::{SellerListingsPage, seller_listings_live_parts};
 pub use sessions_page::{SessionPage, SessionsPage};
 pub use set_page::SetPage;
 pub use ship_to_page::ShipToPage;
-pub use shipment_page::{ShipmentList, ShipmentPage};
+pub use shipment_page::{SalePending, ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage, VerifyEmailPage};
 pub use sku_review_page::SkuReviewPage;
 pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
-pub use support_page::SupportPage;
+pub use support_page::{SupportPage, SupportPending};
 pub use take_home_line::TakeHomeLine;
 pub use team_page::TeamPage;
 pub use turnaround_page::TurnaroundPage;
@@ -230,6 +235,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::stack::Stack,
     platform::ui::icon::Icon,
     platform::ui::missing_picture::MissingPicture,
+    platform::ui::missing_picture::lost::COMPONENT,
     Button,
     Badge,
     platform::ui::chip::Chip,
@@ -244,6 +250,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
     platform::unit_box::UnitBox,
+    printing_line::PrintingLine,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,
@@ -365,9 +372,10 @@ pub const ADDRESSES: &[Component] = &[
     AddressPage,
 ];
 
-/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret. A key's
-/// dialogs open with `command="show-modal"`, which needs no script.
-pub const SECURITY: &[Component] = &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton];
+/// The user's security page (`/account/security`), with corten-ui's Copy for a new secret and the passkey
+/// step's script. A key's dialogs open with `command="show-modal"`, which needs no script.
+pub const SECURITY: &[Component] =
+    &[platform::ui::dialog::Dialog, RecordCard, SecurityPage, corten_ui::CopyButton, platform::auth::passkey::COMPONENT];
 
 /// The account's team (`/account/team`): its people and invitations, a card each, and the folds their
 /// forms are in. Each dialog opens with `command="show-modal"`, which needs no script.
@@ -558,6 +566,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     PickPage,
     PostagePage,
     ShipToPage,
+    ReturnLabelPage,
     crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
     Fold,
@@ -744,6 +753,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                 >
                 <link rel="stylesheet" href={req.asset(crate::app::Static::FONTS_CSS)}>
                 <link rel="stylesheet" href={req.asset(crate::app::Static::STYLE_CSS)}>
+                <link rel="stylesheet" media="print" href={req.asset(crate::app::Static::PRINT_CSS)}>
                 <title>{title}</title>
                 <SiteRobots indexed={crate::app::site_indexing()} />
                 {head}
@@ -774,6 +784,7 @@ pub fn Frame<'a, H: Render, C: Render>(
                 <div page id={SellerTabsId}>
                     if shell { <market_nav::SellerShortcuts p={p} req={req} viewer={viewer} /> }
                 </div>
+                <platform::ui::missing_picture::LostPictures words={p.shell_picture_lost()} />
                 <Toasts>
                     <Toaster
                         close={p.shell_toast_close()}
@@ -1121,7 +1132,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                                 <p>{t.page_fulfillment_needs_review_description_many(blocked)}</p>
                             }
                         </CartNotice>
-                    } else if screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
+                    } else if !paused && screen.offer() && matches!(screen.delivery, crate::cart::Delivery::Plain) {
                         <cart_item::SavingsOffer
                             title={&offer_title}
                             description={t.page_optimization_available_description()}
@@ -1136,7 +1147,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                         }
                     </CartList>
                 </cart_item::CartReview>
-                <OrderSummary t={t} screen={screen} document />
+                <OrderSummary t={t} screen={screen} paused={paused} document />
             </CartStack>
         }
     }

@@ -395,6 +395,7 @@ const web = (accountId: string | null = null, own: object = {}): Channel => ({
 });
 const phone = (kind: "sms" | "rcs"): Channel => ({ channel: kind, to: { phoneNumber: "+15555550100" } });
 const push: Channel = { channel: "push", recipient: { userId: "usr_push" } };
+const pushAsWeb: Channel = { ...push, channel: "web" };
 
 const config = configuration();
 it.skipIf(!config)(
@@ -459,7 +460,8 @@ it.skipIf(!config)(
             templateVersion: 1,
             locale: "en",
             templateData: {},
-            channels,
+            // The outbox refuses push, so a push delivery is queued as web and renamed below.
+            channels: channels.map((entry) => (entry === push ? pushAsWeb : entry)),
             idempotencyKey: key,
             correlationId: "trace_" + key,
             actor: { userId: null, accountId: null },
@@ -474,11 +476,15 @@ it.skipIf(!config)(
           ...(options.attempts ? { maxAttempts: options.attempts } : {}),
           ...(options.available ? { availableAt: options.available.toISOString() } : {}),
         } as unknown as EnqueueNotificationInput;
-        for (const side of options.sides ?? sides)
-          await createPostgresNotificationOutbox({
-            db: side[options.target ?? "ordering"],
-            now: () => at,
-          }).enqueueNotification(input);
+        for (const side of options.sides ?? sides) {
+          const db = side[options.target ?? "ordering"];
+          await createPostgresNotificationOutbox({ db, now: () => at }).enqueueNotification(input);
+          await db.query(
+            `UPDATE notification_outbox SET channel='push', channel_json=$2, message_json=replace(message_json,$1,$2),
+               delivery_id=replace(delivery_id,':web:',':push:') WHERE channel_json=$1`,
+            [JSON.stringify(pushAsWeb), JSON.stringify(push)],
+          );
+        }
       };
       const change = async (sql: string, values: unknown[] = [], target: Target = "ordering", of = sides) => {
         for (const side of of) await side[target].query("UPDATE notification_outbox SET " + sql, values);
@@ -696,6 +702,7 @@ it.skipIf(!config)(
           magicLink: "https://example.test/magic?a=1&b=2",
           invitationLink: "https://example.test/invite",
           claimLink: "https://example.test/claim",
+          securityLink: "https://example.test/account/security",
           accountName: 'Cards "&" <Co>',
           roleLabel: "owner",
           headline: "It's here",
@@ -727,6 +734,7 @@ it.skipIf(!config)(
           "auth_magic_link",
           "auth_invitation_acceptance_link",
           "auth_guest_checkout_claim_link",
+          "auth_sign_in_method_changed",
           "waitlist_signup_confirmation",
           "waitlist_nurture_welcome",
           "order_confirmed",
@@ -983,8 +991,8 @@ const RECEIPTS = [
   "a-none=ran 0 0 0 | processed 0 | 0/0 | email>amazon-ses 1",
   "b-channels=ran 30 26 17 ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter | processed 30 | 8/8 | email>amazon-ses 8, email>preference-filter 3, push>pending 3, rcs>noop 1, rcs>preference-filter 2, sms>noop 1, sms>preference-filter 2, web>pending 1, web>preference-filter 2, web>web-notification-feed 7",
   "b-own=ran 5 5 5 | processed 5 | 2/2 | email>amazon-ses 10, email>preference-filter 3, push>pending 3, rcs>noop 1, rcs>preference-filter 2, sms>noop 1, sms>preference-filter 2, web>pending 1, web>preference-filter 2, web>web-notification-feed 10",
-  "c-templates=ran 25 25 25 | processed 25 | 25/25 | email>amazon-ses 25",
-  "c-noop=ran 3 3 2 | processed 3 | 0/0 | email>amazon-ses 25, email>noop 1, email>preference-filter 1, web>web-notification-feed 1",
+  "c-templates=ran 27 27 27 | processed 27 | 27/27 | email>amazon-ses 27",
+  "c-noop=ran 3 3 2 | processed 3 | 0/0 | email>amazon-ses 27, email>noop 1, email>preference-filter 1, web>web-notification-feed 1",
   "d-refused=ran 7 1 1 ordering.order.updated:ses-no-reply ordering.order.updated:ses-refused-400-MessageRejected ordering.order.updated:ses-refused-400-MessageRejected ordering.order.updated:ses-refused-429-TooManyRequestsException ordering.order.updated:ses-refused-500 ordering.order.updated:ses-unreadable | processed 7 | 13/21 | email>amazon-ses 1, email>failed 1, email>pending 5",
   "d-waiting=ran 0 0 0 | processed 0 | 0/0 | email>amazon-ses 1, email>failed 1, email>pending 5",
   "d-second=ran 9 4 4 ordering.order.updated:feed-refused ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:no-adapter ordering.order.updated:ses-refused-400-MessageRejected | processed 9 | 5/7 | email>amazon-ses 5, email>failed 1, email>pending 1",

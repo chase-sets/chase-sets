@@ -427,6 +427,8 @@ it.skipIf(!config)(
           code: "\u00c9clat",
           label: "Foil",
           displayOrder: 1,
+          // Cleared by the revision below.
+          appliesWhen: [{ dimensionId: "dim_grade", optionIds: ["opt_mint"] }],
         });
         await append("catalog.dimension-dim_finish", "dimension.option-added", {
           optionId: "opt_normal",
@@ -449,6 +451,8 @@ it.skipIf(!config)(
           label: "Mint",
           displayOrder: 2,
           numericValue: 9.5,
+          // Kept by the revision below, which does not name them.
+          appliesWhen: [{ dimensionId: "dim_finish", optionIds: ["opt_foil"] }, { dimensionId: "dim_lang" }],
         });
         await append("catalog.dimension-dim_grade", "dimension.option-added", {
           optionId: "opt_near",
@@ -574,6 +578,14 @@ it.skipIf(!config)(
           code: "\u00c9clat",
           label: "Holo Foil",
           displayOrder: 0,
+          appliesWhen: [],
+        });
+        await append("catalog.dimension-dim_grade", "dimension.option-revised", {
+          optionId: "opt_mint",
+          code: "mint",
+          label: "Mint",
+          numericValue: 9.5,
+          appliesWhen: null,
         });
         await append("catalog.dimension-dim_grade", "dimension.options-reordered", {
           optionIds: ["opt_mint", "opt_near", "opt_mint"],
@@ -618,6 +630,23 @@ it.skipIf(!config)(
             )
           ).rows,
         ).toEqual([{ schema: true }]);
+        expect(
+          (
+            await native.query(
+              `SELECT option->>'optionId' AS id,option->'appliesWhen' AS clauses FROM discovery_item_detail_pages,
+                jsonb_array_elements(product_schema->'dimensions') AS dimension,jsonb_array_elements(dimension->'allowedOptions') AS option
+                WHERE catalog_item_id='itm_one' AND option ? 'appliesWhen'`,
+            )
+          ).rows,
+        ).toEqual([
+          {
+            id: "opt_mint",
+            clauses: [
+              { dimensionId: "dim_finish", optionIds: ["opt_foil"] },
+              { dimensionId: "dim_lang", optionIds: [] },
+            ],
+          },
+        ]);
         expect(
           (
             await native.query(
@@ -848,21 +877,21 @@ it.skipIf(!config)(
       console.info("receipts", JSON.stringify(receipts), head);
       expect(receipts).toEqual([
         "empty=applied 0 0",
-        // 65 facts; the unread type is not read and the unhandled lifecycle facts are not claimed.
-        "a=applied 65 64",
+        // 66 facts; the unread type is not read and the unhandled lifecycle facts are not claimed.
+        "a=applied 66 65",
         "b-incumbent=1",
-        "b-native=applied 67 1",
+        "b-native=applied 68 1",
         "c-steps=reset,completed",
         "c-current=current",
-        "c-after=applied 67 0",
+        "c-after=applied 68 0",
         // A stalled fact fails the pass; nothing past it commits.
         "d-native=page refused",
         "d-incumbent=1",
-        "d-resume=applied 68 0",
+        "d-resume=applied 69 0",
         "f-native=source refused",
         "f-incumbent=global read failed",
-        "f-repaired=applied 69 1",
-        "e=applied 78 9",
+        "f-repaired=applied 70 1",
+        "e=applied 79 9",
         'e-blocked=[["catalog.categories-x",0],["catalog.dimension-dim_bad",1],["catalog.dimension-dim_value",0],["catalog.items-x",0]]',
         "e-retry=still blocked",
         "e-retry-none=already resolved",
@@ -870,19 +899,19 @@ it.skipIf(!config)(
         "e-retry-unhandled=still blocked",
         "e-retry-unhandled-incumbent=still-blocked",
         // The rejected create blocks its stream; the retry applies it and the deferred revision, not the lifecycle fact.
-        "e-fix=applied 81 3",
+        "e-fix=applied 82 3",
         "e-fix-retry=resolved 3 2",
         "e-fix-retry-incumbent=resolved 3 2",
         // One 500-item budget per pass; the checkpoint stays before the cascade.
-        "g-native=applied 81 500",
+        "g-native=applied 82 500",
         "g-incumbent=500",
-        "g-native-done=applied 82 1",
+        "g-native-done=applied 83 1",
         "g-incumbent-done=1",
-        "h-native=applied 82 500",
+        "h-native=applied 83 500",
         "h-incumbent-native-target=1",
         "h-incumbent=500",
         "h-incumbent-done=1",
-        "h-after=applied 83 0",
+        "h-after=applied 84 0",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

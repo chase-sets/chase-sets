@@ -152,6 +152,7 @@ async fn a_refund_is_looked_up_by_its_reference_and_must_be_its_own() {
     let mut expected = Refund {
         reference: "re_1".into(),
         amount: 550,
+        currency: Some("usd".into()),
         status: Status::Succeeded,
         failure_reason: None,
         failure_transaction: None,
@@ -435,11 +436,25 @@ async fn the_refund_stripe_holds_for_a_payment_is_one_that_moves_money() {
     let expected = Refund {
         reference: "re_2".into(),
         amount: 550,
+        currency: Some("usd".into()),
         status: Status::Pending,
         failure_reason: None,
         failure_transaction: None,
     };
-    assert_eq!(held, Ok(Some(expected)));
+    assert_eq!(held, Ok(Some(expected.clone())));
+    for (said, currency) in [
+        (json!("eur"), Some("eur".to_owned())),
+        (json!("USD"), None),
+        (json!(null), None),
+    ] {
+        let more = json!({ "metadata": kept("pay_1"), "status": "pending", "currency": said });
+        let (held, _) = asking(&[page(&[refunded("re_2", more)])], ask).await;
+        let expected = Refund {
+            currency,
+            ..expected.clone()
+        };
+        assert_eq!(held, Ok(Some(expected)));
+    }
     let list = "GET /v1/refunds?payment_intent=pi_1&limit=100";
     assert_eq!(parts(&requests[0]), (list, None, ""));
     for none in [

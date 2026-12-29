@@ -10,6 +10,7 @@ use crate::{
         sent_rules,
     },
     table::{Table, has},
+    uses,
 };
 use chase_sets_api_mounts::{Answer, Body, Params};
 use http::StatusCode;
@@ -34,6 +35,7 @@ pub static TABLE: Table = Table {
     id: "blueprint_id",
     plural: "Blueprints",
     begin: ("publish", "published"),
+    drafts_end: true,
     order: "key ASC",
     searched: &["key", "name"],
     equal: &[],
@@ -252,8 +254,8 @@ impl Command {
             }
             Self::Archive => {
                 must(
-                    is(Status::Deprecated),
-                    "Only deprecated blueprints can be archived.",
+                    is(Status::Draft) || is(Status::Deprecated),
+                    "Only draft or deprecated blueprints can be archived.",
                 )?;
                 (ARCHIVED, nothing())
             }
@@ -289,7 +291,10 @@ async fn asked(
             let rules = sent_rules(&body, "dimensionRules", DimensionRule::sent)?;
             Command::SetDimensions(rules)
         }
-        ("PUT", ORDER) => Command::SetOrder(sent::texts(&sent::json(body).await?, ORDERED)?),
+        ("PUT", ORDER) => {
+            let body = sent::json(body).await?;
+            Command::SetOrder(sent::ids(body.get(ORDERED), "dim", ORDERED)?)
+        }
         ("POST", PUBLISH) => Command::Publish,
         ("POST", DEPRECATE) => Command::Deprecate,
         ("POST", ARCHIVE) => Command::Archive,
@@ -313,8 +318,13 @@ pub async fn command(
         _ => StatusCode::OK,
     };
     let stream = format!("catalog.blueprint-{id}");
-    let decide = |now: Option<&Blueprint>| command.decide(now);
-    let told = commands.carry_out(&stream, &id, decide).await?;
+    let seen = commands.look::<Blueprint>(&stream).await?;
+    let is_draft = |now: &Blueprint| now.about.status == Status::Draft;
+    if matches!(command, Command::Archive) && seen.now.as_ref().is_some_and(is_draft) {
+        uses::none(commands.db, uses::BLUEPRINT, &id).await?;
+    }
+    let event = command.decide(seen.now.as_ref())?;
+    let told = commands.change(&stream, &id, seen, [event]).await?;
     Ok(Some(Answer::new(status, told)))
 }
 
@@ -362,7 +372,7 @@ mod tests {
 
     fn ordered(ids: &[&str]) -> Command {
         let sent = json!({ "canonicalDimensionOrder": ids });
-        Command::SetOrder(sent::texts(&sent, ORDERED).unwrap())
+        Command::SetOrder(sent::ids(sent.get(ORDERED), "dim", ORDERED).unwrap())
     }
 
     #[test]
@@ -417,21 +427,27 @@ mod tests {
             &["dim_a"],
             &["dim_a", "dim_a"],
             &["dim_a", "dim_c"],
-            &["dim_a", " dim_b"],
             &["dim_a", "dim_b", "dim_a"],
         ] {
             assert_eq!(does(&mut now, ordered(other)).unwrap_err(), told);
         }
-        does(&mut now, ordered(&["dim_b", "dim_a"])).unwrap();
+        does(&mut now, ordered(&[" dim_b", "dim_a"])).unwrap();
+        let order = &now.as_ref().unwrap().canonical_dimension_order;
+        assert_eq!(order, &["dim_b", "dim_a"]);
         does(&mut now, dimensions(&["dim_c", "dim_a"])).unwrap();
         let left = &now.as_ref().unwrap().canonical_dimension_order;
         assert_eq!(left, &["dim_a"]);
         assert!(does(&mut now, Command::Publish).is_err());
         does(&mut now, ordered(&["dim_c", "dim_a"])).unwrap();
         does(&mut now, Command::Publish).unwrap();
-        for none in [json!({}), json!({ "canonicalDimensionOrder": [1] })] {
-            let refused = sent::texts(&none, ORDERED).unwrap_err().0;
-            assert_eq!(refused, "canonicalDimensionOrder must be a list of texts.");
+        for (other, at) in [
+            (json!(null), ""),
+            (json!("dim_a"), ""),
+            (json!([1]), "[0]"),
+            (json!(["dim_a", "opt_a"]), "[1]"),
+        ] {
+            let refused = sent::ids(Some(&other), "dim", ORDERED).unwrap_err().0;
+            assert_eq!(refused, format!("{ORDERED}{at} must start with dim_."));
         }
     }
 
@@ -562,6 +578,7 @@ mod tests {
     #[test]
     fn a_blueprint_goes_through_its_statuses_in_order() {
         let mut now = created();
+        does(&mut created(), Command::Archive).unwrap();
         let steps = [
             (Command::Publish, "Only draft blueprints can be published."),
             (
@@ -570,12 +587,13 @@ mod tests {
             ),
             (
                 Command::Archive,
-                "Only deprecated blueprints can be archived.",
+                "Only draft or deprecated blueprints can be archived.",
             ),
         ];
         for (at, (step, _)) in steps.iter().enumerate() {
             for (other, (early, told)) in steps.iter().enumerate() {
-                if other != at {
+                // A draft can be archived too, which ends it.
+                if other != at && (at, other) != (0, 2) {
                     assert_eq!(does(&mut now, early.clone()).unwrap_err(), *told);
                 }
             }

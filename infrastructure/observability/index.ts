@@ -119,10 +119,6 @@ const platformPolicyStaleServedAge = lazyHistogram("chase_sets_platform_policy_s
 const projectionBlockedStreams = lazyGauge("chase_sets_projection_blocked_streams");
 const projectionPoisonEvents = lazyGauge("chase_sets_projection_poison_events");
 const projectionStatusObservedTimestamp = lazyGauge("chase_sets_projection_status_observed_timestamp_seconds");
-const workerCounter = lazyCounter("chase_sets_worker_runs_total");
-const workerDuration = lazyHistogram("chase_sets_worker_run_duration_ms", {
-  unit: "ms",
-});
 const realtimeConnectionCounter = lazyCounter("chase_sets_realtime_connections_total");
 const realtimeActiveConnections = lazyUpDownCounter("chase_sets_realtime_active_connections");
 const realtimeStreamDuration = lazyHistogram("chase_sets_realtime_stream_duration_ms", {
@@ -253,7 +249,7 @@ export type DiscoverySearchQuerySignal = Readonly<{
   normalizationDurationMs: number;
   retrievalDurationMs: number;
   totalDurationMs: number;
-  queryEmbeddingOutcome: "cache-hit" | "joined" | "loaded" | "timeout" | "error" | "not-attempted";
+  queryEmbeddingOutcome: "cache-hit" | "joined" | "loaded" | "timeout" | "error" | "over-limit" | "not-attempted";
   queryEmbeddingWaiterDurationMs: number;
 }>;
 
@@ -584,7 +580,7 @@ type ProjectionPassGroup = Readonly<{
     getStatus: () => SubscriptionPosition;
   }>[];
 }>;
-type SubscriptionPosition = Readonly<{
+export type SubscriptionPosition = Readonly<{
   /** Whether a checkpoint was read; until then the positions mean nothing. */
   initialized: boolean;
   lastGlobalPosition: string;
@@ -618,11 +614,12 @@ function heldSubscriptionMoved(before: readonly SubscriptionPosition[], after: r
  * are read at export, so a pass that never ends still shows. How long a group has gone
  * without progress is for the alert to work out from their history, which outlives a
  * worker. Call once, after observability has started; the result takes each step of a
- * group's passes by its runner name.
+ * group's passes by its runner name, and with a failed one where its subscriptions are, in
+ * their order, when it is not this worker's runners that read them.
  */
 export function trackProjectionPasses(
   groups: readonly ProjectionPassGroup[],
-): (runnerName: string, step: ProjectionPassStep) => void {
+): (runnerName: string, step: ProjectionPassStep, positions?: readonly SubscriptionPosition[]) => void {
   const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
   const passes = new Map(
     groups.map((group) => [
@@ -652,7 +649,7 @@ export function trackProjectionPasses(
     for (const pass of passes.values()) result.observe(pass.progressedAt / 1_000, pass.attributes);
   });
 
-  return (runnerName, step) => {
+  return (runnerName, step, read) => {
     const pass = passes.get(runnerName);
     if (!pass) return;
     pass.running = step === "started";
@@ -661,7 +658,7 @@ export function trackProjectionPasses(
       pass.progressedAt = Date.now();
     } else if (step === "failed") {
       pass.failedAt = Date.now();
-      const positions = pass.subscriptions.map((subscription) => subscription.getStatus());
+      const positions = read ?? pass.subscriptions.map((subscription) => subscription.getStatus());
       if (pass.positions && heldSubscriptionMoved(pass.positions, positions)) pass.progressedAt = Date.now();
       pass.positions = positions;
     }
@@ -775,6 +772,8 @@ export function startObservability(config = loadObservabilityConfig()): Observab
     instrumentations: [
       getNodeAutoInstrumentations({
         "@opentelemetry/instrumentation-fs": { enabled: false },
+        // The worker queries all day outside any span. A trace of one such query explains nothing and costs CPU.
+        "@opentelemetry/instrumentation-pg": { requireParentSpan: true },
         "@opentelemetry/instrumentation-undici": {
           ignoreRequestHook: () => context.active().getValue(originOnlyFetchContextKey) === true,
         },
@@ -1051,16 +1050,6 @@ export function recordPlatformPolicyStaleServed(event: PlatformPolicyStaleServed
   });
 }
 
-export function observeWorker<T>(name: string, attributes: Attributes, work: () => Promise<T>): Promise<T> {
-  return observeOperation({
-    name: `worker.${name}`,
-    attributes,
-    counter: workerCounter,
-    duration: workerDuration,
-    work,
-  });
-}
-
 export function recordRealtimeConnectionOpened(
   event: Readonly<{
     storeNames: readonly string[];
@@ -1292,7 +1281,7 @@ export function recordDiscoverySearchQuerySignal(event: DiscoverySearchQuerySign
   discoverySearchQueryDuration.record(event.normalizationDurationMs, { ...attributes, phase: "normalization" });
   discoverySearchQueryDuration.record(event.retrievalDurationMs, { ...attributes, phase: "retrieval" });
   discoverySearchQueryDuration.record(event.totalDurationMs, { ...attributes, phase: "total" });
-  if (event.queryEmbeddingOutcome !== "not-attempted") {
+  if (event.queryEmbeddingOutcome !== "not-attempted" && event.queryEmbeddingOutcome !== "over-limit") {
     discoveryQueryEmbeddingWaiterDuration.record(event.queryEmbeddingWaiterDurationMs, {
       outcome: event.queryEmbeddingOutcome,
     });

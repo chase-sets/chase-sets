@@ -17,6 +17,7 @@ use super::{Fold, product_picture};
 use crate::{
     app::url,
     picks::{List, PickInput, Ready, Row, Screen},
+    printing::named,
     text::{Pilot, pilot},
 };
 
@@ -609,8 +610,9 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
 fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
     let f = PickInput::FIELDS;
     let (picked, missing, warning) = refs();
+    // Two rows of one title are two printings or two SKUs, and an eBay row has no SKU.
     let item = if row.sku.is_empty() {
-        row.item_title.clone()
+        named(&row.item_title, row.printing.as_deref())
     } else {
         t.picks_variant(pilot::PicksVariant { first: &row.item_title, second: &row.sku }).to_string()
     };

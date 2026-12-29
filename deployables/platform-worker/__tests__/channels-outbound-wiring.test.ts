@@ -287,6 +287,18 @@ function validChannelsCandidate(
       newListings: vi.fn<ChannelsServices["ebayNewListings"]["newListings"]>(),
       processNewListings: vi.fn(async () => 0),
     } satisfies ChannelsServices["ebayNewListings"],
+    ebayListingLabels: {
+      listingLabels: vi.fn<ChannelsServices["ebayListingLabels"]["listingLabels"]>(),
+      processListingLabels: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayListingLabels"],
+    ebayListingStock: {
+      listingStock: vi.fn<ChannelsServices["ebayListingStock"]["listingStock"]>(),
+      processStockLists: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayListingStock"],
+    ebayOutsideChanges: {
+      enabled: false,
+      compareListings: vi.fn(async () => 0),
+    } satisfies ChannelsServices["ebayOutsideChanges"],
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: {
       sweep: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["sweep"]>(),

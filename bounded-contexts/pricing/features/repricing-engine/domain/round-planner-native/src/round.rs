@@ -142,6 +142,18 @@ pub fn reads_demand_curve(rules: &[Rule]) -> bool {
     })
 }
 
+/// `marketSource`: whose market the rules of a listing read, where they read one the
+/// round has.
+pub fn market_source(round: &Round, listing: &Listing) -> Option<&'static str> {
+    if !reads_demand_curve(&listing.rules) {
+        None
+    } else if round.seller_market_curves.contains_key(&listing.listing_id) {
+        Some("seller-tcgplayer")
+    } else {
+        round.demand_curve.as_ref().map(|_| "chase-sets-baseline")
+    }
+}
+
 /// `requiresGoalEconomics`: whether the rule a listing matches prices or guards
 /// by its Economics. Matching never reads them.
 pub fn requires_goal_economics(

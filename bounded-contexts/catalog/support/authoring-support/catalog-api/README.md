@@ -1,8 +1,8 @@
 # Catalog API
 
-The 109 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
-display templates, reference data and what a sealed product holds with, under `/api/catalog`, for the
-[native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
+The 118 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+display templates, reference data and what a sealed product holds with, and read what waits for them
+in, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
@@ -56,9 +56,18 @@ so requests may be split between them.
 | `POST /reference-types/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /reference-records/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
+| `GET /scope-records`, `/scope-records/{id}` and `/scope-records/{id}/journey` | `scopes.rs` |
+| `GET /alias-review` | `aliases.rs` |
+| `GET /provider-scope-mappings/inbox` | `mappings.rs` |
+| `GET /provider-scope-discovery/scope-observations` | `discoveries.rs` |
+| `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
+| `GET /bulk-authoring-jobs/active` and `/bulk-authoring-jobs/{jobId}` | `jobs.rs` |
 
 The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, and of an item its Categories and `/detach-promotion-target-references`.
+job for the workers, the events of such a job, and of an item its Categories and
+`/detach-promotion-target-references`. It also includes the decisions about other names, mappings and
+proposed sets, how a set is covered, when providers are read, the attention queue, source observations
+and the synchronization of sets.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -76,6 +85,10 @@ resolved the way
 [the projection](../../../features/catalog-items/read-model/admin-catalog-item-runner/README.md) does
 it. When what is stored differs from that, publishing first stores it again, unless the item or what
 it is shown as changed in between.
+
+A new key of a set or an expansion is looked for and written in one transaction (`keys.rs`). It has
+[the lease](../../../features/reference-data/api/set-keys-native/README.md) that everyone takes who
+creates such a record.
 
 What a container holds is changed at the version its caller last saw. The change appends two events,
 what was asked for and the lines as they were resolved (`lines.rs`), and then writes the rows of
@@ -97,11 +110,17 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_admin_catalog_item_list_pages`, `catalog_admin_catalog_item_detail_pages`,
    `catalog_external_product_references`, `catalog_external_catalog_item_references`,
    `catalog_item_aliases`, `catalog_reference_record_aliases`, `catalog_product_content_types`,
-   `catalog_product_content_inclusion_policies`,
-   `event_projection_blocked_streams`, `event_projection_poison_events`,
+   `catalog_product_content_inclusion_policies`, `catalog_product_measure_profiles`,
+   `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
+   `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
+   `catalog_source_observations`, `catalog_provider_scope_mappings`,
+   `catalog_provider_scope_observations`, `catalog_scope_record_proposals`,
+   `catalog_authoring_bulk_jobs`, `event_projection_blocked_streams`,
+   `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities`.
-3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents`.
+3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
+   `catalog_sync_fanout_leases`.
 4. `SELECT, INSERT, UPDATE` on `event_store_streams`.
 5. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
@@ -122,15 +141,20 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 3. The rules of a Component or a Blueprint name a Field or a Dimension by its id, and `required` is
    true or false. A Dimension rule lists `allowedOptionIds`, which only a Component may leave out, and
    may say in `appliesWhen` which Options of other Dimensions it is for, each with its `dimensionId`
-   and `optionIds`. `canonicalDimensionOrder` is a list of texts. `displayOrder` is a whole number of
-   32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
+   and `optionIds`. `canonicalDimensionOrder` is a list of Dimension ids. `displayOrder` is a whole
+   number of 32 bits, or null. Anything else is 400. Whether a named record is there is not checked.
 4. A revision that leaves out `description` keeps a Component's, and empties that of any other kind.
-   One that names no `displayOrder` keeps the Category's.
+   One that names no `displayOrder` keeps the Category's. A Category is not its own parent, and its
+   parent is not below it. What each one is under is read from the streams, so two changes made at
+   the same moment do not see each other and can still close a loop.
 5. A Blueprint in use only takes `fields` that make a Field optional and change nothing else, and
    `dimensions` that allow more Options of its Dimensions and change nothing else. It is published
    once its order names each of its Dimensions and each allows an Option. One published before that
    was asked may have a list without Options. That list stays without.
 6. When someone else changed the record first, the change is 409 `conflict` and nothing is written.
+   A revision of an Option may say in `expected` what its caller read: `code`, `label`,
+   `numericValue` and `appliesWhen`. If the Option says anything else by now, that is 409 `conflict`
+   too. The order of clauses and of ids does not count, and no number is the same as null.
 7. A name needs an English text. A language is written as a BCP 47 tag, in ASCII letters. One that
    is none is refused, unless its text is blank: then it is left out like any blank text.
 8. A display template that is published, or revised while it is in use, may only name Fields,
@@ -160,30 +184,70 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     change is 409 `conflict`, whatever its lines say. What cannot be read is 400 before that: a
     `containedCatalogItemId` that is an id of another kind, a Dimension that
     `containerSelectedOptions` names twice, chosen options that cannot be kept.
-15. A draft item takes a Blueprint or is removed, and an item in use is archived. One that is archived
-    or removed takes no change. An item in use keeps a value that its Blueprint requires, and
+15. A draft item takes a Blueprint or is removed, and a draft or an item in use is archived. One that
+    is archived or removed takes no change. An item in use keeps a value that its Blueprint requires, and
     `requiredFieldIds` has to be there to clear another.
 16. An item has an English `title`. That one, `subtitle` and `description` are text, or a
-    `defaultLocale` with `values`. A `subtitle` that is false or 0 is none. `languageCode` is text,
+    `defaultLocale` with `values`, a text for each locale. A `subtitle` that is false or 0 is none. `languageCode` is text,
     `tags` and `imageUrls` are lists of texts, and a field takes any `value` that is JSON. Anything
     else is 400. A revision keeps the language and the description it leaves out, and drops the
     subtitle. A fallback picture has a `url` and an `alt`, both text. Its `usage` is `permanent`
     unless it says `loading-only`, and a size without a picture is left out.
 17. The provider and the key of a reference are kept in small letters. Each of `selectedOptions` has a
-    `dimensionId` and an `optionId`, one for a Dimension. A reference whose provider and key, joined by
-    a colon, read like those of another one is 400.
+    `dimensionId` and an `optionId`, one for a Dimension. A new reference whose provider and key, joined
+    by a colon, read like those of another one is 400, and the answer names that one.
 18. A barcode has 8, 12, 13 or 14 digits, of which the last follows from the others. What else is in it
     is left out, and it is kept as 14 digits. No other is linked, and a lookup of one finds nothing.
 19. A draft is published with a Blueprint in use, a value for each Field that one requires, and what it
     is shown as resolved from what it is now. Otherwise it is 409, and `error.code` says why:
-    `publication-precondition` with `missingFieldIds`, or `display-identity-degraded`, `-outdated` or
-    `-unavailable` with `missingTokens`. An item that is no draft is 400.
+    `publication-precondition` with `missingFieldIds`, whose names the message lists, or `display-identity-degraded`, `-outdated` or
+    `-unavailable` with `missingTokens`. An item that is no draft is 400. One whose title is still its
+    own ID takes the title and subtitle it was resolved to: `display-identity-resolved` is appended
+    just before `published`, in one step.
 20. `expectedVersion` of a publication is a whole number from 0, `any` or `no_stream`, and may be left
     out. Anything else is 400, and so is a body that is null. Another version is 409 `conflict`.
 21. The read of an item and the preview of a publication say what stands in the way of it. What it is
     shown as is `unavailable` when it cannot be worked out, and the rest is answered all the same. The
     preview reads the items and what is stored of how they are shown together, so without either it is
-    500.
+    500. For a draft the read also has `precondition`: null, or the `code` of what publishing would
+    refuse first and the `missing_fields` with their names.
+22. A draft Category, Blueprint or item is archived unless something published uses it (`uses.rs`).
+    The refusal names up to three of those. It reads what the projections have applied, so one that was
+    published a moment ago may be missed. A change of many leaves drafts as they are.
+23. A list of Categories, Blueprints or items leaves out the archived ones, unless `status` asks for
+    them.
+24. A `set` or an `expansion` has a page whose address is made from its key. One that is created, or
+    revised to another address, is 400 when any other record of the two types has that address, also
+    one no read model shows yet. The answer names that record, before anything else that is wrong
+    with the change. A record that keeps its address is not looked at. A change that waits 5 seconds
+    for other sets to be created, or 20 for what is being appended just then, is 400 too, and writes
+    nothing. The TypeScript API waits for the second as long as it takes.
+25. A `release-date` among the attributes a change of a reference record brings is a day that exists,
+    from the year 1000 on, as `2024-01-26` or `2024/01/26`, or a time of such a day in ISO 8601.
+    Anything else is 400. That is told once the shape of the body and the address of 24 are fine, and
+    before anything else. A blank one and one that is no text are kept as they are. What a record
+    already has is not looked at.
+26. A list of sets has 1 to 200 rows, 50 unless asked, and starts at row 10,000 at most. Its numbers are
+    read as far as they are digits, so `7rows` is 7. A `productDomain`, `scopeKind` or `status` that
+    there is none of is as if nobody had asked. A set says `stale` when it did not change for more than
+    14 days.
+27. The journey of a set counts its cards without those that were superseded and the one that is the set
+    itself. A set in more than one language also has its names in each, from the 200 newest there are.
+    When those cannot be read, `languageEditionReviewFailed` is true, the rest is answered all the
+    same, and the host logs a warning with the ids and the reason.
+28. The review of other names has the 200 newest, and 1,000 at most. What was decided about a name takes
+    the place of what it was taken in with. A `targetKind` holds the review only together with a
+    `targetId`. A name whose source no policy is known for makes the whole answer 500.
+29. The inbox of mappings has the 1,000 oldest unless asked, and shows each under the set it is proposed
+    for. What providers offer and the sets proposed from it have 500 rows, and 2,000 at most. A
+    `limit` or `offset` that is no whole number above 0 is as if nobody had asked, and one past 63 bits
+    is held within them, where the TypeScript API answers 500. A search looks for its first eight words,
+    in the name or the code of a set.
+30. A job is told only to the user who queued it, in the account it was queued in. To anyone else it is
+    404. `active` looks through the 50 oldest jobs that have not ended, whosever they are, and has the
+    caller's. A job has its result once it ended.
+31. A day without a time, such as the release date of a set, is told as the midnight it begins with, in
+    UTC. The TypeScript API uses the time zone of its host, which is UTC where it runs.
 
 ## Proof
 

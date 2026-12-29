@@ -4,11 +4,11 @@
   "manifest": "606b13c7fcf9e92412020c0fd15cf40c210e40cf34096c4da7f1afdb6cb3c09c",
   "consumers": {
     "examples/reported_content_runner_parity.rs": "7c8abe072b253268eeac12f44fbeb326d2d0202ded4f6ee079717866b792da18",
-    "src/facts.rs": "f262c6f02c5b9e096f972493ebba52e745b50520b81d2b5f4c616a19aab8e72b",
-    "src/lib.rs": "7b2ff0b5db82a1c42d6452d9127a2f9c2d635cf2a7fb32bacfa466782756cb30",
+    "src/facts.rs": "8f5eec8e407a66fc8437e13c90143fc5fdd10588f3e75f98258c4ed519026d26",
+    "src/lib.rs": "ba5d754e99370bad3215650d4b6b8ba5b0172e6ae0df5fd868775f2ade951da1",
     "src/policy.rs": "4a14c3103a0240bdb4bb0fd0eb6f2fd5716f9ef8b302b4a10ffaecde02045076",
     "src/postgres.rs": "7c774a8bcc44a83128cf43f3a1cfa832e41be1ab227db019458309f85282727a",
     "src/response.rs": "7c572169672607683ac4d50752ab1250cd76439e7b41537f23063005d62a8228",
-    "src/tests.rs": "965d3df89c2d3ec3e6f98dd3fde7ced529ddec517d6cf16357b2ea717e50678a"
+    "src/tests.rs": "4a16e08042cec3dfd964791b6ae5e1d991b72b4a1af05dcd35c496163631a8e7"
   }
 }

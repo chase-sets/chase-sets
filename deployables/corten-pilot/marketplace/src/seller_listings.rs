@@ -35,7 +35,7 @@ use corten::{
     prelude::*,
 };
 use futures_util::StreamExt;
-use platform::{post_write::Surface, realtime::Tick, receipt::Receipt};
+use platform::{post_write::Surface, receipt::Receipt};
 
 use crate::{
     api::{
@@ -43,10 +43,11 @@ use crate::{
         ListingReference, OrderCapacity, PreferenceCalls as _, SellerListingList as _, SellerListings as _, SellerMetrics,
         SellerSetting, segment,
     },
-    app::{Shared, read_failed, sign_in, url},
+    app::{Config, Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
     clock::Clock,
     listing_recovery::{self, Change, Next},
+    printing,
     text::{Pilot, SellerListingsMsg},
     views::{self, Layout},
 };
@@ -229,14 +230,21 @@ struct Reads {
     capacity: OrderCapacity,
 }
 
-async fn reads(caller: &Api<'_>, query: &str) -> Result<Reads, ApiError> {
+async fn reads(config: &Config, caller: &Api<'_>, query: &str) -> Result<Reads, ApiError> {
     let (page, fees, availability, capacity) = tokio::join!(
-        caller.seller_listing_page(query),
+        listing_page(config, caller, query),
         caller.fee_lock_report(),
         caller.listing_availability(),
         caller.order_capacity(),
     );
     Ok(Reads { page: page?, fees: fees?, availability: availability?, capacity: capacity? })
+}
+
+/// A page of the listings, each with its printing.
+async fn listing_page(config: &Config, caller: &Api<'_>, query: &str) -> Result<ListingPage, ApiError> {
+    let mut page = caller.seller_listing_page(query).await?;
+    printing::fill(config, &mut page.items).await;
+    Ok(page)
 }
 
 /// The setting the address says was just written, over a read that does not have it yet
@@ -338,7 +346,7 @@ async fn render(
         }
     };
     let (fresh, metrics, open_orders, zone, recovery) =
-        tokio::join!(reads(&caller, &query), plain.seller_metrics(), plain.open_order_count(), zone, recovery);
+        tokio::join!(reads(config, &caller, &query), plain.seller_metrics(), plain.open_order_count(), zone, recovery);
     LISTINGS.read(&fresh, receipt.is_some());
     let saved = recovery.as_ref().is_some_and(ListingRecovery::saved);
     let action = naming(&filters, place.listing_recovery.clone().filter(|_| !saved));
@@ -362,7 +370,7 @@ async fn render(
                 <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>
             });
         }
-        (Err(error), None) if receipt.is_some() && error.catching_up() => match self::reads(&plain, &query).await {
+        (Err(error), None) if receipt.is_some() && error.catching_up() => match self::reads(config, &plain, &query).await {
             Ok(mut reads) => {
                 overlay(place, &mut reads);
                 reads
@@ -805,7 +813,7 @@ async fn send_batch(
 }
 
 /// The list's parts for `<corten-live>` (marketplace's `useRealtimePatchedSnapshot` on
-/// `account:{id}:listings`): on each change to the account's listings, the page of listings and
+/// `account:{id}:listings`): as the stream opens and on each change to the account's listings, the page of listings and
 /// the fee lock report are read again and drawn again: the counts, the rows (a box the seller
 /// checked keeps its mark) and the report. Marketplace patches the rows it is sent, and reloads
 /// the page when the stream asks it to sync; the pilot reads again, so each redraw is complete.
@@ -822,21 +830,14 @@ pub(crate) async fn live(
     let (t, p): (SellerListingsMsg, Pilot) = (req.t(), req.t());
     let filters = Filters::read(&place);
     let topic = format!("account:{}:listings", viewer.actor.account_id);
-    let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
+    let changes = config.platform.caller(&headers, config.proto, None).redraws(&[&topic], since.0);
     let fragments = changes
-        .take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_))))
-        .filter_map(|tick| {
-            std::future::ready(match tick {
-                Tick::Changed(cursor, _) => Some(cursor),
-                Tick::Opened(_) | Tick::Refused(_) => None,
-            })
-        })
-        .then(move |cursor| {
+        .then(move |(cursor, _)| {
             let (config, headers, filters) = (config.clone(), headers.clone(), filters.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
                 let query = filters.query();
-                let (page, fees) = tokio::join!(caller.seller_listing_page(&query), caller.fee_lock_report());
+                let (page, fees) = tokio::join!(listing_page(&config, &caller, &query), caller.fee_lock_report());
                 let (page, fees) = match (page, fees) {
                     (Ok(page), Ok(fees)) => (page, fees),
                     (Err(error), _) | (_, Err(error)) => {

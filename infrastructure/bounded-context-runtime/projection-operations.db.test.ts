@@ -39,7 +39,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
-import { withProjectionTransaction } from "./projection-transactions";
+import { createProjectionAwarePool, withProjectionTransaction } from "./projection-transactions";
 import { createProjectionGroupWorkerRunner } from "../platform-runtime/worker";
 import { createApiHost, seedApiHostIfEmpty, type ApiContextRegistry } from "../platform-runtime/api";
 
@@ -778,6 +778,55 @@ describeDb("projection operations Postgres integration", () => {
     await expect(readSubscriptionApplicationRows("synthetic-local:target:v1")).resolves.toEqual([]);
   });
 
+  it("a local rebuild advances the group's active generation and leaves an unfinished rebuild alone", async () => {
+    const key = { targetContextName: "target", projectionName: "synthetic-local" };
+    const generations: (string | undefined)[] = [];
+    // Reads on the replay's own transaction while that is open.
+    const readGeneration = () => loadProjectionGroupGeneration(createProjectionAwarePool(pools.target), key);
+    const sets = [
+      {
+        projectionName: key.projectionName,
+        handlers: {
+          "target.recorded": async () => {
+            generations.push((await readGeneration())?.activeGeneration);
+          },
+        },
+      },
+    ];
+    await createPostgresEventStore({ pool: pools.target }).appendToStream({
+      streamId: "target.item-local",
+      expectedVersion: "no_stream",
+      context: createEventStoreContext(),
+      events: [{ eventType: "target.recorded", payload: {} }],
+    });
+    // Without a group sync there is no generation to advance.
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toBeNull();
+
+    await pools.target.query(
+      `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+       VALUES ('target', 'synthetic-local', 'active', now()), ('target', 'items', 'active', now())`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    // Once before the reset, for a rebuild that dies halfway, and once after the replay.
+    expect(generations).toEqual([undefined, "2"]);
+    await expect(readGeneration()).resolves.toMatchObject({ activeGeneration: "3", state: "active" });
+    await expect(
+      loadProjectionGroupGeneration(pools.target, { ...key, projectionName: "items" }),
+    ).resolves.toMatchObject({ activeGeneration: "1" });
+
+    await pools.target.query(
+      `UPDATE event_projection_group_generations SET state = 'rebuilding', rebuilding_generation = 4
+       WHERE projection_name = 'synthetic-local'`,
+    );
+    await rebuildLocalProjectionHandlerSets("target", pools.target, sets);
+    await expect(readGeneration()).resolves.toEqual({
+      activeGeneration: "3",
+      rebuildingGeneration: "4",
+      state: "rebuilding",
+    });
+  });
+
   it.each([false, true])(
     "first zero save cannot rewind concurrent newer authority (stale fence=%s)",
     async (staleFence) => {
@@ -1147,7 +1196,9 @@ describeDb("projection operations Postgres integration", () => {
       waitForClaimAdmission(competingClaim.claimSubmitted.promise, competingRun, CLAIM_ADMISSION_TIMEOUT_MS),
     ).resolves.toBe("claim-submitted");
     const claimWait = await waitForBackendBlock(pools.target, primaryBackendPid, competingClaim.claimBackendPid);
-    expect(claimWait).toMatchObject({ wait_event_type: "Lock", wait_event: "transactionid" });
+    expect(claimWait.locks).toContainEqual(
+      expect.objectContaining({ pid: competingClaim.claimBackendPid, locktype: "transactionid", granted: false }),
+    );
     await expect(hasSettledWithin(competingRun, 50)).resolves.toBe(false);
     releaseFirstProjection.resolve();
 
@@ -1178,8 +1229,6 @@ describeDb("projection operations Postgres integration", () => {
 
       const waitEvidence = await waitForBackendBlock(pools.target, first.backendPid, second.backendPid);
       expect(waitEvidence.blocking_pids).toContain(first.backendPid);
-      expect(waitEvidence.wait_event_type).toBe("Lock");
-      expect(waitEvidence.wait_event).toBe("advisory");
       expect(waitEvidence.locks).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ pid: first.backendPid, locktype: "advisory", granted: true }),
@@ -1286,7 +1335,11 @@ describeDb("projection operations Postgres integration", () => {
       await bypassedSecond.checkpointStarted.promise;
       const bypassWait = await waitForBackendBlock(pools.target, committedFirst.backendPid, bypassedSecond.backendPid);
       expect(bypassWait.blocking_pids).toContain(committedFirst.backendPid);
-      expect(bypassWait.wait_event).not.toBe("advisory");
+      expect(
+        bypassWait.locks
+          .filter(({ pid, granted }) => pid === bypassedSecond.backendPid && !granted)
+          .map(({ locktype }) => locktype),
+      ).toEqual(["transactionid"]);
 
       committedFirst.releaseCommit.resolve();
       const bypassSettlements = await Promise.allSettled([committedSave, bypassedSave]);
@@ -3175,8 +3228,6 @@ async function seedCheckpointState(
 }
 
 type BackendWaitEvidence = Readonly<{
-  wait_event_type: string | null;
-  wait_event: string | null;
   blocking_pids: readonly number[];
   locks: readonly Readonly<{
     pid: number;
@@ -3190,18 +3241,18 @@ type BackendWaitEvidence = Readonly<{
   }>[];
 }>;
 
+/**
+ * Both sessions' advisory locks and the lock the blocked one waits for. That lock is read from pg_locks
+ * because wait_event is empty for a moment each time PostgreSQL wakes a waiting session.
+ */
 async function waitForBackendBlock(
   pool: PgTransactionalPool,
   blockingPid: number,
   blockedPid: number,
 ): Promise<BackendWaitEvidence> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    const activity = await pool.query<{
-      wait_event_type: string | null;
-      wait_event: string | null;
-      blocking_pids: number[];
-    }>(
-      `SELECT wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids
+    const activity = await pool.query<{ blocking_pids: number[] }>(
+      `SELECT pg_blocking_pids(pid) AS blocking_pids
        FROM pg_stat_activity
        WHERE pid = $1`,
       [blockedPid],
@@ -3219,13 +3270,11 @@ async function waitForBackendBlock(
                 granted
          FROM pg_locks
          WHERE pid = ANY($1::int[])
-           AND locktype = 'advisory'
+           AND (locktype = 'advisory' OR NOT granted)
          ORDER BY pid, granted DESC`,
         [[blockingPid, blockedPid]],
       );
       return {
-        wait_event_type: row.wait_event_type,
-        wait_event: row.wait_event,
         blocking_pids: row.blocking_pids.map(Number),
         locks: locks.rows,
       };

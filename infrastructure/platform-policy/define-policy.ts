@@ -55,8 +55,16 @@ export function isPolicyKey(value: string): boolean {
   return POLICY_KEY_PATTERN.test(value);
 }
 
+/** JSON would store a number that is none (NaN, Infinity) as null, which reads as zero or as not given. */
+function refuseNoNumber(name: string, value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new PlatformPolicyDomainError(`Policy value '${name}' must be a number.`);
+  }
+  return value;
+}
+
 export function encodePolicyValue(value: unknown): JsonValue {
-  return JSON.parse(JSON.stringify(value ?? null)) as JsonValue;
+  return JSON.parse(JSON.stringify(value ?? null, refuseNoNumber)) as JsonValue;
 }
 
 export function definePolicy<Value>(config: DefinePolicyConfig<Value>): PolicyDefinition<Value> {

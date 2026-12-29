@@ -9,8 +9,8 @@ use crate::{
     orders, payments,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
+    Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -32,7 +32,7 @@ const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
 
 /// A read of a payment that also asks the provider how it stands.
-pub(crate) const ASKS_PROVIDER: (&str, &str) = ("readProcessorStatus", "1");
+pub(crate) const ASKS_PROVIDER: Asked = Asked::Query("readProcessorStatus", "1");
 
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 const TERMS: &str = "commercial-terms";
@@ -113,7 +113,6 @@ pub static CONTEXT: Context = Context {
         projections: projections! {
             "payments-payment-projection": "payments" "v1";
             "payments-payment-transactional-email-projection": "payments" "v1";
-            "payments-fraud-alert-projection": "payments" "v1";
             "payments-refund-projection": "payments" "v1";
             "payments-refund-transactional-email-projection": "payments" "v1";
             "payments-wallet-funding-projection": "payments" "v1";

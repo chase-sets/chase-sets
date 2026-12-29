@@ -6,17 +6,20 @@ use corten::{
 use corten_ui::{ComboBox, Picker, Toast, Toaster};
 use platform::{
     buttons::primary,
-    ui::alert::{AlertEmphasis, FailedAlert},
+    ui::alert::{Alert, AlertEmphasis, AlertVariant, FailedAlert},
 };
 
 use crate::{
-    catalog::api::{ReferenceRow, ReferenceType},
+    catalog::api::{AppliesIds, DimensionDetail, ReferenceRow, ReferenceType},
     catalog::form::{
         AttachInput, BlueprintInput, CategoryInput, ComponentInput, DimensionInput, DimensionRuleInput, DimensionRulesInput,
         FieldInput, FieldRuleInput, FieldRulesInput, OptionInput, OrderInput, RefRecordInput, RefTypeInput, ReorderInput,
         TemplateInput,
     },
-    text::{Cat, Pilot},
+    text::{
+        Cat, Pilot,
+        pilot::{CatalogAppliesAnd, CatalogAppliesIs, CatalogAppliesOr},
+    },
     views::{Draft, small},
 };
 
@@ -62,6 +65,17 @@ pub fn CatalogDialog<'a, I: Id + AttrValue + Copy, C: Render>(
             </FailedAlert>
             {children}
         </dialog>
+    }
+}
+
+/// Why a form as a whole was refused. Without a script the page is drawn again from its top, and a
+/// form far down it is out of sight, so the browser goes to the refusal; a patch leaves the focus alone.
+#[component]
+pub fn Refusal<'a>(errors: &'a Errors) -> impl Render {
+    html! {
+        if errors.form().is_some() {
+            <div tabindex="-1" autofocus>{errors.form_message()}</div>
+        }
     }
 }
 
@@ -142,6 +156,47 @@ pub fn Choice<'a, I: Id>(
                         <option value={*option} selected={*option == value}>{*text}</option>
                     }
                 </select>
+            </label>
+            {errors.message(name)}
+        </div>
+    }
+}
+
+/// The records a form offers by name: each one's id, and what it is listed as.
+pub type Records = Vec<(String, String)>;
+
+/// A labelled choice of one of `records` (`choose` is its empty choice), or with none to offer the
+/// record's id, typed (`typed` is that input's label). A value that is not among them (a record
+/// that was archived since) stays the choice, by its id: the form does not change it unasked.
+#[component(css = CatalogDialog)]
+pub fn RecordPick<'a, I: Id, T>(
+    label: &'a str,
+    typed: &'a str,
+    choose: &'a str,
+    name: FieldName<T>,
+    records: &'a [(String, String)],
+    value: &'a str,
+    errors: &'a Within<'a, I>,
+) -> impl Render {
+    let picked = value.trim();
+    let other = !picked.is_empty() && !records.iter().any(|(id, _)| id == picked);
+    html! {
+        <div class={Field}>
+            <label class={Field}>
+                <span class={Label}>{if records.is_empty() { typed } else { label }}</span>
+                if records.is_empty() {
+                    <input type="text" name={name} value={value} {..errors.aria(name)}>
+                } else {
+                    <select name={name} {..errors.aria(name)}>
+                        <option value="">{choose}</option>
+                        if other {
+                            <option value={picked} selected>{picked}</option>
+                        }
+                        for (id, text) in records {
+                            <option value={id} selected={id == picked}>{text}</option>
+                        }
+                    </select>
+                }
             </label>
             {errors.message(name)}
         </div>
@@ -336,20 +391,30 @@ pub fn ComponentForm<'a, I: Id + AttrValue + Copy>(
     }
 }
 
-/// A component's Add Field Rule form: the field's id, typed as in admin-web, and Required.
+/// A component's Add Field Rule form: the field, and Required.
 #[component(css = CatalogDialog)]
 pub fn FieldRuleForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<FieldRuleInput>,
+    fields: &'a [(String, String)],
 ) -> impl Patch {
     let f = FieldRuleInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.component_field_id()} name={f.field_id} value={&i.field_id} errors={&e} />
+            <RecordPick
+                label={t.component_field()}
+                typed={t.component_field_id()}
+                choose={p.catalog_choose_field()}
+                name={f.field_id}
+                records={fields}
+                value={&i.field_id}
+                errors={&e}
+            />
             <div class={Checks}>
                 <Check label={t.component_required_3()} name={f.required} checked={i.required} />
             </div>
@@ -360,21 +425,31 @@ pub fn FieldRuleForm<'a, I: Id + AttrValue + Copy>(
     }
 }
 
-/// A component's Add Dimension Rule form: the dimension's id, Required, the option ids it
-/// allows, and when it applies, typed as in admin-web.
+/// A component's Add Dimension Rule form: the dimension, Required, and the option ids it allows and
+/// when it applies, typed as in admin-web.
 #[component(css = CatalogDialog)]
 pub fn DimensionRuleForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<DimensionRuleInput>,
+    dimensions: &'a [(String, String)],
 ) -> impl Patch {
     let f = DimensionRuleInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.component_dimension_id()} name={f.dimension_id} value={&i.dimension_id} errors={&e} />
+            <RecordPick
+                label={t.component_dimension()}
+                typed={t.component_dimension_id()}
+                choose={p.catalog_choose_dimension()}
+                name={f.dimension_id}
+                records={dimensions}
+                value={&i.dimension_id}
+                errors={&e}
+            />
             <div class={Checks}>
                 <Check label={t.component_required_4()} name={f.required} checked={i.required} />
             </div>
@@ -648,15 +723,30 @@ pub fn BlueprintForm<'a, I: Id + AttrValue + Copy>(
     }
 }
 
-/// A blueprint's Attach Component form: the component's id, typed as in admin-web.
+/// A blueprint's Attach Component form: the component.
 #[component(css = CatalogDialog)]
-pub fn AttachForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, form: &'a Draft<AttachInput>) -> impl Patch {
+pub fn AttachForm<'a, I: Id + AttrValue + Copy>(
+    t: Cat,
+    p: Pilot,
+    id: I,
+    action: &'a str,
+    form: &'a Draft<AttachInput>,
+    components: &'a [(String, String)],
+) -> impl Patch {
     let f = AttachInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
-            <Input label={t.blueprint_component_id()} name={f.component_id} value={&i.component_id} errors={&e} />
+            <RecordPick
+                label={t.blueprint_component()}
+                typed={t.blueprint_component_id()}
+                choose={p.catalog_choose_component()}
+                name={f.component_id}
+                records={components}
+                value={&i.component_id}
+                errors={&e}
+            />
             <div class={Footer}>
                 <button type="submit" class={primary()}>{t.blueprint_attach()}</button>
             </div>
@@ -691,22 +781,29 @@ pub fn OrderForm<'a, I: Id + AttrValue + Copy>(t: Cat, id: I, action: &'a str, f
 #[component(css = CatalogDialog)]
 pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<FieldRulesInput>,
+    fields: &'a [(String, String)],
 ) -> impl Patch {
     let f = FieldRulesInput::FIELDS;
-    let rows = form.input.rows();
+    let (rows, e) = (form.input.rows(), form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.blueprint_save_3()}</button>
             {form.errors.form_message()}
             for (row, (field, required)) in rows.iter().enumerate() {
                 <div class={(Row, RuleRow)}>
-                    <label class={Field}>
-                        <span class={Label}>{t.blueprint_field_id()}</span>
-                        <input type="text" name={f.field_id} value={*field}>
-                    </label>
+                    <RecordPick
+                        label={t.blueprint_field()}
+                        typed={t.blueprint_field_id()}
+                        choose={p.catalog_choose_field()}
+                        name={f.field_id}
+                        records={fields}
+                        value={field}
+                        errors={&e}
+                    />
                     <label class={Check}>
                         <input type="checkbox" name={f.required} value={row} checked={*required}>
                         {t.blueprint_required_3()}
@@ -732,12 +829,14 @@ pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
 #[component(css = CatalogDialog)]
 pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     form: &'a Draft<DimensionRulesInput>,
+    dimensions: &'a [(String, String)],
 ) -> impl Patch {
     let f = DimensionRulesInput::FIELDS;
-    let rows = form.input.rows();
+    let (rows, e) = (form.input.rows(), form.errors.within(id));
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{t.blueprint_save_4()}</button>
@@ -745,10 +844,15 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
             for (row, rule) in rows.iter().enumerate() {
                 <fieldset class={Labels}>
                     <div class={(Row, RuleRow)}>
-                        <label class={Field}>
-                            <span class={Label}>{t.blueprint_dimension_id()}</span>
-                            <input type="text" name={f.dimension_id} value={&rule.dimension_id}>
-                        </label>
+                        <RecordPick
+                            label={t.blueprint_dimension()}
+                            typed={t.blueprint_dimension_id()}
+                            choose={p.catalog_choose_dimension()}
+                            name={f.dimension_id}
+                            records={dimensions}
+                            value={&rule.dimension_id}
+                            errors={&e}
+                        />
                         <label class={Check}>
                             <input type="checkbox" name={f.required} value={row} checked={rule.required}>
                             {t.blueprint_required_4()}
@@ -778,22 +882,147 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
         </form>
     }
 }
-/// An option's add or edit form: its code, a number, and its labels, one row per locale. Add
-/// Label and Remove post the form back to be drawn with a row more or less (no script, nothing
-/// written); the hidden first button is the form's default, so Enter in a field submits it
-/// rather than removing the first row.
+/// What the rules of a dimension's options name.
+#[derive(Default)]
+pub struct RuleNames {
+    /// The dimensions an option may depend on.
+    pub choices: Records,
+    /// Those that one does depend on, with their options.
+    pub named: Vec<DimensionDetail>,
+}
+
+impl RuleNames {
+    /// A dimension's name, or the id of one that could not be read.
+    fn dimension<'a>(&'a self, id: &'a str) -> &'a str {
+        self.find(id).map_or(id, |detail| &detail.dimension.name)
+    }
+
+    fn find(&self, id: &str) -> Option<&DimensionDetail> {
+        self.named.iter().find(|detail| detail.dimension.dimension_id == id)
+    }
+
+    /// The options a clause may name, each with whether it does: the dimension's active ones, and any
+    /// other that the clause names already.
+    fn options<'a>(&'a self, clause: &'a AppliesIds) -> Vec<(&'a str, &'a str, bool)> {
+        let options = self.find(&clause.dimension_id).map_or(&[][..], |detail| &detail.options);
+        let is_named = |id: &str| clause.option_ids.iter().any(|named| named == id);
+        let known = options.iter().filter(|option| option.status == "active" || is_named(&option.option_id));
+        let known = known.map(|option| {
+            let label = if option.label.is_empty() { &option.code } else { &option.label };
+            (option.option_id.as_str(), label.as_str(), is_named(&option.option_id))
+        });
+        let unknown = clause.option_ids.iter().filter(|id| !options.iter().any(|option| option.option_id == **id));
+        known.chain(unknown.map(|id| (id.as_str(), id.as_str(), true))).collect()
+    }
+}
+
+/// When an option applies, in words.
+pub fn applies(p: Pilot, names: &RuleNames, rule: &[AppliesIds]) -> String {
+    fn listed(items: Vec<String>, both: impl Fn(&str, &str) -> String) -> String {
+        match items.split_last() {
+            Some((last, first)) if !first.is_empty() => both(&first.join(", "), last),
+            _ => items.concat(),
+        }
+    }
+    if rule.is_empty() {
+        return p.catalog_applies_always().to_owned();
+    }
+    let clauses = rule.iter().map(|clause| {
+        let options = names.options(clause).into_iter().filter(|(_, _, named)| *named);
+        let options = options.map(|(_, label, _)| label.to_owned()).collect();
+        let options = listed(options, |first, last| p.catalog_applies_or(CatalogAppliesOr { first, last }).to_string());
+        let dimension = names.dimension(&clause.dimension_id);
+        p.catalog_applies_is(CatalogAppliesIs { dimension, options: &options }).to_string()
+    });
+    let clauses = listed(clauses.collect(), |first, last| p.catalog_applies_and(CatalogAppliesAnd { first, last }).to_string());
+    p.catalog_applies_only(&clauses).to_string()
+}
+
+/// When an option applies: a group of boxes for each dimension it depends on, and the choice of one
+/// more. Add and Remove post the form back, as its label rows do.
+#[component(css = CatalogDialog)]
+fn OptionRule<'a, I: Id>(
+    t: Cat,
+    p: Pilot,
+    input: &'a OptionInput,
+    names: &'a RuleNames,
+    errors: &'a Within<'a, I>,
+) -> impl Render {
+    let f = OptionInput::FIELDS;
+    let rule = input.rule();
+    html! {
+        <fieldset class={Labels}>
+            <legend>{p.catalog_applies()}</legend>
+            <p>{if rule.is_empty() { p.catalog_applies_always() } else { p.catalog_applies_all() }}</p>
+            for clause in &rule {
+                let dimension = names.dimension(&clause.dimension_id);
+                <fieldset class={Labels}>
+                    <legend>{dimension}</legend>
+                    <input type="hidden" name={f.rule_dimension} value={&clause.dimension_id}>
+                    <div class={Checks}>
+                        for (option, label, named) in names.options(clause) {
+                            let value = format!("{}={option}", clause.dimension_id);
+                            <label class={Check}>
+                                <input type="checkbox" name={f.rule_option} value={&value} checked={named}>
+                                {label}
+                            </label>
+                        }
+                    </div>
+                    <div>
+                        <button
+                            type="submit"
+                            class={small::outline()}
+                            name={f.rerule}
+                            value={&clause.dimension_id}
+                            formnovalidate
+                        >
+                            {p.catalog_applies_remove(dimension).to_string()}
+                        </button>
+                    </div>
+                </fieldset>
+            }
+            <div class={(Row, RuleRow)}>
+                <RecordPick
+                    label={p.catalog_applies_add()}
+                    typed={t.blueprint_dimension_id()}
+                    choose={p.catalog_choose_dimension()}
+                    name={f.rule_add}
+                    records={&names.choices}
+                    value={&input.rule_add}
+                    errors={errors}
+                />
+                <button type="submit" class={small::outline()} name={f.rerule} value="add" formnovalidate>
+                    {t.dimension_add()}
+                </button>
+            </div>
+        </fieldset>
+    }
+}
+
+/// An option's add or edit form: its code, a number, its labels, one row per locale, and when it
+/// applies. Add Label and Remove post the form back to be drawn with a row more or less (no script,
+/// nothing written); the hidden first button is the form's default, so Enter in a field submits it
+/// rather than removing the first row. A rule that takes combinations away comes back once with what
+/// that does, and is saved when it is submitted again.
 #[component(css = CatalogDialog)]
 pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
     t: Cat,
+    p: Pilot,
     id: I,
     action: &'a str,
     add: bool,
     form: &'a Draft<OptionInput>,
+    names: &'a RuleNames,
 ) -> impl Patch {
     let f = OptionInput::FIELDS;
     let (i, e) = (&form.input, form.errors.within(id));
     let labels = i.labels();
-    let submit = if add { t.dimension_add() } else { t.dimension_save() };
+    let warns = !i.told.is_empty() && i.narrows() && i.warned().is_none();
+    let submit = match (add, warns) {
+        (true, _) => t.dimension_add(),
+        (false, true) => p.catalog_applies_save(),
+        (false, false) => t.dimension_save(),
+    };
     html! {
         <form class={Form} id={id} method="post" action={action} data-patch>
             <button type="submit" class={Default} tabindex="-1" aria-hidden="true">{submit}</button>
@@ -826,6 +1055,17 @@ pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
                     </button>
                 </div>
             </fieldset>
+            <OptionRule t={t} p={p} input={i} names={names} errors={&e} />
+            if !add {
+                <input type="hidden" name={f.seen} value={&i.seen}>
+                <input type="hidden" name={f.told} value={&i.told}>
+            }
+            if warns {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.catalog_applies_narrower()}</strong>
+                    <p>{p.catalog_applies_narrower_effect()}</p>
+                </Alert>
+            }
             <div class={Footer}>
                 <button type="submit" class={primary()}>{submit}</button>
             </div>

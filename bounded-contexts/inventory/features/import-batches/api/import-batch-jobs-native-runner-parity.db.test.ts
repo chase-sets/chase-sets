@@ -225,6 +225,7 @@ const odd: Readonly<Record<string, CreateRequest>> = {
       { ...good, catalogItemId, "option:Condition": "Near Mint" },
       { ...good, catalogItemId, "option:dim_condition": "opt_nm", "option:Condition": "Lightly Played" },
     ]),
+    { ...good, catalogItemId: "cat_guarded", "option:Condition": "Near Mint", "option:Finish": "foil" },
   ),
   references: own(
     ...generated(2, 60, [
@@ -883,11 +884,22 @@ async function cutover(jobs: Jobs) {
   await onBoth("DELETE FROM inventory_import_account_sku_mappings WHERE mapping_id LIKE 'map_o_%'");
   await compared("o-unmapped", [live("5001", "2")]);
 
-  // A newer export replaces the one before it, whichever is read first.
-  await awaits();
-  const [older, newer] = [await ask([live("5001", "2")]), await ask([live("5001", "2")])];
-  await both("o-superseded");
-  note("o-superseded-says", await state(native, older), await state(native, newer), await baseline());
+  // A newer export replaces the one before it, whose check ends unless it stopped right after it was stored.
+  for (const [tag, open] of [
+    ["o-replaced", false],
+    ["o-superseded", true],
+  ] as const) {
+    await awaits();
+    const [older, newer] = [await ask([live("5001", "2")]), await ask([live("5001", "2")])];
+    if (open)
+      await onBoth(
+        "UPDATE inventory_import_batch_jobs SET status='queued',error_message=NULL,completed_at=NULL WHERE job_id=$1",
+        [older.job],
+      );
+    await both(tag);
+    note(`${tag}-says`, await state(native, older), await state(native, newer), await baseline());
+    await gone();
+  }
   await onBoth("DROP FUNCTION says_sku() CASCADE");
 }
 
@@ -946,8 +958,8 @@ const RECEIPTS: string[] = [
   "d-says=completed completed 60/60 attempt 0 Import validation completed. | 60 rejected unresolved",
   "d-terms=ran 150 150 80 0 | processed 150",
   "d-says=completed completed 150/150 attempt 0 Import validation completed. | 34 rejected unresolved; 36 rejected native; 80 accepted native",
-  "d-schemas=ran 63 63 4 0 | processed 63",
-  "d-says=completed completed 63/63 attempt 0 Import validation completed. | 4 accepted native; 59 rejected unresolved",
+  "d-schemas=ran 67 67 5 0 | processed 67",
+  "d-says=completed completed 67/67 attempt 0 Import validation completed. | 5 accepted native; 62 rejected unresolved",
   "d-references=ran 60 60 12 0 | processed 60",
   "d-says=completed completed 60/60 attempt 0 Import validation completed. | 12 accepted resolved; 39 rejected unresolved; 9 rejected resolved",
   "d-tcgplayer=ran 60 60 28 0 | processed 60",
@@ -1073,6 +1085,8 @@ const RECEIPTS: string[] = [
   "o-many-says=completed completed 61/61 attempt 0 Import validation completed. | expired 61 61 0 0 | awaiting-shadow 50 duplicate 5001",
   "o-unmapped=ran 1 1 1 0 | processed 1",
   "o-unmapped-says=completed completed 1/1 attempt 0 Import validation completed. | expired 1 1 0 0 | awaiting-shadow 1 unresolved 5001, 2 missing NM-1",
+  "o-replaced=ran 1 1 1 0 | processed 1",
+  "o-replaced-says=failed queued 0/1 attempt 0 Import validation queued. import_check_replaced_by_newer_export | completed completed 1/1 attempt 0 Import validation completed. | awaiting-shadow 1 unresolved 5001, 2 missing NM-1",
   "o-superseded=ran 2 2 2 0 | processed 2",
   "o-superseded-says=completed completed 1/1 attempt 0 Import validation completed. | completed completed 1/1 attempt 0 Import validation completed. | awaiting-shadow 1 unresolved 5001, 2 missing NM-1",
 ];
@@ -1110,6 +1124,7 @@ const REFUSALS: string[] = [
   "Selected options must use an allowed option for Finish.",
   "Selected options must use an allowed option for Form.",
   "Selected options must use an allowed option for Wear.",
+  "Selected options must use an option for Condition that applies to the other options.",
   "Selected options schema is invalid.",
   "Seller SKU '...' has multiple mappings for this account: ...",
   "Seller SKU '...' is not mapped for this account.",

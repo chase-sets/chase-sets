@@ -32,7 +32,9 @@ function fixture() {
               affected_line_amounts: [],
             },
           ]
-        : [],
+        : sql.includes("AS delivery_unknown")
+          ? [{ last_delivered_at: null, delivery_unknown: false }]
+          : [],
     })),
   };
   const runtime = createSupportRequestRuntime({

@@ -5,6 +5,7 @@ import {
   type WorkerJobInput,
   type WorkerJobLogger,
 } from "@chase-sets/platform-runtime/worker-jobs";
+import { recordHeldCertificates } from "../../features/inventory-items/read-model/certified-slabs";
 import type { InventoryServices } from "./services";
 
 /** Who a pass acts as. Each Hold is ended under its own tenant and seller account. */
@@ -88,6 +89,28 @@ export function createInventoryCheckoutHoldExpiryRunners({
       for (const problem of problems) logger.warn("A lapsed checkout hold was not ended.", { type, ...problem });
       if (result.checked > 0) logger.info("Lapsed checkout holds followed up.", { type, result });
       return result.checked;
+    }),
+  ];
+}
+
+/** Records certification numbers in stock that code from before these records stored, and counts those held twice. */
+export function createInventoryCertificateRecordRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<
+  WorkerJobInput<Readonly<Record<string, never>>>,
+  "services" | "controlPlane" | "logger"
+>): readonly WorkerRunner[] {
+  const db = (services.inventory as InventoryServices | undefined)?.db;
+  if (!db) return [];
+  const type = "inventory.certificate-records";
+  return [
+    createScheduledJobRunner(type, 3_600_000, controlPlane, async () => {
+      const result = await recordHeldCertificates(db);
+      if (result.recorded > 0 || result.heldTwice > 0)
+        logger.info("Certification numbers in stock were recorded.", { type, result });
+      return result.recorded;
     }),
   ];
 }

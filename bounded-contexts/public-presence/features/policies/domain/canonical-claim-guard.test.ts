@@ -101,17 +101,17 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2985-3030",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2986-3031",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1577-1606",
+    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1606-1670",
+    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:2068-2118",
+    ref: "infrastructure/stripe-payments/index.ts:1984-2034",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -137,7 +137,7 @@ const chargeSourceRoles = [
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1080-1145",
+    ref: "infrastructure/stripe-payments/index.ts:982-1047",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1207-1234",
+    ref: "infrastructure/stripe-payments/index.ts:1129-1156",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3708-3761",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3709-3762",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:489-589",
+    ref: "infrastructure/stripe-payments/index.ts:493-593",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:376-409",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:372-405",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1836-1881",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1832-1877",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[35]",
+      fieldPath: "reviewManifest.productTruthRefs[36]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1104,7 +1104,6 @@ const citationFencePaths = {
   authenticityTerms: "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.ts",
   privacyPolicy: "bounded-contexts/public-presence/features/policies/domain/privacy-policy.ts",
   authenticityTest: "bounded-contexts/public-presence/features/policies/domain/authenticity-service-terms.test.ts",
-  staticSurfaces: "scripts/verify-static-surfaces.mjs",
 } as const;
 
 const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
@@ -1163,33 +1162,19 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // beside the original, used for the label and slip, and deleted no later than the original and when the account
   // closes. Its two new pilot-evidenced refs move the registration ref from productTruthRefs[33] to [35] with its
   // citation unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "eb05103a4ebac17e26302fb9cb9a8dabeeb4ab6cda89743a4f66d968c7eabf3e",
+  // Repinned when the Stripe adapters' shared plumbing moved to stripe-config: the recipients section cites the start
+  // of the card payment request, which moved from 1577-1598 to 1488-1509. C1-C7 normalization is unchanged.
+  // Repinned for the byte-identical move of that same request from 1488-1509 to 1493-1514, after five lines were added
+  // above it. C1-C7 normalization is unchanged.
+  // Repinned for #13726: the categories section says that a buyer's name and address a seller enters for a return
+  // label go to the postage provider and that only a hash of the reviewed shipment is kept. Its new pilot-evidenced
+  // ref moves the registration ref from productTruthRefs[35] to [36] with its citation unchanged. C1-C7
+  // normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "d9602299a57f469032dd9b3fe47192b0e037b6ad12a3936dacebdf32f9b19e08",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
   [citationFencePaths.authenticityTest]: "aafa48e38489087192df9599b082563b07b5563f83d284f5b1790be9bb418624",
-  // Repinned for #10066, #8846, the current-main lost-update guard surface merge, and the #10176 JSON import census
-  // evidence-citation update, #9878 TCGplayer guard surface, the #9553 context-registry guard surface, and the
-  // #7313 managed-Postgres client policy surface with its authority-guard and client-policy evidence ranges.
-  // Repinned when the deployed browser E2E profile surface gained the Corten pilot's e2e root, after the Corten
-  // marketplace's kept browser specs moved there; the C1-C7 normalization is unchanged.
-  // Repinned when marketplace-web was deleted: its E2E root and app source prefixes leave the browser-profile,
-  // route and jargon surfaces. The C1-C7 normalization is unchanged.
-  // Repinned when public-web's browser specs moved into the Corten pilot's e2e root: its E2E root leaves the
-  // browser-profile surface. The C1-C7 normalization is unchanged.
-  // The static command parser moved without changes so admission does not load TypeScript.
-  // Repinned when admin-web was deleted: its E2E root leaves the browser-profile surface and its app source prefix
-  // leaves the localization surface, whose evidence range follows the check's shorter predicate. The C1-C7
-  // normalization is unchanged.
-  // Repinned for the Corten paint drift guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  // Repinned for the Corten semantic CSS guard's verify:static surface entry. C1-C7 normalization is unchanged.
-  // Repinned when the Corten paint drift guard's surface entry gained React's and the language document's surface
-  // roles, with its evidence range. No other entry changed; C1-C7 normalization is unchanged.
-  // Repinned when the unused design-system exports were deleted: the component index and export coverage entries'
-  // evidence ranges follow the shorter files. No rule or path changed; C1-C7 normalization is unchanged.
-  // Repinned when the component index generator lost its placeholder purposes, which moved its evidence range. No rule
-  // or path changed; C1-C7 normalization is unchanged.
-  [citationFencePaths.staticSurfaces]: "e44a6bf824927af8a5c5c9b50a82486ac8cd8104b9390f4261d8c0c32bf9a3d9",
 };
 
 const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
@@ -1204,9 +1189,6 @@ const citationFenceOccurrences: Readonly<Record<string, readonly RegExp[]>> = {
   ],
   [citationFencePaths.authenticityTest]: [
     /(ref: "bounded-contexts\/public-presence\/features\/policies\/domain\/terms-of-service\.ts:)\d+(")/g,
-  ],
-  [citationFencePaths.staticSurfaces]: [
-    /(evidence: \["bounded-contexts\/public-presence\/features\/policies\/domain\/canonical-claim-guard\.ts:)\d+-\d+("\])/g,
   ],
 };
 
@@ -1404,7 +1386,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:506-524"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:502-520"],
       },
     ]);
 
@@ -1567,7 +1549,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1673-1711";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"
@@ -2325,12 +2307,12 @@ describe("line-keyed policy citation authority", () => {
 });
 
 describe("occurrence-scoped citation byte fence", () => {
-  it("normalizes exactly C1-C7 and matches all four reviewed source digests", () => {
-    expect(Object.values(citationFenceOccurrences).flat()).toHaveLength(7);
+  it("normalizes exactly the authorized occurrences and matches the reviewed source digests", () => {
+    expect(Object.values(citationFenceOccurrences).flat()).toHaveLength(6);
     expect(checkCitationFence(citationFenceSources())).toEqual([]);
   });
 
-  it("accepts line-number-only shifts for exactly the seven authorized occurrences", () => {
+  it("accepts line-number-only shifts for exactly the six authorized occurrences", () => {
     let shifted = citationFenceSources();
     const shifts = [
       [citationFencePaths.privacyPolicy, `${termsSourcePath}:370\"`, `${termsSourcePath}:9370\"`],
@@ -2351,7 +2333,6 @@ describe("occurrence-scoped citation byte fence", () => {
         `evidenceRef: \"${termsSourcePath}:9552\"`,
       ],
       [citationFencePaths.authenticityTest, `ref: \"${termsSourcePath}:552\"`, `ref: \"${termsSourcePath}:9552\"`],
-      [citationFencePaths.staticSurfaces, `${claimGuardSourcePath}:79-90`, `${claimGuardSourcePath}:9079-9090`],
     ] as const;
     for (const [relativePath, before, after] of shifts) {
       shifted = mutateSourceOnce(shifted, relativePath, before, after);
@@ -2385,12 +2366,6 @@ describe("occurrence-scoped citation byte fence", () => {
         file: citationFencePaths.authenticityTest,
         before: 'describe("authenticity service terms artifact: product-truth provenance matrix"',
         after: 'describe("authenticity service terms artifact: product-truth evidence matrix"',
-      },
-      {
-        name: "static one-word prose edit",
-        file: citationFencePaths.staticSurfaces,
-        before: "This is the auditable link -> input-surface contract",
-        after: "This is the inspectable link -> input-surface contract",
       },
       {
         name: "cited path changed with digits intact",
@@ -2451,31 +2426,6 @@ describe("occurrence-scoped citation byte fence", () => {
           'productTruthRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
         after:
           'productEvidenceRefs: [\n          "bounded-contexts/public-presence/features/policies/domain/policy-registry.ts:25-33",',
-      },
-      {
-        name: "static classification edited",
-        file: citationFencePaths.staticSurfaces,
-        before: '"format:check": {\n    classification: MAY_NARROW,',
-        after: '"format:check": {\n    classification: ALWAYS_RUN,',
-      },
-      {
-        name: "static rule edited",
-        file: citationFencePaths.staticSurfaces,
-        before: "any changed path; format:check performs its own supported-file filtering",
-        after: "any changed path; format:check performs its own eligible-file filtering",
-      },
-      {
-        name: "static include edited",
-        file: citationFencePaths.staticSurfaces,
-        before: 'evidence: ["scripts/format-check.mjs:121-138,219-257"],\n    include: [{ kind: "any" }],',
-        after:
-          'evidence: ["scripts/format-check.mjs:121-138,219-257"],\n    include: [{ kind: "prefix", value: "bounded-contexts" }],',
-      },
-      {
-        name: "static comment edited",
-        file: citationFencePaths.staticSurfaces,
-        before: "ALWAYS_RUN links deliberately have no include rules",
-        after: "ALWAYS_RUN links intentionally have no include rules",
       },
     ] as const;
 

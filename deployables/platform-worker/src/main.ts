@@ -83,6 +83,7 @@ import {
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
   tryRunWithRenewedLease,
+  type HostProjection,
   type ProjectionDispatch,
   type WorkerHostRuntime,
   type WorkerRunner,
@@ -184,7 +185,9 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
+import { nativeCatalogPictures } from "./native-catalog-jobs";
 import { nativeGoogleMerchant, nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
+import { readsFirst } from "./native-group-order";
 import {
   composedNativeJobs,
   nativeEmail,
@@ -449,6 +452,9 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       marketplaceChannelInboundClamp,
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
+      ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
+      ebayListingStockEnabled: config.ebayListingStockEnabled,
+      ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
       // Closing an account here ends its TCGplayer extension's grant in Auth.
       connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
@@ -534,6 +540,7 @@ const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessag
 const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
 const nativeJobGoogleShopping = nativeGoogleShopping(config);
 const nativeJobGoogleMerchant = nativeGoogleMerchant(config.googleMerchant, (secretName) => process.env[secretName]);
+const nativeJobCatalogPictures = nativeCatalogPictures(config.catalogAssetStorage, process.env);
 const nativeJobEvidence = nativeEvidence(
   supportEvidenceCleanupHostPort.supportEvidenceCleanup,
   config.supportEvidenceStorage,
@@ -587,6 +594,13 @@ for (const job of config.nativeJobs.filter((name) => !nativeJobs.some((native) =
     job,
   });
 
+// Each group's pump asks for its first pass in this order, and the host's schedule is told of them in it.
+const nativeProjectionGroups = readsFirst(
+  config.nativeProjectionGroups,
+  runtime.projectionGroups,
+  workerContextRegistry,
+);
+
 const discoveryCategory = await startDiscoveryCategoryNative({
   // Native in every worker but a landing one, which runs no Discovery
   // projections. The Rust host (the image's, or a development stack's build)
@@ -614,7 +628,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // native-shared-groups.ts) is served by the same host on its own socket,
   // binding the contexts it reads and writes. A dispatcher that refuses at boot
   // leaves that group on TypeScript.
-  ...(config.nativeProjectionGroups.length > 0 ? { shared: config.nativeProjectionGroups } : {}),
+  ...(nativeProjectionGroups.length > 0 ? { shared: nativeProjectionGroups } : {}),
   // Default none. Each registered scheduled job listed (see native-jobs.ts) is
   // served by the same host on its own socket, binding the context it works on.
   // A job that refuses at boot stays on TypeScript.
@@ -625,6 +639,18 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // that refuses at boot leaves every group polled as without it.
   ...(config.nativeIdleCheck === "native"
     ? { idle: config.discoveryLocalHost ? config.discoveryCategoryHostUrls : config.contextDatabaseUrls }
+    : {}),
+  // Default off. When native, the same host also schedules its groups itself on what that check
+  // reads: this worker polls none of them, and asks the host only for wakes, operator requests
+  // and jobs. A schedule that refuses at boot leaves the polling here.
+  ...(config.nativeScheduler === "native"
+    ? {
+        schedule: {
+          ownerId: config.workerId,
+          controlUrl: config.discoveryLocalHost ? config.discoveryCategoryHostUrls.control : config.controlDatabaseUrl,
+          pollIntervalMs: config.pollIntervalMs,
+        },
+      }
     : {}),
   // The marketplace indexing decision this worker's TypeScript market and feed
   // row projections would apply; the host of each group that reads it is given
@@ -662,6 +688,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
+  // The bucket this worker keeps Catalog's pictures in; the host is told only with the lane that
+  // promotes the providers' records. Without it that lane stays here.
+  ...(nativeJobCatalogPictures ? { catalogPictures: nativeJobCatalogPictures } : {}),
   // The binding this worker's own evidence cleanup runs under and the bucket it deletes from; the
   // host is told only with the job that takes its place. Without them that job stays here.
   ...(nativeJobEvidence ? { evidence: nativeJobEvidence } : {}),
@@ -671,6 +700,9 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // Whether this worker's own Settlement holds added funds as Prepaid Balance; the host is told
   // only with the job that settles wallet fundings.
   prepaidBalance: createSettlementPrepaidBalanceSwitch().acceptsFunding(),
+  // Whether sellers may ask for custom labels on their eBay listings, as this worker's own Channels
+  // is told; the host is told only with the job that gives them.
+  ebayListingLabels: config.ebayListingLabelsEnabled,
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
@@ -705,15 +737,14 @@ if (config.runtimeProfile !== "landing") {
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;
-// Each shared group the host took over, by group, in the configured order.
-const sharedGroupDispatches = (discoveryCategory.state === "native" ? config.nativeProjectionGroups : []).flatMap(
-  (name) => {
-    const dispatch = discoveryCategory.state === "native" ? discoveryCategory.sharedDispatches[name] : undefined;
-    return dispatch ? [{ name, dispatch, host: `discovery-${name}-host` }] : [];
-  },
-);
+// Each shared group the host took over, by group, in the order of their first turns.
+const sharedGroupDispatches = (discoveryCategory.state === "native" ? nativeProjectionGroups : []).flatMap((name) => {
+  const dispatch = discoveryCategory.state === "native" ? discoveryCategory.sharedDispatches[name] : undefined;
+  return dispatch ? [{ name, dispatch, host: `discovery-${name}-host` }] : [];
+});
 const discoveryCategoryHost = discoveryCategory.state === "native" ? discoveryCategory.host : undefined;
 const nativeIdleCheck = discoveryCategory.state === "native" ? discoveryCategory.idleCheck : undefined;
+const nativeSchedule = discoveryCategory.state === "native" ? discoveryCategory.schedule : undefined;
 // Each native dispatcher takes every TypeScript path to its own group.
 const nativeDispatches = [
   discoveryCategoryDispatch,
@@ -875,7 +906,8 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   const reason = recoveryFailureReason;
   const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
-    onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
+    onPass: (step: "completed" | "failed", positions?: Parameters<typeof recordProjectionPass>[2]) =>
+      recordProjectionPass(runnerName, step, positions),
     onStatus: recordProjectionStatus,
     idle: nativeIdleCheck,
     recover: nativeDispatchRecovery(dispatch),
@@ -897,9 +929,12 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
     },
   };
 };
-// Replaces the polling runner for the dispatched group; the host owns its lease.
+// Replaces the polling runner for the dispatched group; the host owns its lease. With the host's
+// own schedule nothing polls here, and what the schedule tells of the group is reported alike.
+const startNativePump = (name: HostProjection, options: Parameters<typeof startProjectionDispatchPump>[0]) =>
+  nativeSchedule ? nativeSchedule.pump(name, options) : startProjectionDispatchPump(options);
 const discoveryCategoryPump = discoveryCategoryDispatch
-  ? startProjectionDispatchPump({
+  ? startNativePump("category", {
       dispatch: discoveryCategoryDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
@@ -914,7 +949,7 @@ const discoveryCategoryPump = discoveryCategoryDispatch
     })
   : null;
 const discoverySearchPump = discoverySearchDispatch
-  ? startProjectionDispatchPump({
+  ? startNativePump("search", {
       dispatch: discoverySearchDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
@@ -929,7 +964,7 @@ const discoverySearchPump = discoverySearchDispatch
     })
   : null;
 const discoveryPickerPump = discoveryPickerDispatch
-  ? startProjectionDispatchPump({
+  ? startNativePump("picker", {
       dispatch: discoveryPickerDispatch,
       pollIntervalMs: config.pollIntervalMs,
       workSignalStore,
@@ -946,7 +981,7 @@ const discoveryPickerPump = discoveryPickerDispatch
 const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) => ({
   name,
   host,
-  pump: startProjectionDispatchPump({
+  pump: startNativePump(name, {
     dispatch,
     pollIntervalMs: config.pollIntervalMs,
     workSignalStore,
@@ -957,6 +992,7 @@ const sharedGroupPumps = sharedGroupDispatches.map(({ name, dispatch, host }) =>
     ...dispatchRecovery(dispatch, host),
   }),
 }));
+nativeSchedule?.start();
 const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
@@ -1260,6 +1296,30 @@ app.get("/health/ready", async (c) => {
     );
   }
 
+  // A host with a schedule starts beside a database that refuses it. As without one, a worker
+  // whose host has never reached every database it uses is not ready, which stalls a rollout: an
+  // outage ends, and a wrong database, role or credential does not.
+  const unverified = nativeSchedule ? nativeSchedule.unverified() : { contexts: [], misconfigured: [] };
+  if (!unverified || unverified.contexts.length > 0) {
+    return c.json(
+      {
+        status: "degraded",
+        checks: [
+          {
+            name: "native-host.databases",
+            status: "degraded",
+            message: !unverified
+              ? "The native host's schedule has not started."
+              : unverified.misconfigured.length > 0
+                ? `The native host refuses the database, role or credential of: ${unverified.misconfigured.join(", ")}.`
+                : `The native host has not reached: ${unverified.contexts.join(", ")}.`,
+          },
+        ],
+      },
+      503,
+    );
+  }
+
   await pools.control.query("SELECT 1");
   return c.json({ status: "ok" });
 });
@@ -1314,6 +1374,10 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     nativeIdleCheck: nativeIdleCheck
       ? { mode: "native" }
       : { mode: "off", ...(config.nativeIdleCheck === "native" ? { fallback: true } : {}) },
+    // Likewise: this worker polls the host's groups itself.
+    nativeScheduler: nativeSchedule
+      ? { mode: "native" }
+      : { mode: "off", ...(config.nativeScheduler === "native" ? { fallback: true } : {}) },
     nativeProjectionRecovery: nativeRecoveryHealth.snapshot(),
     projectionWakeControls: {
       schedulerEnabled: config.projectionWakeScheduler.enabled,

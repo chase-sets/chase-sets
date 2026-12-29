@@ -14,6 +14,8 @@ const mountedRevocations = "agentGrantRevocations: identityAgentAuthorizations.a
 const allowed = new Set([
   oauthPath,
   ownerPath,
+  // Every agent access a User granted before the first contact method they proved.
+  "bounded-contexts/identity/features/agent-grants/api/end-user-grants.ts",
   "bounded-contexts/identity/support/ucp-support/linked-platform-authorizations.ts",
   "bounded-contexts/auth/features/agent-grants/api/revocation.ts",
   "bounded-contexts/auth/support/runtime-support/worker-jobs.ts",

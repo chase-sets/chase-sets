@@ -197,7 +197,7 @@ async function setup(raw: PgTransactionalPool, authRaw: PgTransactionalPool, mar
   // Replay-only recovery truncates nothing; the reset clears the subscription's ledger, checkpoint and marker.
   const writer = "TO channel_account_closure_target_writer";
   await ours.db
-    .query(`GRANT SELECT,UPDATE ON channels_ebay_seller_bindings,channel_connections,channel_connector_pairings,
+    .query(`GRANT SELECT,UPDATE ON channels_ebay_seller_bindings,channels_ebay_setup_cycles,channel_connections,channel_connector_pairings,
           channel_fulfillment_orders,channel_outbound_operations ${writer};
         GRANT SELECT,INSERT ON channels_ebay_closed_accounts,channels_ebay_disconnect_records,event_store_events,
           event_configuration_store_identity,event_configuration_guard_history,channel_seller_market_evidence_pending_withdrawals ${writer};
@@ -675,6 +675,16 @@ it.skipIf(!config)(
           selection: { connectionId, setupGeneration: 1 },
           selected_at: at,
         });
+        await put(theirs.db, "channels_ebay_setup_lifecycle", { connection_id: connectionId, first_activated_at: at });
+        await put(theirs.db, "channels_ebay_setup_cycles", {
+          connection_id: connectionId,
+          setup_generation: 1,
+          account_id: account,
+          selected_at: at,
+          policy_revision: "fallback",
+          due_at: at,
+          eligibility: { problems: [{ item: "return", key: "return-1", reason: "missing" }] },
+        });
         return connectionId;
       };
       const shop = async (id: string, connectionId = "shop_" + id) => {
@@ -841,8 +851,11 @@ it.skipIf(!config)(
         expect(await left("acc_full", "shop_full", "gone_full", full)).toEqual([]);
         expect(await left("acc_began")).toEqual([]);
 
-        // A closure that comes again finds nothing to do.
+        // A closure that comes again finds nothing to do but to forget what a check of the seller's setup has recorded since.
         const whole = await rows(ours.db);
+        const checked = "SELECT account_id FROM channels_ebay_setup_cycles WHERE eligibility IS NOT NULL ORDER BY 1";
+        expect(await all(ours.db, checked)).toEqual([{ account_id: "acc_stays" }]);
+        await onBoth("UPDATE channels_ebay_setup_cycles SET eligibility='{}' WHERE account_id='acc_full'");
         await closed("full", "began");
         await both("c-again");
         expect(await rows(ours.db)).toEqual(whole);

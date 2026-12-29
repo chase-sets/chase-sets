@@ -1,0 +1,44 @@
+import type { Subject } from "./bench";
+import { seedChannels } from "./channels-fixtures";
+
+export const channels: Subject = {
+  context: "channels",
+  // What it follows, which a TypeScript host asks how far it is, and whose data a sale's earnings are made of.
+  others: ["catalog", "marketplace", "inventory", "fulfillment", "ordering", "settlement"],
+  grants: {
+    channels: [
+      // Not where a credential is kept, nor a pairing's code and grant.
+      `SELECT (connection_id, account_id, provider_key, environment, status, created_at, created_at_instant, bindings)
+        ON channel_connections`,
+      "SELECT (connection_id, pairing_id, state) ON channel_connector_pairings",
+      `SELECT ON channel_connector_liveness_authority, channel_tcgplayer_seller_bindings,
+        channel_seller_market_evidence_requests`,
+      `SELECT ON channel_reconciliation_state, channel_reconciliation_items, channel_reconciliation_findings,
+        channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations`,
+      `SELECT ON channel_order_absorption, channel_order_attention, channel_order_history,
+        channel_order_history_scans, channel_order_observations`,
+      "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",
+      "SELECT ON channels_ebay_listing_looks, channels_ebay_sale_links",
+      `SELECT ON channel_connection_health, channel_connection_attention, channel_live_export_operations,
+        channel_order_pull_operations, channel_sync_runs, channels_manual_sync_clamp_status`,
+      "SELECT ON channel_inventory_snapshots, channel_inventory_snapshot_rows",
+      `SELECT ON channels_channel_listing_links, channels_channel_mappings, channels_connection_facts,
+        channels_connection_publication_settings, channels_connection_shipped_message_settings,
+        channels_external_catalog_item_reference_facts, channels_external_product_reference_facts,
+        channels_inventory_item_facts, channels_listing_publication_facts`,
+      `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
+        event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
+        event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+    ],
+    fulfillment: [
+      `SELECT ON fulfillment_channel_fulfillment_record_tenant_resolutions, fulfillment_postage_label_operations`,
+    ],
+    inventory: ["SELECT ON event_store_events, inventory_holds"],
+    ordering: ["SELECT ON ordering_order_line_pages, ordering_order_pages"],
+    settlement: [
+      `SELECT ON settlement_ledger_entry_pages, settlement_marketplace_label_postage,
+        settlement_order_fulfillment_sources`,
+    ],
+  },
+  seed: seedChannels,
+};

@@ -63,7 +63,7 @@ SELECT
   recorded_at
 FROM ordering_postage_policy_history
 WHERE policy_id = $1
-ORDER BY recorded_at DESC, history_id DESC";
+ORDER BY recorded_at DESC, ordering_postage_policy_history.history_id DESC";
 
 pub(crate) const NOT_FOUND: &str = "Postage policy not found.";
 

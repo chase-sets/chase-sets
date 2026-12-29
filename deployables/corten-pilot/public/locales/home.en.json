@@ -154,6 +154,8 @@
   "route.meta.title": "Chase Sets Early Access | Trading Card Marketplace",
   "route.waitlist.failed": "We could not request early access. Please check the form and try again.",
   "route_welcome.meta.title": "You're on the list | Chase Sets",
+  "waitlist.already.description": "This address was already on the early access list, so your place and your answers stay as they were. Joining again doesn't turn on product updates. Access is by invitation.",
+  "waitlist.already.title": "You are already on the list",
   "waitlist.badge": "Early access",
   "waitlist.compact_description": "Joining the list is free. Access is by invitation.",
   "waitlist.counter.label": "Join {count}+ collectors and sellers already on the list",

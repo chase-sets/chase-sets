@@ -158,7 +158,26 @@ describe("audited platform shipping support", () => {
     ).toBe(403);
     h.setActor(null);
     expect((await jsonRequest(h.app, "/operations/seller-shipping-support", initialize, "POST")).status).toBe(403);
-    expect(authority).toHaveBeenCalledTimes(1);
+    expect(authority).not.toHaveBeenCalled();
+    expect(h.events).toHaveLength(0);
+  });
+
+  it("refuses an agent before asking the authority, whoever linked it", async () => {
+    const authority = vi.fn<OperatorAuthority>(grantedAuthority);
+    const h = createShippingTestHarness(authority);
+    h.setActor({
+      ...actor,
+      agentGrant: {
+        grantId: "agr_1",
+        platformProfileUrl: "https://agent.example/profile",
+        scopes: ["fulfillment:write"],
+        rolePermissions: [],
+      },
+    });
+    expect((await jsonRequest(h.app, "/operations/seller-shipping-support", initialize, "POST")).status).toBe(403);
+    const read = await h.app.request("/api/marketplace/operations/accounts/acc_seller/seller-shipping-support");
+    expect(read.status).toBe(403);
+    expect(authority).not.toHaveBeenCalled();
     expect(h.events).toHaveLength(0);
   });
 

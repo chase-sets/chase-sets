@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { representativePersonaIds } from "./ids";
+import { catalogSeedIds, representativePersonaIds, singleCardBlueprintIds } from "./ids";
 
 describe("representative persona Identity parity", () => {
   it("keeps both typed staging aliases paired with the Identity seed's User and Account", () => {
@@ -13,4 +13,9 @@ describe("representative persona Identity parity", () => {
       expect(seed).toMatch(new RegExp(`accountId: "${persona.accountId}",\\s+userId: "${persona.userId}"`));
     }
   });
+});
+
+it("sorts every Blueprint into one card or a sealed product", () => {
+  const single = Object.entries(catalogSeedIds.blueprints).filter(([key]) => !key.endsWith("SealedProduct"));
+  expect(single.map(([, blueprintId]) => blueprintId)).toEqual(singleCardBlueprintIds);
 });

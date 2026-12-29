@@ -1,12 +1,7 @@
 import type { BcSeedAggregateStateReport } from "@chase-sets/bounded-context-module";
 import { runInProjectionDbContext } from "@chase-sets/bounded-context-runtime";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
-import {
-  createPostgresEventStore,
-  withPgTransaction,
-  type PgQueryable,
-  type PgTransactionalPool,
-} from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { demoIdentitySeedIds } from "@chase-sets/identity-seed";
 import { inventorySeedIds } from "@chase-sets/inventory/seed-support/ids";
@@ -15,7 +10,11 @@ import { canonicalManualClaimLeasePolicySnapshotDigest } from "../../tcgplayer-c
 import type { ChannelSyncRun } from "../../tcgplayer-csv/domain/contracts";
 import { channelSyncRunEventCodec } from "../../tcgplayer-csv/domain/codec";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
-import { createConnectionEpochs, createConnectionPersistence } from "../../connections/api/owner-epochs";
+import {
+  createChannelsEventStore,
+  createConnectionEpochs,
+  createConnectionPersistence,
+} from "../../connections/api/owner-epochs";
 import { evolveChannelConnection, initialChannelConnectionState } from "../../connections/domain/domain";
 import type { ChannelConnectionServices } from "../../connections/domain/contracts";
 import type { ClaimedOperationReservation, OutboundSyncServices } from "../../outbound-sync/domain/contracts";
@@ -39,7 +38,7 @@ export async function seedManualSyncScenario(
   pool: PgTransactionalPool,
   services?: ManualSyncScenarioSeedServices,
 ): Promise<void> {
-  const eventStore = createPostgresEventStore({ pool });
+  const eventStore = createChannelsEventStore({ pool });
   const context: EventStoreContext = {
     tenantId: "tnt_seed" as never,
     audit: {
@@ -188,7 +187,7 @@ export async function seedManualSyncScenario(
 export async function inspectManualSyncSeedState(
   pool: PgTransactionalPool,
 ): Promise<readonly BcSeedAggregateStateReport[]> {
-  const eventStore = createPostgresEventStore({ pool });
+  const eventStore = createChannelsEventStore({ pool });
   const connectionStreamId = `channels.connection-${manualSyncScenarioSeed.connectionId}`;
   const connectionEvents = await readCompleteStream(eventStore, { streamId: connectionStreamId });
   const connection = connectionEvents

@@ -79,9 +79,8 @@ pub const REPLAY: Replay = Replay {
     interrupted: "user transaction interrupted",
 };
 
-/// `syncUserEmailLookups`: the user's email lookups are cleared first.
-pub const EMAIL_DELETE_SQL: &str = r#"DELETE FROM identity_user_emails WHERE user_id = $1"#;
-/// `syncUserEmailLookups`: one upsert per email contact method.
+/// `syncUserEmailLookups`: one upsert per email contact method. A row another
+/// user holds moves only when this user verified it and that one did not.
 pub const EMAIL_SQL: &str = r#"INSERT INTO identity_user_emails (
          email,
          user_id,
@@ -94,9 +93,8 @@ pub const EMAIL_SQL: &str = r#"INSERT INTO identity_user_emails (
        SET user_id = $2,
            contact_method_id = $3,
            is_verified = $4,
-           updated_at = $5"#;
-/// `syncUserPhoneLookups`: the user's phone lookups are cleared first.
-pub const PHONE_DELETE_SQL: &str = r#"DELETE FROM identity_user_phones WHERE user_id = $1"#;
+           updated_at = $5
+       WHERE identity_user_emails.user_id = $2 OR ($4 AND NOT identity_user_emails.is_verified)"#;
 /// `syncUserPhoneLookups`: one upsert per phone contact method.
 pub const PHONE_SQL: &str = r#"INSERT INTO identity_user_phones (
          phone,
@@ -110,7 +108,8 @@ pub const PHONE_SQL: &str = r#"INSERT INTO identity_user_phones (
        SET user_id = $2,
            contact_method_id = $3,
            is_verified = $4,
-           updated_at = $5"#;
+           updated_at = $5
+       WHERE identity_user_phones.user_id = $2 OR ($4 AND NOT identity_user_phones.is_verified)"#;
 /// The created handler's upsert; the id comes from the payload.
 pub const CREATED_SQL: &str = r#"INSERT INTO identity_users (
            user_id,
@@ -362,11 +361,10 @@ pub fn normalize_phone(value: &str) -> String {
     }
 }
 
-/// A lookup's method type, its delete and upsert, and its normalizer.
-type Lookup = (&'static str, &'static str, &'static str, fn(&str) -> String);
+/// A lookup's method type, its upsert and its normalizer.
+type Lookup = (&'static str, &'static str, fn(&str) -> String);
 
-/// `syncContactMethodLookups`: clear the user's email lookups and upsert one
-/// per email method, then the same for phones. A method is one when it is an
+/// `syncContactMethodLookups`: upsert one row per email method, then the same for phones. A method is one when it is an
 /// object whose `type` is that string; its `value` must be a string, which
 /// the incumbent trims (or throws on).
 pub fn lookup_writes(
@@ -375,15 +373,11 @@ pub fn lookup_writes(
     recorded_at: &str,
 ) -> Result<Vec<Statement>, Stop> {
     let lookups: [Lookup; 2] = [
-        ("email", EMAIL_DELETE_SQL, EMAIL_SQL, normalize_email),
-        ("phone", PHONE_DELETE_SQL, PHONE_SQL, normalize_phone),
+        ("email", EMAIL_SQL, normalize_email),
+        ("phone", PHONE_SQL, normalize_phone),
     ];
     let mut out = Vec::new();
-    for (kind, delete, upsert, normalize) in lookups {
-        out.push(Statement {
-            sql: delete,
-            values: vec![Some(user_id.to_owned())],
-        });
+    for (kind, upsert, normalize) in lookups {
         for method in methods {
             let Some(fields) = method.as_object() else {
                 continue;

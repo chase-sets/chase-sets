@@ -16,7 +16,7 @@ named here does not exist for this pilot.
 
 ## Evidence And Redaction Rules
 
-For production packages, use the shared [Operator-Package Target Reachability](../../.agents/skills/delivery/SKILL.md#operator-package-target-reachability) gate before package READY, at host signal and at window-open re-verification. The #7728 inventory includes Account Channels, connection and publication routes, the manual-sync download route, Admin `/catalog/catalog-items/<id>`, Seller Portal entry, all sign-in hops and tooling/API calls. Never claim a reservation or send a mutating download request to prove reachability. Preserve read-only Phase A, performer/custody and no-redelivery gates; routing evidence is neither authenticated data proof nor execution GO.
+For production packages, use the shared [Operator-Package Target Reachability](./operator-boundary.md#operator-package-target-reachability) gate before package READY, at host signal and at window-open re-verification. The #7728 inventory includes Account Channels, connection and publication routes, the manual-sync download route, Admin `/catalog/catalog-items/<id>`, Seller Portal entry, all sign-in hops and tooling/API calls. Never claim a reservation or send a mutating download request to prove reachability. Preserve read-only Phase A, performer/custody and no-redelivery gates; routing evidence is neither authenticated data proof nor execution GO.
 
 Evidence for phase-1 operator actions is the `phase1WatchLog` record referenced
 in #7728 and #7729. This runbook does not define its wire format; capture the
@@ -169,100 +169,6 @@ within about a minute of the run ending while a paired extension is checking in.
 If the run ended while coverage was dark, first check that TCGplayer sales made
 since the upload are reflected in stock, then put the listings back.
 
-### Ready to Ship Founder Canary
-
-**Live no-go.** The package for [#11555 Intake a qualified Ready to Ship canary through the claimed connector](https://github.com/chase-sets/chase-sets/issues/11555)
-does not authorize launch or intake. Do not open Chrome or sign in until the
-exact head has passed independent review and the founder window is separately
-admitted. A qualified receipt is not sale authority. Real sale effects require
-Todd to separately authorize that exact opaque page claim for the already-paired
-connection, after teardown and before the handoff expires. Require hosted
-exact-head DB proof for the owner claim before lifting this no-go. Never
-substitute a scheduled pull, generic connector claim, or direct ingest.
-
-1. In a clean Windows checkout of the independently reviewed head, confirm the
-   previous isolated profile is gone. Use the already-paired connection and
-   pairing IDs from its private Chase Sets pairing detail, not a new pairing.
-   Set `$t0` to the UTC start of the admitted window, before launching the
-   profile. Use a new run name. Preparation grants no extension of the 15-minute
-   window and does not start Chrome. Run from the repository root:
-
-   ```powershell
-   $probe = 'bounded-contexts/channels/features/connector-client/integrations/order-authority-probe/package.mjs'
-   $run = Join-Path (Get-Location).Path 'artifacts/9115/<new-run-name>'
-   node $probe --prepare-founder-canary --out $run --t0 $t0 --reviewed-head $reviewedHead `
-     --connection-id $connectionId --pairing-id $pairingId --cadence-ms 30000 `
-     --cadence-source 'https://github.com/chase-sets/chase-sets/issues/8607#issuecomment-5983720229'
-   node $probe --verify --out $run
-   ```
-
-   Stop on any refusal. The packager creates the root with a non-inherited
-   ACL granting full control only to the current Windows user, before creating
-   the key or any child directories. Do not elevate or try to fix a denied run.
-
-2. Only after the no-go is lifted, use the exact `launchCommand` from the
-   private `preparation.json`. Todd signs in privately in that isolated profile;
-   do not copy cookies or use another profile. Set Downloads inside that profile
-   and enable **Ask where to save each file**. In `chrome://extensions`, load
-   only `<run>/package` unpacked, confirm the recorded `extensionId`, and open
-   the recorded `captureUrl`. In that helper console only, invoke
-   `await orderAuthorityCapture.run()` once, with no arguments. Do not open the
-   portal console or capture screenshots, traces, raw responses, or identifiers.
-
-3. Attest the same seller and isolated session throughout. For both brackets,
-   confirm the fixed **Last 2 years** range before reading the count. Transcribe
-   the **Ready to Ship** quick-filter label, then the adjacent count once after
-   the display settles. The after-count must come from a fresh, settled Orders
-   view after the worker responds. Stop on any range change, stale count, label
-   mismatch, missing detail, or refusal. The worker requires one closed first
-   page and requests at most three matching details; there is no range
-   correction, fallback, pagination, or retry.
-
-4. Save `ready-to-ship-handoff.json` only in `<run>/custody` and the two scrubbed
-   files, `selector-receipt.json` and `selector-inventory.json`, only in
-   `<run>/receipt`. A refused run has no handoff. Do not move a download from
-   an unprotected location, export the handoff or key, or copy the whole run.
-   Verify the export with `node $probe --verify-export --out $run`.
-
-5. Remove the extension from that exact profile, confirm absence and record its
-   actual UTC time, close the isolated browser, and dispose of only that
-   profile. Confirm there are no processes for it and the directory is gone.
-   Record the observed removal and verify the two-file export again:
-
-   ```powershell
-   node $probe --record-removal --extension-absent --extension-absent-at $observedUtc --out $run
-   node $probe --verify-export --out $run
-   ```
-
-   The CLI checks directory absence and records the attestation; it cannot
-   verify the operator actually removed the extension or that Chrome exited.
-   Share only the verified receipt pair. Stop on decline, expiry, missed
-   teardown, or absent authorization; do not reopen or retry the page. The
-   earlier of five minutes after capture and the run deadline ends custody.
-
-6. Only in a separately authorized intake window, enable the platform API's
-   `CHANNELS_READY_TO_SHIP_CANARY_OWNER_USER_ID` for Todd's user. Leave it unset
-   otherwise. With the same pairing still active and the connector idle, Todd
-   separately approves the exact `canary.pageClaim` from the verified receipt:
-
-   ```powershell
-   node $probe --release-founder-canary --out $run --page-claim $approvedPageClaim `
-     --connection-id $connectionId --pairing-id $pairingId
-   ```
-
-   In the existing Chase Sets owner session, submit the private
-   `<run>/custody/ready-to-ship-owner-request.json` as the JSON body of one
-   `POST /api/channels/connections/<connectionId>/connector-pairing/ready-to-ship-canary`.
-   Do not put the body, credentials, or key on a command line, in logs, or in
-   evidence. Remove the private request file after submission or refusal.
-   The server checks the digest of the released sale bytes, claim, pairing
-   and expiry. The digest detects changes to this request; the founder session
-   supplies authority. A `204` confirms arming or acknowledges an identical
-   request without arming again. The paired connector's next eligible claim
-   gets one lease capped by the handoff deadline; it does not access TCGplayer.
-   Do not create a second release after a lost reply or expiry. A post or report
-   acknowledgement is transport evidence, not Inventory acceptance.
-
 ### Manual-Sync Round Trip
 
 The Manual Sync Panel
@@ -397,7 +303,7 @@ Not yet written; see #7700 phase 2 and #7037.
 ### Account-deletion receipts
 
 Weekly, and immediately before the #8618 Production Save, a staff operator with
-`support.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
+`support.platform.manage` opens **eBay Deletion Lookup** in admin. Look up each exact
 operator-held eBay user ID separately. The page does not list or export subjects;
 an empty result means only that no unexpired receipt matches that identity.
 For every matching receipt, delete the corresponding tokens and usernames from
@@ -478,6 +384,294 @@ so an item sold elsewhere can still sell there. Tell sellers before turning it o
 release from before the switch does the same. Connections stay stored. A seller who disconnects
 while it is off is disconnected here only: tell them to remove access on eBay too.
 Account-deletion notices are still received and handled.
+
+### Custom labels for listings made on eBay
+
+`EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
+(SKU) from Chase Sets. Production sets it to `"true"`; staging and previews don't. The API and the
+worker each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and takes their confirmations.
+- The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
+  a confirmed one is never sent.
+
+One release can turn on both: until the worker restarts, a list a seller asks for waits. To stop, set
+the worker's to `"false"` first, then the API's. A switch takes effect when its process restarts, so
+sending has stopped once no worker with the old setting runs any more.
+
+The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
+eBay and stock again, leaves out what changed, and uploads one file through eBay's
+[Sell Feed API](https://developer.ebay.com/api-docs/sell/feed/overview.html). The file holds only
+listing numbers and labels, so it cannot change a price, quantity or policy. A file is uploaded at
+most once. If eBay's answer is lost, the job asks eBay about the task, and then looks at the listings.
+
+Limits:
+
+- A seller's listings are read for labels at most 12 times in 24 hours. A batch usually uses up to 6:
+  the list, the check before sending and up to 4 looks for the labels. A late retry or a failed
+  look adds one. These reads do not use up the seller's own 24 listing checks, but count toward the
+  daily limit for all sellers together.
+- A look that fails is tried again after 1, 2 and 4 hours and then once a day.
+- If a try stops after the check and before the upload, the next one goes by that check's full read
+  of eBay when it is at most 5 minutes old. That happens when making the task fails, when the
+  seller's eBay access can't be used at that moment, or when a hold on changes to eBay appears. Stock
+  and the seller's setup are always looked at again. A label the seller types on eBay in those
+  minutes is not noticed, and ours replaces it.
+- A confirmation older than an hour is not sent.
+- The connection is looked at in the transaction right before the upload. A seller who disconnects
+  in the moment between that and the upload may still get the labels they confirmed.
+
+#### The trial on one listing
+
+This has never run against eBay. The setting is for a whole environment, so do this while only one
+seller has eBay connected there. It must have passed before a second seller connects, or before the
+setting is on anywhere with more than one:
+
+1. Choose a connected seller who agreed to it, and one listing on their eBay without a custom label.
+   Note its title, price, quantity, photos, shipping and policies.
+2. On the seller's **eBay listings** page, open **Add custom labels**, read the list, tick only that
+   listing and confirm.
+3. Wait until the page says the label is on eBay. That can take a few minutes after eBay accepts it.
+4. Compare the listing in Seller Hub with the notes. Only the custom label may differ.
+5. Check eBay listings again in Chase Sets. The listing must now show the item it was matched to.
+
+The trial has to confirm what eBay's documentation leaves open. Write down each answer on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data:
+
+- **The file.** eBay takes a file without a `Header` and `SiteID`. If it does not, the page says the
+  label was not sent or was refused, and the listing is unchanged.
+- **The task statuses.** Each `eBay's status for a label file` log line gives the status and the
+  seconds since the task was made and the upload began. Expect `QUEUED` or `IN_PROCESS`, then
+  `COMPLETED`, and then **Accepted by eBay** or **On eBay** on the page. `CREATED` after an upload
+  means that eBay has no file yet.
+- **The upload window.** The same line shows that the file followed its task within seconds and was
+  taken. That eBay takes no file more than an hour after the task was made comes from its
+  documentation alone, and the job relies on it: it calls a file that has not arrived after 65 minutes
+  not sent. A trial that works cannot show this, so note it as not confirmed.
+- **Only the label changed.** The comparison in step 4 found no other difference.
+
+If anything else changed, or an answer other than that last part of the window is missing, stop as
+described above. Never upload a file again by hand because its outcome is unknown: read the listing in
+Seller Hub first.
+
+With both switches off, sellers no longer see the page and nothing new is sent. The worker still
+follows files eBay already has. Labels already set stay on eBay, and the seller can change them in
+Seller Hub.
+
+A warning named `a step of an eBay label file did not work` gives the connection, the task, the step
+and eBay's error numbers. It never contains a token or eBay's full answer.
+
+Note of 2026-12-28: eBay will end the Trading API call this file is built on,
+[ReviseFixedPriceItem](https://developer.ebay.com/devzone/xml/docs/reference/ebay/ReviseFixedPriceItem.html),
+on June 30, 2027, and points to `updateListing` in its Listing API instead. We found no end date for
+the feed itself. Check that page again before relying on this after that date.
+
+### When a listing check or a move stops
+
+A listing check reads everything the seller has on eBay, or it ends without a result: a listing left
+out could be sold twice. While the last check has no result, nothing is published for that seller.
+
+A move into the Inventory API is asked for once per confirmation. When eBay's answer doesn't account
+for every listing, the page says that not every move could be confirmed, and nothing is asked for
+again. The seller checks their listings again: a listing that eBay did move then appears with the item
+it can be linked to. Don't confirm the same move again before a check has finished.
+
+The worker logs why a check or a move stopped. A line holds names of fields, types, HTTP statuses and
+eBay's error numbers, never a listing, a price or a token:
+
+- `a seller's eBay offers could not be read`: `part` is the field or list that stopped the check, and
+  `found` is what eBay sent there. When eBay refused the read, the line has its `status` and
+  `errorIds` instead.
+- `a condition on eBay could not be read`: the check went on. Those listings are shown and held, and
+  can't be linked until their condition is complete on eBay.
+- `facts of a seller's eBay listings are missing`: the check went on. `listings` is how many live
+  listings can't be managed because a fact is missing or unclear, `missing` names each fact with its
+  count, and `search` says whether the listing search finished. The seller reads the reason beside the
+  listing.
+- `a move to eBay's Inventory API could not be confirmed`: the part of eBay's answer that left the
+  outcome open.
+- `a move eBay answered could not be recorded`: eBay answered, and saving that answer failed.
+- `a seller's eBay listings could not be read`: the search over every listing, whatever made it.
+
+eBay answers error 25713, "This Offer is not available", for an item without an offer. A check takes
+that as no offer, except for a listing that is already linked here: then it stops.
+
+A listing made elsewhere and moved can come back from the Inventory API without some of its facts:
+
+- **Quantity.** eBay may leave it out of the offer when the item has one of its own. The check then
+  takes the item's, and the smaller one when both are there, as eBay does.
+- **Condition, grader, grade and certificate number.** Where the item lacks them, the check takes them
+  from its own listing search, for the same listing number and custom label. What the item does say
+  always stands. If the two differ, or the search did not finish, the listing can't be linked.
+
+### The first change to a moved listing
+
+Once the seller lets Chase Sets manage a moved listing, a price or stock change goes to eBay through
+[bulkUpdatePriceQuantity](https://developer.ebay.com/api-docs/sell/inventory/resources/inventory_item/methods/bulkUpdatePriceQuantity),
+which sends only what the change needs. A price change carries the offer number and the price. A
+quantity change carries the offer number, the custom label and the quantity. One request can carry
+both. The title, description, photos, item specifics, condition, certificate number, shipping and
+policies are never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0.
+Only when eBay refuses that is the offer withdrawn, which ends the listing.
+
+This has not run against a moved listing whose item lacks its condition details. Try it on one listing
+of a seller who agreed, before others manage theirs:
+
+1. In Seller Hub, note the title, description, photos, item specifics, condition, grader, grade,
+   certificate number, price, quantity, Best Offer, shipping and policies.
+2. Let Chase Sets manage that one listing. The quantity is sent the first time, also when it is the
+   same.
+3. Compare Seller Hub with the notes. Only what differed between Chase Sets and eBay, price or
+   quantity, may have changed.
+4. Change the price here by a small amount, wait until the page says it is on eBay, and compare again.
+5. Check eBay listings again. The listing must still be managed, with its certificate number.
+
+If anything else changed, pause publishing for that connection and record what changed on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261),
+without the seller's data. eBay may refuse a price beyond the listing's Best Offer limits. The listing
+then keeps its old price on eBay.
+
+### Graded cards from a seller's eBay listings
+
+`EBAY_LISTING_STOCK_ENABLED` lets sellers add the graded cards they already sell on eBay to their
+inventory. Production sets it to `"true"` for the second trial below; staging and previews don't. If that
+trial fails too, turn it off again. The API and the worker each have their own, beside
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+
+- The API's switch shows sellers the page and adds what they confirm.
+- The worker's switch lets the `channels.ebay-listing-stock` job read the seller's listings. With it
+  off, a list the seller asks for is never read.
+
+One release can turn on both: until the worker restarts, a list a seller asks for waits. To stop, set
+the API's to `"false"` first, then the worker's. A switch takes effect when its process restarts.
+
+Nothing here changes eBay. The seller finds their listings, picks one or up to 25, chooses the
+Catalog card for each and a storage location, and confirms. Each listing becomes one inventory item
+of one, with its certificate number, and one request for a draft listing at eBay's price. Marketplace
+makes the draft a little later, with the same certificate number. It can refuse, for example when the
+card has no shipping measure; the item then stays without one. A draft is not for sale: the seller adds
+photos and publishes it. Nothing is added on a title alone.
+
+Listing checks and custom labels find a graded card by the certificate number on its draft or listing.
+Some drafts have none, so a check says `Not found in your inventory` for their card:
+
+- Drafts from an imported file, which has no certificate numbers. The seller types the number on the
+  draft.
+- Drafts of cards added here before the release that carries the number over. They are not changed
+  afterwards: the seller types the number once on the draft and checks the eBay listings again.
+- Drafts of a card whose number does not fit the grading company's format, for example a PSA number of
+  seven digits. The item keeps the number, but the draft can't take it and can't be published without one.
+
+Limits:
+
+- Only a fixed price eBay.com listing of one card in US dollars is offered, with a grader, grade and
+  certificate number Chase Sets knows. The page counts the others with the reason.
+- The seller's last finished listing check must have seen the certificate for sale.
+- A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
+  The next listing check shows it as gone.
+- A certificate that an item in stock already has is refused, however that item was added. An item from
+  an imported file has no certificate number, so it is never recognised.
+- A graded card that was sold here is offered again when its eBay listing is still there. The listing it
+  was first added from adds nothing: the page says the card is an item with none in stock and links to
+  it, so the seller can raise that item's quantity instead.
+- Until the seller checks their eBay listings again and lets Chase Sets manage this one, an eBay sale
+  does not reduce the inventory, and a sale in Chase Sets or on TCGplayer does not end the eBay listing.
+  Once the eBay listing has ended, a check no longer sees the certificate, and the seller could list the
+  card on eBay again although it is gone.
+- A seller's listings are read for this at most 6 times in 24 hours. These reads do not use up the
+  seller's own 24 listing checks, but count toward the daily limit for all sellers together.
+- eBay doesn't say what a card cost, so the item has no purchase cost until the seller fills it in.
+
+An account has a grading company's certificate number in stock on one item only, whichever way the item
+was added. The `inventory.certificate-records` job goes over the stock every hour and records the
+numbers of items from before this rule. While an account still has a number on two items in stock, the
+job logs `Certification numbers in stock were recorded.` with `heldTwice` and up to 10 examples, each
+with the account and its item ids. It changes no stock: the seller looks at the cards and takes the
+wrong item out.
+
+Each listing stands on its own. If the request stops part way, the cards already added stay added
+and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
+nothing twice. Finding listings again drops the ones that were not added yet.
+
+#### The trial on one graded card
+
+It ran once, on 2026-12-29, and failed at step 5: the draft had no certificate number, so the listing
+was not matched to the new item. Drafts carry the number since then. Do the trial again with one
+seller who agreed to it, before a second one uses it:
+
+1. Check the seller's eBay listings and wait until the check has finished.
+2. On the **eBay listings** page, open **Add graded cards from eBay** and find the graded cards.
+3. Press **Add only this one** for one card. Compare its title, certificate number, grade and price
+   with the listing on eBay, choose the card and add it.
+4. Open the new item and its draft. There must be one item of one, one draft with the certificate
+   number, and no change on eBay.
+5. Check the eBay listings again. The listing must now show the new item it can be matched to, without
+   the seller typing anything on the draft.
+6. Go back in the browser to the confirmation. It must say that something changed after the page was
+   opened, and offer no button that adds the card again. There must still be one item of one and one
+   draft. This does not send the same confirmation a second time; the automated tests do that.
+
+Write the result on
+[#14261 [channels] Bring a seller's existing eBay listings into inventory without retyping them](https://github.com/chase-sets/chase-sets/issues/14261)
+without the seller's data. If anything differs, turn the switches off as above.
+
+With both switches off, sellers no longer see the page and nothing new is added. Items and drafts
+already added stay: a seller removes a wrong one like any other item. A warning named
+`a card from an eBay listing was not added to inventory` gives the connection, the eBay listing and
+the kind of error. That listing waits, and the seller can go on with it.
+
+### Changes sellers make on eBay itself
+
+`EBAY_LISTING_COMPARISON_ENABLED` lets the worker read each eBay listing that Chase Sets manages
+about every six hours and tell the seller when its price, its quantity or the listing itself
+changed on eBay. It is off unless an environment sets it to `"true"` on the worker, beside
+`EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way. The API has no such setting.
+
+The `channels.ebay-listing-comparison` job only reads. The seller sees what it found on the
+connection's **Listings that differ on eBay** page:
+
+- **Use Chase Sets values** queues one ordinary change to the listing.
+- **Leave as is** sends nothing. The next change or sale in Chase Sets sets both values on eBay
+  again, so the page tells the seller to change the price here to keep it.
+- A listing that ended on eBay is no longer managed here and is never put back by itself. The seller
+  lists it again from Chase Sets, or checks their eBay listings if they already did so on eBay.
+- A listing that is gone while Chase Sets wants it off sale, for example because it sold out, is not
+  reported: Chase Sets may have ended it itself. The seller reads that it ended once the item is for
+  sale here again and eBay answers that the listing is gone.
+
+Limits:
+
+- A finding is shown once two looks about 15 minutes apart agree, so expect up to about six and a
+  half hours between a change on eBay and the seller reading of it. A change that Chase Sets
+  overwrites in between is not reported.
+- A thousand managed listings take about 4,000 eBay reads a day. We could not confirm the daily
+  limit of the Inventory API for our application. Look it up in the eBay developer account before
+  turning this on for a seller with many listings.
+- When eBay asks for fewer calls, or the seller's access can't be used, that seller's listings are
+  left alone for an hour. The page then says that not everything could be checked.
+- A listing whose SKU changed, that eBay put on hold, or that eBay answers for without a readable
+  price or quantity is not judged. It is read again at its next look.
+
+This has never run against eBay. Before a second seller connects, prove it on one listing whose
+owner agreed to it, and write each answer on
+[#4383 [channels] P1: eBay provider - OAuth, Inventory API publish, notifications + poll fallback, business policies](https://github.com/chase-sets/chase-sets/issues/4383)
+without the seller's data:
+
+1. Turn the setting on and wait for the first look. The page must say when it compared, and list
+   nothing. Note whether eBay's answer still has `availableQuantity` once a listing has none left. If
+   it does not, sold-out listings can't be judged and the page keeps saying some were not checked.
+2. Ask the seller to change the price in Seller Hub. Note whether eBay lets them, since Chase Sets
+   made or moved the listing through the Inventory API. The page must show both prices, and nothing
+   may change on eBay by itself.
+3. Answer **Use Chase Sets values**. The old price must be back on eBay within minutes.
+4. Ask the seller to end the listing. The page must show it under **Ended on eBay**, and it must
+   stay ended.
+5. If the seller then uses **Relist** on eBay, nothing new may be listed for that card from Chase
+   Sets until they check their eBay listings.
+
+To stop, set the value to `"false"` and release. Nothing is read once no worker with the old setting
+runs. Findings already shown stay until the seller answers them.
 
 ### Closed Chase Sets accounts
 

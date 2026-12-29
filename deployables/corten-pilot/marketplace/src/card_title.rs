@@ -178,19 +178,22 @@ pub fn slab_options(item: &CatalogItem, title: &str) -> Picks {
     // A grade means nothing without its company.
     let Some((company, option)) = open.iter().find_map(|dimension| {
         let named = |o: &&crate::api::DimensionOption| items::option_label(o).eq_ignore_ascii_case(slab.company);
-        Some((&dimension.dimension_id, dimension.allowed_options.iter().find(named)?))
+        Some((&dimension.dimension_id, items::applicable_options(dimension, &form).find(named)?))
     }) else {
         return form;
     };
     let mut picks = form;
     picks.insert(company.clone(), option.option_id.clone());
     for dimension in open.iter().filter(|d| &d.dimension_id != company) {
-        // Gem Mint 10 and Pristine 10 are two grades, which a title tells apart in words.
-        let mut same = dimension.allowed_options.iter().filter(|option| {
-            let label = items::option_label(option).to_lowercase();
-            label.split_whitespace().next_back() == Some(slab.grade) && label.contains("pristine") == slab.pristine
-        });
-        if let (Some(option), None) = (same.next(), same.next()) {
+        // Gem Mint 10 and Pristine 10 are two grades, which a title tells apart in words. Two
+        // companies may each have a grade of one name, and only the slab's own applies.
+        let same: Vec<_> = items::applicable_options(dimension, &picks)
+            .filter(|option| {
+                let label = items::option_label(option).to_lowercase();
+                label.split_whitespace().next_back() == Some(slab.grade) && label.contains("pristine") == slab.pristine
+            })
+            .collect();
+        if let [option] = same[..] {
             picks.insert(dimension.dimension_id.clone(), option.option_id.clone());
         }
     }
@@ -235,7 +238,14 @@ mod tests {
     fn a_result_is_the_titles_card_only_by_its_whole_name_and_number() {
         let found = |title: &str, name: &str, subtitle: Option<&str>| {
             let subtitle = subtitle.map(str::to_owned);
-            let result = Suggestion { catalog_item_id: "cat".into(), title: name.into(), subtitle, category: None, slug: None };
+            let result = Suggestion {
+                catalog_item_id: "cat".into(),
+                title: name.into(),
+                subtitle,
+                category: None,
+                card_variant: None,
+                slug: None,
+            };
             Card::read(title).unwrap().may_be(&result)
         };
         assert!(found("1999 Pokemon Base Set Ponyta 60/102 PSA 9", "Ponyta", Some("Base Set #60")));
@@ -254,6 +264,11 @@ mod tests {
             label: Some(label.into()),
             display_order: 0,
             numeric_value: None,
+            applies_when: Vec::new(),
+        };
+        let only_for = |company: &str, option: DimensionOption| DimensionOption {
+            applies_when: vec![Clause { dimension_id: "company".into(), option_ids: vec![company.into()] }],
+            ..option
         };
         let dimension = |id: &str, options: Vec<DimensionOption>, form: Option<&str>| Dimension {
             dimension_id: id.into(),
@@ -263,17 +278,22 @@ mod tests {
             applies_when: form.map(|o| Clause { dimension_id: "form".into(), option_ids: vec![o.into()] }).into_iter().collect(),
             allowed_options: options,
         };
-        let grades = [("gem", "Gem Mint 10"), ("pristine", "Pristine 10"), ("9", "Mint 9"), ("95", "Mint 9.5")];
+        let grades = [("pristine", "Pristine 10"), ("9", "Mint 9"), ("95", "Mint 9.5")];
+        let mut grades = grades.map(|(id, label)| option(id, label)).to_vec();
+        grades.push(only_for("cgc", option("gem", "Gem Mint 10")));
+        grades.push(only_for("psa", option("psa-gem", "Gem Mint 10")));
         CatalogItem {
             catalog_item_id: "cat".into(),
             title: "Card".into(),
             subtitle: None,
             status: "active".into(),
+            blueprint_id: None,
+            card_variant: None,
             product_schema: Some(Schema {
                 dimensions: vec![
                     dimension("condition", vec![option("nm", "Near Mint")], Some("raw")),
                     dimension("form", vec![option("graded", "Graded"), option("raw", "Raw")], None),
-                    dimension("grade", grades.map(|(id, label)| option(id, label)).to_vec(), Some("graded")),
+                    dimension("grade", grades, Some("graded")),
                     dimension("company", vec![option("cgc", "CGC"), option("psa", "PSA")], Some("graded")),
                 ],
                 canonical_dimension_order: ["form", "condition", "company", "grade"]
@@ -295,6 +315,8 @@ mod tests {
         assert_eq!(chosen("2022 Pokémon JP Moltres 018/100 – CGC Pristine 10"), "graded cgc pristine");
         assert_eq!(chosen("Greavard 087/078 AR CGC 10 Pristine"), "graded cgc pristine");
         assert_eq!(chosen("2025 Pikachu #214 — PSA 9 Mint"), "graded psa 9");
+        // The same grade name of two companies.
+        assert_eq!(chosen("2025 Pikachu #214 — PSA 10 Gem Mint"), "graded psa psa-gem");
         assert_eq!(chosen("Latias 195/172 - CGC 9.5 MINT+"), "graded cgc 95");
         // A grade the item does not offer, a company it does not, and a title that says neither.
         assert_eq!(chosen("Koga’s Beedrill 9/132 CGC 8 – Unlimited"), "graded cgc ?");

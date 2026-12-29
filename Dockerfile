@@ -89,6 +89,28 @@ RUN --network=none set -eu; \
     test ! -s /tmp/category-out; \
     test ! -s /tmp/category-err
 
+FROM rust-toolchain AS picture-maker
+
+# The native host runs this program for each picture a Catalog promotion keeps. It loads the libvips
+# that sharp ships for glibc, so unlike the hosts it is linked for the libc of the runtime stage.
+COPY bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/ /src/bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker/
+
+WORKDIR /src/bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    set -eu; \
+    cargo build --release --locked; \
+    install -D -m 0555 target/release/chase-sets-catalog-picture-maker /out/chase-sets-catalog-picture-maker; \
+    rm -rf target
+
+# Without a library it exits 2 and says nothing.
+RUN --network=none set -eu; \
+    status=0; \
+    env -i /out/chase-sets-catalog-picture-maker > /tmp/maker-out 2> /tmp/maker-err || status="$?"; \
+    test "$status" -eq 2; \
+    test ! -s /tmp/maker-out; \
+    test ! -s /tmp/maker-err
+
 FROM rust-toolchain AS api-host-sources
 
 # The same projection for the platform API's native crate.
@@ -147,6 +169,7 @@ RUN --network=none set -eu; \
 FROM scratch AS native-hosts
 COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
 COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+COPY --link --from=picture-maker /out/chase-sets-catalog-picture-maker /usr/local/bin/chase-sets-catalog-picture-maker
 COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
 
 FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
@@ -206,6 +229,7 @@ COPY --chown=node:node --from=build /app/deployables/platform-worker/dist ./depl
 # hosts from the previous release's image instead of compiling them again.
 COPY --link --from=category-host /out/discovery-projections /usr/local/bin/chase-sets-discovery-projections
 COPY --link --from=category-host /out/discovery-projections.build /usr/local/share/chase-sets/discovery-projections.build
+COPY --link --from=picture-maker /out/chase-sets-catalog-picture-maker /usr/local/bin/chase-sets-catalog-picture-maker
 COPY --link --from=api-host /out/chase-sets-platform-api /usr/local/bin/chase-sets-platform-api
 COPY --chown=node:node scripts/discovery-search-identity-terms-populate.mjs ./scripts/discovery-search-identity-terms-populate.mjs
 COPY --chown=node:node scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest ./scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest
@@ -226,6 +250,41 @@ ENV NODE_ENV=production
 RUN cd deployables/platform-api \
   && support="$(node --enable-source-maps dist/activate-agent-grant-revocation.js --support)" \
   && echo "$support" | grep -x '{"supportVersion":[0-9][0-9]*}'
+
+# The picture maker gets the very libvips sharp loads, at a path that does not name a version. It
+# must make the bytes sharp makes: another hash would record every picture as a new one.
+RUN --network=none node --input-type=module - <<'PICTURE_MAKER_ASSERT'
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const fromCatalog = createRequire("/app/bounded-contexts/catalog/package.json");
+const fromSharp = createRequire(fromCatalog.resolve("sharp"));
+const library = "/app/lib/libvips-cpp.so";
+mkdirSync("/app/lib");
+symlinkSync(fromSharp.resolve(`@img/sharp-libvips-linux-${process.arch}/binary`), library);
+
+const sharp = fromCatalog("sharp");
+const [width, height] = [66, 92];
+const pixels = Buffer.from(Array.from({ length: width * height * 3 }, (_, at) => (at * 7 + (at >> 5)) % 251));
+const picture = await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toBuffer();
+const asked = JSON.stringify({ encoded: false, corner: null, held: [] });
+const made = spawnSync("/usr/local/bin/chase-sets-catalog-picture-maker", [library], {
+  env: {},
+  input: Buffer.concat([Buffer.from(`${asked}\n`), picture]),
+  maxBuffer: 1 << 24,
+});
+assert.equal(made.status, 0, made.stderr?.toString());
+const end = made.stdout.indexOf("\n");
+const told = JSON.parse(made.stdout.subarray(0, end));
+const kept = await sharp(picture).webp({ quality: 100 }).toBuffer();
+assert.equal(told.hash, createHash("sha256").update(kept).digest("hex"));
+assert.ok(made.stdout.subarray(end + 1, end + 1 + kept.length).equals(kept));
+assert.equal(told.sizes.length, 6);
+console.log("Picture maker image assertion passed");
+PICTURE_MAKER_ASSERT
 
 RUN --mount=type=bind,source=scripts/discovery-search-identity-terms-populate.mjs,target=/build-input/scripts/discovery-search-identity-terms-populate.mjs \
     --mount=type=bind,source=scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest,target=/build-input/scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest \

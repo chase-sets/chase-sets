@@ -36,6 +36,10 @@ pub fn FormGroup<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     }
 }
 
+/// The fewest characters Auth takes for a new password (its `password-strength.ts`), which the
+/// pages' words say too.
+const PASSWORD_MIN_LENGTH: u32 = 12;
+
 /// How an input takes its text.
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -43,9 +47,15 @@ pub enum Kind {
     Email,
     Tel,
     Area,
+    /// Always drawn empty: what was typed never comes back with a refused form. A `refused` one takes
+    /// the focus, with a script or without.
+    Password {
+        refused: bool,
+    },
 }
 
-/// A labelled input with its hint and its error, drawn by the kit's `Field`.
+/// A labelled input with its hint and its error, drawn by the kit's `Field`. The browser holds a
+/// `new-password` to Auth's shortest.
 #[component(css = FormFields)]
 pub fn FormField<'a, I: Id>(
     label: &'a str,
@@ -60,8 +70,10 @@ pub fn FormField<'a, I: Id>(
     let input = match kind {
         Kind::Email => "email",
         Kind::Tel => "tel",
+        Kind::Password { .. } => "password",
         Kind::Text | Kind::Area => "text",
     };
+    let value = if matches!(kind, Kind::Password { .. }) { "" } else { value };
     html! {
         <Field id={errors.id(name)} label={label} hint={hint.unwrap_or_default()} error={errors.message(name)}>
             if matches!(kind, Kind::Area) {
@@ -73,6 +85,8 @@ pub fn FormField<'a, I: Id>(
                     value={value}
                     autocomplete={auto}
                     required={required}
+                    minlength={(auto == "new-password").then_some(PASSWORD_MIN_LENGTH)}
+                    autofocus={matches!(kind, Kind::Password { refused: true })}
                     {..errors.control(name).hint()}
                 >
             }

@@ -18,11 +18,13 @@ use platform::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{item_detail::production, product_options::options, purchase_limit, set_page::long_date};
+use super::{
+    item_detail::production, printing_line::PrintingLine, product_options::options, purchase_limit, set_page::long_date,
+};
 use crate::{
     api::PublicListing,
     app::url,
-    items::{Address, available},
+    items::{Address, MarketParts, MarketRedraw, available},
     marketplace_attempt::Locked,
     public_listing::{ListingFields, MOST_DETAILS, REASONS, can_purchase},
     text::{ListingMsg, Pilot},
@@ -226,6 +228,7 @@ impl<'a> Shown<'a> {
 pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, notice: Option<&'a ListingNotice>) -> impl Render {
     let report = url::PublicListingReport { slug: &listing.listing_slug }.href();
     let live = url::PublicListingLive { slug: &listing.listing_slug, id: &listing.listing.listing_id }.href();
+    let live = MarketRedraw::keep(&live, &listing_kept_parts(t, p, listing));
     html! {
         <div class={Page}>
             if let Some(ListingNotice::BuyRefused(message)) = notice {
@@ -244,15 +247,15 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
     }
 }
 
+/// The parts left alone while they stay the same: the header, with the photos, and the seller's card.
+fn listing_kept_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> Vec<String> {
+    vec![html! { <Head t={t} p={p} listing={listing} /> }.to_html(), html! { <Seller t={t} listing={listing} /> }.to_html()]
+}
+
 /// Keep the inspected header independent of the purchase form's fresh submit key.
-pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> (String, String) {
-    let gallery = html! { <Head t={t} p={p} listing={listing} /> }.to_html();
-    let controls = html! {
-        <Buy t={t} p={p} listing={listing} />
-        <Seller t={t} listing={listing} />
-    }
-    .to_html();
-    (gallery, controls)
+pub fn listing_live_parts(t: ListingMsg, p: Pilot, listing: &PublicListing) -> MarketParts {
+    let fresh = html! { <Buy t={t} p={p} listing={listing} /> }.to_html();
+    MarketParts { kept: listing_kept_parts(t, p, listing), fresh }
 }
 
 /// What `<corten-live>` draws when the listing is gone (marketplace's patch removes it and its page
@@ -287,6 +290,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
                 }
             </div>
             <p class={Subtitle}>{subtitle}</p>
+            <PrintingLine printing={listing.card_variant.as_deref()} said={Some(subtitle)} lead={true} />
             <Options t={t} chips={&s.chips} />
             <div class={(Offer, Motion { effect: Effect::Controls })}>
                 <p class={Attribution}>{&s.price}" from "{s.seller}</p>

@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import type { MarketplaceApiEnv } from "../../../api";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceReceiptResponse } from "../../mutation-recovery/api/receipt";
+import { refuseOfferAccess } from "../../offers/api/access";
 import { authorizationRequestSchema } from "../domain/contracts";
 import { OfferPaymentAuthorizationError } from "../domain/domain";
 import type { createOfferPaymentAuthorization } from "./runtime";
@@ -18,6 +19,8 @@ export function createOfferPaymentAuthorizationRoutes(services: ReturnType<typeo
       actor.tenantId !== context.tenantId
     )
       return c.json({ error: { code: "not_found" } }, 404);
+    const refused = refuseOfferAccess(c);
+    if (refused) return refused;
     await next();
   });
   app.onError((error, c) => {

@@ -219,12 +219,17 @@ const PENDING =
   " AND (job.claimed_until IS NULL OR job.claimed_until <= now()) AND job.created_at <= now() - interval '5 minutes'" +
   " AND NOT EXISTS (SELECT 1 FROM catalog_authoring_bulk_work_units AS unit WHERE unit.job_id = job.job_id" +
   " AND unit.state NOT IN ('completed', 'failed', 'skipped')))";
+// An item published under a name that was resolved again just before says when that was.
+const RESOLVED_AGAIN =
+  "event_type='catalog.catalog-item.display-identity-resolved' AND performed_by_user_id='usr_asker' AND (payload->>'resolvedAt')::timestamptz>now()-interval '10 minutes'";
 // Every column of the events but the ids and times of the lane's own, and the
 // order it appended those in.
 const events = (db: PgQueryable) =>
   all(
     db,
-    `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload::text AS payload,
+    `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
+        CASE WHEN ${RESOLVED_AGAIN} THEN jsonb_set(payload,'{resolvedAt}','"again"') ELSE payload END::text AS payload,
+        CASE WHEN ${RESOLVED_AGAIN} THEN payload->>'resolvedAt' ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}000Z$' END AS resolved_form,
         metadata::text AS metadata,performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
         CASE WHEN performed_by_user_id<>'usr_asker' THEN event_id END AS event_id,
         event_id ~ '^evt_(moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
@@ -1221,6 +1226,7 @@ it.skipIf(!config)(
             catalog_item_id: "itm_" + pad(i),
             blueprint_id: [null, "bp_asks", "bp_easy", "bp_unknown"][Math.floor(i / 3) % 4]!,
             field_values: i % 2 ? [{ fieldId: "fld_a", value: 1 }] : [{ fieldId: "fld_b", value: 1 }],
+            description: i % 13 ? "" : "Signed by the artist",
             image_urls: i % 9 ? [] : ["https://cdn.example/a.png"],
             product_asset_sets: i % 10 ? [] : [{ productId: "prd_a", assets: [] }],
           })),
@@ -1247,6 +1253,9 @@ it.skipIf(!config)(
           { search: "GLOSS" },
           { search: "crY" },
           { search: "ext-0" },
+          { search: "the ARTIST" },
+          { search: "itm_05" },
+          { search: "itm_0" },
           { search: "ref-0", status: "draft" },
           { blueprintId: "bp_asks" },
           { tag: "glossy" },
@@ -1398,7 +1407,16 @@ it.skipIf(!config)(
             requiredFieldKeys: ["card-name"],
           });
           await template("tpl_card", "published");
+          // A blueprint that asks for a field Catalog no longer has.
+          await make("blueprints", "bp_orphan", "active");
+          await fact(streamOf("blueprints", "bp_orphan"), "blueprint.fields-set", {
+            fieldRules: [{ fieldId: "fld_gone", required: true }],
+          });
+          await template("tpl_orphan", "created", { target: { kind: "blueprint", id: "bp_orphan" } });
+          await template("tpl_orphan", "published");
           await project();
+          for (const db of [native, inc])
+            expect(await all(db, "SELECT 1 FROM catalog_fields WHERE field_id='fld_gone'")).toEqual([]);
         };
         const numbered = { fld_name: english("Pikachu"), fld_number: "25" };
         const card = { blueprint: "bp_card", fields: numbered, categories: ["cat_b", "cat_a"] };
@@ -1410,10 +1428,20 @@ it.skipIf(!config)(
           japanese: { ...card, language: "ja", title: { defaultLocale: "en", values: japanese } },
           british: { ...card, language: "EN-gb" },
           linked: card,
+          // Made by hand, so its own id is its title until it is published.
+          untitled: { ...card, title: english("itm_untitled") },
+          untitled_british: { ...card, title: english("itm_untitled_british"), language: "EN-gb" },
+          untitled_short: {
+            fields: { fld_name: "Pikachu" },
+            blueprint: "bp_card",
+            title: english("itm_untitled_short"),
+          },
           bare: {},
           unapproved: { ...card, blueprint: "bp_draft" },
           unknown_blueprint: { ...card, blueprint: "bp_unknown" },
           unnamed: { ...card, fields: { fld_number: "25" } },
+          orphaned: { ...card, blueprint: "bp_orphan", fields: { fld_gone: "Holo" } },
+          orphaned_unnamed: { ...card, blueprint: "bp_orphan", fields: {} },
           degraded: { ...card, fields: { fld_name: "Pikachu" } },
           untemplated: { ...card, blueprint: "bp_bare" },
           active: { ...card, status: "active" },
@@ -1429,6 +1457,7 @@ it.skipIf(!config)(
         const tampered: Record<string, string> = {
           refreshed: "title='Old',display_identity_hash='old'",
           refreshed_subtitle: "subtitle='Old'",
+          refreshed_untitled: "title='Old',display_identity_hash='old'",
           refreshed_template: "display_template_key='old',display_template_target_id=NULL",
           refreshed_status: "resolution_status='degraded',missing_tokens='[\"field.card-number\"]'",
           refreshed_degraded: "display_identity_hash='old'",
@@ -1461,7 +1490,14 @@ it.skipIf(!config)(
         await shop();
         for (const [id, given] of Object.entries(cards)) await item("itm_" + id, given);
         for (const id of [...Object.keys(tampered), ...Object.keys(since), "unidentified"])
-          await item("itm_" + id, id === "refreshed_degraded" ? cards.degraded : card);
+          await item(
+            "itm_" + id,
+            id === "refreshed_degraded"
+              ? cards.degraded
+              : id === "refreshed_untitled"
+                ? { ...card, title: english("itm_refreshed_untitled") }
+                : card,
+          );
         await onItem("itm_linked", "external-product-reference-linked", {
           providerKey: "scry",
           externalKey: "x1",
@@ -2093,15 +2129,15 @@ const RECEIPTS: readonly string[] = [
   "a-due-again=ran 0 0 0 0 | processed 0 | ",
   "b-changed=blueprint.archived 1, blueprint.deprecated 1, blueprint.published 4, catalog-item.archived 1, category.archived 1, category.deprecated 1, category.published 2, component.activated 2, component.archived 1, component.deprecated 1, dimension.activated 2, dimension.archived 1, dimension.deprecated 1, field.activated 2, field.archived 1, field.deprecated 1, reference-record.archived 1, reference-record.deprecated 1, reference-record.published 2, reference-type.archived 1, reference-type.deprecated 1, reference-type.published 2",
   "b-changed-says=blueprints_draft succeeded; blueprints_draft_since failed Only draft blueprints can be published.; blueprints_active skipped Only draft Blueprints can be published. Current status: active.; blueprints_active_since skipped Only draft Blueprints can be published. Current status: active.; blueprints_deprecated skipped Only draft Blueprints can be published. Current status: deprecated.; blueprints_deprecated_since skipped Only draft Blueprints can be published. Current status: deprecated.; blueprints_archived skipped Only draft Blueprints can be published. Current status: archived.; blueprints_archived_since skipped Only draft Blueprints can be published. Current status: archived.; blueprints_unnamed succeeded; blueprints_streamless failed Blueprint must be created first.; blueprints_unknown skipped Record was not found.; bp_unordered failed Published blueprints require a canonical order for every dimension.; bp_ordered succeeded; bp_partial failed Published blueprints require a canonical order for every dimension.; bp_twice failed Published blueprints require a canonical order for every dimension.; bp_fewer succeeded; bp_more failed Published blueprints require a canonical order for every dimension.; bp_closed failed Published blueprints require at least one allowed option for every dimension.",
-  "b-changed-says=itm_draft skipped Only active Catalog Items can be archived. Current status: draft.; itm_active succeeded; itm_active_since failed Only active items can be archived.; itm_archived skipped Only active Catalog Items can be archived. Current status: archived.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Record was not found.",
+  "b-changed-says=itm_draft skipped Only active Catalog Items can be archived in bulk. Current status: draft.; itm_active succeeded; itm_active_since failed Only draft or active items can be archived.; itm_archived skipped Only active Catalog Items can be archived in bulk. Current status: archived.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Record was not found.",
   "b-changed-again=",
   "b-changed-again-says=dimensions_draft failed Only draft dimensions can be activated.; dimensions_draft_since failed Only draft dimensions can be activated.; dimensions_active skipped Only draft Dimensions can be activated. Current status: active.; dimensions_active_since skipped Only draft Dimensions can be activated. Current status: active.; dimensions_deprecated skipped Only draft Dimensions can be activated. Current status: deprecated.; dimensions_deprecated_since skipped Only draft Dimensions can be activated. Current status: deprecated.; dimensions_archived skipped Only draft Dimensions can be activated. Current status: archived.; dimensions_archived_since skipped Only draft Dimensions can be activated. Current status: archived.; dimensions_unnamed failed Only draft dimensions can be activated.; dimensions_streamless failed Dimension must be created first.; dimensions_unknown skipped Record was not found.",
   "b-come=ran 1 1 1 0 | processed 1 | field.activated 23",
   "b-come-says=queued 0; queued 0; running 0; running 1 Name fld_01; running 11 Name fld_11; running 21 Name fld_21; completed 23",
   "c-filters=",
-  "c-filters-found=55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 9; Choose at least one record.; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 19; 28; 9; 14; 14; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 18; 19; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 19; 14; 14; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 19; Choose at least one record.; 36; 17; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; Choose at least one record.; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 7; 4; Choose at least one record.; 19; 1; Choose at least one record.; 1; 55",
+  "c-filters-found=55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 9; Choose at least one record.; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 19; 28; 9; 14; 14; 55; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 18; 19; 55; 39; 39; 17; 39; 16; 7; 8; Choose at least one record.; 39; 19; 19; 9; 11; 39; 39; 39; 17; 39; 16; 7; 8; Choose at least one record.; 39; 19; Choose at least one record.; 20; 17; 39; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; Choose at least one record.; 55; 55; 17; 55; 22; 11; 8; Choose at least one record.; 55; 27; 7; 4; Choose at least one record.; 19; 1; Choose at least one record.; 1; 55",
   "c-items=",
-  "c-items-found=60; 60; 15; 60; 30; 12; Choose at least one record.; Choose at least one record.; 60; 10; 9; 10; 10; 5; 15; 9; Choose at least one record.; 8; 15; 20; 60; 10; 3; Choose at least one record.; 19; 10; 12; 11; 5; 55; 60; 9",
+  "c-items-found=45; 45; 15; 45; 24; 9; Choose at least one record.; Choose at least one record.; 45; 10; 7; 6; 7; 4; 1; Choose at least one record.; 5; 10; 7; Choose at least one record.; 8; 15; 20; 45; 6; 3; Choose at least one record.; 15; 10; 11; 6; 5; 40; 45; 7",
   "d-edited=catalog-item.blueprint-assigned 6, catalog-item.category-assigned 7, catalog-item.category-removed 4, catalog-item.tags-set 21",
   "d-edited-says=itm_plain succeeded; itm_full succeeded; itm_active skipped Blueprint assignment only applies to draft Catalog Items. Current status: active.; itm_archived skipped Blueprint assignment only applies to draft Catalog Items. Current status: archived.; itm_odd succeeded; itm_published_since failed Blueprint may only be assigned while draft.; itm_archived_since skipped Blueprint assignment only applies to draft Catalog Items. Current status: active.; itm_retagged_since succeeded; itm_recategorized_since succeeded; itm_removed_since failed Blueprint may only be assigned while draft.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
   "d-edited-says=itm_plain succeeded; itm_full succeeded; itm_active succeeded; itm_archived skipped Archived Catalog Items cannot be modified.; itm_odd succeeded; itm_published_since succeeded; itm_archived_since failed Archived items cannot be modified.; itm_retagged_since succeeded; itm_recategorized_since failed Item already belongs to that category.; itm_removed_since failed Removed draft items cannot be modified.; itm_streamless failed Catalog item must be created first.; itm_unknown skipped Catalog Item was not found.",
@@ -2115,10 +2151,10 @@ const RECEIPTS: readonly string[] = [
   'd-merged-since-says=itm_retagged_since succeeded | ["Beta", "zeta"]',
   "d-refused=ran 31 31 31 0 | processed 31 | ",
   "d-refused-says=Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk blueprint assignment requires a blueprint ID.; Bulk category edits require a category ID.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Bulk tag edits require at least one tag.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Catalog Item bulk edit operation is invalid.; Bulk tag edits require at least one tag.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Choose at least one Catalog Item to edit.; Choose at least one record.; Unknown bulk action: paint.; Catalog authoring bulk job requires a selection.; Catalog authoring bulk job requires a selection.; Unknown bulk action: publish.",
-  "e-published=catalog-item.published 9",
-  "e-published-says=itm_active skipped Only draft Catalog Items can be bulk published.; itm_archived skipped Only draft Catalog Items can be bulk published.; itm_archived_since failed Only draft items can be published.; itm_bad_locale failed Locale codes must be valid BCP 47 language tags.; itm_bare skipped Catalog Item requires a blueprint before publish.; itm_blank failed Localized text maps require an English value.; itm_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_categorized failed Display identity is outdated. Recheck and retry publication.; itm_cleared failed Missing required field values: fld_name.; itm_current published; itm_degraded failed Display identity is degraded. Missing: field.card-number.; itm_english_less failed Localized text maps require an English value.; itm_foreign failed Localized text maps currently require English as the default locale.; itm_japanese published; itm_linked published; itm_misassigned failed Catalog Item blueprint must be active before publish.; itm_noted published; itm_object_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_odd_language skipped Catalog Item was not found.; itm_odd_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_old_version failed Display identity is unavailable. Retry after Catalog projections recover.; itm_published failed Only draft items can be published.; itm_reassigned failed Display identity is outdated. Recheck and retry publication.; itm_refreshed published; itm_refreshed_degraded failed Display identity is degraded. Missing: field.card-number.; itm_refreshed_status published; itm_refreshed_subtitle published; itm_refreshed_template published; itm_removed failed Only draft items can be published.; itm_retagged published; itm_retitled failed Display identity is outdated. Recheck and retry publication.; itm_revalued failed Display identity is outdated. Recheck and retry publication.; itm_streamless failed Catalog item must be created first.; itm_subtitled failed Display identity is outdated. Recheck and retry publication.; itm_translated failed Display identity is outdated. Recheck and retry publication.; itm_unapproved skipped Catalog Item blueprint must be active before publish.; itm_unidentified failed Display identity is unavailable. Retry after Catalog projections recover.; itm_unknown skipped Catalog Item was not found.; itm_unknown_blueprint skipped Catalog Item blueprint must be active before publish.; itm_unnamed skipped Missing required field values: fld_name.; itm_unsorted_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untemplated failed Display identity is degraded. Missing: template.; itm_valued failed Display identity is outdated. Recheck and retry publication.",
+  "e-published=catalog-item.display-identity-resolved 2, catalog-item.published 12",
+  "e-published-says=itm_active skipped Only draft Catalog Items can be bulk published.; itm_archived skipped Only draft Catalog Items can be bulk published.; itm_archived_since failed Only draft items can be published.; itm_bad_locale failed Locale codes must be valid BCP 47 language tags.; itm_bare skipped Catalog Item requires a blueprint before publish.; itm_blank failed Localized text maps require an English value.; itm_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_categorized failed Display identity is outdated. Recheck and retry publication.; itm_cleared failed Missing required field values: Name fld_name.; itm_current published; itm_degraded failed Display identity is degraded. Missing: field.card-number.; itm_english_less failed Localized text maps require an English value.; itm_foreign failed Localized text maps currently require English as the default locale.; itm_japanese published; itm_linked published; itm_misassigned failed Catalog Item blueprint must be active before publish.; itm_noted published; itm_object_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_odd_language skipped Catalog Item was not found.; itm_odd_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_old_version failed Display identity is unavailable. Retry after Catalog projections recover.; itm_orphaned published; itm_orphaned_unnamed skipped Missing required field values: unnamed field (fld_gone).; itm_published failed Only draft items can be published.; itm_reassigned failed Display identity is outdated. Recheck and retry publication.; itm_refreshed published; itm_refreshed_degraded failed Display identity is degraded. Missing: field.card-number.; itm_refreshed_status published; itm_refreshed_subtitle published; itm_refreshed_template published; itm_refreshed_untitled published; itm_removed failed Only draft items can be published.; itm_retagged published; itm_retitled failed Display identity is outdated. Recheck and retry publication.; itm_revalued failed Display identity is outdated. Recheck and retry publication.; itm_streamless failed Catalog item must be created first.; itm_subtitled failed Display identity is outdated. Recheck and retry publication.; itm_translated failed Display identity is outdated. Recheck and retry publication.; itm_unapproved skipped Catalog Item blueprint must be active before publish.; itm_unidentified failed Display identity is unavailable. Retry after Catalog projections recover.; itm_unknown skipped Catalog Item was not found.; itm_unknown_blueprint skipped Catalog Item blueprint must be active before publish.; itm_unnamed skipped Missing required field values: Name fld_name.; itm_unsorted_tokens failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untemplated failed Display identity is degraded. Missing: template.; itm_untitled published; itm_untitled_british failed Display identity is unavailable. Retry after Catalog projections recover.; itm_untitled_short failed Display identity is degraded. Missing: field.card-number.; itm_valued failed Display identity is outdated. Recheck and retry publication.",
   "e-published-again=",
-  "e-published-again-says=completed completed 43/43 attempt 0 failed 35 published 0 skipped 8",
+  "e-published-again-says=completed completed 49/49 attempt 0 failed 40 published 0 skipped 9",
   "e-retitled=ran 3 3 3 0 | processed 3 | catalog-item.published 2",
   "e-retitled-says=itm_one published; itm_short failed Display identity is degraded. Missing: field.card-number.; itm_two published",
   "f-removed=ran 8 8 5 0 | processed 8 | catalog-item.draft-removed 2",
@@ -2149,7 +2185,7 @@ const RECEIPTS: readonly string[] = [
   "h-lost-says=itm_fatal completed attempt 11; itm_nearly completed attempt 11 | completed completed 2/2 attempt 0 failed 0 skipped 0 succeeded 2",
   "h-unreadable=ran 2 1 1 1 | processed 2 | catalog-item.published 1",
   "h-unreadable-says=itm_deep failed attempt 1 Catalog authoring bulk work unit failed.; itm_shown completed attempt 1 | itm_shown published",
-  "h-unreadable-says=itm_deep skipped attempt 1; itm_shown completed attempt 1 | itm_deep skipped Missing required field values: fld_name.; itm_shown published",
+  "h-unreadable-says=itm_deep skipped attempt 1; itm_shown completed attempt 1 | itm_deep skipped Missing required field values: Name fld_name.; itm_shown published",
   "h-open=ran 3 3 3 0 | processed 1 | ",
   "h-open-says=queued queued 0/1 attempt 0 for 0s | ",
   "h-open-says=failed failed 0/1 attempt 0 Catalog authoring bulk job is missing enumerated work units. | ",

@@ -55,6 +55,19 @@
     ]
   },
   {
+    "id": "bounded-contexts/auth/features/sign-in/integrations/notifications/notification-intents.ts::mapSignInMethodChangedToNotification",
+    "classification": "external",
+    "reason": "An absolute web address in a security email. Identity's account-security route publishes no canonical link yet.",
+    "messageTypes": ["\"auth.sign-in-method.changed\""],
+    "sourceDigest": "46b5d920894eece1d02bf993d5be715a048172fd7460da45087280785a6ee732",
+    "fields": [
+      {
+        "field": "securityLink",
+        "expression": "input.securityLink"
+      }
+    ]
+  },
+  {
     "id": "bounded-contexts/discovery/features/product-alerts/integrations/notifications/notification-intents.ts::mapProductAlertMatchToNotification",
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
@@ -736,14 +749,6 @@
     "reason": "This current message has no action or transactional-email link field.",
     "messageTypes": ["\"ordering.order.created\""],
     "sourceDigest": "03fc269b7b1e30d9c1539a126cff6526085bda56e425941969d338ce06faf61d",
-    "fields": []
-  },
-  {
-    "id": "bounded-contexts/payments/features/payments/integrations/fraud-alerts/fraud-alert-projection.ts::fraudAlertMessage",
-    "classification": "non-actionable",
-    "reason": "This current message has no action or transactional-email link field.",
-    "messageTypes": ["`payments.${kind}`"],
-    "sourceDigest": "adf0b4aa1edd9a72eefaee06776c5b2c84025523c6c9487dabd29ee1f6d4f33c",
     "fields": []
   },
   {

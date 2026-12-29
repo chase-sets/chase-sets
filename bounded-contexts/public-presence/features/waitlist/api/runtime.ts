@@ -9,7 +9,22 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
-import { roundDownWaitlistCounterForDisplay, stableWaitlistSignupId, type WaitlistSource } from "../domain/common";
+import {
+  assert,
+  normalizeEmail,
+  PublicPresenceDomainError,
+  roundDownWaitlistCounterForDisplay,
+  stableWaitlistSignupId,
+  type WaitlistSource,
+} from "../domain/common";
+import {
+  generateWaitlistAnswersKey,
+  generateWaitlistSignupId,
+  holdsAnswersKey,
+  WAITLIST_ADDRESS_RESERVED,
+  waitlistAddressStreamId,
+  type WaitlistAddressReservation,
+} from "../domain/signup-address";
 import {
   decideWaitlistSignup,
   evolveWaitlistSignup,
@@ -60,6 +75,8 @@ import {
   type SecureRandomBytes,
 } from "../domain/public-referral-code";
 
+const SIGNUP_STREAM_PREFIX = "public-presence.waitlist-signup-";
+
 /** Bounded retries for the two optimistic-concurrency write paths below. */
 const REFERRAL_WRITE_ATTEMPT_LIMIT = 8;
 
@@ -75,6 +92,11 @@ type WaitlistRuntimeDeps = Readonly<{
 
 export type WaitlistServices = Readonly<{
   commandHandler: CommandHandler<WaitlistSignupCommand, WaitlistSignupState, WaitlistSignupEvent>;
+  /**
+   * One signup per address. The first time answers with the key that changes its
+   * answers; an address that joins again gets no key and keeps what it said,
+   * except that leaving product updates unticked turns them off.
+   */
   submitWaitlistSignup: (
     params: Readonly<{
       email: string;
@@ -89,7 +111,7 @@ export type WaitlistServices = Readonly<{
       source: WaitlistSource;
     }>,
     context: EventStoreContext,
-  ) => Promise<{ signupId: string; version: number }>;
+  ) => Promise<{ signupId: string; version: number; answersKey: string | null }>;
   /**
    * The single protected join of one issued Public Referral Code with one
    * validated creator UTM tuple. Idempotent per (signup, tuple, link): a repeat
@@ -102,11 +124,13 @@ export type WaitlistServices = Readonly<{
   /**
    * Progressive welcome-page cohort-quality save. Only fields present on
    * `params` are updated (individual saves, never a submit-wall); the domain
-   * merges them into the signup's existing cohort-quality record.
+   * merges them into the signup's existing cohort-quality record. Refused
+   * without the key the signup was answered with.
    */
   provideWaitlistCohortQuality: (
     params: Readonly<{
       signupId: string;
+      answersKey: string | null;
       games?: readonly string[];
       inventorySize?: string | null;
       hasStoreLink?: boolean;
@@ -155,6 +179,27 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
     commitSourceContextName: "public-presence",
   });
 
+  async function readAddressReservation(email: string): Promise<WaitlistAddressReservation | null> {
+    const [event] = await deps.eventStore.readStream({ streamId: waitlistAddressStreamId(email), limit: 1 });
+    return event ? (event.payload as WaitlistAddressReservation) : null;
+  }
+
+  /**
+   * The signup an address has, or the id a new one gets. An address without a
+   * reservation may have an earlier signup under the id derived from it, unless
+   * another address has that id.
+   */
+  async function findSignup(email: string) {
+    const reservation = await readAddressReservation(email);
+    const signupId = reservation?.signupId ?? stableWaitlistSignupId(email);
+    const loaded = await repository.load(`${SIGNUP_STREAM_PREFIX}${signupId}`);
+    if (reservation === null && loaded.state.signupId !== null && loaded.state.email !== email) {
+      const freshId = generateWaitlistSignupId();
+      return { signupId: freshId, loaded: await repository.load(`${SIGNUP_STREAM_PREFIX}${freshId}`) };
+    }
+    return { signupId, loaded };
+  }
+
   return {
     commandHandler,
     async submitWaitlistSignup(params, context) {
@@ -166,11 +211,9 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
         throw new Error("Recording a Waitlist Signup requires EventStore.appendToStreams.");
       }
       const recordedAt = now().toISOString();
-      const signupId = stableWaitlistSignupId(params.email);
-      const streamId = `public-presence.waitlist-signup-${signupId}`;
-      const command: WaitlistSignupCommand = {
-        type: "RecordWaitlistSignup",
-        email: params.email,
+      const email = normalizeEmail(params.email);
+      const answers = {
+        email,
         role: params.role,
         interests: params.interests,
         marketingConsentAcceptedAt: params.marketingConsent ? recordedAt : null,
@@ -187,17 +230,35 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
         // Authoritative aggregate state, never a projection read, decides
         // whether this is a first write that owes entropy or a repeat that must
         // not mint a second code.
-        const loaded = await repository.load(streamId);
+        const { signupId, loaded } = await findSignup(email);
+        const streamId = `${SIGNUP_STREAM_PREFIX}${signupId}`;
         if (loaded.state.signupId !== null) {
+          if (params.marketingConsent || loaded.state.marketingConsentAcceptedAt === null) {
+            return { signupId, version: loaded.version, answersKey: null };
+          }
+          const command = { type: "WithdrawWaitlistMarketingConsent", withdrawnAt: recordedAt } as const;
           const result = await commandHandler({ streamId, command, context });
-          return { signupId, version: result.version };
+          return { signupId, version: result.version, answersKey: null };
         }
 
-        const recorded = decideWaitlistSignup(loaded.state, command);
+        const recorded = decideWaitlistSignup(loaded.state, { type: "RecordWaitlistSignup", signupId, ...answers });
+        const answersKey = generateWaitlistAnswersKey();
         const publicReferralCode = generatePublicReferralCode(deps.randomBytes);
         const codeDigest = publicReferralCodeDigest(publicReferralCode);
         try {
           const results = await appendToStreams([
+            {
+              streamId: waitlistAddressStreamId(email),
+              wakeSourceContextName: "public-presence",
+              expectedVersion: "no_stream",
+              context,
+              events: [
+                {
+                  eventType: WAITLIST_ADDRESS_RESERVED,
+                  payload: { signupId, answersKeyDigest: sha256Hex(answersKey), reservedAt: recordedAt },
+                },
+              ],
+            },
             {
               streamId: publicReferralCodeReservationStreamId(publicReferralCode),
               wakeSourceContextName: "public-presence",
@@ -232,7 +293,7 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
             "public-presence",
           );
           const signupEvents = results.find((result) => result.streamId === streamId)?.storedEvents ?? [];
-          return { signupId, version: signupEvents.at(-1)?.streamVersion ?? loaded.version };
+          return { signupId, version: signupEvents.at(-1)?.streamVersion ?? loaded.version, answersKey };
         } catch (error) {
           // A losing attempt committed nothing, so it recorded nothing: the
           // retry re-reads authoritative state and mints fresh entropy.
@@ -309,8 +370,15 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
       throw new Error("Referral Link provisioning could not settle concurrent history.");
     },
     async provideWaitlistCohortQuality(params, context) {
+      const streamId = `${SIGNUP_STREAM_PREFIX}${params.signupId}`;
+      const { state } = await repository.load(streamId);
+      const reservation = state.email === null ? null : await readAddressReservation(state.email);
+      assert(
+        holdsAnswersKey(reservation, params.signupId, params.answersKey),
+        "These answers could not be matched to your signup.",
+      );
       const result = await commandHandler({
-        streamId: `public-presence.waitlist-signup-${params.signupId}`,
+        streamId,
         command: {
           type: "ProvideWaitlistCohortQuality",
           games: params.games,
@@ -354,16 +422,16 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
       const resolved = await deps.policies.resolvePolicy(betaWavePolicy, { at: admittedAt });
       const wave = resolved.value.waves.find((candidate) => candidate.waveNumber === params.waveNumber);
       if (!wave) {
-        throw new Error(`Wave ${params.waveNumber} is not configured.`);
+        throw new PublicPresenceDomainError(`Wave ${params.waveNumber} is not configured.`);
       }
       if (Date.parse(admittedAt) < Date.parse(wave.opensAt)) {
-        throw new Error(`Wave ${params.waveNumber} cannot open before ${wave.opensAt}.`);
+        throw new PublicPresenceDomainError(`Wave ${params.waveNumber} cannot open before ${wave.opensAt}.`);
       }
       const quality = await getCampaignQualityMetrics(deps.db);
       const operationsGates = resolved.value.operationsGates;
       if (params.waveNumber === 1) {
         if (!evaluateWaveOneAdmissionBar(quality).admitted) {
-          throw new Error("Wave 1 admission bar has not passed.");
+          throw new PublicPresenceDomainError("Wave 1 admission bar has not passed.");
         }
       } else if (
         !Number.isFinite(params.checkoutFailureRatePercent) ||
@@ -371,7 +439,7 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
         (operationsGates.requireNearRealTimeProjections && params.projectionsNearRealTime !== true) ||
         (operationsGates.requireSupportWithinSoloOperatorCapacity && params.supportWithinSoloOperatorCapacity !== true)
       ) {
-        throw new Error("Between-wave operations gates have not passed.");
+        throw new PublicPresenceDomainError("Between-wave operations gates have not passed.");
       }
 
       const selected = selectWaveCohort(

@@ -1,5 +1,6 @@
 import type { TypedUlid } from "@chase-sets/primitives/typed-ids";
 import { resolveProductSelection } from "@chase-sets/product-selection";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type CartLineId = TypedUlid<"cli">;
 export type SellListLineId = TypedUlid<"sll">;
@@ -21,6 +22,7 @@ export type CheckoutVersionChoice = Readonly<{
   code: string;
   label_i18n?: unknown;
   label: string;
+  appliesWhen?: CheckoutVersionApplicabilityClause[];
 }>;
 
 export type CheckoutVersionDimension = Readonly<{
@@ -58,7 +60,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new CheckoutDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new CheckoutDomainError(unhandledVariantMessage(value));
 }
 
 export function ensurePositiveInteger(value: number, message: string) {

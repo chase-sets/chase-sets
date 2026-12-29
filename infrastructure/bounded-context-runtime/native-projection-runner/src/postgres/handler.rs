@@ -1,7 +1,9 @@
 use super::{
     Error,
     append::Context,
+    clock::{self, Clock},
     source::{Audit, PROJECTION_APPLIED, Source},
+    statements::Statements,
 };
 use crate::{Cascades, Fact, Replay, rejection_kind};
 use chase_sets_bounded_context_runtime::{
@@ -164,8 +166,12 @@ pub struct Handler<'a> {
     db: Store<'a>,
     /// The pass's source session and the fact this handler applies.
     source: Option<(&'a Source, &'a Fact)>,
+    /// What the open transaction has prepared. A job's work keeps nothing.
+    statements: Option<&'a Statements>,
     active: &'a dyn Fn() -> bool,
     deadline: Option<std::time::Instant>,
+    /// The time of the pass that applies the fact. A job's work has none.
+    clock: Option<&'a Clock>,
     key: &'static str,
     /// The group's target context, which owns every stream it appends to.
     pub(super) target: &'static str,
@@ -187,13 +193,21 @@ fn rejection(error: tokio_postgres::Error) -> Error {
     // Neither a bind error nor a lost acknowledgement is a confirmed rejection.
     match error.as_db_error() {
         Some(db)
-            if rejection_kind(db.code().code(), db.message())
-                == SubscriptionHandlerFailureKind::Permanent =>
+            if !outdated(db.code().code(), db.routine())
+                && rejection_kind(db.code().code(), db.message())
+                    == SubscriptionHandlerFailureKind::Permanent =>
         {
             Error::Handler
         }
         _ => Error::Database,
     }
+}
+
+/// Whether PostgreSQL refused a kept statement because the columns it returns have
+/// changed since it was prepared. That says nothing about the fact, which passes once a
+/// new transaction prepares the statement again.
+fn outdated(code: &str, routine: Option<&str>) -> bool {
+    code == SqlState::FEATURE_NOT_SUPPORTED.code() && routine == Some("RevalidateCachedQuery")
 }
 
 /// Whether a rejection is the one an incumbent handler rethrows through
@@ -240,8 +254,10 @@ impl<'a> Handler<'a> {
         Self {
             db,
             source: None,
+            statements: None,
             active,
             deadline,
+            clock: None,
             key: replay.checkpoint,
             target: replay.target,
             event,
@@ -264,8 +280,10 @@ impl<'a> Handler<'a> {
         Self {
             db: Store::Postgres(db),
             source: None,
+            statements: None,
             active,
             deadline: None,
+            clock: None,
             key: "",
             target,
             event: "",
@@ -276,6 +294,18 @@ impl<'a> Handler<'a> {
             unsettled: Vec::new(),
             deferred: false,
         }
+    }
+
+    /// Ends this handler's work with the time `clock` gives its fact.
+    pub(super) fn timed(mut self, clock: &'a Clock) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    /// Prepares each statement once in the transaction that owns `statements`.
+    pub(super) fn reusing(mut self, statements: &'a Statements) -> Self {
+        self.statements = Some(statements);
+        self
     }
 
     /// Lets this handler append, as a reaction's command does.
@@ -304,6 +334,7 @@ impl<'a> Handler<'a> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
+        self.clock.map_or(Ok(()), Clock::check)?;
         if self
             .deadline
             .is_some_and(|end| std::time::Instant::now() >= end)
@@ -313,13 +344,38 @@ impl<'a> Handler<'a> {
         Ok(())
     }
 
-    pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
+    /// `guard` ahead of a statement, which gets no more than the time left.
+    async fn ready(&self) -> Result<(), Error> {
         self.guard()?;
-        self.db
-            .client()?
-            .prepare(sql)
-            .await
-            .map_err(|_| Error::Database)
+        if let Some(timeout) = self.clock.and_then(Clock::shorten) {
+            let shortened = clock::statement(timeout);
+            let set = self.db.client()?.batch_execute(&shortened).await;
+            set.map_err(|_| Error::Database)?;
+        }
+        Ok(())
+    }
+
+    /// The open transaction's statements now have `timeout` by a statement of the
+    /// handler's own.
+    pub(super) fn bounded(&self, timeout: std::time::Duration) {
+        if let Some(clock) = self.clock {
+            clock.bounded(timeout);
+        }
+    }
+
+    /// How long a read on another session than the target's may take.
+    pub(super) fn wait(&self, most: std::time::Duration) -> std::time::Duration {
+        self.clock.map_or(most, |clock| clock.rest().min(most))
+    }
+
+    pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
+        self.ready().await?;
+        let client = self.db.client()?;
+        match self.statements {
+            Some(statements) => statements.prepare(client, sql).await,
+            None => client.prepare(sql).await,
+        }
+        .map_err(|_| Error::Database)
     }
 
     pub async fn execute(
@@ -327,7 +383,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<u64, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .execute(stmt, params)
@@ -346,7 +402,7 @@ impl<'a> Handler<'a> {
         params: &[&(dyn ToSql + Sync)],
         retry: (&str, &str),
     ) -> Result<u64, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .execute(stmt, params)
@@ -362,7 +418,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<Row>, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .query(stmt, params)
@@ -379,7 +435,7 @@ impl<'a> Handler<'a> {
         stmt: &Statement,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Option<Vec<Row>>, Error> {
-        self.guard()?;
+        self.ready().await?;
         match self.db.client()?.query(stmt, params).await {
             Ok(rows) => Ok(Some(rows)),
             Err(error) if error.code() == Some(&SqlState::T_R_SERIALIZATION_FAILURE) => Ok(None),
@@ -395,7 +451,7 @@ impl<'a> Handler<'a> {
         sql: &str,
         params: &[(&(dyn ToSql + Sync), Type)],
     ) -> Result<Vec<Row>, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .query_typed(sql, params)
@@ -409,7 +465,7 @@ impl<'a> Handler<'a> {
         sql: &str,
         params: &[(&(dyn ToSql + Sync), Type)],
     ) -> Result<u64, Error> {
-        self.guard()?;
+        self.ready().await?;
         self.db
             .client()?
             .execute_typed(sql, params)
@@ -464,9 +520,12 @@ impl<'a> Handler<'a> {
         // The source session has no statement timeout of its own, and the
         // target transaction waits idle meanwhile: bound the read well inside
         // the target's idle-transaction limit.
-        let applied = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.projection_applied(key, fact))
-            .await
-            .map_err(|_| Error::Source)??;
+        let applied = tokio::time::timeout(
+            self.wait(SOURCE_WAIT_LIMIT),
+            source.projection_applied(key, fact),
+        )
+        .await
+        .map_err(|_| Error::Source)??;
         self.guard()?;
         Ok(applied)
     }
@@ -511,7 +570,7 @@ impl<'a> Handler<'a> {
     pub async fn source_audit(&self) -> Result<Audit, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let audit = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audit(fact))
+        let audit = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), source.audit(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -523,7 +582,7 @@ impl<'a> Handler<'a> {
     pub async fn source_context(&self) -> Result<Context, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let context = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.context(fact))
+        let context = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), source.context(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -538,13 +597,19 @@ impl<'a> Handler<'a> {
     /// the incumbent's throw is. Any failed read, or a handler with no source
     /// session, is transient, so the group retries the fact.
     pub async fn source_stream(&self) -> Result<Vec<Fact>, Error> {
+        let (_, fact) = self.source.ok_or(Error::State)?;
+        self.source_history(&fact.stream).await
+    }
+
+    /// `source_stream` of another stream of the source context.
+    pub async fn source_history(&self, stream: &str) -> Result<Vec<Fact>, Error> {
         self.guard()?;
-        let (source, fact) = self.source.ok_or(Error::State)?;
+        let (source, _) = self.source.ok_or(Error::State)?;
         let read = async {
             let mut history = Vec::new();
             loop {
                 let from = next_version(&history)?;
-                let page = source.stream(&fact.stream, from, STREAM_PAGE).await?;
+                let page = source.stream(stream, from, STREAM_PAGE).await?;
                 let full = page.len() as i64 == STREAM_PAGE;
                 history.extend(page);
                 if !full {
@@ -554,7 +619,7 @@ impl<'a> Handler<'a> {
                 }
             }
         };
-        let history = tokio::time::timeout(SOURCE_WAIT_LIMIT, read)
+        let history = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read)
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -593,7 +658,7 @@ impl<'a> Handler<'a> {
             }
             Ok(history)
         };
-        let history = tokio::time::timeout(SOURCE_WAIT_LIMIT, read)
+        let history = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), read)
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -606,7 +671,7 @@ impl<'a> Handler<'a> {
     pub async fn source_audits(&self) -> Result<Vec<Audit>, Error> {
         self.guard()?;
         let (source, fact) = self.source.ok_or(Error::State)?;
-        let audits = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audits(fact))
+        let audits = tokio::time::timeout(self.wait(SOURCE_WAIT_LIMIT), source.audits(fact))
             .await
             .map_err(|_| Error::Source)??;
         self.guard()?;
@@ -634,7 +699,7 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn next_cursor(&mut self) -> Result<Cursor, Error> {
-        self.guard()?;
+        self.ready().await?;
         let ordinal = self.progress.as_mut().ok_or(Error::State)?.visit()?;
         let cursor = self
             .db
@@ -654,7 +719,7 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn save_cursor(&mut self, cursor: Cursor, refreshed: u32) -> Result<(), Error> {
-        self.guard()?;
+        self.ready().await?;
         // Keep the site pending until its write succeeds on the handler transaction.
         let mut progress = self.progress.ok_or(Error::State)?;
         let ordinal = progress.record(refreshed, cursor.completed)?;
@@ -709,6 +774,13 @@ mod tests {
         for versions in [&[2][..], &[1, 3], &[1, 1], &[0, 1], &[1, 2, 2]] {
             assert_eq!(next_version(&history(versions)), Err(Error::Handler));
         }
+    }
+    #[test]
+    fn a_statement_prepared_before_its_columns_changed_is_no_verdict_on_the_fact() {
+        assert!(outdated("0A000", Some("RevalidateCachedQuery")));
+        assert!(!outdated("0A000", Some("transformInsertStmt")));
+        assert!(!outdated("0A000", None));
+        assert!(!outdated("22P02", Some("RevalidateCachedQuery")));
     }
     #[test]
     fn retries_only_the_named_constraint_under_its_code() {

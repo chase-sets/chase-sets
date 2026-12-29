@@ -11,7 +11,8 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import { module as settlementModule } from "../../settlement/index";
-import { createSettlementBalanceCreditResolver, createSettlementWalletSpendHoldPort } from "../../settlement/server";
+import { createSettlementWalletSpendHoldPort } from "../../settlement/features/wallets/api/balance-credit-hold-port";
+import { createSettlementBalanceCreditResolver } from "../../settlement/features/wallets/api/balance-credit-resolver";
 import { module as paymentsModule } from "../index";
 import type { BalanceCreditResolver } from "../features/payments/api/balance-credit-resolver";
 import { createPaymentTransactionRunner } from "../features/payments/api/webhook-transaction";

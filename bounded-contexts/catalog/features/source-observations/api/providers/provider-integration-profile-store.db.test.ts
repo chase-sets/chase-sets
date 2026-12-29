@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -15,6 +15,7 @@ import {
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
 import { createCatalogProviderIntegrationProfileVersionStore } from "./provider-integration-profile-store";
+import { cloneCatalogProviderProfileVersionForReview } from "./provider-profile-review";
 import { seedCatalogDatabase } from "../../../../support/authoring-support/seed";
 import {
   TCGPLAYER_LORCANA_SEALED_PRODUCT_PROFILE_VERSION,
@@ -115,6 +116,225 @@ describeDb("catalog provider integration profile version store db", () => {
 
     expect(activeRows.rows).toHaveLength(1);
     expect(activeRows.rows[0]?.profile_version).toMatch(/^2026\.06\.0[34]$/);
+  });
+
+  it("finds every registered profile by its own key or unit, also where profiles share a version", async () => {
+    const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+    await store.seedProfileVersions();
+
+    for (const version of catalogProviderIntegrationProfileVersions) {
+      const { providerKey, profileKey, profileVersion } = version;
+      const ingestionUnitKey = catalogProviderProfileVersionIngestionUnitKey(version);
+      for (const selector of [{ profileKey }, { ingestionUnitKey }, { profileKey, ingestionUnitKey }]) {
+        expect(
+          await store.getProfileVersion(providerKey, profileVersion, selector),
+          JSON.stringify({ providerKey, profileVersion, selector }),
+        ).toMatchObject({ providerKey, profileKey, profileVersion });
+      }
+    }
+    expect(await store.getProfileVersion("scryfall", "2026.06.19", { profileKey: "unknown" })).toBeNull();
+    // Two profiles carry this version, so a request that names neither has no single answer.
+    await expect(store.getProfileVersion("scryfall", "2026.06.19")).rejects.toThrow(/multiple profile units/);
+  });
+
+  it("deprecates the profile it is asked for, not the first one with that version", async () => {
+    const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+    await store.seedProfileVersions();
+    const lifecycles = async () =>
+      Object.fromEntries((await store.listProfileVersions("scryfall")).map((row) => [row.profileKey, row.lifecycle]));
+
+    await expect(store.deprecateProfileVersion("scryfall", "2026.06.19")).rejects.toThrow(/multiple profile units/);
+    expect(await lifecycles()).toEqual({
+      "mtg-card-image-evidence": "active",
+      "mtg-card-print-reference-data": "active",
+    });
+
+    await store.deprecateProfileVersion("scryfall", "2026.06.19", { profileKey: "mtg-card-print-reference-data" });
+    expect(await lifecycles()).toEqual({
+      "mtg-card-image-evidence": "active",
+      "mtg-card-print-reference-data": "deprecated",
+    });
+  });
+
+  it("keeps an operator's edit of any profile when it seeds again, and writes the others as before", async () => {
+    const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+    await store.seedProfileVersions();
+    const registered = catalogProviderIntegrationProfileVersions.find(
+      (version) => version.profileKey === "lorcana-sealed-product-source-observation",
+    )!;
+    const edited = {
+      ...registered,
+      profile: { ...registered.profile, displayName: "Edited by an operator" },
+      authoringAudit: {
+        createdAt: "2026-12-01T00:00:00.000Z",
+        createdByUserId: "usr_test",
+        createdForAccountId: "acc_test",
+      },
+    };
+    await store.upsertProfileVersion(edited);
+    // A row without an audit is the registry's, whatever it says now.
+    const drifted = catalogProviderIntegrationProfileVersions.find(
+      (version) => version.profileKey === "mtg-card-print-reference-data",
+    )!;
+    await store.upsertProfileVersion({
+      ...drifted,
+      profile: { ...drifted.profile, displayName: "Drifted" },
+    });
+
+    const names = async () =>
+      new Map(
+        (await store.listProfileVersions()).map((row) => [
+          `${row.providerKey}/${row.profileKey}@${row.profileVersion}`,
+          { displayName: row.profile.displayName, lifecycle: row.lifecycle, active: row.active },
+        ]),
+      );
+    const expected = new Map(
+      catalogProviderIntegrationProfileVersions.map((version) => [
+        `${version.providerKey}/${version.profileKey}@${version.profileVersion}`,
+        {
+          displayName: version === registered ? "Edited by an operator" : version.profile.displayName,
+          lifecycle: version.lifecycle,
+          active: version.active,
+        },
+      ]),
+    );
+    await store.seedProfileVersions();
+    expect(await names()).toEqual(expected);
+    await store.seedProfileVersions();
+    expect(await names()).toEqual(expected);
+    expect(
+      await store.getProfileVersion("scrydex", registered.profileVersion, { profileKey: registered.profileKey }),
+    ).toMatchObject({ authoringAudit: { createdByUserId: "usr_test" } });
+  });
+
+  describe("a version an operator activated", () => {
+    const operatorVersion = "2026.12.28-operator";
+    const audit = {
+      createdAt: "2026-12-01T00:00:00.000Z",
+      createdByUserId: "usr_test",
+      createdForAccountId: "acc_test",
+    };
+
+    async function activateOperatorCopy(builtIn: CatalogProviderIntegrationProfileVersionRecord) {
+      const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      const { providerKey, profileKey, profileVersion } = builtIn;
+      await cloneCatalogProviderProfileVersionForReview({
+        store,
+        providerKey,
+        profileKey,
+        profileVersion,
+        targetProfileVersion: operatorVersion,
+        lifecycle: "test",
+        audit,
+      });
+      await store.activateProfileVersion(providerKey, operatorVersion, { profileKey });
+    }
+
+    async function lifecycles(providerKey: string, ingestionUnitKey: string) {
+      const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      return Object.fromEntries(
+        (await store.listProfileVersions(providerKey))
+          .filter((row) => catalogProviderProfileVersionIngestionUnitKey(row) === ingestionUnitKey)
+          .map((row) => [
+            row.profileVersion,
+            [row.lifecycle, row.active, row.executableMappingContract?.lifecycle].join(" "),
+          ]),
+      );
+    }
+
+    async function reportedBy(seed: () => Promise<unknown>) {
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      try {
+        await seed();
+        return log.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.includes("catalog-provider-profile-built-in-not-activated"))
+          .map((line) => JSON.parse(line) as unknown);
+      } finally {
+        log.mockRestore();
+      }
+    }
+
+    it.each([
+      ["tcgdex", "pokemon-tcg"],
+      ["scryfall", "mtg-card-image-evidence"],
+      ["scryfall", "mtg-card-print-reference-data"],
+    ])("stays active when the built-in %s %s is loaded again", async (providerKey, profileKey) => {
+      const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      await store.seedProfileVersions();
+      const builtIn = catalogProviderIntegrationProfileVersions.find(
+        (version) => version.providerKey === providerKey && version.profileKey === profileKey,
+      )!;
+      const ingestionUnitKey = catalogProviderProfileVersionIngestionUnitKey(builtIn);
+      await activateOperatorCopy(builtIn);
+      const expected = {
+        [builtIn.profileVersion]: "deprecated false deprecated",
+        [operatorVersion]: "active true active",
+      };
+      expect(await lifecycles(providerKey, ingestionUnitKey)).toEqual(expected);
+
+      for (let load = 1; load <= 2; load += 1) {
+        expect(await reportedBy(() => store.seedProfileVersions())).toEqual([
+          {
+            event: "catalog-provider-profile-built-in-not-activated",
+            providerKey,
+            ingestionUnitKey,
+            builtInProfileKey: profileKey,
+            builtInProfileVersion: builtIn.profileVersion,
+            firstLoad: false,
+            activeProfileKey: profileKey,
+            activeProfileVersion: operatorVersion,
+          },
+        ]);
+        expect(await lifecycles(providerKey, ingestionUnitKey)).toEqual(expected);
+      }
+    });
+
+    it("stays active when a release brings a newer built-in, until an operator activates that one", async () => {
+      const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      const first = tcgdexVersion("2026.06.03", "active", true);
+      const newer = tcgdexVersion("2026.12.29", "active", true);
+      const ingestionUnitKey = catalogProviderProfileVersionIngestionUnitKey(first);
+      await store.seedProfileVersions([first]);
+      await activateOperatorCopy(first);
+
+      expect(await reportedBy(() => store.seedProfileVersions([newer]))).toMatchObject([
+        { builtInProfileVersion: "2026.12.29", firstLoad: true, activeProfileVersion: operatorVersion },
+      ]);
+      expect(await lifecycles("tcgdex", ingestionUnitKey)).toEqual({
+        "2026.06.03": "deprecated false deprecated",
+        "2026.12.29": "deprecated false deprecated",
+        [operatorVersion]: "active true active",
+      });
+
+      await store.activateProfileVersion("tcgdex", "2026.12.29");
+      expect(await reportedBy(() => store.seedProfileVersions([newer]))).toEqual([]);
+      expect(await lifecycles("tcgdex", ingestionUnitKey)).toEqual({
+        "2026.06.03": "deprecated false deprecated",
+        "2026.12.29": "active true active",
+        [operatorVersion]: "deprecated false deprecated",
+      });
+    });
+
+    it("satisfies the check for an active profile under a profile key of its own", async () => {
+      const store = createCatalogProviderIntegrationProfileVersionStore(pools.catalog);
+      const builtIn = tcgdexVersion("2026.06.03", "active", true);
+      const own = tcgdexVersion(operatorVersion, "test", false);
+      await store.seedProfileVersions([builtIn]);
+      await store.upsertProfileVersion({
+        ...own,
+        profileKey: "pokemon-operator",
+        executableMappingContract: { ...own.executableMappingContract!, profileKey: "pokemon-operator" },
+        authoringAudit: audit,
+      });
+      await store.activateProfileVersion("tcgdex", operatorVersion);
+
+      await store.seedProfileVersions([builtIn]);
+      expect(await lifecycles("tcgdex", catalogProviderProfileVersionIngestionUnitKey(builtIn))).toEqual({
+        "2026.06.03": "deprecated false deprecated",
+        [operatorVersion]: "active true active",
+      });
+    });
   });
 });
 

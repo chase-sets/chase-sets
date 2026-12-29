@@ -164,6 +164,8 @@ export type BulkSourceObservationProgress = Readonly<{
     | BulkSourceObservationReapplyOutcome["status"]
     | "imported"
     | null;
+  /** What a running Catalog Merge Candidate job's finished candidates came to; its result says so once it ends. */
+  counts?: CatalogMergeCandidateBulkJobCounts;
 }>;
 
 export type SourceObservationProgressHandler = (progress: BulkSourceObservationProgress) => void | Promise<void>;
@@ -297,6 +299,8 @@ export type CatalogMergeCandidateBulkUnitResult = Readonly<{
   /** Resolver evidence on display-identity failures only; absent on retained outcomes. */
   displayIdentity?: CatalogPromotionDisplayIdentityFailureEvidence;
 }>;
+
+export type CatalogMergeCandidateBulkJobCounts = Omit<CatalogMergeCandidateBulkJobResult, "requested" | "outcomes">;
 
 export type CatalogMergeCandidateBulkJobResult = Readonly<{
   requested: number;
@@ -1157,10 +1161,18 @@ export type IntegrationJobServices = Readonly<{
     includeOperationalGates?: boolean;
     acceptedScopeMappings?: readonly CatalogSyncAcceptedScopeMapping[];
   }) => Promise<CatalogSyncProviderParticipationPreview>;
+  /** The preview's selected units that `enqueueCatalogSyncRun` refuses unless a batch applied its credit limit. */
+  listCatalogSyncUnitsNeedingCreditLimit: (
+    preview: CatalogSyncProviderParticipationPreview,
+  ) => Promise<readonly string[]>;
   enqueueCatalogSyncRun: (input: {
     scope: CatalogSyncScope;
     context: EventStoreContext;
     dispatchKey?: string;
+    /** The operator chose to import again at this time: nothing a unit settled before it is reused. */
+    importAgainSince?: string;
+    /** Set by a batch, whose confirmed plan held the credits against its limit. Without it, a sync that would spend them is refused. */
+    creditLimitApplied?: true;
   }) => Promise<CatalogSyncRun>;
   getCatalogSyncRun: (input: { syncRunId: string; context: EventStoreContext }) => Promise<CatalogSyncRun | null>;
   getCatalogScopeSyncState: (input: {

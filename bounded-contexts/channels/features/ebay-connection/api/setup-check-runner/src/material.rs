@@ -5,7 +5,6 @@ use Shape::{Any, Flag, List, Number, Object, Prose, Text};
 use chase_sets_channels_ebay::component;
 use chase_sets_projection_runner::js;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 /// The most locations a page lists, which is what is asked for.
@@ -257,14 +256,21 @@ const INTERVALS: Shape = List(&Object(
     &["open", "close"],
 ));
 
-/// What eBay lists, by its id there: the fingerprint of all it says of each.
-pub type Listed = HashMap<String, String>;
+/// What eBay lists, by its id there: whether cards can be listed with it.
+pub type Listed = HashMap<String, bool>;
 
 impl Kind {
     /// Where a seller's policies of this kind are listed.
     pub fn path(&self) -> String {
         let name = self.name;
         format!("/sell/account/v1/{name}_policy?marketplace_id=EBAY_US")
+    }
+
+    /// Where one policy is, which tells one that is gone from a list that left it out. None
+    /// for an id that no address can hold.
+    pub fn one(&self, id: &str) -> Option<String> {
+        let name = self.name;
+        addressed(id).then(|| format!("/sell/account/v1/{name}_policy/{}", component(id)))
     }
 
     /// The policies an answer lists.
@@ -278,7 +284,7 @@ impl Kind {
             if item["marketplaceId"] != "EBAY_US" || item["name"] == "" {
                 return None;
             }
-            add(&mut listed, &self.item, self.id, item)?;
+            add(&mut listed, &self.item, self.id, item, !only_motors(item))?;
         }
         Some(listed)
     }
@@ -321,7 +327,8 @@ impl Locations {
         }
         self.total = Some(total);
         for item in items {
-            add(&mut self.listed, &LOCATION, "merchantLocationKey", item)?;
+            let on = item["merchantLocationStatus"] != "DISABLED";
+            add(&mut self.listed, &LOCATION, "merchantLocationKey", item, on)?;
         }
         let whole = self.listed.len() == total;
         // The count and eBay's own link must agree on whether another page follows.
@@ -351,36 +358,41 @@ fn states_none(answer: &Value) -> bool {
 
 /// Where one location is. None for a key that no address can hold.
 pub fn location_path(key: &str) -> Option<String> {
-    (key != "." && key != "..").then(|| format!("{LOCATIONS}/{}", component(key)))
+    addressed(key).then(|| format!("{LOCATIONS}/{}", component(key)))
 }
 
-/// Whether an answer to `location_path` says that there is no such location
-/// (`EbaySelectedLocationAbsent`).
-pub fn says_absent(answer: &Value) -> bool {
-    match answer["errors"].as_array().map(Vec::as_slice) {
-        Some([error]) => {
-            error["errorId"].as_f64() == Some(25805.0)
-                && error["domain"] == "API_INVENTORY"
-                && error["category"] == "REQUEST"
-        }
-        _ => false,
-    }
+fn addressed(id: &str) -> bool {
+    id != "." && id != ".."
 }
 
-/// `materialFingerprint`, over every field eBay gives.
-pub fn fingerprint(item: &Value) -> String {
-    let hash = Sha256::digest(js::identity(item).as_bytes());
-    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("v1:{hash}")
+/// Whether an answer about one location, or one policy, says that there is none
+/// (`EbaySelectedItemAbsent`).
+pub fn says_absent(answer: &Value, policy: bool) -> bool {
+    let Some([error]) = answer["errors"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    let is = |id: f64, domain: &str| {
+        error["errorId"].as_f64() == Some(id)
+            && error["domain"] == domain
+            && error["category"] == "REQUEST"
+    };
+    is(25805.0, "API_INVENTORY") || policy && is(20404.0, "API_ACCOUNT")
+}
+
+/// Whether a policy names categories, and none of them is for cards (`coversOnlyMotors`).
+fn only_motors(policy: &Value) -> bool {
+    policy["categoryTypes"].as_array().is_some_and(|types| {
+        !types.is_empty() && types.iter().all(|kind| kind["name"] == "MOTORS_VEHICLES")
+    })
 }
 
 /// Adds an item to what is listed, where nothing may be twice.
-fn add(listed: &mut Listed, shape: &Shape, id: &str, item: &Value) -> Option<()> {
+fn add(listed: &mut Listed, shape: &Shape, id: &str, item: &Value, usable: bool) -> Option<()> {
     if !shape.holds(item) {
         return None;
     }
     let id = item[id].as_str().filter(|id| !id.is_empty())?;
-    let before = listed.insert(id.to_owned(), fingerprint(item));
+    let before = listed.insert(id.to_owned(), usable);
     before.is_none().then_some(())
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   fetchTcgdexEnglishMirrorEntity,
   fetchTcgdexExpansionOptions,
@@ -9,6 +9,7 @@ import {
   normalizeTcgdexImageAsset,
   type TcgdexObservationPayload,
 } from "./tcgdex-client";
+import type { DecodedPicture } from "../seeding/product-asset-normalization";
 import {
   requireCatalogProviderSourceObservationMappingContract,
   tcgdexPokemonTcgProviderProfile,
@@ -20,11 +21,11 @@ const testImageProcessor = {
     return { width: 734, height: 1024 };
   },
   async normalizeDisplaySource(body: Uint8Array) {
-    return body.slice(1);
+    return { pixels: body.slice(1), width: 734, height: 1024, channels: 4 as const };
   },
-  async resizeToWebp(input: { body: Uint8Array; width: number; quality: number }) {
+  async resizeToWebp(input: { picture: DecodedPicture; width: number; quality: number }) {
     return {
-      body: new Uint8Array([input.width % 251, input.quality, input.body.byteLength]),
+      body: new Uint8Array([input.width % 251, input.quality, input.picture.pixels.byteLength]),
       width: input.width,
       height: Math.round(input.width * 1.4),
     };
@@ -1002,6 +1003,26 @@ describe("TCGdex client", () => {
       }),
     ).resolves.toBeNull();
   });
+
+  it.each(["https://tcgplayer-cdn.tcgplayer.com/product/1", "https://synthetic.invalid/en/swsh/swsh3/136"])(
+    "never asks %s for a card's picture",
+    async (imageBaseUrl) => {
+      const fetcher = vi.fn<typeof globalThis.fetch>();
+      const putObject = vi.fn();
+      await expect(
+        normalizeTcgdexImageAsset({
+          profile: tcgdexPokemonTcgProviderProfile,
+          imageBaseUrl,
+          storageBaseKey: "catalog/items/cat_test/product-image",
+          observedAt: "2026-05-19T00:00:00.000Z",
+          fetcher,
+          assetStorage: { putObject },
+        }),
+      ).rejects.toMatchObject({ name: "PictureHostRefusedError" });
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(putObject).not.toHaveBeenCalled();
+    },
+  );
 
   it("fails promotion asset normalization when a declared high quality asset cannot be mirrored", async () => {
     const fetcher: typeof globalThis.fetch = async (input) =>

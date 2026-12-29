@@ -205,9 +205,9 @@ impl<T: Transaction> Pass<'_, T> {
                 display_order,
                 numeric_value,
                 status,
-            } => (
-                sql::OPTION,
-                binds![
+                applies_when,
+            } => {
+                let mut v = binds![
                     option_id,
                     id,
                     code,
@@ -216,8 +216,16 @@ impl<T: Transaction> Pass<'_, T> {
                     numeric_value.map(js_number).transpose()?,
                     status,
                     at
-                ],
-            ),
+                ];
+                let sql = match applies_when {
+                    None => sql::OPTION,
+                    Some(clauses) => {
+                        v.push(json!(stringify(clauses)));
+                        sql::OPTION_WITH_APPLICABILITY
+                    }
+                };
+                (sql, v)
+            }
             Write::ReorderOptions(orders) => {
                 for o in orders {
                     self.query(

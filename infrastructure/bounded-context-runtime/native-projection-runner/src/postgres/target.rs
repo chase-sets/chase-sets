@@ -1,12 +1,23 @@
 use super::{
-    Error, Handler, Session, Terminals, contexts, deferred::Deferred, handler::OnRejection,
-    job::Schedule, member::Member, predicate, source::Source, steps::Steps,
+    Error, Handler, Session, Terminals,
+    clock::{self, Clock},
+    contexts,
+    deferred::Deferred,
+    handler::OnRejection,
+    job::{Schedule, commit},
+    member::Member,
+    predicate,
+    source::Source,
+    statements::{self, Statements},
+    steps::Steps,
 };
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::future::Future;
 use std::time::{Duration, Instant};
-use tokio_postgres::{Row, types::ToSql};
+use tokio_postgres::{Client, Row, Statement, types::ToSql};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -39,15 +50,22 @@ pub(crate) struct Target<'a> {
     settled: bool,
     deferred: Deferred,
     pass_started: Instant,
+    clock: &'a Clock,
+    /// Whether a read outside any transaction never answered. The session may
+    /// still be at it, so nothing else is asked of it.
+    abandoned: Cell<bool>,
+    /// What the open transaction has prepared.
+    statements: Statements,
 }
 impl<'a> Target<'a> {
     pub(super) async fn new(
         session: Session,
         active: &'a dyn Fn() -> bool,
         member: Member<'a>,
+        clock: &'a Clock,
     ) -> Result<Self, Error> {
         let generation_sql = member.replay.generation_sql().ok_or(Error::Identity)?;
-        Self::open(session, active, member, generation_sql, None).await
+        Self::open(session, active, member, generation_sql, None, clock).await
     }
     /// A target fenced on this revision's unfinished rebuild, `generation`
     /// started at `started_at`, instead of the active one.
@@ -57,12 +75,21 @@ impl<'a> Target<'a> {
         member: Member<'a>,
         generation: i64,
         started_at: String,
+        clock: &'a Clock,
     ) -> Result<Self, Error> {
         let generation_sql = member
             .replay
             .rebuilding_generation_sql()
             .ok_or(Error::Identity)?;
-        let target = Self::open(session, active, member, generation_sql, Some(started_at)).await?;
+        let target = Self::open(
+            session,
+            active,
+            member,
+            generation_sql,
+            Some(started_at),
+            clock,
+        )
+        .await?;
         if target.generation != generation {
             return Err(Error::Generation);
         }
@@ -74,6 +101,7 @@ impl<'a> Target<'a> {
         member: Member<'a>,
         generation_sql: String,
         started_at: Option<String>,
+        clock: &'a Clock,
     ) -> Result<Self, Error> {
         // The incumbent applies a reaction's events one to a transaction, with
         // no cascades: each ledger row holds one event's own positions.
@@ -89,12 +117,13 @@ impl<'a> Target<'a> {
         {
             return Err(Error::Identity);
         }
-        let generation = Self::generation(&session, &generation_sql, started_at.as_deref()).await?;
+        let generation = Self::generation(&session, &generation_sql, started_at.as_deref());
+        let generation = clock.read(generation).await??;
         Ok(Self {
             session,
             member,
             generation_sql,
-            begin_sql: member.replay.begin_sql(),
+            begin_sql: format!("{}; {}", member.replay.begin_sql(), statements::PLANS),
             deadline: None,
             state: State::Idle,
             generation,
@@ -107,6 +136,9 @@ impl<'a> Target<'a> {
             settled: false,
             deferred: Deferred::default(),
             pass_started: Instant::now(),
+            clock,
+            abandoned: Cell::new(false),
+            statements: Statements::default(),
         })
     }
     /// Lets this target's handlers ask whether a source projection has applied
@@ -135,34 +167,43 @@ impl<'a> Target<'a> {
     /// deferred work its one run: a recovery step runs its passes back to back on
     /// one target.
     pub(crate) fn begin_pass(&mut self) {
+        self.clock.begin_pass();
         self.pass_refreshed = 0;
         self.deferred = Deferred::default();
         self.pass_started = Instant::now();
+    }
+    pub(crate) fn clock(&self) -> &'a Clock {
+        self.clock
+    }
+    /// What ended the pass: its time, unless the lease went first.
+    pub(crate) fn ended(&self, error: Error) -> Error {
+        if (self.active)() {
+            self.clock.fault(error)
+        } else {
+            error
+        }
     }
     pub fn drained(&self) -> bool {
         self.state == State::Idle
     }
     /// The group's next member reuses this session once the pass has drained.
     pub(super) fn into_session(self) -> Result<Session, Error> {
-        if self.state == State::Idle {
-            Ok(self.session)
-        } else {
-            Err(Error::Drain)
+        match self.state {
+            State::Idle if self.abandoned.get() => Err(Error::Overrun),
+            State::Idle => Ok(self.session),
+            _ => Err(Error::Drain),
         }
     }
     /// Blocked and retrying streams of this subscription after its pass, the
     /// count the incumbent's group runner stops its later orders on.
     pub(super) async fn blocked(&self) -> Result<i64, Error> {
-        self.guard()?;
         if self.state != State::Idle {
             return Err(Error::State);
         }
-        self.session
-            .db
-            .client()
-            .query_one(recovery::BLOCKED, &[&self.member.replay.checkpoint])
-            .await
-            .map_err(|_| Error::Database)?
+        let key: [&(dyn ToSql + Sync); 1] = [&self.member.replay.checkpoint];
+        let client = self.session.db.client();
+        self.read(client.query_one(recovery::BLOCKED, &key), Error::Database)
+            .await?
             .try_get(0)
             .map_err(|_| Error::Database)
     }
@@ -171,30 +212,62 @@ impl<'a> Target<'a> {
             Err(Error::Lease)
         } else if self.state == State::Uncertain {
             Err(Error::Drain)
+        } else if self.abandoned.get() {
+            Err(Error::Overrun)
         } else {
             Ok(())
         }
     }
-    async fn exec(&self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+    /// `guard` ahead of a statement of the open transaction, which gets no more
+    /// than the time left.
+    async fn ready(&self) -> Result<(), Error> {
         self.guard()?;
         if self.state != State::Open {
             return Err(Error::State);
         }
-        self.session
-            .db
-            .client()
-            .execute(s, p)
-            .await
-            .map_err(|_| Error::Database)
+        self.clock.check()?;
+        self.shorten().await
+    }
+    async fn shorten(&self) -> Result<(), Error> {
+        if let Some(timeout) = self.clock.shorten() {
+            let shortened = clock::statement(timeout);
+            let set = self.session.db.client().batch_execute(&shortened).await;
+            set.map_err(|_| Error::Database)?;
+        }
+        Ok(())
+    }
+    /// What one read returns, in the open transaction or outside any.
+    async fn read<T>(
+        &self,
+        work: impl Future<Output = Result<T, tokio_postgres::Error>>,
+        failed: Error,
+    ) -> Result<T, Error> {
+        if self.state == State::Open {
+            self.ready().await?;
+            return work.await.map_err(|_| failed);
+        }
+        self.guard()?;
+        let answer = self.clock.read(work).await;
+        self.abandoned.set(answer.is_err());
+        answer?.map_err(|_| failed)
+    }
+    /// What a statement of the open transaction is run with.
+    async fn prepared(&self, s: &'static str) -> Result<(&Client, Statement), Error> {
+        self.ready().await?;
+        let client = self.session.db.client();
+        let statement = self.statements.prepare(client, s).await;
+        Ok((client, statement.map_err(|_| Error::Database)?))
+    }
+    async fn exec(&self, s: &'static str, p: &[&(dyn ToSql + Sync)]) -> Result<u64, Error> {
+        let (client, statement) = self.prepared(s).await?;
+        let done = client.execute(&statement, p).await;
+        done.map_err(|_| Error::Database)
     }
     pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
-        self.guard()?;
-        self.session
-            .db
-            .client()
-            .query_opt(s, &[&k])
-            .await
-            .map_err(|_| Error::Recovery)?
+        let key: [&(dyn ToSql + Sync); 1] = [&k];
+        let client = self.session.db.client();
+        self.read(client.query_opt(s, &key), Error::Recovery)
+            .await?
             .map(|r| {
                 Ok(CheckpointRecoveryRow {
                     last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
@@ -214,12 +287,15 @@ impl<'a> Target<'a> {
             .replay
             .transaction_seconds
             .map(|seconds| Instant::now() + Duration::from_secs(seconds.get().into()));
-        self.session
-            .db
-            .client()
-            .batch_execute(&self.begin_sql)
-            .await
-            .map_err(|_| Error::Drain)?;
+        // The last of two settings holds, so a pass near its end sends no more
+        // than any other.
+        let configured = self.member.replay.statement_seconds.get().into();
+        let begin = match self.clock.opening(Duration::from_secs(configured)) {
+            Some(timeout) => format!("{}; {}", self.begin_sql, clock::statement(timeout)),
+            None => self.begin_sql.clone(),
+        };
+        let begun = self.session.db.client().batch_execute(&begin).await;
+        begun.map_err(|_| Error::Drain)?;
         self.state = State::Open;
         if Self::generation(
             &self.session,
@@ -247,15 +323,18 @@ impl<'a> Target<'a> {
         if self.state != State::Open {
             return Err(Error::State);
         }
+        // What is done is kept, however late. A transaction that a failed statement
+        // aborted refuses the timeout, and `commit` finds that out.
+        self.clock.closed();
+        let _ = self.shorten().await;
+        self.statements.close();
         self.state = State::Uncertain;
-        self.session
-            .db
-            .client()
-            .batch_execute("COMMIT")
-            .await
-            .map_err(|_| Error::Drain)?;
-        self.state = State::Idle;
-        Ok(())
+        let committed = commit(self.session.db.client()).await;
+        // Any end that is confirmed leaves nothing to roll back.
+        if committed != Err(Error::Drain) {
+            self.state = State::Idle;
+        }
+        committed
     }
     async fn undo(&mut self) -> Result<(), Error> {
         match self.state {
@@ -263,13 +342,22 @@ impl<'a> Target<'a> {
             State::Uncertain => Err(Error::Drain),
             State::Open => {
                 self.state = State::Uncertain;
+                self.statements.close();
                 self.session
                     .db
                     .client()
                     .batch_execute("ROLLBACK")
                     .await
                     .map_err(|_| Error::Drain)?;
+                self.clock.closed();
                 let unsettled = std::mem::take(&mut self.unsettled);
+                if self.clock.over() {
+                    // The fact is applied again by a later pass, which settles what
+                    // still holds it then.
+                    self.deferred.take();
+                    self.state = State::Idle;
+                    return Ok(());
+                }
                 let mut settled = self.settle_keys(&unsettled).await;
                 self.settled = !unsettled.is_empty() && settled.is_ok();
                 if let (Ok(()), Some(fact)) = (settled, self.deferred.take()) {
@@ -290,12 +378,23 @@ impl<'a> Target<'a> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
-        let schedule = Schedule::of_group(&self.member.replay);
+        let schedule = Schedule::of_group(&self.member.replay, self.clock.rest());
         let member = self.member;
-        let mut steps =
-            Steps::of_pass(&schedule, &mut self.session, self.active, self.pass_started);
+        let (active, clock) = (self.active, self.clock);
+        let active = || active() && !clock.over();
+        let mut steps = Steps::of_pass(&schedule, &mut self.session, &active, self.pass_started);
         let result = member.after_rollback(&mut steps, &fact).await;
+        drop(steps);
+        let result = result.map_err(|error| self.interrupted(error));
         self.deferred.settle(fact, result)
+    }
+    /// Why work between two transactions ended that may start none once the pass's
+    /// time is over: a lease still held was not what stopped it.
+    fn interrupted(&self, error: Error) -> Error {
+        match error {
+            Error::Lease if (self.active)() => Error::Overrun,
+            _ => self.clock.fault(error),
+        }
     }
     /// Settles the owner keys of a write that has rolled back, with the
     /// terminals on the database that holds them (`Projection::TERMINALS`).
@@ -313,8 +412,10 @@ impl<'a> Target<'a> {
                 opened.db.client()
             }
         };
+        let active = || (self.active)() && !self.clock.over();
         for key in keys {
-            predicate::settle(owner, terminals, self.active, key).await?;
+            let settled = predicate::settle(owner, terminals, &active, key).await;
+            settled.map_err(|error| self.interrupted(error))?;
         }
         Ok(())
     }
@@ -343,13 +444,14 @@ impl<'a> Target<'a> {
                 {
                     return Err(Error::Recovery);
                 }
+                let params: [&(dyn ToSql + Sync); 1] = [key];
+                let client = self.session.db.client();
                 let blocked: i64 = self
-                    .session
-                    .db
-                    .client()
-                    .query_one(recovery::BLOCKED, &[key])
-                    .await
-                    .map_err(|_| Error::Database)?
+                    .read(
+                        client.query_one(recovery::BLOCKED, &params),
+                        Error::Database,
+                    )
+                    .await?
                     .try_get(0)
                     .map_err(|_| Error::Database)?;
                 if blocked != 0 {
@@ -385,13 +487,13 @@ impl<'a> Target<'a> {
         }
         r
     }
-    async fn write(&mut self, s: &str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
+    async fn write(&mut self, s: &'static str, p: &[&(dyn ToSql + Sync)]) -> Result<(), Error> {
         self.write_all(&[(s, p)]).await
     }
     /// The statements in the open transaction, or in one of their own.
     async fn write_all(
         &mut self,
-        statements: &[(&str, &[&(dyn ToSql + Sync)])],
+        statements: &[(&'static str, &[&(dyn ToSql + Sync)])],
     ) -> Result<(), Error> {
         if self.state == State::Open {
             for (s, p) in statements {
@@ -423,10 +525,7 @@ impl<'a> Target<'a> {
         bounded: bool,
         shared_page: bool,
     ) -> Result<(SubscriptionHandlerProgress, bool), Error> {
-        self.guard()?;
-        if self.state != State::Open {
-            return Err(Error::State);
-        }
+        self.ready().await?;
         if let Some(failure) = self.deferred.failure(row) {
             return Err(failure);
         }
@@ -443,11 +542,14 @@ impl<'a> Target<'a> {
             &self.member.replay,
             bounded,
         )
+        .timed(self.clock)
+        .reusing(&self.statements)
         .with_allowance(allowance)
         .with_source(self.source.map(|s| (s, row)))
         .reacting(self.member.reaction)
         .signalling(self.member.signals);
         let applied = self.member.apply(&mut handler, row).await;
+        let applied = applied.map_err(|error| self.clock.fault(error));
         let refreshed = handler.refreshed();
         self.unsettled = handler.take_unsettled();
         // A fact that applies clears nothing: the facts before a page's first
@@ -456,7 +558,7 @@ impl<'a> Target<'a> {
         if matches!(applied, Err(Error::Handler)) {
             self.on_rejection = handler.take_on_rejection();
         }
-        if applied.is_err() && handler.deferred {
+        if applied.is_err_and(|error| error != Error::Overrun) && handler.deferred {
             self.deferred.ask(row);
         }
         let result = applied.and_then(|()| handler.finish());
@@ -467,7 +569,9 @@ impl<'a> Target<'a> {
 impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
     type Error = Error;
     async fn begin(&mut self) -> Result<(), Error> {
-        self.start().await
+        self.clock.applying()?;
+        let begun = self.start().await;
+        begun.map_err(|error| self.clock.fault(error))
     }
     async fn commit(&mut self) -> Result<(), Error> {
         self.finish().await
@@ -484,10 +588,12 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
             .map(|(progress, _)| progress)
     }
     async fn ledger(&mut self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
-        self.guard()?;
-        if self.state != State::Open {
-            return Err(Error::State);
-        }
+        let replied = self.record(op).await;
+        replied.map_err(|error| self.clock.fault(error))
+    }
+}
+impl Target<'_> {
+    async fn record(&self, op: ApplicationOperation<'_>) -> Result<ApplicationReply, Error> {
         let sql = op.statement();
         use ApplicationOperation::*;
         let status = |row: Option<Row>| {
@@ -502,12 +608,11 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
                 event: e,
                 lease: l,
             } => {
+                let (client, statement) = self.prepared(sql).await?;
                 return status(
-                    self.session
-                        .db
-                        .client()
+                    client
                         .query_opt(
-                            sql,
+                            &statement,
                             &[
                                 &key,
                                 &e.id,
@@ -524,11 +629,10 @@ impl SubscriptionApplicationTransaction<Fact> for Target<'_> {
                 );
             }
             Lock { key, event_id } => {
+                let (client, statement) = self.prepared(sql).await?;
                 return status(
-                    self.session
-                        .db
-                        .client()
-                        .query_opt(sql, &[&key, &event_id])
+                    client
+                        .query_opt(&statement, &[&key, &event_id])
                         .await
                         .map_err(|_| Error::Database)?,
                 );
@@ -573,13 +677,11 @@ impl SubscriptionStreamTarget<Fact> for Target<'_> {
         key: &str,
         id: &str,
     ) -> Result<Option<BlockedStreamRow>, Error> {
-        self.guard()?;
-        self.session
-            .db
-            .client()
-            .query_opt(s, &[&key, &id])
-            .await
-            .map_err(|_| Error::Database)?
+        let params: [&(dyn ToSql + Sync); 2] = [&key, &id];
+        let client = self.session.db.client();
+        let read = self.read(client.query_opt(s, &params), Error::Database);
+        read.await
+            .map_err(|error| self.clock.fault(error))?
             .map(|r| {
                 Ok(BlockedStreamRow {
                     projection_key: r.try_get(0)?,
@@ -602,7 +704,8 @@ impl SubscriptionStreamTarget<Fact> for Target<'_> {
         pos: i64,
         version: i64,
     ) -> Result<(), Error> {
-        self.write(s, &[&k, &id, &pos, &version]).await
+        let deferred = self.write(s, &[&k, &id, &pos, &version]).await;
+        deferred.map_err(|error| self.clock.fault(error))
     }
 }
 impl SubscriptionStreamRetryTarget<Fact> for Target<'_> {
@@ -612,16 +715,13 @@ impl SubscriptionStreamRetryTarget<Fact> for Target<'_> {
         k: &str,
         ids: &[&str],
     ) -> Result<Vec<String>, Error> {
-        self.guard()?;
         if self.state != State::Idle {
             return Err(Error::State);
         }
-        self.session
-            .db
-            .client()
-            .query(s, &[&k, &ids])
-            .await
-            .map_err(|_| Error::Database)?
+        let params: [&(dyn ToSql + Sync); 2] = [&k, &ids];
+        let client = self.session.db.client();
+        self.read(client.query(s, &params), Error::Database)
+            .await?
             .iter()
             .map(|r| r.try_get(0))
             .collect::<Result<_, tokio_postgres::Error>>()
@@ -657,19 +757,17 @@ impl SubscriptionBatchTarget<Fact> for Target<'_> {
         k: &str,
         ids: &[&str],
     ) -> Result<HashSet<String>, Error> {
-        self.guard()?;
         let ids = ids
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        self.session
-            .db
-            .client()
-            .query(s, &[&k, &ids])
-            .await
-            .map_err(|_| Error::Database)?
+        let params: [&(dyn ToSql + Sync); 2] = [&k, &ids];
+        let client = self.session.db.client();
+        let read = self.read(client.query(s, &params), Error::Database);
+        read.await
+            .map_err(|error| self.clock.fault(error))?
             .iter()
             .map(|r| r.try_get(0).map_err(|_| Error::Database))
             .collect()
@@ -732,6 +830,9 @@ impl SubscriptionPoisonTarget<Fact> for Target<'_> {
     }
 }
 impl SubscriptionPageTarget<Fact> for Target<'_> {
+    fn may_start(&mut self, shared_page: bool) -> bool {
+        self.clock.may_start(shared_page)
+    }
     async fn write_checkpoint(&mut self, op: CheckpointOperation<'_>) -> Result<u64, Error> {
         let s = op.statement();
         match op {
@@ -762,7 +863,6 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
         key: &str,
         event: &str,
     ) -> Result<Option<f64>, Error> {
-        self.guard()?;
         if matches!(self.member.replay.cascades, Cascades::Disabled)
             && self.member.replay.checkpoint_stride.get() != 1
         {
@@ -770,12 +870,10 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
         }
         // EXTRACT returns numeric; use the runtime's statement with a float8 projection.
         let query = format!("SELECT age_ms::float8 FROM ({sql}) AS elapsed");
-        self.session
-            .db
-            .client()
-            .query_opt(&query, &[&key, &event])
-            .await
-            .map_err(|_| Error::Database)?
+        let params: [&(dyn ToSql + Sync); 2] = [&key, &event];
+        let client = self.session.db.client();
+        self.read(client.query_opt(&query, &params), Error::Database)
+            .await?
             .map(|row| row.try_get(0).map_err(|_| Error::Database))
             .transpose()
     }

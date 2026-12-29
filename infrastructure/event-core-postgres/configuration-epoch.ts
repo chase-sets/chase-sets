@@ -504,6 +504,22 @@ export async function validateConfigurationGrantVectorInTransaction(
     assertConfigurationGrantCurrent(grant, grant.consumer, guard, state.now);
   }
 }
+/** The keys whose exclusive lock this transaction does not hold. A writer takes it when it closes the grants on a key. */
+export async function readUnclosedConfigurationEpochsInTransaction(
+  client: PgQueryable,
+  keys: readonly string[],
+): Promise<readonly string[]> {
+  const { rows } = await client.query<{ key: string }>(
+    `SELECT required.key FROM unnest($1::text[]) AS required(key)
+     WHERE NOT EXISTS (SELECT 1 FROM pg_locks
+       WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND mode = 'ExclusiveLock' AND objsubid = 1
+         AND classid::bigint = ((hashtextextended('configuration_epoch:' || required.key, 0) >> 32) & 4294967295)
+         AND objid::bigint = (hashtextextended('configuration_epoch:' || required.key, 0) & 4294967295))`,
+    [keys],
+  );
+  return rows.map((row) => row.key);
+}
+
 export async function lockConfigurationGrantVectorInTransaction(
   client: PgQueryable,
   grants: readonly ConfigurationEpochGrant[],

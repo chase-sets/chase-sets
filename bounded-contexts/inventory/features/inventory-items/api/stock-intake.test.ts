@@ -57,6 +57,22 @@ describe("ways to count a card in", () => {
     );
   });
 
+  it("offers a condition only where it applies, and none that waits on a later choice", () => {
+    const only = (dimensionId: string, optionId: string) => ({
+      ...condition,
+      allowedOptions: condition.allowedOptions.map((option) =>
+        option.optionId === "opt_Damaged"
+          ? { ...option, appliesWhen: [{ dimensionId, optionIds: [optionId] }] }
+          : option,
+      ),
+    });
+    const ways = (...dimensions: Dimension[]) => stockIntakeSelections(schema(...dimensions));
+    // The one condition left chooses itself.
+    expect(ways(form, only("form", "opt_Graded"))).toEqual([{ option: null, selectedOptions: nearMint }]);
+    expect(ways(form, only("form", "opt_Raw")).map(({ option }) => option?.code)).toEqual(["near-mint", "damaged"]);
+    expect(ways(form, only("printing", "opt_Normal"), dimension("printing", "Printing", ["Normal"]))).toEqual([]);
+  });
+
   it("has one way, with nothing to choose, for a product without options", () => {
     const only = [{ option: null, selectedOptions: [] }];
     expect(stockIntakeSelections(null)).toEqual(only);

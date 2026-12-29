@@ -30,7 +30,7 @@ use platform::{
 
 use super::{
     item_detail::{analytics, similar_image},
-    item_tile::{ItemGrid, ItemShelf, ItemTile, TileArt, TileBody, TileNote, TileStage, TileTitle},
+    item_tile::{ItemGrid, ItemShelf, ItemTile, TileArt, TileBody, TileNote, TilePrinting, TileStage, TileTitle},
     market_nav::{CatalogSearchListId, Suggestions, header},
     on_marketplace,
 };
@@ -289,7 +289,8 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     let category = &screen.category_label(t);
     let total = results.total.unwrap_or(results.items.len() as u64);
     let summary = (!failed).then(|| {
-        if results.items.len() as u64 != total {
+        // Closest matches follow the counted ones, so there can be more items than `total`.
+        if (results.items.len() as u64) < total {
             t.page_results_summary_showing(crate::text::search_msg::PageResultsSummaryShowing {
                 shown: results.items.len(),
                 count: total,
@@ -664,7 +665,7 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 data-theme="dark"
                 data-surface-role="discovery-feature"
             >
-                <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high">
+                <img class={Sky} src={req.asset(crate::app::Static::NEBULA_SVG)} alt="" fetchpriority="high" data-own-fallback>
                 if let Some((href, title, image)) = &featured {
                     <a class={Spotlight} href={href} aria-label={&t.card_view_details_for(title).to_string()}>
                         <TileArt image={Some(image)} missing={t.page_default_product_image()} priority={true} />
@@ -1251,6 +1252,9 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, from: Option<&
                 if let Some(subtitle) = card.subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
                     <p class={TileNote {}}>{subtitle}</p>
                 }
+                if let Some(printing) = card.printing() {
+                    <p class={TilePrinting {}}>{printing}</p>
+                }
                 if let Some(price) = &price {
                     <p class={Price}>
                         if let Some(from) = from {
@@ -1374,7 +1378,7 @@ pub fn LoadMore<'a>(
 }
 
 /// A result's card (`ListingCard`, `search-result`): its picture and title link to the item, its
-/// subtitle, badges and language, and its market (`ResultMarket`).
+/// subtitle, printing, badges and language, and its market (`ResultMarket`).
 #[component(css = SearchPage)]
 pub fn ResultCard<'a>(
     t: SearchMsg,
@@ -1386,12 +1390,18 @@ pub fn ResultCard<'a>(
     from: &'a str,
 ) -> impl Render {
     let card = &item.card;
-    let href = market_route(item, terms, Market::Buy);
+    let href = market_route(item, terms, terms.activity.leads_to());
     let identity = identity(t, card);
     let image = similar_image(card);
     let cue = item.language_code.as_deref().filter(|c| !c.is_empty() && *c != "en").map(|c| language(t, c));
-    let badges: Vec<&str> =
-        item.display_badges.iter().filter(|b| b.kind == "variant" || b.kind == "rarity").map(|b| b.label.as_str()).collect();
+    let badges: Vec<&str> = item
+        .display_badges
+        .iter()
+        .filter(|b| b.kind == "variant" || b.kind == "rarity")
+        .map(|b| b.label.as_str())
+        // The printing has its own line, or the subtitle says it.
+        .filter(|label| card.card_variant.as_deref() != Some(*label))
+        .collect();
     let priority = index < PRIORITY_IMAGES;
     let number = (index + 1).to_string();
     // Opening the item from its picture or its title (marketplace's card link), not its Buy, Sell
@@ -1412,6 +1422,9 @@ pub fn ResultCard<'a>(
                 if let Some(subtitle) = card.subtitle.as_deref().filter(|s| !s.trim().is_empty()) {
                     <p class={TileNote {}}>{subtitle}</p>
                 }
+                if let Some(printing) = card.printing() {
+                    <p class={TilePrinting {}}>{printing}</p>
+                }
                 if !badges.is_empty() || cue.is_some() {
                     <p class={Badges}>
                         for badge in &badges {
@@ -1429,8 +1442,9 @@ pub fn ResultCard<'a>(
 }
 
 /// A result's market (`applyDiscoverySearchPatch`'s part of the card): its lowest price when it
-/// has listings, the market intents (Buy, Sell and Watch in that order on every card; none is
-/// filled, since every card has them), and Add to List
+/// has listings, the market intents (Buy, Sell and Watch in that order on every card, or Sell
+/// before Buy where the results are for selling; the first is outlined and none is filled, since
+/// every card has them), and Add to List
 /// (`prepare-saved-list`). Add to List posts the item's address as the search's option filters
 /// make it, and `from`, the search page it is on; with a script its answer is the dialog
 /// (`saving::save`). Its own element, by the item, so the results' live stream can draw it again;
@@ -1449,24 +1463,34 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
         .as_ref()
         .filter(|_| listings > 0)
         .and_then(|m| Some(display_money(t, m.lowest_price_amount.as_deref()?, m.lowest_price_currency_code.as_deref()?)));
-    let (buy, sell, watch) = (
-        market_route(item, terms, Market::Buy),
-        market_route(item, terms, Market::Sell),
-        market_route(item, terms, Market::Watch),
-    );
+    let selling = terms.activity.leads_to() == Market::Sell;
+    let mut intents = [
+        (Market::Buy, t.page_buy(), t.page_buy_intent()),
+        (Market::Sell, t.page_sell(), t.page_sell_intent()),
+        (Market::Watch, t.page_watch(), t.page_watch_intent()),
+    ];
+    if selling {
+        intents.swap(0, 1);
+    }
+    // The price is what sellers ask. To someone selling it must not read as what they would get.
+    let whose = if selling { t.page_for_sale_from() } else { t.page_from() };
     html! {
         <div id={ResultMarketId(&card.catalog_item_id)} class={MarketPart}>
             if let Some(price) = &price {
-                <p class={Price}><span class={Muted}>{t.page_from()}" "</span><span class={Strong}>{price}</span></p>
+                <p class={Price}><span class={Muted}>{whose}" "</span><span class={Strong}>{price}</span></p>
             } else {
                 <p class={Unavailable} role="status">{t.page_no_active_listings()}</p>
             }
             <div class={Intents}>
-                <a class={outline()} href={&buy} aria-label={t.page_buy()}>
-                    {t.page_buy_intent()}
-                </a>
-                <a class={ghost()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                <a class={ghost()} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
+                for (n, (market, label, words)) in intents.into_iter().enumerate() {
+                    <a
+                        class={if n == 0 { outline() } else { ghost() }}
+                        href={market_route(item, terms, market)}
+                        aria-label={label}
+                    >
+                        {words}
+                    </a>
+                }
                 <SaveItem i={i} identity={&identity} action={&save} address={&address} from={from} />
             </div>
         </div>
@@ -1500,12 +1524,14 @@ fn market_route<'a>(item: &'a SearchItem, terms: &Terms, market: Market) -> url:
     url::Item { slug, state, after: Default::default() }
 }
 
-/// How a card names its item to a screen reader: its title, with its subtitle when it has one.
-fn identity(t: SearchMsg, card: &crate::api::SimilarItem) -> String {
-    match card.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(subtitle) => t
-            .identity_title_and_subtitle(crate::text::search_msg::IdentityTitleAndSubtitle { title: &card.title, subtitle })
-            .to_string(),
-        None => t.identity_title(&card.title).to_string(),
+/// How a card names its item to a screen reader: its title, with its subtitle and printing when it
+/// has them.
+pub fn identity(t: SearchMsg, card: &crate::api::SimilarItem) -> String {
+    let subtitle = card.subtitle.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let about = subtitle.into_iter().chain(card.printing()).collect::<Vec<_>>().join(", ");
+    if about.is_empty() {
+        return t.identity_title(&card.title).to_string();
     }
+    t.identity_title_and_subtitle(crate::text::search_msg::IdentityTitleAndSubtitle { title: &card.title, subtitle: &about })
+        .to_string()
 }

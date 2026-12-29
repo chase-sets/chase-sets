@@ -108,13 +108,20 @@ impl List {
     }
 }
 
-/// The statements on a table whose records have a key and a name.
+/// The statements on a table whose records have a key and a name, and what it lists of them when no
+/// status is asked for.
 macro_rules! list {
-    ($table:literal, $id:literal, $order:literal, [$($bind:expr => $filter:literal),* $(,)?]) => {
+    ($table:literal, $id:literal, $order:literal, $binds:tt) => {
+        list!($table, $id, $order, "true", $binds)
+    };
+    (
+        $table:literal, $id:literal, $order:literal, $unasked:literal,
+        [$($bind:expr => $filter:literal),* $(,)?]
+    ) => {
         List {
             find: concat!(
                 "SELECT ", $id, " FROM ", $table,
-                " WHERE ($1::text IS NULL OR status = $1)",
+                " WHERE (status = $1 OR ($1::text IS NULL AND ", $unasked, "))",
                 " AND ($2::text IS NULL OR key ILIKE $2 ESCAPE '\\' OR name ILIKE $2 ESCAPE '\\')",
                 $(" AND (", $filter, ")",)*
                 " ORDER BY ", $order
@@ -143,7 +150,7 @@ pub const COMPONENTS: List = list!("catalog_components", "component_id", "key AS
     Either("hasDimensionRules", FLAG) =>
         "$4::text IS NULL OR (jsonb_array_length(dimension_rules) > 0) = ($4 = 'true')",
 ]);
-pub const BLUEPRINTS: List = list!("catalog_blueprints", "blueprint_id", "key ASC", [
+pub const BLUEPRINTS: List = list!("catalog_blueprints", "blueprint_id", "key ASC", "status <> 'archived'", [
     Either("hasFieldRules", FLAG) =>
         "$3::text IS NULL OR (jsonb_array_length(field_rules) > 0) = ($3 = 'true')",
     Either("hasDimensionRules", FLAG) =>
@@ -155,6 +162,7 @@ pub const CATEGORIES: List = list!(
     "catalog_admin_category_list_pages",
     "category_id",
     "display_order ASC, key ASC, category_id ASC",
+    "status <> 'archived'",
     [
         Text("parentCategoryId") => "$3::text IS NULL OR parent_category_id = $3",
         Either("hierarchy", ["root", "child"]) =>
@@ -182,11 +190,17 @@ pub const REFERENCE_RECORDS: List = list!(
 pub const ITEMS: List = List {
     find: "SELECT item.catalog_item_id
      FROM catalog_admin_catalog_item_list_pages AS item
-     WHERE ($1::text IS NULL OR item.status = $1)
+     WHERE (item.status = $1 OR ($1::text IS NULL AND item.status <> 'archived'))
        AND ($2::text IS NULL
+         OR item.catalog_item_id = $11
          OR item.title ILIKE $2 ESCAPE '\\'
          OR item.subtitle ILIKE $2 ESCAPE '\\'
          OR item.tags::text ILIKE $2 ESCAPE '\\'
+         OR EXISTS (
+           SELECT FROM catalog_admin_catalog_item_detail_pages AS detail
+           WHERE detail.catalog_item_id = item.catalog_item_id
+             AND detail.description ILIKE $2 ESCAPE '\\'
+         )
          OR EXISTS (
            SELECT FROM catalog_external_product_references AS source
            WHERE source.catalog_item_id = item.catalog_item_id
@@ -246,6 +260,8 @@ pub const ITEMS: List = List {
         Either("hasSourceReferences", FLAG),
         Either("hasImages", FLAG),
         Either("missingRequiredFields", FLAG),
+        // The whole id of an item, as part of one would find nearly all.
+        Text("search"),
     ],
     load: "SELECT catalog_item_id, title, status
      FROM catalog_admin_catalog_item_list_pages

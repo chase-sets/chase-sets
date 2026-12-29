@@ -1,0 +1,27 @@
+[package]
+name = "chase-sets-settlement-wallet-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres", "dep:tokio-postgres", "dep:bytes", "dep:tokio", "dep:url", "dep:chrono"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# Its display references and binds are the same functions of the same ids and payloads.
+chase-sets-settlement-payout-runner = { path = "../../../payouts/read-model/payout-runner" }
+# Its wallet reads amounts as this projection does.
+chase-sets-settlement-fulfillment-source-runner = { path = "../../integrations/fulfillment-source/fulfillment-source-runner" }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+bytes = { version = "1", optional = true }
+tokio-postgres = { version = "0.7", optional = true }
+tokio = { version = "1", features = ["rt", "macros", "time"], optional = true }
+url = { version = "2", optional = true }
+# The outbox stamps its rows with the worker's clock.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"], optional = true }
+
+[[example]]
+name = "settlement_wallet_runner_parity"
+required-features = ["native-postgres"]

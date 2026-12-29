@@ -4,11 +4,12 @@ use crate::{
     matching::Scope,
     postgres::{
         ListingChecks,
-        check::{self, EXTEND, INTERRUPT, MOVED, MOVING, READ, READ_TO_MOVE, SAVE, SETTLE, SPEND},
+        budget::{self, SETTLE, SPEND, Spent, spent},
+        check::{self, EXTEND, INTERRUPT, MOVED, MOVING, READ, READ_TO_MOVE, SAVE},
         context,
         listings::{
-            self, CHECK, DROP, FACTS, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE, REMEMBER, STARTED,
-            backoff,
+            self, AWAIT, CHECK, DROP, FACTS, LISTED, POSTPONE, POSTPONE_ALL, PUBLISHED, REFUSE,
+            REMEMBER, STARTED, backoff,
         },
         sales::{self, END, READS, SETTLED},
         state::{HEAD, LINK_VERSION, fence, places},
@@ -18,10 +19,11 @@ use crate::{
 use chase_sets_channels_ebay::CALLING;
 use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 const CHECKS_TS: &str = include_str!("../../../../read-model/listing-checks.ts");
 const BUDGET_TS: &str = include_str!("../../../../read-model/listing-census-budget.ts");
+const LEGACY_TS: &str = include_str!("../../../../domain/legacy-listings.ts");
 const MATCHES_TS: &str = include_str!("../../../../read-model/listing-matches.ts");
 const CHECKING_TS: &str = include_str!("../../../listing-matches.ts");
 const LISTINGS_TS: &str =
@@ -52,8 +54,43 @@ fn a_check_is_kept_with_the_incumbents_statements() {
         CHECKS_TS,
         &[&claim, &lease(SAVE), &lease(EXTEND), &finish, &interrupt],
     );
+}
+
+#[test]
+fn calls_are_reserved_and_spent_as_the_incumbent_does() {
     let reservation = |sql: &str| sql.replace("$1::text::uuid", "$1");
-    found(BUDGET_TS, &[&reservation(SPEND), &reservation(SETTLE)]);
+    // Made in the statement here, and for the one kind of read that reserves here.
+    let reserve = budget::RESERVE
+        .replace("$2", "$4")
+        .replace("$1", "$2")
+        .replace("gen_random_uuid()", "$1")
+        .replace("'review'", "$3")
+        .replace(" RETURNING reservation_id::text", "");
+    found(
+        BUDGET_TS,
+        &[
+            &reservation(SPEND),
+            &reservation(SETTLE),
+            &reserve,
+            budget::LOCK,
+            &format!("const budgetLock = \"{}\";", budget::LOCKED),
+            budget::USED,
+            "sinceScanSeconds: usage.since_scan }, intent, limits, );",
+        ],
+    );
+    found(
+        LEGACY_TS,
+        &[
+            "export const maximumLegacyPages = 30;",
+            "appCallsPerDay: 2000, callsPerCheck: maximumLegacyPages + 3, windowSeconds: 24 * 60 * 60, };",
+            "if (usage.appCalls + limits.callsPerCheck > limits.appCallsPerDay) return \"app-daily\"; if (usage.sellerChecks >= limits.sellerChecksPerDay) return \"seller-daily\"; if (intent === \"scan\" && ",
+        ],
+    );
+    assert_eq!((budget::APP_CALLS, budget::CALLS), (2000, 33));
+    assert_eq!(budget::WINDOW_SECONDS, 24.0 * 60.0 * 60.0);
+    assert_eq!(spent(1967, 11, 12), None);
+    assert_eq!(spent(1967, 12, 12), Some(Spent::Seller));
+    assert_eq!(spent(1968, 12, 12), Some(Spent::App));
 }
 
 #[test]
@@ -83,9 +120,11 @@ fn new_listings_are_kept_with_the_incumbents_statements() {
             &lease(listings::START),
             &lease(REFUSE),
             &lease(POSTPONE),
+            &lease(AWAIT),
             &POSTPONE_ALL.replace("$2::text::uuid", "$2"),
             &lease(DROP),
             CHECK,
+            LISTED,
             &REMEMBER.replace("$2::text::jsonb", "$2::jsonb"),
             FACTS,
         ],
@@ -111,6 +150,7 @@ fn the_limits_are_the_incumbents() {
         SENDING_TS,
         &[
             "const maximumAttempts = 12;",
+            "const setupWaitSeconds = 600;",
             "const parallelListings = 5;",
             "const startForMs = 45_000;",
             "{ rows: 100, leaseSeconds: 300 }",
@@ -225,7 +265,7 @@ fn a_sellers_places_name_both_locations() {
     let setup = Selection {
         connection: "conn".into(),
         generation: 1,
-        policies: BTreeMap::new(),
+        policies: Vec::new(),
         locations: vec![place("storage-1", "store"), place("storage-2", "store")],
     };
     let read: Value = serde_json::from_str(&places(&setup)).unwrap();

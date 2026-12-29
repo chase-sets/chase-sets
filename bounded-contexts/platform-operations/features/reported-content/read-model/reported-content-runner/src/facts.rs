@@ -7,7 +7,9 @@ use crate::time::{self, Parsed};
 use crate::{Stop, bind};
 use chase_sets_projection_runner::js;
 use chase_sets_reported_content_facts::{Unread, instant};
-pub use chase_sets_reported_content_facts::{action_recorded, action_status, strict_ulid};
+pub use chase_sets_reported_content_facts::{
+    account_id, action_recorded, action_status, strict_ulid, support_request_id,
+};
 use serde_json::{Map, Value};
 
 type Data = Map<String, Value>;
@@ -154,8 +156,8 @@ pub fn profile_report(data: &Data) -> Result<Report, Stop> {
     refuse(!version_one(data))?;
     refuse(text(data, "targetType")? != "account-profile")?;
     let report_id = ulid(data, "reportId", "rpt")?;
-    let target_id = ulid(data, "targetId", "acc")?;
-    let reporter = ulid(data, "reporterAccountId", "acc")?;
+    let target_id = checked(data, "targetId", account_id)?;
+    let reporter = checked(data, "reporterAccountId", account_id)?;
     refuse(reporter == target_id)?;
     let reason = text(data, "reason")?;
     refuse(!PROFILE_REASONS.contains(&reason))?;

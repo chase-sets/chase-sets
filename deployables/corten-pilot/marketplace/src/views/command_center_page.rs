@@ -27,7 +27,7 @@ use platform::{
 
 use super::{
     batch_documents_page::ShipPackagesId,
-    packing_page::{handlers, status_label},
+    packing_page::{behind, handlers, status_label},
     postage_page::orders,
 };
 use crate::{
@@ -38,6 +38,7 @@ use crate::{
     command_center::{ActionInput, CenterScreen, Place},
     packing::Outcome,
     postage::{Unfinished, Work},
+    printing,
     text::{Pilot, ShipmentsMsg, pilot},
 };
 
@@ -147,13 +148,14 @@ pub(super) fn exception_label(t: ShipmentsMsg, kind: &str) -> String {
     exception_types(t).iter().find(|(value, _)| *value == kind).map_or_else(|| kind.to_owned(), |(_, label)| (*label).to_owned())
 }
 
-/// The card's title: its first item and how many more lines it has, as a sale's card has it, or its
+/// The card's title: its first item with its printing and how many more lines it has, as a sale's card has it, or its
 /// reference when the API names no item.
 fn item_title(t: ShipmentsMsg, p: Pilot, item: &CommandCenterItem) -> String {
+    let with_printing = |first: &str| printing::named(first, item.first_item_card_variant.as_deref());
     match (named(item), item.line_count) {
         (None, _) => t.center_shipment(&item.display_reference).to_string(),
-        (Some(first), 0 | 1) => first.to_owned(),
-        (Some(first), lines) => format!("{first} {}", p.shipment_more_items(p.number(lines - 1))),
+        (Some(first), 0 | 1) => with_printing(first),
+        (Some(first), lines) => format!("{} {}", with_printing(first), p.shipment_more_items(p.number(lines - 1))),
     }
 }
 
@@ -200,6 +202,23 @@ pub fn CommandCenterPage<'a>(
                 }
             </header>
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
+            if screen.center.is_none() {
+                let (title, description) = behind(t, p, &screen.outcome, screen.late);
+                <div class={Callout::INFO} role="status">
+                    <p class={Strong}>{title}</p>
+                    <p class={Muted}>{description}</p>
+                    if screen.late {
+                        let place = Place {
+                            check: Some(screen.outcome.settles().to_owned()),
+                            shipment: Some(screen.shipment.clone()),
+                            ..Place::default()
+                        };
+                        <p class={Actions}>
+                            <a class={outline()} href={url::SaleShipments { place }}>{p.packing_refresh()}</a>
+                        </p>
+                    }
+                </div>
+            }
             if screen.channel.is_none() {
                 <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{p.channel_work_unknown()}</p>
@@ -216,12 +235,7 @@ pub fn CommandCenterPage<'a>(
                 <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} leads={lead == Lead::Channel} />
             }
             match &screen.center {
-                None => {
-                    <div class={Callout::INFO} role="status">
-                        <p class={Strong}>{t.sale_shipment_update_pending_title()}</p>
-                        <p class={Muted}>{t.sale_shipment_update_pending_description()}</p>
-                    </div>
-                }
+                None => {}
                 Some(center) if center.total_needing_attention == 0 => {
                     // Only when the channel orders are known to need nothing either.
                     if screen.channel.is_some() && work.is_none() {
@@ -582,6 +596,12 @@ mod tests {
         let words = |title: &str, caption: &str| (title.to_owned(), caption.to_owned());
         assert_eq!(shown(&item(Some("Pikachu"), 1, paid)), words("Pikachu", "Paid Nov 2, 2026 · Shipment SHP-1"));
         assert_eq!(shown(&item(Some("Pikachu"), 3, paid)).0, "Pikachu +2 more");
+        let foil = |line_count: u64| CommandCenterItem {
+            first_item_card_variant: Some("Reverse Holofoil".to_owned()),
+            ..item(Some("Pikachu"), line_count, paid)
+        };
+        assert_eq!(shown(&foil(1)).0, "Pikachu, Reverse Holofoil");
+        assert_eq!(shown(&foil(3)).0, "Pikachu, Reverse Holofoil +2 more");
         assert_eq!(shown(&item(None, 0, paid)), words("Shipment SHP-1", "Paid Nov 2, 2026"));
         assert_eq!(shown(&item(Some(" "), 1, "")), words("Shipment SHP-1", ""));
         // The day it is where the seller is.

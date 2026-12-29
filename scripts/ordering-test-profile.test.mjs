@@ -27,7 +27,7 @@ describe("Ordering hosted unit/DB partition", () => {
     const {
       options: { exclude },
     } = parseCLI(scripts["test:unit"]);
-    expect(exclude).toEqual(["**/*.db.test.ts", "**/*.db.test.tsx"]);
+    expect(exclude).toEqual(["**/*.db.test.*"]);
     const normalize = (file) => path.resolve(ordering.dir, file).replaceAll("\\", "/");
     const all = globSync("**/*.test.{ts,tsx}", { cwd: ordering.dir, exclude: ["node_modules/**"] }).map(normalize);
     const dbFiles = all.filter((file) => /\.db\.test\.tsx?$/.test(file)).sort();

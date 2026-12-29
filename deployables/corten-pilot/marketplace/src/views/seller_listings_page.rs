@@ -37,7 +37,7 @@ use platform::{
     },
 };
 
-use super::{product_options::options, product_picture, srcset_on_marketplace};
+use super::{printing_line::PrintingLine, product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{Availability, AwayScope, FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
@@ -203,15 +203,15 @@ pub fn SellerListingsPage<'a>(
         || matches!((screen.open_orders, screen.capacity.max_open_orders), (Some(open), Some(cap)) if open >= cap);
     let live = url::SellerListingsLive { place: filters.here().place };
     let (here, clear) = (screen.action.href(), filters.here().href());
-    let names: Vec<(&str, &str)> =
-        screen.page.items.iter().filter_map(|l| Some((l.listing_id.as_str(), l.item_title.as_deref()?))).collect();
+    let titled = screen.page.items.iter().filter(|l| l.item_title.is_some());
+    let names: Vec<_> = titled.map(|l| (l.listing_id.as_str(), l.name())).collect();
     html! {
         <div class={Motion {effect: Effect::Controls}}>
             if let Some(recovery) = &screen.recovery {
                 <ListingRecoveryNotice
                     t={r}
                     recovery={recovery}
-                    names={&names}
+                    names={&names.iter().map(|(id, name)| (*id, name.as_str())).collect::<Vec<_>>()}
                     here={&here}
                     clear={(!screen.saved()).then_some(clear.as_str())}
                 />
@@ -975,7 +975,7 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
                                     type="checkbox"
                                     name={f.listing_ids}
                                     value={&row.listing_id}
-                                    aria-label={p.seller_listings_select(row.item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id)).to_string()}
+                                    aria-label={p.seller_listings_select(&row.name()).to_string()}
                                 >
                             </label>
                             <ListingFacts t={t} p={p} row={row} />
@@ -1045,13 +1045,20 @@ fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Ren
 #[component(css = SellerListingsPage)]
 fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl Render {
     let title = row.item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
+    let name = row.name();
     let open = url::SellerListing { id: &row.listing_id, place: crate::seller_listing::Place::default() };
     let photos = row.active_photos().len();
     html! {
         <div class={Pictured}>
-            <ListingPicture p={p} row={row} title={title} />
+            <ListingPicture p={p} row={row} title={&name} />
             <div class={Main}>
-                <p class={Strong}>{title}</p>
+                <div class={Name}>
+                    <p class={Strong}>{title}</p>
+                    if let Some(subtitle) = &row.item_subtitle {
+                        <p class={Hint}>{subtitle}</p>
+                    }
+                    <PrintingLine printing={row.card_variant.as_deref()} said={row.item_subtitle.as_deref()} lead={false} />
+                </div>
                 <p class={Badges}>
                     <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
                         {status(p, &row.status)}
@@ -1067,9 +1074,6 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                         </span>
                     }
                 </p>
-                if let Some(subtitle) = &row.item_subtitle {
-                    <p class={Hint}>{subtitle}</p>
-                }
                 if row.product_summary.is_some() {
                     <p class={Tags}>
                         for option in options(row.product_summary.as_deref()) {
@@ -1121,7 +1125,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
                 <dd>{row.storage_location_name.as_deref().unwrap_or(t.list_location_unavailable())}</dd>
             </div>
         </dl>
-        <a class={(outline(), Open)} href={open}>{t.list_open()}</a>
+        <a class={(outline(), Open)} href={open} aria-label={format!("{}: {name}", t.list_open())}>{t.list_open()}</a>
     }
 }
 

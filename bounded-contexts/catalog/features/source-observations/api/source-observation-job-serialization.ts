@@ -116,16 +116,21 @@ export function toSourceObservationBulkJob(
   };
 }
 
+/**
+ * What a job's event stores. Only the last has the result. A running job writes
+ * two events per unit, so those leave out the selected ids as well; the first
+ * event, the last and the job itself have them.
+ */
 export function toSourceObservationBulkJobEventSnapshot(
   job: DurableJobRecord<SourceObservationBulkJobPayload, BulkSourceObservationProgress, SourceObservationBulkJobResult>,
 ): SourceObservationBulkJob {
   const snapshot = toSourceObservationBulkJob(job);
-  return snapshot.status === "completed" || snapshot.status === "failed"
-    ? snapshot
-    : {
-        ...snapshot,
-        result: null,
-      };
+  if (snapshot.status === "completed" || snapshot.status === "failed") {
+    return snapshot;
+  }
+  return snapshot.status === "running"
+    ? { ...snapshot, observationIds: [], result: null }
+    : { ...snapshot, result: null };
 }
 
 export function toClaimedSourceObservationBulkJob(
@@ -571,51 +576,40 @@ export function toSourceObservationJobEvent<TJob>(
   };
 }
 
-export function terminalPromotionOutcomeFromEvents(
+/** What became of a promotion, from its job's last event. Null while the job has not ended. */
+export function promotionOutcomeFromLastEvent(
   jobId: string,
-  events: readonly SourceObservationJobEvent<SourceObservationBulkJob>[],
+  { sequence, job, createdAt }: Omit<SourceObservationJobEvent<SourceObservationBulkJob>, "eventName">,
 ): SourceObservationPromotionOutcomeRecord | null {
-  let terminalEvent: SourceObservationJobEvent<SourceObservationBulkJob> | undefined;
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (event?.job.action === "promote" && (event.job.status === "completed" || event.job.status === "failed")) {
-      terminalEvent = event;
-      break;
-    }
-  }
-  if (!terminalEvent) {
+  if (job.action !== "promote" || (job.status !== "completed" && job.status !== "failed")) {
     return null;
   }
 
-  const result = terminalEvent.job.result;
+  const result = job.result;
   const promotionResult = result && "promoted" in result ? result : null;
-  const requested = promotionResult?.requested ?? terminalEvent.job.progress.total;
+  const requested = promotionResult?.requested ?? job.progress.total;
   const promoted = promotionResult?.promoted ?? 0;
   const skipped = promotionResult?.skipped ?? 0;
   const recordedFailed = promotionResult?.failed ?? 0;
   const failed =
-    terminalEvent.job.status === "failed" || !promotionResult
+    job.status === "failed" || !promotionResult
       ? Math.max(recordedFailed, requested - promoted - skipped)
       : recordedFailed;
   const terminalState =
-    terminalEvent.job.status === "failed" || (failed > 0 && promoted === 0)
-      ? "failed"
-      : failed > 0
-        ? "partial"
-        : "completed";
+    job.status === "failed" || (failed > 0 && promoted === 0) ? "failed" : failed > 0 ? "partial" : "completed";
 
   return {
-    outcomeId: `${jobId}:${terminalEvent.sequence}`,
+    outcomeId: `${jobId}:${sequence}`,
     jobId,
-    eventSequence: terminalEvent.sequence,
+    eventSequence: sequence,
     terminalState,
     requested,
     promoted,
     skipped,
     failed,
     outcomes: promotionResult?.outcomes ?? [],
-    errorMessage: terminalEvent.job.errorMessage,
-    recordedAt: terminalEvent.createdAt,
+    errorMessage: job.errorMessage,
+    recordedAt: createdAt,
   };
 }
 

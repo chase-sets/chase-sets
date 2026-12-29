@@ -1,7 +1,9 @@
 //! The routes operators author the Catalog's Dimensions, Fields, Components, Blueprints, Categories,
-//! items, display templates, reference data and product contents with, for the platform API's native
-//! host. README.md lists them and the database access they need.
+//! items, display templates, reference data and product contents with, and those they follow the
+//! Catalog's sets, other names and bulk changes with, for the platform API's native host. README.md
+//! lists them and the database access they need.
 
+mod aliases;
 mod authored;
 mod blueprints;
 mod bulk;
@@ -9,24 +11,43 @@ mod categories;
 mod command;
 mod components;
 mod contents;
+pub mod dates;
 mod dimensions;
+mod discoveries;
 mod fields;
 #[cfg(test)]
 mod incumbent_tests;
 mod item;
 mod items;
+mod jobs;
+mod keys;
 mod lines;
+mod mappings;
 mod order;
 mod publishing;
 mod references;
 mod routes;
+mod scopes;
 mod sent;
 mod structure;
 mod table;
 mod templates;
 mod text;
+mod uses;
 
 pub use routes::CONTEXT;
+
+/// What a job of Catalog that writes items and reference data without a request decides with.
+pub mod decisions {
+    pub use crate::{
+        Refused,
+        command::{Event, Record},
+        item::{About, Command, Fallback, Item, Key},
+        order::{compare, sorted_unique},
+        references::{record_created, type_created},
+        text::{locale, localized},
+    };
+}
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, StoreError};
@@ -37,7 +58,7 @@ const NAME: &str = "catalog";
 
 /// A request that asks for what cannot be done, and what its caller is told about it.
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct Refused(String);
+pub struct Refused(pub String);
 
 impl Refused {
     fn answer(&self) -> Answer {

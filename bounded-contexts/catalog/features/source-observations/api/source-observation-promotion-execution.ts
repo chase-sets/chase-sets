@@ -29,9 +29,11 @@ import {
 import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { ProviderSendStoppedError } from "./providers/provider-send-admission";
 import { normalizeTcgdexImageAsset } from "./providers/tcgdex-client";
+import { isKnownPictureUrl, PictureHostRefusedError } from "./providers/picture-hosts";
 import {
   approvedPromotionImageUrls,
   extractApprovedLorcanaImageEvidence,
+  namesOnlyUnknownPictures,
   normalizeLorcanaImageAsset,
   normalizePromotionImageAsset,
   normalizeProductAssetSet,
@@ -53,6 +55,7 @@ import {
 } from "./promotion/provider-source-observation-normalizer";
 import {
   planCatalogProviderPromotionCommands,
+  type CatalogProviderPromotionPicturePlan,
   type CatalogProviderPromotionResolvedCatalogMapping,
   type CatalogProviderPromotionCommandPlanResult,
 } from "./promotion/provider-promotion-command-planner";
@@ -123,7 +126,7 @@ export async function createCatalogDraftFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const productAssetSet = await normalizePromotionProductAssetSet(input);
+  const picture = pictureToPlan(input, "create", await preparePromotionPicture(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -157,7 +160,7 @@ export async function createCatalogDraftFromObservation(input: {
         : undefined,
     setReferenceId,
     metadata,
-    productAssetSet,
+    ...picture,
     preflight: { status: "ready" },
   });
 
@@ -214,7 +217,7 @@ export async function refreshCatalogItemFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const productAssetSet = await normalizePromotionProductAssetSet(input);
+  const picture = pictureToPlan(input, "refresh", await preparePromotionPicture(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||
@@ -248,7 +251,7 @@ export async function refreshCatalogItemFromObservation(input: {
         : undefined,
     setReferenceId,
     metadata,
-    productAssetSet,
+    ...picture,
     preflight: { status: "ready" },
   });
 
@@ -282,12 +285,16 @@ export async function previewCatalogItemPromotionPlan(input: {
   catalogMapping: CatalogProviderPromotionResolvedCatalogMapping;
   promoteAsDraft: boolean;
   productAssetSet?: ProductAssetSet | null;
+  picturePlan?: CatalogProviderPromotionPicturePlan;
   currentItem?: CatalogPromotionCurrentItem | null;
+  /** See `resolvePromotionReferenceHierarchyReadOnly`. */
+  projectedSetsOnly?: boolean;
 }): Promise<CatalogProviderPromotionCommandPlanResult> {
   const { targetReferenceRecordId } = await resolvePromotionReferenceHierarchyReadOnly({
     deps: input.deps,
     profile: input.providerProfile,
     normalized: input.normalized,
+    projectedSetsOnly: input.projectedSetsOnly,
   });
   const metadata = await formatCatalogItemPromotionMetadata({
     deps: input.deps,
@@ -319,6 +326,7 @@ export async function previewCatalogItemPromotionPlan(input: {
     setReferenceId: setReferenceIdFor(input.normalized, targetReferenceRecordId),
     metadata,
     productAssetSet: input.productAssetSet ?? null,
+    picturePlan: input.picturePlan,
     preflight: { status: "ready" },
   });
 }
@@ -340,6 +348,8 @@ export async function resolveDuplicatePreventionReference(input: {
   deps: CatalogRuntimeDeps;
   profile: CatalogProviderIntegrationProfile;
   normalized: CatalogItemPromotableSourceObservationNormalized;
+  /** See `resolvePromotionReferenceHierarchyReadOnly`. */
+  projectedSetsOnly?: boolean;
 }): Promise<CatalogProviderDuplicatePreventionResolvedReference | undefined> {
   const typeKey = promotionReferenceFieldKey(input.normalized.kind);
   if (!typeKey) {
@@ -488,26 +498,20 @@ async function executeCatalogItemPromotionCommandPlan(input: {
 /**
  * Every promotion writer's item-command boundary. The bound session folds the
  * complete target stream and its recorded executions, so a resumed plan in any
- * mode runs only the commands its exact suffix has not committed, each under a
- * version check; unrelated or partial suffixes refuse inside `preparePlan`.
+ * mode runs only the commands its exact suffix has not committed. Those commit
+ * together under one check of every guarded stream, so an interruption leaves
+ * all of them or none. Earlier releases committed each command on its own; a
+ * plan they left half-applied resumes the same way. Unrelated or partial
+ * suffixes refuse inside `preparePlan`.
  */
 export async function executeCatalogItemPromotionCommands(input: {
   targetSession: PromotionTargetSession;
   plan: PromotionTargetPlan;
   context: EventStoreContext;
 }): Promise<void> {
-  const streamId = `catalog.item-${input.plan.catalogItemId}`;
   const completedCommands = await input.targetSession.preparePlan(input.plan);
-  let expectedVersion: number | undefined;
-  for (const command of input.plan.commands.slice(completedCommands)) {
-    const result = await input.targetSession.commandHandler({
-      streamId,
-      command,
-      expectedVersion,
-      context: input.context,
-    });
-    expectedVersion = result.version;
-  }
+  const remaining = input.plan.commands.slice(completedCommands);
+  if (remaining.length > 0) await input.targetSession.applyCommands(remaining, input.context);
 }
 
 async function formatCatalogItemPromotionMetadata(input: {
@@ -552,10 +556,103 @@ export class CatalogAssetStorageError extends Error {
   }
 }
 
+/** `refused` when the record names a picture that Catalog does not ask for, which is not the same as naming none. */
+type PromotionPicture = Readonly<{ productAssetSet: ProductAssetSet | null; refused: boolean }>;
+
 export async function normalizePromotionProductAssetSet(
   input: Parameters<typeof storePromotionProductAssetSet>[0],
 ): Promise<ProductAssetSet | null> {
-  return withClassifiedPictureFailure(input, () => storePromotionProductAssetSet(input));
+  return (await preparePromotionPicture(input)).productAssetSet;
+}
+
+/** A picture whose address is not known is left out, and the promotion goes on. Any other failure stands. */
+async function preparePromotionPicture(
+  input: Parameters<typeof storePromotionProductAssetSet>[0],
+): Promise<PromotionPicture> {
+  const picture = await withClassifiedPictureFailure(input, async (): Promise<PromotionPicture> => {
+    try {
+      const productAssetSet = await storePromotionProductAssetSet(input);
+      return { productAssetSet, refused: !productAssetSet && namesOnlyUnknownPictures(input) };
+    } catch (error) {
+      if (!(error instanceof PictureHostRefusedError)) throw error;
+      return { productAssetSet: null, refused: true };
+    }
+  });
+  if (picture.refused) logPictureFailure(input, new PictureHostRefusedError());
+  return picture;
+}
+
+/**
+ * What a promotion does about the Item's picture. An unfinished plan resumes only with its own. Without a picture of
+ * its own, a refused one leaves the Item's as it is, unless the Item shows an address that is refused now.
+ */
+function pictureToPlan(
+  input: Readonly<{
+    targetSession?: PromotionTargetSession;
+    providerKey: string;
+    normalized: CatalogItemPromotableSourceObservationNormalized;
+  }>,
+  mode: "create" | "refresh",
+  made: PromotionPicture,
+): Readonly<{ productAssetSet: ProductAssetSet | null; picturePlan?: CatalogProviderPromotionPicturePlan }> {
+  const { targetSession: session, providerKey } = input;
+  const planned =
+    session &&
+    boundPicture(session, mode, ({ sourceHash, sourcePolicy }) =>
+      made.refused
+        ? sourcePolicy.sourceProviderKey === providerKey.toLowerCase()
+        : sourceHash === made.productAssetSet?.sourceHash,
+    );
+  if (planned) return { productAssetSet: planned };
+  if (!made.refused) return { productAssetSet: made.productAssetSet };
+  const item = session?.evidence.items.get(session.targetId);
+  if (mode === "create") {
+    // The Item already shows what the first try wrote, so repeating that plan writes nothing and finishes it. A record
+    // that names any other address gets no such plan.
+    return input.normalized.imageUrls.every((url) => item?.imageUrls.includes(url))
+      ? { productAssetSet: null, picturePlan: "unchecked" }
+      : { productAssetSet: null };
+  }
+  return session && showsRefusedAddress(session)
+    ? { productAssetSet: item?.productAssetSets[0] ?? null }
+    : { productAssetSet: null, picturePlan: "kept" };
+}
+
+/** True when the Item shows an address that a record of it named and that is on no known picture host. */
+function showsRefusedAddress({ evidence, targetId }: PromotionTargetSession): boolean {
+  const shown = new Set(evidence.items.get(targetId)?.imageUrls);
+  return [...evidence.sources.values()].some(({ revisions }) =>
+    revisions.some(
+      ({ normalized, providerKey }) =>
+        normalized &&
+        "imageUrls" in normalized &&
+        normalized.imageUrls.some((url) => shown.has(url) && !isKnownPictureUrl(providerKey, url)),
+    ),
+  );
+}
+
+/**
+ * A later release can give the sizes of the same source other names, so a retry takes the picture of the plan it
+ * resumes, whose files were all stored before it was bound. A create is always a first promotion or its retry. A
+ * refresh whose events the Item already holds is finished.
+ */
+function boundPicture(
+  session: PromotionTargetSession,
+  mode: "create" | "refresh",
+  matches: (picture: ProductAssetSet) => boolean,
+): ProductAssetSet | null {
+  const itemVersion = session.evidence.histories.get(`catalog.item-${session.targetId}`)?.length ?? 0;
+  for (const binding of session.evidence.bindings.values()) {
+    if (!binding?.execution) continue;
+    const events = binding.execution.batches.flat();
+    if (mode === "refresh" && itemVersion >= binding.execution.baselineVersion + events.length) continue;
+    for (const { eventType, payload } of events) {
+      if (eventType !== "catalog.catalog-item.product-asset-sets-set") continue;
+      const planned = (payload as { productAssetSets: ProductAssetSet[] }).productAssetSets.find(matches);
+      if (planned) return planned;
+    }
+  }
+  return null;
 }
 
 /** An Item's own picture with its sizes made again from its stored source. No provider is asked. */

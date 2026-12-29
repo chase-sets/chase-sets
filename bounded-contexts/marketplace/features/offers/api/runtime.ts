@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { t } from "@chase-sets/localization";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
@@ -101,8 +103,11 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
       | "offer_not_open"
       | "listing_not_eligible"
       | "listing_evidence_incomplete"
-      | "listing_seller_trust_incomplete",
+      | "listing_seller_trust_incomplete"
+      | "seller_order_capacity_reached"
+      | "offer_order_admission_unavailable",
     public readonly details: Readonly<Record<string, unknown>> = {},
+    options?: ErrorOptions,
   ) {
     super(
       code === "offer_already_accepted"
@@ -113,7 +118,20 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
             ? "Listing Evidence requirements are incomplete."
             : code === "listing_seller_trust_incomplete"
               ? "Seller trust requirements are incomplete for this Listing."
-              : "The selected Listing is no longer eligible for this Offer.",
+              : code === "seller_order_capacity_reached"
+                ? Number(details.needed) > 1
+                  ? t("marketplace.features.offers.api.runtime.seller.order.capacity.reached.sale", {
+                      limit: String(details.limit),
+                      needed: String(details.needed),
+                      fits: String(details.fits),
+                    })
+                  : t("marketplace.features.offers.api.runtime.seller.order.capacity.reached", {
+                      limit: String(details.limit),
+                    })
+                : code === "offer_order_admission_unavailable"
+                  ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
+                  : "The selected Listing is no longer eligible for this Offer.",
+      options,
     );
     this.name = "MarketplaceOfferAcceptanceReadinessError";
   }
@@ -159,6 +177,12 @@ export type MarketplaceOfferAcceptanceResult = Readonly<{
   version: number;
 }>;
 
+export type MarketplaceAcceptanceBatchOffer = Readonly<{ offerId: OfferId; listingId: string }>;
+
+/** Offers of one batch a request may name to be counted before its first acceptance. The rest are never refused. */
+export const MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT = 100;
+const BATCH_OFFER_LOADS_AT_ONCE = 5;
+
 export type MarketplaceOfferServices = Readonly<{
   applyManagedOfferPage: (
     items: readonly { offerId: OfferId; operationId: string }[],
@@ -201,7 +225,11 @@ export type MarketplaceOfferServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<readonly MarketplaceOfferLifecycleOutcome[]>;
   acceptOffer: (
-    params: Parameters<RepresentativeMarketplaceServices["offers"]["acceptOffer"]>[0],
+    params: Parameters<RepresentativeMarketplaceServices["offers"]["acceptOffer"]>[0] &
+      Readonly<{
+        /** Every Offer of the batch, sent with its first acceptance, so a batch without room is refused whole. */
+        acceptanceBatchOffers?: readonly MarketplaceAcceptanceBatchOffer[];
+      }>,
     context: EventStoreContext,
   ) => Promise<MarketplaceOfferAcceptanceResult>;
   declineOfferMatch: (
@@ -410,6 +438,26 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         throw new MarketplaceOfferLifecycleError("offer_conflict");
       throw error;
     }
+  }
+
+  /** The first acceptance's answer, when this seller accepted this Offer for this Listing. */
+  function acceptedResult(
+    accepted: Readonly<{ state: MarketplaceOfferState; version: number }>,
+    params: Readonly<{ offerId: OfferId; sellerAccountId: AccountId; listingId: string }>,
+  ): MarketplaceOfferAcceptanceResult | null {
+    const { state, version } = accepted;
+    return state.acceptedSellerAccountId === params.sellerAccountId &&
+      state.acceptedListingId === params.listingId &&
+      state.acceptedInventoryItemId &&
+      state.listingEvidenceSnapshot
+      ? {
+          offerId: params.offerId,
+          listingId: state.acceptedListingId,
+          inventoryItemId: state.acceptedInventoryItemId,
+          listingEvidenceSnapshot: state.listingEvidenceSnapshot,
+          version,
+        }
+      : null;
   }
 
   function assertConfirmedFeeQuote(
@@ -833,20 +881,8 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       const offerStreamId = `marketplace.offer-${params.offerId}`;
       const current = await repository.load(offerStreamId);
       if (current.state.status === "accepted") {
-        if (
-          current.state.acceptedSellerAccountId === params.sellerAccountId &&
-          current.state.acceptedListingId === params.listingId &&
-          current.state.acceptedInventoryItemId &&
-          current.state.listingEvidenceSnapshot
-        ) {
-          return {
-            offerId: params.offerId,
-            listingId: current.state.acceptedListingId,
-            inventoryItemId: current.state.acceptedInventoryItemId,
-            listingEvidenceSnapshot: current.state.listingEvidenceSnapshot,
-            version: current.version,
-          };
-        }
+        const accepted = acceptedResult(current, params);
+        if (accepted) return accepted;
         throw new MarketplaceOfferAcceptanceReadinessError("offer_already_accepted", {
           acceptedSellerAccountId: current.state.acceptedSellerAccountId,
           acceptedListingId: current.state.acceptedListingId,
@@ -1032,6 +1068,61 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         },
       ].sort((a, b) => (a.streamId < b.streamId ? -1 : 1));
 
+      if (deps.offerOrderAdmission?.kind !== "available") {
+        throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable");
+      }
+      const orderAdmission = deps.offerOrderAdmission.port;
+      const admissionAttemptId = randomUUID();
+      const { acceptanceBatchId } = params;
+      const placeFor = (offer: MarketplaceOfferState, offerId: OfferId, listingId: string) => ({
+        ...(acceptanceBatchId
+          ? { sourceId: acceptanceBatchId, sourceType: "batch" as const }
+          : { sourceId: offerId, sourceType: "offer" as const }),
+        buyerAccountId: offer.buyerAccountId!,
+        listingId,
+        shippingDestinationSnapshot: offer.shippingDestinationSnapshot!,
+      });
+      // The rest of the batch only sizes the request. Each one is checked when its own turn comes.
+      const namedOffers = acceptanceBatchId
+        ? (params.acceptanceBatchOffers ?? [])
+            .filter((offer) => offer.offerId !== params.offerId)
+            .slice(0, Math.max(0, (params.acceptanceBatchSize ?? 1) - 1))
+        : [];
+      const batchOffers: (MarketplaceAcceptanceBatchOffer & { state: MarketplaceOfferState })[] = [];
+      for (let start = 0; start < namedOffers.length; start += BATCH_OFFER_LOADS_AT_ONCE) {
+        batchOffers.push(
+          ...(await Promise.all(
+            namedOffers.slice(start, start + BATCH_OFFER_LOADS_AT_ONCE).map(async (offer) => ({
+              ...offer,
+              state: (await repository.load(`marketplace.offer-${offer.offerId}`)).state,
+            })),
+          )),
+        );
+      }
+      const admission = await orderAdmission
+        .admit({
+          attemptId: admissionAttemptId,
+          sellerAccountId: params.sellerAccountId,
+          offers: [
+            placeFor(current.state, params.offerId, params.listingId),
+            ...batchOffers
+              .filter(({ state }) => state.status === "submitted")
+              .map(({ state, offerId, listingId }) => placeFor(state, offerId, listingId)),
+          ],
+        })
+        .catch(async (cause: unknown) => {
+          // Nothing is accepted yet, but the place may have been stored before the answer was lost.
+          await orderAdmission.cancel({ attemptId: admissionAttemptId }).catch(() => undefined);
+          throw new MarketplaceOfferAcceptanceReadinessError("offer_order_admission_unavailable", {}, { cause });
+        });
+      if (admission.status === "refused") {
+        // A concurrent request can have accepted this very Offer and taken the last place.
+        const accepted = acceptedResult(await repository.load(offerStreamId), params);
+        if (accepted) return accepted;
+        const { limit, openOrders, needed, fits } = admission;
+        throw new MarketplaceOfferAcceptanceReadinessError(admission.code, { limit, openOrders, needed, fits });
+      }
+
       try {
         return await attempt.commit(
           [
@@ -1062,21 +1153,12 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
         );
       } catch (error) {
         if (typeof error === "object" && error !== null && "code" in error && error.code === "concurrency_conflict") {
+          // Nothing committed, so the place is free again. After any other error it may have: Ordering then uses
+          // the place or lets it expire.
+          await orderAdmission.cancel({ attemptId: admissionAttemptId }).catch(() => undefined);
           const latest = await repository.load(offerStreamId);
-          if (
-            latest.state.acceptedSellerAccountId === params.sellerAccountId &&
-            latest.state.acceptedListingId === params.listingId &&
-            latest.state.acceptedInventoryItemId &&
-            latest.state.listingEvidenceSnapshot
-          ) {
-            return {
-              offerId: params.offerId,
-              listingId: latest.state.acceptedListingId,
-              inventoryItemId: latest.state.acceptedInventoryItemId,
-              listingEvidenceSnapshot: latest.state.listingEvidenceSnapshot,
-              version: latest.version,
-            };
-          }
+          const accepted = acceptedResult(latest, params);
+          if (accepted) return accepted;
           if (latest.state.status !== "submitted" && latest.state.status !== "accepted") {
             throw new MarketplaceOfferAcceptanceReadinessError("offer_not_open", { status: latest.state.status });
           }

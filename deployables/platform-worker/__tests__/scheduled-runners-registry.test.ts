@@ -42,6 +42,11 @@ const channelLabelPurchaseRunner = {
   lease: "job:fulfillment.channel-label-purchase-reconciliation",
   intervalMs: 300_000,
 };
+const carrierEventRetryRunner = {
+  name: "fulfillment.carrier-event-retry",
+  lease: "job:fulfillment.carrier-event-retry",
+  intervalMs: 300_000,
+};
 const pricingMaintenanceRunners = [
   "pricing.market-estimates-closer",
   "pricing.demand-curve-closer",
@@ -63,6 +68,11 @@ const checkoutHoldExpiryRunner = {
   name: "inventory.checkout-hold-expiry",
   lease: "job:inventory.checkout-hold-expiry",
   intervalMs: 60_000,
+};
+const certificateRecordRunner = {
+  name: "inventory.certificate-records",
+  lease: "job:inventory.certificate-records",
+  intervalMs: 3_600_000,
 };
 // The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
 const retiredRunners = new Set([
@@ -107,7 +117,7 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     const voidsPredecessor = expected.scheduled.findIndex(
       ({ name }) => name === "fulfillment.postage-label-void-reconciliation",
     );
-    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner);
+    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner, carrierEventRetryRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
@@ -119,7 +129,13 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
     const catalogJobs = expected.scheduled.findIndex(({ name }) => name === catalogPredecessor) + 1;
     expected.scheduled.splice(catalogJobs, 0, ...(enabled ? [displayIdentityRunner] : []), productMeasureSweepRunner);
     const embedding = expected.scheduled.findIndex(({ name }) => name === "discovery.search-embedding-enrichment");
-    expected.scheduled.splice(embedding, 0, checkoutHoldExpiryRunner);
+    expected.scheduled.splice(
+      embedding,
+      1,
+      checkoutHoldExpiryRunner,
+      expected.scheduled[embedding]!,
+      certificateRecordRunner,
+    );
   }
   return expected;
 }
@@ -135,9 +151,11 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
   expectedIntervals.add(channelLabelPurchaseRunner.name);
+  expectedIntervals.add(carrierEventRetryRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
   expectedIntervals.add(productMeasureSweepRunner.name);
   expectedIntervals.add(checkoutHoldExpiryRunner.name);
+  expectedIntervals.add(certificateRecordRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));
@@ -456,7 +474,7 @@ describe("static worker job registry", () => {
       expectRetiredPricingRegistrationAbsent(createPlatformWorkerJobComposition(input, censusRetention, entries)),
     ).toThrow(/pricing.tcgplayer-market-capture/);
   });
-  it("registers the actual seller setup runner but does no work with OAuth configuration alone", async () => {
+  it("registers the actual seller setup runner wherever eBay OAuth is configured, and asks eBay nothing while no check is due", async () => {
     const input = censusInput("proof");
     const channels = workerContextRegistry.find((entry) => entry.contextName === "channels")!;
     expect(channels.manifest.scheduledJobs).toContainEqual(
@@ -467,11 +485,12 @@ describe("static worker job registry", () => {
     );
     const { module: channelsModule } = await import("@chase-sets/channels");
     const denied = vi.fn(async (): Promise<never> => {
-      throw new Error("must not access database or provider");
+      throw new Error("must not claim work or contact a provider");
     });
+    const query = vi.fn(async () => ({ rows: [], rowCount: 0 }));
     vi.stubGlobal("fetch", denied);
     const services = channelsModule.createServices(
-      { query: denied, connect: denied },
+      { query: query as never, connect: denied },
       {
         channelSaleRecorder: denied,
         ebayOAuthConfiguration: {
@@ -489,6 +508,13 @@ describe("static worker job registry", () => {
     const runner = runners.find(({ name }) => name === sellerSetupRunner.name);
     expect(runner).toBeDefined();
     await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("channels_ebay_setup_cycles"), [
+      "sandbox",
+      expect.any(Date),
+      10,
+      null,
+      null,
+    ]);
     expect(denied).not.toHaveBeenCalled();
     expect(input.controlPlane.claimScheduledRunner).not.toHaveBeenCalled();
     const omitted = registry.map((entry) =>

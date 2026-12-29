@@ -1,11 +1,17 @@
 //! A page of rounds, read for one capture in the caller's transaction.
 
 mod baskets;
+mod candidate;
 mod market;
+mod opening;
 
 use std::collections::{HashMap, HashSet};
 
-use chase_sets_pricing_economics_resolver::{Request, postgres::resolve};
+use chase_sets_pricing_economics_resolver::{
+    Request, Resolution,
+    postgres::{resolve, resolve_now},
+};
+use chase_sets_pricing_market_estimate_runner::postgres::market_dials;
 use chase_sets_pricing_repricing_round_planner::{
     self as planner, DemandCurve, Document, Listing, Round, Rule, reads_demand_curve,
     requires_goal_economics,
@@ -23,8 +29,16 @@ use tokio_postgres::{
     types::{FromSql, ToSql},
 };
 
-use crate::{Product, private_curve::Policies};
+use crate::{
+    Product, curves, policy,
+    private_curve::{
+        DemandCurvePolicy, MarketEstimatePolicy, Policies, ProviderObservationPolicy,
+        SourceWeights, StatHygienePolicy,
+    },
+};
+pub use candidate::{Candidate, candidate_products};
 pub use market::INVENTORY;
+pub use opening::opening_prices;
 
 const PAGE_PRODUCTS: usize = 500;
 
@@ -38,6 +52,62 @@ pub struct Policy {
     pub last_sold_fresh_for_days: f64,
     #[serde(default = "launch_basket_days")]
     pub shipping_basket_history_days: i32,
+}
+
+impl From<&policy::Policy> for Policy {
+    fn from(own: &policy::Policy) -> Self {
+        Self {
+            plan: own.planned(),
+            last_sold_fresh_for_days: own.last_sold_days,
+            shipping_basket_history_days: own.basket_days,
+        }
+    }
+}
+
+/// The policies a round goes by.
+pub struct InForce {
+    /// `repricingEnginePolicy`.
+    pub engine: policy::Policy,
+    pub private: Policies,
+}
+
+/// The policies in force `at`. `Error::Handler` for one that cannot be read.
+pub async fn in_force(handler: &Handler<'_>, at: &str) -> Result<InForce, Error> {
+    let engine = handler
+        .active_policy("pricing.repricing-engine", at)
+        .await?;
+    let engine = match engine {
+        Some(value) => policy::Policy::decode(&value).ok_or(Error::Handler)?,
+        None => policy::Policy::LAUNCH,
+    };
+    let dials = market_dials(handler, at).await?;
+    let curve = dials.curve;
+    let private = Policies {
+        demand_curve: DemandCurvePolicy {
+            condition_order: curve.conditions,
+            decay_half_life_days: curve.half_life_days,
+            history_days: curve.history_days,
+            sales_limit: curve.sales_limit,
+            hopeless_horizon_days: curve.hopeless_days,
+            fresh_for_hours: curve.fresh_for_hours,
+            percentiles: curve.percentiles,
+            sibling_ratio_reach_limit: curve.sibling_reach,
+        },
+        market_estimate: MarketEstimatePolicy {
+            source_weights: SourceWeights {
+                external_comp: dials.estimate.external_weight,
+            },
+            minimum_effective_sample_size: dials.estimate.minimum_effective,
+        },
+        stat_hygiene: StatHygienePolicy {
+            minimum_trade_sample: dials.minimum_sample,
+            outlier_trim_percentile: dials.trim_percentile,
+        },
+        provider_observation: ProviderObservationPolicy {
+            free_shipping_threshold: dials.free_shipping,
+        },
+    };
+    Ok(InForce { engine, private })
 }
 
 /// The days of a policy from before it said how many.
@@ -65,10 +135,20 @@ pub struct Withheld {
     pub listing_ids: Vec<String>,
 }
 
+/// What Pricing Health reads of a candidate's round beside it.
+#[derive(Clone, Debug, Default)]
+pub struct Health {
+    /// The product's served curve, whether or not a rule reads it.
+    pub curve: Option<Document<DemandCurve>>,
+    /// The Economics that were resolved for the round, by listing id.
+    pub economics: HashMap<String, Resolution>,
+}
+
 /// A round while it is read.
 #[derive(Clone)]
 struct Draft {
     json: Value,
+    health: Health,
     /// Why a policy is to be left out, by its id.
     refused: HashMap<String, &'static str>,
     withheld: Vec<Withheld>,
@@ -107,8 +187,10 @@ impl Draft {
     }
 }
 
-/// The listings a policy prices, as `RepricingRoundListing`.
-const LISTINGS: &str = "SELECT products.place, jsonb_build_object(
+/// What a `RepricingRoundListing` is of its listing, its item and its stock.
+macro_rules! listing {
+    () => {
+        "SELECT products.place, jsonb_build_object(
        'listingId', listing.listing_id,
        'sellerAccountId', listing.seller_account_id,
        'inventoryItemId', listing.inventory_item_id,
@@ -125,7 +207,32 @@ const LISTINGS: &str = "SELECT products.place, jsonb_build_object(
        'createdAt', listing.created_at::text,
        'costBasisAmount', inventory.acquisition_cost_amount::text,
        'costBasisCurrencyCode', inventory.acquisition_cost_currency_code,
-       'policyId', policy.policy_id,
+       "
+    };
+}
+macro_rules! stock {
+    () => {
+        "LEFT JOIN pricing_catalog_item_inputs AS catalog_item
+       ON catalog_item.catalog_item_id = listing.catalog_catalog_item_id
+     LEFT JOIN pricing_inventory_item_inputs AS inventory
+       ON inventory.item_id = listing.inventory_item_id
+       AND inventory.seller_account_id = listing.seller_account_id
+     "
+    };
+}
+/// `eligibleListingSql`.
+macro_rules! eligible {
+    () => {
+        "(listing.status = 'active'
+       OR (listing.status = 'paused' AND listing.pause_reason = 'policy-input-missing'))"
+    };
+}
+use {eligible, listing, stock};
+
+/// The listings a policy prices, as `RepricingRoundListing`.
+const LISTINGS: &str = concat!(
+    listing!(),
+    "'policyId', policy.policy_id,
        'policyRevision', policy.updated_at::text,
        'rules', policy.rules,
        'maxChangesPerDay', policy.max_changes_per_day,
@@ -137,14 +244,13 @@ const LISTINGS: &str = "SELECT products.place, jsonb_build_object(
        ON assignment.listing_id = listing.listing_id
      JOIN pricing_repricing_policies AS policy
        ON policy.policy_id = assignment.policy_id AND policy.status = 'active'
-     LEFT JOIN pricing_catalog_item_inputs AS catalog_item
-       ON catalog_item.catalog_item_id = listing.catalog_catalog_item_id
-     LEFT JOIN pricing_inventory_item_inputs AS inventory
-       ON inventory.item_id = listing.inventory_item_id
-       AND inventory.seller_account_id = listing.seller_account_id
-     WHERE listing.status = 'active'
-       OR (listing.status = 'paused' AND listing.pause_reason = 'policy-input-missing')
-     ORDER BY policy.policy_id, listing.listing_id";
+     ",
+    stock!(),
+    "WHERE ",
+    eligible!(),
+    "
+     ORDER BY policy.policy_id, listing.listing_id"
+);
 const ASKS: &str = "SELECT products.place, jsonb_build_object(
        'listingId', listing.listing_id,
        'sellerAccountId', listing.seller_account_id,
@@ -198,58 +304,6 @@ const RECENT_SALES: &str = r#"WITH pairs AS (
        'buyerAccountId', buyer_account_id)
      FROM newest WHERE sale_rank <= 11
      ORDER BY place, sold_at DESC, order_id DESC, line_id DESC"#;
-/// `listDemandCurvesAsOf`. A time is cut to the whole milliseconds a JavaScript
-/// date holds, and an infinite one is null.
-const CURVES: &str = r#"SELECT products.place, jsonb_build_object(
-       'catalogItemId', curve.catalog_item_id,
-       'productId', curve.product_id,
-       'version', curve.version,
-       'providerCondition', curve.provider_condition,
-       'providerVariant', curve.provider_variant,
-       'providerLanguage', curve.provider_language,
-       'fingerprint', curve.fingerprint,
-       'modelVersion', curve.model_version,
-       'policyRevisionId', curve.policy_revision_id,
-       'ladderMethod', curve.ladder_method,
-       'anchorCondition', curve.anchor_condition,
-       'exposureStartReason', curve.exposure_start_reason,
-       'salesCoverage', curve.sales_coverage,
-       'supplyStatus', curve.supply_status,
-       'ownSellerExclusionApplied', curve.own_seller_exclusion_applied,
-       'builtAt', to_char(curve.built_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-       'currencyCode', curve.currency_code,
-       'freshUntil', to_char(curve.fresh_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-       'points', COALESCE((
-         SELECT jsonb_agg(jsonb_build_object(
-           'percentile', point.percentile,
-           'priceAmount', point.price_amount::text,
-           'buyerArrivalIntervalDays', point.buyer_arrival_interval_days,
-           'competingSellerCount', point.competing_seller_count,
-           'storeWinShare', point.store_win_share,
-           'medianSellDays', point.median_sell_days,
-           'qualifyingSaleCount', point.qualifying_sale_count,
-           'historyCapped', point.history_capped,
-           'hopeless', point.hopeless,
-           'supplyStatus', point.supply_status,
-           'salesCoverage', curve.sales_coverage
-         ) ORDER BY point.percentile)
-         FROM pricing_demand_curve_points AS point
-         WHERE point.catalog_item_id = curve.catalog_item_id
-           AND point.product_id = curve.product_id
-           AND point.version = curve.version
-       ), '[]'))
-     FROM unnest($1::text[], $2::text[]) WITH ORDINALITY
-       AS products(catalog_item_id, product_id, place)
-     CROSS JOIN LATERAL (
-       SELECT *
-       FROM pricing_demand_curve_versions
-       WHERE catalog_item_id = products.catalog_item_id
-         AND product_id = products.product_id
-         AND built_at <= $3::text::timestamptz
-         AND (superseded_at IS NULL OR superseded_at > $3::text::timestamptz)
-       ORDER BY version DESC
-       LIMIT 1
-     ) AS curve"#;
 
 /// `loadRepricingRoundInputsPage`: the round of each distinct product of a page of
 /// 500 at most, in the order the page first names them. `at` is a time of whole
@@ -262,6 +316,43 @@ pub async fn load(
     policy: &Policy,
     private: &Policies,
 ) -> Result<Vec<Loaded>, Error> {
+    let page = page(handler, products, at, policy, private, Listings::Assigned).await?;
+    Ok(page.into_iter().map(|(loaded, _)| loaded).collect())
+}
+
+/// `load` of the listings a candidate would price, with what Pricing Health reads of
+/// them (`includeHealth`). `Error::Handler` for a product whose curve the planner does
+/// not know, whether or not a rule reads it.
+pub async fn load_candidate(
+    handler: &Handler<'_>,
+    products: &[Product],
+    at: &str,
+    policy: &Policy,
+    private: &Policies,
+    candidate: &Candidate,
+) -> Result<Vec<(Loaded, Health)>, Error> {
+    let listings = Listings::Of(candidate);
+    page(handler, products, at, policy, private, listings).await
+}
+
+/// Which listings the rounds of a page are of.
+enum Listings<'a> {
+    /// Those that saved policies price.
+    Assigned,
+    /// Those that a candidate would price.
+    Of(&'a Candidate),
+    /// These, which nobody has created yet, with the product of each.
+    Proposed(Vec<(&'a Product, Value)>),
+}
+
+async fn page(
+    handler: &Handler<'_>,
+    products: &[Product],
+    at: &str,
+    policy: &Policy,
+    private: &Policies,
+    listings: Listings<'_>,
+) -> Result<Vec<(Loaded, Health)>, Error> {
     if products.len() > PAGE_PRODUCTS {
         return Err(Error::State);
     }
@@ -275,6 +366,7 @@ pub async fn load(
             "recentSales": [],
             "demandCurve": null,
         }),
+        health: Health::default(),
         refused: HashMap::new(),
         withheld: Vec::new(),
     };
@@ -283,12 +375,31 @@ pub async fn load(
     let (items, ids) = keys(&products);
     let since = before(at, policy.last_sold_fresh_for_days)?;
     let params: [&(dyn ToSql + Sync); 3] = [&items, &ids, &since];
-    for (input, sql, params) in [
-        ("listings", LISTINGS, &params[..2]),
+    let candidate = match &listings {
+        Listings::Of(candidate) => Some(*candidate),
+        _ => None,
+    };
+    let own: [&(dyn ToSql + Sync); 3] = [&items, &ids, &candidate.map(Candidate::json)];
+    let listings = match listings {
+        Listings::Assigned => Some(("listings", LISTINGS, &own[..2])),
+        Listings::Of(_) => Some(("listings", candidate::LISTINGS, &own[..])),
+        Listings::Proposed(proposed) => {
+            for (product, listing) in proposed {
+                let place = products.iter().position(|own| *own == product);
+                let draft = &mut drafts[place.ok_or(Error::State)?];
+                if let Some(all) = draft.json["listings"].as_array_mut() {
+                    all.push(listing);
+                }
+            }
+            None
+        }
+    };
+    let market = [
         ("competingAsks", ASKS, &params[..2]),
         ("marketEstimate", ESTIMATES, &params[..2]),
         ("recentSales", RECENT_SALES, &params[..]),
-    ] {
+    ];
+    for (input, sql, params) in listings.into_iter().chain(market) {
         for row in rows(handler, sql, params).await? {
             match &mut drafts[placed(&row)?].json[input] {
                 Value::Array(all) => all.push(column(&row, 1)?),
@@ -320,7 +431,11 @@ pub async fn load(
         listings.any(|listing| reads_demand_curve(&listing.rules))
     };
     let curved: Vec<_> = (0..rounds.len()).filter(reads_curve).collect();
-    if curved.is_empty() {
+    let served: Vec<_> = match candidate {
+        Some(_) => (0..rounds.len()).collect(),
+        None => curved.clone(),
+    };
+    if served.is_empty() {
         return Ok(loaded(rounds, drafts));
     }
     let asked: Vec<_> = curved.iter().map(|place| products[*place]).collect();
@@ -330,12 +445,20 @@ pub async fn load(
         draft["sellerMarketCurves"][&listing] = own.curve;
         draft["sellerMarketSources"][&listing] = own.source;
     }
+    let asked: Vec<_> = served.iter().map(|place| products[*place]).collect();
     let (items, ids) = keys(&asked);
-    for row in rows(handler, CURVES, &[&items, &ids, &at]).await? {
-        let place = curved[placed(&row)?];
+    for row in rows(handler, curves::SERVED, &[&items, &ids, &at]).await? {
+        let place = served[placed(&row)?];
         let curve = column(&row, 1)?;
-        if parse::<DemandCurve>(&curve).is_ok() {
-            drafts[place].json["demandCurve"] = curve;
+        let known = parse::<Document<DemandCurve>>(&curve);
+        if candidate.is_some() {
+            let own = known.as_ref().map_err(|_| Error::Handler)?;
+            drafts[place].health.curve = Some(own.clone());
+        }
+        if known.is_ok() {
+            if curved.contains(&place) {
+                drafts[place].json["demandCurve"] = curve;
+            }
             continue;
         }
         let listings = rounds[place].listings.iter();
@@ -380,7 +503,10 @@ pub async fn load(
     }
     // A page that needs no Economics does not wait for Commercial Terms.
     if !requests.is_empty() {
-        let resolved = resolve(handler, at, &requests).await?;
+        let resolved = match candidate {
+            Some(_) => resolve_now(handler, at, &requests).await?,
+            None => resolve(handler, at, &requests).await?,
+        };
         for ((place, index), resolution) in priced.into_iter().zip(resolved) {
             let resolution = match resolution {
                 Ok(resolution) => resolution,
@@ -395,6 +521,11 @@ pub async fn load(
             if let Some(revision) = draft.get_mut("economicsRevision") {
                 *revision = resolution.revision().into();
             }
+            if candidate.is_some() {
+                let listing_id = rounds[place].listings[index].listing_id.clone();
+                let health = &mut drafts[place].health;
+                health.economics.insert(listing_id, resolution);
+            }
         }
     }
     for place in curved {
@@ -404,11 +535,11 @@ pub async fn load(
     Ok(loaded(rounds, drafts))
 }
 
-fn loaded(rounds: Vec<Document<Round>>, drafts: Vec<Draft>) -> Vec<Loaded> {
+fn loaded(rounds: Vec<Document<Round>>, drafts: Vec<Draft>) -> Vec<(Loaded, Health)> {
     let all = rounds.into_iter().zip(drafts);
-    all.map(|(round, draft)| Loaded {
-        round,
-        withheld: draft.withheld,
+    all.map(|(round, draft)| {
+        let withheld = draft.withheld;
+        (Loaded { round, withheld }, draft.health)
     })
     .collect()
 }
@@ -425,7 +556,7 @@ pub(crate) fn known_rules(stored: &Value) -> Option<Value> {
 
 /// `resolveListingEconomics`: one unit of a listing, valued at the estimate when
 /// that is in its currency and at its own price otherwise.
-fn request(round: &Round, listing: &Listing, product: &Product, item: &str) -> Request {
+pub fn request(round: &Round, listing: &Listing, product: &Product, item: &str) -> Request {
     // A matched rule implies a denominated price.
     let code = listing.price_currency_code.as_deref().unwrap_or_default();
     let currency = js::trim(code).to_uppercase();

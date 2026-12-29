@@ -17,6 +17,7 @@ import {
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
+import { claimCertificatesInTransaction } from "./certificate-claim";
 
 export const STOCK_OWNER_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('owner_stream:' || $1::text, 0))";
 
@@ -161,6 +162,7 @@ export function createInventoryStockReservations(
 
   async function appendInTransaction(db: PgQueryable, inputs: readonly AppendToStreamInput[]) {
     await enroll(db, inputs);
+    await claimCertificatesInTransaction(db, store, inputs);
     const results = await store.appendToStreamsInTransaction(db, inputs);
     await markInboundApplied(db, inputs);
     return results;
@@ -168,6 +170,7 @@ export function createInventoryStockReservations(
 
   async function appendSingleInTransaction(db: PgQueryable, input: AppendToStreamInput) {
     await enroll(db, [input]);
+    await claimCertificatesInTransaction(db, store, [input]);
     const events = await store.appendToStreamInTransaction(db, input);
     await markInboundApplied(db, [input]);
     return events;

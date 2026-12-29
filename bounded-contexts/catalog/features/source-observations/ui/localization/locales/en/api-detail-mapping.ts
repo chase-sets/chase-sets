@@ -24,6 +24,11 @@ export const catalogSourceObservationsApiDetailMappingEnglishTranslations = {
   "catalog.features.sourceObservations.api.route.integration.job.invalid.action": "Unknown integration job action.",
   "catalog.features.sourceObservations.api.route.sync.run.busy":
     "Another request is starting this sync. Try again shortly.",
+  "catalog.features.sourceObservations.api.route.import.again.invalid": "importAgain must be true or false.",
+  "catalog.features.sourceObservations.api.route.import.again.credit.limit.required":
+    "Scrydex spends credits, and a sync of one set has no credit limit. It only skips Scrydex units that are already imported. Preview a scope sync batch to import them, or leave them out here.",
+  "catalog.features.sourceObservations.api.route.previewed.at.required":
+    "previewedAt is required to import again. Send the time the set was read.",
   "catalog.features.sourceObservations.api.route.integration.job.lifecycle.unsupported":
     "Integration job lifecycle command is not available for this job state.",
   "catalog.features.sourceObservations.api.route.integration.job.not.found": "Integration job was not found.",

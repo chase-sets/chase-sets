@@ -13,11 +13,13 @@
 //!
 //! Every form posts `multipart/form-data` (two carry photos), read with Corten's `Upload`; each
 //! photo goes to the evidence endpoint before the intake that cites it, as admin-web sends them.
+//! A form sent again after its answer was lost is looked up first, so its photos are not stored twice.
 //!
 //! The receipt time is drawn in the operator's time zone (`DrawZone::from(req.zone())`, UTC until
 //! the browser has said, and named by the field), read in the zone the form sends back
 //! (`FormZone`), and a time that cannot be read or comes without that zone is refused, as admin-web
-//! refuses one.
+//! refuses one. A refused form is drawn again with what was typed, its time in the zone it was
+//! typed in; a browser cannot send a chosen file back, so the page asks for the photos again.
 //!
 //! Departure from admin-web: the unidentified-package form shows once a facility is open, since
 //! without one the API refuses it.
@@ -29,7 +31,7 @@ use corten::{
     i18n::LocalDateTime,
     prelude::*,
 };
-use platform::receipt::Receipt;
+use platform::{printing::named, receipt::Receipt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -105,6 +107,9 @@ pub struct Shipment {
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]
 pub struct ExpectedItem {
     pub item_title: String,
+    /// The printing it was sold as, when its order keeps one.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub quantity: u64,
 }
 
@@ -128,10 +133,14 @@ impl Shipment {
         })
     }
 
-    /// The expected items, "title × quantity; ..." (admin-web's `expectedItemSummary`).
+    /// The expected items, "title, printing × quantity; ...".
     pub fn items(&self) -> Option<String> {
         (!self.expected_items.is_empty()).then(|| {
-            self.expected_items.iter().map(|i| format!("{} \u{d7} {}", i.item_title, i.quantity)).collect::<Vec<_>>().join("; ")
+            self.expected_items
+                .iter()
+                .map(|i| format!("{} \u{d7} {}", named(&i.item_title, i.card_variant.as_deref()), i.quantity))
+                .collect::<Vec<_>>()
+                .join("; ")
         })
     }
 
@@ -237,9 +246,10 @@ async fn station(
     let route = route.station;
     let result = route.result.as_deref().filter(|r| RESULTS.contains(r)).map(str::to_owned);
     let receipt = Receipt::from_param(route.after_write.as_deref());
-    draw(&req, &staff.viewer, &config, &headers, &route, receipt, None, result, StatusCode::OK).await
+    draw(&req, &staff.viewer, &config, &headers, &route, receipt, None, result, &IntakeForm::default(), StatusCode::OK).await
 }
 
+/// Draws the station; `typed` is the form that was refused, or a blank one.
 #[allow(clippy::too_many_arguments)]
 async fn draw(
     req: &Req,
@@ -250,6 +260,7 @@ async fn draw(
     receipt: Option<Receipt>,
     error: Option<String>,
     result: Option<String>,
+    typed: &IntakeForm,
     status: StatusCode,
 ) -> HtmlResult {
     let facility_id = route.facility_id.as_deref().unwrap_or_default().trim().to_owned();
@@ -262,7 +273,8 @@ async fn draw(
         metrics: Metrics::default(),
         resolved: None,
         expected_version: None,
-        form_token: new_id("rii"),
+        // A form drawn again keeps its key: its first send may have been saved.
+        form_token: typed.key().map_or_else(|| new_id("rii"), |key| format!("rii_{key}")),
         error,
         result,
         catching_up: false,
@@ -303,9 +315,8 @@ async fn draw(
         }
     }
     let (t, p): (Com, Pilot) = (req.t(), req.t());
-    // No time is drawn again after a refusal, so the forms are always drawn in the request's zone.
-    let zone = DrawZone::from(req.zone());
-    let view = html! { <views::IntakePage t={t} p={p} zone={&zone} screen={&screen} /> };
+    let zone = typed.zone.as_ref().map_or_else(|| DrawZone::from(req.zone()), DrawZone::from);
+    let view = html! { <views::IntakePage t={t} p={p} zone={&zone} screen={&screen} typed={typed} /> };
     req.screen_with_status(
         status,
         &screen,
@@ -347,6 +358,14 @@ pub struct IntakeForm {
     pub evidence: Files,
 }
 
+impl IntakeForm {
+    /// The ULID in the key the station gave this form (`rii_…`), or none when it is not one of its keys.
+    fn key(&self) -> Option<&str> {
+        let key = self.idempotency_key.trim().strip_prefix("rii_")?;
+        ulid::Ulid::from_string(key).ok().map(|_| key)
+    }
+}
+
 /// A photo the form sent.
 pub struct Photo {
     pub filename: String,
@@ -385,10 +404,14 @@ pub fn instant(form: &IntakeForm) -> Option<String> {
     Some(jiff::Timestamp::try_from(at).ok()?.to_string())
 }
 
-/// What the station says when an action is refused, and its status.
+/// What the station says when an action is refused, and its status. A conflict is a stale form unless
+/// the API says the package and the return do not match, in its own words.
 fn refusal(t: Com, error: &ApiError) -> (String, StatusCode) {
     match error.status() {
-        Some(StatusCode::CONFLICT) => (t.ri_route_stale().to_owned(), StatusCode::CONFLICT),
+        Some(StatusCode::CONFLICT) => {
+            let reason = error.refusal().filter(|_| error.code() == Some("reconciliation_conflict"));
+            (reason.unwrap_or(t.ri_route_stale()).to_owned(), StatusCode::CONFLICT)
+        }
         Some(status) if status.is_client_error() => {
             (error.refusal().unwrap_or(t.ri_route_failed()).to_owned(), StatusCode::UNPROCESSABLE_ENTITY)
         }
@@ -442,6 +465,25 @@ fn number_or_null(value: &str) -> Value {
     value.trim().parse::<f64>().ok().and_then(serde_json::Number::from_f64).map_or(Value::Null, Value::Number)
 }
 
+/// Whether the facility already lists `package`, the one this form names. A list that is behind or cannot
+/// be read says no: the form is then sent whole, and Fulfillment still records the package once.
+async fn recorded(caller: &ApiCaller<'_>, facility_id: &str, package: &str) -> bool {
+    let path = format!("{BASE}?facilityId={}", segment(facility_id));
+    let queue = caller.read::<Queue>(&path, CONTEXT).await;
+    queue.is_ok_and(|queue| queue.unidentified.iter().any(|item| item.unidentified_package_id == package))
+}
+
+/// Whether this very form already completed its intake, by the key the intake was saved with; no as in
+/// [`recorded`].
+async fn completed(caller: &ApiCaller<'_>, facility_id: &str, form: &IntakeForm) -> bool {
+    let key = form.idempotency_key.trim();
+    let shipment = segment(form.return_shipment_id.trim());
+    let path = format!("{BASE}/resolve?identifier={shipment}&facilityId={}", segment(facility_id));
+    let found = caller.read::<Resolution>(&path, CONTEXT).await;
+    let intake = found.ok().and_then(|found| found.shipment.facility_intake);
+    !key.is_empty() && intake.is_some_and(|intake| intake["idempotencyKey"] == key)
+}
+
 /// Runs an intent: its API calls and the result the station then reports.
 async fn run(
     caller: &ApiCaller<'_>,
@@ -464,6 +506,9 @@ async fn run(
     match form.intent.as_str() {
         "complete" => {
             let received_at = received_at()?;
+            if completed(caller, facility_id, form).await {
+                return Ok(("duplicate", None));
+            }
             let evidence = upload_photos(caller, t, facility_id, photos).await?;
             let ids: Vec<Value> = evidence.iter().map(|a| a["attachmentId"].clone()).collect();
             let quantity = form.quantity.trim().parse::<u64>().unwrap_or(1);
@@ -496,8 +541,16 @@ async fn run(
         }
         "unidentified" => {
             let received_at = received_at()?;
+            // The form's own key names the package, so a form sent again is the same package.
+            let package = form.key().map(|key| format!("urp_{key}"));
+            let again = match &package {
+                Some(package) => recorded(caller, facility_id, package).await,
+                None => false,
+            };
+            let photos = if again { Vec::new() } else { photos };
             let evidence = upload_photos(caller, t, facility_id, photos).await?;
             let body = json!({
+                "unidentifiedPackageId": package,
                 "facilityId": facility_id,
                 "stationId": form.station_id.trim(),
                 "receivedAt": received_at,
@@ -548,13 +601,19 @@ async fn act(
 ) -> HtmlResult {
     let (t, p): (Com, Pilot) = (req.t(), req.t());
     let route = route.station;
-    let refused = |message: String, status: StatusCode| {
-        draw(&req, &staff.viewer, &config, &headers, &route, None, Some(message), None, status)
+    let refused = |typed: IntakeForm, message: String, status: StatusCode| {
+        let (req, viewer, config, headers, route) = (&req, &staff.viewer, &config, &headers, &route);
+        async move { draw(req, viewer, config, headers, route, None, Some(message), None, &typed, status).await }
     };
     let (form, photos) = match read(upload).await {
         Ok((form, Some(photos))) => (form, photos),
-        Ok((_, None)) | Err(UploadError::TooLarge { .. }) => {
-            return refused(p.check_evidence_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
+        Ok((form, None)) => {
+            return refused(form, p.check_evidence_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
+        }
+        // Past the whole form's limit Corten gives back none of it, not even the fields before the photos.
+        Err(UploadError::TooLarge { .. }) => {
+            let blank = IntakeForm::default();
+            return refused(blank, p.intake_too_large().to_owned(), StatusCode::PAYLOAD_TOO_LARGE).await;
         }
         Err(other) => return Err(other.into()),
     };
@@ -573,7 +632,7 @@ async fn act(
             req.redirect(&to)
         }
         Err(Stop::SignIn) => sign_in(&req),
-        Err(Stop::Refused(message, status)) => refused(message, status).await,
+        Err(Stop::Refused(message, status)) => refused(form, message, status).await,
     }
 }
 

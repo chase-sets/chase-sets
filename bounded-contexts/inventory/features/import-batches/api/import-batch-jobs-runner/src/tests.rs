@@ -10,6 +10,7 @@ use std::collections::HashSet;
 mod commits;
 mod plans;
 mod rows;
+mod slabs;
 
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const SNAPSHOT: &str = include_str!("../../safe-snapshot.ts");
@@ -61,7 +62,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "function rowIdForBatchRow",
             "export function indexInventoryImportCommitRows",
-            0xb1e2_e9c5_1774_5c04,
+            0xc0ec_7d44_99a2_8af7,
         ),
         (
             RUNTIME,
@@ -73,7 +74,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function ensureCreateBatchHeader",
             "function assertMatchingCreateJob",
-            0xba3f_7949_0b5d_6c87,
+            0x062c_bf7c_64aa_945d,
         ),
         (
             RUNTIME,
@@ -91,7 +92,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function processNextCreateBatchWorkUnit",
             "class InventoryImportBatchClaimLostError",
-            0x7269_3ecc_8931_f7d3,
+            0x4f18_b19b_5c28_78cd,
         ),
         (
             RUNTIME,
@@ -109,7 +110,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "const valueKeys",
             "export type InventoryImportSnapshotInput",
-            0x88c1_71e3_7a1d_79ed,
+            0x9427_fe7f_74d9_6503,
         ),
         (
             SNAPSHOT,
@@ -209,7 +210,7 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0x37cc_98b8_e33b_8b15,
         ),
-        (SELECTION, "", "", 0xa694_3a28_e5b9_0ad0),
+        (SELECTION, "", "", 0xcd15_0737_7667_b6ad),
         (GTIN, "", "", 0x2756_d13d_e7b1_526e),
     ];
     unchanged(&pins);
@@ -250,6 +251,8 @@ fn a_query_is_the_incumbent_one() {
         (RUNTIME, batch::KEPT),
         (RUNTIME, store.as_str()),
         (RUNTIME, create::UNITS),
+        (RUNTIME, create::LEFT),
+        (RUNTIME, batch::COUNTED),
         (SNAPSHOT, source::HEADER),
         (MAPPINGS, mapped),
         (LEDGER, cutover::HOLDINGS),

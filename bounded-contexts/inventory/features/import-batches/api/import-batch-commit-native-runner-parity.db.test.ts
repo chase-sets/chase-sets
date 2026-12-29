@@ -240,10 +240,11 @@ const gradable = {
   ),
 };
 
+const slab = { "option:Form": "Graded", "option:Grading Company": "PSA", "option:Grade": "10" };
+
 /** What a new item can be of, and what can be known of how its seller got it. */
 async function products({ insert, onBoth, checked, askCommit, commits, both, says }: Jobs) {
   await insert("inventory_catalog_items", { catalog_item_id: "cat_graded", title: "cat_graded", ...gradable });
-  const slab = { "option:Form": "Graded", "option:Grading Company": "PSA", "option:Grade": "10" };
   const of = (catalogItemId: string, given: Values) => at("loc_main", "3", { catalogItemId, ...given });
   const [commit] = await commits(
     own(
@@ -392,6 +393,9 @@ const weighed: Readonly<Record<string, Weighed>> = {
   "a row that no entry has enough for": { had: [2, 5], file: adds(-4) },
   "a row that takes more than there are": { had: [2, 5], file: adds(-8) },
   "a row that takes one held": { had: [5], file: adds(-3), then: ({ hold }) => hold(4) },
+  "a row that makes the most there can be": { had: [2_147_483_640], file: adds(7) },
+  "a row that passes the most there can be": { had: [2_147_483_640], file: adds(8) },
+  "a row that passes it since": { had: [2_147_483_640], file: adds(5), then: ({ count }) => count(5) },
   "cards of nothing": { file: slabs("replace", [1, "101"], [1, "102"]) },
   "cards, with an entry since": { file: slabs("replace", [1, "101"], [1, "102"]), then: ({ more }) => more(1) },
   "a card that joins no entry": { had: [2], file: slabs("add", [1, "101"]) },
@@ -517,6 +521,243 @@ async function weighing(jobs: Jobs) {
       );
     await unstocked();
   }
+}
+
+/** A sold-out card that a file adds one of, and who else may have its certificate. */
+type Certified = Readonly<{
+  number: string | null;
+  /** How many of it are left. */
+  left?: number;
+  /** Another item, of which there is one. */
+  other?: Readonly<{ certificationNumber?: string | null; gradingCompany?: string; accountId?: string }>;
+  /** Who took the certificate last, if anyone did since that is recorded. */
+  holder?: "itself" | "other" | "nothing";
+  /** What becomes of the other that the seller's list does not see. */
+  since?: "sold" | "a gap in its history";
+  unlisted?: boolean;
+}>;
+const certified: Readonly<Record<string, Certified>> = {
+  "no other has it": { number: "1001" },
+  "it took it before": { number: "1002", holder: "itself" },
+  "its holder never was": { number: "1003", holder: "nothing" },
+  "it has no number": { number: null, other: {} },
+  "its number names no card": { number: "N/A", other: {} },
+  "its number is all noughts": { number: "000", other: {} },
+  "it is not sold out": { number: "1004", left: 1, other: {} },
+  "another has it": { number: "1005", other: {} },
+  "another that took it, unlisted": { number: "1006", other: {}, holder: "other", unlisted: true },
+  "another, written otherwise": { number: "ab 1007", other: { certificationNumber: "#\uff21B1007" } },
+  "another company's": { number: "1008", other: { gradingCompany: "BGS" } },
+  "another seller's": { number: "1009", other: { accountId: "acc_other" } },
+  "another that sold since": { number: "1010", other: {}, holder: "other", since: "sold" },
+  "another that nobody can read": { number: "1011", other: {}, since: "a gap in its history" },
+};
+const psa = (certificationNumber: string | null) => ({
+  ...{ gradingCompany: "PSA", grade: "10", certificationNumber, population: null, conditionDescriptors: [] },
+});
+
+/** A card comes back into stock only while no other item in stock has its certificate. */
+async function certificates(jobs: Jobs) {
+  const { native, inc, onBoth, insert, entry, recount, caughtUp, shelf, commits, both, note, lines, unstocked } = jobs;
+  const { ts, start, probe, drain, addOne, otherControl, hinder, unhinder, until, asleep, busy, parity } = jobs;
+  const one = (place: string) => at(place, "1", { catalogItemId: "cat_ten", ...slab });
+  /** A card of which there are so many left, alone at its shelf. */
+  const card = async (id: string, number: string | null, left = 0) => {
+    await entry(`inv_${id}`, `loc_${id}`, 1, { ...graded, gradedCard: psa(number) });
+    if (left !== 1) await recount(`inv_${id}`, left - 1, [native, inc]);
+  };
+  const took = (company: string, certificate: string, itemId: string) =>
+    insert("inventory_certificate_holders", {
+      ...{ account_id: SELLER, grading_company: company, certificate, item_id: itemId },
+    });
+  const stocks = (place: string) =>
+    lines(`SELECT sum(COALESCE(e.payload->>'totalQuantity',e.payload->>'quantityDelta')::int) AS line
+      FROM event_store_events made JOIN event_store_events e USING (stream_id)
+      WHERE made.event_type='inventory.item.created' AND made.payload->>'storageLocationId'='${place}'
+        AND made.payload->>'catalogItemId'='cat_ten' GROUP BY made.stream_id`);
+  const holders = () =>
+    lines(
+      "SELECT certificate||' '||item_id AS line FROM inventory_certificate_holders ORDER BY certificate COLLATE \"C\"",
+    );
+
+  const whats = Object.entries(certified);
+  for (const [i, [, { number, left, other, holder }]] of whats.entries()) {
+    await shelf(`loc_t_${i}`);
+    await card(`t_${i}`, number, left);
+    if (other) {
+      const { accountId = SELLER, ...given } = other;
+      await entry(`inv_t_${i}_other`, "loc_main", 1, {
+        ...graded,
+        accountId,
+        gradedCard: { ...psa(number), ...given },
+      });
+    }
+    const by = { itself: `inv_t_${i}`, other: `inv_t_${i}_other`, nothing: "inv_never" };
+    if (holder) await took("PSA", String(number), by[holder]);
+  }
+  await caughtUp();
+  for (const [i, [, { since, unlisted }]] of whats.entries()) {
+    const other = `inv_t_${i}_other`;
+    if (unlisted) await onBoth("UPDATE inventory_items SET total_quantity=0 WHERE item_id=$1", [other]);
+    if (since) await recount(other, -1, [native, inc]);
+    if (since === "a gap in its history") {
+      await recount(other, 1, [native, inc]);
+      await onBoth(`DELETE FROM event_store_events WHERE stream_id='inventory.item-${other}' AND stream_version=2`);
+    }
+  }
+  // The other row of each file is stocked whatever becomes of the card.
+  const asked = await commits(...whats.map((_, i) => own(one(`loc_t_${i}`), at(`loc_t_${i}`, "1"))));
+  await both("t-raised");
+  for (const [i, [what]] of whats.entries())
+    note(`t-${what}`, await lines(refusals(asked[i]!)), await stocks(`loc_t_${i}`));
+  note("t-taken", await holders());
+  await unstocked();
+
+  for (const id of ["one", "two"]) await shelf(`loc_${id}`);
+  /** Two sold-out cards of one certificate. */
+  const twins = async () => {
+    for (const id of ["one", "two"]) await card(id, "2001");
+    await caughtUp();
+  };
+  const became = async (tag: string, ...files: Asked[]) => {
+    for (const file of files) note(`${tag}-says`, await lines(refusals(file)));
+    note(`${tag}-stock`, await stocks("loc_one"), await stocks("loc_two"), await holders());
+  };
+  await twins();
+  const [together] = await commits(own(one("loc_one"), one("loc_two")));
+  await both("t-one-file");
+  await became("t-one-file", together);
+  await unstocked();
+
+  // Two imports at once. However many workers there are, one row is put into stock at a time.
+  await twins();
+  const files = await commits(own(one("loc_one")), own(one("loc_two")));
+  // Each finds nothing while the other has it, so what both leave is worked after them.
+  await Promise.all([start().receipt(), ts(native, otherControl, { worker: "other-worker" })]);
+  await drain();
+  await ts();
+  await parity(false);
+  await became("t-two-files", ...files);
+  await unstocked();
+
+  // Its seller adds the first card while a pass adds the second, and the later one waits.
+  for (const first of ["the seller", "the pass"]) {
+    await twins();
+    const [commit] = await commits(own(one("loc_two")));
+    await hinder("event_store_events", "PERFORM pg_sleep(1)");
+    const add = (db = native) =>
+      addOne(db, "inv_one").then(
+        () => "added",
+        (error: Error) => error.message,
+      );
+    const [ahead, behind] = first === "the seller" ? [add, probe] : [probe, add];
+    const earlier = ahead();
+    await until("the earlier one's event", asleep);
+    const later = behind();
+    await until("the later one's wait", () => busy("wait_event_type='Lock'"));
+    note(`t-${first}-first`, await earlier, await later);
+    await unhinder();
+    if (first === "the seller") note(`t-${first}-first-too`, await add(inc), await drain(), await ts());
+    else note(`t-${first}-first-too`, await drain(), await ts(), await add(inc));
+    await parity(false);
+    await became(`t-${first}-first`, commit);
+    await unstocked();
+  }
+}
+
+/** A card whose row is stored with a grader and a number, and what its seller has. */
+type Named = Readonly<{
+  card?: readonly [ebayGrader: string, ebayCertificate: string];
+  /** The row doesn't say that it names one card, without which the two count for nothing. */
+  unsaid?: boolean;
+  quantityMode?: "add" | "replace";
+  /** The certificate of another item in stock. */
+  other?: string;
+  /** The certificate of an entry of its shelf that is sold out, if it has one. */
+  emptied?: string | null;
+}>;
+const named: Readonly<Record<string, Named>> = {
+  "a card": { card: ["PSA", "5001"] },
+  "a card, written otherwise": { card: ["Professional Sports Authenticator (PSA)", " #\uff15\uff10 02 "] },
+  "another company's": { card: ["BGS", "5003"] },
+  "no card's number": { card: ["PSA", "N/A"] },
+  "a row that says no card": { card: ["PSA", "5005"], unsaid: true },
+  "one in stock already": { card: ["psa", "5006"], other: "5006" },
+  "one counted": { card: ["PSA", "5007"], quantityMode: "replace" },
+  "one counted, of a sold-out entry": { card: ["PSA", "5008"], quantityMode: "replace", emptied: null },
+  "one counted, of a sold-out card": { card: ["PSA", "5009"], quantityMode: "replace", emptied: "5009" },
+  "one counted without its number, of a sold-out entry": { quantityMode: "replace", emptied: null },
+};
+
+/** An item that an import makes of a card keeps the number of the card, and is that card. */
+async function numbers(jobs: Jobs) {
+  const { native, inc, onBoth, entry, recount, caughtUp, shelf, checked, askCommit, itemAt, both, note, lines } = jobs;
+  const { unstocked } = jobs;
+  /** Each file's rows are stored as a release that keeps the two stores them. */
+  const commit = async (asking: readonly (readonly [CreateRequest, Named["card"]])[]) => {
+    const files = await checked(asking.map(([request]) => request));
+    const asked: Asked[] = [];
+    for (const [i, [, card]] of asking.entries()) {
+      const stored = card && JSON.stringify({ ebayGrader: card[0], ebayCertificate: card[1] });
+      const { batch } = files[i]!;
+      if (stored)
+        await onBoth("UPDATE inventory_import_batch_rows SET raw_row=raw_row||$2::text::jsonb WHERE batch_id=$1", [
+          batch,
+          stored,
+        ]);
+      asked.push(await askCommit(files[i]!));
+    }
+    return asked;
+  };
+  const became = async (what: string, { batch }: Asked, place: string) =>
+    note(
+      `u-${what}`,
+      await lines(`SELECT concat_ws(' ',status,validation_errors->>0) AS line FROM inventory_import_batch_rows
+          WHERE batch_id='${batch}' ORDER BY row_number`),
+      await lines(`SELECT concat_ws(' ',sum(COALESCE(e.payload->>'totalQuantity',e.payload->>'quantityDelta')::int),
+            COALESCE(made.payload#>>'{gradedCard,certificationNumber}','unnumbered')) AS line
+          FROM event_store_events made JOIN event_store_events e USING (stream_id)
+          WHERE made.event_type='inventory.item.created' AND made.payload->>'storageLocationId'='${place}'
+          GROUP BY made.global_position,made.payload ORDER BY made.global_position`),
+    );
+  const whats = Object.entries(named);
+  const places = whats.map((_, i) => `loc_u_${i}`);
+  for (const [i, [, { other, emptied }]] of whats.entries()) {
+    await shelf(places[i]!);
+    if (other) await entry(`inv_u_${i}_other`, "loc_main", 1, { ...graded, gradedCard: psa(other) });
+    if (emptied === undefined) continue;
+    await entry(`inv_u_${i}`, places[i]!, 1, { ...graded, gradedCard: psa(emptied) });
+    await recount(`inv_u_${i}`, -1, [native, inc]);
+  }
+  await caughtUp();
+  const asked = await commit(
+    whats.map(([, { card, unsaid, quantityMode = "add" }], i) => [
+      slabs(quantityMode, unsaid ? [1] : [1, "1"])(places[i]!),
+      card,
+    ]),
+  );
+  await both("u-named");
+  for (const [i, [what]] of whats.entries()) await became(what, asked[i]!, places[i]!);
+  note("u-taken", await lines("SELECT certificate AS line FROM inventory_certificate_holders ORDER BY 1"));
+  await unstocked();
+
+  // Cards that an import made and that are sold, before the seller's list has either.
+  const sold = { numbered: "6001", unnumbered: undefined } as const;
+  for (const what of Object.keys(sold)) await shelf(`loc_u_${what}`);
+  await commit(
+    Object.entries(sold).map(([what, number]) => [
+      slabs("add", [1, "1"])(`loc_u_${what}`),
+      number && (["PSA", number] as const),
+    ]),
+  );
+  await both("u-made");
+  for (const what of Object.keys(sold)) await recount(await itemAt(`loc_u_${what}`), -1, [native, inc]);
+  const counted = await commit(
+    Object.keys(sold).map((what) => [slabs("replace", [1])(`loc_u_${what}`), undefined] as const),
+  );
+  await both("u-counted");
+  for (const [i, what] of Object.keys(sold).entries())
+    await became(`one more of a sold card that is ${what}`, counted[i]!, `loc_u_${what}`);
 }
 
 /** What the events of an item can be that are not a history of the seller's stock. */
@@ -1022,7 +1263,20 @@ async function mixed(jobs: Jobs) {
 }
 
 const cases: Readonly<Record<string, (jobs: Jobs) => Promise<void>>> = {
-  ...{ sources, products, quantities, held, weighing, doubted, illegible, changed, again, repriced },
+  ...{
+    sources,
+    products,
+    quantities,
+    held,
+    weighing,
+    doubted,
+    certificates,
+    numbers,
+    illegible,
+    changed,
+    again,
+    repriced,
+  },
   ...{ interrupted, cut, leftovers, handover, refused, raced, heard, undelivered, mixed },
 };
 
@@ -1073,7 +1327,7 @@ const RECEIPTS: string[] = [
   "d-taken-says=completed completed 1/1 attempt 0 Commit completed. (1 skipped attempt 1 rejected) | one that is held, a count below those held, one that is held since, one more than there are, one of none",
   "d-taken-says=completed completed 1/1 attempt 0 Commit completed. (1 completed attempt 1 committed) | all that are free, all there are",
   "d-taken-stock=3 cat_sealed:: loc_back; 0 cat_sealed:: loc_bare; 5 cat_sealed:: loc_main; 5 cat_sealed:: loc_shelf; 5 cat_sealed:: loc_twin_1; 5 cat_sealed:: loc_twin_2",
-  "q-seen=ran 64 64 36 0 | processed 64",
+  "q-seen=ran 68 68 38 0 | processed 68",
   "q-seen-rows that add up=2 committed; 3 committed | 5",
   "q-seen-rows that add up to two entries=2 committed; 3 committed | 3; 2",
   "q-seen-a row that two entries add up to since=2 committed | 5; 2",
@@ -1093,6 +1347,9 @@ const RECEIPTS: string[] = [
   "q-seen-a row that no entry has enough for=2 rejected You have more than one stock entry for this item at this location, and no single one has enough for this row to take away | 2; 5",
   "q-seen-a row that takes more than there are=2 rejected This row takes away more than you have at this location | 2; 5",
   "q-seen-a row that takes one held=2 rejected 4 of this item are held, for example for an order, so stock can't go below 4 | 5",
+  "q-seen-a row that makes the most there can be=2 committed | 2147483647",
+  "q-seen-a row that passes the most there can be=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483640",
+  "q-seen-a row that passes it since=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483645",
   "q-seen-cards of nothing=2 committed; 3 committed | 1; 1",
   "q-seen-cards, with an entry since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 1",
   "q-seen-a card that joins no entry=2 committed | 2; 1",
@@ -1107,7 +1364,7 @@ const RECEIPTS: string[] = [
   "q-seen-a certificate missing, one more since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 3",
   "q-seen-no certificates=2 rejected Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are; 3 rejected Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are | 0",
   "q-seen-no certificates, one more since=2 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are; 3 rejected Rows 2 and 3 are graded cards of the same item, and they don't add up to the stock you have, so they can't be imported as they are | 3",
-  "q-behind=ran 69 69 48 0 | processed 69",
+  "q-behind=ran 73 73 50 0 | processed 73",
   "q-behind-rows that add up=2 committed; 3 committed | 5",
   "q-behind-rows that add up to two entries=2 committed; 3 committed | 3; 2",
   "q-behind-a row that two entries add up to since=2 committed | 7; 2",
@@ -1127,6 +1384,9 @@ const RECEIPTS: string[] = [
   "q-behind-a row that no entry has enough for=2 rejected You have more than one stock entry for this item at this location, and no single one has enough for this row to take away | 2; 5",
   "q-behind-a row that takes more than there are=2 rejected This row takes away more than you have at this location | 2; 5",
   "q-behind-a row that takes one held=2 rejected 4 of this item are held, for example for an order, so stock can't go below 4 | 5",
+  "q-behind-a row that makes the most there can be=2 committed | 2147483647",
+  "q-behind-a row that passes the most there can be=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483640",
+  "q-behind-a row that passes it since=2 rejected This row would bring this item above 2,147,483,647, the most we can record | 2147483645",
   "q-behind-cards of nothing=2 committed; 3 committed | 1; 1",
   "q-behind-cards, with an entry since=2 committed; 3 committed | 1; 1; 1",
   "q-behind-a card that joins no entry=2 committed | 2; 1",
@@ -1151,6 +1411,52 @@ const RECEIPTS: string[] = [
   "s-no card, of an entry of several=2 rejected This row is one graded card, but your stock entry holds more than one",
   "s-one that is held=2 accepted",
   "s-a row more, of its own=2 rejected Rows 2 and 3 set the stock of the same item at the same location, so they can't be imported as they are; 3 rejected Rows 2 and 3 set the stock of the same item at the same location, so they can't be imported as they are; 4 accepted",
+  "t-raised=ran 28 28 24 0 | processed 28",
+  "t-no other has it=2 committed; 3 committed | 1",
+  "t-it took it before=2 committed; 3 committed | 1",
+  "t-its holder never was=2 committed; 3 committed | 1",
+  "t-it has no number=2 committed; 3 committed | 1",
+  "t-its number names no card=2 committed; 3 committed | 1",
+  "t-its number is all noughts=2 committed; 3 committed | 1",
+  "t-it is not sold out=2 committed; 3 committed | 2",
+  "t-another has it=2 rejected PSA certification number 1005 is already in your inventory; 3 committed | 0",
+  "t-another that took it, unlisted=2 rejected PSA certification number 1006 is already in your inventory; 3 committed | 0",
+  "t-another, written otherwise=2 rejected PSA certification number ab 1007 is already in your inventory; 3 committed | 0",
+  "t-another company's=2 committed; 3 committed | 1",
+  "t-another seller's=2 committed; 3 committed | 1",
+  "t-another that sold since=2 committed; 3 committed | 1",
+  "t-another that nobody can read=2 rejected Another item has this certification number and we can't read its stock history, so this one can't come into stock; 3 committed | 0",
+  "t-taken=1001 inv_t_0; 1002 inv_t_1; 1003 inv_t_2; 1006 inv_t_8_other; 1008 inv_t_10; 1009 inv_t_11; 1010 inv_t_12",
+  "t-one-file=ran 2 2 1 0 | processed 2",
+  "t-one-file-says=2 committed; 3 rejected PSA certification number 2001 is already in your inventory",
+  "t-one-file-stock=1 | 0 | 2001 inv_one",
+  "t-two-files-says=2 committed",
+  "t-two-files-says=2 rejected PSA certification number 2001 is already in your inventory",
+  "t-two-files-stock=1 | 0 | 2001 inv_one",
+  "t-the seller-first=added | ran 1 1 0 0",
+  "t-the seller-first-too=added | ran 0 0 0 0 | processed 1",
+  "t-the seller-first-says=2 rejected PSA certification number 2001 is already in your inventory",
+  "t-the seller-first-stock=1 | 0 | 2001 inv_one",
+  "t-the pass-first=ran 1 1 1 0 | PSA certification number 2001 is already in your inventory.",
+  "t-the pass-first-too=ran 0 0 0 0 | processed 1 | PSA certification number 2001 is already in your inventory.",
+  "t-the pass-first-says=2 committed",
+  "t-the pass-first-stock=0 | 1 | 2001 inv_two",
+  "u-named=ran 19 19 18 0 | processed 19",
+  "u-a card=committed | 1 5001",
+  "u-a card, written otherwise=committed | 1 5002",
+  "u-another company's=committed | 1 unnumbered",
+  "u-no card's number=committed | 1 unnumbered",
+  "u-a row that says no card=committed | 1 unnumbered",
+  "u-one in stock already=rejected PSA certification number 5006 is already in your inventory. This row was not imported, and nothing was added for it. | ",
+  "u-one counted=committed | 1 5007",
+  "u-one counted, of a sold-out entry=committed | 0 unnumbered; 1 5008",
+  "u-one counted, of a sold-out card=committed | 0 5009; 1 5009",
+  "u-one counted without its number, of a sold-out entry=committed | 1 unnumbered",
+  "u-taken=5001; 5002; 5007; 5008; 5009",
+  "u-made=ran 4 4 4 0 | processed 4",
+  "u-counted=ran 4 4 4 0 | processed 4",
+  "u-one more of a sold card that is numbered=committed | 0 6001; 1 unnumbered",
+  "u-one more of a sold card that is unnumbered=committed | 1 unnumbered",
   "r-seen-an event of a later release=ran 2 2 1 0 | processed 2",
   "r-seen-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",
   "r-seen-an event of a later release-says=1 completed attempt 1 committed; 1 skipped attempt 1 rejected",

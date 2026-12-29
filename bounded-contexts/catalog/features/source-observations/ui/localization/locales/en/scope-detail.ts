@@ -34,6 +34,8 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.failure.unknown":
     "No error details were recorded.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.none": "None",
+  "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.catalogItems.pending":
+    "Listed when the job ends.",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.nextPage": "Older completed jobs",
   "catalog.features.sourceObservations.ui.scopeDetail.candidateReviewJobs.firstPage": "Newest completed jobs",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.title": "Scope journey",
@@ -46,6 +48,8 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.conflict": "Needs review",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.projectionLag": "Sync lagging",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.status.ready": "Ready to promote",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.status.complete": "Complete",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.status.noCandidates": "No candidates yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.empty.title": "No coverage yet",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.empty.description":
     "This scope has no language editions recorded yet. Run a sync to observe its first coverage.",
@@ -59,15 +63,28 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.conflict.title": "Candidates need review",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.conflict.description":
     "Pending set-equivalent candidates are waiting in the language-editions section below before this scope can promote.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.blockedCandidates":
+    "Candidates that can't be promoted until their conflicts are settled: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.blockedCandidates.link": "Show blocked candidates",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.staleCandidates":
+    "Candidates whose source data changed since they were matched. Import this scope again to refresh them: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.readyCandidates":
+    "Candidates ready to promote: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.projectionLag.title": "Sync is lagging",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.projectionLag.description":
     "This scope's projection has not advanced recently. Run a sync to refresh its coverage before promoting.",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.ready.title": "This scope is ready to promote",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.ready.description":
     "Coverage is fresh with no pending candidates, so this scope can promote draft Catalog Items.",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.complete.title": "This scope is complete",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.complete.description":
+    "No candidate is waiting for review or promotion. Candidates promoted: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.title": "Nothing imported yet",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.banner.noCandidates.description":
+    "This scope has no candidates to review or promote. Run an import to bring them in.",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.editions": "Editions",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.linked": "Linked",
-  "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.pending": "Pending candidates",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stat.pending": "Language links to review",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.coverage.label": "Coverage",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.coverage.description":
     "Known language editions: {count}",
@@ -81,12 +98,22 @@ export const catalogSourceObservationsScopeDetailEnglishTranslations = {
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.label": "Candidate review",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.clear":
     "No pending candidates",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.none": "No candidates yet",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.done":
+    "Nothing waits for review",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.blocked": "Blocked: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.ready":
+    "Ready to promote: {count}",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.stale":
+    "Need a new import: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.candidates.description.pending":
-    "Pending candidates: {count}",
+    "Language links to review: {count}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.label": "Promotion",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.live": "Catalog Items live",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.unpublished":
     "Not yet promoted",
+  "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.progress":
+    "Promoted: {promoted} of {total}",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.deprecated": "Deprecated",
   "catalog.features.sourceObservations.ui.scopeDetail.journey.stage.promotion.description.archived": "Archived",
 } as const;

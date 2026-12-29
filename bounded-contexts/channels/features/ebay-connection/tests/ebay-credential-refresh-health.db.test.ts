@@ -243,7 +243,7 @@ describe("ebay-credential-refresh paused completion", () => {
     transition: "activated" | "paused" | "resumed",
     accountId = f.owner,
   ) {
-    await r.eventStore.appendToStream({
+    await r.history.appendToStream({
       streamId: `channels.connection-${connectionId}`,
       expectedVersion: "any",
       events: [

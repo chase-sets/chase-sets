@@ -7,17 +7,28 @@ publish = false
 
 [dependencies]
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
 chase-sets-catalog-api = { path = "../../../bounded-contexts/catalog/support/authoring-support/catalog-api" }
+chase-sets-channels-api = { path = "../../../bounded-contexts/channels/features/connections/api/channels-api" }
 chase-sets-checkout-api = { path = "../../../bounded-contexts/checkout/features/sessions/api/checkout-api" }
 chase-sets-collections-api = { path = "../../../bounded-contexts/collections/features/saved-lists/api/collections-api" }
+chase-sets-commercial-terms-api = { path = "../../../bounded-contexts/commercial-terms/features/home/api/commercial-terms-api" }
+chase-sets-customer-feedback-api = { path = "../../../bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api" }
 chase-sets-discovery-api = { path = "../../../bounded-contexts/discovery/features/item-detail/api/discovery-api" }
 chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-fulfillment-api = { path = "../../../bounded-contexts/fulfillment/features/shipments/api/fulfillment-api" }
+chase-sets-identity-api = { path = "../../../bounded-contexts/identity/features/accounts/api/identity-api" }
+chase-sets-inventory-api = { path = "../../../bounded-contexts/inventory/features/inventory-items/api/inventory-api" }
+chase-sets-marketplace-api = { path = "../../../bounded-contexts/marketplace/features/listings/api/marketplace-api" }
 chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications/features/notification-center/api/notifications-api" }
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
 chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/orders/api/ordering-api" }
 chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api" }
+chase-sets-platform-operations-api = { path = "../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api" }
+chase-sets-pricing-api = { path = "../../../bounded-contexts/pricing/features/repricing-policies/api/pricing-api" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-public-presence-api = { path = "../../../bounded-contexts/public-presence/support/runtime-support/public-presence-api" }
 chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/features/payouts/api/settlement-api" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.

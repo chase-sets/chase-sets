@@ -1,74 +1,20 @@
 {
-  "grants": [
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Configure staging Kubernetes context#4",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Resolve staging smoke domains#8",
-      "secretName": "SPACES_ACCESS_ID",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Resolve staging smoke domains#8",
-      "secretName": "SPACES_SECRET_KEY",
-      "purpose": "spaces-evidence"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Run staging bootstrap hook drill#9",
-      "secretName": "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Run staging bootstrap hook drill#9",
-      "secretName": "FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Run staging bootstrap hook drill#9",
-      "secretName": "GOOGLE_SOCIAL_LOGIN_CLIENT_ID",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Run staging bootstrap hook drill#9",
-      "secretName": "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Run staging bootstrap hook drill#9",
-      "secretName": "PLATFORM_ADMIN_EMAIL",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "name:Run staging bootstrap hook drill#9",
-      "secretName": "PLATFORM_ADMIN_PASSWORD",
-      "purpose": "application-runtime"
-    },
-    {
-      "file": ".github/workflows/platform-staging-bootstrap-hook-drill.yml",
-      "jobId": "staging-bootstrap-hook-drill",
-      "stepAnchor": "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-      "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
-      "purpose": "digitalocean-ops"
-    }
-  ]
+  "uses:digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Configure staging Kubernetes context": {
+    "DIGITALOCEAN_ACCESS_TOKEN": "digitalocean-ops"
+  },
+  "name:Resolve staging smoke domains": {
+    "SPACES_ACCESS_ID": "spaces-evidence",
+    "SPACES_SECRET_KEY": "spaces-evidence"
+  },
+  "name:Run staging bootstrap hook drill": {
+    "FACEBOOK_SOCIAL_LOGIN_CLIENT_ID": "application-runtime",
+    "FACEBOOK_SOCIAL_LOGIN_CLIENT_SECRET": "application-runtime",
+    "GOOGLE_SOCIAL_LOGIN_CLIENT_ID": "application-runtime",
+    "GOOGLE_SOCIAL_LOGIN_CLIENT_SECRET": "application-runtime",
+    "PLATFORM_ADMIN_EMAIL": "application-runtime",
+    "PLATFORM_ADMIN_PASSWORD": "application-runtime"
+  }
 }

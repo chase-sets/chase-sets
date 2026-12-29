@@ -22,6 +22,7 @@ fn item(rules: Value, order: Value) -> Item {
         fields: json!([null, { "fieldId": "count", "value": 1 }, { "fieldId": "form", "value": "box" }]),
         rules,
         order,
+        applicability: json!([]),
     }
 }
 
@@ -176,13 +177,19 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "const catalogProductRowSql",
             "",
-            0xabc4_d6e8_ab7d_9324,
+            0x6beb_2ddf_6f43_37d1,
         ),
         (
             publication,
             "const publicationPayloadBudgetBytes",
             "",
             0x4539_6f12_3534_813a,
+        ),
+        (
+            queries,
+            "export const optionApplicabilitySql",
+            "export async function listProductMeasureProfiles(",
+            0x42c9_994e_e505_7d6a,
         ),
         (
             queries,
@@ -263,6 +270,94 @@ fn a_blueprint_names_every_product_its_rules_allow() {
     ] {
         assert_eq!(ids(rules, order).unwrap(), [expected]);
     }
+}
+
+#[test]
+fn an_option_that_does_not_apply_to_the_rest_of_a_selection_names_no_product() {
+    let rules = json!([
+        { "dimensionId": "g", "allowedOptionIds": ["9", "black"], "required": true },
+        { "dimensionId": "c", "allowedOptionIds": ["psa", "bgs"], "required": true },
+        { "dimensionId": "l", "allowedOptionIds": ["gold"] },
+    ]);
+    let named = |applicability: Value| {
+        let item = Item {
+            applicability,
+            ..item(rules.clone(), json!(["g", "c", "l"]))
+        };
+        let found = products(&item)?.into_iter().map(|product| product.id);
+        Ok::<Vec<String>, Stop>(found.collect())
+    };
+    let every = [
+        "i::g:9|c:psa|l:gold",
+        "i::g:9|c:psa|l:-",
+        "i::g:9|c:bgs|l:gold",
+        "i::g:9|c:bgs|l:-",
+        "i::g:black|c:psa|l:gold",
+        "i::g:black|c:psa|l:-",
+        "i::g:black|c:bgs|l:gold",
+        "i::g:black|c:bgs|l:-",
+    ];
+    let clause =
+        |dimension: &str, options: Value| json!({ "dimensionId": dimension, "optionIds": options });
+    let option = |dimension: &str, option: &str, clauses: Value| json!({ "dimensionId": dimension, "optionId": option, "appliesWhen": clauses });
+    // An Option without clauses always applies, and so does one that nothing
+    // selects.
+    for applies in [
+        json!([]),
+        json!([
+            option("g", "black", json!([])),
+            option("g", "9", json!(null))
+        ]),
+        json!([
+            option("g", "10", json!([clause("c", json!([]))])),
+            option("x", "black", json!([clause("c", json!([]))]))
+        ]),
+    ] {
+        assert_eq!(named(applies).unwrap(), every);
+    }
+    // The first names a Dimension after its own, the second needs both clauses.
+    let restricted = json!([
+        option("g", "black", json!([clause("c", json!(["bgs", "cgc"]))])),
+        option(
+            "l",
+            "gold",
+            json!([
+                clause("g", json!(["9", "black"])),
+                clause("c", json!(["bgs"]))
+            ])
+        ),
+    ]);
+    assert_eq!(
+        named(restricted).unwrap(),
+        [every[1], every[2], every[3], every[6], every[7]]
+    );
+    // A clause on a Dimension that is not selected never holds.
+    let never = json!([
+        option("g", "9", json!([clause("x", json!(["y"]))])),
+        option("g", "black", json!([clause("l", json!(["gold"]))]))
+    ]);
+    assert_eq!(named(never).unwrap(), [every[4], every[6]]);
+    for (clauses, stop) in [
+        (json!("bgs"), Stop::Poison),
+        (json!([null]), Stop::Poison),
+        (json!([clause("c", json!([{}]))]), Stop::Shape),
+    ] {
+        assert_eq!(named(json!([option("g", "9", clauses)])), Err(stop));
+    }
+    // The incumbent throws on one of the two and coerces the other.
+    let odd = json!([{ "dimensionId": ["d"] }]);
+    let throws = json!([option("d", "x", json!([null]))]);
+    let both = Item {
+        applicability: throws,
+        ..item(odd, json!(["d"]))
+    };
+    assert_eq!(products(&both), Err(Stop::Poison));
+    let odd = json!([option("d", "x", json!([clause("c", json!([{}]))]))]);
+    let both = Item {
+        applicability: odd,
+        ..item(json!([{ "allowedOptions": [null] }]), json!(["d"]))
+    };
+    assert_eq!(products(&both), Err(Stop::Poison));
 }
 
 #[test]

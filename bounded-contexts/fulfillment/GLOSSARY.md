@@ -51,6 +51,21 @@ Notes:
 - An eBay order is not offered a second box. What eBay is sent for a shipped order names every line of it, and a second number sent that way takes the place of the first. With replacements only, exactly one label of an eBay order can be marked shipped, so one number is ever sent.
 - Each label is one purchase in the postage ledger, so its charge, its refund and the order's postage cost count it once.
 
+## Channel Return Label
+
+A **Channel Return Label** is a label a seller buys for a channel order that left, so its buyer can send it back. It is a purchase of its own, never a retry of the order's label and never one of the order's packages. A return of a Chase Sets order is a Return Shipment instead.
+
+Notes:
+
+- It is offered once the order is marked shipped here. In test mode, where nothing ships, an order with a bought test label is enough.
+- It goes from the buyer's address, which the seller enters, to the storage location the order shipped from, at its address now. The marketplaces give no address once an order left. The entered address goes to the postage provider and is not kept: the purchase holds a hash of it.
+- It is a tracked USPS Ground Advantage parcel of the order's planned size and weight, without insurance or signature. The seller pays for it from their wallet and gives it to the buyer.
+- The seller confirms one reviewed price. The same confirmation sent again is the same purchase, and of several confirmations made while the order had the same return labels one buys. A purchase starts within 15 minutes of its confirmation or never.
+- An order has one standing return label. Another can be bought once the first is given back. A label the carrier did not refund still stands.
+- A purchase that stopped is checked, never bought again as a new one: a check looks at the one shipment the purchase made, and buys that same shipment only if it was never sold.
+- Its tracking number is shown to the seller and never sent to a marketplace.
+- What it cost is part of the order's postage when the order's own label was bought here too.
+
 ## Channel Shipping Preferences
 
 **Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
@@ -103,7 +118,7 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 Notes:
 
 - `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how the refund of a `void-label` or `orphan-label-void` stands before it requests one, and closes one whose postage account has not been the configured one for 48 hours.
-- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one, and a label the provider sold without the insurance the purchase asked for. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one, and a label the provider sold without the insurance the purchase asked for. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all. A TCGplayer or eBay order's label sold that way gets an ordinary `void-label` instead, and its seller's hold goes back with the purchase's closing.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
@@ -226,6 +241,7 @@ Notes:
 
 - Intake establishes platform custody; carrier `Delivered` alone does not.
 - Completion requires the facility, station, operator, receipt timestamp, package and seal condition, custody identifier, private evidence, and at least one expected or discrepancy state.
+- When the package was received, when a photo was uploaded, and when the intake was completed are separate times. Photos may be uploaded any time up to completion, also when the package arrived much earlier.
 - Duplicate and racing scans preserve one completion and return the accepted custody result.
 - A correction never replaces prior evidence; it appends a reasoned, permissioned fact.
 
@@ -253,7 +269,12 @@ Notes:
 
 ## Platform-Enabled Shipping Support
 
-**Platform-Enabled Shipping Support** is the audited platform-admin decision that enables or revokes each existing label preference for a seller shipping owner. Explicit launch initialization records both `prepaid-label` and `seller-label-later` as enabled. Missing support blocks readiness, and reads, setup saves, seed, boot and replay never initialize it or undo revocation. Readiness requires both current accepted setup and enabled support, not merely an address or a provider-success promise. A platform admin makes the decision, always with a reason, from the Shipping card on the account's admin page.
+**Platform-Enabled Shipping Support** is the audited record of whether each existing label preference is enabled or revoked for a seller shipping owner. It starts with both `prepaid-label` and `seller-label-later` enabled, in one of two ways:
+
+1. By the system, in the same transaction that saves an Account's Seller Shipping Setup, when Identity's last word on the Account is `active`. An Account that saved its setup earlier gets it when it next reads that setup or Checkout resolves its origin. The record names `usr_fulfillment_system` as the actor.
+2. By a platform admin, always with a reason, from the Shipping card on the Account's admin page. The record names that admin.
+
+Only a platform admin revokes a preference or enables it again. Saves, reads, seed, boot and replay never undo a revocation, and suspending an Account does not change its support. An anonymous Sell List's setup, and a setup of an Account that is suspended, closed or not known yet, never turns it on. Missing support blocks readiness. Readiness requires both current accepted setup and enabled support, not merely an address or a provider-success promise. Postage spending limits do not depend on it.
 
 ## Ship-From Location
 

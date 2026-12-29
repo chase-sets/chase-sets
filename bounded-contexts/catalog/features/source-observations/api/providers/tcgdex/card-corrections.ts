@@ -88,6 +88,39 @@ function correctPrintings<Card extends CorrectableCard>(card: Card, setId: strin
   return card;
 }
 
+const finishes = ["normal", "holo", "reverse"] as const;
+
+/**
+ * The finishes a card was printed in only as a special copy, though its ordinary print has another
+ * finish: a World Championship deck's copy, a prize pack's, a pre-release's. TCGdex marks such a
+ * finish like any other, and names the copy only by its stamp. A card that is stamped in every finish
+ * has no ordinary print, so its stamped one is the card. The reverse foil with the set's logo is the
+ * set's own reverse foil, and a finish TCGplayer sells is an ordinary print whatever its stamp.
+ *
+ * `variantKeyOf` is the profile's reading of a finish's name, because one finish goes by several.
+ * The answer is in those keys too.
+ */
+export function specialCopyFinishes(
+  card: CorrectableCard,
+  variantKeyOf: (finish: string) => string,
+): ReadonlySet<string> {
+  const versions = (card.variants_detailed ?? [])
+    .filter((detail) => (detail.size ?? "standard") === "standard")
+    .map((detail) => ({ detail, finish: variantKeyOf(String(detail.type ?? "")) }));
+  const isSpecialCopy = ({ detail, finish }: (typeof versions)[number]) =>
+    !(finish === variantKeyOf("reverse") && isLogoReverseFoil(detail)) &&
+    [detail.stamp ?? []].flat().some((stamp) => stamp !== "1st-edition");
+  const ordinary = new Set(versions.filter((version) => !isSpecialCopy(version)).map((version) => version.finish));
+  if (ordinary.size === 0) return new Set();
+  const sold = soldPrintings(card.pricing);
+  return new Set(
+    finishes
+      .filter((finish) => !sold?.[finish])
+      .map(variantKeyOf)
+      .filter((finish) => !ordinary.has(finish) && versions.some((version) => version.finish === finish)),
+  );
+}
+
 function isLogoReverseFoil(detail: Readonly<Record<string, unknown>>): boolean {
   const stamps = [detail.stamp ?? []].flat();
   return stamps.length === 1 && stamps[0] === "set-logo";

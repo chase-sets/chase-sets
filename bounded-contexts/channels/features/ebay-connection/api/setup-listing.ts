@@ -8,6 +8,7 @@ import {
 } from "../domain/setup-material";
 import { EbayConnectionError } from "../domain/oauth";
 import { readEbayProviderJson } from "./provider";
+import { EbayAnswerRefused, errorNumbers } from "./provider-answers";
 
 export type SetupList =
   | Readonly<{ status: "complete"; items: readonly SetupItem[] }>
@@ -20,7 +21,14 @@ export function selectedLocationUrl(environment: EbayGrant["environment"], key: 
   if (key === "." || key === "..") throw new Error("incomplete");
   return `${ebayHosts(environment).api}${locationPath}/${encodeURIComponent(key)}`;
 }
-export class EbaySelectedLocationAbsent extends Error {}
+/** One chosen policy by its ID, which tells a deleted policy from a list that left it out. */
+export function selectedPolicyUrl(environment: EbayGrant["environment"], type: PolicyType, id: string): string {
+  if (id === "." || id === "..") throw new Error("incomplete");
+  return `${ebayHosts(environment).api}/sell/account/v1/${type}_policy/${encodeURIComponent(id)}`;
+}
+const policyItemPath = new RegExp(`^/sell/account/v1/(?:${policyTypes.join("|")})_policy/.`, "u");
+/** eBay said in its own words that the one policy or location asked for does not exist. */
+export class EbaySelectedItemAbsent extends Error {}
 export class EbaySetupAuthenticationDenied extends Error {}
 
 export async function readEbaySetupJson(
@@ -42,14 +50,23 @@ export async function readEbaySetupJson(
   beforeSend?.();
   const response = await fetch(url, init);
   if (response.status === 401) throw new EbaySetupAuthenticationDenied();
-  if (response.status === 404 && new URL(url).pathname.startsWith(`${locationPath}/`)) {
+  const { pathname } = new URL(url);
+  // eBay documents its "not found" error for a policy under status 400, and names 404 without an error.
+  const onePolicy = policyItemPath.test(pathname) && (response.status === 400 || response.status === 404);
+  if (onePolicy || (response.status === 404 && pathname.startsWith(`${locationPath}/`))) {
     const document = record(await readEbayProviderJson(response, 65536, true));
     if (Array.isArray(document.errors) && document.errors.length === 1) {
       const item = record(document.errors[0]);
       if (item.errorId === 25805 && item.domain === "API_INVENTORY" && item.category === "REQUEST")
-        throw new EbaySelectedLocationAbsent();
+        throw new EbaySelectedItemAbsent();
+      if (onePolicy && item.errorId === 20404 && item.domain === "API_ACCOUNT" && item.category === "REQUEST")
+        throw new EbaySelectedItemAbsent();
     }
     throw new Error("incomplete");
+  }
+  if (!response.ok) {
+    const answer = await readEbayProviderJson(response, 65536, true).catch(() => null);
+    throw new EbayAnswerRefused("provider-unavailable", response.status, errorNumbers(answer));
   }
   return readEbayProviderJson(response, 1048576);
 }

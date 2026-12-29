@@ -1,4 +1,4 @@
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-core/storage";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -37,6 +37,18 @@ import {
   syntheticCurrentCatalogItem,
   type SyntheticDisplayIdentityFixture,
 } from "./synthetic-display-identity-queryable";
+
+/** Answers a row lease statement as PostgreSQL does when no one else holds the lease; null for any other statement. */
+export function grantFreeRowLease<T>(sql: string, values: readonly unknown[]): { rowCount: number; rows: T[] } | null {
+  return sql.includes("catalog_sync_fanout_leases") && sql.includes("RETURNING holder_id")
+    ? { rowCount: 1, rows: [{ holder_id: values[1] }] as T[] }
+    : null;
+}
+
+/** The answer of a read side that can prove nothing it shows, so a set's key is looked up in the events. */
+export function proveNoReadSide<T>(sql: string): { rowCount: number; rows: T[] } | null {
+  return sql.includes("AS shown_through") ? { rowCount: 1, rows: [{ shown_through: "0", holder: null }] as T[] } : null;
+}
 
 export const context: EventStoreContext = {
   tenantId: "tnt_test" as TenantId,
@@ -1144,8 +1156,11 @@ export function createReferencePreloadHarness() {
 
   const deps = {
     eventStore,
+    checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION },
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
+        const answer = grantFreeRowLease<T>(sql, values) ?? proveNoReadSide<T>(sql);
+        if (answer) return answer;
         if (sql.includes("FROM catalog_reference_types")) {
           const referenceTypeId = String(values[0]);
           const row = referenceTypes.get(referenceTypeId);
@@ -1418,6 +1433,8 @@ export function createChangedObservationRefreshHarness(
   }
   const harnessDb = {
     query: async <T>(sql: string, values: readonly unknown[] = []) => {
+      const answer = grantFreeRowLease<T>(sql, values) ?? proveNoReadSide<T>(sql);
+      if (answer) return answer;
       if (sql.includes("FROM catalog_source_observations")) {
         return {
           rowCount: 1,
@@ -1586,7 +1603,11 @@ export function createChangedObservationRefreshHarness(
             shared: new Map(),
             bindings: new Map(),
           },
-          commandHandler: items.commandHandler,
+          applyCommands: async (commands, commandContext) => {
+            for (const command of commands)
+              await items.commandHandler({ streamId: `catalog.item-${targetId}`, command, context: commandContext });
+            return state;
+          },
           preparePlan: async () => 0,
           guard: () => undefined,
           append: async () => {
@@ -1749,7 +1770,7 @@ export function createBulkReviewJobHarness(
     progress: {
       phase: "queued",
       completed: 0,
-      total: options.progressTotal ?? 0,
+      total: options.progressTotal ?? count,
       currentName: null,
       status: null,
     },
@@ -1831,7 +1852,33 @@ export function createBulkReviewJobHarness(
     }
   }
 
-  const deps = {
+  const readObservation = async (input: { streamId: string }) => {
+    const observationId = input.streamId.replace("catalog.source-observation-", "");
+    const row = observations.get(observationId);
+    if (!row) {
+      return [];
+    }
+    return [
+      storedEvent(1, input.streamId, "catalog.source-observation.recorded", {
+        observationId: row.observation_id,
+        syncRunId: row.sync_run_id,
+        providerKey: row.provider_key,
+        externalKey: row.external_key,
+        sourceUrl: row.source_url,
+        languageCode: row.language_code,
+        sourceRecordHash: row.source_record_hash,
+        sourceUpdatedAt: row.source_updated_at,
+        observedAt: row.observed_at,
+        sourceProfileKey: row.source_profile_key,
+        sourceProfileVersion: row.source_profile_version,
+        sourceMappingFingerprint: row.source_mapping_fingerprint,
+        normalized: row.normalized,
+        sourcePayload: row.source_payload,
+      }),
+    ];
+  };
+
+  const stores = {
     db: {
       query: async <T>(sql: string, values: readonly unknown[] = []) => {
         if (sql.includes("INSERT INTO catalog_source_observation_bulk_review_work_units")) {
@@ -1903,6 +1950,11 @@ export function createBulkReviewJobHarness(
               },
             ] as T[],
           };
+        }
+
+        if (sql.includes("SELECT progress") && sql.includes("state IN ('queued', 'running')")) {
+          const open = [...workUnits.values()].some((unit) => unit.state === "queued" || unit.state === "running");
+          return { rowCount: open ? 1 : 0, rows: (open ? [{ progress: job.progress }] : []) as T[] };
         }
 
         if (sql.includes("WITH terminal_unit")) {
@@ -2040,31 +2092,7 @@ export function createBulkReviewJobHarness(
       },
     },
     eventStore: {
-      readStream: async (input: { streamId: string }) => {
-        const observationId = input.streamId.replace("catalog.source-observation-", "");
-        const row = observations.get(observationId);
-        if (!row) {
-          return [];
-        }
-        return [
-          storedEvent(1, input.streamId, "catalog.source-observation.recorded", {
-            observationId: row.observation_id,
-            syncRunId: row.sync_run_id,
-            providerKey: row.provider_key,
-            externalKey: row.external_key,
-            sourceUrl: row.source_url,
-            languageCode: row.language_code,
-            sourceRecordHash: row.source_record_hash,
-            sourceUpdatedAt: row.source_updated_at,
-            observedAt: row.observed_at,
-            sourceProfileKey: row.source_profile_key,
-            sourceProfileVersion: row.source_profile_version,
-            sourceMappingFingerprint: row.source_mapping_fingerprint,
-            normalized: row.normalized,
-            sourcePayload: row.source_payload,
-          }),
-        ];
-      },
+      readStream: readObservation,
       appendToStream: async (input: {
         streamId: string;
         events: ReadonlyArray<{ eventType: string; payload: Record<string, unknown> }>;
@@ -2084,6 +2112,17 @@ export function createBulkReviewJobHarness(
     checkpointStore: {
       loadCheckpoint: async () => "0",
       saveCheckpoint: async () => undefined,
+    },
+  };
+  const deps = {
+    ...stores,
+    // A transaction of these stores is their own statements, one after the other.
+    db: { ...stores.db, connect: async () => ({ ...stores.db, release: () => undefined }) },
+    eventStore: {
+      ...stores.eventStore,
+      readStreamInTransaction: (_: unknown, input: Parameters<typeof readObservation>[0]) => readObservation(input),
+      appendToStreamInTransaction: (_: unknown, input: Parameters<typeof stores.eventStore.appendToStream>[0]) =>
+        stores.eventStore.appendToStream(input),
     },
   } as object as CatalogRuntimeDeps;
 

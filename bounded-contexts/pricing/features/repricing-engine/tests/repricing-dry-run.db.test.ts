@@ -325,6 +325,157 @@ describeDb("repricing durable dry runs", () => {
     expect(await createPostgresEventStore({ pool: pools.pricing }).readAll()).toEqual([]);
   });
 
+  it("finishes when one of its listings is priced at zero", async () => {
+    await seedDryRunListings(pools.pricing, 3, 3);
+    await pools.pricing.query(
+      "UPDATE pricing_market_listing_inputs SET price_amount = 0 WHERE listing_id = 'lst_7910_00000002'",
+    );
+    const services = runtime();
+    const run = await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await expect(services.processNextDryRunJob(claim("zero"))).resolves.toBe(1);
+    expect(await services.getDryRun("acc_7910", run!.dryRunId)).toMatchObject({
+      status: "completed",
+      // Any rise from nothing belongs with the largest rises.
+      summary: { listingsEvaluated: 3, outcomes: { changed: 3 }, deltaBuckets: { "0": 2, "8": 1 } },
+    });
+  });
+
+  it("goes on where it was after a passing database error", async () => {
+    await seedDryRunListings(pools.pricing, 600, 600);
+    let traceWrites = 0;
+    const services = runtime({
+      connect: pools.pricing.connect.bind(pools.pricing),
+      query: async <Row>(sql: string, values?: readonly unknown[]) => {
+        // The second page fails, so the first one is kept.
+        if (sql.includes("INSERT INTO pricing_repricing_dry_run_traces") && ++traceWrites === 2)
+          throw Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+        return pools.pricing.query<Row>(sql, values);
+      },
+    });
+    const run = await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await expect(services.processNextDryRunJob(claim("first"))).rejects.toThrow("lock timeout");
+    expect(await services.getDryRun("acc_7910", run!.dryRunId)).toMatchObject({ status: "running" });
+    await pools.pricing.query("UPDATE pricing_repricing_dry_run_jobs SET next_eligible_at = now() WHERE job_id = $1", [
+      run!.dryRunId,
+    ]);
+    await expect(services.processNextDryRunJob(claim("second"))).resolves.toBe(1);
+    expect(traceWrites).toBe(3);
+    expect(await services.getDryRun("acc_7910", run!.dryRunId)).toMatchObject({
+      status: "completed",
+      summary: { listingsEvaluated: 600 },
+    });
+  });
+
+  const FAILED = "This preview failed. Run it again before you activate the policy.";
+  const stored = async () =>
+    (
+      await pools.pricing.query(
+        `SELECT run.status AS run, job.status AS job, job.error_message AS reason, job.progress->>'phase' AS phase
+         FROM pricing_repricing_dry_runs AS run
+         JOIN pricing_repricing_dry_run_jobs AS job ON job.job_id = run.dry_run_id`,
+      )
+    ).rows;
+  /** A pool that fails at every statement that matches, also inside a transaction. */
+  function poolFailingAt(statement: RegExp, error: Error): PgTransactionalPool {
+    const wrap = (target: Pick<PgTransactionalPool, "query">) =>
+      (async (sql: string, values?: readonly unknown[]) => {
+        if (statement.test(sql)) throw error;
+        return target.query(sql, values);
+      }) as PgTransactionalPool["query"];
+    return {
+      query: wrap(pools.pricing),
+      connect: async () => {
+        const client = await pools.pricing.connect();
+        return { query: wrap(client), release: (reason) => client.release(reason) };
+      },
+    };
+  }
+
+  it("ends the run with its job when a passing error keeps coming back", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const lockTimeout = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+    const services = runtime(poolFailingAt(/INSERT INTO pricing_repricing_dry_run_traces/, lockTimeout));
+    const run = await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      await expect(services.processNextDryRunJob(claim("worker"))).rejects.toThrow("lock timeout");
+      await pools.pricing.query("UPDATE pricing_repricing_dry_run_jobs SET next_eligible_at = now()");
+    }
+    expect(await stored()).toMatchObject([{ run: "running", job: "queued" }]);
+
+    // The run and its job end together or not at all.
+    const connectionLost = new Error("Connection terminated unexpectedly");
+    const interrupted = runtime(poolFailingAt(/UPDATE pricing_repricing_dry_runs/, connectionLost));
+    await expect(interrupted.processNextDryRunJob(claim("worker"))).rejects.toThrow("Connection terminated");
+    expect(await stored()).toMatchObject([{ run: "running", job: "queued" }]);
+
+    expect(await services.processNextDryRunJob(claim("worker"))).toBe(0);
+    expect(await stored()).toEqual([{ run: "failed", job: "failed", reason: FAILED, phase: "failed" }]);
+    expect(await services.getDryRun("acc_7910", run!.dryRunId)).toMatchObject({ status: "failed" });
+    expect((await services.listDryRunEvents("acc_7910", run!.dryRunId)).at(-1)?.data.status).toBe("failed");
+  });
+
+  it("ends the run when its workers keep dying", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const services = runtime();
+    await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await pools.pricing.query("UPDATE pricing_repricing_dry_runs SET status = 'running'");
+    await pools.pricing.query(
+      `UPDATE pricing_repricing_dry_run_jobs SET status = 'running', attempt_count = 10, claim_owner_id = 'dead',
+         claimed_until = now() - interval '1 minute', next_eligible_at = now() - interval '1 minute'`,
+    );
+    expect(await services.processNextDryRunJob(claim("worker"))).toBe(0);
+    expect(await stored()).toEqual([{ run: "failed", job: "failed", reason: FAILED, phase: "failed" }]);
+  });
+
+  it("ends the run and its job together after an error that does not pass", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const pageError = new Error("Synthetic page failure");
+    const page = /SELECT DISTINCT listing\.catalog_catalog_item_id/;
+    const db = poolFailingAt(
+      /SELECT DISTINCT listing\.catalog_catalog_item_id|UPDATE pricing_repricing_dry_run_jobs\s+SET status = 'failed'/,
+      pageError,
+    );
+    await runtime().enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await expect(runtime(db).processNextDryRunJob(claim("worker"))).rejects.toThrow("Synthetic page failure");
+    expect(await stored()).toMatchObject([{ run: "running", job: "running" }]);
+
+    await pools.pricing.query(
+      "UPDATE pricing_repricing_dry_run_jobs SET claimed_until = now() - interval '1 second', next_eligible_at = now()",
+    );
+    await expect(runtime(poolFailingAt(page, pageError)).processNextDryRunJob(claim("next"))).rejects.toThrow(
+      "Synthetic page failure",
+    );
+    expect(await stored()).toEqual([{ run: "failed", job: "failed", reason: FAILED, phase: "failed" }]);
+  });
+
+  it("does not give back a claim that was taken over", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const services = runtime({
+      connect: pools.pricing.connect.bind(pools.pricing),
+      query: async <Row>(sql: string, values?: readonly unknown[]) => {
+        if (sql.includes("INSERT INTO pricing_repricing_dry_run_traces")) {
+          await pools.pricing.query("UPDATE pricing_repricing_dry_run_jobs SET attempt_count = attempt_count + 1");
+          throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+        }
+        return pools.pricing.query<Row>(sql, values);
+      },
+    });
+    await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await expect(services.processNextDryRunJob(claim("same-owner"))).rejects.toThrow("deadlock detected");
+    const jobs = await pools.pricing.query("SELECT status, claim_owner_id FROM pricing_repricing_dry_run_jobs");
+    expect(jobs.rows).toEqual([{ status: "running", claim_owner_id: "same-owner" }]);
+  });
+
+  it("ends a job whose dry run no longer exists", async () => {
+    await seedDryRunListings(pools.pricing, 1, 1);
+    const services = runtime();
+    await services.enqueueDryRun({ sellerAccountId: "acc_7910", body: dryRunBody }, dryRunContext);
+    await pools.pricing.query("DELETE FROM pricing_repricing_dry_runs");
+    await expect(services.processNextDryRunJob(claim("missing"))).rejects.toThrow("Repricing dry run not found.");
+    const jobs = await pools.pricing.query("SELECT status, claim_owner_id FROM pricing_repricing_dry_run_jobs");
+    expect(jobs.rows).toEqual([{ status: "failed", claim_owner_id: null }]);
+  });
+
   it("persists guarded failures and exposes durable-job retry exhaustion consistently", async () => {
     await seedDryRunListings(pools.pricing, 1, 1);
     const db: PgTransactionalPool = {

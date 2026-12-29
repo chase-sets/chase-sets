@@ -25,6 +25,8 @@ export const sellerMarketEvidenceDataClasses = Object.freeze([
     windowSeconds: sellerMarketEvidenceRequestRetentionSeconds,
   }),
   Object.freeze({ store: "channel_seller_market_evidence_subjects", retention: "until-erasure" }),
+  // Cascades with the connection's subject.
+  Object.freeze({ store: "channel_seller_market_evidence_products", retention: "until-erasure" }),
   Object.freeze({ store: "channel_tcgplayer_seller_bindings", retention: "until-erasure" }),
   Object.freeze({ store: "channel_tcgplayer_seller_binding_accounts", retention: "erasure-record" }),
   Object.freeze({ store: "channel_seller_market_evidence_pending_withdrawals", retention: "until-published" }),
@@ -106,18 +108,6 @@ export function resolveConnectorInboundRetentionClasses(
       : [{ retentionClass, windowSeconds: connectorInboundRetentionWindowSeconds[retentionClass], inboundKinds }];
   });
 }
-
-export const connectorInboundRetentionClasses = Object.freeze(
-  Object.fromEntries(
-    resolveConnectorInboundRetentionClasses(connectorInboundKindRetention).flatMap(
-      ({ retentionClass, windowSeconds, inboundKinds }) =>
-        inboundKinds.map((kind) => [kind, Object.freeze({ retentionClass, windowSeconds })]),
-    ),
-  ) as Record<
-    ConnectorInboundKind,
-    Readonly<{ retentionClass: ConnectorInboundRetentionClass; windowSeconds: number }>
-  >,
-);
 
 function refuse(code: ConnectorInboundRetentionRegistryError["code"]): never {
   throw new ConnectorInboundRetentionRegistryError(code);

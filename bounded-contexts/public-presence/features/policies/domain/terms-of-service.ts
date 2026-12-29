@@ -101,8 +101,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
         decisionRefs: [5004],
         productTruthRefs: [
           "bounded-contexts/settlement/GLOSSARY.md:9-11",
-          "infrastructure/stripe-payments/index.ts:2068-2088",
-          "infrastructure/stripe-connect/index.ts:1100-1156",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
+          "infrastructure/stripe-connect/index.ts:997-1053",
         ],
         openQuestions: [
           "Regulatory classification (money transmission, stored value, prepaid access) requires qualified counsel review per #5004/#4995 before publication; ADR 0020 is ratified product truth, not a counsel opinion.",
@@ -273,7 +273,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Define the treatment of Wallet funds during account suspension or closure, dormancy, legal holds, and lawful release of remaining funds.",
         decisionRefs: [5004],
         productTruthRefs: [
-          "bounded-contexts/identity/features/accounts/domain/domain.ts:37,82-93,220-256,345-350 (AccountStatus and account enforcement commands/lifecycle)",
+          "bounded-contexts/identity/features/accounts/domain/domain.ts:38,83-94,221-257,346-351 (AccountStatus and account enforcement commands/lifecycle)",
           "bounded-contexts/settlement/GLOSSARY.md:186-194",
         ],
         openQuestions: [
@@ -284,7 +284,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Identity Account status supports active/suspended/closed; there is no separate dormant-balance or legal-hold state machine today.",
             evidenceRef:
-              "bounded-contexts/identity/features/accounts/domain/domain.ts:41-43,159-161,345-350,485-491 (Account enforcement latest/open state and lifecycle events)",
+              "bounded-contexts/identity/features/accounts/domain/domain.ts:42-44,160-162,346-351,486-492 (Account enforcement latest/open state and lifecycle events)",
           },
         ],
       },
@@ -345,8 +345,8 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
           "Describe Chase Sets' marketplace-operator role, that sellers and buyers contract with each other, and the platform-held fund flow; leave limited-payments-agent framing for counsel.",
         decisionRefs: [],
         productTruthRefs: [
-          "infrastructure/stripe-payments/index.ts:2068-2088",
-          "infrastructure/stripe-connect/index.ts:1100-1156",
+          "infrastructure/stripe-payments/index.ts:1984-2004",
+          "infrastructure/stripe-connect/index.ts:997-1053",
           "bounded-contexts/payments/GLOSSARY.md:119-121",
           "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154",
         ],
@@ -358,7 +358,7 @@ export const termsOfServicePolicyArtifact: TermsOfServicePolicyArtifact = {
             assertion:
               "Buyer payment requests use the Chase Sets platform Stripe account (platform-held); seller proceeds move only later via a separate platform-to-connected-account transfer and on-demand payout, not a Stripe Connect destination charge.",
             evidenceRef:
-              "infrastructure/stripe-payments/index.ts:2068-2088; infrastructure/stripe-connect/index.ts:1100-1156",
+              "infrastructure/stripe-payments/index.ts:1984-2004; infrastructure/stripe-connect/index.ts:997-1053",
           },
         ],
       },

@@ -72,33 +72,6 @@
       "order": 32
     },
     {
-      "subscriptionName": "payments.payments-fraud-alert-projection",
-      "handlerKind": "projection",
-      "projectionName": "payments-fraud-alert-projection",
-      "sourceContextName": "payments",
-      "targetContextName": "payments",
-      "subscriptionVersion": 1,
-      "checkpointKey": "payments-fraud-alert-projection:payments:v1",
-      "handlers": {
-        "payments.payment-fraud-warning-received": "<function>",
-        "payments.payment-fraud-review-opened": "<function>",
-        "payments.payment-fraud-review-closed": "<function>"
-      },
-      "inlineApply": false,
-      "errorPolicy": "strict-per-stream",
-      "checkpointBatchSize": 100,
-      "projectionCascadeChunkSize": "<undefined>",
-      "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": [
-        "payments.payment-fraud-review-closed",
-        "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-warning-received"
-      ],
-      "streamPrefixes": ["payments."],
-      "order": 2
-    },
-    {
       "subscriptionName": "payments.fulfillment-dispute-evidence-source-projection",
       "handlerKind": "projection",
       "projectionName": "payments-fulfillment-dispute-evidence-source-projection",
@@ -285,7 +258,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["payments.refund-failed", "payments.refund-issued", "payments.refund-requested"],
       "streamPrefixes": ["payments."],
-      "order": 3
+      "order": 2
     },
     {
       "subscriptionName": "payments.payments-refund-transactional-email-projection",
@@ -307,7 +280,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["payments.refund-failed", "payments.refund-issued"],
       "streamPrefixes": ["payments."],
-      "order": 4
+      "order": 3
     },
     {
       "subscriptionName": "payments.support-refund-effect",
@@ -412,7 +385,7 @@
         "payments.wallet-funding-submission-claimed"
       ],
       "streamPrefixes": ["payments."],
-      "order": 5
+      "order": 4
     },
     {
       "subscriptionName": "payments.platform-policy-document-projection",
@@ -434,7 +407,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["platform-policy.document.created", "platform-policy.document.revised"],
       "streamPrefixes": ["platform-policy.document-"],
-      "order": 6
+      "order": 5
     }
   ],
   "subscriptions": [

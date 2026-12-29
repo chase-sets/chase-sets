@@ -22,7 +22,7 @@ These are Ordering's reads but one: `GET /account/purchases/checkout/orders` is 
 is confirmed and moves with that write. The host relays it, the writes and every other request under
 `/api/marketplace`. Fulfillment's `/account/sales/shipments` and
 `/account/sales/channel-shipping-preferences` are relayed by name, because `/account/sales/{id}`
-would take them.
+would take them. Where Fulfillment is enabled and has the route, it answers.
 
 ## Who may read what
 
@@ -50,8 +50,9 @@ without photos from both.
 
 ## Database access
 
-The host reads `DATABASE_URL_ORDERING` and `DATABASE_URL_MARKETPLACE`, besides what every context
-needs. In Ordering its login needs `SELECT` on:
+The host needs `DATABASE_URL_ORDERING`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_CHECKOUT` and
+`DATABASE_URL_COMMERCIAL_TERMS` to start, besides what every context needs. No route uses the last two
+yet. In Ordering its login needs `SELECT` on:
 
 1. `ordering_order_pages`, `ordering_order_line_pages`, `ordering_order_hold_pages`,
    `ordering_account_pages` and `ordering_seller_open_order_claims`.

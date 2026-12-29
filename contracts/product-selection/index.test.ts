@@ -57,6 +57,25 @@ const cardSchema: ProductSelectionSchema = {
   ],
 };
 
+/** Each finish says which cards it comes on; `stamped` waits on a dimension this schema does not have. */
+const guardedOptionsSchema: ProductSelectionSchema = {
+  canonicalDimensionOrder: [{ dimensionId: "form" }, { dimensionId: "finish" }],
+  dimensions: [
+    cardSchema.dimensions[0]!,
+    {
+      dimensionId: "finish",
+      dimensionName: "Finish",
+      required: true,
+      allowedOptions: [
+        { optionId: "holo", label: "Holo", appliesWhen: [{ dimensionId: "form", optionIds: ["raw"] }] },
+        { optionId: "trophy", label: "Trophy", appliesWhen: [{ dimensionId: "form", optionIds: ["graded"] }] },
+        { optionId: "plain", label: "Plain", appliesWhen: [] },
+        { optionId: "stamped", label: "Stamped", appliesWhen: [{ dimensionId: "event", optionIds: ["worlds"] }] },
+      ],
+    },
+  ],
+};
+
 const noSchemaDimensionsSchema: ProductSelectionSchema = {
   canonicalDimensionOrder: [],
   dimensions: [],
@@ -147,6 +166,18 @@ describe("normalizeProductSelection", () => {
     expect(normalized.condition).toBeUndefined();
   });
 
+  it("takes an option that applies, and replaces one that stops applying", () => {
+    expect(normalizeProductSelection(guardedOptionsSchema, {})).toEqual({ form: "graded", finish: "trophy" });
+    expect(normalizeProductSelection(guardedOptionsSchema, { form: "raw", finish: "trophy" })).toEqual({
+      form: "raw",
+      finish: "holo",
+    });
+    expect(normalizeProductSelection(guardedOptionsSchema, { form: "raw", finish: "plain" })).toEqual({
+      form: "raw",
+      finish: "plain",
+    });
+  });
+
   it("is a no-op for a schema with no dimensions", () => {
     expect(normalizeProductSelection(noSchemaDimensionsSchema, { stray: "value" })).toEqual({ stray: "value" });
   });
@@ -211,6 +242,16 @@ describe("toProductSelectionFields", () => {
   });
 });
 
+describe("getApplicableProductSelectionOptions", () => {
+  it("offers only the options whose every clause holds, and none that wait on another dimension", () => {
+    const offered = (selections: Record<string, string>) =>
+      toProductSelectionFields(guardedOptionsSchema, selections)[1]!.options.map((option) => option.value);
+    expect(offered({ form: "raw" })).toEqual(["holo", "plain"]);
+    expect(offered({ form: "graded" })).toEqual(["trophy", "plain"]);
+    expect(offered({})).toEqual(["plain"]);
+  });
+});
+
 describe("resolveProductSelection", () => {
   const resolve = (selection: Record<string, string>, schema: ProductSelectionSchema | null = cardSchema) =>
     resolveProductSelection({
@@ -247,6 +288,16 @@ describe("resolveProductSelection", () => {
     [{ form: "raw", condition: "near_mint", finish: "holo" }, "Selected options cannot include unknown dimensions."],
   ])("refuses %j instead of repairing it", (selection, problem) => {
     expect(resolve(selection)).toEqual({ problem });
+  });
+
+  it("refuses an option that does not apply to the others", () => {
+    const problem = "Selected options must use an option for Finish that applies to the other options.";
+    expect(resolve({ form: "raw", finish: "trophy" }, guardedOptionsSchema)).toEqual({ problem });
+    expect(resolve({ form: "raw", finish: "stamped" }, guardedOptionsSchema)).toEqual({ problem });
+    expect(resolve({ form: "graded", finish: "trophy" }, guardedOptionsSchema)).toMatchObject({
+      problem: null,
+      productId: "item_1::form:graded|finish:trophy",
+    });
   });
 
   it("accepts a missing option only where the dimension is optional", () => {

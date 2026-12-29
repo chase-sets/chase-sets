@@ -1,12 +1,12 @@
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
-  createPostgresEventStore,
   withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
+import { createChannelsEventStore } from "../../connections/api/owner-epochs";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
 import { evolveChannelConnection, initialChannelConnectionState } from "../../connections/domain/domain";
 import type { ChannelConnectionStatus } from "../../connections/domain/contracts";
@@ -75,7 +75,7 @@ export function createConnectionHealthRuntime(deps: ConnectionHealthDependencies
       await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [
         `channels.connection-${query.connectionId}`,
       ]);
-      const transactionalReader = createPostgresEventStore({
+      const transactionalReader = createChannelsEventStore({
         pool: { query: db.query.bind(db), connect: deps.db.connect.bind(deps.db) },
       });
       const storedEvents = await readCompleteStream(transactionalReader, {

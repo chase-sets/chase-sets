@@ -91,6 +91,9 @@ const commercialTermsResolver = {
     agreementId: null,
     resolvedAt: "2026-10-28T12:00:00Z",
   }),
+  resolveRecordedListingTerms: async () => {
+    throw new Error("Unused recorded terms");
+  },
   resolveOrderTerms: async () => {
     throw new Error("Unused order terms");
   },
@@ -124,6 +127,10 @@ describeDb("a sold-out row in a marketplace file", () => {
     await pools.marketplace.query(
       "INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, product_measure_snapshots) VALUES ($1, 'Sold-out card', 'published', $2)",
       [catalogItemId, JSON.stringify([productMeasure])],
+    );
+    await pools.marketplace.query(
+      "INSERT INTO marketplace_account_pages (account_id, display_name, status) VALUES ($1, 'Sold-out seller', 'active')",
+      [accountId],
     );
     await pools.inventory.query("INSERT INTO inventory_catalog_items (catalog_item_id, status) VALUES ($1, 'active')", [
       catalogItemId,

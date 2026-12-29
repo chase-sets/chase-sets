@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { setsPriceSql } from "../domain/answer-coverage";
 import type { ProviderObservationPolicyValue } from "../domain/provider-observation-policy";
 
 export type ProviderObservationCoverage =
@@ -38,7 +39,7 @@ export async function listProviderSaleEvidence(
             c.observation_policy_revision_id, c.sales_coverage
      FROM pricing_external_sale_observations s
      JOIN pricing_external_market_captures c ON c.capture_id = s.capture_id
-     WHERE c.provider_key = $1 AND c.catalog_item_id = $2
+     WHERE c.provider_key = $1 AND c.catalog_item_id = $2 AND c.sales_coverage ${setsPriceSql}
        AND s.sold_at >= $3 AND ($4::timestamptz IS NULL OR s.sold_at < $4)
      ORDER BY s.sold_at, s.sale_fingerprint, c.capture_started_at, s.capture_id`,
     [params.providerKey, params.catalogItemId, params.soldSince, params.soldUntil ?? null],
@@ -154,6 +155,7 @@ export async function listProviderListingSnapshots(
        WHERE provider_key = $1
          AND catalog_item_id = $2
          AND listings_status = 'observed'
+         AND listings_coverage ${setsPriceSql}
          AND (capture_started_at AT TIME ZONE 'UTC')::date >= $3::date
          AND ($4::date IS NULL OR (capture_started_at AT TIME ZONE 'UTC')::date < $4::date)
      )
@@ -203,68 +205,6 @@ export async function listProviderListingAskGroups(
     deliveredAmount: row.delivered_amount,
     coverage: row.coverage,
   }));
-}
-
-export async function listProviderListingAskDepth(
-  db: PgQueryable,
-  params: Readonly<{ providerKey: string; catalogItemId: string; captureId: string }>,
-) {
-  const evidence = await askEvidence(db, params);
-  const rows = evidence.rows;
-  const conditionAmounts = new Map<string, number[]>();
-  for (const row of rows) {
-    conditionAmounts.set(row.provider_condition, [
-      ...(conditionAmounts.get(row.provider_condition) ?? []),
-      Number(row.delivered_amount),
-    ]);
-  }
-  const histogram = (amounts: readonly number[]) =>
-    [...new Set(amounts)]
-      .sort((a, b) => a - b)
-      .map((amount) => ({
-        deliveredAmount: amount.toFixed(2),
-        cumulativeSellerCount: amounts.filter((candidate) => candidate <= amount).length,
-      }));
-  return {
-    captureId: params.captureId,
-    coverage: evidence.coverage,
-    conditions: [...conditionAmounts.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([providerCondition, amounts]) => ({ providerCondition, points: histogram(amounts) })),
-    product: [...new Set(rows.map((row) => Number(row.delivered_amount)))]
-      .sort((a, b) => a - b)
-      .map((amount) => ({
-        deliveredAmount: amount.toFixed(2),
-        cumulativeSellerCount: new Set(
-          rows
-            .filter((row) => Number(row.delivered_amount) <= amount)
-            .map((row) => row.anonymous_capture_seller_ordinal),
-        ).size,
-      })),
-  };
-}
-
-export async function countProviderCompetingSellersAt(
-  db: PgQueryable,
-  params: Readonly<{
-    providerKey: string;
-    catalogItemId: string;
-    captureId: string;
-    deliveredAmount: string;
-    providerCondition?: string;
-  }>,
-) {
-  const evidence = await askEvidence(db, params);
-  const rows = evidence.rows;
-  const eligible = rows.filter(
-    (row) =>
-      (!params.providerCondition || row.provider_condition === params.providerCondition) &&
-      Number(row.delivered_amount) <= Number(params.deliveredAmount),
-  );
-  return {
-    count: new Set(eligible.map((row) => row.anonymous_capture_seller_ordinal)).size,
-    coverage: evidence.coverage,
-  };
 }
 
 type ListingCaptureRow = Readonly<{ listings_coverage: ProviderObservationCoverage | null }>;
@@ -318,9 +258,10 @@ type CaptureRow = Readonly<{
   history_coverage: string | null;
 }>;
 
+/** The newest answer for a card or, with `usableListingsSince`, the newest since then with good listings. */
 export async function latestProviderMarketCapture(
   db: PgQueryable,
-  params: Readonly<{ providerKey: string; catalogItemId: string; asOf: string }>,
+  params: Readonly<{ providerKey: string; catalogItemId: string; asOf: string; usableListingsSince?: string }>,
 ) {
   const result = await db.query<CaptureRow>(
     `SELECT capture_id, external_key, capture_started_at::text, capture_completed_at::text,
@@ -330,9 +271,11 @@ export async function latestProviderMarketCapture(
             sales_coverage, listings_coverage, history_coverage
      FROM pricing_external_market_captures
      WHERE provider_key = $1 AND catalog_item_id = $2 AND capture_started_at <= $3
+       AND ($4::timestamptz IS NULL
+         OR (capture_started_at >= $4 AND listings_status = 'observed' AND listings_coverage ${setsPriceSql}))
      ORDER BY capture_started_at DESC, capture_id DESC
      LIMIT 1`,
-    [params.providerKey, params.catalogItemId, params.asOf],
+    [params.providerKey, params.catalogItemId, params.asOf, params.usableListingsSince ?? null],
   );
   const row = result.rows[0];
   return row

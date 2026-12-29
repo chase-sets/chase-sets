@@ -1,5 +1,6 @@
 import { t } from "@chase-sets/localization";
 import { hasPermission as hasActorPermission } from "@chase-sets/platform-runtime/auth";
+import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
@@ -7,6 +8,7 @@ import {
   encodeCommitReceipt,
   mergeCommitEventIds,
   getMutationResultCommandReceipt,
+  type FreshWriteReceipt,
   type SourceCommitPosition,
 } from "@chase-sets/http/responses";
 import {
@@ -17,6 +19,7 @@ import {
   type RegistrationConsentSubmission,
 } from "@chase-sets/identity/server";
 import type { Context, Hono, MiddlewareHandler } from "hono";
+import type { PasswordWeakness } from "../../features/sign-in/domain/password-strength";
 
 export type { IdentityAuthMutationClient, RegistrationConsentSubmission };
 
@@ -60,6 +63,36 @@ export function getRequiredActor(c: AuthApiContext) {
   }
 
   return actor;
+}
+
+/** Whether a write says it was sent from a page of ours. One that names no origin does not. */
+export function isFromOwnOrigin(request: Request) {
+  return (
+    request.headers.get("origin") === resolvePublicRequestOrigin(request) &&
+    request.headers.get("sec-fetch-site") !== "cross-site"
+  );
+}
+
+/**
+ * Where the marketplace's pages are, for a link in an email. It has the invitation and Security pages,
+ * so a link asked for from another site (admin) still opens there. Without a usable marketplace origin
+ * the link stays on the site that asked for it.
+ */
+/** The refusal of a new password that is too easy to guess: the code the forms put beside the field. */
+export function weakPassword(code: PasswordWeakness) {
+  const message =
+    code === "password_too_short"
+      ? t("auth.support.apiSupport.passwordRules.tooShort")
+      : t("auth.support.apiSupport.passwordRules.tooCommon");
+  return { error: { code, message } };
+}
+
+export function marketplacePageOrigin(request: Request) {
+  const marketplace = URL.parse(process.env.CHASE_SETS_MARKETPLACE_ORIGIN?.trim() ?? "");
+  const usable =
+    marketplace?.protocol === "https:" ||
+    (marketplace?.protocol === "http:" && ["localhost", "127.0.0.1"].includes(marketplace.hostname));
+  return marketplace && usable ? marketplace.origin : resolvePublicRequestOrigin(request);
 }
 
 export function createIdentityMutations(c: AuthApiContext) {
@@ -148,6 +181,14 @@ function mergeSourceCommitPositions(sources: readonly SourceCommitPosition[]) {
   return [...byContext.values()].sort((left, right) => left.sourceContextName.localeCompare(right.sourceContextName));
 }
 
+/** What these mutations committed, as one receipt to wait for. Null when none of them wrote anything. */
+export function freshWriteReceiptFromMutations(mutations: readonly unknown[]): FreshWriteReceipt | null {
+  const sources = mergeSourceCommitPositions(
+    mutations.flatMap((mutation) => getMutationResultCommandReceipt(mutation)?.commitPositions ?? []),
+  );
+  return sources.length > 0 ? { observedAtMs: Date.now(), sources } : null;
+}
+
 export function mutationReceiptHeadersFromSources(sources: readonly unknown[]): Record<string, string> {
   let commitPosition: string | undefined;
   const commitEventIds = new Set<string>();
@@ -222,6 +263,28 @@ export function createPermissionGuard(permission: string): MiddlewareHandler<Aut
 
     await next();
   };
+}
+
+/** The answer, on every way of signing in, once the caller has proved who they are and that User is suspended. */
+export function userUnavailable() {
+  return {
+    error: { code: "user_unavailable", message: t("auth.support.apiSupport.socialLoginRoutes.user.unavailable") },
+  };
+}
+
+/** The answer when an email that nobody proved here already belongs to a User. */
+export function emailAlreadyTaken() {
+  return {
+    error: {
+      code: "email_already_taken",
+      message: t("auth.support.apiSupport.registerRoutes.a.user.already.exists.for.that"),
+    },
+  };
+}
+
+/** The answer when a first proof ended what a sign-in rests on while it was under way. */
+export function signInEnded() {
+  return { error: { code: "sign_in_ended", message: t("auth.support.apiSupport.support.signInEnded") } };
 }
 
 export function createOwnedUserDisplayName(contactValue: string) {

@@ -6,6 +6,7 @@ use tokio::task::JoinHandle;
 use crate::{Fact, Replay};
 use std::future::Future;
 pub mod append;
+mod clock;
 mod deferred;
 mod handler;
 pub use handler::{Cursor, Handler};
@@ -140,6 +141,7 @@ mod reference;
 mod retry;
 pub mod row;
 pub(crate) mod source;
+mod statements;
 pub mod steps;
 pub mod sweeps;
 pub(crate) mod target;
@@ -169,6 +171,9 @@ pub enum Error {
     State,
     Handler,
     TransactionBudget,
+    /// The pass's time ran out before the event it was at was done, or while it
+    /// waited. Nothing of that event is left behind or recorded.
+    Overrun,
     /// A write's owner predicate still waits on an open reservation.
     Unsettled,
     Database,

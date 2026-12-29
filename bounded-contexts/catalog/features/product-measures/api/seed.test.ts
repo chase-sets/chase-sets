@@ -22,7 +22,7 @@ describe("product measure seed", () => {
 
     await seedProductMeasureProfiles(services);
 
-    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(28);
+    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(32);
     const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     expect(profiles.find((profile) => profile.key === "one-piece-raw-single")).toEqual({
       ...profiles.find((profile) => profile.key === "pokemon-raw-single"),
@@ -39,8 +39,8 @@ describe("product measure seed", () => {
       matchBlueprintId: catalogSeedIds.blueprints.onePieceSealedProduct,
       matchCategoryIds: [catalogSeedIds.categories.onePieceBoosterBoxes],
     });
-    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(28);
-    expect(new Set(profiles.map(({ key }) => key)).size).toBe(28);
+    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(32);
+    expect(new Set(profiles.map(({ key }) => key)).size).toBe(32);
   });
 
   it("measures every game's booster packs and boxes by the form its imports record", async () => {
@@ -53,9 +53,10 @@ describe("product measure seed", () => {
     const sealedBlueprints = Object.entries(blueprints).filter(([name]) => name.endsWith("SealedProduct"));
     expect(sealedBlueprints).toHaveLength(5);
     for (const [name, blueprintId] of sealedBlueprints) {
-      const fieldId = ["pokemonSealedProduct", "magicSealedProduct"].includes(name)
-        ? fields.cardVariant
-        : fields.sealedProductForm;
+      // Imports used to record these two games' forms as a Card Variant, and items still hold them there.
+      const fieldIds = ["pokemonSealedProduct", "magicSealedProduct"].includes(name)
+        ? [fields.cardVariant, fields.sealedProductForm]
+        : [fields.sealedProductForm];
       const matching = profiles.filter(({ matchBlueprintId }) => matchBlueprintId === blueprintId);
       expect(
         matching
@@ -67,8 +68,14 @@ describe("product measure seed", () => {
           })),
         name,
       ).toEqual([
-        { matchFieldValues: [{ fieldId, value: "booster-pack" }], unitWeightOunces: 0.9 },
-        { matchFieldValues: [{ fieldId, value: "booster-box" }], unitWeightOunces: 27 },
+        ...fieldIds.map((fieldId) => ({
+          matchFieldValues: [{ fieldId, value: "booster-pack" }],
+          unitWeightOunces: 0.9,
+        })),
+        ...fieldIds.map((fieldId) => ({
+          matchFieldValues: [{ fieldId, value: "booster-box" }],
+          unitWeightOunces: 27,
+        })),
       ]);
       // A profile that asked for the Blueprint alone would size every sealed product alike.
       for (const { key, matchFieldValues, matchCategoryIds } of matching)
@@ -119,15 +126,19 @@ describe("product measure seed", () => {
       "pokemon-psa-slab": ["rigid"],
       "pokemon-graded-slab": ["rigid"],
       "pokemon-booster-pack": [],
+      "pokemon-booster-pack-card-variant": [],
       "pokemon-booster-pack-category": [],
       "pokemon-booster-box": ["rigid"],
+      "pokemon-booster-box-card-variant": ["rigid"],
       "pokemon-booster-box-category": ["rigid"],
       "pokemon-elite-trainer-box": ["rigid"],
       "magic-raw-single": ["bendable"],
       "magic-psa-slab": ["rigid"],
       "magic-graded-slab": ["rigid"],
       "magic-booster-pack": [],
+      "magic-booster-pack-card-variant": [],
       "magic-booster-box": ["rigid"],
+      "magic-booster-box-card-variant": ["rigid"],
       "magic-booster-box-category": ["rigid"],
       "one-piece-raw-single": ["bendable"],
       "one-piece-graded-slab": ["rigid"],

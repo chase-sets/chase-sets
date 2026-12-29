@@ -93,14 +93,6 @@
   ],
   "contextName": "settlement",
   "packageName": "@chase-sets/settlement",
-  "requiredProofSets": [
-    {
-      "version": 1,
-      "ownerContext": "marketplace",
-      "proofSetId": "marketplace.offer-api-command-snapshots",
-      "reason": "Settlement checkout risk changes must retain Marketplace's proof of accepting and declining an Offer."
-    }
-  ],
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
   "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry", "payout-review-hold"],
   "streamPrefix": "settlement.",
@@ -505,6 +497,11 @@
       "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
     },
     {
+      "portName": "closedAccounts",
+      "providedBy": "identity",
+      "purpose": "List which accounts are closed, so Money Health can show an operator those whose wallet still holds or owes money."
+    },
+    {
       "portName": "termsAcceptanceResolver",
       "providedBy": "identity",
       "purpose": "Resolve whether a buyer has accepted the active Terms of Service version so wallet balance credit can be applied at checkout without Settlement querying Identity storage."
@@ -623,7 +620,7 @@
         "routeId": "account-desk-settings",
         "actions": ["Refresh payout setup status", "Complete provider payout setup"],
         "command": "RecordPayoutReadiness",
-        "helperUses": ["navigateAfterWrite", "navigateAfterWriteWithPlatformPostWriteToken"]
+        "helperUses": ["navigateAfterWrite"]
       },
       "destination": {
         "routeId": "account-sell-list",

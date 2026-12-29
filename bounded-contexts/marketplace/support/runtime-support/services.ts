@@ -16,6 +16,7 @@ import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-po
 import type { InventoryCurrentItemAuthority, InventoryItemGradedCardAuthority, ListingPhotoStorage } from "./index";
 import { createMarketplaceCommercialTermsResolver, type CommercialTermsResolver } from "../../api";
 import { createMarketplaceListingRuntime } from "../../features/listings/api/runtime";
+import type { ListingPhotoImageWork } from "../../features/listings/api/listing-photo-line";
 import type { ListingTargetAuthority } from "../../features/listings/api/target-contracts";
 import {
   createInventoryDraftListingConsumer,
@@ -43,6 +44,7 @@ import { buyerInstrumentHandoff } from "../../features/offer-payment-authorizati
 import { createMarketplaceMutationLookup } from "../../features/mutation-recovery/api/lookup";
 import type { ManagedOfferPricing } from "../../features/offers/api/managed-authority";
 import type { MarketplaceOfferLifecycleAdmission } from "../../features/offers/api/lifecycle-admission";
+import type { OfferOrderAdmissionCapability } from "../../features/offers/domain/order-admission";
 import { createManagedOfferWork } from "../../features/offers/integrations/managed-work";
 import { buildManagedOfferProjectionHandlers } from "../../features/offers/read-model/managed-projection";
 import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -58,8 +60,12 @@ export type MarketplaceServiceOptions = Readonly<{
   /** Absent leaves reviews of unlisted stock waiting; only the worker prices and lists. */
   openingPrices?: OpeningPrices;
   offerLifecycleAdmission?: MarketplaceOfferLifecycleAdmission;
+  /** Absent refuses every acceptance, like `not-mounted`. Only the API host binds it: the worker accepts no Offers. */
+  offerOrderAdmission?: OfferOrderAdmissionCapability;
   commercialTermsResolver?: CommercialTermsResolver;
   listingPhotoStorage?: ListingPhotoStorage;
+  /** Absent, Marketplace still works on one photo at a time, but shares no limit with other contexts. */
+  listingPhotoImageWork?: ListingPhotoImageWork;
   rateLimitPolicyResolver?: RateLimitRuleResolver;
   /** Post-delivery review nudges (m108) ride this outbox. */
   notificationOutbox?: NotificationOutbox;
@@ -166,7 +172,9 @@ export function createMarketplaceServices(
     listingEvidencePolicyEvaluator: listingEvidencePolicies,
     ...(options.managedOfferPricing ? { managedOfferPricing: options.managedOfferPricing } : {}),
     ...(options.offerLifecycleAdmission ? { offerLifecycleAdmission: options.offerLifecycleAdmission } : {}),
+    ...(options.offerOrderAdmission ? { offerOrderAdmission: options.offerOrderAdmission } : {}),
     ...(options.listingPhotoStorage ? { listingPhotoStorage: options.listingPhotoStorage } : {}),
+    ...(options.listingPhotoImageWork ? { listingPhotoImageWork: options.listingPhotoImageWork } : {}),
   } as const;
   const listings = createMarketplaceListingRuntime(deps);
   const offers = createMarketplaceOfferRuntime(deps);

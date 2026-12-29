@@ -3,11 +3,14 @@
 //! Types hold only the fields the screen reads; they are also the screen's JSON for data clients.
 use std::collections::BTreeMap;
 
-use corten::http::StatusCode;
+use corten::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
 
-pub use platform::api::{ApiError, Caller, Identity, Method, Platform, segment};
-use platform::receipt::Receipt;
+pub use platform::api::{ApiError, Caller, Identity, Method, Platform, RequestBuilder, segment};
+use platform::{
+    auth::{Credential, PASSKEY_LABEL},
+    receipt::Receipt,
+};
 
 const INVENTORY: &str = "inventory";
 const CHECKOUT: &str = "checkout";
@@ -193,6 +196,8 @@ pub struct InventoryItem {
     pub item_title: Option<String>,
     #[serde(default)]
     pub item_subtitle: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub language_code: Option<String>,
     #[serde(default)]
@@ -636,6 +641,9 @@ pub struct CartLine {
     pub item_language_code: Option<String>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub item_image_url: Option<String>,
     pub item_image_srcset: Option<String>,
     pub product_summary: Option<String>,
@@ -1271,6 +1279,8 @@ pub struct SellListRow {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub quantity: u64,
@@ -1722,6 +1732,16 @@ pub struct AlertIntent {
     pub intent_id: String,
 }
 
+/// `req`, naming the visitor's address, for a write the API limits by address. Without it the API
+/// counts the write as this app's, so every visitor would share one allowance. The calls that need
+/// it take the address as an argument, so a new caller cannot leave it out.
+fn from_visitor(req: RequestBuilder, client: Option<corten::ClientIp>) -> RequestBuilder {
+    match client {
+        Some(corten::ClientIp(ip)) => req.header("x-forwarded-for", ip.to_string()),
+        None => req,
+    }
+}
+
 /// The Discovery API's Product Alert calls (`/account/product-alerts`,
 /// `/guest/product-alert-intents`).
 pub trait ProductAlerts {
@@ -1730,7 +1750,12 @@ pub trait ProductAlerts {
     /// products, and takes the summary from the catalog. The answer is the write's receipt.
     async fn create_product_alert(&self, alert: &impl Serialize) -> Result<Option<Receipt>, ApiError>;
     /// Saves a guest's alert as an intent owned by `guest` (the same fields and `sourcePath`).
-    async fn product_alert_intent(&self, guest: &str, alert: &impl Serialize) -> Result<AlertIntent, ApiError>;
+    async fn product_alert_intent(
+        &self,
+        guest: &str,
+        alert: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<AlertIntent, ApiError>;
     /// Creates the account's alert from `guest`'s intent. The same account claiming it again is
     /// answered as the first time, with no second alert. The answer is the write's receipt.
     async fn claim_product_alert(&self, guest: &str, intent: &str) -> Result<Option<Receipt>, ApiError>;
@@ -1742,12 +1767,17 @@ impl ProductAlerts for Caller<'_> {
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
     }
 
-    async fn product_alert_intent(&self, guest: &str, alert: &impl Serialize) -> Result<AlertIntent, ApiError> {
+    async fn product_alert_intent(
+        &self,
+        guest: &str,
+        alert: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<AlertIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/marketplace/guest/product-alert-intents", DISCOVERY)
             .header(ANONYMOUS_PRODUCT_ALERT_HEADER, guest)
             .json(alert);
-        Ok(self.write::<AlertIntent>(req).await?.0)
+        Ok(self.write::<AlertIntent>(from_visitor(req, client)).await?.0)
     }
 
     async fn claim_product_alert(&self, guest: &str, intent: &str) -> Result<Option<Receipt>, ApiError> {
@@ -2000,7 +2030,7 @@ pub trait Checkout {
     /// The account's cart's readiness now, with `decisions` (and the guest cart's lines).
     async fn cart_readiness(&self, decisions: &Decisions, anonymous_cart: Option<&str>) -> Result<Snapshot, ApiError>;
     /// Sends `write` as one cart attempt, applied once however often `attempt` is sent.
-    async fn cart_write(&self, attempt: &str, write: &CartWrite) -> CartAnswer;
+    async fn cart_write(&self, attempt: &str, write: &CartWrite, client: Option<corten::ClientIp>) -> CartAnswer;
     /// What the API kept of `attempt` sent as `write`; `None` when it cannot say.
     async fn cart_attempt(&self, attempt: &str, write: &CartWrite) -> Option<CartAttempt>;
     /// Starts a checkout session for one listing (Buy now), once per `entry` key: the same key
@@ -2102,13 +2132,13 @@ impl Checkout for Caller<'_> {
         Ok(body.readiness)
     }
 
-    async fn cart_write(&self, attempt: &str, write: &CartWrite) -> CartAnswer {
+    async fn cart_write(&self, attempt: &str, write: &CartWrite, client: Option<corten::ClientIp>) -> CartAnswer {
         let mut body = write.body.clone();
         if let Some(fields) = body.as_object_mut() {
             fields.insert("attemptId".to_owned(), attempt.into());
         }
         let path = format!("{}{}{}", write.owner(), write.lines.path(), write.path);
-        let mut req = self.request(Method::POST, &path, CHECKOUT).json(&body);
+        let mut req = from_visitor(self.request(Method::POST, &path, CHECKOUT).json(&body), client);
         if let Some(id) = &write.guest {
             req = req.header(write.lines.guest_header(), id);
         }
@@ -2361,6 +2391,11 @@ pub struct SessionLine {
     pub item_title: String,
     #[serde(default)]
     pub item_subtitle: Option<String>,
+    #[serde(default)]
+    pub catalog_item_id: String,
+    /// Its printing, which Checkout does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub product_id: String,
     #[serde(default)]
@@ -2797,14 +2832,11 @@ impl CheckoutSessions for Caller<'_> {
         // Confirm creates the orders and starts the payment with the provider, which can take longer
         // than the client's 10 s; cutting it off leaves orders without a payment. marketplace's
         // action sets no timeout on this write.
-        let mut req = self
+        let req = self
             .request(Method::POST, &format!("{CHECKOUT_SESSIONS}/{}/confirm", segment(id)), CHECKOUT)
             .timeout(CONFIRM_TIMEOUT)
             .json(body);
-        if let Some(corten::ClientIp(ip)) = client {
-            req = req.header("x-forwarded-for", ip.to_string());
-        }
-        let res = req.send().await.map_err(ApiError::from)?;
+        let res = from_visitor(req, client).send().await.map_err(ApiError::from)?;
         let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         if status.is_success() {
             let receipt = Receipt::from_response(res.headers());
@@ -2899,6 +2931,8 @@ pub struct Item {
     pub subtitle: Option<String>,
     pub description: Option<String>,
     pub blueprint: Option<Blueprint>,
+    #[serde(default)]
+    pub blueprint_id: Option<String>,
     /// `active` or not.
     pub status: String,
     #[serde(default)]
@@ -3121,6 +3155,9 @@ pub struct DimensionOption {
     #[serde(default)]
     pub display_order: i64,
     pub numeric_value: Option<f64>,
+    /// The selections under which the option applies; empty when it always does.
+    #[serde(default)]
+    pub applies_when: Vec<Clause>,
 }
 
 /// One dimension's option, as a listing or an offer names its product.
@@ -3391,11 +3428,21 @@ pub struct SimilarItem {
     pub slug: String,
     pub title: String,
     pub subtitle: Option<String>,
+    /// Which printing of a card it is. Absent for anything else, and from an older API.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     #[serde(default)]
     pub image_urls: Vec<String>,
     #[serde(default)]
     pub product_asset_sets: Vec<AssetSet>,
     pub image_fallback: Option<ImageFallback>,
+}
+
+impl SimilarItem {
+    /// Its printing, unless its subtitle says it.
+    pub fn printing(&self) -> Option<&str> {
+        crate::printing::unsaid(self.card_variant.as_deref(), self.subtitle.as_deref())
+    }
 }
 
 /// `DiscoverySimilarItemsResponse`, the part the page reads.
@@ -3516,6 +3563,7 @@ pub struct AccountListing {
     pub catalog_catalog_item_id: String,
     pub catalog_item_slug: Option<String>,
     pub item_title: Option<String>,
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub ship_from_code: Option<String>,
     pub price_amount: String,
@@ -3546,6 +3594,9 @@ pub struct PublicListing {
     pub catalog_item_slug: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Which printing of a card it is, as in [`SimilarItem`].
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub ship_from_code: Option<String>,
     #[serde(default)]
     pub shipping_allowance_percentage_bps: u64,
@@ -3726,6 +3777,8 @@ pub struct BulkCartLine {
     pub product_id: String,
     pub title: String,
     pub subtitle: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub image_url: Option<String>,
     pub image_srcset: Option<String>,
     pub image_loading_url: Option<String>,
@@ -3742,7 +3795,20 @@ pub struct BulkCartLine {
 pub struct BulkCartSkipped {
     pub slug: Option<String>,
     pub title: Option<String>,
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub message: String,
+}
+
+#[derive(Deserialize)]
+struct CardVariants {
+    items: Vec<CardVariant>,
+}
+
+#[derive(Deserialize)]
+struct CardVariant {
+    catalog_item_id: String,
+    card_variant: String,
 }
 
 /// Marketplace search's calls.
@@ -3758,6 +3824,9 @@ pub trait Search {
     /// What adding every result of `query` (a search's query string) to the buy cart would add
     /// (`previewBulkAddSearchResults`).
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError>;
+    /// The printings of the catalog items `ids`, by item; the API takes 1 to 250. An item with none
+    /// is left out.
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
 }
 
 impl Search for Caller<'_> {
@@ -3767,6 +3836,12 @@ impl Search for Caller<'_> {
 
     async fn bulk_cart_preview(&self, query: &str) -> Result<BulkCartPreview, ApiError> {
         self.read(&format!("{ITEMS}/bulk-cart-preview?{query}"), DISCOVERY).await
+    }
+
+    async fn card_variants(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&ids.join(","));
+        let answer: CardVariants = self.read(&format!("{ITEMS}/card-variants?catalogItemIds={ids}"), DISCOVERY).await?;
+        Ok(answer.items.into_iter().map(|item| (item.catalog_item_id, item.card_variant)).collect())
     }
 
     async fn categories(&self) -> Result<Vec<SearchCategory>, ApiError> {
@@ -3902,7 +3977,12 @@ pub trait Listings {
     /// makes: the same create sent again publishes once.
     async fn publish_listing(&self, id: &str, fee_quote_fingerprint: Option<&str>) -> Result<Option<Receipt>, ApiError>;
     /// Saves a guest's listing as a draft intent owned by `guest`.
-    async fn listing_draft_intent(&self, guest: &str, body: &serde_json::Value) -> Result<DraftIntent, ApiError>;
+    async fn listing_draft_intent(
+        &self,
+        guest: &str,
+        body: &serde_json::Value,
+        client: Option<corten::ClientIp>,
+    ) -> Result<DraftIntent, ApiError>;
 }
 
 impl Listings for Caller<'_> {
@@ -3933,12 +4013,17 @@ impl Listings for Caller<'_> {
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
     }
 
-    async fn listing_draft_intent(&self, guest: &str, body: &serde_json::Value) -> Result<DraftIntent, ApiError> {
+    async fn listing_draft_intent(
+        &self,
+        guest: &str,
+        body: &serde_json::Value,
+        client: Option<corten::ClientIp>,
+    ) -> Result<DraftIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/marketplace/guest/listing-draft-intents", MARKETPLACE)
             .header(ANONYMOUS_LISTING_DRAFT_HEADER, guest)
             .json(body);
-        Ok(self.write(req).await?.0)
+        Ok(self.write(from_visitor(req, client)).await?.0)
     }
 }
 
@@ -4114,6 +4199,9 @@ pub struct Suggestion {
     pub title: String,
     pub subtitle: Option<String>,
     pub category: Option<String>,
+    /// Which printing of a card it is, as in [`SimilarItem`].
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// The item's page's slug (`/items/{slug}`), which the header search's suggestion opens.
     #[serde(default)]
     pub slug: Option<String>,
@@ -4125,6 +4213,13 @@ struct Suggestions {
     items: Vec<Suggestion>,
 }
 
+impl Suggestion {
+    /// It in words, for the button that chooses it.
+    pub fn identity(&self) -> String {
+        crate::printing::identity(&self.title, self.subtitle.as_deref(), self.card_variant.as_deref())
+    }
+}
+
 /// A catalog item as Inventory reads it (`/api/inventory/catalog-items/{id}`): its words, whether
 /// it is active, and the product options a listing of it chooses.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -4133,10 +4228,22 @@ pub struct CatalogItem {
     pub title: String,
     pub subtitle: Option<String>,
     pub status: String,
+    #[serde(default)]
+    pub blueprint_id: Option<String>,
+    /// As Catalog keeps it, a sealed product's form included; [`CatalogItem::printing`] is the card's.
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_schema: Option<Schema>,
     /// The options that make the product Graded, as Inventory names them. Absent from an older API.
     #[serde(default)]
     pub graded_selections: Vec<Selected>,
+}
+
+impl CatalogItem {
+    /// Which printing of a card it is.
+    pub fn printing(&self) -> Option<&str> {
+        crate::printing::of_card(self.blueprint_id.as_deref(), self.card_variant.as_deref())
+    }
 }
 
 /// A guest's listing draft an account claims (`MarketplaceAnonymousListingDraftIntent`): the form
@@ -4576,6 +4683,9 @@ pub struct OrderLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// Which printing of a card was sold. Null for anything else, and in an order made before
+    /// Ordering kept it.
+    pub card_variant: Option<String>,
     pub unit_price_amount: String,
     pub quantity: u64,
     pub line_total_amount: String,
@@ -4858,6 +4968,8 @@ pub trait Packing {
 pub struct PackingAttempt {
     pub status: String,
     pub command_kind: Option<String>,
+    /// The shipment's latest event, at or after the attempt's own.
+    pub commit_receipt: Option<CommitReceipt>,
 }
 
 impl PackingAttempt {
@@ -4869,6 +4981,12 @@ impl PackingAttempt {
     /// Settled without applying anything (`failed-safe`, `conflict`).
     pub fn refused(&self) -> bool {
         matches!(self.status.as_str(), "failed-safe" | "conflict")
+    }
+
+    /// The receipt a read waits for to show the shipment as it is now.
+    pub fn receipt(&self) -> Option<Receipt> {
+        let latest = self.commit_receipt.as_ref()?;
+        Receipt::of_event("fulfillment", &latest.global_position, &latest.event_id)
     }
 }
 
@@ -4939,6 +5057,8 @@ pub struct CommandCenterItem {
     pub current_exception_notes: Option<String>,
     /// The title of its first line, of `line_count`.
     pub first_item_title: Option<String>,
+    /// The printing its order keeps for that line.
+    pub first_item_card_variant: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
     /// When the shipment was created, which is when its order was paid.
@@ -5228,6 +5348,8 @@ pub struct ShipmentLine {
     pub item_title: String,
     pub item_subtitle: Option<String>,
     pub product_summary: Option<String>,
+    /// As [`OrderLine::card_variant`].
+    pub card_variant: Option<String>,
     pub quantity: u64,
     /// The references a packer scans (the packing page).
     pub order_line_id: String,
@@ -5239,6 +5361,11 @@ pub struct ShipmentLine {
 }
 
 impl ShipmentLine {
+    /// The item in words, where only its title is said.
+    pub fn name(&self) -> String {
+        crate::printing::named(&self.item_title, self.card_variant.as_deref())
+    }
+
     /// How many are packed (`packedQuantity`).
     pub fn packed(&self) -> u64 {
         self.packing_confirmed_quantity.unwrap_or(if self.packing_confirmed_at.is_some() { self.quantity } else { 0 })
@@ -5707,7 +5834,52 @@ pub struct SecurityUser {
     pub family_name: String,
     pub primary_email: Option<String>,
     pub auth_methods: Vec<String>,
+    /// Every email and phone they have, which only the page after a first proof shows.
+    #[serde(skip_serializing)]
+    pub contact_methods: Vec<ContactMethod>,
     pub updated_at: String,
+}
+
+/// An email or a phone of a user.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ContactMethod {
+    pub value: String,
+}
+
+/// Whether the signed-in user's password signs them in (Auth's `GET /api/auth/password`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PasswordStatus {
+    None,
+    Active,
+    /// Set before the user proved an email or phone: it signs nobody in until they confirm it.
+    NeedsConfirmation,
+}
+
+#[derive(Deserialize)]
+struct PasswordState {
+    status: PasswordStatus,
+}
+
+/// The signed-in user's passkeys (Auth's `GET /api/auth/passkeys`), newest first. `other_ways` is how else
+/// they can sign in without one of them (`passkey` is another one), and `can_remove` is false while there
+/// is none.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkeys {
+    pub items: Vec<Passkey>,
+    #[serde(default)]
+    pub other_ways: Vec<String>,
+    pub can_remove: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkey {
+    pub id: String,
+    pub added_at: String,
+    pub last_used_at: Option<String>,
 }
 
 /// A member of an account (Identity's `Membership`), the fields the team page shows.
@@ -5793,9 +5965,10 @@ struct CommittedOwner {
 /// The account's team (Identity's `memberships` and `invitations`), as the signed-in member. Each
 /// write is an account-management attempt, as the address book's are.
 pub trait TeamCalls {
-    /// The signed-in account's members and invitations: Identity lists only the caller's account
-    /// to a member.
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
+    /// The signed-in account's members, as far as Identity shows them to the caller, and its
+    /// invitations when `invitations`: Identity lists only the caller's account to a member, and
+    /// refuses its invitations to who may not manage it.
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError>;
     /// Send `action` on `target` as `attempt` with `body` (a create's fields, or a role); with
     /// the invitation a committed create recorded.
     async fn write_team(
@@ -5811,12 +5984,15 @@ pub trait TeamCalls {
 }
 
 impl TeamCalls for Caller<'_> {
-    async fn team(&self) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
-        let (members, invitations) = tokio::join!(
-            self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY),
-            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY),
-        );
-        Ok((members?.items, invitations?.items))
+    async fn team(&self, invitations: bool) -> Result<(Vec<Membership>, Vec<Invitation>), ApiError> {
+        let invited = async {
+            if !invitations {
+                return Ok(Vec::new());
+            }
+            self.read::<TeamList<Invitation>>("/api/identity/invitations", IDENTITY).await.map(|list| list.items)
+        };
+        let (members, invited) = tokio::join!(self.read::<TeamList<Membership>>("/api/identity/memberships", IDENTITY), invited);
+        Ok((members?.items, invited?))
     }
 
     async fn write_team(
@@ -5850,11 +6026,8 @@ impl TeamCalls for Caller<'_> {
     async fn invitation_link(&self, invitation: &str, client: Option<corten::ClientIp>) -> Result<(), ApiError> {
         let landing = format!("/invite/{}", segment(invitation));
         let body = serde_json::json!({ "invitationId": invitation, "landingPath": landing });
-        let mut req = self.request(Method::POST, "/api/auth/invitations/acceptance-link/request", AUTH).json(&body);
-        if let Some(corten::ClientIp(ip)) = client {
-            req = req.header("x-forwarded-for", ip.to_string());
-        }
-        self.write::<serde_json::Value>(req).await.map(|_| ())
+        let req = self.request(Method::POST, "/api/auth/invitations/acceptance-link/request", AUTH).json(&body);
+        self.write::<serde_json::Value>(from_visitor(req, client)).await.map(|_| ())
     }
 }
 
@@ -6181,8 +6354,29 @@ fn key_secret(action: AccountAction, answer: AccountAnswer, body: &str, lookup: 
     }
 }
 
+/// The request with the browser's `Host`, as the ingress passes it on: the API reads its public
+/// origin from `Host` where it does not trust `X-Forwarded-Host` (locally).
+pub fn as_sent(sent: RequestBuilder, headers: &HeaderMap) -> RequestBuilder {
+    match headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
+        Some(host) => sent.header(header::HOST.as_str(), host),
+        None => sent,
+    }
+}
+
+/// The same with the browser's `Origin` and `Sec-Fetch-Site`, for a write the API takes only from its
+/// own origin.
+pub fn as_posted(sent: RequestBuilder, headers: &HeaderMap) -> RequestBuilder {
+    [header::ORIGIN.as_str(), "sec-fetch-site"].into_iter().fold(as_sent(sent, headers), |sent, name| {
+        match headers.get(name).and_then(|v| v.to_str().ok()) {
+            Some(value) => sent.header(name, value),
+            None => sent,
+        }
+    })
+}
+
 /// The security page (Identity's `users/{user}` and `api-keys`), as the signed-in user, and its
-/// writes, account-management attempts like the address book's.
+/// writes: account-management attempts like the address book's, but for the password and a passkey,
+/// which are Auth's.
 pub trait SecurityCalls {
     async fn user(&self, user: &str) -> Result<SecurityUser, ApiError>;
     /// The signed-in user's keys: Identity lists only the caller's own keys to a user.
@@ -6206,9 +6400,59 @@ pub trait SecurityCalls {
         target: Option<&str>,
         attempt: &str,
     ) -> Result<(AccountAnswer, KeySecret), ApiError>;
+    /// Set the signed-in user's password to `new`, with their `current` one or none, for the browser
+    /// that sent `headers`. The write's receipt when there is one.
+    async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError>;
+    /// Whether the signed-in user's password signs them in.
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError>;
+    /// Put the password that waits for confirmation back in use, for the browser that sent `headers`.
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError>;
+    /// Add the passkey `credential` is of to the signed-in user, for the browser that sent `headers`. The
+    /// write's receipt when there is one.
+    async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError>;
+    /// The signed-in user's own passkeys.
+    async fn passkeys(&self) -> Result<Passkeys, ApiError>;
+    /// Remove the signed-in user's passkey `id`, for the browser that sent `headers`. The write's receipt
+    /// when there is one.
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError>;
 }
 
 impl SecurityCalls for Caller<'_> {
+    async fn set_password(&self, headers: &HeaderMap, current: &str, new: &str) -> Result<Option<Receipt>, ApiError> {
+        let body = serde_json::json!({ "currentPassword": current, "newPassword": new });
+        let req = as_posted(self.request(Method::POST, "/api/auth/password", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn password_status(&self) -> Result<PasswordStatus, ApiError> {
+        self.read::<PasswordState>("/api/auth/password", AUTH).await.map(|state| state.status)
+    }
+
+    async fn confirm_password(&self, headers: &HeaderMap, password: &str) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "password": password });
+        let req = as_posted(self.request(Method::POST, "/api/auth/password/confirm", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|_| ())
+    }
+
+    async fn add_passkey(&self, headers: &HeaderMap, credential: &Credential<'_>) -> Result<Option<Receipt>, ApiError> {
+        let mut body = credential.json();
+        body.insert("label".into(), PASSKEY_LABEL.into());
+        // Without it Auth registers a new person.
+        body.insert("addToSignedInUser".into(), true.into());
+        let req = as_posted(self.request(Method::POST, "/api/auth/passkeys/register", AUTH), headers).json(&body);
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
+    async fn passkeys(&self) -> Result<Passkeys, ApiError> {
+        self.read("/api/auth/passkeys", AUTH).await
+    }
+
+    async fn remove_passkey(&self, headers: &HeaderMap, id: &str) -> Result<Option<Receipt>, ApiError> {
+        let path = format!("/api/auth/passkeys/{}/remove", segment(id));
+        let req = as_posted(self.request(Method::POST, &path, AUTH), headers).json(&serde_json::json!({}));
+        self.write::<serde_json::Value>(req).await.map(|(_, receipt)| receipt)
+    }
+
     async fn user(&self, user: &str) -> Result<SecurityUser, ApiError> {
         self.read(&format!("/api/identity/users/{}", segment(user)), IDENTITY).await
     }
@@ -6720,6 +6964,9 @@ pub struct SellerListing {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     /// "Form: raw | Condition: near-mint".
     pub product_summary: Option<String>,
     /// A graded card's grading, without its certification number until the seller adds it.
@@ -6750,6 +6997,9 @@ pub struct SellerListing {
     pub max_units_per_customer_account: Option<u64>,
     /// `draft`, `active`, `paused` or `withdrawn`.
     pub status: String,
+    /// `native` or `channel-only`. An API of an earlier release does not say.
+    #[serde(default)]
+    pub publication_scope: Option<String>,
     /// `ListingPauseReason`: `seller`, `inventory-capacity`, `policy-input-missing` or
     /// `channel-inbound-dark`. `None` when no reason was recorded.
     pub pause_reason: Option<String>,
@@ -6765,6 +7015,17 @@ pub struct SellerListing {
 }
 
 impl SellerListing {
+    /// It is sold on the seller's other channels only: Marketplace refuses to publish it and to change
+    /// its price, quantity or limits.
+    pub fn channel_only(&self) -> bool {
+        self.publication_scope.as_deref() == Some("channel-only")
+    }
+
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
+    }
+
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
@@ -7239,6 +7500,9 @@ pub struct ListingRow {
     pub item_language_code: Option<String>,
     pub item_title: Option<String>,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    #[serde(default)]
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub product_measure_snapshot: Option<serde_json::Value>,
     pub storage_location_name: Option<String>,
@@ -7263,6 +7527,11 @@ pub struct ListingRow {
 }
 
 impl ListingRow {
+    /// Its item in words, or its id where Catalog has no title for it.
+    pub fn name(&self) -> String {
+        crate::printing::named(self.item_title.as_deref().unwrap_or(&self.catalog_catalog_item_id), self.card_variant.as_deref())
+    }
+
     /// See [`active_photos`].
     pub fn active_photos(&self) -> Vec<&ListingPhoto> {
         active_photos(&self.evidence)
@@ -7460,6 +7729,10 @@ pub trait SellerListingList {
     async fn seller_metrics(&self) -> Result<SellerMetrics, ApiError>;
     /// Ordering's count of the account's open orders (the "N" of "N of M").
     async fn open_order_count(&self) -> Result<u64, ApiError>;
+    /// The account's open order limit, when it has one and has as many open orders. None below it,
+    /// and none when either read fails or the reader may not see the orders: a page that says it
+    /// is not worth failing for it.
+    async fn reached_order_limit(&self) -> Option<u64>;
     /// Sends `setting` under `attempt`, the batch id of the reference Marketplace prepared it as.
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError>;
 }
@@ -7492,6 +7765,13 @@ impl SellerListingList for Caller<'_> {
 
     async fn open_order_count(&self) -> Result<u64, ApiError> {
         Ok(self.read::<OpenOrders>(&format!("{ACCOUNT}/sales/order-capacity"), ORDERING).await?.open_order_count)
+    }
+
+    async fn reached_order_limit(&self) -> Option<u64> {
+        let unread = |error: &ApiError| tracing::debug!("the open order limit was not read: {error}");
+        let limit = self.order_capacity().await.inspect_err(unread).ok()?.max_open_orders?;
+        let open = self.open_order_count().await.inspect_err(unread).ok()?;
+        (open >= limit).then_some(limit)
     }
 
     async fn seller_setting(&self, setting: &SellerSetting, attempt: &str) -> Result<Option<Receipt>, CommandError> {
@@ -7536,6 +7816,8 @@ pub struct OfferMatch {
     pub product_id: String,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub selected_options: Vec<Selected>,
     pub product_summary: Option<String>,
     pub price_amount: String,
@@ -7653,6 +7935,8 @@ pub struct SubmittedOffer {
     pub selected_options: Vec<Selected>,
     pub item_title: String,
     pub item_subtitle: Option<String>,
+    /// Its printing, which Marketplace does not keep (`printing::Printings`).
+    pub card_variant: Option<String>,
     pub product_summary: Option<String>,
     pub price_amount: String,
     pub price_currency_code: Option<String>,
@@ -8924,6 +9208,8 @@ pub struct BulkRepriceResult {
     pub applied: u64,
     pub unchanged: u64,
     pub failed: u64,
+    /// Rows the job ended without a known result for.
+    pub unconfirmed: u64,
 }
 
 /// Bulk reprice's calls (Pricing's `bulk-reprice` routes). While Pricing has bulk reprice switched
@@ -10015,6 +10301,7 @@ pub trait PaymentCalls {
         credit: Option<&str>,
         method: &str,
         fingerprint: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError>;
     /// A new payment for a failed or closed one's orders at the quote `fingerprint`
     /// (`POST /account/checkout/recover`), the provider sent back to `return_path`.
@@ -10023,6 +10310,7 @@ pub trait PaymentCalls {
         payment: &AccountPayment,
         fingerprint: &str,
         return_path: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError>;
 }
 
@@ -10080,6 +10368,7 @@ impl PaymentCalls for Caller<'_> {
         credit: Option<&str>,
         method: &str,
         fingerprint: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError> {
         let body = serde_json::json!({
             "orderIds": order_ids,
@@ -10087,7 +10376,7 @@ impl PaymentCalls for Caller<'_> {
             "paymentMethodCategory": method,
             "marketplaceCheckoutFeeQuoteFingerprint": fingerprint,
         });
-        self.write(self.request(Method::POST, ACCOUNT_PAYMENTS, PAYMENTS).json(&body)).await
+        self.write(from_visitor(self.request(Method::POST, ACCOUNT_PAYMENTS, PAYMENTS).json(&body), client)).await
     }
 
     async fn recover_payment(
@@ -10095,6 +10384,7 @@ impl PaymentCalls for Caller<'_> {
         payment: &AccountPayment,
         fingerprint: &str,
         return_path: &str,
+        client: Option<corten::ClientIp>,
     ) -> Result<(AccountPayment, Option<Receipt>), ApiError> {
         let body = serde_json::json!({
             "orderIds": payment.order_ids,
@@ -10104,7 +10394,8 @@ impl PaymentCalls for Caller<'_> {
             "marketplaceCheckoutFeeQuoteFingerprint": fingerprint,
             "returnUrlPath": return_path,
         });
-        self.write(self.request(Method::POST, "/api/marketplace/account/checkout/recover", PAYMENTS).json(&body)).await
+        let req = self.request(Method::POST, "/api/marketplace/account/checkout/recover", PAYMENTS).json(&body);
+        self.write(from_visitor(req, client)).await
     }
 }
 
@@ -10245,8 +10536,17 @@ pub struct SupportRequest {
     pub escalation_reason: Option<String>,
     /// Whether a remedy runs: the page reads only that there is one.
     pub remedy: Option<serde_json::Value>,
+    /// The return's shipment while the buyer sends the item back.
+    pub return_shipping: Option<ReturnShipping>,
+    /// What the refund of a return waits for: `awaiting-return-delivery`, `awaiting-return-inspection`,
+    /// `return-condition-disputed`, `return-refund-released` or none.
+    pub return_refund_gate_status: Option<String>,
+    /// When the seller's time to check a returned item ends and its refund goes out.
+    pub return_refund_release_due_at: Option<String>,
     #[serde(rename = "returnEnding")]
     pub return_ending: Option<ReturnEnding>,
+    #[serde(rename = "customerRemedyStatus")]
+    pub customer_remedy_status: Option<CustomerRemedyStatus>,
     /// `RemedyCasePresentation`: `decision-pending`, `remedy-in-progress`, ...
     pub case_presentation: String,
     pub evidence: Vec<SupportEvidence>,
@@ -10568,6 +10868,7 @@ pub struct CustomerRemedyStatus {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ReturnShipping {
+    /// `requested`, `ready-to-ship`, `carrier-accepted`, `in-transit`, `delivered`, `cancelled` or `expired`.
     pub status: String,
     /// `pending`, `ready`, `failed` or `voided`.
     pub label_status: String,
@@ -10577,6 +10878,75 @@ pub struct ReturnShipping {
     pub label_document_url: Option<String>,
     pub postage_amount_cents: Option<i64>,
     pub postage_currency: Option<String>,
+    pub ship_by_deadline_at: Option<String>,
+}
+
+/// How far a return is that is still going.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnStage {
+    MakingLabel,
+    ToSend,
+    OnItsWay,
+    Back,
+}
+
+impl ReturnShipping {
+    /// How far the return is, or `None` once it was called off, ran out of time or has no label to come.
+    pub fn stage(&self) -> Option<ReturnStage> {
+        match (self.status.as_str(), self.label_status.as_str()) {
+            ("delivered", _) => Some(ReturnStage::Back),
+            ("carrier-accepted" | "in-transit", _) => Some(ReturnStage::OnItsWay),
+            ("cancelled" | "expired", _) => None,
+            (_, "ready") => Some(ReturnStage::ToSend),
+            (_, "pending") => Some(ReturnStage::MakingLabel),
+            _ => None,
+        }
+    }
+}
+
+/// What the refund of a returned item waits for once the item is back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReturnCheck {
+    /// The time its seller has to check it.
+    Open,
+    /// Support: the seller said that something is wrong with it.
+    Disputed,
+}
+
+impl ReturnCheck {
+    fn of(gate: &str) -> Option<ReturnCheck> {
+        match gate {
+            "awaiting-return-inspection" => Some(ReturnCheck::Open),
+            "return-condition-disputed" => Some(ReturnCheck::Disputed),
+            _ => None,
+        }
+    }
+}
+
+impl SupportRequest {
+    /// Where the seller's look at the returned item stands. The case itself is usually closed by then.
+    pub fn return_check(&self) -> Option<ReturnCheck> {
+        self.return_refund_gate_status.as_deref().and_then(ReturnCheck::of)
+    }
+
+    /// Whether a remedy decides the refund: one that runs, or a proposed one that support can still approve.
+    /// The refund is then never sent for the return alone.
+    pub fn remedy_decides(&self) -> bool {
+        let proposed = |s: &CustomerRemedyStatus| matches!(s.state, RemedyState::Proposed | RemedyState::AwaitingCoverage);
+        self.remedy.as_ref().is_some_and(|r| !r.is_null()) || self.customer_remedy_status.as_ref().is_some_and(proposed)
+    }
+
+    /// The return this case's refund waits for, with how far it is. None once the return ended or its refund
+    /// was let go. An item being checked is back, whatever its carrier last said.
+    pub fn open_return(&self) -> Option<(&ReturnShipping, ReturnStage)> {
+        let over = self.return_ending.is_some()
+            || self.return_refund_gate_status.as_deref() == Some("return-refund-released")
+            || self.customer_remedy_status.as_ref().is_some_and(|status| status.terminal);
+        let shipping = self.return_shipping.as_ref().filter(|_| !over)?;
+        let stage = if self.return_check().is_some() { ReturnStage::Back } else { shipping.stage()? };
+        Some((shipping, stage))
+    }
 }
 
 /// A return the refund waited for that ended without the item (`SupportReturnEnding`).
@@ -10957,7 +11327,7 @@ pub trait Imports {
         attempt: &str,
         body: &RowFix,
     ) -> Result<ImportResolution, ApiError>;
-    /// The storage locations a row or a batch may name (`limit=100&offset=0`, not archived).
+    /// Every storage location a row or a batch may name: all that are not archived.
     async fn import_locations(&self) -> Result<LocationList, ApiError>;
     /// The native template or the account's inventory as CSV (`templates/native-csv`,
     /// `exports/native-csv`): the API's answer as it came, to pass on.
@@ -11005,7 +11375,7 @@ impl Imports for Caller<'_> {
     }
 
     async fn import_locations(&self) -> Result<LocationList, ApiError> {
-        self.read(&format!("{LOCATIONS}?limit=100&offset=0"), INVENTORY).await
+        self.read(LOCATIONS, INVENTORY).await
     }
 
     async fn import_csv(&self, which: &str) -> Result<reqwest::Response, ApiError> {
@@ -11808,6 +12178,26 @@ pub struct ListingDifferences {
     /// The newest comparison could not check everything.
     pub incomplete: bool,
     pub rows: Vec<ListingDifference>,
+    /// Listings that ended on the channel and are still for sale here.
+    pub ended: EndedListings,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EndedListings {
+    pub total: u64,
+    pub rows: Vec<EndedListing>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EndedListing {
+    /// Answered with `keep` once the seller has seen it.
+    pub key: String,
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    /// When Chase Sets noticed.
+    pub ended_at: String,
 }
 
 /// One listing that differs, with both sides' values.
@@ -11823,6 +12213,8 @@ pub struct ListingDifference {
     pub in_chase_sets: ListingSide,
     /// The channel has fewer for sale, so a sale there may not be recorded here yet.
     pub maybe_sold: bool,
+    /// The listing here, where its price can be changed for good.
+    pub listing_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -11839,6 +12231,8 @@ pub struct ListingSide {
 pub struct SettledDifferences {
     pub settled: u64,
     pub changed: u64,
+    /// Chase Sets sends its values by itself, without a sync of the seller's.
+    pub sending: bool,
 }
 
 /// What Channels says of a pairing. A state this page does not know fails the read, so the page
@@ -12135,7 +12529,7 @@ pub struct EbayOrderToCheck {
     pub inventory_item_id: Option<String>,
     pub quantity: Option<u64>,
     pub sold_at: String,
-    /// `unmapped`, `refused`, `in-check`, `cancelled` or `quantity-changed`.
+    /// `unmapped`, `refused`, `in-check`, `cancelled`, `refunded` or `quantity-changed`.
     pub reason: String,
     /// Why Channels could not match an `unmapped` line.
     pub detail: Option<String>,
@@ -12231,9 +12625,25 @@ pub struct EbaySetupSelection {
 pub struct EbaySetup {
     pub selection: Option<EbaySetupSelection>,
     pub lists: EbaySetupLists,
+    /// What eBay will not take a new listing with, as Channels found it.
+    pub problems: Vec<EbaySetupProblem>,
+    /// eBay shows something working again that the last check found broken, so it is checked now.
+    pub rechecking: bool,
     /// The seller lets Chase Sets create eBay inventory locations.
     #[serde(rename = "canCreateLocations")]
     pub can_create_locations: bool,
+}
+
+/// A chosen policy or location that stops new eBay listings (`SetupProblem`).
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct EbaySetupProblem {
+    /// `fulfillment`, `payment`, `return` or `location`.
+    pub item: String,
+    /// The policy ID, or the eBay location's key.
+    pub key: String,
+    /// `missing` from eBay, or `unusable`: a policy for vehicles only, or a location turned off.
+    pub reason: String,
 }
 
 /// A selection to save (`SelectEbaySellerSetup`), as marketplace's action builds it.
@@ -12355,7 +12765,7 @@ impl EbayCalls for Caller<'_> {
     }
 
     async fn setup_locations(&self) -> Result<Vec<SetupLocation>, ApiError> {
-        let list: SetupLocations = self.read(&format!("{LOCATIONS}?includeArchived=false&limit=200"), INVENTORY).await?;
+        let list: SetupLocations = self.read(LOCATIONS, INVENTORY).await?;
         Ok(list.items)
     }
 }

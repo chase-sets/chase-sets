@@ -3,13 +3,15 @@ use super::{Asked, IDS_TS, Reply, asking, nothing_found, replies};
 use crate::{
     condition::Condition,
     draft::{self, Found, offers, publish, save},
-    judge::{Facts, New, Scope, judge},
+    judge::{Facts, New, Scope, Stopped, judge},
     matching::{Assignment, Link},
 };
 use chase_sets_channels_desired_state_runner::compose::{Connection, Listing, Quantity, Settings};
+use chase_sets_channels_ebay_setup_check_runner::problems::{LOCATION, Problem, Reason};
 use chase_sets_channels_ebay_setup_runner::{Chosen, Pair, Selection};
 use chase_sets_channels_outbound_operations_runner::offer::Refusal;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const RAW: [(&str, &str); 2] = [
     ("dim_seed_form", "chc_seed_form_raw"),
@@ -45,7 +47,9 @@ fn scope() -> Scope {
                 location: chosen("warehouse-1"),
             }],
         },
+        problems: Vec::new(),
         scan: nothing_found(),
+        listed: HashSet::new(),
     }
 }
 
@@ -95,17 +99,19 @@ fn card() -> New {
     ready(|_| {})
 }
 
+fn slab(it: &mut Facts, certificate: &Value) {
+    choose(&mut it.listing, &SLAB);
+    it.listing.graded = Some(json!({
+        "gradingCompany": "PSA",
+        "grade": "9",
+        "certificationNumber": certificate,
+        "population": null,
+        "conditionDescriptors": [],
+    }));
+}
+
 fn graded(certificate: &Value) -> New {
-    ready(|it| {
-        choose(&mut it.listing, &SLAB);
-        it.listing.graded = Some(json!({
-            "gradingCompany": "PSA",
-            "grade": "9",
-            "certificationNumber": certificate,
-            "population": null,
-            "conditionDescriptors": [],
-        }));
-    })
+    ready(|it| slab(it, certificate))
 }
 
 fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -233,7 +239,45 @@ fn a_card_is_listed_under_the_game_catalog_files_it_under() {
 }
 
 fn refused(what: &str, scope: &Scope, change: impl FnOnce(&mut Facts)) {
-    assert_eq!(judge(scope, &facts(change)), None, "{what}");
+    let judged = judge(scope, &facts(change));
+    assert_eq!(judged, Err(Stopped::Other), "{what}");
+}
+
+#[test]
+fn a_card_waits_only_for_what_is_wrong_with_its_own_setup() {
+    let with = |problems: &[(&'static str, &str, Reason)]| Scope {
+        problems: problems
+            .iter()
+            .map(|(item, key, reason)| Problem {
+                item,
+                key: (*key).into(),
+                reason: *reason,
+            })
+            .collect(),
+        ..scope()
+    };
+    let same = || facts(|_| {});
+    for problem in [
+        ("fulfillment", "fulfillment-1", Reason::Missing),
+        ("payment", "payment-1", Reason::Unusable),
+        (LOCATION, "warehouse-1", Reason::Missing),
+        (LOCATION, "warehouse-1", Reason::Unusable),
+    ] {
+        let judged = judge(&with(&[problem]), &same());
+        assert_eq!(judged, Err(Stopped::Setup), "{problem:?}");
+    }
+    let elsewhere = (LOCATION, "warehouse-2", Reason::Missing);
+    assert_eq!(judge(&with(&[elsewhere]), &same()), Ok(card()));
+    let both = with(&[elsewhere, (LOCATION, "warehouse-1", Reason::Missing)]);
+    assert_eq!(judge(&both, &same()), Err(Stopped::Setup));
+
+    // Another reason comes first: such a card does not wait for the setup.
+    let broken = with(&[("return", "return-1", Reason::Missing)]);
+    refused("no price", &broken, |it| it.listing.price = None);
+    refused("no storage", &broken, |it| it.storage = None);
+    refused("sold out", &broken, |it| {
+        it.listing.quantity = Quantity::Units(0)
+    });
 }
 
 #[test]
@@ -305,6 +349,30 @@ fn a_card_the_seller_has_to_look_at_is_left() {
         it.listing.pause = Some("seller".into());
     });
     refused("no name", all, |it| it.listing.texts[0] = None);
+}
+
+#[test]
+fn a_slab_that_ebay_has_already_is_left_and_every_other_card_is_not() {
+    let mut scope = scope();
+    // One without a number that identifies it is no other's.
+    scope.listed = ["12345678", "N/A"].map(str::to_owned).into();
+    let same = |it: &mut Facts| slab(it, &json!("# 1234 5678"));
+    refused("the same slab", &scope, same);
+    for other in [json!("87654321"), json!("N/A"), Value::Null] {
+        let judged = judge(&scope, &facts(|it| slab(it, &other)));
+        assert!(judged.is_ok(), "{other}");
+    }
+    assert_eq!(judge(&scope, &facts(|_| {})), Ok(card()));
+
+    // It does not wait for a setup that is broken as well.
+    scope.problems = vec![Problem {
+        item: "return",
+        key: "return-1".into(),
+        reason: Reason::Missing,
+    }];
+    refused("the same slab", &scope, same);
+    let raw = judge(&scope, &facts(|_| {}));
+    assert_eq!(raw, Err(Stopped::Setup));
 }
 
 /// Where a request went, without what every address starts with.

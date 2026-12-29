@@ -32,10 +32,25 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { module as inventoryModule } from "../../../index";
 
 const name = "inventory_order_reservation_runner_parity";
-const projection = "inventory-order-reservation-workflow";
-const key = projection + ":ordering:v1";
-const leaseName = "projection-group:inventory." + projection;
 const eventTypes = ["ordering.order.created", "ordering.order.cancelled"] as const;
+const shipmentTypes = [
+  "fulfillment.shipment.created",
+  "fulfillment.shipment.dispatched",
+  "fulfillment.shipment.delivered",
+  "fulfillment.shipment.returned",
+] as const;
+const group = <Types extends readonly string[]>(workflow: string, sourceContextName: string, types: Types) => ({
+  projection: `inventory-${workflow}`,
+  subscriptionName: `inventory.${workflow}`,
+  key: `inventory-${workflow}:${sourceContextName}:v1`,
+  leaseName: `projection-group:inventory.inventory-${workflow}`,
+  sourceContextName,
+  eventTypes: types as readonly string[],
+});
+type Group = ReturnType<typeof group>;
+/** The runner's two groups. The second takes a shipped order's units out of stock. */
+const reservations = group("order-reservation-workflow", "ordering", eventTypes);
+const dispatches = group("order-dispatch-workflow", "fulfillment", shipmentTypes);
 const channel = "platform_event_store_commits";
 const roles = [
   "inventory_order_reservation_source_reader",
@@ -179,7 +194,12 @@ async function setup(raw: PgTransactionalPool, requests: PgTransactionalPool, ma
 // The worker builds the projection from Inventory's manifest and services; the
 // runner reads its source from a separate schema here so the native side can
 // hold a read-only source role.
-function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, marketplace: PgTransactionalPool) {
+function incumbent(
+  target: PgTransactionalPool,
+  source: PgTransactionalPool,
+  marketplace: PgTransactionalPool,
+  { projection, subscriptionName, key, sourceContextName, eventTypes }: Group = reservations,
+) {
   const services = inventoryModule.createServices(createProjectionAwarePool(target), {
     stockReservationConsumerPool: marketplace,
   });
@@ -187,9 +207,9 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, mar
   expect(matches).toHaveLength(1);
   const subscription = matches[0]!;
   expect(subscription).toMatchObject({
-    subscriptionName: "inventory.order-reservation-workflow",
+    subscriptionName,
     handlerKind: "projection",
-    sourceContextName: "ordering",
+    sourceContextName,
     subscriptionVersion: 1,
     eventTypes,
   });
@@ -221,7 +241,12 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool, mar
   return { runner, group: group! };
 }
 
-async function leased<T>(control: PgQueryable, owner: string, work: (context: ProjectionRunContext) => Promise<T>) {
+async function leased<T>(
+  control: PgQueryable,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+  { leaseName }: Group = reservations,
+) {
   const result = await tryRunWithRenewedLease(
     createPostgresWorkerLeasePort(control),
     { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
@@ -230,14 +255,14 @@ async function leased<T>(control: PgQueryable, owner: string, work: (context: Pr
   if (!result.acquired) throw new Error("incumbent could not acquire the inventory order reservation lease");
   return result.result;
 }
-async function token(db: PgQueryable) {
+async function token(db: PgQueryable, { leaseName }: Group = reservations) {
   const r = await db.query<{ fencing_token: string }>(
     "SELECT fencing_token FROM platform_control_lease_fencing_tokens WHERE lease_name=$1",
     [leaseName],
   );
   return BigInt(r.rows[0]?.fencing_token ?? "0");
 }
-async function checkpoint(db: PgQueryable) {
+async function checkpoint(db: PgQueryable, { key }: Group = reservations) {
   const { rows } = await db.query<{ pos: string; owner: string }>(
     "SELECT last_global_position AS pos,lease_owner_id AS owner FROM event_subscription_checkpoints WHERE checkpoint_key=$1 AND subscription_version=1",
     [key],
@@ -246,7 +271,7 @@ async function checkpoint(db: PgQueryable) {
 }
 const all = async (db: PgQueryable, sql: string, values?: readonly unknown[]) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
-type Stored = { stream_id: string; event_type: string; payload: string };
+type Stored = { stream_id: string; stream_version: unknown; event_type: string; payload: string; metadata: string };
 // Every column of the target's events but the ids and times, which are the
 // appender's own, as is the time a hold converts or releases at: an id must
 // have the store's shape, an event one time, and a hold's time that form. A
@@ -315,7 +340,7 @@ const ledger = (db: PgQueryable) =>
   );
 // Every deterministic column. Only error_message differs by design: the native
 // runner records a fixed rejection, the incumbent its error's message.
-const quarantine = async (db: PgQueryable) => ({
+const quarantine = async (db: PgQueryable, { key }: Group = reservations) => ({
   blocked: await all(
     db,
     "SELECT stream_id,first_blocked_global_position,first_blocked_stream_version,last_seen_global_position,deferred_event_count,state FROM event_projection_blocked_streams WHERE projection_key=$1 ORDER BY stream_id",
@@ -327,7 +352,7 @@ const quarantine = async (db: PgQueryable) => ({
     [key],
   ),
 });
-const generation = async (db: PgQueryable) =>
+const generation = async (db: PgQueryable, { projection }: Group = reservations) =>
   (
     await all(
       db,
@@ -337,6 +362,7 @@ const generation = async (db: PgQueryable) =>
   )[0];
 
 type ProbeInput = {
+  group?: "dispatch";
   step?: "recover" | "rebuild";
   retry?: string;
   wakes?: true;
@@ -623,19 +649,26 @@ it.skipIf(!config)(
       };
 
       const owner = "inventory-order-reservation-incumbent";
-      const ts = async (db = inc, c = otherControl, m = otherMarketplace) =>
+      const ts = async (db = inc, c = otherControl, m = otherMarketplace, of = reservations) =>
         (
-          await leased(c, owner, (ctx) =>
-            incumbent(db, source, m).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+          await leased(
+            c,
+            owner,
+            (ctx) => incumbent(db, source, m, of).runner.runOnce({ ...ctx, settleIdleCheckpoints: true }),
+            of,
           )
         ).processed;
       for (const [db, c, m] of [
         [inc, otherControl, otherMarketplace],
         [native, control, marketplace],
       ] as const)
-        await leased(c, "inventory-order-reservation-setup", (ctx) =>
-          rebuildProjectionGroup(incumbent(db, source, m).group, ctx),
-        );
+        for (const of of [reservations, dispatches])
+          await leased(
+            c,
+            "inventory-order-reservation-setup",
+            (ctx) => rebuildProjectionGroup(incumbent(db, source, m, of).group, ctx),
+            of,
+          );
       async function parity() {
         expect(await events(native)).toEqual(await events(inc));
         expect(await heads(native)).toEqual(await heads(inc));
@@ -649,8 +682,10 @@ it.skipIf(!config)(
         const applied = await ledger(native);
         expect(applied).toEqual(await ledger(inc));
         for (const entry of applied) expect(entry.output_global_positions).toBeNull();
-        expect(await quarantine(native)).toEqual(await quarantine(inc));
-        expect((await checkpoint(native))?.pos).toEqual((await checkpoint(inc))?.pos);
+        for (const of of [reservations, dispatches]) {
+          expect(await quarantine(native, of)).toEqual(await quarantine(inc, of));
+          expect((await checkpoint(native, of))?.pos).toEqual((await checkpoint(inc, of))?.pos);
+        }
         expect(await counts(native)).toEqual(await counts(inc));
       }
       const payload = (event: Stored) => JSON.parse(event.payload) as Record<string, unknown>;
@@ -666,38 +701,42 @@ it.skipIf(!config)(
       };
       const settledSteps = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
       await withProbe(config, fixture.passwords, async (probe) => {
+        const chosen = (input?: ProbeInput) => (input?.group ? dispatches : reservations);
         // One pass of each side, which must leave the same.
         const both = async (label: string, input?: ProbeInput) => {
           note(label, await probe(input));
-          note(label + "-incumbent", await ts());
+          note(label + "-incumbent", await ts(inc, otherControl, otherMarketplace, chosen(input)));
           await parity();
         };
         // Recovery steps until one settles or refuses.
-        const recoverUntilSettled = async (step: "recover" | "rebuild") => {
-          const steps = [await probe({ step })];
+        const recoverUntilSettled = async (step: "recover" | "rebuild", input?: ProbeInput) => {
+          const steps = [await probe({ ...input, step })];
           for (let i = 0; i < 20 && !settledSteps.includes(steps.at(-1) ?? ""); i++)
-            steps.push(await probe({ step: "recover" }));
+            steps.push(await probe({ ...input, step: "recover" }));
           return steps.join(",");
         };
-        const dropMarkers = async () => {
+        const dropMarkers = async ({ key } = reservations) => {
           for (const db of [native, inc])
             await db.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]);
         };
-        const syncIncumbent = async () => {
+        const syncIncumbent = async (of = reservations) => {
           let settled = "completed";
-          await leased(otherControl, owner, (ctx) =>
-            syncProjectionGroup(incumbent(inc, source, otherMarketplace).group, ctx),
+          await leased(
+            otherControl,
+            owner,
+            (ctx) => syncProjectionGroup(incumbent(inc, source, otherMarketplace, of).group, ctx),
+            of,
           ).catch((error: unknown) => {
             settled = error instanceof Error ? error.message : "rejected";
           });
           return settled;
         };
-        const generations = async () => {
-          const ours = await generation(native);
-          expect(ours).toEqual(await generation(inc));
+        const generations = async (of = reservations) => {
+          const ours = await generation(native, of);
+          expect(ours).toEqual(await generation(inc, of));
           return JSON.stringify(ours);
         };
-        const unblocked = async () => expect((await quarantine(native)).poison).toEqual([]);
+        const unblocked = async (of = reservations) => expect((await quarantine(native, of)).poison).toEqual([]);
 
         note("empty", await probe());
         // An order places a hold for each request without one and converts its
@@ -1014,14 +1053,18 @@ it.skipIf(!config)(
           );
         // The native pass, while a rival's open transaction makes it wait and
         // then changes a stream it has read.
-        const against = async (change: (rival: PgQueryable) => Promise<unknown>, before?: string) => {
+        const against = async (
+          change: (rival: PgQueryable) => Promise<unknown>,
+          before?: string,
+          input?: ProbeInput,
+        ) => {
           const rival = await native.connect();
           let raced: Promise<string>;
           try {
             await rival.query("BEGIN");
             if (before) await rival.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [before]);
             else await change(rival);
-            raced = probe();
+            raced = probe(input);
             for (let waited = 0; ; waited++) {
               const { rows } = await pools.admin.query(
                 "SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",
@@ -1290,6 +1333,258 @@ it.skipIf(!config)(
         );
         console.info("n: an item's history is read when it carries a Channels label");
 
+        // The dispatch group. A shipment that left takes each hold its order still
+        // has out of stock, in pairs that name each other, whoever recorded it
+        // and whatever form its time has.
+        const dispatch = { group: "dispatch" } as const;
+        const shipped = (label: string, input?: ProbeInput) => both(label, { ...dispatch, ...input });
+        const shipmentStream = (id: string) => "fulfillment.shipment-shp_" + id;
+        const ship = async (id: string, stages: readonly [string, object][], extra?: object) => {
+          await facts.appendToStream({
+            streamId: shipmentStream(id),
+            expectedVersion: "any",
+            context: context(extra),
+            events: stages.map(([eventType, data]) =>
+              fact("fulfillment.shipment." + eventType, { shipmentId: "shp_" + id, ...data }),
+            ),
+          });
+        };
+        const made = (id: string, data: object = {}): [string, object] => [
+          "created",
+          { orderId: "ord_" + id, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller", ...data },
+        ];
+        const gone = (id: string, dispatchedAt: unknown = day(6)): [string, object][] => [
+          made(id),
+          ["packing-started", {}],
+          ["dispatched", { dispatchedAt }],
+        ];
+        const consumes = (item: string, hold: string) => ["item.adjusted itm_" + item, "hold.consumed " + hold];
+        await shipped("x-empty");
+        await stocked("x1", 9);
+        await stocked("x2", 4);
+        await checkoutHold("chk_x2", "x2", 2);
+        await created("x", [
+          asked("x1", "x1", 2),
+          asked("x1b", "x1", 1),
+          asked("x2", "x2", 2, { holdId: "hld_chk_x2" }),
+        ]);
+        for (const id of ["x3", "x4", "x5", "x6"]) await created(id, [asked(id, "x1", 1)]);
+        await cancelled("x5", [asked("x5", "x1", 1)]);
+        await both("x-orders");
+        await ship("x", gone("x", "2026-12-06T05:00:00-05:00"), { trace });
+        const leaving = await size();
+        await shipped("x");
+        expect(await told(leaving)).toEqual([
+          ...consumes("x2", "hld_chk_x2"),
+          ...consumes("x1", derived("x1")),
+          ...consumes("x1", derived("x1b")),
+        ]);
+        const pair = (await events(native)).slice(leaving + 2, leaving + 4);
+        for (const event of pair)
+          expect(event).toMatchObject({
+            for_account_id: "acc_seller",
+            performed_by_user_id: "usr_buyer",
+            trace_id: trace.traceId,
+            one_time: true,
+            minted: true,
+          });
+        expect(pair.map(payload)).toEqual([
+          {
+            itemId: "itm_x1",
+            quantityDelta: -2,
+            reason: "Stock consumed",
+            reasonCode: "sale-consumed",
+            sourceRef: ref("x1", "x"),
+          },
+          {
+            holdId: derived("x1"),
+            consumedAt: day(6),
+            consumptionReason: "Order shipped",
+            sourceRef: ref("x1", "x"),
+          },
+        ]);
+        const pairs = pair.map(
+          (event) => (JSON.parse(event.metadata) as { inventoryConsumptionPair: JsonObject }).inventoryConsumptionPair,
+        );
+        expect(pairs[0]!.pairId).toBe(pairs[1]!.pairId);
+        expect(pairs.map((one) => [one.pairedStreamId, one.pairedStreamVersion])).toEqual(
+          [
+            ["inventory.hold-" + derived("x1"), 2],
+            ["inventory.item-itm_x1", pair[0]!.stream_version],
+          ].map(([stream, version]) => [stream, Number(version)]),
+        );
+        // A delivery after its dispatch finds nothing left; without one, it and a
+        // return take the units out. A released hold and an order without holds
+        // have none, and another seller's shipment does not reach this one's.
+        await ship("x", [["delivered", { deliveredAt: day(7) }]]);
+        await ship("x3", [made("x3"), ["delivered", { orderId: "ord_other", deliveredAt: day(7) }]]);
+        await ship("x4", [made("x4"), ["returned", { reason: null, returnedAt: day(7) }]]);
+        await ship("x5", gone("x5"));
+        await ship("x_none", gone("x_none"));
+        await ship("x6", [made("x6", { sellerAccountId: "acc_other" }), ["dispatched", { dispatchedAt: day(7) }]]);
+        const later = await size();
+        await shipped("x-later");
+        expect(await told(later)).toEqual([...consumes("x1", derived("x3")), ...consumes("x1", derived("x4"))]);
+        console.info("x: a shipment takes its order's holds out of stock");
+
+        // Handback on one fenced target, and the notifications of each side.
+        for (const id of ["y3", "y4", "y5"]) await created(id, [asked(id, "x1", 1)]);
+        await stocked("x7", 9);
+        for (const id of ["z1", "z2", "z3", "z4"]) await created(id, [asked(id, "x7", 1)]);
+        await both("y-orders");
+        await ship("y3", gone("y3"));
+        const fenced = await token(control, dispatches);
+        note("y-taken", await ts(native, control, marketplace, dispatches));
+        await ts(inc, otherControl, otherMarketplace, dispatches);
+        await parity();
+        expect(await token(control, dispatches)).toBeGreaterThan(fenced);
+        await ship("y4", gone("y4"));
+        await shipped("y-returned");
+        await ship("y5", gone("y5"), { trace: { traceId: "0af7651916cd43dd8448eb211c80319c" } });
+        await drainWakes();
+        note("y", await probe({ ...dispatch, wakes: true }));
+        // The passes that rolled back above spent positions on one side only.
+        const unplaced = async () =>
+          (await drainWakes()).map((wake) =>
+            JSON.parse(
+              JSON.stringify(wake, (name, value: unknown) => (/^(first|last)GlobalPosition$/u.test(name) ? "" : value)),
+            ),
+          ) as unknown[];
+        const woken = await unplaced();
+        await ts(inc, otherControl, otherMarketplace, dispatches);
+        expect(woken).toEqual(await unplaced());
+        note("y-wakes", woken.length);
+        await parity();
+        console.info("y: handback and commit wakes of a shipment");
+
+        // A repricing request that holds the item is settled first, and an item
+        // that moves under the command is read again in the same pass.
+        await reserved("inventory.item-itm_x7", "x7", "OPEN");
+        await ship("z1", gone("z1"));
+        const held = await size();
+        note("z-unbound", await probe({ ...dispatch, unbound: true }));
+        expect(await size()).toBe(held);
+        await shipped("z");
+        expect((await owners(native, marketplace)).terminals).toContainEqual(
+          expect.objectContaining({ request_id: "x7", status: "ABORTED" }),
+        );
+        await ship("z2", gone("z2"));
+        const recount = async (db: PgQueryable) => {
+          const { rows } = await db.query<{ next: number }>(
+            "SELECT current_version::int+1 AS next FROM event_store_streams WHERE stream_id='inventory.item-itm_x7'",
+          );
+          await db.query(
+            "UPDATE event_store_streams SET current_version=$1,updated_at='2026-12-05T00:00:00Z' WHERE stream_id='inventory.item-itm_x7'",
+            [rows[0]!.next],
+          );
+          await db.query(
+            `INSERT INTO event_store_events (event_id,stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,payload,occurred_at,recorded_at,performed_by_user_id,for_account_id)
+              VALUES ('evt_01ARYZ6S41TSV4RRFFQ69G5FAV','inventory.item-itm_x7',$1,'tnt_order_reservation_fixture','inventory','inventory.item','inventory.item.adjusted',
+                $2::text::jsonb,now(),now(),'usr_other','acc_other')`,
+            [rows[0]!.next, JSON.stringify({ itemId: "itm_x7", quantityDelta: 4, reason: "recount" })],
+          );
+        };
+        const recounting = await size();
+        note("z-raced", await against(recount, undefined, dispatch));
+        await unblocked(dispatches);
+        await recount(inc);
+        await ts(inc, otherControl, otherMarketplace, dispatches);
+        await parity();
+        expect(await told(recounting)).toEqual(["item.adjusted itm_x7", ...consumes("x7", derived("z2"))]);
+        console.info("z: a settled request and an item that moved");
+
+        // What the handler throws: no creation, no seller, no time, a blank one,
+        // and an order with one hold on stock that is not there, of which none
+        // is taken. The stream after them moves on.
+        await stocked("p", 1);
+        await created("p", [asked("p1", "x7", 1), asked("p2", "p", 1)]);
+        await both("p-orders");
+        const adrift = (delta: number) =>
+          stored("inventory.item-itm_p", "inventory.item.adjusted", {
+            itemId: "itm_p",
+            quantityDelta: delta,
+            reason: "recount",
+          });
+        await adrift(-1);
+        await ship("p", gone("p"));
+        await ship("p_uncreated", [["dispatched", { dispatchedAt: day(8) }]]);
+        await ship("p_unsold", [made("z3", { sellerAccountId: null }), ["dispatched", { dispatchedAt: day(8) }]]);
+        await ship("p_untimed", [made("z3"), ["dispatched", {}], ["delivered", { deliveredAt: day(9) }]]);
+        await ship("p_blank", [made("z3"), ["returned", { returnedAt: "" }]]);
+        await ship("z3", gone("z3"));
+        const refused = await size();
+        await shipped("p");
+        expect(await told(refused)).toEqual(consumes("x7", derived("z3")));
+        note(
+          "p-blocked",
+          JSON.stringify(
+            (await quarantine(native, dispatches)).blocked.map((b) => [
+              String(b.stream_id).slice(shipmentStream("").length),
+              b.deferred_event_count,
+            ]),
+          ),
+        );
+        const retried = async (label: string, id: string) => {
+          note(label, await probe({ ...dispatch, retry: shipmentStream(id) }));
+          const { state } = await leased(
+            otherControl,
+            owner,
+            (ctx) =>
+              incumbent(inc, source, otherMarketplace, dispatches).runner.retryBlockedStream(shipmentStream(id), ctx),
+            dispatches,
+          );
+          note(label + "-incumbent", state);
+          await parity();
+        };
+        await retried("p-retry", "p");
+        await adrift(1);
+        const repaired = await size();
+        await retried("p-repaired", "p");
+        expect(await told(repaired)).toEqual([...consumes("x7", derived("p1")), ...consumes("p", derived("p2"))]);
+        console.info("p: the throws quarantine the same shipments; a retry takes all of one");
+
+        // A time this port does not read stalls it and quarantines nothing. The
+        // incumbent reads it, on handback too.
+        await ship("z4", gone("z4", "Dec 8, 2026 10:00:00 GMT"));
+        note("q-unread", await probe(dispatch));
+        note("q-taken", await ts(native, control, marketplace, dispatches));
+        await ts(inc, otherControl, otherMarketplace, dispatches);
+        await parity();
+        await shipped("q-after");
+        console.info("q: an unread time hands back");
+
+        // An item's change and a hold of it that say no reason, as earlier
+        // releases stored them, still count.
+        await stocked("u1", 3);
+        await change("u1", "adjusted", { quantityDelta: 1, reason: " " }, {});
+        await checkoutHold("u1", "u1", 1, { reason: "" });
+        await created("u1", [asked("u1", "u1", 3), asked("u1b", "u1", 1)]);
+        const unsaid = await size();
+        await both("u");
+        expect(await told(unsaid)).toEqual([
+          "item.stock-authority-claimed itm_u1",
+          "hold.placed " + derived("u1"),
+          "reservation.confirmed rsv_u1",
+          "reservation.rejected rsv_u1b",
+        ]);
+        console.info("u: a blank reason changes nothing");
+
+        // Lost recovery markers and blocked streams: both replay every shipment
+        // and take nothing out twice. The native replay stops at an unread time
+        // until the fact is corrected.
+        await source.query(
+          "UPDATE event_store_events SET payload=payload||jsonb_build_object('dispatchedAt',$2::text) WHERE stream_id=$1 AND payload ? 'dispatchedAt'",
+          [shipmentStream("z4"), day(8)],
+        );
+        await dropMarkers(dispatches);
+        const spent = await events(native);
+        note("r-steps", await recoverUntilSettled("recover", dispatch));
+        note("r-incumbent", await syncIncumbent(dispatches));
+        note("r-generation", await generations(dispatches));
+        await parity();
+        expect(await events(native)).toEqual(spent);
+        console.info("r: a replay takes nothing out twice");
+
         // Lost recovery markers with blocked streams: both replay and complete
         // no rebuild.
         await dropMarkers();
@@ -1368,6 +1663,43 @@ it.skipIf(!config)(
         "n=applied 54 6",
         "n-incumbent=6",
         "n-blocked=n2,n3,n4,n5,n6",
+        "x-empty=applied 54 0",
+        "x-empty-incumbent=0",
+        "x-orders=applied 60 6",
+        "x-orders-incumbent=6",
+        "x=applied 63 2",
+        "x-incumbent=2",
+        "x-later=applied 76 11",
+        "x-later-incumbent=11",
+        "y-orders=applied 83 7",
+        "y-orders-incumbent=7",
+        "y-taken=2",
+        "y-returned=applied 89 2",
+        "y-returned-incumbent=2",
+        "y=applied 92 2",
+        "y-wakes=2",
+        "z-unbound=page refused",
+        "z=applied 95 2",
+        "z-incumbent=2",
+        "z-raced=applied 98 2",
+        "p-orders=applied 99 1",
+        "p-orders-incumbent=1",
+        "p=applied 113 12",
+        "p-incumbent=12",
+        'p-blocked=[["p",0],["p_blank",0],["p_uncreated",0],["p_unsold",0],["p_untimed",1]]',
+        "p-retry=still blocked",
+        "p-retry-incumbent=still-blocked",
+        "p-repaired=resolved",
+        "p-repaired-incumbent=resolved",
+        "q-unread=page refused",
+        "q-taken=1",
+        "q-after=applied 116 0",
+        "q-after-incumbent=0",
+        "u=applied 117 1",
+        "u-incumbent=1",
+        "r-steps=reset,recovery stalled",
+        "r-incumbent=Projection group 'inventory.inventory-order-dispatch-workflow' cannot complete rebuild with blocked streams.",
+        'r-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'inventory.inventory-order-reservation-workflow' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

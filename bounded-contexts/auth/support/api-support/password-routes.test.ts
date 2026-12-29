@@ -10,20 +10,29 @@ import type { AuthServices } from "../runtime-support/services";
 import { registerPasswordRoutes } from "./password-routes";
 import type { AuthApiEnv } from "./support";
 
-const { mockGetPasswordCredentialByUserId, mockUpsertPasswordCredential, mockStartInteractiveAuth } = vi.hoisted(
-  () => ({
-    mockGetPasswordCredentialByUserId: vi.fn(),
-    mockUpsertPasswordCredential: vi.fn(),
-    mockStartInteractiveAuth: vi.fn(),
-  }),
-);
+const {
+  mockConsumeAccountSelectionToken,
+  mockGetPasswordCredentialByUserId,
+  mockRevokeSession,
+  mockStartInteractiveAuth,
+  mockUpgradePasswordCredentialHash,
+} = vi.hoisted(() => ({
+  mockConsumeAccountSelectionToken: vi.fn(),
+  mockGetPasswordCredentialByUserId: vi.fn(),
+  mockRevokeSession: vi.fn(),
+  mockStartInteractiveAuth: vi.fn(),
+  mockUpgradePasswordCredentialHash: vi.fn(),
+}));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+  consumeAccountSelectionToken: mockConsumeAccountSelectionToken,
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
-  upsertPasswordCredential: mockUpsertPasswordCredential,
+  upgradePasswordCredentialHash: mockUpgradePasswordCredentialHash,
 }));
 
 vi.mock("../runtime-support/services", () => ({
+  revokeSession: mockRevokeSession,
   startInteractiveAuth: mockStartInteractiveAuth,
 }));
 
@@ -52,11 +61,14 @@ function createServices() {
       query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
     },
     auth: {
+      hashSecret: vi.fn((value: string) => `hashed:${value}`),
       verifyPassword: vi.fn<AuthServices["auth"]["verifyPassword"]>(async () => ({ valid: true })),
     },
     identity: {
       normalizeEmail: vi.fn((value: string) => value.trim().toLowerCase()),
-      getUserByEmail: vi.fn(async () => ({ user_id: "usr_existing" }) as { user_id: string } | null),
+      getUserByEmail: vi.fn(
+        async () => ({ user_id: "usr_existing", status: "active" }) as { user_id: string; status: string } | null,
+      ),
     },
   };
 }
@@ -69,7 +81,13 @@ function signInRequest(app: ReturnType<typeof buildApp>, body: unknown, forwarde
   });
 }
 
-useMockReset(mockGetPasswordCredentialByUserId, mockUpsertPasswordCredential, mockStartInteractiveAuth);
+useMockReset(
+  mockConsumeAccountSelectionToken,
+  mockGetPasswordCredentialByUserId,
+  mockRevokeSession,
+  mockStartInteractiveAuth,
+  mockUpgradePasswordCredentialHash,
+);
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -107,7 +125,7 @@ describe("password auth routes", () => {
     expect(services.identity.getUserByEmail).toHaveBeenCalledWith("buyer@example.com");
     expect(mockGetPasswordCredentialByUserId).toHaveBeenCalledWith(services.db, "usr_existing");
     expect(services.auth.verifyPassword).toHaveBeenCalledWith("correct-horse", "hash_correct");
-    expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+    expect(mockUpgradePasswordCredentialHash).not.toHaveBeenCalled();
     expect(mockStartInteractiveAuth).toHaveBeenCalledWith(
       services,
       expect.objectContaining({
@@ -158,7 +176,7 @@ describe("password auth routes", () => {
     await expect(response.json()).resolves.toEqual({ error: "Invalid email or password." });
     expect(services.auth.verifyPassword).toHaveBeenCalledExactlyOnceWith("wrong", "hash_correct");
     expect(mockStartInteractiveAuth).not.toHaveBeenCalled();
-    expect(mockUpsertPasswordCredential).not.toHaveBeenCalled();
+    expect(mockUpgradePasswordCredentialHash).not.toHaveBeenCalled();
   });
 
   it("rejects sign-in when the user has no password credential on file", async () => {
@@ -195,15 +213,45 @@ describe("password auth routes", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockUpsertPasswordCredential).toHaveBeenCalledWith(
-      services.db,
-      expect.objectContaining({
-        credentialId: "pwd_1",
-        userId: "usr_existing",
-        secretHash: "scrypt$N=32768,r=8,p=1$c2FsdA==$aGFzaA==",
-      }),
-    );
+    expect(mockUpgradePasswordCredentialHash).toHaveBeenCalledWith(services.db, {
+      credentialId: "pwd_1",
+      verifiedHash: "a".repeat(64),
+      upgradedHash: "scrypt$N=32768,r=8,p=1$c2FsdA==$aGFzaA==",
+    });
     expect(mockStartInteractiveAuth).toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      started: { type: "session-started", sessionId: "ses_old_password", sessionToken: "session_token" },
+      undone: () =>
+        expect(mockRevokeSession).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ sessionId: "ses_old_password" }),
+        ),
+    },
+    {
+      started: { type: "account-selection-required", selectionToken: "acct_old_password" },
+      undone: () =>
+        expect(mockConsumeAccountSelectionToken).toHaveBeenCalledWith(expect.anything(), "hashed:acct_old_password"),
+    },
+  ])("undoes a $started.type sign-in whose password was changed meanwhile", async ({ started, undone }) => {
+    const services = createServices();
+    mockGetPasswordCredentialByUserId
+      .mockResolvedValueOnce({ credential_id: "pwd_1", user_id: "usr_existing", secret_hash: "hash_old" })
+      .mockResolvedValueOnce({ credential_id: "pwd_1", user_id: "usr_existing", secret_hash: "hash_new" });
+    services.auth.verifyPassword.mockImplementation(async (_password, hash) => ({ valid: hash === "hash_old" }));
+    mockStartInteractiveAuth.mockResolvedValue(started);
+
+    const response = await signInRequest(
+      buildApp(services),
+      { email: "buyer@example.com", password: "old password" },
+      "203.0.113.71",
+    );
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "Invalid email or password." });
+    undone();
   });
 
   it("rate limits failed password verification per identifier and per IP", async () => {

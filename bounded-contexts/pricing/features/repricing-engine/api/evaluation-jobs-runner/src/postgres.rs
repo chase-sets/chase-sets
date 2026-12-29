@@ -286,7 +286,7 @@ impl Session<'_, '_, '_> {
             sales,
         } = read.await?;
         let round = &loaded.round;
-        let evaluations = plan_round(round, &at, &tables::planned(&policy))?.evaluations;
+        let evaluations = plan_round(round, &at, &policy.planned())?.evaluations;
         let plans = plans(job, round, evaluations).ok_or(Error::State)?;
         let day = at.get(..10).ok_or(Error::State)?;
         let (mut plans, state) = self

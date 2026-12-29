@@ -29,6 +29,7 @@ import type {
 } from "@chase-sets/primitives/typed-ids";
 import type { ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import {
   assertFeeLockTranchesPreserved,
   currentMarketplaceListingFeeLock,
@@ -40,7 +41,6 @@ import {
 import type { ListingEvidenceRequirementSnapshot } from "./evidence-requirement-snapshot";
 import type { ListingEvidenceReadinessResult } from "./listing-evidence-readiness";
 import type { CertificateNumberFormat } from "../../listing-evidence-policy/domain/policy";
-
 export type { MarketplaceListingFeeLock, MarketplaceListingFeeTermsSnapshot } from "./fee-lock";
 export { activeListingPhotos } from "./active-listing-photos";
 
@@ -51,7 +51,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 function ensurePositiveInteger(value: number, message: string): number {
@@ -750,10 +750,16 @@ export type MarketplaceListingEvent =
   | ListingWithdrawnEvent
   | ListingOfferCommitmentRecordedEvent;
 
+/**
+ * An Inventory draft's item: an earlier one its row only added to (`inventory-import-draft`), or one its own row made
+ * (`inventory-new-item-draft`).
+ */
+export type InventoryDraftSource = "inventory-import-draft" | "inventory-new-item-draft";
+
 export function decideMarketplaceListing(
   state: Readonly<MarketplaceListingState>,
   command: Readonly<MarketplaceListingCommand>,
-  creationSource?: "inventory-import-draft",
+  creationSource?: InventoryDraftSource,
 ): readonly MarketplaceListingEvent[] {
   if (
     state.publicationScope === "channel-only" &&
@@ -820,7 +826,8 @@ export function decideMarketplaceListing(
           gradedCard: normalizeGradedCardDetails(
             command.gradedCard ?? null,
             command.certificateNumberFormats ?? [],
-            creationSource === "inventory-import-draft",
+            publicationScope,
+            creationSource,
           ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
           shipFromCode: command.shipFromCode?.trim() ?? null,
@@ -1001,7 +1008,6 @@ export function decideMarketplaceListing(
       const certificationNumber = normalizeCertificationNumber(
         { ...state.gradedCard, certificationNumber: command.certificationNumber },
         command.certificateNumberFormats,
-        "certification-number-invalid",
       );
       // The seller types this number, so its length is bounded here. A number Inventory recorded is taken as
       // recorded when a Listing is created. Anything over 128 code units is over 64 characters.
@@ -1687,8 +1693,8 @@ export function assertListingCertificationNumberForPublication(state: Marketplac
 function normalizeCertificationNumber(
   details: MarketplaceGradedCardDetails,
   certificateNumberFormats: readonly CertificateNumberFormat[],
-  code: "command-rejected" | "certification-number-invalid",
 ): string {
+  const code = "certification-number-invalid";
   const entered = details.certificationNumber ?? "";
   const certificationNumber = entered.replaceAll(/\s+/g, "");
   if (!certificationNumber)
@@ -1714,20 +1720,32 @@ function normalizeCertificationNumber(
 
 /**
  * `gradingCompany` and `grade` are Inventory's display copies and pass through as given. The certification number
- * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Only an Inventory
- * import draft is created without one, whatever the item's supply holds, and it cannot be published until the
- * seller sets it.
+ * must hold every Certificate Number Format the Listing Evidence Policy matched for the Listing. Stock may be kept
+ * without one, so a native draft is created without it too. An Inventory draft takes the number its supply holds only
+ * when its own row made that item, and only when the number holds the formats: added stock may be another card, and a
+ * draft is worth keeping without its number. None of these can be published until the seller sets it. A channel-only
+ * Listing always needs it.
  */
 function normalizeGradedCardDetails(
   details: MarketplaceGradedCardDetails | null,
   certificateNumberFormats: readonly CertificateNumberFormat[],
-  inventoryImportDraft: boolean,
+  publicationScope: "native" | "channel-only",
+  creationSource: InventoryDraftSource | undefined,
 ): MarketplaceGradedCardDetails | null {
   if (!details) return null;
 
-  const certificationNumber = inventoryImportDraft
-    ? null
-    : normalizeCertificationNumber(details, certificateNumberFormats, "command-rejected");
+  const withoutNumber =
+    creationSource === "inventory-import-draft" ||
+    (publicationScope === "native" && !details.certificationNumber?.trim());
+  let certificationNumber: string | null = null;
+  if (!withoutNumber) {
+    try {
+      certificationNumber = normalizeCertificationNumber(details, certificateNumberFormats);
+    } catch (error) {
+      if (creationSource !== "inventory-new-item-draft" || !(error instanceof MarketplaceListingDomainError))
+        throw error;
+    }
+  }
 
   const population = details.population
     ? {

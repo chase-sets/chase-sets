@@ -12,10 +12,10 @@ mod wakes;
 pub use id::{create_id, is_id};
 pub use pool::{DbError, Limits, Param, Pool, Session, column};
 pub use store::{
-    Append, Context, Expected, NewEvent, StoreError, Stored, Trace, append, append_all, now,
-    read_stream,
+    Append, AppendIdentified, Context, Expected, Identified, NewEvent, Recorded, StoreError,
+    Stored, Trace, append, append_all, append_identified, now, read_stream, read_to_head,
 };
 pub use tokio_postgres::{
-    Row,
+    Row, SimpleQueryRow,
     types::{FromSql, ToSql, Type},
 };

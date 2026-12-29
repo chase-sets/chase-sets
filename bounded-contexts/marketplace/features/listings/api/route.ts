@@ -9,12 +9,14 @@ import {
 } from "./target-validation";
 import { ListingRequestConflictError, ListingRequestIndeterminateError } from "./listing-request";
 import { ListingTargetCommandError } from "./target-contracts";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { listingRecoveryPreparationSchema, listingRecoveryReferenceSchema } from "../ui/contracts";
 import { listingRecoveryResult } from "./listing-recovery";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
-import { toMarketplaceItemListingRow } from "../read-model/queries";
+import { MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE, toMarketplaceItemListingRow } from "../read-model/queries";
 import { authoredTextListingErrors, listingAttemptErrors, listingErrorResponse } from "./listing-errors";
+import { parsePage } from "./page-query";
+import { ListingPhotosBusyError } from "./listing-photo-line";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
 import { t } from "@chase-sets/localization";
@@ -25,7 +27,7 @@ import {
 } from "@chase-sets/http/rate-limit";
 import { parseOptionalTypedIdBoundary, parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { Hono } from "hono";
-import { parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
+import { parseListingId, parseStrictTypedUlid, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceApiEnv } from "../../../api";
 import {
   MARKETPLACE_LISTING_BATCH_MAX_TARGETS,
@@ -154,6 +156,15 @@ function rateLimitedResponse(message: string, retryAfterSeconds: number) {
   };
 }
 
+const momentSchema = z.iso.datetime({ offset: true });
+
+/** The moment a caller names, or none. Anything else would compare as no time at all. */
+function parseMoment(value: string | undefined) {
+  if (value && !momentSchema.safeParse(value).success)
+    throw new MarketplaceListingRequestError("query-invalid", "The time must have a date, a time and a time zone.");
+  return value || undefined;
+}
+
 function parseLimitValue(value: unknown) {
   if (value === null || value === undefined || value === "") {
     return null;
@@ -214,12 +225,18 @@ function parseListingGradedCardSnapshot(value: unknown) {
   }
 }
 
-function parseListingPhotoId<Prefix extends string>(value: string, prefix: Prefix) {
+function parseListingRequestId<Id extends string>(value: string, parse: (value: string) => Id): Id {
   try {
-    return parseStrictTypedUlid(value, prefix);
+    return parse(value);
   } catch {
-    throw new MarketplaceListingRequestError("id-invalid", "Listing photo ID is invalid.");
+    throw new MarketplaceListingRequestError("id-invalid", "Listing or photo ID is invalid.");
   }
+}
+
+/** The id a caller names a new Listing by. One outside the shared shape could never be taken off sale by staff. */
+function parseListingIdOverride(value: unknown): ListingId | undefined {
+  const listingId = parseOptionalTypedIdBoundary(value, "lst", "listingIdOverride");
+  return listingId === undefined ? undefined : parseListingRequestId(listingId, parseListingId);
 }
 
 function parseSnapshotTypedId<Prefix extends string>(value: unknown, prefix: Prefix, fieldName: string) {
@@ -692,14 +709,20 @@ export function createAccountListingRoutes(
     let listingId: ListingId;
     let photoId: string;
     try {
-      listingId = parseListingPhotoId(c.req.param("id"), "lst");
-      photoId = parseListingPhotoId(c.req.param("photoId"), "lpho");
+      listingId = parseListingRequestId(c.req.param("id"), parseListingId);
+      photoId = parseListingRequestId(c.req.param("photoId"), (id) => parseStrictTypedUlid(id, "lpho"));
     } catch (error) {
       return listingErrorResponse(error, ["id-invalid"]);
     }
     const rateLimit = await jpegRateLimiter.check(access.actor.accountId);
     if (rateLimit.limited) return rateLimitExceededJsonResponse(LISTING_PHOTO_JPEG_RATE_LIMIT_SURFACE, rateLimit);
-    const jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    let jpeg: Awaited<ReturnType<typeof services.getListingPhotoJpeg>>;
+    try {
+      jpeg = await services.getListingPhotoJpeg({ accountId: access.actor.accountId, listingId, photoId });
+    } catch (error) {
+      if (error instanceof ListingPhotosBusyError) return listingErrorResponse(error, ["photos-busy"]);
+      throw error;
+    }
     if (!jpeg) {
       return c.json(
         { error: { code: "not_found", message: t("marketplace.features.listings.api.route.listing.not.found") } },
@@ -723,8 +746,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 50);
-      const offset = Number(c.req.query("offset") ?? 0);
+      const { limit, offset } = parsePage(c, 50);
       const status = c.req.query("status")?.trim();
       const search = c.req.query("search")?.trim();
       const [result, statusCounts] = await Promise.all([
@@ -747,7 +769,7 @@ export function createAccountListingRoutes(
         statusCounts,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -758,8 +780,7 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 50);
-      const offset = Number(c.req.query("offset") ?? 0);
+      const { limit, offset } = parsePage(c, 50);
       const catalogItemId = c.req.query("catalogItemId");
       const inventoryItemId = c.req.query("inventoryItemId")?.trim();
       if (inventoryItemId) {
@@ -785,7 +806,7 @@ export function createAccountListingRoutes(
         count: result.items.length,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -1101,12 +1122,9 @@ export function createAccountListingRoutes(
         return access.response;
       }
 
-      const limit = Number(c.req.query("limit") ?? 100);
-      const offset = Number(c.req.query("offset") ?? 0);
       const result = await services.listSellerListingFeeLockReport({
         accountId: access.actor.accountId,
-        limit,
-        offset,
+        ...parsePage(c, 100),
       });
 
       return c.json({
@@ -1115,7 +1133,7 @@ export function createAccountListingRoutes(
         count: result.items.length,
       });
     } catch (error) {
-      return listingErrorResponse(error, []);
+      return listingErrorResponse(error, ["query-invalid"]);
     }
   });
 
@@ -1167,14 +1185,12 @@ export function createAccountListingRoutes(
         );
       }
 
-      return c.json({
-        ...listing,
-        evidence_readiness: await services.getListingEvidenceReadiness({
-          accountId: access.actor.accountId,
-          listingId: c.req.param("id"),
-          now: new Date().toISOString(),
-        }),
+      const { publicationScope, evidenceReadiness } = await services.getListingReadiness({
+        accountId: access.actor.accountId,
+        listingId: c.req.param("id"),
+        now: new Date().toISOString(),
       });
+      return c.json({ ...listing, publication_scope: publicationScope, evidence_readiness: evidenceReadiness });
     } catch (error) {
       return listingErrorResponse(error, ["listing-not-found"]);
     }
@@ -1191,11 +1207,11 @@ export function createAccountListingRoutes(
         await services.getListingEvidenceCoverage({
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
-          now: c.req.query("now") || undefined,
+          now: parseMoment(c.req.query("now")),
         }),
       );
     } catch (error) {
-      return listingErrorResponse(error, ["listing-not-found"]);
+      return listingErrorResponse(error, ["query-invalid", "listing-not-found"]);
     }
   });
 
@@ -1331,7 +1347,8 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
-              listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
+              signal: c.req.raw.signal,
+              listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
             context,
@@ -1346,7 +1363,8 @@ export function createAccountListingRoutes(
               purchaseLimits: parsePurchaseLimits(body),
               publicationScope: body.publicationScope as "native" | "channel-only" | undefined,
               listingPhotoUploads,
-              listingIdOverride: parseOptionalTypedIdBoundary(body.listingIdOverride, "lst", "listingIdOverride"),
+              signal: c.req.raw.signal,
+              listingIdOverride: parseListingIdOverride(body.listingIdOverride),
               ...attempt,
             },
             context,
@@ -1371,8 +1389,11 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "shipping-measure-missing",
+        "certification-number-invalid",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
         ...listingAttemptErrors,
       ]);
@@ -1411,6 +1432,7 @@ export function createAccountListingRoutes(
           accountId: access.actor.accountId,
           listingId: c.req.param("id"),
           listingPhotoUploads: await parseListingPhotoUploads(formData),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1422,6 +1444,8 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }
@@ -1545,6 +1569,7 @@ export function createAccountListingRoutes(
           slotId: parseOptionalString(formValue(formData, "slotId")),
           viewKind: parseOptionalString(formValue(formData, "viewKind")),
           capturedAt: parseOptionalString(formValue(formData, "capturedAt")),
+          signal: c.req.raw.signal,
         },
         context,
       );
@@ -1556,6 +1581,8 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "evidence-invalid",
+        "photos-busy",
+        "photos-too-slow",
         ...authoredTextListingErrors,
       ]);
     }
@@ -2158,9 +2185,14 @@ export function createPublicListingRoutes(
         : await services.listItemListings(productId);
       // Anyone may call this route, so each item is copied key by key: a wider row from the service cannot leave here.
       const items = rows.map(toMarketplaceItemListingRow);
+      // A full answer may not be all there is; the summary counts the same Listings.
+      const total =
+        ids || items.length < MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE
+          ? items.length
+          : Math.max(items.length, (await services.getMarketSummaryForItem(productId)).active_listing_count);
       return c.json({
         items,
-        total: items.length,
+        total,
         count: items.length,
       });
     } catch (error) {

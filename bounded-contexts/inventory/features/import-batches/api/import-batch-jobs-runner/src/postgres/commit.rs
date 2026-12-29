@@ -2,7 +2,7 @@
 //! stock and asks for its draft listing (`processNextCommitBatchWorkUnit` and
 //! `commitSingleRow` of api/runtime.ts).
 use super::{
-    batch, column,
+    batch, certificate, column,
     create::OPEN,
     cutover::SHADOW,
     execute, failed, now_ms, progress, query,
@@ -14,7 +14,7 @@ use crate::{
     gate::{Gate, skus},
     input::{Asked, Input, Terms},
     matching::Records,
-    plan::{self, Entry, Plan, Setting, Short, Target, insufficient, short},
+    plan::{self, ABOVE, Entry, MOST, Plan, Setting, Short, Target, insufficient, short},
     selection::{product, read_choices},
     snapshot::Mode,
 };
@@ -494,6 +494,13 @@ impl<'a> Row<'a> {
         }
     }
 
+    const fn records<'b, 'h>(&'b self, handler: &'b Handler<'h>) -> Stored<'b, 'h> {
+        Stored {
+            handler,
+            account: self.account,
+        }
+    }
+
     /// Makes an item of this many, or nothing of none.
     async fn receive(
         &self,
@@ -505,6 +512,16 @@ impl<'a> Row<'a> {
         if quantity <= 0 {
             return Ok((None, 0));
         }
+        if quantity > MOST {
+            return Err(Undone::Refused(ABOVE.into()));
+        }
+        let choices = read_choices(&terms.options);
+        let schema = match terms.slab {
+            Some(_) => self.records(handler).item(catalog_item).await?,
+            None => None,
+        };
+        let schema = schema.as_ref().and_then(|item| item.schema.as_ref());
+        let slab = terms.slab.as_ref();
         let id = made(self.id, "inv");
         let item = NewItem {
             id: &id,
@@ -512,6 +529,7 @@ impl<'a> Row<'a> {
             catalog_item,
             location,
             received: &Received::of(terms, quantity, now_ms()?)?,
+            number: slab.and_then(|slab| slab.stated(schema, &choices)),
         };
         self.create(handler, &item, &terms.options).await?;
         Ok((Some(id), quantity))
@@ -554,16 +572,13 @@ impl<'a> Row<'a> {
         handler: &mut Handler<'_>,
         item: &NewItem<'_>,
         options: &Value,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Undone> {
         let intent = item.intent(options)?;
         let step = self.attempt.step("item", "item-create", item.id, &intent);
         if self.scope.begin(handler, &step).await?.is_some() {
             return Ok(());
         }
-        let records = Stored {
-            handler,
-            account: self.account,
-        };
+        let records = self.records(handler);
         if records.archived(item.location).await? != Some(false) {
             return Err(Refused.into());
         }
@@ -582,9 +597,12 @@ impl<'a> Row<'a> {
             (Some(last), Some(_)) => last.version,
             (Some(_), None) => return Err(Refused.into()),
             (None, _) => {
+                let payload = item.created(&product, grade.as_ref());
+                let graded = Some(&payload["gradedCard"]);
+                certificate::claim(handler, self.account, item.id, graded).await?;
                 let created = Decided {
                     kind: "inventory.item.created",
-                    payload: item.created(&product, grade.as_ref()),
+                    payload,
                 };
                 let context = &self.scope.context;
                 handler.append(context, &stream, 0, &[created]).await?;
@@ -592,7 +610,7 @@ impl<'a> Row<'a> {
             }
         };
         let result = json!({ "itemId": item.id, "version": version });
-        self.scope.complete(handler, &step, &result).await
+        Ok(self.scope.complete(handler, &step, &result).await?)
     }
 
     /// `adjustItem` of inventory-items/api/runtime.ts.
@@ -615,13 +633,12 @@ impl<'a> Row<'a> {
             stock => stock?.ok_or(Refused)?,
         };
         let left = stock.item.total + change.delta;
-        let short = if left < 0 {
-            Some(Short::BelowZero)
-        } else {
-            (left < stock.held).then_some(Short::Held(stock.held.into()))
-        };
+        let short = Short::of(left.into(), stock.held.into(), change.delta.into());
         if let Some(short) = short {
             return Err(Undone::Refused(insufficient(change.mode, &short)));
+        }
+        if stock.item.total <= 0 && left > 0 {
+            certificate::claim(handler, self.account, item, None).await?;
         }
         let version = stock.item.version;
         let adjusted = Decided {

@@ -90,10 +90,9 @@ impl Order {
     }
 }
 
-/// Whether a bought shipment has this insurance (`validateProviderInsurance`).
+/// `isInsuredAsAsked`
 pub(crate) fn insured(asked: &str, shipment: &Value) -> bool {
-    let covered = shipment.get("insurance").and_then(Value::as_str);
-    asked.is_empty() || covered.is_some_and(|covered| covers(asked, covered))
+    covers(asked, shipment.get("insurance").and_then(Value::as_str))
 }
 
 /// `uspsService`
@@ -103,19 +102,30 @@ fn service(asked: &str) -> String {
     known.map_or(asked, |(_, name)| (*name).to_owned())
 }
 
-/// `providerInsuranceMatches`: the same amount, with at least two decimals.
-pub(crate) fn covers(asked: &str, covered: &str) -> bool {
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    let (whole, part) = asked.split_once('.').unwrap_or((asked, "0"));
-    let Some((dollars, fraction)) = covered.split_once('.') else {
-        return false;
-    };
-    if ![whole, part, dollars, fraction].into_iter().all(digits) || fraction.len() < 2 {
-        return false;
+/// Whether a label insured for one amount is insured as asked, to the cent. One that asked
+/// for nothing, or for zero, always is.
+pub(crate) fn covers(asked: &str, covered: Option<&str>) -> bool {
+    match cents(if asked.is_empty() { "0" } else { asked }) {
+        Some(asked) => asked.is_empty() || Some(asked) == covered.and_then(cents),
+        None => false,
     }
-    let (cents, rest) = fraction.split_at(2);
-    rest.bytes().all(|b| b == b'0')
-        && format!("{dollars}.{cents}").parse::<f64>() == asked.parse::<f64>()
+}
+
+/// `insuredCents`, as digits without the zeros before them: empty for zero, and none for
+/// what is no amount.
+fn cents(amount: &str) -> Option<String> {
+    let amount = trim(amount);
+    let (dollars, fraction) = match amount.split_once('.') {
+        Some((_, "")) => return None,
+        Some((dollars, fraction)) => (dollars, fraction.trim_end_matches('0')),
+        None => (amount, ""),
+    };
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    if dollars.is_empty() || !digits(dollars) || !digits(fraction) || fraction.len() > 2 {
+        return None;
+    }
+    let cents = format!("{dollars}{fraction:0<2}");
+    Some(cents.trim_start_matches('0').to_owned())
 }
 
 /// `normalizeAddress`

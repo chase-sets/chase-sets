@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { cardVariantValueSql } from "./card-variant";
 
 export const discoverySearchReaderViewsInstalledSql = `SELECT
   to_regclass('public.discovery_suggestion_items') IS NOT NULL AS suggestions,
@@ -15,11 +16,12 @@ export const lockDiscoverySuggestionReaderViewLifecycleSql =
 // without exposing any of those rows' identity, display or search fields.
 export const discoverySuggestionReaderViewSql = `CREATE OR REPLACE VIEW public.discovery_suggestion_items
 WITH (security_invoker = false, security_barrier = true) AS
-SELECT catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple
+SELECT catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple,
+       ${cardVariantValueSql("discovery_search_items")} AS card_variant
 FROM public.discovery_search_items
 WHERE status = 'active'
 UNION ALL
-SELECT NULL::text, NULL::text, NULL::text, NULL::text, NULL::jsonb, hidden.set_code, NULL::text, NULL::tsvector, NULL::tsvector
+SELECT NULL::text, NULL::text, NULL::text, NULL::text, NULL::jsonb, hidden.set_code, NULL::text, NULL::tsvector, NULL::tsvector, NULL::text
 FROM public.discovery_search_items AS hidden
 WHERE hidden.status <> 'active' AND hidden.set_code IS NOT NULL
   AND NOT EXISTS (

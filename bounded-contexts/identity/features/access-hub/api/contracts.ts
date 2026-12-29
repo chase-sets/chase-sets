@@ -34,8 +34,14 @@ export type AccountAuditEvent = Readonly<{
 }>;
 
 /**
+ * The parts of an account's workspace its reader may not see. `member_contacts`: the emails and phones of everybody
+ * but the reader; `former_members`: the people whose membership is revoked, and their API keys.
+ */
+export type AccountAccessHubWithheld = "member_contacts" | "invitations" | "api_keys" | "former_members";
+
+/**
  * An account's workspace. Each list holds at most a page of its rows, most relevant first, plus any record the read
- * was focused on; its `*_total` says how many there are in all.
+ * was focused on; its `*_total` says how many there are in all. A list named in `withheld` is empty with no total.
  */
 export type AccountAccessHub = Readonly<{
   account: Account;
@@ -46,10 +52,11 @@ export type AccountAccessHub = Readonly<{
   audit_events: readonly AccountAuditEvent[];
   user_total: number;
   membership_total: number;
-  invitation_total: number;
-  pending_invitation_total: number;
-  api_key_total: number;
-  active_api_key_total: number;
+  invitation_total: number | null;
+  pending_invitation_total: number | null;
+  api_key_total: number | null;
+  active_api_key_total: number | null;
+  withheld: readonly AccountAccessHubWithheld[];
 }>;
 
 export type UserAccountLink = Readonly<{ account_id: string | null }>;

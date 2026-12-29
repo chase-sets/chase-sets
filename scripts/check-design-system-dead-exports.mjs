@@ -64,7 +64,7 @@ const defaultAllowedZeroConsumerExports = [
   ...usedInsideThePackage,
   {
     symbol: "ChaseSetsLogo",
-    reason: "the brand mark's React form; scripts/check-structure/brand-foil-sites.mjs inventories it",
+    reason: "the brand mark's React form",
   },
   {
     symbol: "chaseSetsLogoSvg",

@@ -9,10 +9,12 @@ import { getStorageLocation } from "../../storage-locations/read-model/queries";
 import { classifyInventoryGradedSelection, inventoryGradedSelections } from "../integrations/catalog/graded-selection";
 import {
   createInventoryProductDescriptor,
+  getApplicableOptions,
   getOptionLabel,
   getOrderedDimensions,
   isDimensionActive,
   parseSelectedOptionsInput,
+  readStoredSchema,
   type InventoryProductSchema,
   type InventorySelectedOptionEntry,
 } from "../integrations/catalog/versioning";
@@ -144,7 +146,11 @@ export function stockIntakeSelections(schema: InventoryProductSchema | null): re
       return [{ option: varied, selectedOptions }];
     }
     if (!isDimensionActive(dimension, chosen)) return choose(index + 1, chosen, varied);
-    const options = dimension.allowedOptions.filter(
+    // An option that waits on a later choice cannot be ruled in or out yet.
+    const later = new Set(dimensions.slice(index + 1).map(({ dimensionId }) => dimensionId));
+    if (dimension.allowedOptions.some((option) => option.appliesWhen?.some((clause) => later.has(clause.dimensionId))))
+      return null;
+    const options = getApplicableOptions(dimension, chosen).filter(
       ({ optionId }) =>
         !graded.some((pair) => pair.dimensionId === dimension.dimensionId && pair.optionId === optionId),
     );
@@ -221,7 +227,9 @@ export function createStockIntakeServices(
       const cards = ids.flatMap((catalogItemId) => {
         const item = items.get(catalogItemId);
         if (item?.status !== "active") return [];
-        const choices = stockIntakeSelections(item.product_schema).map(({ option, selectedOptions }) => {
+        // A card whose stored choices cannot be read has no way to be counted in here, like one with two to make.
+        const selections = readStoredSchema(() => stockIntakeSelections(item.product_schema)) ?? [];
+        const choices = selections.map(({ option, selectedOptions }) => {
           const product = createInventoryProductDescriptor({
             catalogItemId,
             productSchema: item.product_schema,
