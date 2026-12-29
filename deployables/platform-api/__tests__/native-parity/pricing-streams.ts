@@ -86,8 +86,9 @@ const add = ({ databases }: Bench, store: Store, n: number, from: number, all: r
     ),
   );
 
-/** Ends a job on both sides, with the event that says so or without one. */
+/** Ends a job on both sides, with the event that says so or without one. The event comes first: a worker stores both at once. */
 const end = async (bench: Bench, store: Store, n: number, status: string, last?: number) => {
+  if (last !== undefined) await add(bench, store, n, last, [snapshot(last, status)]);
   await both(async (side) => {
     const db = bench.databases.on(side, "pricing");
     await db.query(`UPDATE ${tables[store]}_jobs SET status = $2 WHERE job_id = $1`, [idOf(store, n), status]);
@@ -97,7 +98,6 @@ const end = async (bench: Bench, store: Store, n: number, status: string, last?:
         status,
       ]);
   });
-  if (last !== undefined) await add(bench, store, n, last, [snapshot(last, status)]);
 };
 
 async function forget({ databases }: Bench) {
