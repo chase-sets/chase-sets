@@ -323,6 +323,28 @@ describe("a typed quantity used up by Orders", () => {
       }
     },
   );
+
+  it("forgets a channel's pause once the channel can be seen again, and no other pause", () => {
+    const end: MarketplaceListingCommand = { type: "EndChannelInboundDark" };
+    const pause = (reason: "seller" | "channel-inbound-dark"): MarketplaceListingCommand => ({
+      type: "PauseListing",
+      reason,
+    });
+    const dark = apply(onSale(), pause("channel-inbound-dark"));
+    const ended = apply(dark, sell(3), end);
+    expect(ended).toMatchObject({ status: "paused", pauseReason: "quantity-sold", pauseReasonBeforeSold: null });
+    // Only a shortage is left, and that ends by itself.
+    expect(apply(ended, giveBack([feeLock()]))).toMatchObject({ pauseReason: "inventory-capacity" });
+    for (const other of [
+      ended,
+      onSale(),
+      dark,
+      apply(onSale(), sell(3)),
+      apply(onSale(), pause("seller"), sell(3)),
+      apply(dark, sell(3), pause("seller")),
+    ])
+      expect(decideMarketplaceListing(other, end)).toEqual([]);
+  });
 });
 
 describe("marketplace listing no-op suppression", () => {

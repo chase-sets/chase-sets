@@ -65,6 +65,7 @@ import {
   decideMarketplaceListing,
   evolveMarketplaceListing,
   initialMarketplaceListingState,
+  isListingInboundDark,
   isListingQuantitySold,
   normalizeListingPriceCurrencyCode,
   type ListingQuantityUse,
@@ -676,6 +677,19 @@ type MarketplaceListingCoreServices = Readonly<{
   readAuthoritativeListing: (
     params: Readonly<{ listingId: string; accountId: string }>,
   ) => Promise<MarketplaceAuthoritativeListing>;
+  /**
+   * Whether a Listing is off sale for a channel whose Orders can't be seen, from its complete stream. The pause
+   * stands unbroken from `since` to `version`: Orders, and any change to a sold-out Listing, move the version
+   * without ending it. Any other change does, and `since` is null when no such pause stands.
+   */
+  readInboundDarkPause: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<Readonly<{ version: number; since: number | null; soldOut: boolean }> | null>;
+  /** Ends that pause for a sold-out Listing, which stays sold out until it has units again. */
+  endInboundDarkPause: (
+    params: Readonly<{ listingId: string; expectedVersion: number }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
   updateListingQuantityCap: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
@@ -2558,6 +2572,28 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     }
   }
 
+  async function readInboundDarkPause(params: Readonly<{ listingId: string; accountId: string }>) {
+    const listing = await readAuthoritativeListing(params);
+    if (listing.kind === "absent") return null;
+    const { version } = listing;
+    const soldOut = isListingQuantitySold(listing.state);
+    if (!isListingInboundDark(listing.state)) return { version, since: null, soldOut };
+    let since: number | null = null;
+    let state = initialMarketplaceListingState;
+    const history = await readCompleteStream(deps.eventStore, {
+      streamId: `marketplace.listing-${params.listingId}`,
+    });
+    for (const event of history) {
+      if (event.streamVersion > version) break;
+      const carries =
+        isListingQuantitySold(state) || Boolean((event.payload as { quantityUse?: unknown } | null)?.quantityUse);
+      state = evolveMarketplaceListing(state, listingCodec.decode(event));
+      if (!isListingInboundDark(state)) since = null;
+      else if (since === null || !carries) since = event.streamVersion;
+    }
+    return { version, since, soldOut };
+  }
+
   function unusableListingHistory(reason: string): never {
     throw new MarketplaceAttemptError("history_incomplete", `Listing history is unusable: ${reason}.`, "unsafe");
   }
@@ -3115,6 +3151,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         batchId: params.batchId,
       }),
     readAuthoritativeListing,
+    readInboundDarkPause,
+    endInboundDarkPause: async ({ listingId, expectedVersion }, context) => {
+      await commandHandler({
+        streamId: `marketplace.listing-${listingId}`,
+        command: { type: "EndChannelInboundDark" },
+        context,
+        expectedVersion,
+      });
+    },
     updateListingQuantityCap: async (params, context) => {
       const attempt = attemptFor(
         "listing.update-quantity",

@@ -12,6 +12,7 @@ import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import type { CreateListingCommand, PublishListingCommand } from "../../listings/domain/domain";
+import { listingTestCommand } from "../../listings/tests/listing-attempt-test-support";
 import { buildMarketplaceListingProjectionHandlers } from "../../listings/read-model/projection";
 import { createMarketplaceChannelInboundClampRuntime } from "../api/runtime";
 
@@ -47,7 +48,8 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     await seedActiveListing(pools.marketplace, services, "lst_sibling", "itm_shared");
     const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
       pauseListing: services.listings.pauseListing,
-      readAuthoritativeListing: services.listings.readAuthoritativeListing,
+      readInboundDarkPause: services.listings.readInboundDarkPause,
+      endInboundDarkPause: services.listings.endInboundDarkPause,
       publishListing: async ({ accountId, listingId, expectedVersion }, eventContext) => {
         const result = await services.listings.commandHandler({
           streamId: `marketplace.listing-${listingId}`,
@@ -303,7 +305,8 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     });
     const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
       pauseListing: services.listings.pauseListing,
-      readAuthoritativeListing: services.listings.readAuthoritativeListing,
+      readInboundDarkPause: services.listings.readInboundDarkPause,
+      endInboundDarkPause: services.listings.endInboundDarkPause,
       publishListing,
     });
     const input = {
@@ -412,16 +415,8 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     const pauseListing = vi.fn();
     const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
       pauseListing: pauseListing as never,
-      readAuthoritativeListing: async ({ listingId }) => ({
-        kind: "present",
-        version: 2,
-        state: {
-          listingId,
-          accountId: "acc_seller",
-          status: "paused",
-          pauseReason: "channel-inbound-dark",
-        } as never,
-      }),
+      readInboundDarkPause: async () => ({ version: 2, since: 2, soldOut: false }),
+      endInboundDarkPause: vi.fn(),
       publishListing: vi.fn(),
     });
     const input = {
@@ -460,7 +455,8 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
     };
     const clamp = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
       pauseListing,
-      readAuthoritativeListing: services.listings.readAuthoritativeListing,
+      readInboundDarkPause: services.listings.readInboundDarkPause,
+      endInboundDarkPause: services.listings.endInboundDarkPause,
       publishListing: services.listings.publishListing,
     });
     const input = {
@@ -493,6 +489,250 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
         { listing_id: "lst_partial_a", state: "engaged" },
         { listing_id: "lst_partial_b", state: "recovery" },
       ],
+    });
+  });
+
+  describe("a listing whose units sell while a sync holds it paused", () => {
+    const listingId = "lst_selling";
+    const run = (name: string) => ({
+      accountId: "acc_seller",
+      connectionId: `connection-${name}`,
+      runId: `run-${name}`,
+      listingIds: [listingId],
+    });
+    const released = { kind: "released", releasedListingCount: 1, recoveryListingCount: 0, heldListingCount: 0 };
+
+    async function selling(units: number) {
+      const pool = pools.marketplace;
+      const services = createMarketplaceServices(pool, {
+        commercialTermsResolver: {
+          resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => ({
+            accountId,
+            accountType: "business",
+            basisAmount: amount,
+            marketplaceSalesFeeUnitAmount: "0.50",
+            sellerNetUnitAmount: "9.50",
+            scheduleId: "cts_test",
+            agreementId: null,
+            resolvedAt: "2026-10-28T00:00:00.000Z",
+          }),
+        } as never,
+      });
+      const { listings } = services;
+      await seedActiveListing(pool, services, listingId, "itm_selling");
+      let projected = await streamVersion(pool, listingId);
+      const project = async () => {
+        await projectListingEventsAfter(pool, listingId, projected);
+        projected = await streamVersion(pool, listingId);
+      };
+      const setQuantity = async (quantityCap: number) => {
+        const quote = await listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+        await listings.updateListingQuantityCap(
+          {
+            ...listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap }),
+            feeQuoteFingerprint: quote.fee_quote_fingerprint,
+          },
+          context,
+        );
+        await project();
+      };
+      if (units > 1) await setQuantity(units);
+      return {
+        services,
+        clamp: services.channelInboundClamp,
+        engage: async (input: ReturnType<typeof run>) => {
+          const result = await services.channelInboundClamp.engage(input, context);
+          await project();
+          return result;
+        },
+        setQuantity,
+        sell: async (orderId: string) => {
+          await listings.sellListingQuantity({ listingId, orderId, units: 1 });
+          await project();
+        },
+        cancel: async (orderId: string) => {
+          await listings.returnListingQuantity({ listingId, orderId });
+          await project();
+        },
+        pause: async () => {
+          await listings.pauseListing(
+            listingTestCommand("listing.pause", { accountId: "acc_seller", listingId }),
+            context,
+          );
+          await project();
+        },
+        editPrice: async () => {
+          const { feeLocks } = await listings.loadListingState(listingId);
+          await listings.commandHandler({
+            streamId: `marketplace.listing-${listingId}`,
+            command: { type: "UpdateListingPrice", priceAmount: "12.00", priceCurrencyCode: "USD", feeLocks },
+            context,
+          });
+          await project();
+        },
+        shown: async () => {
+          const { status, pauseReason, pauseReasonBeforeSold, quantityCap } =
+            await listings.loadListingState(listingId);
+          return [status, pauseReason, pauseReasonBeforeSold, quantityCap];
+        },
+        states: async () => (await readOwners(pool, listingId)).map((owner) => owner.state),
+      };
+    }
+
+    it("lets a sold-out listing go when the sync ends, and a new quantity then puts it on sale", async () => {
+      const f = await selling(1);
+      await f.engage(run("a"));
+      await f.sell("ord_a");
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", "channel-inbound-dark", 1]);
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", null, 1]);
+      expect(await f.states()).toEqual(["released"]);
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({ examinedListingCount: 0 });
+      await f.setQuantity(3);
+      expect(await f.shown()).toEqual(["active", null, null, 3]);
+    });
+
+    it("puts a listing on sale with the quantity its seller set before the sync ended", async () => {
+      const f = await selling(1);
+      await f.engage(run("a"));
+      await f.sell("ord_a");
+      await f.setQuantity(3);
+      expect(await f.shown()).toEqual(["paused", "channel-inbound-dark", null, 3]);
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["active", null, null, 3]);
+    });
+
+    it.each(["before", "after"] as const)(
+      "puts a listing on sale with units a cancelled order gave back %s the sync ended",
+      async (when) => {
+        const f = await selling(1);
+        await f.engage(run("a"));
+        await f.sell("ord_a");
+        if (when === "before") await f.cancel("ord_a");
+        await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+        if (when === "after") await f.cancel("ord_a");
+        expect(await f.shown()).toEqual(["active", null, null, 1]);
+      },
+    );
+
+    it("puts a partly sold listing on sale with what is left", async () => {
+      const f = await selling(3);
+      await f.engage(run("a"));
+      await f.sell("ord_a");
+      await expect(f.engage(run("a"))).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+      await f.sell("ord_b");
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["active", null, null, 1]);
+    });
+
+    it("holds a listing that an order takes a unit from while the sync is starting", async () => {
+      const f = await selling(2);
+      const { listings } = f.services;
+      const raced = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+        ...listings,
+        pauseListing: async (params, eventContext) => {
+          const paused = await listings.pauseListing(params, eventContext);
+          await f.sell("ord_a");
+          return paused;
+        },
+      });
+      await expect(raced.engage(run("a"), context)).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["active", null, null, 1]);
+    });
+
+    it("puts back a partly sold listing whose pause was never recorded", async () => {
+      const f = await selling(2);
+      await f.engage(run("a"));
+      await pools.marketplace.query(
+        "UPDATE marketplace_channel_inbound_clamps SET state='pending', paused_stream_version=NULL",
+      );
+      await f.sell("ord_a");
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["active", null, null, 1]);
+    });
+
+    it("keeps a pause of the seller's own", async () => {
+      const f = await selling(1);
+      await f.engage(run("a"));
+      await f.sell("ord_a");
+      await f.pause();
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", "seller", 1]);
+      await f.setQuantity(2);
+      expect(await f.shown()).toEqual(["paused", "seller", null, 2]);
+    });
+
+    it("lets a sold-out listing go whose price changed while the sync ran", async () => {
+      const f = await selling(1);
+      await f.engage(run("a"));
+      await f.editPrice();
+      await f.sell("ord_a");
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", null, 1]);
+    });
+
+    it.each([
+      ["sold out", 1],
+      ["partly sold", 2],
+    ] as const)("holds a %s listing until the last of two syncs ends", async (_, units) => {
+      const f = await selling(units);
+      await f.engage(run("a"));
+      await f.sell("ord_a");
+      // The second sync starts after the sale and still finds the listing held.
+      await expect(f.engage(run("b"))).resolves.toMatchObject({ kind: "engaged", clampedListingCount: 1 });
+      const held = await f.shown();
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject({ ...released, retainedListingCount: 1 });
+      expect(await f.shown()).toEqual(held);
+      if (units === 1) {
+        await f.setQuantity(1);
+        expect(await f.shown()).toEqual(["paused", "channel-inbound-dark", null, 1]);
+      }
+      await expect(f.clamp.recover(run("b"), context)).resolves.toMatchObject({ ...released, retainedListingCount: 0 });
+      expect(await f.shown()).toEqual(["active", null, null, 1]);
+      expect(await f.states()).toEqual(["released", "released"]);
+    });
+
+    it("finishes a release that stopped before it let the sold-out listing go", async () => {
+      const f = await selling(1);
+      await f.engage(run("a"));
+      await f.sell("ord_a");
+      const { listings } = f.services;
+      const stopped = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+        ...listings,
+        endInboundDarkPause: async (params, eventContext) => {
+          await listings.endInboundDarkPause(params, eventContext);
+          throw new Error("synthetic lost response");
+        },
+      });
+      await expect(stopped.recover(run("a"), context)).resolves.toMatchObject({
+        kind: "recovery",
+        heldListingCount: 1,
+      });
+      const version = await streamVersion(pools.marketplace, listingId);
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await streamVersion(pools.marketplace, listingId)).toBe(version);
+      await f.setQuantity(1);
+      expect(await f.shown()).toEqual(["active", null, null, 1]);
+    });
+
+    it.each([
+      ["the last unit", 1, ["paused", "quantity-sold", null, 1]],
+      ["one of its units", 2, ["active", null, null, 1]],
+    ] as const)("tries again when an order takes %s during the release", async (_, units, shown) => {
+      const f = await selling(units);
+      await f.engage(run("a"));
+      const { listings } = f.services;
+      const raced = createMarketplaceChannelInboundClampRuntime(pools.marketplace, {
+        ...listings,
+        publishListing: async (params, eventContext) => {
+          await f.sell("ord_a");
+          return listings.publishListing(params, eventContext);
+        },
+      });
+      await expect(raced.recover(run("a"), context)).resolves.toMatchObject({ kind: "recovery", heldListingCount: 1 });
+      await expect(f.clamp.recover(run("a"), context)).resolves.toMatchObject(released);
+      expect(await f.shown()).toEqual(shown);
     });
   });
 });
