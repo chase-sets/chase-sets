@@ -72,7 +72,10 @@ export function send(port: number, ask: Ask): Promise<Answer> {
 const tokens =
   /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<hash>\b[0-9a-f]{64}\b)|(?<trace>(?<=_id": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
 const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const month = 30 * 24 * 60 * 60 * 1_000;
+const hour = 60 * 60 * 1_000;
+const month = 30 * 24 * hour;
+/** How far ahead of its writing a time may lie: a feedback case is due after four hours or two days. */
+const ahead = [0, 4 * hour, 2 * 24 * hour, month];
 /** The two sides are asked at the same time. */
 const apart = 20_000;
 
@@ -157,7 +160,7 @@ export class Twins {
       return false;
     const [one, other] = [Date.parse(left), Date.parse(right)];
     const written = (time: number, after: number) => time >= this.#since + after && time <= Date.now() + after + 1_000;
-    return Math.abs(one - other) < apart && [0, month].some((after) => written(one, after) && written(other, after));
+    return Math.abs(one - other) < apart && ahead.some((after) => written(one, after) && written(other, after));
   }
 }
 

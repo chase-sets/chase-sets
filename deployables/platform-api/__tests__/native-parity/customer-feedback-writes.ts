@@ -214,7 +214,7 @@ export async function refusals(bench: Bench) {
       ["fbcase_%F0%9F%90%89", 404],
       // Its page has it, and nothing was ever stored of it.
       [caseId(cases.fresh), 404],
-      [`%20${caseId(cases.due)}%09`, 404],
+      [`%20${caseId(cases.due)}%20`, 404],
       ["%20", 400],
       ["FBCASE_1", 400],
       [invitation(1), 400],

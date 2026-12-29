@@ -1,16 +1,20 @@
 # Customer Feedback API
 
-Two reads for the staff who look after what customers said, for the
+Two reads for the staff who look after what customers said, and the two changes they make to a case, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `customer-feedback`. Both read the
-same tables, so requests may be split between them. Nothing here writes.
+same tables and write the same events, so requests may be split between them.
+`PLATFORM_API_NATIVE_EXCEPT` hands single routes back, such as
+`POST /api/customer-feedback/cases/{caseId}/reopen`.
 
 | Route | Needs | Handler |
 | --- | --- | --- |
 | `GET /api/customer-feedback` | `platform-feedback.view` | `dashboard.rs`, with `analytics.rs` and `queue.rs` |
 | `GET /api/customer-feedback/attention` | any of `support.platform.view`, `support.platform.manage`, `support.notify` and `customer-feedback.privacy.export-sensitive-feedback` | `attention.rs` |
+| `POST /api/customer-feedback/cases/{caseId}/follow-up` | `support.notify` or `support.platform.manage` | `cases.rs` |
+| `POST /api/customer-feedback/cases/{caseId}/reopen` | `support.platform.manage` | `cases.rs` |
 
-Both tell of every account's customers. Neither tells what a customer wrote.
+All are for the cases and customers of every account. None tells what a customer wrote.
 
 ## What the host relays
 
@@ -18,9 +22,23 @@ Both tell of every account's customers. Neither tells what a customer wrote.
    `GET /export/{exportId}` stores that it was fetched.
 2. `GET /privacy/responses/{invitationId}` reads the events of one invitation and stores who read it.
    `GET /privacy/audit` tells of such reads, and stays with it.
-3. Every `POST`: a follow-up of a case, a case opened again, redactions, holds and runs of the retention.
+3. The other `POST`s: redactions, holds, their release and runs of the retention.
 
-A test fails when the context has a `GET` that is neither served nor in this list.
+A test reads the TypeScript routes and fails when one is neither served nor in this list.
+
+## How a case is changed
+
+1. The page of the case tells which history is its own. What the case is by now is read from that history,
+   so a change does not wait for the page.
+2. A follow-up is asked for once, of a case that someone took up and did not close, or find to be a duplicate,
+   spam or redacted. The customer must have agreed to exactly the `consentVersion` the caller names. It goes to
+   the account that answered, by `web` unless `channel` says `email`, `sms` or `rcs`.
+3. Only a closed case is opened again. A second event in the same transaction asks someone to look at it.
+4. There is no key to send with a change. Whoever lost the answer may ask again: a change that was stored is
+   refused the second time with 409 `invalid-transition`, and is never stored twice.
+5. When another writer was first the answer is 409 `conflict`, and nothing was stored.
+6. The answer tells the case as it is with the change. The page shows it once the workers applied it, and the
+   answer names what to wait for.
 
 ## Database access
 
@@ -32,6 +50,12 @@ The host reads `DATABASE_URL_CUSTOMER_FEEDBACK`, besides what every context need
    `customer_feedback_attention_digest_runs` and `event_projection_checkpoints`.
 2. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes it needs besides:
+
+1. `SELECT` and `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on
+   `event_store_streams`.
+2. `USAGE` on the sequence `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -59,6 +83,19 @@ The host reads `DATABASE_URL_CUSTOMER_FEEDBACK`, besides what every context need
    checked first, where the TypeScript waits first.
 9. Without a caller, `GET /api/customer-feedback` is 401 with the TypeScript's text as `application/json`.
    The TypeScript sends it as `text/plain`.
+
+Of a change:
+
+1. Who may change a case is asked first, then for a body that is JSON, then for an id that begins with `fbcase_`.
+   Spaces around an id are passed over.
+2. A `templateVersion` is a whole number from 1 to 2,147,483,647, and 1 unless it is given. Any other is 422
+   `invalid-field`.
+3. A body that is no JSON, or is `null`, is 500, as in the TypeScript. `reopen` does not look at its body.
+4. A history that does not begin with the case being opened is 404 like a case nobody knows. One with an event
+   nobody writes, or with more than 10,000 events, is 500.
+5. Where the database limits how long a statement may wait and that limit runs out, a change is 409 `conflict`
+   with the words of a change that came second. The TypeScript has other words for it. The parity test does not
+   cover this, because neither host sets such a limit.
 
 ## Proof
 
