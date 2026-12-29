@@ -9,6 +9,7 @@ import {
   postEbayJson,
   type EbayPost,
 } from "../api/legacy-discovery";
+import { EbayAnswerRefused } from "../api/provider-answers";
 import {
   censusDeferral,
   censusLimits,
@@ -586,6 +587,89 @@ describe("moving a listing into the Inventory API", () => {
     await expect(migrateEbayListings(failing, grant("t"), ["1"], signal())).rejects.toThrow("adoption-uncertain");
     expect(failing).toHaveBeenCalledOnce();
   });
+
+  it("counts a listing as moved whenever eBay gives it an offer and a success, however it says so", async () => {
+    const { statusCode: _, ...unsaid } = moved("1");
+    const { listingId: __, ...unnamed } = moved("1");
+    for (const [status, row] of [
+      [201, moved("1")],
+      [200, { ...moved("1"), statusCode: 201 }],
+      [207, { ...moved("1"), warnings: [{ errorId: 25401 }], errors: [] }],
+      [200, unsaid],
+      [200, unnamed],
+      [200, { ...moved("1"), listingId: 1, inventoryItems: [{ sku: "item-1", offerId: 900 }] }],
+    ] as const)
+      expect(
+        await migrateEbayListings(poster([{ status, body: { responses: [row] } }]), grant("t"), ["1"], signal()),
+      ).toEqual({ moved: ["1"], refused: [] });
+    // Without its number, an answer about two listings names neither.
+    await expect(
+      migrateEbayListings(
+        poster([{ status: 200, body: { responses: [unnamed, moved("2")] } }]),
+        grant("t"),
+        ["1", "2"],
+        signal(),
+      ),
+    ).rejects.toThrow("adoption-uncertain");
+  });
+
+  it("reads each listing's own answer from a refused request that carries them", async () => {
+    expect(
+      await migrateEbayListings(
+        poster([{ status: 400, body: { responses: [refused("1"), moved("2")] } }]),
+        grant("t"),
+        ["1", "2"],
+        signal(),
+      ),
+    ).toEqual({ moved: ["2"], refused: [{ listingId: "1", errorId: 25002 }] });
+  });
+
+  it("says which part of an unclear move answer stopped it, never a value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const secret = { errorId: 25001, message: "SECRET title" };
+      const failure =
+        (error: Error): EbayPost =>
+        async () => {
+          throw error;
+        };
+      for (const [post, says] of [
+        [poster([{ status: 500, body: { errors: [secret] } }]), { part: "status", status: 500, errorIds: "25001" }],
+        [poster([{ status: 200, body: null }]), { part: "responses", found: "null" }],
+        [poster([{ status: 200, body: { responses: [] } }]), { part: "responses", found: "0 of 1 listings" }],
+        [
+          poster([
+            {
+              status: 207,
+              body: {
+                responses: [{ listingId: "1", statusCode: 500, inventoryItems: [{ sku: "SECRET" }], errors: [secret] }],
+              },
+            },
+          ]),
+          {
+            part: "statusCode",
+            found: "500: listingId string, statusCode number, inventoryItems array, errors array; item: sku string",
+            status: 207,
+            errorIds: "25001",
+          },
+        ],
+        [
+          failure(new EbayAnswerRefused("invalid-provider-response", 200, [])),
+          { part: "request", reason: "invalid-provider-response", status: 200, errorIds: "" },
+        ],
+        [failure(new TypeError("fetch failed for SECRET")), { part: "request", reason: "TypeError" }],
+      ] as const) {
+        warn.mockClear();
+        await expect(migrateEbayListings(post, grant("t"), ["1"], signal())).rejects.toThrow("adoption-uncertain");
+        expect(warn.mock.calls).toEqual([
+          ["[channels] a move to eBay's Inventory API could not be confirmed", expect.objectContaining(says)],
+        ]);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("SECRET");
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 const scope = { connectionId: "conn", bindingId: "seller", generation: 1, setupGeneration: 2, writable: true };
@@ -803,6 +887,18 @@ describe("matching listings made outside the Inventory API", () => {
     expect(next.scan.adopted).toEqual(["123"]);
     // Once the listing is gone from both reads, the marker goes too.
     expect(scan([], [item], census(), next.scan).scan).not.toHaveProperty("adopted");
+  });
+
+  it("links a slab by its certificate wherever its listing ships from, and other cards only where they are", () => {
+    const slab = stock("slab", null, { graded: true, certificate: "777" });
+    const elsewhere = { ...offer, product: null, certificate: "777", location: "ebay-created-location" };
+    expect(scan([elsewhere], [slab], census()).screen.rows[0]!.status).toBe("linked");
+    for (const other of [{ certificate: "778" }, { condition: "NEW" }, { quantity: 2 }])
+      expect(scan([elsewhere], [{ ...slab, ...other }], census()).screen.rows[0]!.status).not.toBe("linked");
+    // Text that is no number names no card.
+    expect(
+      scan([{ ...elsewhere, certificate: "N/A" }], [{ ...slab, certificate: "N/A" }], census()).screen.rows[0]!.status,
+    ).not.toBe("linked");
   });
 
   it("never moves a listing whose SKU, product or copy is already on another live eBay listing", () => {
