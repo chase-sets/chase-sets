@@ -1,4 +1,5 @@
 import { createPostgresEventStore, createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { AppendToStreamsResult } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
@@ -310,8 +311,7 @@ export function createInventoryServices(
     db,
     catalogItems,
     items: pendingItems,
-    itemExists: async (itemId) =>
-      (await eventStore.readStream({ streamId: `inventory.item-${itemId}`, limit: 1 })).length > 0,
+    readItem: (itemId) => readCompleteStream(eventStore, { streamId: `inventory.item-${itemId}` }),
     transaction: mutations.transaction,
   });
   const importBatches = recoverInventoryImportCreates(

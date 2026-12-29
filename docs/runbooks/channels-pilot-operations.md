@@ -388,16 +388,16 @@ Account-deletion notices are still received and handled.
 ### Custom labels for listings made on eBay
 
 `EBAY_LISTING_LABELS_ENABLED` lets sellers give the eBay listings they already have a custom label
-(SKU) from Chase Sets. It is off unless an environment sets it to `"true"`. The API and the worker
-each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+(SKU) from Chase Sets. Production sets it to `"true"`; staging and previews don't. The API and the
+worker each have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
 
 - The API's switch shows sellers the page and takes their confirmations.
 - The worker's switch is the one that lets anything go to eBay. With it off, a list is never read and
   a confirmed one is never sent.
 
-To turn it on, set the worker's first and then the API's. To stop, set the worker's to `"false"`
-first, then the API's. A switch takes effect when its process restarts, so sending has stopped once
-no worker with the old setting runs any more.
+One release can turn on both: until the worker restarts, a list a seller asks for waits. To stop, set
+the worker's to `"false"` first, then the API's. A switch takes effect when its process restarts, so
+sending has stopped once no worker with the old setting runs any more.
 
 The seller reads a list, picks listings and confirms. The `channels.ebay-listing-labels` job reads
 eBay and stock again, leaves out what changed, and uploads one file through eBay's
@@ -470,15 +470,15 @@ the feed itself. Check that page again before relying on this after that date.
 ### Graded cards from a seller's eBay listings
 
 `EBAY_LISTING_STOCK_ENABLED` lets sellers add the graded cards they already sell on eBay to their
-inventory. It is off unless an environment sets it to `"true"`. The API and the worker each have
-their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
+inventory. Production sets it to `"true"`; staging and previews don't. The API and the worker each
+have their own, beside `EBAY_PRODUCTION_CONNECTION_ENABLED` and set in the same way:
 
 - The API's switch shows sellers the page and adds what they confirm.
 - The worker's switch lets the `channels.ebay-listing-stock` job read the seller's listings. With it
   off, a list the seller asks for is never read.
 
-To turn it on, set the worker's first and then the API's. To stop, set the API's to `"false"` first,
-then the worker's. A switch takes effect when its process restarts.
+One release can turn on both: until the worker restarts, a list a seller asks for waits. To stop, set
+the API's to `"false"` first, then the worker's. A switch takes effect when its process restarts.
 
 Nothing here changes eBay. The seller finds their listings, picks one or up to 25, chooses the
 Catalog card for each and a storage location, and confirms. Each listing becomes one inventory item
@@ -494,9 +494,11 @@ Limits:
 - The seller's last finished listing check must have seen the certificate for sale.
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
-- A certificate that is already in the seller's inventory is refused, also when that item is sold
-  out. Stock added elsewhere in the last moments may not be seen yet. An item from an imported file has
-  no certificate number, so it is never recognised.
+- A certificate that an item in stock already has is refused, however that item was added. An item from
+  an imported file has no certificate number, so it is never recognised.
+- A graded card that was sold here is offered again when its eBay listing is still there. The listing it
+  was first added from adds nothing: the page says the card is an item with none in stock and links to
+  it, so the seller can raise that item's quantity instead.
 - Until the seller checks their eBay listings again and lets Chase Sets manage this one, an eBay sale
   does not reduce the inventory, and a sale in Chase Sets or on TCGplayer does not end the eBay listing.
   Once the eBay listing has ended, a check no longer sees the certificate, and the seller could list the
@@ -504,6 +506,13 @@ Limits:
 - A seller's listings are read for this at most 6 times in 24 hours. These reads do not use up the
   seller's own 24 listing checks, but count toward the daily limit for all sellers together.
 - eBay doesn't say what a card cost, so the item has no purchase cost until the seller fills it in.
+
+An account has a grading company's certificate number in stock on one item only, whichever way the item
+was added. The `inventory.certificate-records` job goes over the stock every hour and records the
+numbers of items from before this rule. While an account still has a number on two items in stock, the
+job logs `Certification numbers in stock were recorded.` with `heldTwice` and up to 10 examples, each
+with the account and its item ids. It changes no stock: the seller looks at the cards and takes the
+wrong item out.
 
 Each listing stands on its own. If the request stops part way, the cards already added stay added
 and the page offers **Finish adding** for the rest. Sending the same confirmation again adds
