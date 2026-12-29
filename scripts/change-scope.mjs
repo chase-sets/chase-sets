@@ -539,6 +539,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/platform-policy/native-fresh-window",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
+  "infrastructure/platform-runtime/native-projection-schedule",
   "deployables/platform-worker/native",
   "infrastructure/ses-email/native",
   "infrastructure/stripe-connect/native",

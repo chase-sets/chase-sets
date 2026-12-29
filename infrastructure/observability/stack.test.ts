@@ -446,6 +446,29 @@ describe("stalled projection pass alert proof", () => {
     metrics.disable();
   });
 
+  it("takes a failing group's progress from whoever read it", async () => {
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const now = vi.spyOn(Date, "now").mockReturnValue(60_000);
+    // This worker's own runners read nothing while the native host schedules the group.
+    const worker = projectionWorker([projectionGroup("discovery", "p", [at(3, 9), at(0, 9)])]);
+    const progress = async () => {
+      const values = await published(worker);
+      return values.chase_sets_projection_pass_progress_timestamp_seconds;
+    };
+    try {
+      worker.record("discovery.p", "failed", [at(3, 9), at(0, 9)]);
+      now.mockReturnValue(120_000);
+      worker.record("discovery.p", "failed", [at(3, 9), at(0, 9)]);
+      expect(await progress()).toBe(0);
+      now.mockReturnValue(180_000);
+      worker.record("discovery.p", "failed", [at(4, 9), at(0, 9)]);
+      expect(await progress()).toBe(180);
+    } finally {
+      now.mockRestore();
+      await worker.provider.shutdown();
+    }
+  });
+
   type Step = Parameters<ReturnType<typeof trackProjectionPasses>>[1];
   type Turn = Readonly<{ minute: number; workerAge: number; positions: Position[] }>;
   const failing = (): readonly Step[] => ["started", "failed"];
