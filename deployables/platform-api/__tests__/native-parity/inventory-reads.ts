@@ -14,6 +14,7 @@ export const all = "/items";
 export const single = (n: number) => `${all}/${item(n)}`;
 export const allocation = (n: number) => `${single(n)}/channel-stock-allocation`;
 export const places = "/storage-locations";
+export const place = (n: number) => `${places}/${id("loc", n)}`;
 export const cardAt = (n: number) => `/catalog-items/${card(n)}`;
 export const intake = (...numbers: readonly number[]) =>
   `/stock-intake/cards?catalogItemIds=${numbers.map(card).join(",")}`;

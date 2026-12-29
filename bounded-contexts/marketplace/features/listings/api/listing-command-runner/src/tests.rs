@@ -741,7 +741,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x8a31_988d_0ee8_1aef,
+            0x23ee_9c08_d8cf_60a0,
         ),
         (
             DOMAIN_TS,
@@ -759,7 +759,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "function normalizeGradedCardDetails(",
             end,
-            0x6002_7b4c_f023_15df,
+            0xeffe_f9d2_f526_ec50,
         ),
         (
             RUNTIME_TS,
@@ -789,7 +789,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function commitListingCreation(",
             "\n  }\n",
-            0x1b6a_37c9_8d37_f7c1,
+            0xdfda_d5b3_c5cd_02f7,
         ),
         (
             RUNTIME_TS,
@@ -801,7 +801,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME_TS,
             "  async function createListingWithSource(",
             "  async function addListingPhotos(",
-            0xd160_19c6_c56c_04d8,
+            0x847f_f4b0_555b_ab3c,
         ),
         (
             RUNTIME_TS,
