@@ -1,5 +1,5 @@
-//! The wallet, payout and payout setup reads of the platform API, for its native host. README.md lists
-//! them and the database access they need.
+//! The wallet, payout and payout setup reads of the platform API and the policies behind them, for its native host.
+//! README.md lists the routes and the database access they need.
 
 /// A column's time as `toISOString` writes it.
 macro_rules! iso {
@@ -40,6 +40,7 @@ mod incumbent_tests;
 mod operations;
 mod page;
 mod payouts;
+mod policies;
 mod readiness;
 mod reconciliation;
 mod routes;

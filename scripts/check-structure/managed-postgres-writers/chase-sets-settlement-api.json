@@ -1,24 +1,26 @@
 {
   "dir": "bounded-contexts/settlement/features/payouts/api/settlement-api",
-  "holds": "The native Settlement routes read wallets, payouts, payout setup, review holds and wallet adjustments.",
-  "manifest": "063279fe41016849e4e8f02a5fff3ca63240ba579e3a3f6fe6e64ac394737cdf",
+  "holds": "The native Settlement routes hold the append of the clearance and payout bounds policies, and read them, wallets, payouts, payout setup, review holds and wallet adjustments.",
+  "manifest": "0ee0ad7874260b2802031c2b546e5fff456890b5c59a17812353f4bde57ccbb3",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner",
     "chase-sets-settlement-fulfillment-source-runner"
   ],
   "consumers": {
     "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "397cc45da3821814da818318299727f8505e655dd26b4ca66b37e4cc3c83fba7",
-    "src/lib.rs": "abda37264546ff86ac5dd48b7393989feed1e6033b5fd79b87ff2c7c9592e2d8",
+    "src/incumbent_tests.rs": "7b490582eac8c7efdea9459e260f21e9f4cc9b9fdbde793e87c35fb4a5f756a0",
+    "src/lib.rs": "2bc642e20be137d5e230cc64e5cbccad81834b7ba7b0060ac2660f953db74e9a",
     "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
     "src/page.rs": "50999d29f672b76cd95ee89f1f4444929cd44f4742326e9caa6a2a957f4ced2b",
     "src/payouts.rs": "12b608b6ff5f3d9f0860a87586a823d8f20807ea6142d6588cec3c600c13ccf8",
+    "src/policies.rs": "4ff33a1711407ea8a989d0fe053296eeccc449a8724dba996c47045ca25cc3d6",
     "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
     "src/reconciliation.rs": "1d1ed034df16e63942f068f298fa23495f2616a24600298aa2026260f729a23d",
-    "src/routes.rs": "6f5a4eeb1e0e3e861a1100e77d9c808572fbe9d3f043596368006a1858e609ad",
+    "src/routes.rs": "392435e0e51c18f4d6de6360b20bbdc85708aba47e2f3a1f36f2a324c7e31d5f",
     "src/seller.rs": "6302a67600aec2bdc3c5f0f93a8143f9bcbc6eff75059d82e0b43019217c722a",
     "src/status.rs": "40940b22094dbc1c38b7f6d40a82822425eb56d8ea6d20ced50ea04ae3876f44",
     "src/wallet.rs": "2b0a8abae3db9d9530a5eda6950a9d49adb7e3031f706f58046b5e39552664ce"
