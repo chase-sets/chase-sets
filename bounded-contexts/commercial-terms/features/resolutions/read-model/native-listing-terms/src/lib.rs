@@ -213,7 +213,8 @@ pub async fn resolve(
         return Err(Stop::Refused(told));
     }
     let schedule = schedule(db, at).await?;
-    let agreement = in_force(db, &agreement_policy(id)?, at, || {
+    let policy = agreement_policy(id)?;
+    let agreement = in_force(db, &policy, at, || {
         format!("Overlapping active commercial agreements were found for account {id}.")
     });
     let agreement = agreement.await?;

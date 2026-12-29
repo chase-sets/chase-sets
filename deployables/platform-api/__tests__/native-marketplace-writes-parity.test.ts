@@ -8,6 +8,7 @@ const policies = () => import("./native-parity/marketplace-policy-changes");
 const settings = () => import("./native-parity/marketplace-seller-settings");
 const stock = () => import("./native-parity/marketplace-unlisted-changes");
 const drafts = () => import("./native-parity/marketplace-drafts");
+const previews = () => import("./native-parity/marketplace-previews");
 const together = () => import("./native-parity/marketplace-review-races");
 
 /** What Marketplace is told, on databases of their own. */
@@ -53,6 +54,13 @@ describeParity(
     "drafts of listings that are refused": async () => (await drafts()).draftRefusals,
     "drafts of listings that are kept": async () => (await drafts()).draftsKept,
     "more drafts than an address may send": async () => (await drafts()).draftsLimited,
+    "everyone who would ask what a listing comes to": async () => (await previews()).previewCallers,
+    "what a seller would be paid": async () => (await previews()).quotes,
+    "sellers without terms": async () => (await previews()).withoutTerms,
+    "sellers only Identity knows": async () => (await previews()).knownByIdentity,
+    "what the standard terms leave": async () => (await previews()).standardTerms,
+    "what evidence an item would need": async () => (await previews()).evidenceNeeded,
+    "more questions than an address may ask": async () => (await previews()).questionsLimited,
   },
   limits,
 );

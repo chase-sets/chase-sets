@@ -10,6 +10,6 @@
   ],
   "consumers": {
     "src/incumbent_tests.rs": "1a33e83013d5beed19d5df75a48b7ee57089cc5296ab27a1bab89ee4923b5a04",
-    "src/lib.rs": "e9ca70991aa5f5ef601659a7bf1e312881f222f28aa2a82c6bc55367fd4f37fd"
+    "src/lib.rs": "f38dc8ee9f21c4443175f54cb7e5be20d76351d509f9c0cacd20c25ec9dcc149"
   }
 }
