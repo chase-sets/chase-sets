@@ -12,6 +12,7 @@ import {
   mapBlockedStreamsToItems,
   mapOrdersPastPaymentDeadlineToItems,
   mapPaymentFraudSignalsToItems,
+  paymentFraudSignalsIncompleteItem,
   mapPlatformFeedbackToItems,
   mapPoisonEventsToItems,
   mapSupportRequestsToItems,
@@ -45,6 +46,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // review stays until it closes; one still open after ninety days most likely closed without a word.
 const FRAUD_SIGNAL_MS = 14 * DAY_MS;
 const OPEN_FRAUD_REVIEW_MS = 90 * DAY_MS;
+const FRAUD_SIGNALS_PER_KIND = 200;
 
 function collectPoisonEvents(
   snapshot: Readonly<{ blockedProjections: ProjectionOperationsSnapshot["blockedProjections"] }>,
@@ -205,9 +207,12 @@ function sourceFor(
           const result = await services.listPaymentFraudSignals({
             receivedAfter: new Date(now - FRAUD_SIGNAL_MS).toISOString(),
             openReviewAfter: new Date(now - OPEN_FRAUD_REVIEW_MS).toISOString(),
-            limit: QUEUE_READ_LIMIT,
+            perKind: FRAUD_SIGNALS_PER_KIND,
           });
-          return loaded(mapPaymentFraudSignalsToItems(result.items, context), result.total);
+          const items = mapPaymentFraudSignalsToItems(result.items, context);
+          return result.complete
+            ? loaded(items, items.length)
+            : loaded([...items, paymentFraudSignalsIncompleteItem(context)], "unknown");
         },
       };
     case "platform-feedback-unreviewed":

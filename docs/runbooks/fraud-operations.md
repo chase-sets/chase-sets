@@ -28,6 +28,8 @@ Where staff see them: Operations Attention in admin (`/platform/operations-atten
 - A fraud warning stays for 14 days and is critical for the first 3.
 - An opened review stays until it closes, for at most 90 days. The closed review then takes its place for 14 days.
 - The queue reads Payments' own events, so a repeated processor event or a projection replay does not add an item.
+- A signal whose event cannot be read still shows, with only its event reference. Give the reference to engineering and check the processor's dashboard meanwhile.
+- The queue reads the newest 200 warnings, 200 opened reviews and 200 closed reviews. When that leaves out signals from the times above, an item says that older ones may be missing.
 - An item has no way to mark it done. Record what you decided in the support case.
 - It never shows the processor's text, the card or the buyer. Look up the payment in the processor's dashboard for those.
 

@@ -10455,6 +10455,8 @@ export const englishTranslations = {
   "platformOperations.operationsAttention.summary.feedbackUnreviewed": "Unreviewed {topic} feedback",
   "platformOperations.operationsAttention.summary.fraudReviewClosed": "Fraud review closed on payment {payment}, orders: {orders}. Check the result with the payment processor before shipping.",
   "platformOperations.operationsAttention.summary.fraudReviewOpened": "Fraud review opened on payment {payment}, orders: {orders}. Hold any shipment that has not left until the review closes.",
+  "platformOperations.operationsAttention.summary.fraudSignalsIncomplete": "Only the newest fraud signals are listed. Older ones, including reviews that are still open, may be missing. Check the payment processor's dashboard for them.",
+  "platformOperations.operationsAttention.summary.fraudSignalUnreadable": "A fraud signal could not be read. Give engineering its event reference: {event}. Until then, look for new warnings and reviews in the payment processor's dashboard.",
   "platformOperations.operationsAttention.summary.fraudWarning": "Fraud warning on payment {payment}, orders: {orders}. Stop any shipment that has not left and check whether the payment was refunded.",
   "platformOperations.operationsAttention.summary.orderPaymentOverdue": "Order {reference} is unpaid past its payment deadline. Its items stay reserved until the payment is settled or the order is cancelled.",
   "platformOperations.operationsAttention.summary.poisonEvent": "Poison event {eventType} on {projectionKey} (retried {retryCount})",

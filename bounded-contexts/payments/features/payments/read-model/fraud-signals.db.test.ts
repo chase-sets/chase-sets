@@ -34,7 +34,7 @@ const context = {
 const window = {
   receivedAfter: "2026-12-10T00:00:00.000Z",
   openReviewAfter: "2026-10-01T00:00:00.000Z",
-  limit: 100,
+  perKind: 200,
 };
 
 describeDb("payment fraud signals for staff", () => {
@@ -114,11 +114,38 @@ describeDb("payment fraud signals for staff", () => {
           received_at: "2026-12-20T00:00:00.000Z",
         },
       ],
-      total: 3,
+      complete: true,
     });
   });
 
-  it("drops old signals, keeps an open review until it closes, and says when there are more", async () => {
+  it("names an event it cannot read, without its content, and still returns the others", async () => {
+    await append("pay_1", warning, "2026-12-20T00:00:00.000Z", { earlyFraudWarningId: "issfr_1" });
+    const unreadable = [
+      await append("pay_2", warning, "2026-12-21T00:00:00.000Z", { orderIds: "ord_secret" }),
+      await append("pay_3", opened, "2026-12-21T00:00:00.000Z", { orderIds: ["ord_3", { id: "ord_secret" }] }),
+      await append("pay_4", closed, "2026-12-21T00:00:00.000Z", { paymentId: null }),
+      await append("pay_5", warning, "2026-12-21T00:00:00.000Z", { paymentId: { id: "pay_secret" } }),
+    ];
+    const badTime = await append("pay_6", warning, "2026-12-21T00:00:00.000Z");
+    await pools.payments.query("UPDATE event_store_events SET occurred_at = '-infinity' WHERE event_id = $1", [
+      badTime,
+    ]);
+    await append("pay_7", warning, "2026-12-22T00:00:00.000Z", { earlyFraudWarningId: "issfr_7" });
+
+    const { items, complete } = await signals();
+    expect(complete).toBe(true);
+    expect(items.flatMap((item) => (item.kind === "unreadable" ? [] : [item.payment_id]))).toEqual(["pay_7", "pay_1"]);
+    expect(
+      items.filter(({ kind }) => kind === "unreadable").sort((a, b) => (a.event_id < b.event_id ? -1 : 1)),
+    ).toEqual(
+      [
+        ...unreadable.map((event_id) => ({ event_id, kind: "unreadable", received_at: "2026-12-21T00:00:00.000Z" })),
+        { event_id: badTime, kind: "unreadable", received_at: null },
+      ].sort((a, b) => (a.event_id < b.event_id ? -1 : 1)),
+    );
+  });
+
+  it("drops old signals, and keeps an open review until it closes", async () => {
     await append("pay_1", warning, "2026-12-09T23:59:59.000Z", { earlyFraudWarningId: "issfr_1" });
     await append("pay_2", closed, "2026-12-09T23:59:59.000Z", { providerReviewId: "prv_2" });
     await append("pay_3", opened, "2026-09-30T23:59:59.000Z", { providerReviewId: "prv_3" });
@@ -134,8 +161,32 @@ describeDb("payment fraud signals for staff", () => {
       ["pay_5", "review-closed"],
       ["pay_4", "review-opened"],
     ]);
-    expect(all.total).toBe(3);
-    await expect(signals({ limit: 2 })).resolves.toMatchObject({ items: [{}, {}], total: "unknown" });
+    expect(all.complete).toBe(true);
+  });
+
+  it("reads a fixed number of each kind, so warnings cannot hide an open review, and says when it stopped early", async () => {
+    await append("pay_open", opened, "2026-11-01T00:00:00.000Z", { providerReviewId: "prv_open" });
+    // Out of the window, so leaving it unread hides nothing.
+    await append("pay_old", warning, "2026-12-01T00:00:00.000Z", { earlyFraudWarningId: "issfr_old" });
+    for (const n of [1, 2])
+      await append(`pay_${n}`, warning, "2026-12-20T00:00:00.000Z", { earlyFraudWarningId: `issfr_${n}` });
+    const seen = async () => {
+      const { items, complete } = await signals({ perKind: 2 });
+      return [items.map((item) => (item.kind === "unreadable" ? null : item.payment_id)), complete];
+    };
+    await expect(seen()).resolves.toEqual([["pay_2", "pay_1", "pay_open"], true]);
+
+    await append("pay_3", warning, "2026-12-21T00:00:00.000Z", { earlyFraudWarningId: "issfr_3" });
+    await expect(seen()).resolves.toEqual([["pay_3", "pay_2", "pay_open"], false]);
+  });
+
+  it("says it stopped early when closed reviews take the places of one that may still be open", async () => {
+    await append("pay_open", opened, "2026-11-01T00:00:00.000Z", { providerReviewId: "prv_open" });
+    for (const n of [1, 2]) {
+      await append(`pay_${n}`, opened, "2026-11-02T00:00:00.000Z", { providerReviewId: `prv_${n}` });
+      await append(`pay_${n}`, closed, "2026-11-03T00:00:00.000Z", { providerReviewId: `prv_${n}` });
+    }
+    await expect(signals({ perKind: 2 })).resolves.toEqual({ items: [], complete: false });
   });
 
   it("is unchanged by a replay of the fraud alert group, which queues nothing", async () => {

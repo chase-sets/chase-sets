@@ -181,7 +181,7 @@ describe("operations attention API", () => {
           received_at: "2026-07-14T11:00:00.000Z",
         },
       ],
-      total: 1 as number | "unknown",
+      complete: true,
     }));
     const services = createServices({ listPaymentFraudSignals });
     vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00.000Z"), toFake: ["Date"] });
@@ -198,13 +198,25 @@ describe("operations attention API", () => {
       expect(listPaymentFraudSignals).toHaveBeenCalledExactlyOnceWith({
         receivedAfter: "2026-06-30T12:00:00.000Z",
         openReviewAfter: "2026-04-15T12:00:00.000Z",
-        limit: 100,
+        perKind: 200,
       });
+
+      const [signal] = (await listPaymentFraudSignals()).items;
+      listPaymentFraudSignals.mockResolvedValueOnce({ items: [signal!], complete: false });
+      const partial = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
+      await expect(partial.json()).resolves.toMatchObject({
+        items: [
+          { id: "payment-fraud-signal:ord_1:evt_1" },
+          { id: "payment-fraud-signal::incomplete", summary: { code: "fraudSignalsIncomplete" } },
+        ],
+        sources: [{ id: "support-request-deadline" }, { id: "payment-fraud-signal", itemCount: 2, total: "unknown" }],
+      });
+      listPaymentFraudSignals.mockClear();
     } finally {
       vi.useRealTimers();
     }
     await buildApp(services, ["support.manage"]).request("/operations-attention");
-    expect(listPaymentFraudSignals).toHaveBeenCalledTimes(1);
+    expect(listPaymentFraudSignals).not.toHaveBeenCalled();
   });
 
   it("marks projection sources not-mounted when the host port is absent", async () => {

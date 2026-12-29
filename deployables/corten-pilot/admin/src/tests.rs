@@ -6357,7 +6357,7 @@ fn operations_attention(cookie: &str) -> Response {
             wake,
             { "id": "support-request-deadline", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "order-payment-overdue", "status": "available", "itemCount": 1, "total": 1 },
-            { "id": "payment-fraud-signal", "status": "available", "itemCount": 1, "total": 1 },
+            { "id": "payment-fraud-signal", "status": "available", "itemCount": 3, "total": "unknown" },
             { "id": "platform-feedback-unreviewed", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "reported-content-response", "status": "available", "itemCount": 1, "total": 1 },
         ])
@@ -6419,6 +6419,26 @@ fn operations_attention(cookie: &str) -> Response {
                 "observedAt": "2026-10-28T11:00:00.000Z",
             },
             {
+                "id": "payment-fraud-signal::evt_9",
+                "source": "payment-fraud-signal",
+                "entity": "payment",
+                "severity": "critical",
+                "summary": { "code": "fraudSignalUnreadable", "params": { "event": "evt_9" } },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup" },
+                "dueAt": null,
+                "observedAt": "2026-10-28T11:30:00.000Z",
+            },
+            {
+                "id": "payment-fraud-signal::incomplete",
+                "source": "payment-fraud-signal",
+                "entity": "payment",
+                "severity": "warning",
+                "summary": { "code": "fraudSignalsIncomplete", "params": {} },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup" },
+                "dueAt": null,
+                "observedAt": "2026-10-28T11:30:00.000Z",
+            },
+            {
                 "id": "reported-content-response:listing:lst_1",
                 "source": "reported-content-response",
                 "entity": "reported-content",
@@ -6439,11 +6459,11 @@ fn operations_attention(cookie: &str) -> Response {
             },
         ],
         "rollup": {
-            "total": 6,
-            "bySeverity": { "critical": 3, "warning": 2, "info": 1 },
+            "total": 8,
+            "bySeverity": { "critical": 4, "warning": 3, "info": 1 },
             "bySource": {
                 "projection-poison-event": 1, "support-request-deadline": 1, "platform-feedback-unreviewed": 1,
-                "reported-content-response": 1, "order-payment-overdue": 1, "payment-fraud-signal": 1,
+                "reported-content-response": 1, "order-payment-overdue": 1, "payment-fraud-signal": 3,
             },
         },
         "sources": sources(json!({ "id": "wake-stalled-job", "status": "unavailable", "itemCount": 0, "total": "unknown", "reason": "wake status unavailable" })),
@@ -6462,7 +6482,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
             && html.contains(r#"<h1 class="page-title__page-title">What needs you</h1>"#),
         "{html}"
     );
-    for (label, count) in [("Total", 6), ("Critical", 3), ("Warning", 2), ("Info", 1)] {
+    for (label, count) in [("Total", 8), ("Critical", 4), ("Warning", 3), ("Info", 1)] {
         assert!(html.contains(&format!("<dt>{label}</dt><dd class=\"stats__value\">{count}</dd>")), "{label}: {html}");
     }
     assert!(
@@ -6475,8 +6495,10 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         "Support case SR-1042 needs review",
         "Order ORD-A1B2C3D4 is unpaid past its payment deadline.",
         "Fraud warning on payment pay_2, orders: ord_2, ord_3. Stop any shipment that has not left",
+        "A fraud signal could not be read. Give engineering its event reference: evt_9.",
+        "Only the newest fraud signals are listed.",
         "Reported Content: critical; accountable role: trust-and-safety",
-        r#"<td data-label="Needs you" id="attention-item-5" class="attention-page__words">Platform feedback</td>"#,
+        r#"<td data-label="Needs you" id="attention-item-7" class="attention-page__words">Platform feedback</td>"#,
     ];
     let at: Vec<usize> = rows.iter().map(|row| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the API's order: {at:?}");

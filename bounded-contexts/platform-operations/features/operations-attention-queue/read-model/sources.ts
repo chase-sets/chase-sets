@@ -300,13 +300,15 @@ export function mapOrdersPastPaymentDeadlineToItems(
 // shipment may still be stopped.
 // ---------------------------------------------------------------------------
 
-export type PaymentFraudSignalInput = Readonly<{
-  event_id: string;
-  kind: "warning" | "review-opened" | "review-closed";
-  payment_id: string;
-  order_ids: readonly string[];
-  received_at: string;
-}>;
+export type PaymentFraudSignalInput =
+  | Readonly<{
+      event_id: string;
+      kind: "warning" | "review-opened" | "review-closed";
+      payment_id: string;
+      order_ids: readonly string[];
+      received_at: string;
+    }>
+  | Readonly<{ event_id: string; kind: "unreadable"; received_at: string | null }>;
 
 const FRAUD_WARNING_CRITICAL_FOR_MS = 3 * 24 * 60 * 60 * 1000;
 const FRAUD_SIGNAL_CODES = {
@@ -322,6 +324,16 @@ export function mapPaymentFraudSignalsToItems(
   return signals.map((signal) => {
     const observedAt = isoOrNull(signal.received_at) ?? context.now;
     const recent = Date.parse(context.now) - Date.parse(observedAt) < FRAUD_WARNING_CRITICAL_FOR_MS;
+    if (signal.kind === "unreadable") {
+      // It may be a warning, so it is as urgent as one.
+      return buildOperationsAttentionItem({
+        source: "payment-fraud-signal",
+        entityId: `:${signal.event_id}`,
+        severity: recent ? "critical" : "warning",
+        summary: { code: "fraudSignalUnreadable", params: { event: signal.event_id } },
+        observedAt,
+      });
+    }
     const orders = signal.order_ids.join(", ") || "none";
     return buildOperationsAttentionItem({
       source: "payment-fraud-signal",
@@ -330,6 +342,17 @@ export function mapPaymentFraudSignalsToItems(
       summary: { code: FRAUD_SIGNAL_CODES[signal.kind], params: { payment: signal.payment_id, orders } },
       observedAt,
     });
+  });
+}
+
+/** Says that the read stopped at its bound, so older signals are missing from the queue. */
+export function paymentFraudSignalsIncompleteItem(context: OperationsAttentionContext) {
+  return buildOperationsAttentionItem({
+    source: "payment-fraud-signal",
+    entityId: ":incomplete",
+    severity: "warning",
+    summary: { code: "fraudSignalsIncomplete", params: {} },
+    observedAt: context.now,
   });
 }
 

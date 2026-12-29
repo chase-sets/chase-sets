@@ -67,8 +67,8 @@ export type ListOrdersPastPaymentDeadline = (params: Readonly<{ deadlineBefore: 
 >;
 
 export type ListPaymentFraudSignals = (
-  params: Readonly<{ receivedAfter: string; openReviewAfter: string; limit: number }>,
-) => Promise<Readonly<{ items: readonly PaymentFraudSignalInput[]; total: number | "unknown" }>>;
+  params: Readonly<{ receivedAfter: string; openReviewAfter: string; perKind: number }>,
+) => Promise<Readonly<{ items: readonly PaymentFraudSignalInput[]; complete: boolean }>>;
 
 export type PlatformOperationsHostPorts = Readonly<{
   providerConnectionsCrossContext?: ProviderConnectionsCrossContextPort;

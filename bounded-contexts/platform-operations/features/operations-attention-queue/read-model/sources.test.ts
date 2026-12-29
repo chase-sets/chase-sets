@@ -204,6 +204,23 @@ describe("mapPaymentFraudSignalsToItems", () => {
     ]);
   });
 
+  it("shows a signal that could not be read by its event reference", () => {
+    const items = mapPaymentFraudSignalsToItems(
+      [{ event_id: "evt_bad", kind: "unreadable", received_at: null }, signal],
+      CONTEXT,
+    );
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "payment-fraud-signal::evt_bad",
+        severity: "critical",
+        summary: { code: "fraudSignalUnreadable", params: { event: "evt_bad" } },
+        observedAt: CONTEXT.now,
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup" },
+      }),
+      expect.objectContaining({ id: "payment-fraud-signal:ord_1:evt_1" }),
+    ]);
+  });
+
   it("opens the lookup page when a payment names no order", () => {
     const [item] = mapPaymentFraudSignalsToItems([{ ...signal, order_ids: [] }], CONTEXT);
     expect(item?.deepLink.href).toBe("/support/reference-lookup");
