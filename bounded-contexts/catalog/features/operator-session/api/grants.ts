@@ -12,6 +12,7 @@ import {
   type OperatorAuthorityDecision,
   type ResolvedActor,
 } from "@chase-sets/auth-context";
+import { recordEventsOnceKept } from "../../../support/runtime-support/kept-events";
 import { observationWriteLockId, withOperatorSessionBackend } from "./operation";
 import { OperatorSessionRequestError, readGrantBearer, requireEmptyBody } from "./request";
 import {
@@ -144,6 +145,9 @@ export function createOperatorSessionGrants(
       };
     });
   }
+  function serializeObservationWrites<T>(work: (bound: PgTransactionalPool) => Promise<T>) {
+    return recordEventsOnceKept((write) => withOperatorSessionBackend(pool, write, observationWriteLockId), work);
+  }
   return {
     authorizeObservationGrant,
     marketObservations: createMarketObservationRoutes(
@@ -164,13 +168,13 @@ export function createOperatorSessionGrants(
       authorizeObservationGrant,
       record: observationRecorders.tcgplayerSealedProducts,
       answer: observationRecorders.answerTcgplayerSealedRequest,
-      serializeWrites: (work) => withOperatorSessionBackend(pool, work, observationWriteLockId),
+      serializeWrites: serializeObservationWrites,
     }),
     recordTcgplayerSetNameObservations: createTcgplayerSetNameObservationPost({
       authorizeObservationGrant,
       record: observationRecorders.tcgplayerSetNames,
       answer: observationRecorders.answerTcgplayerSetNameRequest,
-      serializeWrites: (work) => withOperatorSessionBackend(pool, work, observationWriteLockId),
+      serializeWrites: serializeObservationWrites,
     }),
     async execute(action: Action, request: Request, actor?: ResolvedActor | null): Promise<Response> {
       let admitted = false;
