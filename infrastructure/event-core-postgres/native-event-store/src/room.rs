@@ -95,6 +95,11 @@ impl Weight {
         plain: 2,
         nested: 8,
     };
+    /// The rows of whole histories, of which an answer holds what they came to.
+    pub(crate) const HISTORY: Self = Self {
+        nested: 10,
+        ..Self::ANSWER
+    };
     /// The few numbers an append is told. It holds locks that others wait for, so it waits for no room.
     pub(crate) const NOTHING: Self = Self {
         column: 0,

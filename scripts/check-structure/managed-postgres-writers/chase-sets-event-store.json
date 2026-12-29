@@ -8,8 +8,8 @@
     "src/id.rs": "c36f060419bab83e9a77067de44b3b4478c57bfa349fde3470cdd70212a49da4",
     "src/incumbent_tests.rs": "d57ede557f00e7ed1fcfe5b24e8a9b92f608aa1d38bef8ff23af2017f77f9744",
     "src/lib.rs": "31131675f1622de89e09b1aa2b7aa126808c9702de5912af5ae832d63fa52e5a",
-    "src/pool.rs": "7dfc77b6f1a9fc5474cb314ff179158d70e593aa435a951a788a98fe052c92f6",
-    "src/room.rs": "4a1e07e32cb39d4f7f5fd71d2d6de228eba14792bf4d893887ccc5bb91acc09a",
+    "src/pool.rs": "f1f305890f4e87801a29277aaa8b65f7a0ccb04b3cad131fdff8a64023f95f05",
+    "src/room.rs": "ef795d8db1bddd3917ea658850f251049cee27bd15cd5f9e473607c6854941ad",
     "src/store.rs": "9674c596270be609958c9b598594dd1e1b18473945ace11d6f7c59e38dca9515",
     "src/wakes.rs": "421449b990db2e870e81bb2594d9f46b971a2107f262b7fa557696dfefe63b2e"
   }

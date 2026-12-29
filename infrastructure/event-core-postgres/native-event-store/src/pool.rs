@@ -278,6 +278,15 @@ impl Session {
         self.query_weighing(sql, params, Weight::ANSWER).await
     }
 
+    /// The same for the events of whole histories, which are folded into something smaller.
+    pub async fn query_history(
+        &mut self,
+        sql: &str,
+        params: &[Param<'_>],
+    ) -> Result<Vec<Row>, DbError> {
+        self.query_weighing(sql, params, Weight::HISTORY).await
+    }
+
     pub(crate) async fn query_weighing(
         &mut self,
         sql: &str,
