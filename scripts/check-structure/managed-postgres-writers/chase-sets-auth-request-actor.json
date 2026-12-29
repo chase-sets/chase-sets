@@ -5,9 +5,9 @@
   "through": ["chase-sets-auth-identity-membership-runner", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/credentials.rs": "781168294552497decb2d64dde5669115eb2d484421d677cf90f591bc1aae742",
-    "src/incumbent_tests.rs": "8b249bc1b3cc9a8aa9e57382a5c8ba67bbd2bfdfd72406db1f8fc4b6cd0deb84",
-    "src/lib.rs": "4513b789d1c53bcdb8cad2149a76314e6be4c7327b4969a1c03b7999b3c51340",
-    "src/permissions.rs": "49adc9cae4932a47bf11da652aead480c2b15d9a568339fb19c6fd179f1a8aba",
-    "src/session.rs": "875f0e665da458b5a02652cb78f677638b190e6532f19dc2aa0ac12248ad4827"
+    "src/incumbent_tests.rs": "ce0c9ed6fa67eca2c9df6b86994b9b4994e66872408c1484b7b2ce969f579939",
+    "src/lib.rs": "47a5be15a615139a76cdab644bba23a7cea7743c17194b5589c45abab0e61a65",
+    "src/permissions.rs": "4d12c3161033f2da2cbf24d61cc8fe5dabcbcb8098a739e3d53043e72a6834f7",
+    "src/session.rs": "aea70d8aa018633dc93bbe805266f55e8fa186e4fe00c9cb017e9927d19ae829"
   }
 }
