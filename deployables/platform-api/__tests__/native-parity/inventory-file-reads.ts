@@ -33,7 +33,7 @@ export async function streams(bench: Bench) {
     await compare.same(`the stream of an import: ${name}`, 404, at(`${job(jobs[name])}/events`, "owner"));
   await ended(bench, watched);
   await goingOn(bench, watched, `account:${accounts.owner}`);
-  await uncounted(bench, watched);
+  await uncounted(bench, [watched]);
 }
 
 export async function imports(bench: Bench) {

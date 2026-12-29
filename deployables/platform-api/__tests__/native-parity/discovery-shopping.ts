@@ -182,7 +182,7 @@ export async function shoppingStreams(bench: Bench) {
     await compare.same(`the stream of the job ${name}`, 200, at(`${syncJob(name)}/events`, operator));
   await ended(bench, watched);
   await goingOn(bench, watched, `google-shopping:${accounts.platform}`);
-  await uncounted(bench, watched);
+  await uncounted(bench, [watched]);
 }
 
 /** What is asked for or stored in a form nobody can use. */

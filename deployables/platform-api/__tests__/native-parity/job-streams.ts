@@ -1,4 +1,5 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../../src/config";
 import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Ask } from "./compare";
@@ -9,7 +10,7 @@ import { ago, day, hour } from "./times";
 /** Jobs of one kind, whose events a stream tells. */
 export type Store = Readonly<{
   name: string;
-  context: string;
+  context: PlatformApiContextName;
   /** What the names of its two tables begin with. */
   table: string;
   idOf: (n: number) => string;
@@ -170,9 +171,11 @@ export async function goingOn(bench: Bench, store: Store, key: string) {
   await forget(bench, store);
 }
 
-/** Without the platform's own database a stream is the TypeScript API's. */
-export async function uncounted(bench: Bench, store: Store) {
+/** Without the platform's own database every stream is the TypeScript API's. */
+export async function uncounted(bench: Bench, stores: readonly Store[], beside?: () => Promise<unknown>) {
   await bench.restart({ PLATFORM_CONTROL_DATABASE_URL: "" });
-  await bench.compare.same(`relayed: a ${store.name}`, 404, bench.at(missing(store), store.by), { relayed: true });
+  for (const store of stores)
+    await bench.compare.same(`relayed: a ${store.name}`, 404, bench.at(missing(store), store.by), { relayed: true });
+  await beside?.();
   await bench.restart();
 }

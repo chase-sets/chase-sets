@@ -179,7 +179,7 @@ export async function streams(bench: Bench) {
   await everyCaller(bench, ["payouts.reconcile", "payouts.platform.view"], [["GET", missing(watched), 404]]);
   await ended(bench, watched);
   await goingOn(bench, watched, `account:${accounts.platform}`);
-  await uncounted(bench, watched);
+  await uncounted(bench, [watched]);
 }
 
 export async function adjustments(bench: Bench) {
