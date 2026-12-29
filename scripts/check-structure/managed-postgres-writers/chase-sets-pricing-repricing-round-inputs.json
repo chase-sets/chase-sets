@@ -11,10 +11,10 @@
     "src/postgres.rs": "ff6d184488a49760378e69d8c8e014be7207bde694576e15946f5107d4927672",
     "src/postgres/baskets.rs": "2c75e9d59499ba8aa377bdca3a81bd4840cea24da89f24e31b436c9c58eb5db3",
     "src/postgres/candidate.rs": "15585fd9b7fd598c36a48af9d1d068cc5e62fc6f3e73c1644fcdf40a703d4fc8",
-    "src/postgres/market.rs": "7680a447150d7a275fee73ce992e41b56912cc03efe075db4d3f0744ed998f5f",
+    "src/postgres/market.rs": "c39f91e3447a797267ea434e5d329132edea83493ea93c9096c0c71bb54a23ad",
     "src/postgres/opening.rs": "e59ae982c75fc7306d036063ca28cb617230e6d0dba1f693a06e973eb387e7a1",
     "src/private_curve.rs": "d88f7f6f2890ae7897915bb2df61f55bbbf3780ded7a544c3dc94c816ee0ee94",
     "src/shipping.rs": "c23d5f32ea579e87f799fdc192a106abad8f26c615caa0b960dfb7ebf955cfc3",
-    "src/tests.rs": "39e67610aa64c89c845327aaa50484e1832366663f597452bd090e6dbaea0c34"
+    "src/tests.rs": "e8e4db2b3d502844cefce5cd0106b49760207ce2826cec09bf50bd3a784007de"
   }
 }

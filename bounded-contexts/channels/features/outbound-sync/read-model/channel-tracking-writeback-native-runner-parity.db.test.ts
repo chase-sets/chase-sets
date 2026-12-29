@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -252,6 +252,15 @@ async function told(db: PgQueryable) {
     ).rows.map((row) => row.told),
   };
 }
+// What a letter's payload says beside its message: version and link.
+async function letters(db: PgQueryable) {
+  return (
+    await db.query<{ letter: string }>(
+      `SELECT concat_ws('|',payload->>'attemptKey',payload->>'version',coalesce(payload->>'publicUrl','no link')) AS letter
+       FROM channel_tracking_writeback_operations WHERE operation_kind='tcgplayer-ship-without-tracking' ORDER BY payload->>'attemptKey'`,
+    )
+  ).rows.map((row) => row.letter);
+}
 async function ledger(db: PgQueryable) {
   return (
     await db.query(
@@ -389,6 +398,8 @@ it.skipIf(!config)(
         lines: [],
         ...data,
       });
+      const letter = (attemptKey: string, data: Record<string, unknown> = {}) =>
+        order(attemptKey, { kind: "shipped-no-tracking", ...data });
       const ebayLine = (orderId: string, item: string, packedQuantity: unknown) => ({
         lineId: JSON.stringify(["ebay-order-line/v1", orderId, item]),
         packedQuantity,
@@ -458,7 +469,7 @@ it.skipIf(!config)(
         // One package for every channel and message rule.
         await ship("p1", [
           order("a1"),
-          order("a2", { kind: "shipped-no-tracking" }),
+          letter("a2"),
           order("a3", { connectionId: "con_own" }),
           order("a4", { connectionId: "con_off" }),
           order("a5", { connectionId: "con_bad" }),
@@ -479,10 +490,24 @@ it.skipIf(!config)(
         await ship("p4", [order("b3")], { publicTrackingUrl: page + "?a=$1" }, "fulfillment.other-p4");
         // A test label, another carrier and no tracking number tell no one but the letter's.
         await ship("p5", [order("n5")], { providerMode: "test" });
-        await ship("p6", [order("n6"), ebay("n7"), order("b4", { kind: "shipped-no-tracking" })], {
+        await ship("p6", [order("n6"), ebay("n7"), letter("b4")], {
           carrierName: "DHL",
         });
         await ship("p7", [order("n8")], { trackingIdentifier: null });
+        // Letters follow the same message rules: the seller's own words, none, a
+        // broken template, one message for two letters or a parcel and a letter
+        // of one order, and none without a page.
+        await ship("p10", [
+          letter("l1", { connectionId: "con_own" }),
+          letter("l2", { connectionId: "con_off" }),
+          letter("l3", { connectionId: "con_bad" }),
+          letter("l4"),
+          letter("l5", { externalOrderReference: "ORD-l4" }),
+          order("t1"),
+          letter("l6", { externalOrderReference: "ORD-t1" }),
+        ]);
+        await ship("p11", [letter("l7")], { publicTrackingUrl: null });
+        await ship("p12", [letter("l8")], { publicTrackingUrl: undefined });
         await appendTo(stream("p1"), "fulfillment.channel-package.created", { packageId: "p1" });
         note("a", await probe());
         await ts();
@@ -490,7 +515,7 @@ it.skipIf(!config)(
         expect(await told(native)).toEqual({
           writeBacks: [
             "a1|tracking-writeback|con_1|pending|Your order has shipped. Track it here: " + page,
-            "a2|ship-without-tracking|con_1|pending|no message",
+            "a2|ship-without-tracking|con_1|pending|Your order has shipped. Track it here: " + page,
             "a3|tracking-writeback|con_own|pending| Sent: " + page + " \u00e9 ",
             "a4|tracking-writeback|con_off|pending|no message",
             "a5|tracking-writeback|con_bad|pending|no message",
@@ -498,20 +523,39 @@ it.skipIf(!config)(
             "b1|tracking-writeback|con_1|pending|no message",
             "b2|tracking-writeback|con_1|pending|no message",
             "b3|tracking-writeback|con_1|pending|Your order has shipped. Track it here: " + page + "?a=$1",
-            "b4|ship-without-tracking|con_1|pending|no message",
+            "b4|ship-without-tracking|con_1|pending|Your order has shipped. Track it here: " + page,
+            "l1|ship-without-tracking|con_own|pending| Sent: " + page + " \u00e9 ",
+            "l2|ship-without-tracking|con_off|pending|no message",
+            "l3|ship-without-tracking|con_bad|pending|no message",
+            "l4|ship-without-tracking|con_1|pending|Your order has shipped. Track it here: " + page,
+            "l5|ship-without-tracking|con_1|pending|no message",
+            "l6|ship-without-tracking|con_1|pending|no message",
+            "l7|ship-without-tracking|con_1|pending|no message",
+            "l8|ship-without-tracking|con_1|pending|no message",
+            "t1|tracking-writeback|con_1|pending|Your order has shipped. Track it here: " + page,
           ],
           shipments: [
             'e1|USPS|[{"quantity": 2, "lineItemId": "77"}, {"quantity": 1, "lineItemId": "78"}]|12-01|0',
             "e2|USPS|[]|12-01|0",
           ],
         });
+        // Every letter keeps its link, whether or not it carries a message.
+        expect(await letters(native)).toEqual([
+          ...["a2", "b4", "l1", "l2", "l3", "l4", "l5", "l6"].map((attempt) => attempt + "|2|" + page),
+          "l7|2|no link",
+          "l8|2|no link",
+        ]);
         console.info("a: each channel, message rule, unnamed line, passed-by order and the type filter");
 
-        // Retries. TCGplayer refused a1, so its message may go again; a3 was
-        // taken, so its may not. eBay's keeps the lines and the day of the
-        // first try. A repeated try adds nothing.
+        // Retries. TCGplayer refused a1 and the letter l1, so their messages may
+        // go again; a3 was taken and nobody knows about the letter l4, so theirs
+        // may not. eBay's keeps the lines and the day of the first try. A
+        // repeated try adds nothing.
         await both(
-          `UPDATE channel_tracking_writeback_operations SET status='failed',terminal_at='2026-12-02T00:00:00Z',outcome='{"kind":"rejected","reason":"provider-rejected"}' WHERE payload->>'attemptKey'='a1'`,
+          `UPDATE channel_tracking_writeback_operations SET status='failed',terminal_at='2026-12-02T00:00:00Z',outcome='{"kind":"rejected","reason":"provider-rejected"}' WHERE payload->>'attemptKey' IN ('a1','l1')`,
+        );
+        await both(
+          `UPDATE channel_tracking_writeback_operations SET status='failed',terminal_at='2026-12-02T00:00:00Z',outcome='{"kind":"outcome-unknown"}' WHERE payload->>'attemptKey'='l4'`,
         );
         await both(
           `UPDATE channel_tracking_writeback_operations SET status='succeeded',terminal_at='2026-12-02T00:00:00Z',outcome='{"kind":"applied","message":"sent"}' WHERE payload->>'attemptKey'='a3'`,
@@ -521,7 +565,9 @@ it.skipIf(!config)(
         await retry("p1", order("r3", { externalOrderReference: "ORD-a3", connectionId: "con_own" }));
         await retry("p1", ebay("r4", { recordId: "rec_e1", externalOrderReference: "12-e1" }));
         await retry("p1", order("a1"));
-        await retry("p1", order("r5", { kind: "shipped-no-tracking", providerKey: "ebay" }));
+        await retry("p1", letter("r5", { providerKey: "ebay" }));
+        await retry("p10", letter("r6", { externalOrderReference: "ORD-l1", connectionId: "con_own" }));
+        await retry("p10", letter("r7", { externalOrderReference: "ORD-l4" }));
         await retry("p1", order("n9", { providerKey: "shopify" }));
         note("r", await probe());
         await ts();
@@ -532,8 +578,13 @@ it.skipIf(!config)(
           "a3|tracking-writeback|con_own|succeeded| Sent: " + page + " \u00e9 ",
           "r1|tracking-writeback|con_1|pending|Your order has shipped. Track it here: " + page,
           "r3|tracking-writeback|con_own|pending|no message",
-          "r5|ship-without-tracking|con_1|pending|no message",
+          "r5|ship-without-tracking|con_1|pending|Your order has shipped. Track it here: " + page,
+          "r6|ship-without-tracking|con_own|pending| Sent: " + page + " \u00e9 ",
+          "r7|ship-without-tracking|con_1|pending|no message",
         ]);
+        expect((await letters(native)).filter((line) => line.startsWith("r"))).toEqual(
+          ["r5", "r6", "r7"].map((attempt) => attempt + "|2|" + page),
+        );
         expect(retried.shipments).toEqual([
           'e1|USPS|[{"quantity": 2, "lineItemId": "77"}, {"quantity": 1, "lineItemId": "78"}]|12-01|2',
           "e2|USPS|[]|12-01|0",
@@ -569,7 +620,20 @@ it.skipIf(!config)(
         // A lost recovery marker makes the native step replay over the kept
         // rows (replay-only clears no table) and settle revision 1, as the
         // incumbent's own sync does on its target. It puts back a missing row
-        // and leaves each claim and outcome alone.
+        // and leaves each claim and outcome alone, and a letter queued as
+        // version 1, before letters had a link and a message.
+        const old = await native.query<{ operation_id: string; payload: Record<string, unknown> }>(
+          "SELECT operation_id,payload FROM channel_tracking_writeback_operations WHERE payload->>'attemptKey'='l7'",
+        );
+        const { publicUrl: _, ...first } = { ...old.rows[0]!.payload, version: 1 } as Record<string, unknown>;
+        const digest = createHash("sha256")
+          .update(JSON.stringify(first, Object.keys(first).sort()))
+          .digest("hex");
+        await both(
+          "UPDATE channel_tracking_writeback_operations SET payload=$2,payload_digest=$3 WHERE operation_id=$1",
+          [old.rows[0]!.operation_id, JSON.stringify(first), digest],
+        );
+        expect(await letters(native)).toContain("l7|1|no link");
         const whole = await rows(native);
         await both("DELETE FROM channels_ebay_shipments WHERE attempt_key='c2'");
         await both("DELETE FROM channel_tracking_writeback_operations WHERE payload->>'attemptKey'='c3'");
@@ -598,7 +662,7 @@ it.skipIf(!config)(
 
         // What quarantines, each on its own stream while d1 keeps moving: an
         // order without its try (after one that would be told, and deferring a
-        // later package), another site's page, no orders, a packed null, and
+        // later package), another site's page on a parcel and on a letter, no orders, a packed null, and
         // an eBay order the table refuses for its missing record.
         await ship("q1", [order("q0"), order("q1", { attemptKey: undefined })]);
         await ship("q1", [order("q1")]);
@@ -606,6 +670,7 @@ it.skipIf(!config)(
         await ship("q3", null);
         await ship("q4", [ebay("q4", { lines: [null] })]);
         await ship("q5", [ebay("q5", { recordId: undefined })]);
+        await ship("q6", [letter("q6")], { publicTrackingUrl: "https://example.com/abc" });
         await ship("d1", [order("d1")]);
         note("d", await probe());
         await ts();
@@ -647,23 +712,23 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filter passes over one fact.
-        "a=applied 8 7",
-        "r=applied 14 6",
+        "a=applied 11 10",
+        "r=applied 19 8",
         "b-incumbent=1",
-        "b-native=applied 16 1",
+        "b-native=applied 21 1",
         "s=page refused",
         // The stalled fact is gone, so the checkpoint is the last position read.
-        "s-after=applied 17 0",
+        "s-after=applied 22 0",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 17 0",
+        "f-after=applied 22 0",
         "g-steps=reset,completed",
-        "g-after=applied 17 0",
-        // Five refusals, the package q1 defers and d1.
-        "d=applied 24 7",
-        'd-blocked=[["fulfillment.channel-package-q1",1],["fulfillment.channel-package-q2",0],["fulfillment.channel-package-q3",0],["fulfillment.channel-package-q4",0],["fulfillment.channel-package-q5",0]]',
+        "g-after=applied 22 0",
+        // Six refusals, the package q1 defers and d1.
+        "d=applied 30 8",
+        'd-blocked=[["fulfillment.channel-package-q1",1],["fulfillment.channel-package-q2",0],["fulfillment.channel-package-q3",0],["fulfillment.channel-package-q4",0],["fulfillment.channel-package-q5",0],["fulfillment.channel-package-q6",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",
         "d-retry-incumbent=still-blocked",

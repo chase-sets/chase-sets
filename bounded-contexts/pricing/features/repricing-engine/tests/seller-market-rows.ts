@@ -269,7 +269,7 @@ export function marketPage(seed: number): MarketPage {
           sales_status: "observed",
           sales_coverage: "complete",
           listings_status: chance(0.9) ? "observed" : pick(["unavailable", "not-requested"]),
-          listings_coverage: chance(0.75) ? "complete" : pick(["ceiling-truncated", "unknown"]),
+          listings_coverage: chance(0.75) ? "complete" : pick(["ceiling-truncated", "inconsistent", "unknown"]),
           recorded_at: capturedAt,
           ...row,
         };
@@ -323,6 +323,9 @@ export function marketPage(seed: number): MarketPage {
       for (const sale of market) if (chance(share)) own(sale);
       if (market.length > 0) for (const row of unrelated) if (chance(0.3)) own(pick(market), row);
     }
+  // Drawn after all the rest, which stays what the seed made of it.
+  for (const capture of captures)
+    if (chance(0.25)) capture.sales_coverage = pick(["request-cap-truncated", "inconsistent", "unknown"]);
 
   return {
     ...page,

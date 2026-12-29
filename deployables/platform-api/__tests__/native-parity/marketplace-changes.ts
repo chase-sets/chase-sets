@@ -1,8 +1,8 @@
 import { CHASE_SETS_READ_TARGET_CONTEXT_HEADER } from "@chase-sets/http/responses";
 import type { Bench } from "./bench";
-import { accounts, id, insert, type CallerName } from "./callers";
+import { accounts, type CallerName } from "./callers";
 import type { Answer, Ask } from "./compare";
-import { sides, type Side } from "./databases";
+import type { Side } from "./databases";
 import * as fresh from "./freshness";
 import type { Seen, Subscribed } from "./freshness";
 import { batches, pausable, type Batch } from "./marketplace-batches";
@@ -24,13 +24,25 @@ import {
   targets,
   unspoken,
 } from "./marketplace-reads";
+import { chips, metrics } from "./marketplace-metrics";
+import { everywhere, inForce } from "./marketplace-offer-changes";
+import {
+  buyerPolicies,
+  match,
+  matches,
+  payment,
+  policy as buyerPolicy,
+  seen as openOffer,
+  submitted,
+  submittedOne,
+  terms,
+  unspoken as unspokenOffers,
+} from "./marketplace-offer-reads";
+import { offers, policies } from "./marketplace-offers";
+import { evidencePolicy, selectors } from "./marketplace-policies";
+import { unlisted, unlistedItems } from "./marketplace-unlisted";
 import { cards, item, listing, listings, photo, photoId, raw, type Row } from "./marketplace-words";
 import * as reads from "./payments-reads";
-import { ago, day } from "./times";
-
-const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
-  for (const side of sides) await databases.on(side, "marketplace").query(sql, [...values]);
-};
 
 /** Pages nobody can count, times that are none, and stored data no command writes. */
 export async function unread(bench: Bench) {
@@ -180,43 +192,23 @@ export async function unread(bench: Bench) {
   await standing("active");
 }
 
-/** Longer than the TypeScript API keeps a policy it has read. */
-const forgotten = () => new Promise((resolve) => setTimeout(resolve, 1_100));
-
 /** A policy that asks for something else, the one compiled in, one nobody can read, and no place for photos. */
 export async function settings(bench: Bench) {
-  const { compare, at, databases } = bench;
+  const { compare, at } = bench;
   const { cheap, full } = listings;
-  const document = async (value: Row) => {
-    await everywhere(bench, "DELETE FROM platform_policy_documents WHERE policy_key = $1", [policyKey]);
-    for (const side of sides)
-      await insert(databases.on(side, "marketplace"), "platform_policy_documents", {
-        document_id: id("pol", 7),
-        policy_key: policyKey,
-        context_name: "marketplace",
-        schema_summary: "parity",
-        status: "active",
-        value,
-        effective_from: ago(day),
-        created_at: ago(day),
-        updated_at: ago(day),
-      });
-    await forgotten();
-  };
-  await document(policy([]));
+  await inForce(bench, policyKey, policy([]));
   await one(bench, "a listing under a policy that asks for nothing", full, [true, []]);
   await compare.same("its evidence", 200, at(coverage(full), "owner"));
   for (const value of [{}, { ...policy([]), rules: [{ ruleId: "alone" }] }] as readonly Row[]) {
-    await document(value);
+    await inForce(bench, policyKey, value);
     for (const path of [single(full), coverage(full)])
       await reads.unread(bench, `${path} under ${JSON.stringify(value).slice(0, 20)}`, at(path, "owner"), 500);
   }
   // Every command stores one in one form, and the native host reads no other.
-  await document(policy([...rules].reverse()));
+  await inForce(bench, policyKey, policy([...rules].reverse()));
   for (const path of [single(cheap), coverage(cheap)])
     await reads.unread(bench, `${path} under a policy out of order`, at(path, "owner"), 200);
-  await everywhere(bench, "DELETE FROM platform_policy_documents WHERE policy_key = $1", [policyKey]);
-  await forgotten();
+  await inForce(bench, policyKey, null);
   for (const n of [cheap, full, listings.graded])
     for (const path of [single(n), coverage(n)])
       await compare.same(`${path} under the policy compiled in`, 200, at(path, "owner"));
@@ -294,6 +286,11 @@ const follows = {
 
 /** The reads that wait for some projections alone. Every other one waits for all of them. */
 const pages = ["marketplace-listing-projection"];
+const matching = [
+  "marketplace-offer-projection",
+  "marketplace-offer-policy-projection",
+  "marketplace-managed-offer-projection",
+];
 const some: Readonly<Record<string, readonly string[]>> = {
   [all]: pages,
   [single(listings.cheap)]: pages,
@@ -303,12 +300,21 @@ const some: Readonly<Record<string, readonly string[]>> = {
   [capacity]: pages,
   [inventory]: ["marketplace-inventory-supply-projection", "marketplace-catalog-item-projection"],
   [named("Main")]: ["marketplace-inventory-supply-projection"],
+  [submittedOne(offers.ofOwner)]: ["marketplace-offer-projection"],
+  [matches]: matching,
+  [match(offers.graded)]: matching,
+  [evidencePolicy]: ["platform-policy-document-projection"],
 };
 
 /** Eight contexts share the prefix, and the apps name the one they read. */
 const reading =
   (bench: Bench) =>
-  (path: string, sources: Readonly<Record<string, Seen>>, caller: CallerName = "owner", reads = "marketplace"): Ask => {
+  (
+    path: string,
+    sources: Readonly<Record<string, Seen>>,
+    caller: CallerName = path.startsWith(evidencePolicy) ? "platform admin" : "owner",
+    reads = "marketplace",
+  ): Ask => {
     const ask = fresh.after(bench, path, sources, caller);
     return { ...ask, headers: { ...ask.headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: reads } };
   };
@@ -323,6 +329,13 @@ export async function readAfterWrite(bench: Bench) {
     batch(batches.done),
     summary(cards.whole),
     offered(cards.whole),
+    submitted,
+    openOffer(offers.whole),
+    metrics,
+    chips(accounts.owner),
+    unlisted,
+    unlistedItems,
+    selectors,
   ];
   const every = [...Object.keys(some), ...whole];
   // The answer names every projection that is behind, in one order.
@@ -331,7 +344,15 @@ export async function readAfterWrite(bench: Bench) {
   for (const [source, projections] of Object.entries(follows) as [keyof typeof noted, readonly Subscribed[]][]) {
     const seen = { [source]: noted[source] };
     const step = async (when: string, behind: readonly Subscribed[]) => {
-      for (const path of [fees(listings.cheap), all, inventory, named("Main")]) {
+      for (const path of [
+        fees(listings.cheap),
+        all,
+        inventory,
+        named("Main"),
+        submittedOne(offers.ofOwner),
+        matches,
+        evidencePolicy,
+      ]) {
         const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
         await compare.same(`${path} ${when}`, waits ? 503 : 200, after(path, seen));
       }
@@ -363,10 +384,19 @@ export async function relayed(bench: Bench) {
     ["listings that are changed at once", 401, at(`${all}/batch`, "nobody", post)],
     ["a seller who is away", 401, at(`${availability}/disable`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
-    ["offers", 401, at("/account/offers/submitted", "nobody")],
-    ["offers of the owner", 200, at("/account/offers/submitted", "owner")],
+    ["an offer that is made", 401, at(submitted, "nobody", post)],
+    ["what a seller would be paid", 401, at(terms(offers.graded), "nobody")],
+    ["the policies of a buyer", 401, at(buyerPolicies, "nobody")],
+    ["one policy of a buyer", 401, at(buyerPolicy(policies.active), "nobody")],
+    ["what a buyer pays with", 401, at(payment, "nobody")],
+    ["a policy that is changed", 401, at(`${buyerPolicy(policies.active)}/commands`, "nobody", post)],
+    ["what is paid with, changed", 401, at(`${payment}/commands`, "nobody", post)],
+    ["a text put in force", 401, at("/policies/offer-payment-consent/activate", "nobody", post)],
     ["the reviews of a seller", 200, at(`/accounts/${accounts.owner}/review-summary`, "nobody")],
-    ["the policy of evidence", 401, at("/listing-evidence-policy", "nobody")],
+    ["how many drafts a listing may have", 401, at("/listing-gate-policy", "nobody")],
+    ["a policy of evidence that is drafted", 401, at(`${evidencePolicy}/drafts`, "nobody", post)],
+    ["what waits at the desk", 401, at("/account/seller-attention-queue", "nobody")],
+    ["what became of an attempt", 401, at("/mutation-attempts/parity", "nobody")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at(`${all}/no%2Dlisting`, "owner")],
@@ -409,9 +439,24 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["marketplace_supply_locations", "storage_location_id"],
     ["marketplace_catalog_items", "catalog_item_id"],
     ["marketplace_catalog_item_pictures", "catalog_item_id"],
+    ["marketplace_catalog_blueprints", "blueprint_id"],
+    ["marketplace_catalog_categories", "category_id"],
+    ["marketplace_catalog_dimensions", "dimension_id"],
+    ["marketplace_catalog_dimension_options", "option_id"],
     ["marketplace_account_pages", "account_id"],
     ["marketplace_seller_listing_availability_pages", "account_id"],
     ["marketplace_seller_order_capacity_pages", "account_id"],
+    ["marketplace_offer_pages", "offer_id"],
+    ["marketplace_offer_seller_declines", "offer_id"],
+    ["marketplace_buyer_offer_policy_pages", "policy_id"],
+    ["marketplace_buyer_offer_policy_memberships", "offer_id"],
+    ["marketplace_managed_offer_audit", "offer_id"],
+    ["marketplace_seller_metrics_summary_pages", "seller_account_id"],
+    ["marketplace_seller_metrics_order_sources", "order_id"],
+    ["marketplace_seller_metrics_shipment_sources", "shipment_id"],
+    ["marketplace_seller_metrics_support_request_sources", "support_request_id"],
+    ["marketplace_unlisted_stock_reviews", "account_id"],
+    ["marketplace_unlisted_stock_review_items", "account_id, inventory_item_id"],
     ["platform_policy_documents", "document_id"],
     ["platform_policy_document_history", "event_id"],
     ["event_store_events", "global_position"],
@@ -425,7 +470,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/marketplace/products/{productId}/listings"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken])
+    for (const secret of [...fixture.secrets, ...unspoken, ...unspokenOffers])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

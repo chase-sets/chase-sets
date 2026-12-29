@@ -306,6 +306,7 @@ describeDb("consent-activation-route: actual Identity mount and PostgreSQL", () 
       streamId: `platform-policy.document-${documentId}`,
       command: {
         type: "RevisePolicyDocument",
+        policyKey: (await policies.getPolicyDocument(documentId))!.policy_key,
         value: { unexpected: true },
         status: "active",
         effectiveFrom: now.toISOString(),

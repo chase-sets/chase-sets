@@ -40,6 +40,8 @@ export type SubmitWaitlistSignupRequest = Readonly<{
  * waitlist.
  */
 export type ProvideWaitlistCohortQualityRequest = Readonly<{
+  /** The key the first answer to this signup carried. */
+  answersKey: string;
   games?: readonly WaitlistGame[];
   inventorySize?: WaitlistInventorySize | null;
   hasStoreLink?: boolean;
