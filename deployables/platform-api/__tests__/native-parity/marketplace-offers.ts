@@ -448,7 +448,6 @@ const standings: readonly Row[] = [
     latest_held_order_id: id("ord", 1),
   }),
   standing(accounts.recovery, { use_balance: true, state: "held", consent_version: "offer-automatic-charge-v12" }),
-  standing(accounts.platform, { state: "revoked" }),
 ];
 
 /** The stream that says which consent text is in force. */

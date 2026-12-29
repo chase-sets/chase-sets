@@ -177,6 +177,10 @@ export async function otherPayments(bench: Bench) {
     await compare.same(`what is allowed with the ${column} ${String(wrong).slice(0, 10)}`, 400, allowed);
     await change(column, right);
   }
+  await change("state", "revoked");
+  const revoked = await compare.same("what is allowed no longer", 200, allowed);
+  reads.expected(bench, "what is allowed no longer", revoked.native, () => revoked.native.json<Row>().state, "revoked");
+  await change("state", "active");
   await compare.same("what is allowed, read again", 200, allowed);
   for (const time of ["infinity", "-infinity", "0099-12-31T23:59:59.999999Z"]) {
     await everywhere(

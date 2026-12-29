@@ -270,7 +270,6 @@ export async function permissions(bench: Bench) {
   }
   await compare.same("the owner's policies", 200, at(buyerPolicies, "owner"));
   await compare.same("the owner's policies, to a viewer", 200, at(buyerPolicies, "viewer"));
-  await compare.same("no policies", 200, at(buyerPolicies, "platform admin"));
   // One that nobody made is not the caller's either, and hides no other.
   const one = await compare.same("policies with one nobody made", 200, at(buyerPolicies, "recovery"));
   expected(bench, "policies with one nobody made", one.native, () => one.native.json<Policies>().items, []);
@@ -329,7 +328,6 @@ export async function payments(bench: Bench) {
     ["owner", ["none", undefined, ["pm_8"]]],
     ["viewer", ["none", undefined, ["pm_8"]]],
     ["recovery", ["held", null, []]],
-    ["platform admin", ["revoked", undefined, []]],
   ] as const) {
     const name = `what ${caller} pays with`;
     const { native } = await compare.same(name, 200, at(payment, caller));
