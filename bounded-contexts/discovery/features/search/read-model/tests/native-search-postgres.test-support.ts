@@ -25,7 +25,7 @@ const schema = "discovery_lexical_parity";
 const vector = [1, ...Array<number>(1023).fill(0)];
 const columns = {
   discovery_search_items:
-    "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, search_text, search_text_simple, field_filter_values, reference_filter_values, dimension_filter_values, set_code, card_number, search_embedding",
+    "catalog_item_id, slug, language_code, title_i18n, title, subtitle_i18n, subtitle, display_badges, description_i18n, description, blueprint_id, blueprint_name, status, category_names, category_slugs, tags, image_urls, product_asset_sets, image_fallback, lowest_price_amount, lowest_price_currency_code, visible_quantity, updated_at, search_text, search_text_simple, field_filter_values, reference_filter_values, dimension_filter_values, dimension_list_key, set_code, card_number, search_embedding",
   discovery_search_item_identity_terms: "term",
   discovery_search_catalog_dimension_options:
     "dimension_id, option_id, code, label, numeric_value, status, display_order",

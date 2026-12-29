@@ -7,6 +7,7 @@ import type { ContextUrls } from "./native-parity/databases";
 
 /** The contexts whose reads the native API host can answer. */
 const contexts: readonly PlatformApiContextName[] = [
+  "auth",
   "catalog",
   "channels",
   "checkout",

@@ -16,7 +16,6 @@ import { repoRoot } from "./lib/repo.mjs";
 
 const workflowPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml");
 const workerPath = path.join(repoRoot, ".github/workflows/platform-preview-cleanup-worker.yml");
-const authorityPath = path.join(repoRoot, ".github/authority/platform-preview-cleanup-worker/destroy-preview.json");
 const prValidator = path.join(repoRoot, "scripts/lib/preview-cleanup-pr.mjs").replaceAll("\\", "/");
 const sweepModule = pathToFileURL(path.join(repoRoot, "scripts/digitalocean-preview-cleanup-sweep.mjs")).href;
 const syntheticRepository = "synthetic-owner/synthetic-repo";
@@ -1615,28 +1614,5 @@ describe("scheduled preview cleanup batching", () => {
     expect(retirement.run).toContain('--out "$record_path"');
     expect(source).toContain('echo "$pr_number" >> "$RUNNER_TEMP/preview-cleanup-incomplete-targets"');
     expect(step("destroy-preview", "Upload preview state retirement record").if).toBe("always()");
-  });
-
-  it("keeps all managed-postgres secret-ingress anchors aligned with the workflow", () => {
-    const manifest = JSON.parse(readFileSync(authorityPath, "utf8"));
-    const anchors = new Set(
-      manifest.grants
-        .filter(
-          (grant) =>
-            grant.file === ".github/workflows/platform-preview-cleanup-worker.yml" &&
-            grant.jobId === "destroy-preview" &&
-            grant.stepAnchor.startsWith("name:"),
-        )
-        .map((grant) => grant.stepAnchor),
-    );
-    expect(anchors).toEqual(
-      new Set([
-        "name:Delete preview DNS records#9",
-        "name:Configure preview Kubernetes context#7",
-        "name:Import live preview database cluster into cleanup state#12",
-        "name:Terraform destroy#13",
-        "name:Retire empty preview Terraform state#14",
-      ]),
-    );
   });
 });

@@ -119,14 +119,14 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "18fe91d4c8b04a5b8f3c9b9ea810af0beb9a51a8f4bef3f1dffcfb3e62ab0ad4",
         "../search-paging/src/cursor.rs": "8645bc2b4f79e2c0b888d8f029af54b3800b6482e7134cae5d69a307edb53e1b",
         "../search-paging/src/bulk_cart.rs": "fce2d7daf7918dd5cecaa244266171f7364005be14c0c526a571e371624401a0",
-        "../search-paging/src/lexical.rs": "bd1cbbf18c7ec1175b29e50b9f3e78e48b1d1974f1f35fb90dfebf152d21262c",
+        "../search-paging/src/lexical.rs": "bcf073f9d3c0e0133ddabe738a831a5c58dd3465942cf1c2ef1e45fe8b7f526a",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",
         "../search-paging/src/lexical/facet_groups.rs":
           "26eca612259c1b9c53e40b1f25e2b002603d1698b5b9e8e5893bbc04cd7b9604",
-        "../search-paging/src/lexical/facets.rs": "41ff37a75ac6cd46bfb39567c28f42178810d932cb7fbc65f7dbf7acdd5bb2d4",
-        "../search-paging/src/lexical/filters.rs": "f127f06e680c8fde94651a2824e9c40e9ebefcf566352b9ce9baa74faae64be4",
+        "../search-paging/src/lexical/facets.rs": "0a160b85407c31bf179b3fbe409385348aac54cbb4ad907750462905504ec514",
+        "../search-paging/src/lexical/filters.rs": "37ecb19e7387290f665e09c6297a0fffe86920754e048f606a1a3432d1dc1df8",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",
         "../search-paging/src/lexical/page.rs": "425ba3ca74820f08d43c4dc42b0f9b9c404a5bdf2cbfd728bcaa8b89b258ef73",

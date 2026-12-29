@@ -78,7 +78,7 @@ async fn by(db: &Pool, column: &str) -> Result<Vec<Value>, Failed> {
 }
 
 /// `platformFeedbackWorkflows`
-const WORKFLOWS: [&str; 7] = [
+pub const WORKFLOWS: [&str; 7] = [
     "checkout-payment",
     "listing-publish",
     "listing-update",
@@ -120,42 +120,10 @@ pub async fn prompt(db: &Pool, account: &str, query: &Query) -> Result<Answer, F
             "Platform feedback workflow is not supported.",
         ));
     };
-    let now = now();
-    let of_caller = "account_id = $1 AND workflow = $2 AND related_entity_key";
-    let mut binds = vec![Bind::Text(account), Bind::Text(asked.workflow)];
-    // What was said of one thing is said once. Without a thing, one is asked again after 30 days.
-    let (about, sent, snoozed) = match &asked.about {
-        Some(about) => {
-            binds.push(Bind::Text(about));
-            ("= $3", "TRUE", "$4::timestamptz")
-        }
-        None => (
-            "IS NULL",
-            "submitted_at >= $3::timestamptz - interval '720 hours'",
-            "$3::timestamptz",
-        ),
-    };
-    let has = async |sql: &str, binds: &[Bind<'_>]| {
-        let rows: Vec<Row> = rows::all(db, sql, binds).await?;
-        Ok::<_, Failed>(!rows.is_empty())
-    };
-    let sent = format!(
-        "SELECT feedback_id FROM experience_platform_feedback_pages \
-        WHERE {of_caller} {about} AND {sent} LIMIT 1"
-    );
-    let snoozed = format!(
-        "SELECT prompt_id FROM experience_platform_feedback_prompt_pages \
-        WHERE {of_caller} {about} AND snoozed_until > {snoozed} LIMIT 1"
-    );
-    let mut dated = binds.clone();
-    dated.push(Bind::Text(&now));
-    let is_sent = match asked.about {
-        Some(_) => has(&sent, &binds).await?,
-        None => has(&sent, &dated).await?,
-    };
-    let reason = if is_sent {
+    let (now, about) = (now(), asked.about.as_deref());
+    let reason = if is_sent(db, account, asked.workflow, about, &now).await? {
         "recent-submission"
-    } else if has(&snoozed, &dated).await? {
+    } else if is_put_off(db, account, asked.workflow, about, &now).await? {
         "snoozed"
     } else {
         "eligible"
@@ -163,6 +131,56 @@ pub async fn prompt(db: &Pool, account: &str, query: &Query) -> Result<Answer, F
     Ok(Answer::ok(
         json!({ "shouldPrompt": reason == "eligible", "reason": reason }),
     ))
+}
+
+const OF_ONE: &str = "account_id = $1 AND workflow = $2 AND related_entity_key";
+
+/// `hasRecentPlatformFeedbackSubmission`: what was said of one thing is said once. Without a thing, one is
+/// asked again after 30 days.
+pub async fn is_sent(
+    db: &Pool,
+    account: &str,
+    workflow: &str,
+    about: Option<&str>,
+    now: &str,
+) -> Result<bool, Failed> {
+    let (about, last) = match about {
+        Some(about) => ("= $3", about),
+        None => (
+            "IS NULL AND submitted_at >= $3::timestamptz - interval '720 hours'",
+            now,
+        ),
+    };
+    let sql = format!(
+        "SELECT feedback_id FROM experience_platform_feedback_pages WHERE {OF_ONE} {about} LIMIT 1"
+    );
+    has(db, &sql, &[account, workflow, last]).await
+}
+
+/// `hasActivePromptSnooze`
+async fn is_put_off(
+    db: &Pool,
+    account: &str,
+    workflow: &str,
+    about: Option<&str>,
+    now: &str,
+) -> Result<bool, Failed> {
+    let (about, binds) = match about {
+        Some(about) => ("= $3", vec![account, workflow, about, now]),
+        None => ("IS NULL", vec![account, workflow, now]),
+    };
+    let sql = format!(
+        "SELECT prompt_id FROM experience_platform_feedback_prompt_pages \
+        WHERE {OF_ONE} {about} AND snoozed_until > ${}::timestamptz LIMIT 1",
+        binds.len()
+    );
+    has(db, &sql, &binds).await
+}
+
+async fn has(db: &Pool, sql: &str, binds: &[&str]) -> Result<bool, Failed> {
+    let binds: Vec<Bind<'_>> = binds.iter().map(|text| Bind::Text(text)).collect();
+    let rows: Vec<Row> = rows::all(db, sql, &binds).await?;
+    Ok(!rows.is_empty())
 }
 
 #[cfg(test)]

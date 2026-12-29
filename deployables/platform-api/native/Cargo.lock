@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-auth-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-auth-identity-membership-runner"
 version = "0.1.0"
 dependencies = [
@@ -605,6 +615,8 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -621,6 +633,15 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-projection-runner",
  "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-inventory-order-reservation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
  "serde_json",
  "sha2 0.11.3",
 ]
@@ -826,6 +847,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "chase-sets-payments-api"
 version = "0.1.0"
 dependencies = [
@@ -844,6 +877,7 @@ name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-auth-api",
  "chase-sets-auth-request-actor",
  "chase-sets-catalog-api",
  "chase-sets-channels-api",
@@ -886,6 +920,7 @@ dependencies = [
  "chase-sets-platform-public-rate-limit-window",
  "chase-sets-platform-support-deadline-window",
  "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
  "chase-sets-support-request-page-runner",
  "http",
  "serde_json",
@@ -934,6 +969,7 @@ dependencies = [
  "icu_locale_core",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "tracing",

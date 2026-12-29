@@ -6,13 +6,10 @@ import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
-  apiHostImageCrates,
-  categoryHostImageCrates,
   classifyChanges,
   deriveStaticChangedFiles,
   listChangedFiles,
   parseNameStatusZ,
-  pictureMakerImageCrate,
   resolveChangeScope,
   resolveHostedChangeScopeArgs,
   toGithubOutputMap,
@@ -3053,14 +3050,13 @@ describe("change-scope", () => {
     "bounded-contexts/catalog/native/src/lib.rs",
     "bounded-contexts/catalog/native/Cargo.toml",
     "infrastructure/event-core/native/Cargo.lock",
-    "infrastructure/platform-runtime/native/target/debug/build/output.json",
-  ])("keeps unwired Rust inputs out of incumbent runtime scope: %s", (file) => {
+  ])("rebuilds the image for a crate no host uses yet, but no TypeScript workspace: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
       directlyRuntimeAffectedWorkspaces: [],
       buildRequired: false,
-      dockerImageRequired: false,
-      deployRequired: false,
-      composeSmokeRequired: false,
+      dockerImageRequired: true,
+      deployRequired: true,
+      composeSmokeRequired: true,
       docsOnly: false,
       localChecksRequired: true,
     });
@@ -3093,13 +3089,21 @@ describe("change-scope", () => {
 
   it.each([
     "infrastructure/platform-runtime/native/target/release/discovery-projections",
+    "infrastructure/platform-runtime/native/target/debug/build/output.json",
     "infrastructure/event-core-postgres/native/fuzz/target/debug/out.rs",
+    "bounded-contexts/catalog/native/target/debug/build/Cargo.toml",
     "deployables/platform-api/native/target/release/chase-sets-platform-api",
   ])("keeps native host build output out of image scope: %s", (file) => {
-    expect(classifyChanges({ changedFiles: [file] })).toMatchObject({ dockerImageRequired: false });
+    expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
+      directlyRuntimeAffectedWorkspaces: [],
+      dockerImageRequired: false,
+      deployRequired: false,
+      composeSmokeRequired: false,
+    });
   });
 
-  it("lists exactly the crates the native host stages build and the build context re-includes", () => {
+  // scripts/docker-build-context-cited-evidence.test.mjs checks what those sources are.
+  it("builds each native host from its projected sources alone", () => {
     const dockerfile = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8").replaceAll("\r\n", "\n");
     const stage = (name) => {
       const start = dockerfile.indexOf(` AS ${name}\n`);
@@ -3127,28 +3131,12 @@ describe("change-scope", () => {
       ]);
       expect(stage(name)).toContain(`WORKDIR /src/${rootCrate}\n`);
     }
-    const worker = nativeCrateClosure(repoRoot);
-    expect(worker).toEqual([...categoryHostImageCrates].sort());
-    expect(nativeCrateClosure(repoRoot, apiRootCrate).filter((crate) => !worker.includes(crate))).toEqual([
-      ...apiHostImageCrates,
-    ]);
     // The picture maker is copied whole and depends on no crate here.
-    expect(nativeCrateClosure(repoRoot, pictureMakerImageCrate)).toEqual([pictureMakerImageCrate]);
+    const pictureMaker = "bounded-contexts/catalog/features/source-observations/api/seeding/picture-maker";
+    expect(nativeCrateClosure(repoRoot, pictureMaker)).toEqual([pictureMaker]);
     expect([...stage("picture-maker").matchAll(/^(?:COPY|ADD) .*$/gmu)].map((match) => match[0])).toEqual([
-      `COPY ${pictureMakerImageCrate}/ /src/${pictureMakerImageCrate}/`,
+      `COPY ${pictureMaker}/ /src/${pictureMaker}/`,
     ]);
-    const ignore = readFileSync(path.join(repoRoot, ".dockerignore"), "utf8").split(/\r?\n/u);
-    for (const crate of [...categoryHostImageCrates, ...apiHostImageCrates, pictureMakerImageCrate]) {
-      const target = ignore.indexOf(crate + "/**/target");
-      expect(target).toBeGreaterThan(-1);
-      if (crate.startsWith("deployables/")) continue;
-      for (const input of ["*.rs", "Cargo.toml", "Cargo.lock"]) {
-        const negation = ignore.indexOf(`!${crate}/**/${input}`);
-        expect(negation).toBeGreaterThan(-1);
-        // The later rule wins: build output stays excluded even where it holds .rs files.
-        expect(target).toBeGreaterThan(negation);
-      }
-    }
   }, 60_000);
 
   it.each([

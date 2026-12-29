@@ -12,8 +12,11 @@ replayable. Repricing an already active listing does not emit another publicatio
 active Listing Evidence Policy for a never-published graded Listing. **Listing Certification Number Set**
 (`marketplace.listing.certification-number-set`) records only the new `certificationNumber`; it does not change the
 grading company or grade. A graded draft can be created with no number, by an Inventory import or by the seller from
-stock kept without one, but the seller must set one before the Listing can be published. A channel-only Listing is
-never created without one.
+stock kept without one, but the seller must set one before the Listing can be published. An Inventory import gives the
+draft the number Inventory recorded only when the imported row made the item itself, as adding a graded card from an
+eBay listing does, and only when the number holds the [Certificate Number Format](#certificate-number-format). A row
+that only added to an earlier item may be another card, so its draft has none. A channel-only Listing is never created
+without one.
 
 ## Marketplace Mutation Attempt
 
@@ -115,7 +118,7 @@ A **Policy Rule** is one named selector-and-outcome clause in a Listing Evidence
 
 ## Certificate Number Format
 
-A **Certificate Number Format** is the minimum and maximum count of digits that a Policy Rule sets for the certification number of a graded Listing. Marketplace applies it when either Publication Scope creates a graded Listing with a number, and when a seller sets a number before publication.
+A **Certificate Number Format** is the minimum and maximum count of digits that a Policy Rule sets for the certification number of a graded Listing. Marketplace applies it when either Publication Scope creates a graded Listing with a number, and when a seller sets a number before publication. A number that breaks it is refused, except on a draft an Inventory import makes: that draft is made without the number.
 
 Notes:
 
