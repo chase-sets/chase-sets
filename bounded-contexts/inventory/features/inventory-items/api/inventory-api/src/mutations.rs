@@ -1,0 +1,411 @@
+//! A change made under a name its caller chose, so that a caller who lost the answer can send it
+//! again: `mutation-boundary.ts` and `execute` of `mutation-attempt.ts`.
+//!
+//! What a change stores, its events and the receipt of what it came to are one transaction. The same
+//! name sent again is answered from the receipt, whichever host wrote it, so every digest here is
+//! made of the same bytes.
+
+use crate::{
+    NAME,
+    attempts::{self, fingerprint},
+    digest, refused,
+};
+use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce, rows};
+use chase_sets_event_store::{
+    Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, ToSql,
+    Trace, Type, append,
+};
+use chase_sets_projection_runner::{js, postgres::row::node_row};
+use http::StatusCode;
+use serde_json::{Map, Value};
+
+/// The header that names an attempt.
+pub const NAMED: &str = "inventory-mutation-attempt";
+
+/// How long a statement may take, which is mostly the wait for another change of the same thing:
+/// `CONFIGURATION_EPOCH_STEP_TIMEOUT_MS`.
+const LIMIT: &str = "SET LOCAL statement_timeout = '5s'";
+pub const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
+pub const RECEIPT: &str = "SELECT tenant_id, actor_user_id, account_id, \
+    COALESCE(requesting_account_id, account_id) AS requesting_account_id, family, target_id, intent_hash, \
+    fingerprint_version, receipt_version, status, result, result_hash \
+    FROM inventory_mutation_attempts WHERE attempt_key = $1";
+pub const ACCEPT: &str = "INSERT INTO inventory_mutation_attempts \
+    (attempt_key, tenant_id, actor_user_id, account_id, family, target_id, fingerprint_version, intent_hash, \
+        receipt_version, status, requesting_account_id) \
+    VALUES ($1, $2, $3, $4, $5, $6, 1, $7, 1, 'accepted', $4)";
+pub const COMPLETE: &str = "UPDATE inventory_mutation_attempts \
+    SET status = 'succeeded', result = $2::text::jsonb, result_hash = $3, completed_at = now() \
+    WHERE attempt_key = $1 AND status = 'accepted'";
+
+pub const REFUSED: &str = "Inventory request was not accepted.";
+pub const UNAUTHORIZED: &str = "Inventory mutation is not authorized.";
+pub const ANOTHER: &str = "Inventory mutation attempt conflicts with its accepted intent.";
+pub const UNPROVED: &str = "Inventory mutation receipt is unavailable; reconciliation is required.";
+pub const UNCOMPLETED: &str = "Inventory mutation receipt could not be completed.";
+pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
+pub const TIMED_OUT: &str =
+    "Configuration epoch: participation query timed out; closure remains pending";
+
+/// The name of an attempt, as its caller wrote it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Attempt(String);
+
+impl Attempt {
+    /// `attempt_key`: of the attempt itself, or of a part of it that has a receipt of its own.
+    fn key(&self, path: &str) -> String {
+        digest(&format!("{}\n{path}", self.0))
+    }
+}
+
+/// `inventoryMutationBoundary`: the body of a change and the name of the attempt, once neither says
+/// anything that is not known. One answer stands for everything that is not.
+pub async fn asked(
+    body: Body,
+    named: Option<String>,
+    known: &[&str],
+    is_accepted: impl FnOnce(&Map<String, Value>) -> bool,
+) -> Result<(Attempt, Value), Answer> {
+    let refused = || {
+        let code = "inventory_mutation_refused";
+        Answer::error(StatusCode::BAD_REQUEST, code, REFUSED)
+    };
+    let body = body.read().await.map_err(|unread| {
+        // One that is too large is told as such.
+        if unread.status == StatusCode::PAYLOAD_TOO_LARGE {
+            unread
+        } else {
+            refused()
+        }
+    })?;
+    let body = coerce::parse(&body).ok_or_else(refused)?;
+    let is_accepted = closed(&body, known).is_some_and(is_accepted);
+    let named = named.filter(|name| is_accepted && attempts::is_attempt(name));
+    Ok((Attempt(named.ok_or_else(refused)?), body))
+}
+
+/// `closedRequest`: an object that has no other fields.
+pub fn closed<'a>(value: &'a Value, known: &[&str]) -> Option<&'a Map<String, Value>> {
+    let fields = value.as_object()?;
+    let is_known = |name: &String| known.contains(&name.as_str());
+    fields.keys().all(is_known).then_some(fields)
+}
+
+/// Why a change was not made. Nothing of it is stored.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Stop {
+    /// It cannot be, and this is what the caller is told.
+    Refused(&'static str),
+    /// Another change was first, or took too long.
+    Overtaken(&'static str),
+    Failed(Failed),
+}
+
+impl Stop {
+    /// What `errorHandler` makes of it.
+    pub fn answer(self) -> Result<Answer, Failed> {
+        match self {
+            Self::Refused(message) => Ok(refused(message)),
+            Self::Overtaken(message) => {
+                Ok(Answer::error(StatusCode::CONFLICT, "conflict", message))
+            }
+            Self::Failed(failed) => Err(failed),
+        }
+    }
+}
+
+impl From<Failed> for Stop {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
+    }
+}
+
+impl From<DbError> for Stop {
+    fn from(error: DbError) -> Self {
+        match error {
+            DbError::Refused(code) if code == "57014" => Self::Overtaken(TIMED_OUT),
+            error => Self::Failed(error.into()),
+        }
+    }
+}
+
+impl From<StoreError> for Stop {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Conflict => Self::Overtaken(OVERTAKEN),
+            error => Self::Failed(error.into()),
+        }
+    }
+}
+
+/// A part of a change that has a receipt of its own.
+pub struct Step<'a> {
+    /// Where it is in the change: empty for the whole of it, else `/` and its name.
+    pub path: &'a str,
+    /// What kind of change it is, and of what.
+    pub family: &'a str,
+    pub target: &'a str,
+    /// What was asked for: `normalizeInventoryMutationIntent`.
+    pub intent: Value,
+}
+
+/// The transaction a change is made in.
+pub struct Work<'a> {
+    pub session: Session,
+    context: Context,
+    attempt: &'a Attempt,
+    stored: Vec<Vec<Stored>>,
+}
+
+impl<'a> Work<'a> {
+    pub async fn begin(
+        db: &Pool,
+        caller: &Caller,
+        trace: Option<Trace>,
+        attempt: &'a Attempt,
+    ) -> Result<Self, Stop> {
+        let mut session = db.session().await?;
+        session.begin().await?;
+        session.batch(LIMIT).await?;
+        let context = Context {
+            tenant_id: caller.tenant_id.clone(),
+            performed_by_user_id: caller.user_id.clone(),
+            for_account_id: caller.account_id.clone(),
+            trace,
+        };
+        Ok(Self {
+            session,
+            context,
+            attempt,
+            stored: Vec::new(),
+        })
+    }
+
+    /// Commits what went well, and takes back the rest.
+    pub async fn finish<T>(mut self, done: Result<T, Stop>, commits: &Commits) -> Result<T, Stop> {
+        let done = match done {
+            Ok(done) => done,
+            Err(stop) => {
+                // A connection that cannot roll back is closed, which does.
+                let _ = self.session.rollback().await;
+                return Err(stop);
+            }
+        };
+        self.session.commit().await?;
+        for stored in &self.stored {
+            commits.record(NAME, stored);
+        }
+        Ok(done)
+    }
+
+    /// What this came to when it was asked for before. None is the first time: then it is the caller's
+    /// to do and to [`Self::complete`].
+    pub async fn accept(&mut self, step: &Step<'_>) -> Result<Option<Value>, Stop> {
+        let key = self.attempt.key(step.path);
+        self.lock(&format!("inventory-attempt:{key}")).await?;
+        let rows = self.session.query(RECEIPT, &[text(&key)]).await?;
+        let intent = fingerprint(&step.intent);
+        if let Some(row) = rows.first() {
+            let row = node_row(row).map_err(|_| rows::unread())?;
+            return told(row, &self.context, step, &intent).map(Some);
+        }
+        let (tenant, account) = (&self.context.tenant_id, &self.context.for_account_id);
+        let (family, target) = (step.family, step.target);
+        let scope = format!("inventory-target:{tenant}:{account}:{family}:{target}");
+        self.lock(&scope).await?;
+        let whose = &self.context;
+        let binds = [
+            text(&key),
+            text(&whose.tenant_id),
+            text(&whose.performed_by_user_id),
+            text(&whose.for_account_id),
+            text(&family),
+            text(&target),
+            text(&intent),
+        ];
+        self.session.execute(ACCEPT, &binds).await?;
+        Ok(None)
+    }
+
+    /// Keeps what an accepted step came to.
+    pub async fn complete(&mut self, step: &Step<'_>, result: &Value) -> Result<(), Stop> {
+        let key = self.attempt.key(step.path);
+        let (told, hash) = (js::stringify(result), fingerprint(result));
+        let binds = [text(&key), text(&told), text(&hash)];
+        if self.session.execute(COMPLETE, &binds).await? == 1 {
+            Ok(())
+        } else {
+            Err(Stop::Refused(UNCOMPLETED))
+        }
+    }
+
+    /// Adds an event to a stream that has `version` of them, and answers how many it has now.
+    pub async fn append(
+        &mut self,
+        stream: &str,
+        version: i64,
+        event: NewEvent,
+    ) -> Result<i64, Stop> {
+        let append_one = Append {
+            stream,
+            expected: Expected::Version(version),
+            context: &self.context,
+            events: &[event],
+        };
+        let stored = append(&mut self.session, append_one).await?;
+        self.stored.push(stored);
+        Ok(version + 1)
+    }
+
+    async fn lock(&mut self, scope: &str) -> Result<(), Stop> {
+        self.session.query(LOCK, &[text(&scope)]).await?;
+        Ok(())
+    }
+}
+
+/// A text, or none, as a statement takes it.
+pub fn text(text: &(dyn ToSql + Sync)) -> Param<'_> {
+    (text, Type::TEXT)
+}
+
+/// The result a receipt holds, for whoever asked for the same.
+fn told(
+    mut row: Map<String, Value>,
+    whose: &Context,
+    step: &Step<'_>,
+    intent: &str,
+) -> Result<Value, Stop> {
+    let is = |column: &str, text: &str| row.get(column).and_then(Value::as_str) == Some(text);
+    let is_theirs = is("tenant_id", &whose.tenant_id)
+        && is("actor_user_id", &whose.performed_by_user_id)
+        && is("account_id", &whose.for_account_id)
+        && is("requesting_account_id", &whose.for_account_id);
+    if !is_theirs {
+        return Err(Stop::Refused(UNAUTHORIZED));
+    }
+    let is_the_same = is("family", step.family)
+        && is("target_id", step.target)
+        && is("intent_hash", intent)
+        && row["fingerprint_version"] == 1;
+    if !is_the_same {
+        return Err(Stop::Refused(ANOTHER));
+    }
+    if !attempts::is_whole(&row)? {
+        return Err(Stop::Refused(UNPROVED));
+    }
+    Ok(row.remove("result").unwrap_or_default())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use chase_sets_api_mounts::Unread;
+    use serde_json::json;
+
+    pub const ID: &str = "6f1e0f0a-1b2c-4d3e-8f90-0a1b2c3d4e5f";
+
+    #[tokio::test]
+    async fn a_change_that_says_anything_unknown_is_refused() {
+        let ask = async |body: Result<&'static str, Unread>, name: Option<&str>| {
+            let body = Body::new(async move { body.map(Into::into) });
+            let named = name.map(str::to_owned);
+            let asked = asked(body, named, &["a"], |body| body.get("a") != Some(&json!(0)));
+            asked.await.map_err(|refused| {
+                let code = refused.body["error"]["code"].as_str().unwrap().to_owned();
+                (refused.status.as_u16(), code)
+            })
+        };
+        let told = ask(Ok(r#"{"a":1}"#), Some(ID)).await;
+        assert_eq!(told, Ok((Attempt(ID.into()), json!({ "a": 1 }))));
+        let refused = Err((400, "inventory_mutation_refused".to_owned()));
+        for (body, name) in [
+            (Ok(r#"{"a":1,"b":1}"#), Some(ID)),
+            (Ok(r#"{"a":0}"#), Some(ID)),
+            (Ok(r#"{"a":1}"#), Some("1")),
+            (Ok(r#"{"a":1}"#), None),
+            (Ok("[]"), Some(ID)),
+            (Ok("null"), Some(ID)),
+            (Ok("{"), Some(ID)),
+            (Ok(""), Some(ID)),
+            (Err(Unread::Broken), Some(ID)),
+        ] {
+            assert_eq!(ask(body, name).await, refused, "{body:?} {name:?}");
+        }
+        let told = ask(Err(Unread::TooLarge), None).await;
+        assert_eq!(told, Err((413, "payload_too_large".to_owned())));
+    }
+
+    /// The key is what `execute` makes of the same name, and the fingerprint what
+    /// `inventoryMutationFingerprint` makes of the same intent.
+    #[test]
+    fn an_attempt_is_kept_where_the_typescript_looks_for_it() {
+        let attempt = Attempt(ID.into());
+        assert_eq!(attempt.key(""), digest(&format!("{ID}\n")));
+        assert_eq!(attempt.key("/update"), digest(&format!("{ID}\n/update")));
+        assert_ne!(Attempt(ID.to_uppercase()).key(""), attempt.key(""));
+        assert_eq!(
+            fingerprint(&json!({ "b": [1, null], "a": "x" })),
+            digest("inventory-intent/v1\n{\"a\":\"x\",\"b\":[1,null]}")
+        );
+    }
+
+    #[test]
+    fn a_receipt_is_told_to_whoever_asked_for_the_same() {
+        let whose = Context {
+            tenant_id: "tnt_1".into(),
+            performed_by_user_id: "usr_1".into(),
+            for_account_id: "acc_1".into(),
+            trace: None,
+        };
+        let step = Step {
+            path: "",
+            family: "location-update",
+            target: "loc_1",
+            intent: json!({}),
+        };
+        let result = json!({ "storageLocationId": "loc_1", "version": 2 });
+        let row = |column: &str, value: Value| {
+            let mut row = json!({
+                "tenant_id": "tnt_1", "actor_user_id": "usr_1", "account_id": "acc_1",
+                "requesting_account_id": "acc_1", "family": "location-update", "target_id": "loc_1",
+                "intent_hash": "same", "fingerprint_version": 1, "receipt_version": 1, "status": "succeeded",
+                "result": result, "result_hash": fingerprint(&result),
+            });
+            row[column] = value;
+            told(row.as_object().unwrap().clone(), &whose, &step, "same")
+        };
+        assert_eq!(row("status", "succeeded".into()), Ok(result.clone()));
+        for (column, value, said) in [
+            ("tenant_id", json!("tnt_2"), UNAUTHORIZED),
+            ("actor_user_id", json!("usr_2"), UNAUTHORIZED),
+            ("account_id", json!("acc_2"), UNAUTHORIZED),
+            ("requesting_account_id", json!("acc_2"), UNAUTHORIZED),
+            ("family", json!("location-archive"), ANOTHER),
+            ("target_id", json!("loc_2"), ANOTHER),
+            ("intent_hash", json!("other"), ANOTHER),
+            ("fingerprint_version", json!(2), ANOTHER),
+            ("receipt_version", json!(2), UNPROVED),
+            ("status", json!("accepted"), UNPROVED),
+            ("result", json!({}), UNPROVED),
+        ] {
+            assert_eq!(row(column, value), Err(Stop::Refused(said)), "{column}");
+        }
+    }
+
+    #[test]
+    fn a_change_that_waited_too_long_or_came_second_can_be_sent_again() {
+        let status = |stop: Stop| stop.answer().map(|answer| answer.status.as_u16());
+        let refused = |code: &str| DbError::Refused(code.into());
+        assert_eq!(status(refused("57014").into()), Ok(409));
+        assert_eq!(status(StoreError::Conflict.into()), Ok(409));
+        assert_eq!(status(Stop::Refused(ANOTHER)), Ok(400));
+        for failed in [
+            Stop::from(refused("40P01")),
+            DbError::Lost.into(),
+            DbError::Unavailable.into(),
+            StoreError::History.into(),
+        ] {
+            assert!(status(failed).is_err());
+        }
+    }
+}

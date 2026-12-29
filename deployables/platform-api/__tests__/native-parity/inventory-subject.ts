@@ -23,6 +23,9 @@ export const inventory: Subject = {
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
         event_projection_group_revisions, event_projection_poison_events, event_projection_recovery_markers,
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
+      // What a change of a place stores.
+      "SELECT, INSERT, UPDATE ON inventory_mutation_attempts, inventory_storage_locations, event_store_streams",
+      "INSERT ON event_store_events",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
   },
