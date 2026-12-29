@@ -342,7 +342,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function quotePlan",
             "\nasync function buildDemandOptions",
-            0xbbe5_5af1_7140_5d64,
+            0x5628_a9c1_671f_0122,
         ),
         (
             runtime,

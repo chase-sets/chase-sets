@@ -12,6 +12,6 @@
     "src/plan.rs": "dc52a1442f195e0b8fa9ea56d2390b086b3e593dce307c714b51c704ea52b739",
     "src/postgres.rs": "ff7379d894c54f52bc5f8681fc8337a64ef2e6bb47c09315f254f72c3e1028a2",
     "src/rates.rs": "1e08bcf200072d678b74f961c07cd10baf9ad87db5c14f6c407b035cc1302f54",
-    "src/tests.rs": "07651d767d38ce3e600afe5d7b935cf4356dc7c04d9428c30b316af3df3d303e"
+    "src/tests.rs": "3d7de502e1cd2a259f5a8f7b57a3c50fa01ab99fda86e44f89527de9ecde9a5d"
   }
 }
