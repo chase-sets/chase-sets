@@ -353,6 +353,7 @@ export async function stored(bench: Bench) {
     ["marketplace_review_summary_pages", "account_id"],
     ["marketplace_review_hold_pages", "order_id"],
     ["marketplace_review_eligibility_pages", "order_id, author_account_id"],
+    ["platform_policy_documents", "created_at, document_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, context);
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
