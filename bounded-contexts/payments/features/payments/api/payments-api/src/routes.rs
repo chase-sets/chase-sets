@@ -141,7 +141,6 @@ pub static CONTEXT: Context = Context {
         projections: projections! {
             "payments-payment-projection": "payments" "v1";
             "payments-payment-transactional-email-projection": "payments" "v1";
-            "payments-fraud-alert-projection": "payments" "v1";
             "payments-refund-projection": "payments" "v1";
             "payments-refund-transactional-email-projection": "payments" "v1";
             "payments-wallet-funding-projection": "payments" "v1";

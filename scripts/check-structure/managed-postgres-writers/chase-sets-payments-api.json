@@ -22,6 +22,6 @@
     "src/methods.rs": "19caad04130998dddd4d29d19e4e739cd43a3f7d8a5c6af7a7093c98a1d74faf",
     "src/orders.rs": "9c0f4aabf34c77fbd1955160a1c88e0bda3a76e6dda307022e59155c0361d47c",
     "src/payments.rs": "3b1478cf42b2aa5add7e3cf24bed82d9f82b1d62678ea9795f9b24e11f390135",
-    "src/routes.rs": "3df16b4907b417811766bee4180663ad9f25baab005ee0218e9ebce25f0ddc63"
+    "src/routes.rs": "1b2f3f08a8cff03548fffdeb355b87b9810d364ea6f58471286b3d6309ab14f7"
   }
 }
