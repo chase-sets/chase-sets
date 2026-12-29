@@ -113,6 +113,13 @@ describe("fulfillment shipment schema", () => {
           expect.stringContaining("VALIDATE CONSTRAINT fulfillment_postage_label_operations_operation_kind_check"),
         ],
       }),
+      expect.objectContaining({
+        migrationId: "20261229_fulfillment_carrier_event_json",
+        statements: [
+          expect.stringContaining("SET lock_timeout"),
+          expect.stringContaining("ADD COLUMN IF NOT EXISTS event_json jsonb NULL"),
+        ],
+      }),
     ]);
   });
 
