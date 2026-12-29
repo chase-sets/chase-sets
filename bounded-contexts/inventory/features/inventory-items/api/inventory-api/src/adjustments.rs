@@ -1,18 +1,20 @@
 //! More or less of what is in stock, and a lot whose cost was wrong: `POST /items/{id}/adjustments` of
-//! `inventory-items/api/route.ts`, `adjustItem` of its `runtime.ts` and `reduceItem` of
-//! `hold-collisions/api/runtime.ts`.
+//! `inventory-items/api/route.ts` and `adjustItem` of its `runtime.ts`.
 
 use crate::{
     acquired::{self, Acquired},
     certificates,
-    collisions::{self, Mode, Plan},
+    collisions::Mode,
     distinct,
     mutations::{self, Adding, Making, Step, Stop, Work, event},
     receipt_cost::Cost,
-    receipts, refused, stock,
+    receipts,
+    reductions::{self, COLLISION, NO_REASON, OFFLINE, Reduced, Reduction, reduce},
+    refused,
+    stock::{self, Stock},
 };
 use chase_sets_api_mounts::{Answer, Call, Failed, coerce};
-use chase_sets_event_store::{Pool, Stored, create_id, now, read_stream};
+use chase_sets_event_store::{Pool, now};
 use chase_sets_inventory_order_reservation_runner::stock::whole;
 use chase_sets_projection_runner::{js, time};
 use http::StatusCode;
@@ -39,27 +41,17 @@ pub const REASONS: [&str; 7] = [
     "intake",
     "return-restocked",
 ];
-const OFFLINE: &str = "sold-offline";
 const CORRECTION: &str = "correction";
-/// `inventoryHonorOfflineRoles`
-pub const DECIDERS: [&str; 3] = ["manager", "owner", "platform-admin"];
 /// `inventory_items.total_quantity` holds no more.
 const MOST: i64 = i32::MAX as i64;
 
 pub const ADJUSTED: &str = "inventory.item.adjusted";
-const CLAIMED: &str = "inventory.item.stock-authority-claimed";
-const HOLD_RELEASED: &str = "inventory.hold.released";
-const RELEASED: &str = "inventory.reservation.released";
-const COLLISION: &str = "hold-collision";
 
 pub const FAILED: &str = "Request failed.";
-pub const NO_REASON: &str = "Choose why the quantity changed.";
 pub const NO_NOTE: &str = "The note must be text.";
 pub const NO_MODE: &str = "Choose whether to keep the orders or keep this sale.";
 pub const NOT_LESS: &str = "You can only do this when you're taking stock away.";
 pub const NOT_SOLD: &str = "Choose Sold outside Chase Sets to keep this sale.";
-pub const NOT_THEIRS: &str = "Only an owner or manager can keep a sale that cancels orders.";
-pub const UNCONFIRMED: &str = "Confirm that the affected orders will be cancelled and refunded, and that this can lower your reputation.";
 
 pub const NOT_WHOLE: &str = "Inventory mutation quantity must be a safe integer.";
 pub const NOT_VALID: &str = "Inventory mutation quantity is invalid.";
@@ -69,8 +61,6 @@ pub const NOT_CURRENT: &str = "Correction requires the current cost entry for th
 pub const NO_LOT: &str = "Invalid receipt quantity.";
 pub const ONLY_RECEIPTS: &str = "Only receipts can carry a cost.";
 pub const NO_CHANGE: &str = "Quantity adjustments must change inventory.";
-pub const TOO_FEW: &str = "Inventory quantity cannot fall below zero.";
-pub const NOT_CONFIRMED: &str = "Only confirmed inventory reservations can be released.";
 
 /// What is to become of the stock.
 #[derive(Debug)]
@@ -182,16 +172,7 @@ impl Change {
                 return refuse(NOT_SOLD);
             }
             code = Some(OFFLINE);
-            if !role.is_some_and(|role| DECIDERS.contains(&role)) {
-                let code = "authorization_forbidden";
-                let refusal = Answer::error(StatusCode::FORBIDDEN, code, NOT_THEIRS);
-                return Err(told(refusal));
-            }
-            if body.get("confirmSellerCannotFulfill") != Some(&Value::Bool(true)) {
-                let code = "honor_offline_confirmation_required";
-                let refusal = Answer::error(StatusCode::BAD_REQUEST, code, UNCONFIRMED);
-                return Err(told(refusal));
-            }
+            reductions::let_win(role, body).map_err(told)?;
         }
         let reason = coerce::text(body.get("reason")).ok_or_else(no_text)?;
         // Only what may add stock says when it was bought.
@@ -319,7 +300,7 @@ pub async fn adjust(
         What::Less { .. } => 2,
         _ => 0,
     };
-    let mut making = Making::new(dbs, &caller, call.trace, &attempt, &call.commits, repeats);
+    let mut making = Making::new(dbs, &caller, call.trace, Some(&attempt), &call.commits, repeats);
     let done = async {
         loop {
             let mut work = making.begin().await?;
@@ -438,7 +419,7 @@ async fn add(
     Ok(json!({ "itemId": id, "version": version }))
 }
 
-/// `reduceItem`: what orders have is kept for them, unless the seller sold it to somebody else.
+/// Less than there was. Each order that gives way has a receipt below that of the change.
 async fn take(
     work: &mut Work<'_>,
     change: &Change,
@@ -446,116 +427,33 @@ async fn take(
     mode: Mode,
     role: Option<&str>,
 ) -> Result<Value, Stop> {
-    let (account, id) = (&change.account, &change.item);
-    let stock = stock::item(work, account, id).await?;
-    let (version, total) = (stock.item.version, stock.item.total);
-    if quantity > total {
-        return Err(Stop::refused(TOO_FEW));
-    }
-    let holds = stock::holds(work, account, id, total).await?;
-    let plan = Plan::new(total, quantity, mode, role, &holds.active)?;
-    let applied = plan.as_ref().map_or(quantity, |plan| plan.applied);
-    // One that takes nothing away still keeps a hold from being placed on what it found.
-    let of_item = if applied == 0 {
-        let claim = json!({
-            "itemId": id,
-            "authorityRef": format!("collision:{id}"),
-            "operation": "stock-reduction",
-            "quantity": quantity,
-        });
-        event(CLAIMED, claim)
-    } else {
-        event(ADJUSTED, change.adjusted(-applied))
+    let reduction = Reduction {
+        account: &change.account,
+        item: &change.item,
+        reason: &change.reason,
+        quantity,
+        mode,
+        role,
     };
-    let mut adding = vec![Adding {
-        stream: stock::stream(id),
-        version,
-        events: vec![of_item],
-    }];
-    let released = plan.as_ref().map(Plan::released).unwrap_or_default();
-    for (hold, [_, request]) in released {
-        let stream = format!("inventory.reservation-{request}");
-        let history = read_stream(work.session(), &stream, usize::MAX).await?;
-        let time = now();
-        let of_order = reservation_released(&history, &time)?;
-        let of_hold = json!({ "holdId": hold.id, "releasedAt": time, "releaseReason": COLLISION });
-        adding.push(Adding {
-            stream: format!("inventory.hold-{}", hold.id),
-            version: holds.version(&hold.id),
-            events: vec![event(HOLD_RELEASED, of_hold)],
-        });
-        adding.push(Adding {
-            stream,
-            version: history.len() as i64,
-            events: vec![event(RELEASED, of_order)],
-        });
-    }
-    if let Some(plan) = &plan {
-        let location = stock.item.location.as_deref();
-        let location = location.ok_or_else(|| Failed("an item that is nowhere".into()))?;
-        let collision = create_id("ihc");
-        let of = json!({
-            "collisionId": collision,
-            "accountId": js::trim(account),
-            "itemId": js::trim(id),
-            "storageLocationId": js::trim(location),
-            "reason": change.reason,
-        });
-        let recorded = plan.recorded(of, total, &now());
-        adding.push(Adding {
-            stream: format!("inventory.hold-collision-{collision}"),
-            version: 0,
-            events: vec![event(collisions::RECORDED, recorded)],
-        });
-    }
-    change.needs_reason()?;
-    stock::close(work, account, id).await?;
-    work.append_all(&adding).await?;
-    for (at, (hold, _)) in released.iter().enumerate() {
+    let less = |_: &Stock, applied: i64| vec![event(ADJUSTED, change.adjusted(-applied))];
+    let Reduced { result, released } = reduce(work, &reduction, less).await?;
+    for (at, (hold, version)) in released.iter().enumerate() {
         let step = Step {
             path: &format!("/collision-release-{at}"),
             family: "hold-release",
-            target: &hold.id,
+            target: hold,
             intent: json!({
-                "accountId": js::trim(account),
-                "holdId": js::trim(&hold.id),
+                "accountId": js::trim(&change.account),
+                "holdId": js::trim(hold),
                 "releaseReason": COLLISION,
             }),
         };
         if work.accept(&step).await?.is_none() {
-            let result = json!({ "holdId": hold.id, "version": holds.version(&hold.id) + 1 });
+            let result = json!({ "holdId": hold, "version": version });
             work.complete(&step, &result).await?;
         }
     }
-    Ok(json!({
-        "itemId": id,
-        "version": version + 1,
-        "requestedQuantity": quantity,
-        "appliedQuantity": applied,
-        "refusedQuantity": plan.as_ref().map_or(0, |plan| plan.refused),
-        "collision": plan.as_ref().map(Plan::told),
-    }))
-}
-
-/// `ReleaseInventoryReservation`, of a reservation that stands.
-fn reservation_released(history: &[Stored], now: &str) -> Result<Value, Stop> {
-    let mut confirmed = None;
-    for event in history {
-        match event.kind.as_str() {
-            "inventory.reservation.confirmed" => confirmed = Some(&event.payload),
-            "inventory.reservation.rejected" | RELEASED => confirmed = None,
-            _ => return Err(Failed("a stored event is not one of a reservation".into()).into()),
-        }
-    }
-    let of = confirmed.ok_or(Stop::refused(NOT_CONFIRMED))?;
-    Ok(json!({
-        "reservationRequestId": of["reservationRequestId"],
-        "orderId": of["orderId"],
-        "holdId": of["holdId"],
-        "sellerAccountId": of["sellerAccountId"],
-        "releasedAt": now,
-        "releaseReason": COLLISION,
-    }))
+    Ok(result)
 }
 
 /// What the route makes of a result, whether it was made now or is told again.
@@ -726,7 +624,7 @@ mod tests {
             and(with(&sale), &more)
         };
         let sure = json!({ "confirmSellerCannotFulfill": true });
-        for role in DECIDERS {
+        for role in reductions::DECIDERS {
             let change = read(&body(sure.clone()), Some(role)).unwrap();
             assert_eq!(change.code.as_deref(), Some("sold-offline"));
             let intent = change.intent();
@@ -736,11 +634,11 @@ mod tests {
             assert_eq!(intent["actorRole"], role);
         }
         for role in [None, Some("member"), Some("Owner")] {
-            let refusal = (403, NOT_THEIRS.to_owned());
+            let refusal = (403, reductions::NOT_THEIRS.to_owned());
             assert_eq!(read(&body(json!({})), role).unwrap_err(), refusal);
         }
         for more in [json!({}), json!({ "confirmSellerCannotFulfill": "true" })] {
-            let refusal = (400, UNCONFIRMED.to_owned());
+            let refusal = (400, reductions::UNCONFIRMED.to_owned());
             assert_eq!(read(&body(more), Some("owner")).unwrap_err(), refusal);
         }
         let other = body(json!({ "reasonCode": "lost" }));
@@ -771,41 +669,6 @@ mod tests {
         let change = read(&json!({}), None).unwrap();
         assert!(matches!(change.what, What::More { quantity: 0, .. }));
         assert!(change.intent().get("acquisitionOccurrence").is_none());
-    }
-
-    #[test]
-    fn a_reservation_is_released_while_it_stands() {
-        let event = |kind: &str| Stored {
-            id: "evt_1".into(),
-            version: 1,
-            position: 1,
-            kind: kind.into(),
-            payload: json!({
-                "reservationRequestId": "irr_1", "orderId": "ord_1", "holdId": "hld_1", "sellerAccountId": "acc_1",
-                "quantity": 1,
-            }),
-            metadata: Value::Null,
-            performed_by_user_id: "usr_1".into(),
-            for_account_id: "acc_1".into(),
-        };
-        let confirmed = || event("inventory.reservation.confirmed");
-        assert_eq!(
-            reservation_released(&[confirmed()], "now"),
-            Ok(json!({
-                "reservationRequestId": "irr_1", "orderId": "ord_1", "holdId": "hld_1", "sellerAccountId": "acc_1",
-                "releasedAt": "now", "releaseReason": "hold-collision",
-            }))
-        );
-        for history in [
-            vec![],
-            vec![confirmed(), event(RELEASED)],
-            vec![event("inventory.reservation.rejected")],
-        ] {
-            let refusal = Err(Stop::refused(NOT_CONFIRMED));
-            assert_eq!(reservation_released(&history, "now"), refusal);
-        }
-        let odd = reservation_released(&[event("other")], "now");
-        assert!(matches!(odd, Err(Stop::Failed(_))));
     }
 
     #[test]

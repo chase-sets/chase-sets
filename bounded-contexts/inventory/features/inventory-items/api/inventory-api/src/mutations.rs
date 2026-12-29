@@ -188,7 +188,8 @@ pub struct Making<'a> {
     consumer: &'a Pool,
     writes: OwnerWrite<'a>,
     context: Context,
-    attempt: &'a Attempt,
+    /// None where a change keeps its own account of what it came to, and then no step has a receipt.
+    attempt: Option<&'a Attempt>,
     commits: &'a Commits,
     /// How often it may still be made anew because another change was first.
     repeats: u8,
@@ -200,7 +201,7 @@ impl<'a> Making<'a> {
         [db, consumer]: [&'a Pool; 2],
         caller: &Caller,
         trace: Option<Trace>,
-        attempt: &'a Attempt,
+        attempt: Option<&'a Attempt>,
         commits: &'a Commits,
         repeats: u8,
     ) -> Self {
@@ -293,7 +294,7 @@ pub fn event(kind: &'static str, payload: Value) -> NewEvent {
 pub struct Work<'a> {
     write: Write,
     context: Context,
-    attempt: &'a Attempt,
+    attempt: Option<&'a Attempt>,
     stored: Vec<Vec<Stored>>,
 }
 
@@ -307,10 +308,15 @@ impl Work<'_> {
         &self.context
     }
 
+    fn key(&self, step: &Step<'_>) -> Result<String, Failed> {
+        let attempt = self.attempt.ok_or(Failed("a change without a name".into()))?;
+        Ok(attempt.key(step.path))
+    }
+
     /// What this came to when it was asked for before. None is the first time: then it is the caller's
     /// to do and to [`Self::complete`].
     pub async fn accept(&mut self, step: &Step<'_>) -> Result<Option<Value>, Stop> {
-        let key = self.attempt.key(step.path);
+        let key = self.key(step)?;
         self.lock(&format!("inventory-attempt:{key}")).await?;
         let rows = self.write.session.query(RECEIPT, &[text(&key)]).await?;
         let intent = fingerprint(&step.intent);
@@ -338,7 +344,7 @@ impl Work<'_> {
 
     /// Keeps what an accepted step came to.
     pub async fn complete(&mut self, step: &Step<'_>, result: &Value) -> Result<(), Stop> {
-        let key = self.attempt.key(step.path);
+        let key = self.key(step)?;
         let (told, hash) = (js::stringify(result), fingerprint(result));
         let binds = [text(&key), text(&told), text(&hash)];
         if self.write.session.execute(COMPLETE, &binds).await? == 1 {
