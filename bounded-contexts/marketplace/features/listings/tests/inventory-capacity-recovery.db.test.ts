@@ -443,6 +443,23 @@ describeDb("inventory capacity recovery through stored events and projections", 
       ]);
     });
 
+    it("doesn't put a returned unit on sale twice when a Listing beside it offers it already", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.create("lst_all", null);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 2, 2],
+      ]);
+      // The freed stock reaches the Listing that offers everything before the cancelled Order does.
+      await f.cancel("ord_a");
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 3, 3],
+      ]);
+    });
+
     it("splits an Order over the Listings it was sold from", async () => {
       const f = await selling(6);
       await f.create("lst_typed", 3);
