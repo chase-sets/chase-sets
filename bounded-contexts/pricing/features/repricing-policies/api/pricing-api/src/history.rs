@@ -44,7 +44,7 @@ async fn load(
 }
 
 /// `initialRepricingPolicyState`
-fn unwritten_policy() -> Value {
+pub fn unwritten_policy() -> Value {
     json!({
         "policyId": null, "accountId": null, "name": null, "scope": null, "excludedListingIds": [], "rules": [],
         "maxChangesPerDay": null, "status": "active", "createdAt": null, "updatedAt": null,
@@ -64,7 +64,7 @@ fn set(state: &mut Row, name: &str, value: Option<&Value>) {
     };
 }
 
-fn evolve_policy(state: &mut Row, kind: &str, data: &Row) -> Option<()> {
+pub fn evolve_policy(state: &mut Row, kind: &str, data: &Row) -> Option<()> {
     const BODY: [&str; 5] = [
         "name",
         "scope",
@@ -108,7 +108,7 @@ fn evolve_policy(state: &mut Row, kind: &str, data: &Row) -> Option<()> {
 }
 
 /// Every event but one that engages it releases it.
-fn evolve_halt(state: &mut Row, kind: &str, data: &Row) -> Option<()> {
+pub fn evolve_halt(state: &mut Row, kind: &str, data: &Row) -> Option<()> {
     let is_engaged = kind == "pricing.repricing-halt.engaged";
     state.insert("engaged".into(), is_engaged.into());
     let time = if is_engaged {

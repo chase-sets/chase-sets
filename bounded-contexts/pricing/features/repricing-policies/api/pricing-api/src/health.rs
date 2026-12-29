@@ -3,6 +3,7 @@
 //! `compare` of its `services.ts`.
 
 mod advice;
+mod apply;
 pub(crate) mod goals;
 mod grades;
 mod runs;
@@ -12,6 +13,7 @@ use crate::{
     authored, dry_runs, economics::Economics, history, invalid, maker::Maker, policies::is_of,
     policy, refused, text,
 };
+pub use apply::apply;
 use chase_sets_api_mounts::{
     Answer, Body, Caller, Failed, Query, coerce,
     rows::{self, Bind},

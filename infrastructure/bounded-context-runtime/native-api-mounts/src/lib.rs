@@ -363,6 +363,7 @@ pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
     pub body: Value,
+    is_relayed: bool,
 }
 
 impl Answer {
@@ -371,7 +372,21 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
+            is_relayed: false,
         }
+    }
+
+    /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
+    /// Only a `GET` that has stored nothing may: the host sends its caller 500 for any other.
+    pub fn relayed() -> Self {
+        Self {
+            is_relayed: true,
+            ..Self::new(StatusCode::BAD_GATEWAY, Value::Null)
+        }
+    }
+
+    pub fn is_relayed(&self) -> bool {
+        self.is_relayed
     }
 
     pub fn ok(body: Value) -> Self {
