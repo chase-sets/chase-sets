@@ -1,8 +1,10 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files it
-//! mounts.
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the
+//! route files it mounts.
 
 use crate::{
-    NAME, command_center, preferences, recovery, returns,
+    NAME,
+    changes::{self, Step},
+    command_center, preferences, recovery, returns,
     setup::{self, Owner},
     shipments::{self, Side},
 };
@@ -21,6 +23,15 @@ const COMMAND_CENTER: &str = "/api/marketplace/account/sales/shipments/command-c
 const PACKING_SLIPS: &str = "/api/marketplace/account/sales/shipments/packing-slips";
 const ONE_SOLD: &str = "/api/marketplace/account/sales/shipments/{id}";
 const RECOVERY: &str = "/api/marketplace/account/sales/shipments/{id}/mutation-recovery";
+const START: &str = "/api/marketplace/account/sales/shipments/{id}/packing/start";
+const LINE: &str = "/api/marketplace/account/sales/shipments/{id}/packing/lines/{lineId}";
+const PACK: &str = "/api/marketplace/account/sales/shipments/{id}/pack";
+const LABEL: &str = "/api/marketplace/account/sales/shipments/{id}/label";
+const DISPATCH: &str = "/api/marketplace/account/sales/shipments/{id}/dispatch";
+const DELIVER: &str = "/api/marketplace/account/sales/shipments/{id}/deliver";
+const EXCEPTION: &str = "/api/marketplace/account/sales/shipments/{id}/exception";
+const CANCEL: &str = "/api/marketplace/account/sales/shipments/{id}/cancel";
+const RETURN: &str = "/api/marketplace/account/sales/shipments/{id}/return";
 const PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
 const SETUP: &str = "/api/marketplace/account/seller-shipping-setup";
 const GUEST_SETUP: &str = "/api/marketplace/guest/seller-shipping-setup";
@@ -71,6 +82,21 @@ const fn refusing(path: &'static str, waits: Waits) -> Rule {
     rule(path, Access::Optional, NO_WORDS, waits)
 }
 
+/// A change looks at the shipment's own events, so it waits for nothing. It refuses for itself, because
+/// it looks for its key first.
+const fn change(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        ..rule(path, Access::Optional, NO_WORDS, Waits::None)
+    }
+}
+
+/// Who may change a shipment, once the key of the change can be read.
+pub(crate) static MANAGES: Rule = Rule {
+    access: Access::Permission("fulfillment.manage"),
+    refusals: WORDS,
+    ..change(ONE_SOLD)
+};
 /// Who may ask what became of a change, once its key can be read.
 pub(crate) static RECOVERS: Rule = read(RECOVERY, SHIPMENTS);
 /// Who may see how an account ships its channel orders.
@@ -101,6 +127,15 @@ pub static CONTEXT: Context = Context {
             read(PACKING_SLIPS, SHIPMENTS),
             read(ONE_SOLD, SHIPMENTS),
             refusing(RECOVERY, SHIPMENTS),
+            change(START),
+            change(LINE),
+            change(PACK),
+            change(LABEL),
+            change(DISPATCH),
+            change(DELIVER),
+            change(EXCEPTION),
+            change(CANCEL),
+            change(RETURN),
             refusing(PREFERENCES, Waits::All),
             refusing(SETUP, Waits::All),
             rule(GUEST_SETUP, Access::Open, NO_WORDS, Waits::All),
@@ -151,6 +186,9 @@ impl Answers for Routes {
 
 impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        if rule.method == Method::POST {
+            return self.change(rule, call).await;
+        }
         match rule.path {
             RECOVERY => return self.recovery(call).await,
             PREFERENCES => return self.preferences(call).await,
@@ -173,11 +211,33 @@ impl Routes {
         }
     }
 
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let key = match key(&call) {
+            Ok(key) => key,
+            Err(refused) => return Ok(refused),
+        };
+        if let Some(refused) = MANAGES.refuse(call.caller.as_ref()) {
+            return Ok(refused);
+        }
+        let step = match rule.path {
+            START => Step::Start,
+            LINE => Step::Line,
+            PACK => Step::Pack,
+            LABEL => Step::Label,
+            DISPATCH => Step::Dispatch,
+            DELIVER => Step::Deliver,
+            EXCEPTION => Step::Except,
+            CANCEL => Step::Cancel,
+            RETURN => Step::Return,
+            _ => return Err(unhandled()),
+        };
+        changes::make(&self.db, call, &key, step).await
+    }
+
     async fn recovery(&self, call: Call) -> Result<Answer, Failed> {
-        let key = call.header("idempotency-key");
-        let Some(key) = key.filter(|key| recovery::is_key(key)) else {
-            let (status, code) = (StatusCode::BAD_REQUEST, "invalid_idempotency_key");
-            return Ok(Answer::error(status, code, recovery::NO_KEY));
+        let key = match key(&call) {
+            Ok(key) => key,
+            Err(refused) => return Ok(refused),
         };
         if let Some(refused) = RECOVERS.refuse(call.caller.as_ref()) {
             return Ok(refused);
@@ -209,6 +269,15 @@ impl Routes {
     }
 }
 
+/// The key a change is sent with, or what is said without one that can be read.
+fn key(call: &Call) -> Result<String, Answer> {
+    let key = call.header("idempotency-key");
+    key.filter(|key| recovery::is_key(key)).ok_or_else(|| {
+        let (status, code) = (StatusCode::BAD_REQUEST, "invalid_idempotency_key");
+        Answer::error(status, code, recovery::NO_KEY)
+    })
+}
+
 fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
 }
@@ -234,7 +303,9 @@ mod tests {
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
         let headers = [("idempotency-key", KEY), (GUEST_LIST, "anon_1")];
-        answered_to(rule, query, Some(caller("fulfillment.view")), &headers).await
+        let mut caller = caller("fulfillment.view");
+        caller.permissions.push("fulfillment.manage");
+        answered_to(rule, query, Some(caller), &headers).await
     }
 
     async fn answered_to(
@@ -264,7 +335,7 @@ mod tests {
             params: rule.params(&rule.path.replace("{id}", "shp_1")),
             query: Query::parse(Some(query)),
             headers: given,
-            body: Body::empty(),
+            body: Body::new(async { Ok("{}".into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -286,8 +357,9 @@ mod tests {
             };
             let told = answered(rule, query).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            // Three have words of their own for it.
+            // Some have words of their own for it.
             let code = match rule.path {
+                _ if rule.method == Method::POST => Some((400, "validation_failed")),
                 RECOVERY => Some((409, "mutation_recovery_unavailable")),
                 SETUP | GUEST_SETUP => Some((503, "source-unavailable")),
                 _ => None,
@@ -442,6 +514,31 @@ mod tests {
             // Only the first has words for who may not ask.
             let is_told = !told.body["error"]["message"].is_null();
             assert_eq!(is_told, path == RECOVERY, "{path} {query}");
+        }
+    }
+
+    /// A change asks for its key before it asks who the caller is, and for the caller before its body.
+    #[tokio::test]
+    async fn a_change_refuses_in_order() {
+        let changes = CONTEXT.mount.rules.iter();
+        let changes = changes.filter(|rule| rule.method == Method::POST);
+        assert_eq!(changes.clone().count(), 9);
+        for rule in changes {
+            for (caller, key, status, code) in [
+                (None, "1", 400, "invalid_idempotency_key"),
+                (None, KEY, 401, "authentication_required"),
+                (
+                    Some(caller("fulfillment.view")),
+                    KEY,
+                    403,
+                    "authorization_forbidden",
+                ),
+            ] {
+                let headers = [("idempotency-key", key)];
+                let told = answered_to(rule, "", caller, &headers).await.unwrap();
+                assert_eq!(told.status.as_u16(), status, "{}", rule.path);
+                assert_eq!(told.body["error"]["code"], code, "{}", rule.path);
+            }
         }
     }
 

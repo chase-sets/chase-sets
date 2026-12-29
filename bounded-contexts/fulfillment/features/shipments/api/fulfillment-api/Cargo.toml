@@ -14,8 +14,10 @@ http = "1"
 # The collation tables of the Node release that runs the API.
 icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
+serde = "1"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
