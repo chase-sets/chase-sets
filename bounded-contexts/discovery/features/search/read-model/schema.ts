@@ -511,7 +511,7 @@ $$`,
     statements: [
       `SET lock_timeout = '5s'`,
       discoverySearchDimensionListKeySql,
-      // Only a second attempt finds this index: on the table a rebuild retired.
+      // Only a second attempt finds this index, often on the table a rebuild retired. Build it anew.
       `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_dimension_list_key_idx`,
       `CREATE INDEX CONCURRENTLY discovery_search_items_dimension_list_key_idx
   ON discovery_search_items (dimension_list_key)`,
