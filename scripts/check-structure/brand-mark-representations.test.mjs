@@ -107,6 +107,31 @@ describe("the logo's sources", () => {
     expect(values(/var\(--chase-logo-(?:start|mid|end), (#[0-9a-f]{6})\)/g)).toEqual(lightCandidateStops);
   });
 
+  it("are the same drawing", () => {
+    const [svg, tsx] = logoSources.map((file) => readFileSync(join(root, file), "utf8").replaceAll("\r\n", "\n"));
+    expect(tsx.match(/export const chaseSetsLogoSvg = `([^`]*)`/)?.[1].trim()).toBe(svg.trim());
+    expect(svg).toMatch(/@media \(prefers-color-scheme: dark\) \{\s*:root \{\s*--chase-logo-start/);
+  });
+
+  it("run the gradient from start through mid to end, which the social cards repeat", () => {
+    const stops = (file, pattern) =>
+      [...readFileSync(join(root, file), "utf8").matchAll(pattern)].map((match) => [match[1], match[2].toLowerCase()]);
+    const gradient = [
+      ["0", "start"],
+      ["0.52", "mid"],
+      ["1", "end"],
+    ];
+    const [svg, tsx] = logoSources;
+    expect(stops(svg, /<stop offset="([\d.]+)" stop-color="var\(--chase-logo-(\w+)\)"\/>/g)).toEqual(gradient);
+    expect(stops(tsx, /<stop\s+offset="([\d.]+)"\s+stopColor=\{[^}]*var\(--chase-logo-(\w+),[^}]*\}/g)).toEqual(
+      gradient,
+    );
+    expect(stops(tsx, /<stop\s+offset="([\d.]+)"\s+stopColor=\{[^}]*forcedPalette\.(\w+)\}/g)).toEqual(gradient);
+    expect(stops(ogGenerator, /<stop offset="([\d.]+)" stop-color="\$\{palette\.gradient(\w+)\}"\/>/g)).toEqual(
+      gradient,
+    );
+  });
+
   it("draw one shape, which the social cards repeat", () => {
     const [shape, ...others] = [...logoSources, ogGenerator].map((file) => [
       ...new Set([...readFileSync(join(root, file), "utf8").matchAll(/"(M[\dL ]+Z)"/g)].map((match) => match[1])),

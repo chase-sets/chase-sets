@@ -35,7 +35,7 @@ export const brandFoilOwners = Object.freeze({
 export function findBrandFoilUses({ repoRoot }) {
   const result = spawnSync(
     "git",
-    ["grep", "--no-color", "-z", "-n", "-o", "-i", "--text", "--full-name", "-E", "-e", pattern],
+    ["grep", "--no-color", "--no-column", "-z", "-n", "-o", "-i", "--text", "--full-name", "-E", "-e", pattern],
     gitListingOptions({ cwd: repoRoot, encoding: "utf8", windowsHide: true }),
   );
   if (result.error) throw result.error;
