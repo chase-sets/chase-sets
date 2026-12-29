@@ -11,6 +11,7 @@ const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts"
 const RATE_LIMIT_POLICY: &str = include_str!(
     "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
 );
+const PRODUCTS: &str = include_str!("../../../../contracts/product-selection/index.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
 const POLICY_RESOLVER: &str = include_str!("../../../platform-policy/resolver.ts");
@@ -34,6 +35,32 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // `Call::address`
+        (
+            part(
+                RATE_LIMIT,
+                "export function publicClientRequestKey(",
+                "\n}\n",
+            ),
+            0x717d_c838_f922_b84c,
+        ),
+        // `product_selection`
+        (
+            part(
+                PRODUCTS,
+                "export function getOrderedProductSelectionDimensions(",
+                "\n/** Whether a dimension is in play",
+            ),
+            0,
+        ),
+        (
+            part(
+                PRODUCTS,
+                "export function productSelectionEntriesToRecord(",
+                "\n/** Ready-to-render field description",
+            ),
+            0,
+        ),
         // `Acting::is_platform_admin`
         (
             part(

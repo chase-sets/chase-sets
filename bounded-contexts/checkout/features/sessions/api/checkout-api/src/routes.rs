@@ -4,16 +4,19 @@
 use crate::{
     NAME,
     attempts::{self, ANONYMOUS, ENTRY, SELL_LIST},
-    cart, offer_match, payments,
+    cart,
+    cart_attempt::Buyer,
+    cart_commands::{self, Way},
+    offer_match, payments,
     readiness::Decisions,
     sell_list,
     signals::{Actor, Signals},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount,
-    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit,
+    Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{self as store, Pool};
 use chase_sets_projection_runner::js;
 use http::{Method, StatusCode};
 use serde_json::json;
@@ -23,6 +26,16 @@ const CART: &str = "/api/marketplace/account/cart";
 const CART_READINESS: &str = "/api/marketplace/account/cart/readiness";
 const GUEST_CART: &str = "/api/marketplace/guest/cart";
 const GUEST_CART_READINESS: &str = "/api/marketplace/guest/cart/readiness";
+const CART_BULK: &str = "/api/marketplace/account/cart/bulk";
+const CART_COMMANDS: &str = "/api/marketplace/account/cart/commands";
+const CART_QUANTITY: &str = "/api/marketplace/account/cart/{lineId}/quantity";
+const CART_FULFILLMENT: &str = "/api/marketplace/account/cart/{lineId}/fulfillment";
+const CART_REMOVE: &str = "/api/marketplace/account/cart/{lineId}/remove";
+const GUEST_CART_BULK: &str = "/api/marketplace/guest/cart/bulk";
+const GUEST_CART_COMMANDS: &str = "/api/marketplace/guest/cart/commands";
+const GUEST_CART_QUANTITY: &str = "/api/marketplace/guest/cart/{lineId}/quantity";
+const GUEST_CART_FULFILLMENT: &str = "/api/marketplace/guest/cart/{lineId}/fulfillment";
+const GUEST_CART_REMOVE: &str = "/api/marketplace/guest/cart/{lineId}/remove";
 const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
@@ -40,6 +53,19 @@ const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 pub(crate) const SIGNED_OUT: &str = "Authentication required.";
 pub(crate) const NOT_A_SELLER: &str = "Sell List review requires a seller account.";
 pub(crate) const FORBIDDEN: &str = "Forbidden.";
+pub(crate) const TOO_OFTEN: &str =
+    "Too many anonymous Buy Cart requests. Wait a few minutes and try again.";
+/// Every way a guest's cart or list can grow, counted together under one rule.
+pub(crate) const CAPTURES: &str = "checkout.anonymous-rail-capture";
+pub(crate) const MOST_CAPTURES: Limit = Limit {
+    max: 30,
+    window_ms: 10 * 60 * 1_000,
+    disabled: false,
+};
+/// Who changes a cart that nobody signed in for: `createGuestCartContext`.
+pub(crate) const GUEST_TENANT: &str = "tnt_identity";
+pub(crate) const GUEST_USER: &str = "usr_guest_checkout";
+pub(crate) const GUEST_ACCOUNT: &str = "acc_guest_checkout";
 /// What a buyer without an account may do, who has a session all the same.
 pub(crate) const GUEST: &str = "guest-checkout.manage";
 /// The role of a buyer without an account.
@@ -84,7 +110,7 @@ const OF_CART: Waits = Waits::On(&[
     "checkout-seller-accounts-projection",
 ]);
 
-/// A request that asks with a body. It changes nothing, and waits for nothing.
+/// A request with a body, which waits for nothing.
 const fn asked(path: &'static str, access: Access, signed_out: Option<&'static str>) -> Rule {
     Rule {
         method: Method::POST,
@@ -120,6 +146,19 @@ pub static CONTEXT: Context = Context {
             asked(CART_READINESS, Access::SignedIn, Some(SIGNED_OUT)),
             guest(GUEST_CART, OF_CART),
             asked(GUEST_CART_READINESS, Access::Open, None),
+            asked(CART, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_BULK, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_COMMANDS, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_QUANTITY, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_FULFILLMENT, Access::SignedIn, Some(SIGNED_OUT)),
+            asked(CART_REMOVE, Access::SignedIn, Some(SIGNED_OUT)),
+            // Whoever is signed in is recorded as who changed it.
+            asked(GUEST_CART, Access::Optional, None),
+            asked(GUEST_CART_BULK, Access::Optional, None),
+            asked(GUEST_CART_COMMANDS, Access::Optional, None),
+            asked(GUEST_CART_QUANTITY, Access::Optional, None),
+            asked(GUEST_CART_FULFILLMENT, Access::Optional, None),
+            asked(GUEST_CART_REMOVE, Access::Optional, None),
             signed_in(
                 LIST,
                 Waits::On(&[
@@ -167,6 +206,8 @@ struct Routes {
     db: Pool,
     publishable_key: Option<String>,
     signals: Signals,
+    captures: Limiter,
+    limits: Arc<Limits>,
 }
 
 impl Routes {
@@ -175,6 +216,8 @@ impl Routes {
             db: hosted.database(NAME),
             publishable_key: hosted.setting(PUBLISHABLE_KEY).map(str::to_owned),
             signals: Signals::for_service(),
+            captures: Limiter::new(CAPTURES, MOST_CAPTURES),
+            limits: hosted.limits.clone(),
         }
     }
 }
@@ -202,6 +245,11 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let db = &self.db;
+        if rule.method == Method::POST
+            && let Some((way, is_guest)) = way(rule.path)
+        {
+            return self.changed(way, is_guest, call).await;
+        }
         match rule.path {
             GUEST_CART => return cart::guest(db, owner(&call, CART_OWNER)).await,
             GUEST_CART_READINESS => {
@@ -256,6 +304,56 @@ impl Routes {
         }
     }
 
+    /// `guestWriter` and `accountWriter`, and then the change itself.
+    async fn changed(&self, way: Way, is_guest: bool, call: Call) -> Result<Answer, Failed> {
+        let owner = if is_guest {
+            let Some(owner) = owner(&call, CART_OWNER) else {
+                return Ok(unnamed());
+            };
+            if [Way::Add, Way::AddMany, Way::Commands].contains(&way) {
+                let wait = self.captures.limited(&self.limits, &call.address()).await;
+                if let Some(seconds) = wait {
+                    let code = "anonymous_request_rate_limited";
+                    let refused = Answer::error(StatusCode::TOO_MANY_REQUESTS, code, TOO_OFTEN);
+                    return Ok(refused.retry_after(seconds));
+                }
+            }
+            owner
+        } else {
+            call.signed_in()?.account_id.clone()
+        };
+        let context = match &call.caller {
+            Some(caller) => store::Context {
+                tenant_id: caller.tenant_id.clone(),
+                performed_by_user_id: caller.user_id.clone(),
+                for_account_id: caller.account_id.clone(),
+                trace: call.trace.clone(),
+            },
+            None => store::Context {
+                tenant_id: GUEST_TENANT.into(),
+                performed_by_user_id: GUEST_USER.into(),
+                for_account_id: GUEST_ACCOUNT.into(),
+                trace: None,
+            },
+        };
+        let body = match call.body.read().await {
+            Ok(body) => cart_commands::body(&body),
+            Err(refused) => return Ok(refused),
+        };
+        let buyer = Buyer {
+            db: &self.db,
+            commits: &call.commits,
+            context: &context,
+            owner: &owner,
+            is_guest,
+        };
+        let line = match way {
+            Way::Count | Way::Choose | Way::Remove => call.params.get("lineId"),
+            _ => "",
+        };
+        buyer.change(way, &body, line).await
+    }
+
     /// Whether a cart can be checked out as its buyer has decided. A body nobody can read decides
     /// nothing.
     async fn judged(
@@ -274,6 +372,25 @@ impl Routes {
         self.signals.judged(&snapshot, actor);
         Ok(Answer::ok(json!({ "readiness": snapshot.body })))
     }
+}
+
+/// How a route changes a cart, and whether it is that of somebody without an account.
+fn way(path: &str) -> Option<(Way, bool)> {
+    Some(match path {
+        CART => (Way::Add, false),
+        CART_BULK => (Way::AddMany, false),
+        CART_COMMANDS => (Way::Commands, false),
+        CART_QUANTITY => (Way::Count, false),
+        CART_FULFILLMENT => (Way::Choose, false),
+        CART_REMOVE => (Way::Remove, false),
+        GUEST_CART => (Way::Add, true),
+        GUEST_CART_BULK => (Way::AddMany, true),
+        GUEST_CART_COMMANDS => (Way::Commands, true),
+        GUEST_CART_QUANTITY => (Way::Count, true),
+        GUEST_CART_FULFILLMENT => (Way::Choose, true),
+        GUEST_CART_REMOVE => (Way::Remove, true),
+        _ => return None,
+    })
 }
 
 /// What somebody without an account is told who does not say whose cart or list it is.

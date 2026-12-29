@@ -5,6 +5,9 @@
 
 mod attempts;
 mod cart;
+mod cart_attempt;
+mod cart_commands;
+mod cart_state;
 #[cfg(test)]
 mod incumbent_tests;
 mod offer_match;

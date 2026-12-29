@@ -2,13 +2,17 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, attempts, cart, offer_match, payments, readiness, routes, sell_list};
+use crate::{
+    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_state, offer_match, payments,
+    readiness, routes, sell_list,
+};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 const API: &str = include_str!("../../../../../api.ts");
+const COMMON: &str = include_str!("../../../../../support/runtime-support/common.ts");
 const GUARD: &str = include_str!("../../../../../support/request-support/checkout-route-guard.ts");
 const SESSION_ROUTES: &str = include_str!("../../route.ts");
 const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
@@ -435,6 +439,96 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x8892_52e1_3969_c7b0,
         ),
+        (
+            CART_ROUTES,
+            "function parseVersionSelection(",
+            "\nfunction countCartItems(",
+            0x5104_25f0_6b26_22d5,
+        ),
+        (
+            CART_ROUTES,
+            "function anonymousCartLimitExceededResponse(",
+            "\nexport function createAccountCartRoutes(",
+            0x6c25_1753_2293_9637,
+        ),
+        (
+            CART_ROUTES,
+            "/** Resolves the signed-in writer",
+            "\n  return app;",
+            0x73f7_2bf6_0dd2_51ba,
+        ),
+        (
+            CART_ROUTES,
+            "/**\n   * Resolves the anonymous writer.",
+            "\n  app.post(\"/cart/merge-to-account\"",
+            0xc409_7757_4ac2_3b96,
+        ),
+        (
+            CART_RUNTIME,
+            "async function resolveLineSourceOwnerKey(",
+            "\n  }\n",
+            0x0a25_8097_d5c5_436a,
+        ),
+        (
+            CART_DOMAIN,
+            "function requireCartLine(",
+            "\nexport type CheckoutCartSourceStanding",
+            0x1eae_dff8_e196_5a2d,
+        ),
+        (
+            CART_DOMAIN,
+            "function normalizeFulfillmentMode(",
+            "\nfunction normalizeOptionalPriceAmount(",
+            0xd042_4504_cb92_6528,
+        ),
+        (
+            CART_DOMAIN,
+            "function assertCartLineIsNotOwnListing(",
+            "\n    case \"CheckoutCart\"",
+            0x8e5c_6169_5f11_1ffe,
+        ),
+        (
+            COMMON,
+            "export function normalizeVersionSelection(",
+            "\nexport function normalizeShippingOption(",
+            0x4c5d_f79e_879d_8c21,
+        ),
+        (
+            GUARD,
+            "export function createAnonymousRailCaptureRateLimiter(",
+            "\nexport function createCheckoutAccessGuard(",
+            0x9760_ea7c_46e4_fffb,
+        ),
+        (
+            ATTEMPTS,
+            "function canonicalJson(",
+            "\nconst HEX_DIGEST",
+            0xc60c_5f7a_add6_a0ff,
+        ),
+        (
+            CART_ATTEMPTS,
+            "function assertAttemptRequest(",
+            "\n  async function getCatalogItemSnapshot(",
+            0xb446_450b_90a8_8bec,
+        ),
+        (
+            CART_ATTEMPTS,
+            "async function decideBatch(",
+            "\n  function baseResult(",
+            0xdbbe_6823_81e8_62ce,
+        ),
+        (
+            CART_ATTEMPTS,
+            "function appendAll(",
+            "\n  /**\n   * The owner lookup",
+            0x14cb_d249_6a65_8b97,
+        ),
+        (
+            HISTORY,
+            "/** The attempt event appended beside the cart events;",
+            "",
+            0xb835_1f2a_463d_2fa2,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -507,6 +601,13 @@ fn a_read_asks_the_same_of_the_database() {
             "{function}"
         );
     }
+    let asked = part(
+        CART_ATTEMPTS,
+        "async function getCatalogItemSnapshot(",
+        "\n  }\n",
+    );
+    let asked = squeezed(asked.split('`').nth(1).unwrap());
+    assert_eq!(squeezed(cart_attempt::ITEM), asked);
     let asked = squeezed(offer_match::MATCH);
     for from in [
         "const offerMatchSelectSql",
@@ -563,6 +664,16 @@ fn an_attempt_is_named_in_the_same_words() {
             "CHECKOUT_COMMAND_ATTEMPT_COMPLETED",
             format!("\"{}\"", attempts::COMPLETED),
         ),
+        (
+            ATTEMPTS,
+            "CHECKOUT_CART_ATTEMPT_CART_TARGET",
+            format!("\"{}\"", attempts::CART_TARGET),
+        ),
+        (
+            CART_ATTEMPTS,
+            "CHECKOUT_CART_ATTEMPT_MAX_REDECISIONS",
+            cart_attempt::DECIDED_AGAIN.to_string(),
+        ),
     ] {
         let line = format!("export const {name} = {value};");
         assert_eq!(source.matches(&line).count(), 1, "{name}");
@@ -590,7 +701,7 @@ fn a_cart_is_told_in_the_same_words() {
         ),
         (
             CART_QUERIES,
-            format!("ownerKey.startsWith(\"{}\")", cart::ACCOUNT),
+            format!("ownerKey.startsWith(\"{}\")", cart_state::ACCOUNT),
         ),
         (
             CART_RUNTIME,
@@ -606,6 +717,37 @@ fn a_cart_is_told_in_the_same_words() {
         (
             CART_SIGNALS,
             format!("actor?.roleKey === \"{}\"", routes::GUEST_BUYER),
+        ),
+        (
+            CART_ROUTES,
+            format!(
+                "const MAX_ANONYMOUS_CART_LINES = {};",
+                cart_commands::MOST_GUEST_LINES
+            ),
+        ),
+        (
+            CART_ROUTES,
+            format!("performedByUserId: \"{}\"", routes::GUEST_USER),
+        ),
+        (
+            CART_ROUTES,
+            format!("forAccountId: \"{}\"", routes::GUEST_ACCOUNT),
+        ),
+        (GUARD, format!("tenantId: \"{}\"", routes::GUEST_TENANT)),
+        (
+            GUARD,
+            format!("RATE_LIMIT_SURFACE = \"{}\";", routes::CAPTURES),
+        ),
+        (
+            GUARD,
+            format!("RATE_LIMIT_MAX = {};", routes::MOST_CAPTURES.max),
+        ),
+        (
+            GUARD,
+            format!(
+                "RATE_LIMIT_WINDOW_MS = {} * 60 * 1000;",
+                routes::MOST_CAPTURES.window_ms / 60_000
+            ),
         ),
     ] {
         let source = source.replace('\r', "");
@@ -626,10 +768,14 @@ const NOT_HERE: [&str; 6] = [
     "/api/marketplace/guest/sell-list/offer-reviews",
 ];
 
-/// The paths a function registers a `GET` for under a mount, with its parameters as a rule writes
+/// It takes one cart into another line by line, over two streams.
+const NOT_CHANGED_HERE: &str = "/api/marketplace/guest/cart/merge-to-account";
+
+/// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split(".get(\"/").skip(1);
+fn paths(method: &str, under: &str, code: &str) -> Vec<String> {
+    let begin = format!("app.{method}(\"/");
+    let registered = code.split(&begin).skip(1);
     registered
         .map(|rest| {
             let (path, _) = rest.split_once('"').unwrap();
@@ -681,7 +827,7 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
     let mut offered = Vec::new();
     for (under, name, source) in sources {
         let code = part(source, &format!("export function {name}("), "\n}\n");
-        offered.extend(reads(under, &code));
+        offered.extend(paths("get", under, &code));
     }
     offered.sort_unstable();
     let of = |method: Method| {
@@ -691,10 +837,20 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
     let mut here: Vec<&str> = of(Method::GET).chain(NOT_HERE).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
-    // A cart is judged with a body, which changes nothing.
-    let judged = ["/account", "/guest"].map(|under| format!("{BASE}{under}/cart/readiness"));
-    assert_eq!(of(Method::POST).collect::<Vec<_>>(), judged);
-    assert_eq!(CONTEXT.mount.rules.len(), of(Method::GET).count() + 2);
+    let mut offered = Vec::new();
+    for (under, name, source) in sources
+        .iter()
+        .filter(|(_, _, source)| *source == CART_ROUTES)
+    {
+        let code = part(source, &format!("export function {name}("), "\n}\n");
+        offered.extend(paths("post", under, &code));
+    }
+    offered.sort_unstable();
+    let mut here: Vec<&str> = of(Method::POST).chain([NOT_CHANGED_HERE]).collect();
+    here.sort_unstable();
+    assert_eq!(here, offered);
+    let count = of(Method::GET).count() + of(Method::POST).count();
+    assert_eq!(CONTEXT.mount.rules.len(), count);
 }
 
 fn json(text: &str) -> Value {
@@ -808,6 +964,16 @@ fn a_caller_reads_the_same_words() {
     );
     said("cart.api.route.forbidden", routes::FORBIDDEN);
     said("cart.api.route.request.failed", attempts::INVALID);
+    for (key, told) in [
+        ("anonymous.cart.limit.exceeded", cart_commands::FULL),
+        ("anonymous.request.rate.limited", routes::TOO_OFTEN),
+        ("attempt.ambiguous", cart_commands::AMBIGUOUS),
+        ("attempt.conflict", cart_commands::CONFLICT),
+        ("cart.changed", cart_commands::CHANGED),
+        ("request.failed", cart_commands::FAILED),
+    ] {
+        said(&format!("cart.api.route.{key}"), told);
+    }
     said(
         "sellList.api.route.sell.list.review.requires.seller.account",
         routes::NOT_A_SELLER,

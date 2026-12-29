@@ -2,7 +2,7 @@
 
 use crate::{
     NAME,
-    addresses::{self, Addresses},
+    addresses::Addresses,
     campaign, promo, standing,
     waitlist::{self, Count},
     waves,
@@ -168,7 +168,7 @@ impl Routes {
             _ if matches!(rule.waits, Waits::None) => self.change(rule, call).await,
             COUNT => self.count.read(db).await,
             STANDING => {
-                if self.addresses.is_over(&addresses::of(&call)) {
+                if self.addresses.is_over(&call.address()) {
                     return Ok(Answer::error(
                         StatusCode::TOO_MANY_REQUESTS,
                         "rate_limited",

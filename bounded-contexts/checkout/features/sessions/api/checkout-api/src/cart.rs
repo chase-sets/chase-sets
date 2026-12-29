@@ -5,7 +5,9 @@
 //! claims only says where to look.
 
 use crate::{
-    Row, listed_options,
+    Row,
+    cart_state::{State, is_account},
+    listed_options,
     readiness::{self, Chosen, Decisions, Line, Listing, Snapshot, Union, is_currency, price},
     text, whole,
 };
@@ -16,7 +18,8 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Pool, Stored, read_stream};
 use chase_sets_projection_runner::js;
 use http::{HeaderValue, header};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// `CART_SELLER_OPTIONS_PER_LINE_LIMIT`
 pub(crate) const MOST_LISTINGS: i64 = 25;
@@ -172,7 +175,6 @@ LEFT JOIN LATERAL (
 ORDER BY line.owner_output_group ASC, line.updated_at DESC, line.line_id ASC";
 
 /// Only an account has claims.
-pub(crate) const ACCOUNT: &str = "acc_";
 pub(crate) const STREAM: &str = "checkout.cart-";
 
 /// The lines of a cart, and the cart before signing in that is among them.
@@ -185,7 +187,7 @@ struct Cart {
 impl Cart {
     /// `readAuthorizedCartLines`
     async fn read(db: &Pool, owner: &str, presented: Option<String>) -> Result<Self, Failed> {
-        let (claimed, presented, is_readable) = if owner.starts_with(ACCOUNT) {
+        let (claimed, presented, is_readable) = if is_account(owner) {
             let (claimed, presented) = sources(db, owner, presented).await?;
             (claimed, presented, true)
         } else {
@@ -221,25 +223,49 @@ async fn sources(
     account: &str,
     presented: Option<String>,
 ) -> Result<(Vec<String>, Option<String>), Failed> {
+    let candidates = claimed(db, account).await?;
     let mut claimed = Vec::new();
     let mut is_open = false;
-    let rows = all(db, CLAIMED, &[Bind::Text(account)]).await?;
     let mut has_claimed = false;
-    for row in &rows {
-        let cart = text(row, "source_owner_key")?;
-        let standing = standing(db, cart, account).await;
-        if standing == Standing::Claimed {
-            claimed.push(cart.to_owned());
-        }
-        if presented.as_deref() == Some(cart) {
+    for cart in candidates {
+        let standing = standing(db, &cart, account).await;
+        if presented.as_deref() == Some(cart.as_str()) {
             has_claimed = true;
             is_open = standing != Standing::Closed;
+        }
+        if standing == Standing::Claimed {
+            claimed.push(cart);
         }
     }
     if let Some(cart) = presented.as_deref().filter(|_| !has_claimed) {
         is_open = standing(db, cart, account).await != Standing::Closed;
     }
     Ok((claimed, presented.filter(|_| is_open)))
+}
+
+/// `listClaimedCartOwnerKeys`: the carts an account may have claimed. It only says where to look.
+pub(crate) async fn claimed(db: &Pool, owner: &str) -> Result<Vec<String>, Failed> {
+    if !is_account(owner) {
+        return Ok(Vec::new());
+    }
+    let rows = all(db, CLAIMED, &[Bind::Text(owner)]).await?;
+    let carts = rows.iter().map(|row| text(row, "source_owner_key"));
+    carts.map(|cart| cart.map(str::to_owned)).collect()
+}
+
+/// `resolveLineSourceOwnerKey`: the cart each line is in that an account sees. Somebody without one
+/// has the lines of one cart.
+pub(crate) async fn holders(db: &Pool, owner: &str) -> Result<HashMap<String, String>, Failed> {
+    if !is_account(owner) {
+        return Ok(HashMap::new());
+    }
+    let claimed = claimed(db, owner).await?;
+    let rows = lines_of(db, owner, None, &claimed).await?;
+    let holder = |row: &Row| {
+        let holder = text(row, "buyer_account_id")?;
+        Ok((text(row, "line_id")?.to_owned(), holder.to_owned()))
+    };
+    rows.iter().map(holder).collect()
 }
 
 /// How a cart stands to somebody who asks for it.
@@ -260,107 +286,31 @@ async fn standing(db: &Pool, cart: &str, asking: &str) -> Standing {
         let stream = format!("{STREAM}{cart}");
         read_stream(&mut db, &stream, usize::MAX).await.ok()
     };
-    match history.await.as_deref().and_then(claimant) {
-        None => Standing::Closed,
-        Some(None) => Standing::Unclaimed,
-        Some(Some(account)) if account == asking => Standing::Claimed,
-        Some(Some(_)) => Standing::Closed,
-    }
-}
-
-/// Who has claimed a cart, from its whole history: `evolveCheckoutCart`, as far as that. None for a
-/// history that cannot be read.
-fn claimant(history: &[Stored]) -> Option<Option<&str>> {
-    let mut claimant = None;
-    let mut lines: Vec<&str> = Vec::new();
-    for event in history {
-        let data = event.payload.as_object()?;
-        let line = || data.get("lineId").and_then(Value::as_str);
-        match event.kind.as_str() {
-            "checkout.cart.line-added" => {
-                for name in PICTURE.into_iter().chain(LOCK) {
-                    optional(data, name)?;
-                }
-                chosen(data)?;
-                lines.push(line().unwrap_or_default());
-            }
-            "checkout.cart.line-fulfillment-set" => {
-                if lines.contains(&line().unwrap_or_default()) {
-                    chosen(data)?;
-                }
-            }
-            "checkout.cart.line-removed" => {
-                let removed = line().unwrap_or_default();
-                lines.retain(|line| *line != removed);
-            }
-            "checkout.cart.checked-out" => lines.clear(),
-            "checkout.cart.line-quantity-set" => {}
-            "checkout.cart.claimed-by-account" => {
-                claimant = Some(data.get("accountId")?.as_str()?);
-            }
-            _ => return None,
-        }
-    }
-    Some(claimant)
-}
-
-const PICTURE: [&str; 4] = [
-    "itemImageSrcSet",
-    "itemImageLoadingUrl",
-    "itemImageLoadingAlt",
-    "itemImageLoadingSrcSet",
-];
-const LOCK: [&str; 2] = ["lockedListingId", "sellerPreferenceId"];
-
-/// `normalizeOptionalText`, which takes a text or nothing. None for anything else.
-fn optional<'a>(data: &'a Map<String, Value>, name: &str) -> Option<Option<&'a str>> {
-    match data.get(name) {
-        None | Some(Value::Null) => Some(None),
-        Some(value) => {
-            let text = js::trim(value.as_str()?);
-            Some((!text.is_empty()).then_some(text))
-        }
-    }
-}
-
-/// `normalizeSelectedListingSnapshot`: None where it refuses what an event says of the Listing that
-/// was chosen.
-fn chosen(data: &Map<String, Value>) -> Option<()> {
-    let said = match data.get("selectedListingSnapshot") {
-        None | Some(Value::Null) => return Some(()),
-        Some(said) => said.as_object()?,
+    let Some(cart) = history.await.as_deref().and_then(State::of) else {
+        return Standing::Closed;
     };
-    let listing = optional(said, "listingId")??;
-    if optional(data, "lockedListingId")? != Some(listing) {
-        return None;
+    match cart.claimed_by {
+        None => Standing::Unclaimed,
+        Some(account) if account == asking => Standing::Claimed,
+        Some(_) => Standing::Closed,
     }
-    let amount = match optional(said, "priceAmount")? {
-        Some(amount) => Some(cents(amount).filter(|cents| *cents > 0)?),
-        None => None,
-    };
-    let currency = optional(said, "priceCurrencyCode")?.map(str::to_uppercase);
-    if amount.is_some() != currency.is_some() || currency.is_some_and(|code| !is_currency(&code)) {
-        return None;
-    }
-    let version = said.get("listingStreamVersion").and_then(Value::as_f64);
-    if amount.is_some() && !version.is_some_and(|version| version > 0.0 && version.fract() == 0.0) {
-        return None;
-    }
-    for name in ["sellerAccountId", "sellerDisplayName", "sellerSlug"] {
-        optional(said, name)?;
-    }
-    // One that is named and empty is refused, and one that is not named has a usual name.
-    let is_named = said.get("source").is_some_and(|source| !source.is_null());
-    (!is_named || optional(said, "source")?.is_some()).then_some(())
 }
 
-/// `tryMoneyToCents`
-fn cents(amount: &str) -> Option<i64> {
-    chase_sets_api_mounts::money::cents(amount).filter(|_| !amount.starts_with('-'))
+async fn lines(
+    db: &Pool,
+    owner: &str,
+    presented: Option<&str>,
+    claimed: &[String],
+) -> Result<Vec<Row>, Failed> {
+    let mut lines = lines_of(db, owner, presented, claimed).await?;
+    for line in &mut lines {
+        mapped(line)?;
+    }
+    Ok(lines)
 }
 
 /// `resolveCartLines`
-async fn lines(
+async fn lines_of(
     db: &Pool,
     owner: &str,
     presented: Option<&str>,
@@ -373,11 +323,7 @@ async fn lines(
         Bind::Whole(MOST_LISTINGS),
         Bind::Texts(&claimed),
     ];
-    let mut lines = all(db, LINES, &binds).await?;
-    for line in &mut lines {
-        mapped(line)?;
-    }
-    Ok(lines)
+    all(db, LINES, &binds).await
 }
 
 /// The columns of a line that are a text or nothing.
@@ -572,6 +518,11 @@ mod tests {
         told.iter().enumerate().map(stored).collect()
     }
 
+    /// None where the history cannot be read, and Some(None) where nobody has claimed the cart.
+    fn claimant(history: &[Stored]) -> Option<Option<String>> {
+        State::of(history).map(|cart| cart.claimed_by)
+    }
+
     #[test]
     fn a_cart_stays_with_who_claimed_it() {
         let added = ("line-added", json!({ "lineId": "cli_1" }));
@@ -584,7 +535,10 @@ mod tests {
             (vec![("merged", json!({}))], None),
             (vec![("claimed-by-account", json!({}))], None),
         ] {
-            assert_eq!(claimant(&events(&told)), claimant_of);
+            assert_eq!(
+                claimant(&events(&told)),
+                claimant_of.map(|of: Option<&str>| of.map(str::to_owned))
+            );
         }
     }
 

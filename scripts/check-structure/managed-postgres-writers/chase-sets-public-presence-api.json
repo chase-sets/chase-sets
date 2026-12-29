@@ -4,13 +4,13 @@
   "manifest": "a0f786c247c431f808bf25fd26336981d8bae0f7278490ec5068bb796de958fe",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/addresses.rs": "b2d617f511b54f82f9a5a5333b4a8bf7913f172ec7e8d79c1caf992aa895183b",
+    "src/addresses.rs": "bb4db0c691d594c5db5cbbb7cf7465bf0b296849a052994e0c79a888597d86da",
     "src/campaign.rs": "97039518ea91ae71498d767b40ed9eee5dacf7fa5832a80de64d957add9fe2e8",
-    "src/incumbent_tests.rs": "3dddd0a9eb67c79e028b22c60b3cb5bb901e87b418c0e93bfb3c25feb7105c9b",
+    "src/incumbent_tests.rs": "2dfc37de3e18a387088393a6cec72f1281698ee87b702a3a72463a1633a038ec",
     "src/lib.rs": "968ebf1c0fce51a19e296142beac187e3d7a6a970a482cc5e8ba90a4247a53cd",
     "src/message.rs": "2486412458961f901fb235953beaea9e31a204af1e2e9046adbb59dffbc6b63b",
     "src/promo.rs": "ed6ad803dcade840aa684f84ba94c32c8f35e802fbd20392c37861f0d9681b76",
-    "src/routes.rs": "4f8a302a81dd02a5947305464d40907dbf022742a9fcab9471b3db83127d5e31",
+    "src/routes.rs": "048f47f3127e4f80ecc13ba8ea4d643bcd56030672944bbf65fd46f9c99e2b0a",
     "src/standing.rs": "2f5c00303e021216087122247db8bf60cc98585d306e7666434cd59f0cf47a62",
     "src/waitlist.rs": "6753e6b6ee29dab239bc8048131f234a1f01ef36e240cbad17774955ab365728",
     "src/waves.rs": "0a66595fc9c4096edd8346e5496b30e33edf8c9d6bee9586ea509c2534fda25d"
