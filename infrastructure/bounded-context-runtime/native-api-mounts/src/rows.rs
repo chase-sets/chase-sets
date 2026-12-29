@@ -12,16 +12,21 @@ pub const PAST_EVERY_ROW: f64 = i64::MAX as f64;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Bind<'a> {
     Text(&'a str),
+    /// A text, or none.
+    Maybe(Option<&'a str>),
     Texts(&'a [&'a str]),
     Whole(i64),
+    Flag(bool),
 }
 
 impl<'a> Bind<'a> {
     fn param(&'a self) -> Param<'a> {
         match self {
             Self::Text(text) => (text as &(dyn ToSql + Sync), Type::TEXT),
+            Self::Maybe(text) => (text, Type::TEXT),
             Self::Texts(texts) => (texts, Type::TEXT_ARRAY),
             Self::Whole(number) => (number, Type::INT8),
+            Self::Flag(flag) => (flag, Type::BOOL),
         }
     }
 

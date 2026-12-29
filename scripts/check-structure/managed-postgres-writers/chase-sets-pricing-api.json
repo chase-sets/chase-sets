@@ -1,0 +1,33 @@
+{
+  "dir": "bounded-contexts/pricing/features/repricing-policies/api/pricing-api",
+  "holds": "The native Pricing routes read uploads of prices, what a seller's repricing needs from them, how many prices a day has changed, a seller's policies and what one can be made of, their dry runs, what a seller is recommended, what a product is sold and asked for, and the platform policies these follow.",
+  "manifest": "9d5c09f27a5bab93569c7a6acac0e28f41bbfa60c0cb03dfdb4bbe25811dd05c",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-pricing-repricing-round-inputs",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/activity.rs": "b069bc5a03cb9c4b3cb87feca74242caedc5229b8d0aa612c90a2b3b4dd9a4b5",
+    "src/attention.rs": "839e59fe63b13cd028d2c0a2ff5eb3f264a4997c7d1b0e0c47a63497bda08b87",
+    "src/authoring.rs": "d52b3e851440714f1744536bcbb59b56ae7f2743d2973fdd282fa8dfb628ed8f",
+    "src/budget.rs": "d0b7975d2d969a79a9e3bbb0283e7593574400c6b29eb77d53e6277f0132cad3",
+    "src/bulk.rs": "aa4529d7554662650ee189f82f9cdcb981488897db554c0179b6b9ff643c43f5",
+    "src/categories.rs": "b7da0d2a8c80511fde605958c0b47d408233475a3f1cd740b527c568922a3459",
+    "src/configuration.rs": "c76e652db12fd422855494ec14c9602b1d9abe8e43213dc48ceddb0d0289e2df",
+    "src/dry_runs.rs": "4c249a0e8f3521ba1c3f446998e68c20d674a36f08da9cb698f840678ad9997d",
+    "src/history.rs": "f8a40deec8dc7fe012b3f43530a679cb521b952e6da5be58e764bde955ec07d2",
+    "src/incumbent_tests.rs": "5333791f7e488cdf3715d3d7b6c6f1ce0a5f03aaa9da0d469fe76acbb9ef0a19",
+    "src/lib.rs": "bec8d2c7bfd6a5af4cdae5963fbc9cbbc369a6183a3ba7ba092ea62dc30b624a",
+    "src/market.rs": "8b7f62862711ada2f33baaa0d26e72890c7c96c184da4ad0d9380c3fda13c370",
+    "src/market_pages.rs": "ee0f04cdea7943caa5a8e0d097a463bf1d6341098b54f6f83214c1cb171be2dd",
+    "src/policies.rs": "605d4419d60e31f3b6f189b70d83aad5a8684ac451c986b1ab9ced989b060f63",
+    "src/policy.rs": "d98e489b0b0a4da25aec717dd82c9ad82c723483947d67148f8f6e717278a7ae",
+    "src/recommendations.rs": "d77c9130ba36583ef68eabc516de28453440dae5fae8d09866fe7625b66cc59e",
+    "src/routes.rs": "dc2866a70af39e6c049f035054de6c01ed0d29238c7a628ba6a5eab113f8b51b",
+    "src/rules.rs": "9120baf9ce4bb05fa45a24c5e82a75e47ab173c71c21b665d287ca102fc7746d",
+    "src/shipping_terms.rs": "1b7436329c5408c5a00bfaddd6ed2498b8ce2d7a83c469c9eb61ce1cacf8b7f2",
+    "src/suggestion.rs": "e5ba1866835a4ba7a29a59872450101b87eba6bb137eb3a077cbb98828b894ed"
+  }
+}
