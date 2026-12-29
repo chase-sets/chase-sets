@@ -111,7 +111,7 @@ const ids = [];
   ids.push(second);
   await changes.getByText(/Changed Catalog Items/).waitFor({ timeout: 30_000 });
   check(
-    /^Changed Catalog Items: \d+$/.test((await changes.locator("span").textContent()) ?? ""),
+    /^Changed Catalog Items: \d+$/.test((await changes.locator("strong").textContent()) ?? ""),
     "the bar counts the change",
   );
   check((await page.locator("#catalog-rows tbody tr").count()) === 1, "the rows did not move under the user");
