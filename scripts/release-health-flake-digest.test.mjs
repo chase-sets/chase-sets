@@ -737,6 +737,43 @@ describe("release health flake digest", () => {
     }
   });
 
+  it.each([
+    ["takes the later state of a run that moved on while the runs were read", "later", "complete"],
+    ["refuses a week that lost a run it had already seen", "lost", "unknown"],
+    ["refuses a week that answers a run's earlier attempt", "earlier", "unknown"],
+  ])("%s", async (_name, answer, status) => {
+    const { current } = buildDigestWindows(CHECKED_AT, 7);
+    const midpoint = "2026-07-04T12:00:00.000Z";
+    const inProgress = { ...run(1_100, 2, null, "Platform PR", "2026-07-07T00:00:00.000Z"), status: "in_progress" };
+    const answers = {
+      later: { ...inProgress, run_attempt: 3, status: "completed", conclusion: "success", updated_at: CHECKED_AT },
+      lost: run(1_101),
+      earlier: { ...inProgress, run_attempt: 1, status: "completed", conclusion: "failure" },
+    };
+    const older = Array.from({ length: 600 }, (_, index) =>
+      run(index + 1, 1, "success", "Platform PR", "2026-07-03T00:00:00.000Z"),
+    );
+    const newer = Array.from({ length: 499 }, (_, index) => run(index + 601));
+    newer.push(answers[answer]);
+    const fetchImpl = async (input) => {
+      const url = new URL(input);
+      if (url.pathname === "/search/issues")
+        return jsonResponse({ total_count: 0, incomplete_results: false, items: [] });
+      const created = url.searchParams.get("created");
+      if (created === `${current.start}..${current.end}`)
+        return jsonResponse({ total_count: 1_100, workflow_runs: [inProgress] });
+      if (created === `${current.start}..${midpoint}`) return pagedRuns(url, older);
+      if (created === `${midpoint}..${current.end}`) return pagedRuns(url, newer);
+      return jsonResponse({ total_count: 0, workflow_runs: [] });
+    };
+    const digest = await collectReleaseHealthFlakeDigest(collectorOptions(fetchImpl));
+    expect(digest.collection.status, JSON.stringify(digest.collection.reasons)).toBe(status);
+    expect(digest.collection.reasons).toEqual(
+      status === "complete" ? [] : ["actions-current:moving-snapshot-sample:1100"],
+    );
+    if (status === "complete") expect(digest).toMatchObject({ retryCount: 2, flakyFailureCount: 2 });
+  });
+
   it("accepts a run created inside the window that finishes after the window ends", async () => {
     const digest = await collectReleaseHealthFlakeDigest(
       collectorOptions(

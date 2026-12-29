@@ -1693,7 +1693,7 @@ async function writeOutputs(options, result) {
   }
 }
 
-async function main(argv, env = process.env) {
+export async function main(argv, env = process.env) {
   const options = parseMergeGroupFailureSignaturesArgs(argv, env);
   try {
     const result = await collectMergeGroupFailureSignatures(options);

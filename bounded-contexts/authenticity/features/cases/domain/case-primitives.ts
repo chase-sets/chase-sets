@@ -1,5 +1,5 @@
 import type { AccountId, OrderId, TypedUlid } from "@chase-sets/primitives/typed-ids";
-
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 export type AuthenticityCaseId = TypedUlid<"case">;
 
 export const authenticityCaseStatuses = [
@@ -79,7 +79,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new AuthenticityDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new AuthenticityDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeLabel(value: string): string {

@@ -333,7 +333,7 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0xcf4b_4f02_fe70_93b1,
         ),
-        (common, "", "", 0x75fd_8fd1_6c9d_d4ac),
+        (common, "", "", 0x3bff_d886_2bdc_1050),
         (
             domain,
             "function normalizeOrderLines",

@@ -1,5 +1,6 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -8,7 +9,7 @@ function assert(condition: unknown, message: string): asserts condition {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 export type ProductAlertMarketSide = "listing" | "offer";

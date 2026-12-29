@@ -206,7 +206,7 @@ fn the_rules_are_the_incumbent_text() {
         (
             holding,
             "async function consumeInventoryHoldAtomically(",
-            "/** Fixed words only",
+            "/** Fixed words, or a refusal",
             0xfe61_52ce_b1c4_c99a,
         ),
         (
@@ -335,7 +335,7 @@ fn the_rules_are_the_incumbent_text() {
             common,
             "export function assert(",
             "export function ensureNonNegativeInteger(",
-            0x8119_08a2_d72e_f1a1,
+            0xee4f_b64a_b19b_f7bf,
         ),
     ];
     let changed: Vec<_> = pins

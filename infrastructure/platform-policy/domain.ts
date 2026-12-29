@@ -1,5 +1,6 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core/domain";
 import type { JsonValue } from "@chase-sets/primitives/json";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 /**
  * Generic policy-document aggregate shared by every context that adopts the
@@ -25,7 +26,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new PlatformPolicyDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new PlatformPolicyDomainError(unhandledVariantMessage(value));
 }
 
 export type PolicyDocumentState = Readonly<{
