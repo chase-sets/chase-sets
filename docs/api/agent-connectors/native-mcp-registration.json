@@ -1444,8 +1444,7 @@
               "lost",
               "found",
               "correction",
-              "intake",
-              "return-restocked"
+              "intake"
             ]
           },
           "note": {

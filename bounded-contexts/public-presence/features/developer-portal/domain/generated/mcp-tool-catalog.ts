@@ -3280,7 +3280,7 @@ export const mcpToolCatalog = [
         reasonCode: {
           type: "string",
           description: "Typed reason for the stock adjustment.",
-          enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake", "return-restocked"],
+          enum: ["sold-offline", "damaged", "lost", "found", "correction", "intake"],
         },
         note: {
           type: "string",

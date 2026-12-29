@@ -255,6 +255,15 @@ fn entries_give_up_no_more_than_they_have_free() {
     assert_eq!(short(&two, -4), Some(Short::Held(2)));
     assert_eq!(short(&two, -6), Some(Short::BelowZero));
     assert_eq!(short(&[of(1, 2)], 0), None);
+    let most = [of(plan::MOST, 1)];
+    assert_eq!(short(&most, 1), Some(Short::Above));
+    assert_eq!(short(&[of(plan::MOST - 1, 0)], 1), None);
+    // It has more than an item can, and can still be brought down.
+    assert_eq!(short(&[of(plan::MOST + 5, 0)], -1), None);
+    assert_eq!(
+        short(&[of(plan::MOST, plan::MOST + 2)], 1),
+        Some(Short::Held(plan::MOST as i128 + 2))
+    );
     assert_eq!(short(&[], 0), None);
 }
 
@@ -336,6 +345,8 @@ fn a_refusal_reads_as_the_incumbents() {
     for fixed in [
         insufficient(Mode::Replace, &Short::BelowZero),
         insufficient(Mode::Add, &Short::BelowZero),
+        insufficient(Mode::Add, &Short::Above),
+        insufficient(Mode::Replace, &Short::Above),
         plan::UNREADABLE.to_owned(),
         plan::NOTHING_ADDED.to_owned(),
         plans(&[row(2, 4)], &[entry("a", 1), entry("b", 2)]).remove(0),

@@ -317,8 +317,8 @@ fn Act<'a>(
     }
 }
 
-/// Whether the account can ship what it sells, and the form that changes it. Before an admin first
-/// turns shipping on there is one thing to do; after that each label choice is changed by itself.
+/// Whether the account can ship what it sells, and the form that changes it. Before shipping is first
+/// turned on there is one thing to do; after that each label choice is changed by itself.
 #[component(css = AccountPage)]
 fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Shipping>, reason: &'a str) -> impl Render {
     let f = HubForm::FIELDS;
@@ -337,6 +337,9 @@ fn ShippingCard<'a>(p: Pilot, id: &'a str, closed: bool, shipping: Option<&'a Sh
                             if !closed && shipping.support.is_none() { {" "}{p.access_shipping_no_setup_start()} }
                         </p>
                     },
+                    Some(_) if !closed && shipping.support.is_none() => {
+                        <p>{p.access_shipping_waiting_start()}</p>
+                    }
                     Some(saved) if !closed && !shipping.is_on(saved) => {
                         <p class={(Callout::WARNING, CalloutApart {})}>{p.access_shipping_waiting()}</p>
                     }

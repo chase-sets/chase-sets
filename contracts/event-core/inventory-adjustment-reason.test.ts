@@ -41,9 +41,9 @@ describe("inventory adjustment reason contract", () => {
       "found",
       "correction",
       "intake",
-      "return-restocked",
     ]);
     expect(isInventoryCallerSelectableAdjustmentReason("sold-external-channel")).toBe(false);
+    expect(isInventoryCallerSelectableAdjustmentReason("return-restocked")).toBe(false);
   });
 
   it.each(["written-off", "sale-consumed", "unknown"])("rejects non-adjustment reason %s", (value) => {

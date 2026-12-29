@@ -9,6 +9,7 @@ mod budget;
 mod bulk;
 mod cancel;
 mod categories;
+mod changes;
 mod configuration;
 mod drafts;
 mod dry_runs;
@@ -33,6 +34,7 @@ mod rules;
 mod shipping_terms;
 mod suggestion;
 mod upload;
+mod writer;
 
 pub use routes::CONTEXT;
 

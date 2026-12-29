@@ -67,6 +67,7 @@ says. A repeated row finds its receipt.
 - A row whose item has a history that cannot be read is refused, and the rest of the
   file goes on, also where the list of the seller's stock is up to date. A history
   that is another seller's or another item's fails the commit there.
+- A row that adds stock is refused alone where its item would have more than 2,147,483,647.
 - A graded card has its certification number in stock on one item of its seller. A row
   that makes an item with a number, or adds to one that has none left, takes the
   certificate in its own transaction. It is refused alone while another item with that

@@ -408,13 +408,13 @@ export async function repricing({ compare, at }: Bench) {
     await compare.same(name, 404, at(path, caller));
 }
 
-/** A seller changes a policy and the halt through the TypeScript API, and reads each change. */
+/** A seller changes a policy and the halt, and reads each change. */
 export async function changed({ compare, at }: Bench) {
   let asked = 0;
   const own = policy("of a stranger");
-  const change = async (name: string, path: string, of: unknown, relayed = true) => {
+  const change = async (name: string, path: string, of: unknown) => {
     const headers = { "idempotency-key": `parity change ${(asked += 1)}` };
-    return compare.same(name, 200, at(path, "stranger", { method: "POST", body: of, headers }), { relayed });
+    return compare.same(name, 200, at(path, "stranger", { method: "POST", body: of, headers }));
   };
   const reread = async (when: string) => {
     for (const path of [own, policies, halt, requests])
@@ -426,7 +426,7 @@ export async function changed({ compare, at }: Bench) {
     ["slow-stock", { kind: "listing-set", listingIds: [id("lst", 7)] }],
   ] as const) {
     const input = { ...preset, preset: kind, scope };
-    const compiled = await change(`the preset ${kind}`, `${policies}/presets/compile`, input, false);
+    const compiled = await change(`the preset ${kind}`, `${policies}/presets/compile`, input);
     await change(`a policy by the preset ${kind}`, `${own}/revise`, compiled.native.json<unknown>());
     await reread(`by the preset ${kind}`);
   }
