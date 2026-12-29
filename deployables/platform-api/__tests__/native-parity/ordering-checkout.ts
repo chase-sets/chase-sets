@@ -147,10 +147,18 @@ export async function previews(bench: Bench) {
     }
 
   for (const [name, line, message] of [
-    ["more than there are fees for", locked("locks", 4), `Listing ${offer("locks")} does not have enough fee-locked units.`],
+    [
+      "more than there are fees for",
+      locked("locks", 4),
+      `Listing ${offer("locks")} does not have enough fee-locked units.`,
+    ],
     ["one from nowhere", locked("nowhere"), noOrigin],
     ["one nobody measured", locked("unmeasured"), noMeasure],
-    ["half of one", locked("plain", 0.5), "The number 0.5 cannot be converted to a BigInt because it is not an integer"],
+    [
+      "half of one",
+      locked("plain", 0.5),
+      "The number 0.5 cannot be converted to a BigInt because it is not an integer",
+    ],
   ] as const)
     await refused(bench, name, post(bench, previewPath, body(1, [line])), message);
 
@@ -206,7 +214,13 @@ export async function confirms(bench: Bench) {
     [112, "a guest's", [locked("plain")], 1, {}, "checkout guest"],
     [113, "a seller's own two", [locked("plain"), locked("plain")], 1, {}, "stranger"],
     [114, "fees that are recorded wrong", [locked("oddLocks", 3)], 1],
-    [115, "one to a country of one letter", [locked("plain")], 1, { shippingAddress: { ...buyer, country: "Z", email: "x" } }],
+    [
+      115,
+      "one to a country of one letter",
+      [locked("plain")],
+      1,
+      { shippingAddress: { ...buyer, country: "Z", email: "x" } },
+    ],
     [checkouts.holds, "what it holds", [locked("held", 2)], 1],
     [checkouts.boughtNow, "what it holds, bought now", [open("held", 2)], 1, { sourceType: "buy-now" }],
   ] as const satisfies readonly (readonly [number, string, readonly Line[], number, Line?, CallerName?])[]) {
@@ -255,7 +269,13 @@ export async function confirms(bench: Bench) {
       "Fulfillment changed. Review the latest checkout preview before continuing.",
       { fulfillmentPreviewRevision: "old" },
     ],
-    ["a limited one of a guest", [locked("perDay")], "Sign in is required to confirm checkout for listings with daily or customer purchase limits.", {}, "checkout guest"],
+    [
+      "a limited one of a guest",
+      [locked("perDay")],
+      "Sign in is required to confirm checkout for listings with daily or customer purchase limits.",
+      {},
+      "checkout guest",
+    ],
     ["one a seller has promised", [locked("promised")], nothing],
     [
       "a check nobody offers",
@@ -532,9 +552,10 @@ export async function failures(bench: Bench) {
   // Giving back a claim looks at each of its sellers, which leaves a row for one without a limit.
   await databases
     .on("native", context)
-    .query("DELETE FROM ordering_seller_order_capacity_inputs WHERE seller_account_id = $1 AND max_open_orders IS NULL", [
-      sellers.usual,
-    ]);
+    .query(
+      "DELETE FROM ordering_seller_order_capacity_inputs WHERE seller_account_id = $1 AND max_open_orders IS NULL",
+      [sellers.usual],
+    );
 }
 
 const crowd = 12;

@@ -197,7 +197,12 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
 const listings = [
   ...usual.map((thing) => offered(thing, kinds[thing])),
   offered("locks", {
-    listed: { fee_locks: [lock(2, "1.10", "18.90"), lock(1, "0.80", "19.20", { marketplaceSalesFeePercentageBps: 350, termsAgreementId: null })] },
+    listed: {
+      fee_locks: [
+        lock(2, "1.10", "18.90"),
+        lock(1, "0.80", "19.20", { marketplaceSalesFeePercentageBps: 350, termsAgreementId: null }),
+      ],
+    },
   }),
   // What is recorded wrong is not counted, or counted for what it says.
   offered("oddLocks", {
@@ -507,7 +512,16 @@ async function seedHolds(db: PgTransactionalPool) {
   for (const [n, events] of [
     [holds, holding(holds)],
     [expired, holding(expired, { expiresAt: ago(hour) })],
-    [ended, [...holding(ended), ["checkout.session.cancelled", { sessionId: source(ended), cancelledAt: ago(hour), releasedReservationIds: [id("hld", 801)] }]]],
+    [
+      ended,
+      [
+        ...holding(ended),
+        [
+          "checkout.session.cancelled",
+          { sessionId: source(ended), cancelledAt: ago(hour), releasedReservationIds: [id("hld", 801)] },
+        ],
+      ],
+    ],
     [ofAnother, holding(ofAnother, {}, "cart", accounts.recovery)],
     [boughtNow, holding(boughtNow, {}, "buy-now")],
   ] as const satisfies readonly (readonly [number, readonly Event[]])[])
