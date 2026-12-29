@@ -1,7 +1,8 @@
 /* A label batch's labels and packing slips. On screen: what is ready, each package's label in
    package order, the slip size and Print, then each slip as a white sheet the shape of its paper.
    On a phone the sheets fill the width and the addresses stack. Printed, only the slips are left,
-   each a page of its own size: US letter or a 4x6 thermal label. Sheet colors are the paper's. */
+   each a page of its own size: US letter or a 4x6 thermal label. Sheet colors are the paper's: its
+   `data-theme="light"` gives a sheet the light palette on screen too. */
 .page,
 .screen,
 .panel {
