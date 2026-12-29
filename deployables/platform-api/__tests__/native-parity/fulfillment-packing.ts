@@ -56,10 +56,17 @@ const nextKey = () => (asked += 1);
 
 /** Stands for the order of whichever shipment an event is of. */
 const ownOrder = "its own order";
+/** An event that names an order names its shipment too, or a conflict could not be applied, nor anything after it. */
 const eventsOf = (n: number, events: readonly Stored[]) =>
   events.map(([eventType, payload]) => ({
     eventType,
-    payload: (payload.orderId === ownOrder ? { ...payload, orderId: id("ord", n) } : payload) as never,
+    payload: (payload.orderId === undefined
+      ? payload
+      : {
+          shipmentId: id("shp", n),
+          ...payload,
+          orderId: payload.orderId === ownOrder ? id("ord", n) : payload.orderId,
+        }) as never,
   }));
 
 /** Stores these events of a shipment on both sides, after those it has. */
