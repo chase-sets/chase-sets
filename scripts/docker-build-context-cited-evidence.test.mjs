@@ -88,7 +88,7 @@ const citedPaths = [
 const shippedRust = (text) =>
   text
     .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:mod|const|static|use)\b[^;{]*;/gu, "")
-    .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{[\s\S]*$/u, "");
+    .replace(/#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*mod\s+\w+\s*\{[\s\S]*?\n\}(?:\n|$)/gu, "");
 
 const pilotPrefix = "deployables/corten-pilot/";
 
@@ -154,7 +154,8 @@ describe("the platform image's build context", () => {
     // A source folder may not be named `target`, except for tests: the image build compiles none.
     expect(sources.filter(({ file, test }) => !test && excludedFromBuildContext(rules, file))).toEqual([]);
 
-    // A path a macro builds has `*` for the part it is given; only tests have those.
+    // A path a macro builds has `*` for the part it is given; only tests have those today, and
+    // this does not read them.
     const included = (file, text) =>
       rustSourceInputs(text)
         .filter((input) => !input.includes("*"))
