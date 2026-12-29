@@ -645,8 +645,9 @@ export async function stored(bench: Bench) {
   const page = "to_jsonb(row) - 'display_reference'";
   const place = (stream: string) =>
     `(SELECT min(global_position) FROM event_store_events WHERE stream_id = ${stream}), `;
-  // Orders at once and what they say of their seller are stored in an order of their own.
-  const events = "split_part(stream_id, '-', 1), global_position";
+  // Orders at once and what they say of their seller are stored in an order of their own, and the events of
+  // two of them may take turns.
+  const events = `split_part(stream_id, '-', 1), ${place("row.stream_id")} stream_version`;
   // Which of several requests filled the crowded seller is up to the moment, so whose trace says it is too.
   const traces = "ARRAY['trace_id', 'span_id', 'parent_span_id']";
   const event = `to_jsonb(row) - 'global_position' - CASE
