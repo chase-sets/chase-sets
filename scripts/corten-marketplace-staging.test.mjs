@@ -72,6 +72,7 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for telling the marketplace where the public site's policies, help and contact page are.
       // Then for opening Pokemon and Yu-Gi-Oh! single card imports in production (#9430).
       // Then for naming the setting that waits only for projections that handle a write, off (#14303).
+      // Then for the payment page again, whose rebuild has finished, and sixteen more read models with two bindings.
       "values.production.yaml": "65c0d07c6b172877d4ca95a9253799af5d22218a77e02972d206cb0ec1f12aef",
     })) {
       expect(
