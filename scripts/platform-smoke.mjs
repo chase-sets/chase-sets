@@ -760,10 +760,12 @@ async function main() {
       }),
     });
     waitlistCommitReceipt = waitlistSignupResponse.headers.get(commitReceiptHeader);
-    // An address that is on the list already stores nothing new, so there may be nothing to wait for.
-    const { status: waitlistSignupStatus } = await waitlistSignupResponse.json();
-    if (!waitlistCommitReceipt && waitlistSignupStatus !== "already-joined") {
-      throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
+    if (!waitlistCommitReceipt) {
+      // Only a signup the API says it had before, such as a retried request's, has nothing new to wait for.
+      const waitlistSignup = await waitlistSignupResponse.json().catch(() => null);
+      if (waitlistSignup?.status !== "already-joined") {
+        throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
+      }
     }
     if (waitlistCommitReceipt && !createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
       throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);

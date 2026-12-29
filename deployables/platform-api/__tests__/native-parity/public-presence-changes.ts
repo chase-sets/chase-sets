@@ -1,6 +1,6 @@
 import type { Bench } from "./bench";
 import type { CallerName } from "./callers";
-import type { Ask } from "./compare";
+import { readable, type Answer, type Ask } from "./compare";
 import { parityConfig } from "./config";
 import type { Side } from "./databases";
 import { after, applied, type Subscribed } from "./freshness";
@@ -105,10 +105,10 @@ async function joins(bench: Bench) {
     source: { pagePath: "/", referrer: "https://example.test/", utmSource: "source-1" },
   };
   // Each side mints a key of its own.
-  const told = {
+  const keyless = {
     told: ({ text }: Answer) => readable(text.replace(/"answersKey":"[\w-]{32}"/u, '"answersKey":"one"')),
   };
-  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), { ...relay, ...told });
+  const joined = await compare.same("someone signs up", 201, post("/waitlist", signup), { ...relay, ...keyless });
   const keyOf = (side: Side) => joined[side].json<{ answersKey: string }>().answersKey;
   if (joined.native.status !== 201) return;
   const one = joined.native.json<{ id: string }>().id;
