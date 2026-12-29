@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { pageNumber } from "../../../support/runtime-support/page-query";
 import { Hono } from "hono";
 import type { InventoryApiEnv } from "../../../api";
 import type { InventoryHoldServices } from "../../holds/api/runtime";
@@ -94,8 +95,11 @@ export function inventoryItemRoutes(
 
   app.get("/", async (c) => {
     const actor = c.get("actor");
-    const limit = Number(c.req.query("limit") ?? 50);
-    const offset = Number(c.req.query("offset") ?? 0);
+    const limit = pageNumber(c.req.query("limit"), 50);
+    const offset = pageNumber(c.req.query("offset"), 0);
+    if (limit === null || offset === null) {
+      return c.json({ error: { code: "invalid_query", message: t("inventory.page.invalid") } }, 400);
+    }
     const search = c.req.query("search")?.trim();
     const result = await items.listItems({
       accountId: actor.accountId,

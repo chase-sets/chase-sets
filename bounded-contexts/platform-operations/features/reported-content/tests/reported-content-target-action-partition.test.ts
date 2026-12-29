@@ -206,6 +206,8 @@ describe("reported-content-target-action-partition", () => {
       "target-not-queued",
       "target-disposed",
       "invalid-listing-removal-directive",
+      "action-id-reused",
+      "action-outdated",
     ]);
   });
 });

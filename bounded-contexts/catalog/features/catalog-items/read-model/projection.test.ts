@@ -179,6 +179,11 @@ function makeCatalogItemWorld(
       return {
         rows: [...items.values()]
           .filter((item) => item.blueprint_id === params?.[0])
+          .filter(
+            (item) =>
+              !sql.includes("IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)") ||
+              pages.list.has(item.catalog_item_id),
+          )
           .map((item) => ({ catalog_item_id: item.catalog_item_id })),
       };
     }
@@ -695,6 +700,70 @@ describe("Catalog Item projections", () => {
       await world.admin["catalog.blueprint.revised"]?.(rename);
       expect(renderedBlueprintName(world.listPages.get(itemId))).toBe("New Blueprint");
       expect(renderedBlueprintName(world.detailPages.get(itemId))).toBe("New Blueprint");
+    }
+  });
+
+  it("leaves an item without a page to its own created event when a rebuild meets a blueprint change first", async () => {
+    const itemId = "cat_rebuild";
+    const streamId = `catalog.item-${itemId}`;
+    const blueprintId = "bpr_rebuild";
+    const created = sourceFact(
+      "catalog.catalog-item.created",
+      { itemId, languageCode: "en", title: "Item", subtitle: null, description: "Item" },
+      { streamId, streamVersion: 1, recordedAt: "2026-05-17T00:01:00.000Z" },
+    );
+    const assigned = sourceFact(
+      "catalog.catalog-item.blueprint-assigned",
+      { blueprintId },
+      { streamId, streamVersion: 2, recordedAt: "2026-05-17T00:02:00.000Z" },
+    );
+    const published = sourceFact(
+      "catalog.blueprint.published",
+      {},
+      { streamId: `catalog.blueprint-${blueprintId}`, streamVersion: 2, recordedAt: "2026-05-17T00:00:00.000Z" },
+    );
+    const world = makeCatalogItemWorld([created, assigned], new Map([[blueprintId, "Card"]]));
+    // The item projection is already current when the admin projection starts over from empty pages.
+    await world.item[created.type]?.(created);
+    await world.item[assigned.type]?.(assigned);
+    const callsBefore = world.calls.length;
+
+    await world.admin[published.type]?.(published);
+    expect(world.calls).toHaveLength(callsBefore + 1);
+    expect(world.listPages.size).toBe(0);
+
+    await world.admin[created.type]?.(created);
+    await world.admin[assigned.type]?.(assigned);
+    const queued = world.calls.filter(([sql]) =>
+      sql.includes("INSERT INTO catalog_item_display_identity_recompute_work"),
+    );
+    expect(queued.length).toBeGreaterThan(0);
+    for (const kind of ["list", "detail"] as const) {
+      expect(world.pages[kind].get(itemId)).toMatchObject({ title: "Item", source_stream_version: 2 });
+      expect(renderedBlueprintName(world.pages[kind].get(itemId))).toBe("Card");
+    }
+
+    world.blueprintNames.set(blueprintId, "Renamed");
+    await world.admin[published.type]?.(published);
+    expect(renderedBlueprintName(world.listPages.get(itemId))).toBe("Renamed");
+  });
+
+  it("asks every dependents lookup for items with a page", async () => {
+    for (const [type, streamId] of [
+      ["catalog.field.activated", "catalog.field-f"],
+      ["catalog.blueprint.published", "catalog.blueprint-b"],
+      ["catalog.category.published", "catalog.category-c"],
+      ["catalog.reference-record.published", "catalog.reference-record-r"],
+    ] as const) {
+      const query = vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] }));
+      await buildCatalogAdminCatalogItemProjectionHandlers({ query })[type]?.(
+        sourceFact(type, {}, { streamId, streamVersion: 2, recordedAt: "2026-05-17T00:00:00.000Z" }),
+      );
+      const lookups = query.mock.calls.filter(([sql]) => /FROM catalog_items\b/u.test(sql));
+      expect(lookups, type).toHaveLength(1);
+      expect(lookups[0]![0]).toContain(
+        "catalog_item_id IN (SELECT catalog_item_id FROM catalog_admin_catalog_item_list_pages)",
+      );
     }
   });
 

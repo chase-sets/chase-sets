@@ -66,6 +66,11 @@ fn refusal(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
 }
 
+/// The refusal of a moderation or risk alert action whose page had not shown the latest one.
+fn outdated() -> Response {
+    refusal(StatusCode::CONFLICT, "action_outdated", "Someone took another action on this after you opened the page.")
+}
+
 /// An integration job the API queued (`202` with its `jobId`) and the write's receipt.
 fn queued(id: &str) -> Response {
     let receipt = percent_encoding::utf8_percent_encode(RECEIPT, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -146,7 +151,8 @@ fn workspace_sso(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Resp
 /// Auth's sign-in routes, as far as the sign-in page uses them: `staff@example.test` with `right`
 /// starts a session, `member@example.test` must choose an account first (`sel_1`), and
 /// `limited@example.test` is rate limited. A passkey challenge is `cmd_1`, and a passkey sign-in
-/// with the credential `signed` starts a session.
+/// with the credential `signed` starts a session; Auth has no passkey for `removed`, and `theirs` is
+/// of another email.
 fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
     if *method != Method::POST || !path.starts_with("/api/auth/") {
         return None;
@@ -181,6 +187,8 @@ fn auth(method: &Method, path: &str, body: &str) -> Option<Response> {
         "/api/auth/passkeys/challenge" => Json(json!({ "challengeId": "cmd_1", "challenge": "Y2hhbGxlbmdl" })).into_response(),
         "/api/auth/passkeys/sign-in" => match (text("challengeId").as_str(), text("webauthnResponse").as_str()) {
             ("cmd_1", "signed") => started("tok_passkey"),
+            ("cmd_1", "removed") => refusal(StatusCode::UNAUTHORIZED, "passkey_unknown", "No."),
+            ("cmd_1", "theirs") => refusal(StatusCode::UNAUTHORIZED, "passkey_refused", "No."),
             _ => unknown(),
         },
         "/api/auth/phone-code/request" => {
@@ -307,6 +315,7 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
             || cookie.contains("chase_sets_session=queue-down")
             || cookie.contains("chase_sets_session=queue-many")
             || cookie.contains("chase_sets_session=queue-unknown")
+            || cookie.contains("chase_sets_session=queue-missing-field")
         {
             actor(&["catalog.view"])
         } else if cookie.contains("chase_sets_session=projections-operator") {
@@ -883,6 +892,8 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
             "report_count": 2, "reasons": [{ "reason": "counterfeit", "count": 2 }],
             "first_reported_at": "2026-10-28T12:00:00.000Z", "last_reported_at": "2026-10-29T12:00:00.000Z",
             "auto_unlisted_at": null, "last_action": "contact-seller", "last_action_at": "2026-10-29T13:00:00.000Z",
+            "last_action_note": if listing { json!("Asked for <b>proof</b>.") } else { Value::Null },
+            "last_action_by_user_id": if listing { json!("usr_colleague") } else { Value::Null },
         })
     };
     let detail = |kind: &str, id: &str| {
@@ -906,6 +917,12 @@ fn reported_content(method: &Method, rest: &str, body: &str) -> Response {
         (Method::GET, "/listing/lst_1") => detail("listing", "lst_1"),
         (Method::GET, "/review/rev_1") => detail("review", "rev_1"),
         (Method::GET, "/account-profile/acc_seller") => detail("account-profile", "acc_seller"),
+        // Nothing about this one answers.
+        (_, "/listing/lst_down" | "/listing/lst_down/actions") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("No answer") => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Overtaken") => outdated(),
+        // An answer cut short: the action was saved, and nothing says so.
+        (Method::POST, "/listing/lst_1/actions") if body.contains("Cut short") => (StatusCode::OK, "{").into_response(),
         (Method::POST, "/review/rev_1/actions") if body.contains(r#""note":null"#) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": { "code": "validation_failed", "reason": "note-required", "message": "This action needs a note. Write why you are doing it, then choose the action again." } })),
@@ -1352,16 +1369,18 @@ fn support_lookup(reference: &str) -> Response {
 }
 
 /// Platform Operations' risk alerts: a candidate with evidence and a threshold, and an
-/// acknowledged one that is not a candidate, whose payout review is refused. Other actions answer
-/// their receipt.
+/// acknowledged one that is not a candidate, whose payout review is refused. The person signed in
+/// acknowledged it. Other actions answer their receipt.
 fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
     let alert = |id: &str, status: &str, candidate: bool| {
+        let acted = |value: &str| if candidate { Value::Null } else { json!(value) };
         json!({
             "alert_id": id, "account_id": "acc_seller", "alert_kind": "chargeback-velocity", "status": status,
             "severity": "high", "manual_payout_review_candidate": candidate,
             "evidence": { "chargebackCount": 3, "windowDays": "30" }, "threshold": { "minChargebacks": 3 },
             "first_triggered_at": "2026-10-28T12:00:00.000Z", "last_triggered_at": "2026-10-29T12:00:00.000Z",
-            "last_action": null, "last_action_at": null, "last_action_note": null, "last_action_by_user_id": null,
+            "last_action": acted("acknowledge"), "last_action_at": acted("2026-10-29 13:00:00.5+00"),
+            "last_action_note": acted("Known seller."), "last_action_by_user_id": acted("usr_1"),
             "updated_at": "2026-10-29T12:00:00.000Z",
         })
     };
@@ -1382,6 +1401,10 @@ fn risk_alerts(method: &Method, rest: &str, body: &str) -> Response {
             "validation_failed",
             "This alert doesn't qualify for a manual payout review. Acknowledge it instead.",
         ),
+        (Method::POST, "/ral_1/actions") if body.contains("No answer") => {
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal server error.")
+        }
+        (Method::POST, "/ral_2/actions") if body.contains("Overtaken") => outdated(),
         (Method::POST, "/ral_1/actions" | "/ral_2/actions") => written(StatusCode::OK, "raa_1"),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
@@ -1475,6 +1498,13 @@ async fn operator_pages() {
         ),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
+}
+
+/// Pictures whose files do not load, on the pages that draw one.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for changes to pictures"]
+async fn lost_pictures() {
+    only_reads(&exercise_browser("../scripts/smoke-lost-pictures.mjs", "admin").await, &[]);
 }
 
 /// A refused intake form in a browser, with and without its script: what was typed stays, and the
@@ -1936,6 +1966,20 @@ async fn a_passkey_is_the_pilots_step_and_signs_in_with_its_credential() {
     assert!(html.contains("Passkey sign-in failed."), "{html}");
     let sent = pilot.calls.lock().unwrap().iter().filter(|c| c.path == "/api/auth/passkeys/sign-in").count();
     assert_eq!(sent, 1);
+
+    // One Auth refuses says why, and the browser is told only of the one Auth doesn't have.
+    for (credential, says) in [
+        ("removed", "We don&#39;t know this passkey. It may have been removed."),
+        ("theirs", "That passkey didn&#39;t work with this email."),
+        ("late", "We couldn&#39;t confirm your passkey. Try again."),
+    ] {
+        let refused = body.replace("webauthnResponse=signed", &format!("webauthnResponse={credential}"));
+        let (status, headers, html) = pilot.send(visitor_post(at, None, &refused)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{credential}");
+        assert!(set_cookies(&headers).is_empty(), "{credential}: {headers:?}");
+        assert!(html.contains(says), "{credential}: {html}");
+        assert_eq!(html.contains("cred_1"), credential == "removed", "{credential}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -2979,6 +3023,8 @@ fn all_scopes_alias_review_json() -> Value {
 
 const HEALTH: &str = "provider-health:tcgplayer:tcgplayer:mtg:single-card:source-observation-import";
 
+const MISSING_FIELD: &str = "missing-required-field:bp_card:set_a:fld_rarity";
+
 /// One kind's coverage in the queue's answer (`catalogAttentionKindCoverage`).
 fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> Value {
     let more = offset + returned < total;
@@ -2991,7 +3037,9 @@ fn coverage(total: u64, exact: bool, offset: u64, limit: u64, returned: u64) -> 
 /// missing (the API marks both commands unavailable). For `queue-many` there are 2,335 alias
 /// candidates and the import jobs could not all be checked, and `kind=alias-candidate&offset=2` is
 /// their second page; for `queue-unknown` nothing was counted but the import jobs could not all be
-/// checked. It cannot be read for `queue-down`; a park whose reason is `refuse` is refused.
+/// checked; for `queue-missing-field` there is one field that 1,412 drafts of a set lack, which the
+/// other answers do not count, as an API of the previous release. It cannot be read for
+/// `queue-down`; a park whose reason is `refuse` is refused.
 fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, headers: &HeaderMap, body: &str) -> Response {
     match (method, rest) {
         (Method::GET, _) if cookie.contains("queue-down") && headers.contains_key("chase-sets-read-after-write") => refusal(
@@ -3054,6 +3102,25 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
                 let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
                     "import-job": coverage(0, false, 0, 20, 0), "alias-candidate": none(20), "stale-scope-sync": none(20) });
                 (vec![], counts, basis, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
+            } else if cookie.contains("queue-missing-field") {
+                let list = "/catalog/catalog-items?status=draft&missingRequiredFields=true&hasSourceReferences=true";
+                let field = json!({
+                    "itemKey": MISSING_FIELD, "kind": "missing-required-field", "severity": "warning",
+                    "titleKey": format!("{q}.item.missingRequiredField.title"),
+                    "titleParams": { "field": "Rarity", "set": "Evolving Skies" },
+                    "detailKey": format!("{q}.item.missingRequiredField.detail"),
+                    "detailParams": { "blueprint": "Trading Card", "count": 1412 },
+                    "providerKey": null, "unitKey": null, "observedAt": "2026-10-24T04:09:09.701000Z",
+                    "resolution": { "intent": "review-missing-field", "mode": "drawer", "labelKey": format!("{q}.action.reviewDrafts"),
+                        "fields": { "fieldId": "fld_rarity", "blueprintId": "bp_card", "setId": "set_a" },
+                        "href": format!("{list}&blueprintId=bp_card&search=Evolving+Skies") },
+                    "secondaryResolutions": [],
+                });
+                let counts = json!({ "total": 1, "bySeverity": { "critical": 0, "warning": 1, "info": 0 } });
+                let cover = json!({ "unmapped-scope": none(20), "merge-conflict": none(20), "provider-health": none(20),
+                    "import-job": none(20), "alias-candidate": none(20), "stale-scope-sync": none(20),
+                    "missing-required-field": coverage(1, true, 0, 20, 1) });
+                (vec![field], counts, exact, json!({ "kind": null, "offset": 0, "limit": 20 }), cover)
             } else if cookie.contains("queue-many") {
                 let counts = json!({ "total": 2336, "bySeverity": { "critical": 1, "warning": 0, "info": 2335 } });
                 let basis = json!({ "total": "lower-bound", "bySeverity": { "critical": "lower-bound", "warning": "lower-bound", "info": "exact" } });
@@ -3102,20 +3169,22 @@ fn attention_queue(method: Method, rest: &str, query: &str, cookie: &str, header
 /// the API answers it.
 fn observation(id: &str, status: &str) -> Value {
     let normalized = match id {
-        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "imageUrls": [], "providerProductId": "pp_9",
-                "productLineName": "Lorcana", "productCategoryName": null,
+        "obs_product" => json!({ "kind": "provider-product", "name": "Booster Box", "providerProductId": "pp_9",
+                "imageUrls": ["https://refused.example/box.jpg"], "productLineName": "Lorcana", "productCategoryName": null,
                 "skuReferences": [{ "externalKey": "sku-1" }, { "externalKey": "sku-2" }] }),
         "obs_set" => json!({ "kind": "yugioh-set-reference", "tcg": "yugioh", "languageCode": "en", "name": "Starter Deck Kaiba",
                 "setId": "000f0093-1847-4db7-a315-5bd07f055c7a", "setCode": "SDK", "setName": "Starter Deck Kaiba",
                 "expansionName": null, "cardNumber": null, "releaseDate": null, "cardCount": null }),
         _ => json!({ "kind": "pokemon-card", "name": "Pikachu", "setName": "Base", "expansionName": null, "cardNumber": "58",
-                "imageUrls": ["https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
+                "imageUrls": ["https://refused.example/pikachu.png", "https://images.example/pikachu.png"], "cardVariantLabel": "Holo", "rarity": "Common",
                 "imageDisclaimer": null, "illustrator": "Atsuko Nishida", "releaseDate": "1999-01-09" }),
     };
     json!({ "observation_id": id, "provider_key": "tcgdex", "external_key": "base1-58", "source_url": "https://api.example/base1-58",
             "language_code": "en", "source_record_hash": "h_1", "source_updated_at": null, "observed_at": "2026-10-30T10:00:00Z",
             "source_profile_key": "tcgdex-cards", "source_profile_version": "3", "source_mapping_fingerprint": "fp_map",
-            "normalized": normalized, "status": status, "status_reason": null,
+            "normalized": normalized,
+            "picture_url": if matches!(id, "obs_product" | "obs_set") { Value::Null } else { json!("https://images.example/pikachu.png") },
+            "status": status, "status_reason": null,
             "promoted_catalog_item_id": if status == "promoted" { json!("cat_pika") } else { Value::Null },
             "promoted_reference_record_id": null, "promoted_at": null,
             "promotion_profile_key": if status == "promoted" { json!("pokemon-cards") } else { Value::Null },
@@ -5702,6 +5771,39 @@ async fn the_attention_queue_counts_each_kinds_cohort_and_pages_one_kind() {
     );
 }
 
+/// Drafts that lack a required field are one line per set and field, with their number and a link
+/// to the list that holds them.
+#[tokio::test]
+async fn the_attention_queue_names_a_required_field_that_a_sets_drafts_lack() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/scopes", Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Rarity is missing in Evolving Skies"), "{html}");
+    assert!(html.contains("Trading Card · drafts that can&#39;t be published: 1412"), "{html}");
+    assert!(
+        html.contains(&format!(r#"form="attention-open" name="item" value="{MISSING_FIELD}">Review drafts</button>"#)),
+        "{html}"
+    );
+    assert!(html.contains(r#"data-attention-coverage-kind="missing-required-field""#), "{html}");
+
+    let key = percent_encoding::utf8_percent_encode(MISSING_FIELD, percent_encoding::NON_ALPHANUMERIC).to_string();
+    let mut req = action_get(&format!("/catalog/scopes/attention/review?item={key}"));
+    req.headers_mut().insert(header::COOKIE, "chase_sets_session=queue-missing-field".parse().unwrap());
+    let (status, _, sheet) = pilot.send(req).await;
+    assert_eq!(status, StatusCode::OK, "{sheet}");
+    assert!(sheet.contains("Missing field") && sheet.contains("fld_rarity"), "{sheet}");
+    assert!(
+        sheet.contains(r#"href="/catalog/catalog-items?status=draft&amp;missingRequiredFields=true&amp;hasSourceReferences=true&amp;blueprintId=bp_card&amp;search=Evolving+Skies""#),
+        "the sheet links to the drafts: {sheet}"
+    );
+
+    let page = "/catalog/scopes?attention_kind=missing-required-field";
+    let (status, _, html) = pilot.send(get(page, Some("queue-missing-field"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let calls: Vec<String> = pilot.calls_to("/api/catalog/attention-queue").into_iter().map(|c| c.path).collect();
+    assert!(calls.iter().any(|path| path.contains("kind=missing-required-field")), "{calls:?}");
+}
+
 #[tokio::test]
 async fn an_items_review_draws_its_sheet_with_its_evidence_and_park_forms() {
     let pilot = Pilot::new().await;
@@ -6909,6 +7011,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
         "the expansion falls back to the set: {html}"
     );
     assert!(html.contains(r#"src="https://images.example/pikachu.png""#), "{html}");
+    assert!(!html.contains("refused.example"), "only the picture the API allows: {html}");
     assert!(
         html.contains(r#"value="promote""#) && html.contains(r#"value="reject""#) && html.contains(r#"name="reason""#),
         "{html}"
@@ -6918,6 +7021,7 @@ async fn a_source_observation_shows_its_values_and_offers_what_its_status_allows
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_product", Some("staff"))).await;
     assert!(html.contains(r#"value="promote""#) && !html.contains(r#"value="reject""#), "a changed one is promoted only: {html}");
     assert!(html.contains("sku-1, sku-2") && html.contains("<dd>2</dd>") && !html.contains("Card Number"), "{html}");
+    assert!(!html.contains("refused.example") && !html.contains(r#"width="180""#), "its picture is not allowed: {html}");
 
     let (_, _, html) = pilot.send(get("/catalog/source-observations/obs_done", Some("staff"))).await;
     assert!(!html.contains(r#"value="promote""#) && html.contains("cat_pika") && html.contains("pokemon-cards@2"), "{html}");
@@ -8383,9 +8487,10 @@ async fn a_moderation_action_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(writes[1], r#"{"action":"withdraw-review","note":null}"#);
 }
 
-/// The note field of a moderation or risk alert page, holding `note`.
-fn note_field(note: &str) -> String {
-    format!(r#"<textarea name="note" rows="3" maxlength="1000">{note}</textarea>"#)
+/// The note field of a moderation (1000) or risk alert (500) page, holding `note`.
+fn note_field(at: &str, note: &str) -> String {
+    let max = if at.starts_with("/support/risk-alerts") { 500 } else { 1000 };
+    format!(r#"<textarea name="note" rows="3" maxlength="{max}">{note}</textarea>"#)
 }
 
 #[tokio::test]
@@ -8394,7 +8499,8 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
     let (review, alert) = ("/support/reported-content/review/rev_1", "/support/risk-alerts/ral_2");
     for at in [review, alert] {
         let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
-        assert!(html.contains(&note_field("")) && !html.contains(" autofocus"), "{html}");
+        assert!(html.contains(&note_field(at, "")) && !html.contains(" autofocus"), "{html}");
+        assert_eq!(html.contains("Up to 500 characters."), at == alert, "the limit is said before sending: {html}");
     }
     for (at, action, status, refused) in [
         (
@@ -8415,9 +8521,206 @@ async fn a_refused_moderation_or_risk_action_keeps_its_note_and_starts_the_page_
         let (answered, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
         assert_eq!(answered, status, "{action}: {html}");
         assert!(html.replace("&#39;", "'").contains(refused), "{action}: {html}");
-        assert!(html.contains(&note_field("Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
+        assert!(html.contains(&note_field(at, "Not theirs: &lt;b&gt;\r\nsecond line")), "{action} keeps the note: {html}");
         assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
     }
+}
+
+#[tokio::test]
+async fn an_action_without_an_answer_keeps_its_note_and_is_not_called_refused_or_failed() {
+    let pilot = Pilot::new().await;
+    let (listing, alert) = ("/support/reported-content/listing/lst_1", "/support/risk-alerts/ral_1");
+    for (at, action, name, note) in [
+        (listing, "unlist", "Unlist", "No answer"),
+        (listing, "dismiss", "Dismiss", "Cut short"),
+        (alert, "request-manual-payout-review", "Request manual payout review", "No answer"),
+        (alert, "acknowledge", "Acknowledge", "No answer"),
+    ] {
+        let writes = || {
+            let calls = pilot.calls_to("/api/experience");
+            calls.into_iter().filter(|c| c.method == Method::POST).count()
+        };
+        let before = writes();
+        let body = format!("action={action}&note={}", note.replace(' ', "+"));
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body, false)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{action}: {html}");
+        assert_eq!(writes(), before + 1, "{action} is not sent again by itself");
+        assert!(html.contains(&note_field(at, note)), "{action} keeps the note: {html}");
+        let words = html.replace("&#39;", "'");
+        let unknown = format!(
+            "We don't know if {name} was saved. If it was, this page can take a moment to show it. Check the page again before you send it again."
+        );
+        assert!(words.contains(&unknown), "{action}: {html}");
+        for wrong in ["was refused", "went wrong", "did not respond", "The change was not made"] {
+            assert!(!words.contains(wrong), "{action} says {wrong}: {html}");
+        }
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{action}: {html}");
+        // The note stays where it was typed: the page to check opens beside it.
+        assert!(html.contains(&format!(r#" href="{at}" target="_blank" rel="noreferrer">Check in a new tab</a>"#)), "{html}");
+    }
+
+    // When the page cannot be read either, the general page still says the result is not known.
+    let down = "/support/reported-content/listing/lst_down";
+    let (status, _, html) = pilot.send(post_as("moderator", down, "action=unlist&note=Fake", false)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+    assert!(html.contains("Your last action may not have been saved. Go back and check"), "{html}");
+}
+
+/// The id a moderation or risk alert page gives the action its form sends.
+fn action_id(html: &str) -> String {
+    let value = html.split(r#"<input type="hidden" name="action_id" value=""#).nth(1).unwrap_or_else(|| panic!("no id: {html}"));
+    value.split('"').next().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn an_action_keeps_its_id_until_it_is_answered_so_that_it_is_saved_once() {
+    let pilot = Pilot::new().await;
+    // The ids the API was sent, `None` where an action carried none.
+    let sent = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("idempotency-key").map(|id| id.to_str().unwrap().to_owned())).collect()
+    };
+    for (at, prefix, action, refused) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "rca",
+            "unlist",
+            ("/support/reported-content/review/rev_1", "withdraw-review"),
+        ),
+        (
+            "/support/risk-alerts/ral_1",
+            "raa",
+            "request-manual-payout-review",
+            ("/support/risk-alerts/ral_2", "request-manual-payout-review"),
+        ),
+    ] {
+        let before = sent().len();
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let id = action_id(&html);
+        let ulid = id.strip_prefix(prefix).and_then(|id| id.strip_prefix('_')).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(ulid::Ulid::from_string(ulid).unwrap().to_string(), ulid);
+
+        // No answer, twice: the page drawn after each sends the same action again.
+        let body = |id: &str, note: &str| format!("action_id={id}&action={action}&note={note}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&id, "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, html) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "No+answer"), false)).await;
+        assert_eq!((status, action_id(&html)), (StatusCode::BAD_GATEWAY, id.clone()), "{html}");
+        let (status, _, _) = pilot.send(post_as("moderator", at, &body(&action_id(&html), "Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [Some(id.clone()), Some(id.clone()), Some(id.clone())]);
+
+        // Another page is another action, and so is the one chosen after a refusal, which saved nothing.
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        let next = action_id(&html);
+        assert_ne!(next, id);
+        let (refusing, choice) = refused;
+        let body = format!("action_id={next}&action={choice}&note=Not+theirs");
+        let (status, _, html) = pilot.send(post_as("moderator", refusing, &body, false)).await;
+        assert!(status.is_client_error(), "{status}: {html}");
+        assert!(action_id(&html).starts_with(prefix) && action_id(&html) != next, "{html}");
+
+        // A page from before the id sends none, and an id no page made is not sent on.
+        let before = sent().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fake"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(sent()[before..], [None]);
+        for wrong in [format!("{prefix}_1"), id.to_lowercase(), format!("evt_{ulid}"), "%0D%0A".to_owned()] {
+            let body = format!("action_id={wrong}&action={action}&note=Fake");
+            let (status, _, _) = pilot.send(post_as("moderator", at, &body, false)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(sent().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn an_action_from_a_page_that_has_not_shown_the_latest_one_is_refused_with_who_did_what_and_when() {
+    let pilot = Pilot::new().await;
+    // What the API was told each action's page had shown, `None` where it was told nothing.
+    let shown = || -> Vec<Option<String>> {
+        let writes = pilot.calls_to("/api/experience").into_iter().filter(|c| c.method == Method::POST);
+        writes.map(|c| c.headers.get("if-match").map(|at| at.to_str().unwrap().to_owned())).collect()
+    };
+    let field = |seen: &str| format!(r#"<input type="hidden" name="seen" value="{seen}">"#);
+    for (at, action, name, seen, latest, note) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            "dismiss",
+            "Dismiss",
+            "2026-10-29T13:00:00.000Z",
+            "usr_colleague chose Contact seller at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.",
+        ),
+        (
+            "/support/risk-alerts/ral_2",
+            "acknowledge",
+            "Acknowledge",
+            "2026-10-29 13:00:00.5+00",
+            "You chose Acknowledge at Oct 29, 2026, 1:00 PM UTC",
+            "Note: Known seller.",
+        ),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        assert!(html.contains(&field(seen)), "{html}");
+        let id = action_id(&html);
+        let send = |seen: &str| {
+            let seen = percent_encoding::utf8_percent_encode(seen, percent_encoding::NON_ALPHANUMERIC);
+            post_as("moderator", at, &format!("action_id={id}&seen={seen}&action={action}&note=Overtaken"), false)
+        };
+
+        // The page had shown no action: the one it is drawn with now is the one it had not.
+        let (status, _, html) = pilot.send(send("none")).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!(
+            "{name} was refused. {latest}, after you opened this page. Read the latest action, then choose again if you still want this one."
+        );
+        assert!(html.contains(&refused), "{html}");
+        assert!(focused(&html).contains(r#"role="alert" tabindex="-1""#), "{html}");
+        assert!(html.contains(&note_field(at, "Overtaken")) && html.contains(note), "both notes: {html}");
+        assert!(html.contains(&field(seen)) && action_id(&html) != id, "the next action has seen it: {html}");
+
+        // The latest action is not readable yet, so the page does not name the one before it.
+        let (status, _, html) = pilot.send(send(seen)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{html}");
+        let refused = format!("{name} was refused. Someone took another action on this after you opened the page.");
+        assert!(html.contains(&refused) && !html.contains(latest), "{html}");
+        assert_eq!(
+            shown().iter().rev().take(2).rev().cloned().collect::<Vec<_>>(),
+            [Some(r#""none""#.to_owned()), Some(format!(r#""{seen}""#)),]
+        );
+
+        // A page from before this sends nothing, and what no page made is not sent on.
+        let before = shown().len();
+        let (status, _, _) = pilot.send(post_as("moderator", at, &format!("action={action}&note=Fine"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(shown()[before..], [None]);
+        for wrong in ["yesterday", "\"", "2026-10-29T13:00:00.000Z\r\nx: y"] {
+            assert_eq!(pilot.send(send(wrong)).await.0, StatusCode::BAD_REQUEST, "{wrong}");
+        }
+        assert_eq!(shown().len(), before + 1);
+    }
+}
+
+#[tokio::test]
+async fn a_target_and_an_alert_show_their_latest_action_with_its_note_and_person() {
+    let pilot = Pilot::new().await;
+    for (at, words) in [
+        (
+            "/support/reported-content/listing/lst_1",
+            ["Latest moderation action: contact seller", "Note: Asked for &lt;b&gt;proof&lt;/b&gt;.", "Chosen by: usr_colleague"],
+        ),
+        ("/support/reported-content/review/rev_1", ["contact seller at", "No note was added.", "Chosen by: Unknown person"]),
+        ("/support/risk-alerts/ral_2", ["Latest action: Acknowledge at", "Note: Known seller.", "Chosen by: You"]),
+    ] {
+        let (_, _, html) = pilot.send(get(at, Some("moderator"))).await;
+        for text in words {
+            assert!(html.contains(text), "{text}: {html}");
+        }
+    }
+    let (_, _, html) = pilot.send(get("/support/risk-alerts/ral_1", Some("moderator"))).await;
+    assert!(!html.contains("Chosen by") && !html.contains("No note"), "nothing was done yet: {html}");
+    assert!(html.contains(r#"<input type="hidden" name="seen" value="none">"#), "{html}");
 }
 
 #[tokio::test]
@@ -8503,6 +8806,10 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
         (write.method, write.path.as_str(), write.body.as_str()),
         (Method::POST, &*format!("{RISK}/ral_1/actions"), r#"{"action":"acknowledge","note":"Known seller"}"#)
     );
+    // A browser counts a line break as one character and sends two: the API gets what was counted.
+    let lines = "action=acknowledge&note=One%0D%0Atwo";
+    assert_eq!(pilot.send(post_as("moderator", at, lines, false)).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(pilot.calls_to(RISK).last().unwrap().body, r#"{"action":"acknowledge","note":"One\ntwo"}"#);
     let (status, _, html) = pilot.send(get(&to, Some("moderator"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let read = pilot.calls_to(RISK).into_iter().last().unwrap();
@@ -8510,7 +8817,7 @@ async fn a_risk_alert_response_is_sent_and_the_page_is_read_after_it() {
     assert_eq!(pilot.send(post_as("moderator", at, "action=unlist", false)).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(pilot.send(post_as("staff", at, "action=acknowledge", false)).await.0, StatusCode::FORBIDDEN);
     let writes = pilot.calls_to(RISK).into_iter().filter(|c| c.method == Method::POST).count();
-    assert_eq!(writes, 1, "the unknown response and the forbidden one write nothing");
+    assert_eq!(writes, 2, "the unknown response and the forbidden one write nothing");
 }
 
 const LOOKUP: &str = "/api/platform/support-reference-lookup";
@@ -9366,6 +9673,7 @@ fn sync_preview(ready: bool) -> Value {
         "status": if ready { "ready" } else { "blocked" },
         "confirmAllowed": ready,
         "counts": { "scopes": 2, "readyScopes": if ready { 2 } else { 1 }, "blockedScopes": if ready { 0 } else { 1 }, "providerUnits": 3 },
+        "alreadyImportedScopes": 1,
         "providerUnitTotals": { "tcgdex": 2, "scrydex": 1 },
         "providerRequestEstimates": { "tcgdex": 40, "scrydex": null },
         "samples": [{
@@ -9390,9 +9698,9 @@ fn sync_batch(status: &str) -> Value {
         "batchId": "ssb_1", "status": status, "fastNoOp": false, "circuitOpenProviders": if status == "running" { json!(["scrydex"]) } else { json!([]) },
         "counts": { "queued": 0, "running": 1, "completed": 1, "failed": 1, "cancelled": 0 },
         "units": [
-            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z" },
+            { "scopeRecordId": "scp_paf", "state": "completed", "syncRunId": "run_1", "providerKeys": ["tcgdex"], "attemptCount": 1, "errorMessage": null, "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 2, "skippedProviderUnitCount": 2 },
             { "scopeRecordId": "scp_sv1", "state": "failed", "syncRunId": null, "providerKeys": ["scrydex"], "attemptCount": 2, "errorMessage": "provider-response-unqualified", "updatedAt": "2026-10-31T12:00:00.000Z" },
-            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z" }
+            { "scopeRecordId": "scp_tm1", "state": "running", "syncRunId": "run_2", "providerKeys": ["tcgdex"], "attemptCount": 2, "errorMessage": "earlier-attempt-reason", "updatedAt": "2026-10-31T12:00:00.000Z", "providerUnitCount": 3, "skippedProviderUnitCount": 1 }
         ],
     })
 }
@@ -9419,7 +9727,13 @@ fn sync_batches_api(method: &Method, rest: &str, headers: &HeaderMap, body: &str
         (Method::POST, "/preview") if body.contains(r#""mode":"ids","scopeRecordIds":[]"#) => {
             refusal(StatusCode::BAD_REQUEST, "invalid_request", "Selection is empty.")
         }
-        (Method::POST, "/preview") => Json(sync_preview(!body.contains("scp_x"))).into_response(),
+        (Method::POST, "/preview") => {
+            let mut preview = sync_preview(!body.contains("scp_x"));
+            if body.contains(r#""importAgain":true"#) {
+                preview["importAgain"] = json!(true);
+            }
+            Json(preview).into_response()
+        }
         (Method::POST, "/confirm") if body.contains(r#""planFingerprint":"stale""#) => {
             refusal(StatusCode::CONFLICT, "scope_sync_batch_stale_preview", "The preview is stale.")
         }
@@ -9484,6 +9798,9 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
     // Why the failed unit ended, and no stale reason on one that is running again.
     assert!(html.contains("Reason: provider-response-unqualified"), "{html}");
     assert!(!html.contains("earlier-attempt-reason"), "{html}");
+    // A scope whose units were all imported before says so, and one skipped in part says how many.
+    assert_eq!(html.matches("Skipped: already imported, so no provider was asked.").count(), 1, "{html}");
+    assert!(html.contains("1 of 3 provider units were already imported and skipped."), "{html}");
 
     // A settled batch: Already settled, nothing to cancel, not read again.
     let (_, _, html) = pilot.send(get("/catalog/scopes/sync-batches?batchId=ssb_done", Some("staff"))).await;
@@ -9549,6 +9866,7 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
         (sent.path.as_str(), body["planFingerprint"].as_str()),
         ("/api/catalog/scope-sync-batches/confirm", Some("plan_abc"))
     );
+    assert!(body.get("importAgain").is_none(), "an ordinary batch skips what is already imported: {body}");
 
     // A blocked preview: its blockers, no Confirm. A stale confirm is the banner, the form kept.
     let blocked = form
@@ -9577,6 +9895,35 @@ async fn preview_shows_the_plan_and_confirm_sends_it_back_and_follows_the_batch(
     let (status, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &down, false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     assert!(html.contains("could not run the scope sync batch command"), "{html}");
+}
+
+#[tokio::test]
+async fn a_preview_says_what_is_already_imported_and_importing_it_again_is_chosen() {
+    let pilot = Pilot::new().await;
+    let form = "intent=preview&selectionMode=ids&scopeRecordIds=scp_paf,scp_sv1";
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", form, false)).await;
+    assert!(html.contains("1 of 2 scopes are already imported and will be skipped. The estimates still count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    assert!(!html.contains(r#"type="hidden" name="importAgain""#), "{html}");
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert!(body.get("importAgain").is_none(), "{body}");
+
+    // Chosen, the preview says it, the box stays checked, and Confirm carries the choice.
+    let again = format!("{form}&importAgain=true");
+    let (_, _, html) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &again, false)).await;
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!(body["importAgain"], json!(true));
+    assert!(html.contains("1 of 2 scopes are already imported and will be imported again. The estimates count them."), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true" checked"#), "{html}");
+    assert!(html.contains(r#"type="hidden" name="importAgain" value="true""#), "{html}");
+    // The time of the preview goes along, so a second press of Confirm is not a second import.
+    assert!(html.contains(r#"type="hidden" name="previewedAt" value="2026-10-31T12:00:00.000Z""#), "{html}");
+    let confirm = again.replace("intent=preview", "intent=confirm&planFingerprint=plan_abc&previewedAt=2026-10-31T12:00:00.000Z");
+    let (status, _, _) = pilot.send(post_as("staff", "/catalog/scopes/sync-batches", &confirm, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let body: Value = serde_json::from_str(&pilot.sync_calls().pop().unwrap().body).unwrap();
+    assert_eq!((&body["importAgain"], &body["planFingerprint"]), (&json!(true), &json!("plan_abc")));
+    assert_eq!(body["previewedAt"], "2026-10-31T12:00:00.000Z");
 }
 
 #[tokio::test]
@@ -12009,7 +12356,7 @@ fn sync_run() -> Response {
             "cancelled": 0, "stale": 0 }, "providerTargets": { "completed": 1, "total": 2 } },
         "childJobs": [
             { "providerKey": "tcgplayer", "unitKey": "tcgplayer:pokemon:card", "displayName": "Pokemon singles",
-              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "attached-to-child-payload", "errorMessage": null },
+              "childJobId": "job_5", "status": "completed", "syncRunLinkState": "reused-settled-child-job", "errorMessage": null },
             { "providerKey": "lorcast", "unitKey": "lorcast:pokemon:card", "displayName": "Lorcast cards",
               "childJobId": null, "status": "failed", "syncRunLinkState": "child-enqueue-failed", "errorMessage": "No profile." }
         ] }))
@@ -12740,6 +13087,43 @@ async fn each_provider_command_sends_the_apis_path_and_lands_on_the_page() {
     assert!(main_of(&html).contains(r#"role="status""#), "{html}");
 }
 
+/// Several profiles of a provider can carry the same version, so each profile command names the
+/// profile the page showed, and the page's address stays its working set.
+#[tokio::test]
+async fn each_profile_command_names_the_profile_its_form_was_drawn_from() {
+    let pilot = Pilot::new().await;
+    let at = "profileVersion=2026.07.13&unitKey=tcgplayer%3Apokemon%3Acard";
+    let (status, _, html) = pilot.send(get(&format!("/catalog/providers/tcgplayer?{at}"), Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let action = |form: &str| {
+        let start = format!(r#"action="/catalog/providers/tcgplayer/{form}?"#);
+        let found = html.find(&start).unwrap_or_else(|| panic!("the {form} form: {html}"));
+        html[found + r#"action=""#.len()..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    for form in ["refresh", "jobs/job_9"] {
+        assert!(!action(form).contains("profileKey"), "{}", action(form));
+    }
+
+    let confirm = "confirm%3Aprovider-profile.deprecate%3Atcgplayer%3A2026.07.13";
+    let lifecycle = format!("operation=deprecate&profileVersion=2026.07.13&confirmation={confirm}");
+    let forms = [
+        ("draft", "clone", "sourceProfileVersion=2026.07.13&targetProfileVersion=next"),
+        ("lifecycle", "deprecate", lifecycle.as_str()),
+        ("sections/basics", "sections/basics", "profileVersion=2026.07.13&sectionFingerprint=sha256%3Abasics-read"),
+        ("evidence", "sections/migration-evidence", "profileVersion=2026.07.13&migrationEvidenceText=Replayed"),
+        ("activate", "activate", "profileVersion=2026.07.13"),
+    ];
+    for (form, _, body) in forms {
+        let (status, headers, html) = pilot.send(post(&action(form), body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{form}: {html}");
+        let landed = headers[header::LOCATION].to_str().unwrap();
+        assert!(landed.contains("unitKey=tcgplayer%3Apokemon%3Acard") && !landed.contains("profileKey"), "{form}: {landed}");
+    }
+    let api = "/api/catalog/source-observations/provider-profiles/tcgplayer/2026.07.13";
+    let named = forms.map(|(_, command, _)| format!("{api}/{command}?profileKey=pokemon-card"));
+    assert_eq!(provider_writes(&pilot), named);
+}
+
 #[tokio::test]
 async fn a_refused_provider_command_is_the_page_again_with_its_reason() {
     let pilot = Pilot::new().await;
@@ -12808,7 +13192,10 @@ async fn provider_detail_draws_validation_readiness_and_its_activation_decision(
     assert!(html.contains("Activation decision is blocked"), "{html}");
     let evidence = html.find(r#"data-catalog-validation-evidence-form="true""#).unwrap();
     let form = &html[html[..evidence].rfind("<form").unwrap()..evidence + html[evidence..].find("</form>").unwrap()];
-    assert!(form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13""#), "{form}");
+    assert!(
+        form.contains(r#"action="/catalog/providers/tcgplayer/evidence?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#),
+        "{form}"
+    );
     // Only the text and the fixture run: Catalog stamps the time, the author and the fingerprints.
     assert!(!form.contains("migrationRecordedAt") && !form.contains("migrationFingerprint"), "{form}");
     assert!(form.contains("required") && !form.contains("disabled"), "{form}");
@@ -13999,6 +14386,12 @@ async fn each_command_sends_the_apis_body_and_lands_on_the_working_set() {
     assert_eq!(scope["providerParticipation"]["selectedUnitKeys"], json!(["tcgplayer:pokemon:card"]));
     assert_eq!(scope["providerParticipation"]["excludedUnitKeys"], json!(["lorcast:pokemon:card"]));
     assert_eq!(scope["reference"], json!({ "kind": "expansion", "scopeRecordId": "sr_sv1" }));
+    assert!(sent.get("importAgain").is_none(), "{sent}");
+    let again = format!("{body}&importAgain=true&previewedAt=2026-12-28T10:00:00Z");
+    let other = Pilot::new().await;
+    other.send(post(&format!("/catalog/integrations/catalog-sync?{at}"), &again, false)).await;
+    let sent: Value = serde_json::from_str(&daily_writes(&other)[0].body).unwrap();
+    assert_eq!((&sent["importAgain"], &sent["previewedAt"]), (&json!(true), &json!("2026-12-28T10:00:00Z")));
 
     // The page it lands on says so, and reads after the write.
     let before = pilot.calls.lock().unwrap().len();
@@ -14056,6 +14449,18 @@ async fn the_sync_draws_the_run_the_address_names_and_the_scopes_state_with_retr
     assert!(html.contains(r#"data-catalog-sync-run-id="run_1""#) && html.contains("Parent sync run run_1"), "{html}");
     assert!(html.contains(r#"data-catalog-sync-run-child="lorcast:pokemon:card""#) && html.contains("No child job"), "{html}");
     assert!(html.contains("Child enqueue failed") && html.contains("1/2"), "{html}");
+    assert!(html.contains("Skipped: already imported") && !html.contains("Reused settled child job"), "{html}");
+    assert!(html.contains(r#"type="checkbox" name="importAgain" value="true""#), "{html}");
+    // A provider that spends credits is imported again only in a batch, which has a credit limit: its preview is one press away.
+    let batch = html.split(r#"data-catalog-sync-import-again-batch"#).nth(1).and_then(|rest| rest.split("</form>").next());
+    let batch = batch.unwrap_or_default();
+    for field in
+        [r#"name="scopeRecordIds" value="sr_sv1""#, r#"name="importAgain" value="true""#, r#"name="intent" value="preview""#]
+    {
+        assert!(batch.contains(field), "{field}: {html}");
+    }
+    let read_at = html.split(r#"name="previewedAt" value=""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap_or_default();
+    assert!(read_at.parse::<jiff::Timestamp>().is_ok(), "when the page was read: {read_at:?}");
     // The scope's state, read with the scope the surface names; Retry provider only for the failed unit.
     let state = pilot.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/catalog-sync-scope/state")).cloned().unwrap();
     let sent: Value = serde_json::from_str(&state.body).unwrap();
@@ -15380,7 +15785,12 @@ async fn a_profile_section_is_drawn_from_its_workspace_and_saved_over_the_stored
         html[at..at + html[at..].find("</details>").unwrap()].to_owned()
     };
     let basics = section("basics");
-    assert!(basics.contains(r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13""#), "{basics}");
+    assert!(
+        basics.contains(
+            r#"action="/catalog/providers/tcgplayer/sections/basics?profileVersion=2026.07.13&amp;profileKey=pokemon-card""#
+        ),
+        "{basics}"
+    );
     assert!(basics.contains(r#"name="profileVersion" value="2026.07.13""#), "{basics}");
     assert!(basics.contains(r#"name="sectionFingerprint" value="sha256:basics-read""#), "{basics}");
     assert!(basics.contains(r#"name="displayName" value="TCGplayer Pokemon Cards" required"#), "{basics}");

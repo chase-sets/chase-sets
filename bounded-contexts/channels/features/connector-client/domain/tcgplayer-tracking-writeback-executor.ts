@@ -12,6 +12,7 @@ import {
   type OperationUnit,
 } from "./operation-protocol";
 import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
+import { createShippedMessageDelivery, type ShippedMessagePorts } from "./tcgplayer-shipped-message";
 
 export type TrackingWriteBackExecution = Readonly<{
   detail(read: () => Request): Promise<Response>;
@@ -21,13 +22,11 @@ export type TrackingWriteBackExecution = Readonly<{
 }>;
 
 type Attempt = Extract<OperationUnit["members"][number], { operationKind: typeof trackingWriteBackOperationKind }>;
-type Ports = Readonly<{
-  clock: Readonly<{ now(): number }>;
-  providerOrigin: string;
-  sellerOrigin?: string;
-  messageOrigin?: string;
-  messageAccess?: () => Promise<"granted" | "required" | undefined>;
-}>;
+type Ports = ShippedMessagePorts &
+  Readonly<{
+    clock: Readonly<{ now(): number }>;
+    providerOrigin: string;
+  }>;
 
 const dispatchDeadlineMs = 120_000;
 const leaseMarginMs = 30_000;
@@ -84,18 +83,8 @@ function trackingUrl(origin: string, orderReference: string) {
   return `${origin}/orders/${encodeURIComponent(orderReference)}/tracking?api-version=2.0`;
 }
 
-function sellerUrl(origin: string) {
-  return `${origin}/account/auth-detail?api-version=1.0`;
-}
-
-function messageUrl(origin: string) {
-  return `${origin}/messages/threads?api-version=1.0`;
-}
-
 export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): ConnectorExecutor {
   const origin = ports.providerOrigin;
-  const sellerOrigin = ports.sellerOrigin;
-  const messageOrigin = ports.messageOrigin;
   const member = (unit: OperationUnit): Attempt => {
     const [attempt] = unit.members;
     if (unit.members.length !== 1 || attempt?.operationKind !== trackingWriteBackOperationKind) refuse();
@@ -128,87 +117,14 @@ export function createTcgplayerTrackingWriteBackExecutor(ports: Ports): Connecto
     return { kind: "detail" as const, matches: detailMatches(body, payload) };
   };
 
-  const readSellerKey = async (execution: TrackingWriteBackExecution, signal: AbortSignal) => {
-    if (!sellerOrigin) return null;
-    if (!execution.seller) return null;
-    const response = await execution.seller(
-      () =>
-        new Request(sellerUrl(sellerOrigin), {
-          method: "GET",
-          credentials: "include",
-          redirect: "error",
-          cache: "no-store",
-          signal,
-        }),
-    );
-    if (response.status !== 200) return null;
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      return null;
-    }
-    if (!isRecord(body) || !isRecord(body.seller) || typeof body.seller.sellerKey !== "string") return null;
-    const value = body.seller.sellerKey.trim();
-    return value.length > 0 && value.length <= 512 ? value : null;
-  };
-
+  const deliverMessage = createShippedMessageDelivery(ports);
   const reportApplied = async (
     attempt: Attempt,
     digest: string,
     execution: TrackingWriteBackExecution,
     signal: AbortSignal,
-  ): Promise<ExecutorResult> => {
-    const payload = attempt.payload;
-    if (!payload.shippedMessage) {
-      return outcome(attempt, digest, {
-        kind: "applied",
-        message: payload.publicUrl ? "disabled" : "tracking-url-unavailable",
-      });
-    }
-    if (!messageOrigin || !execution.message || (ports.messageAccess && (await ports.messageAccess()) !== "granted"))
-      return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
-    let sellerKey: string | null;
-    try {
-      sellerKey = await readSellerKey(execution, signal);
-    } catch {
-      return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
-    }
-    if (!sellerKey) return outcome(attempt, digest, { kind: "applied", message: "message-not-sent" });
-    let sent = false;
-    try {
-      sent = true;
-      const response = await execution.message(
-        () =>
-          new Request(messageUrl(messageOrigin), {
-            method: "POST",
-            credentials: "include",
-            redirect: "error",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sellerKey,
-              subjectId: 2,
-              messageBody: payload.shippedMessage,
-              associationType: "SellerOrder",
-              associationValue: payload.externalOrderReference,
-            }),
-            signal,
-          }),
-      );
-      return outcome(attempt, digest, {
-        kind: "applied",
-        message: response.status >= 200 && response.status < 300 ? "sent" : "message-unconfirmed",
-      });
-    } catch (error) {
-      return outcome(attempt, digest, {
-        kind: "applied",
-        message:
-          sent && !signal.aborted && !(error instanceof Error && error.message === "stale-fence")
-            ? "message-unconfirmed"
-            : "message-not-sent",
-      });
-    }
-  };
+  ): Promise<ExecutorResult> =>
+    outcome(attempt, digest, { kind: "applied", message: await deliverMessage(attempt.payload, execution, signal) });
 
   return {
     key: trackingWriteBackOperationKind,

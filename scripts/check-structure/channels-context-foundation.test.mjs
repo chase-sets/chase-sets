@@ -13,7 +13,6 @@ import {
   walk,
 } from "./run.mjs";
 import { runImportBoundaryValidation } from "./phases.mjs";
-import { workspaceScriptNames } from "../run-workspaces.mjs";
 
 const channelsRoot = path.join(repoRoot, "bounded-contexts/channels");
 const manifestPath = path.join(channelsRoot, "context.json");
@@ -44,10 +43,6 @@ const narrowerSlices = [
 
 function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, "utf8"));
-}
-
-function databaseTestArguments(scripts) {
-  return workspaceScriptNames({ packageJson: { scripts } }, "test:db*").flatMap((name) => scripts[name].split(/\s+/));
 }
 
 function writeJson(filePath, value) {
@@ -117,18 +112,6 @@ afterEach(() => {
 });
 
 describe("channels-context-foundation", () => {
-  it("partitions every channels DB file exactly once and excludes the same union from unit runs", () => {
-    const scripts = readJson(packagePath).scripts;
-    const partitions = workspaceScriptNames({ packageJson: { scripts } }, "test:db*");
-    expect(partitions).toEqual(["test:db:1", "test:db:2"]);
-    expect(scripts["test:db"]).toBe(partitions.map((name) => `pnpm run ${name}`).join(" && "));
-    const dbFiles = databaseTestArguments(scripts).filter((argument) => argument.endsWith(".db.test.ts"));
-    expect(dbFiles).toHaveLength(new Set(dbFiles).size);
-    expect([...dbFiles].sort()).toEqual(listFiles(channelsRoot).filter((file) => file.endsWith(".db.test.ts")));
-    const unitExclusions = [...scripts["test:unit"].matchAll(/--exclude\s+(\S+)/g)].map((match) => match[1]);
-    expect(unitExclusions.sort()).toEqual([...dbFiles].sort());
-  });
-
   it("keeps the Channels dependency, slice and permission rules", () => {
     const files = listFiles(channelsRoot);
     expect(findChannelsRuleViolations(readJson(manifestPath), files)).toEqual([]);

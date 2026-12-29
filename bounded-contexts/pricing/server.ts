@@ -8,7 +8,7 @@ export { createBuyerOfferPricing, loadCurrentMarketAmounts } from "./features/of
 export type { BuyerOfferProductKey } from "./features/offer-targets/read-model/queries";
 export { createPricingHostPorts } from "./support/runtime-support/host-ports";
 export { createOpeningPriceReader, readListingPricingAuthority } from "./support/runtime-support/services";
-export type { OpeningPrice, UnlistedStock } from "./features/repricing-engine/api/opening-prices";
+export type { OpeningPrice, OpeningPricesWait, UnlistedStock } from "./features/repricing-engine/api/opening-prices";
 export type { PricingHostPorts, PricingServices } from "./support/runtime-support/services";
 export type {
   PricingEvaluationAuthority,

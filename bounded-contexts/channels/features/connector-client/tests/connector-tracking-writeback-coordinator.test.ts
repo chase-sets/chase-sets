@@ -5,7 +5,11 @@ import type {
   ClaimedOperationReservation,
   ClaimedTrackingWriteBackOperation,
 } from "../../outbound-sync/domain/contracts";
-import type { TrackingWriteBackPayload } from "../../outbound-sync/domain/tracking-writeback-codec";
+import { createTcgplayerShipWithoutTrackingExecutor } from "../domain/tcgplayer-ship-without-tracking-executor";
+import type {
+  ShipWithoutTrackingPayload,
+  TrackingWriteBackPayload,
+} from "../../outbound-sync/domain/tracking-writeback-codec";
 import { coordinatorFixture } from "./coordinator-test-support";
 
 const trackingPayload: TrackingWriteBackPayload = {
@@ -109,6 +113,67 @@ describe("tracking write-back coordinator fences", () => {
     const second = await fixture.coordinator().coordinate(fixture.input);
     expect(second.outcome).toBe("ok");
     expect(writes).toHaveLength(1);
+  });
+
+  it("says it can message a letter's buyer, and never repeats a message whose answer was lost", async () => {
+    const { fixture, writes } = await trackingSetup();
+    const publicUrl = "https://track.easypost.com/track/v1/trk_1";
+    const { carrier: _carrier, trackingIdentifier: _identifier, ...shared } = trackingPayload;
+    const letter: ShipWithoutTrackingPayload = {
+      ...shared,
+      kind: "ship-without-tracking",
+      version: 2,
+      publicUrl,
+      shippedMessage: `Track: ${publicUrl}`,
+    };
+    const [first] = fixture.claims as ClaimedOperationReservation<ClaimedTrackingWriteBackOperation>[];
+    fixture.claims[0] = {
+      ...first!,
+      operations: [
+        {
+          ...first!.operations[0]!,
+          operationKind: "tcgplayer-ship-without-tracking",
+          payload: letter,
+          payloadDigest: await browserPayloadDigest(letter),
+        },
+      ],
+    } as never;
+    fixture.ports.executors.splice(
+      0,
+      fixture.ports.executors.length,
+      createTcgplayerShipWithoutTrackingExecutor({
+        clock: { now: fixture.now },
+        providerOrigin: "https://order-management-api.tcgplayer.com",
+        sellerOrigin: "https://sp-api.tcgplayer.com",
+        messageOrigin: "https://messages-api.tcgplayer.com",
+      }),
+    );
+    const original = fixture.request.getMockImplementation()!;
+    const asked: unknown[] = [];
+    fixture.request.mockImplementation(async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith("/claim")) asked.push((await request.clone().json()).letterMessages);
+      if (url.origin === "https://order-management-api.tcgplayer.com" && request.method === "GET")
+        return Response.json(
+          writes.length
+            ? {
+                status: "Shipped - In Transit",
+                trackingNumbers: [{ carrier: "Unknown", status: "No Tracking Number" }],
+              }
+            : { status: "Ready to Ship", trackingNumbers: [] },
+        );
+      return original(request);
+    });
+    for (let wake = 0; wake < 2; wake++)
+      expect((await fixture.coordinator().coordinate(fixture.input)).outcome).toBe("ok");
+    expect(asked[0]).toBe(true);
+    expect(writes.map((request) => new URL(request.url).pathname)).toEqual([
+      "/orders/order-1/ship-no-tracking",
+      "/messages/threads",
+    ]);
+    expect(fixture.reports.map((report) => JSON.parse(report).outcomes[0].outcome)).toEqual([
+      { kind: "applied", message: "message-unconfirmed" },
+    ]);
   });
 
   it.each(["TCGplayer would not show the order", "its lease was too short to start"] as const)(

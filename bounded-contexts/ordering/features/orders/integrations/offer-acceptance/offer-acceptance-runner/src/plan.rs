@@ -13,7 +13,7 @@ pub struct Offer {
     pub listing: String,
     seller: String,
     item: String,
-    catalog: String,
+    pub(crate) catalog: String,
     product: String,
     quantity: i64,
     price: Cents,
