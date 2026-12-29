@@ -6,6 +6,7 @@ import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import type { Seen, Subscribed } from "./freshness";
+import { operatorReads } from "./fulfillment-choices";
 import { noted, parcels, sellerWords } from "./fulfillment-fixtures";
 import { key } from "./fulfillment-histories";
 import { bySide, commandCenter, packingSlips, received, sent } from "./fulfillment-reads";
@@ -82,7 +83,7 @@ const abroad: Readonly<Partial<Record<PlatformApiContextName, readonly Subscribe
 const reading =
   (bench: Bench) =>
   (path: string, sources: Readonly<Record<string, Seen>>, reads = "fulfillment"): Ask => {
-    const caller: CallerName = intakeReads.includes(path) ? "platform admin" : "owner";
+    const caller: CallerName = [...intakeReads, ...operatorReads].includes(path) ? "platform admin" : "owner";
     const ask = fresh.after(bench, path, sources, caller);
     const own = { "idempotency-key": key(1), [listHeader]: "anon_enabled" };
     return { ...ask, headers: { ...ask.headers, ...own, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: reads } };
@@ -90,7 +91,11 @@ const reading =
 
 /** Reads that wait for the shipments alone, and those that wait for all Fulfillment follows. */
 const exact = [sent(101), commandCenter, packingSlips(id("shp", 101)), recovery(101)];
-const whole = [bySide.bought, received(1), bySide.sold, channelPreferences, setup.account, setup.guest, ...intakeReads];
+const whole = [
+  ...[bySide.bought, received(1), bySide.sold, channelPreferences, setup.account, setup.guest],
+  ...intakeReads,
+  ...operatorReads,
+];
 
 /** A read that names what was just stored waits for the projections it is made of. */
 export async function readAfterWrite(bench: Bench) {
@@ -158,9 +163,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["how channels are to ship", 401, at(channelPreferences, "nobody", { method: "PUT", body: {} })],
-    ["where one is to ship from", 403, at(setup.account, "nobody", { method: "PUT", body: {} })],
-    ["how a seller is supported", 403, at(`/operations/accounts/${accounts.owner}/seller-shipping-support`, "nobody")],
     ["what is to be picked", 401, at("/account/sales/channel-picks/ready", "nobody")],
     ["a picture of a return", 401, at("/operations/return-intake/evidence/evidence-1", "nobody")],
     ["a return that is taken in", 401, at(`/operations/return-intake/${id("rsh", 1)}/complete`, "nobody", post)],

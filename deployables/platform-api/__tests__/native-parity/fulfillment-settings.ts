@@ -249,15 +249,15 @@ export async function setups(bench: Bench) {
   await compare.same("a query before who asks", 400, at(`${setup.account}?a=1`, "nobody"));
 }
 
-/** What the TypeScript API writes is what the native host reads. */
+/** What the TypeScript API writes behind the native host is what that host reads. */
 export async function afterChanges(bench: Bench) {
   const { compare, at } = bench;
-  const relay = { relayed: true };
+  const relay = { door: "back" } as const;
   const headers = { "idempotency-key": key(900) };
   const packing = at(`${bySide.sold}/${id("shp", 101)}/packing/start`, "owner", { method: "POST", headers, body: {} });
   const ask = at(recovery(101), "owner", { headers });
   await compare.same("before packing", 200, ask);
-  await compare.same("packing", 200, packing);
+  await compare.same("packing", 200, packing, relay);
   const { native } = await compare.same("after packing", 200, ask);
   const { status, shipmentStatus } = native.json<Told>();
   compare.note("after packing", status === "succeeded" && shipmentStatus === "packing" ? null : `is ${String(status)}`);

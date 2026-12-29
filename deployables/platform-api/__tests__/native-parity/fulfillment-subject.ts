@@ -4,8 +4,8 @@ import { seedFulfillment } from "./fulfillment-fixtures";
 export const fulfillment: Subject = {
   context: "fulfillment",
   prefix: "marketplace",
-  // What it follows: a TypeScript host asks them how far they are.
-  others: ["channels", "ordering", "payments"],
+  // What it follows: a TypeScript host asks them how far they are. It counts what is to ship only beside Catalog.
+  others: ["catalog", "channels", "ordering", "payments"],
   grants: {
     fulfillment: [
       `SELECT ON fulfillment_shipment_pages, fulfillment_shipment_line_pages, fulfillment_shipment_exception_pages,
@@ -24,6 +24,10 @@ export const fulfillment: Subject = {
     ],
     // For the postage policy in force.
     ordering: ["SELECT ON ordering_postage_policy_pages"],
+    // For who is an operator.
+    identity: ["SELECT ON event_store_events"],
+    // For what a seller still has to ship.
+    channels: ["SELECT ON channel_fulfillment_orders, channels_connection_facts"],
   },
   seed: seedFulfillment,
 };

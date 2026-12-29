@@ -5,6 +5,7 @@ import { accounts, id, insert, seedCallers } from "./callers";
 import type { ContextUrls } from "./databases";
 import { noteEvents } from "./freshness";
 import { addressWords, historied, seedHistories } from "./fulfillment-histories";
+import { channelRecords, seedChannelOrders, seedOperator } from "./fulfillment-operated";
 import { returnEvents, returnSecrets, seedReturns } from "./fulfillment-returns";
 import { composeTypeScriptApi } from "./hosts";
 import { ago, day, hour, minute } from "./times";
@@ -22,7 +23,8 @@ export const agentToken = `ucp_at_${randomBytes(24).toString("base64url")}`;
 
 const unknown = id("acc", 999);
 
-const told = historied + returnEvents;
+/** How many of those events say something. */
+const told = { fulfillment: historied + returnEvents + channelRecords, identity: 1 };
 /** How many events each context has that Fulfillment follows. */
 export const noted = {
   identity: 2,
@@ -30,7 +32,7 @@ export const noted = {
   payments: 1,
   "platform-operations": 2,
   channels: 4,
-  fulfillment: told + 5,
+  fulfillment: told.fulfillment + 5,
 } as const;
 
 /** Numbers as PostgreSQL keeps them, which is not how a server writes them. */
@@ -362,8 +364,14 @@ export async function seedFulfillment(urls: ContextUrls): Promise<Fixture> {
     await seedTables(api.pools.fulfillment);
     await seedHistories(api.pools.fulfillment);
     await seedReturns(api.pools.fulfillment);
+    await seedChannelOrders(api.pools.channels, api.pools.fulfillment);
+    await seedOperator(api.pools.identity);
     for (const source of Object.keys(noted) as (keyof typeof noted)[])
-      await noteEvents(api.pools[source], source, noted[source] - (source === "fulfillment" ? told : 0));
+      await noteEvents(
+        api.pools[source],
+        source,
+        noted[source] - (source in told ? told[source as keyof typeof told] : 0),
+      );
     return {
       callers,
       secrets: [...tokens, agentToken, ownWords, sellerWords, addressWords, ...returnSecrets, "Rúnir"],
