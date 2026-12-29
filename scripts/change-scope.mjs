@@ -13,7 +13,6 @@ import {
 } from "./e2e-suites.mjs";
 import { listWorkspacePackages, normalizePath, repoRoot } from "./lib/repo.mjs";
 import { classifyIntegrationRisk } from "./lib/risk-policy-v1.mjs";
-import { resolveRequiredProofPaths, unavailableChangeSetSelectionMode } from "./lib/context-proof-sets.mjs";
 import { touchesDiscoverySuggestionParity } from "./lib/discovery-suggestion-parity-scope.mjs";
 import {
   onlySelectedBrowserStepsChanged,
@@ -1130,7 +1129,6 @@ export function classifyChanges({
     composeSmokeRequired,
     exposurePostureChanged: exposurePostureCategories.size > 0,
     exposurePostureCategories: [...exposurePostureCategories].sort(),
-    requiredProofPaths: resolveRequiredProofPaths({ changedFiles: normalizedFiles, baseDir }),
     catalogUatSyntheticRequired: catalogUatSyntheticChanged,
     cortenMarketplaceBrowserRequired: cortenMarketplaceBrowserChanged,
     cortenAdminBrowserRequired: cortenAdminBrowserChanged,
@@ -1243,7 +1241,7 @@ class ScopeDerivationError extends Error {
   }
 }
 
-function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
+function fullScopeForUnavailableChangeSet(workspaces, reason) {
   const workspaceNames = workspaces.map((workspace) => workspace.name).sort();
   return {
     changedFiles: [],
@@ -1270,12 +1268,6 @@ function fullScopeForUnavailableChangeSet(workspaces, reason, baseDir) {
     composeSmokeRequired: true,
     exposurePostureChanged: true,
     exposurePostureCategories: Object.keys(exposurePosturePatterns).sort(),
-    requiredProofPaths: resolveRequiredProofPaths({
-      changedFiles: [],
-      selectionMode: unavailableChangeSetSelectionMode,
-      baseDir,
-    }),
-    requiredProofSelectionMode: unavailableChangeSetSelectionMode,
     catalogUatSyntheticRequired: true,
     cortenMarketplaceBrowserRequired: true,
     cortenAdminBrowserRequired: true,
@@ -1306,7 +1298,7 @@ export function resolveChangeScope(base, head, options = {}) {
   } catch (error) {
     const reason = error instanceof ScopeDerivationError ? error.reason : "scope-derivation-failed";
     return {
-      scope: fullScopeForUnavailableChangeSet(workspaces, reason, baseDir),
+      scope: fullScopeForUnavailableChangeSet(workspaces, reason),
       fallbackReason: reason,
     };
   }
@@ -1437,7 +1429,6 @@ export function toOutputMap(scope) {
     exposure_posture_changed: String(scope.exposurePostureChanged),
     exposure_posture_categories: scope.exposurePostureCategories.join(","),
     exposure_posture_categories_json: JSON.stringify(scope.exposurePostureCategories),
-    required_proof_paths_json: JSON.stringify(scope.requiredProofPaths),
   };
 }
 
