@@ -702,11 +702,18 @@ function supportRefundDecisions(
         await notMade("The remedy's refund was not made, because no captured payment is recorded for it.");
         return;
       }
-      if (row.status === "refund-requested" || row.status === "processing") {
-        // The remedy's own refund is an idempotent replay. Any other refund took the only one this request gets.
-        if (row.refund_id !== refundId) {
-          await notMade("The remedy's refund was not made, because its support request already has another refund.");
-        }
+      const underWay = row.status === "refund-requested" || row.status === "processing";
+      if (row.refund_id ? row.refund_id !== refundId : underWay) {
+        // Another refund took the only one this request gets. Its effect stays as it is, whatever became of it.
+        await notMade(
+          underWay
+            ? "The remedy's refund was not made, because its support request already has another refund."
+            : "The remedy's refund was not made, because its support request's refund had already ended.",
+        );
+        return;
+      }
+      if (row.refund_id && row.status !== "failed") {
+        // The remedy's own refund: told again, or already in front of an operator.
         return;
       }
 
@@ -762,10 +769,8 @@ function supportRefundDecisions(
         now: fact.occurredAt,
       });
       if (!claimed) {
-        // The effect was skipped or waits for an operator. A parked refund of this remedy is already in front of one.
-        if (row.refund_id !== refundId) {
-          await notMade("The remedy's refund was not made, because its support request's refund had already ended.");
-        }
+        // The effect was skipped or waits for an operator.
+        await notMade("The remedy's refund was not made, because its support request's refund had already ended.");
         return;
       }
 
