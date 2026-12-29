@@ -839,8 +839,8 @@ function seedListingTypedQuantity(committed: readonly MarketplaceListingEvent[])
  * inventory capacity clamp pauses the Listing as the Marketplace system actor. That pause is a
  * legitimate transition the seed must not undo or refuse. Historically the clamp recorded no
  * reason, so those pauses carry the domain default "seller"; no other system writer has ever
- * paused with that reason. Buyers can also use up the Listing's whole quantity. Anything else (an owner pause, another system reason, a later
- * status change) is not a capacity pause and stays refused.
+ * paused with that reason. Buyers can also use up the Listing's whole quantity. Anything else (an
+ * owner pause, another system reason, a later status change) stays refused.
  */
 function seedListingCapacityPause(
   rows: readonly Readonly<{ stream_version: string; performed_by_user_id: string | null }>[],
@@ -999,7 +999,7 @@ async function classifyAllSeedListings(services: MarketplaceServices): Promise<r
     assertSeedListingClassification(classification);
     if (classification.kind === "yielded" && capacityPause) {
       console.log(
-        `[marketplace-seed] Listing '${listing.listingId}' yielded to an inventory capacity pause; ` +
+        `[marketplace-seed] Listing '${listing.listingId}' yielded to a stock or quantity pause; ` +
           `stream '${marketplaceListingStreamId(listing.listingId)}', version ${committed.length}; ` +
           `paused by ${MARKETPLACE_SYSTEM_USER_ID} at version ${capacityPause.version} with reason '${capacityPause.reason}'; left paused.`,
       );
