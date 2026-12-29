@@ -6,6 +6,9 @@ import { send, type Ask } from "./compare";
 import { publicHost } from "./hosts";
 import * as held from "./identity-attempts";
 
+/** What cannot be written, and whether the change is stored all the same. */
+export type Death = readonly [name: string, write: Caught, isStored: boolean];
+
 /** The host dies while an event of this kind is stored, or when all is, and then nothing or everything is there. */
 export const deaths = (kind: string) => {
   const event: Caught = {
@@ -29,13 +32,8 @@ export function writesIn(context: PlatformApiContextName) {
   const align = (bench: Bench) => held.align(bench, context);
   const stored = (bench: Bench) => held.events(bench, "native", context);
 
-  /** One of `deaths`, for a change that the other side answers `refused` when its database fails. */
-  async function dies(
-    bench: Bench,
-    [name, write, isStored]: ReturnType<typeof deaths>[number],
-    ask: Ask,
-    refused: number,
-  ) {
+  /** For a change that the other side answers `refused` when its database fails. */
+  async function dies(bench: Bench, [name, write, isStored]: Death, ask: Ask, refused: number) {
     const { compare, databases } = bench;
     const native = databases.on("native", context);
     const undo = [await trap(native, !isStored, write)];

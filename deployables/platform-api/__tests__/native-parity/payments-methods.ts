@@ -10,7 +10,7 @@ import * as held from "./identity-attempts";
 import { method } from "./payments-fixtures";
 import { expected, methods } from "./payments-reads";
 import { ago, day } from "./times";
-import { crowded, deaths, times, writesIn } from "./writes";
+import { crowded, deaths, times, writesIn, type Death } from "./writes";
 
 type Row = Readonly<Record<string, unknown>>;
 type Told = Readonly<{ instrument_id: string; readiness: string; is_default: boolean }>;
@@ -334,7 +334,7 @@ export async function failures(bench: Bench) {
     on: "BEFORE INSERT ON payments_saved_checkout_instrument_audit",
     when: "true",
   };
-  const all = [["the note of it", note, false], ...deaths(completed)] as const;
+  const all: readonly Death[] = [["the note of it", note, false], ...deaths(completed)];
   for (const [n, death] of all.entries()) {
     const one = n % 2 ? first : second;
     const ask = choose(bench, one, 80 + n);
