@@ -958,6 +958,7 @@
     "update": "Update quantity",
     "fee": "Marketplace Checkout Fee",
     "wallet_used": "Wallet balance used",
+    "moved_on": "Your cart changed after you opened this page. It’s up to date now. Check the items and costs, then press Check out again.",
     "unconfirmed": "We couldn’t confirm your last change. Refresh your cart, then check out."
   },
   "checkout": {
@@ -1521,7 +1522,8 @@
     "add_for": "Add {buyer}'s offer for {title} to the Sell List",
     "decline_for": "Decline {buyer}'s offer for {title}",
     "open_for": "Open {buyer}'s offer for {title}",
-    "rating": "{rating} out of 5 from {reviews} reviews",
+    "rating_one": "{rating} out of 5 from {count} review",
+    "rating_other": "{rating} out of 5 from {count} reviews",
     "new_buyer": "New",
     "seller_terms": "Seller terms",
     "limit_title": "You're at your open order limit",
