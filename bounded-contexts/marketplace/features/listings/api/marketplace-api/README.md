@@ -251,7 +251,7 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 11. The version of the consent text a buyer can agree to is read from its events. It is null unless the
     one published text is in force. A history that cannot be read is 500, and never no version.
 12. A change is refused with the status, code and words of the TypeScript route. Where those are a library's,
-    of a body that is no JSON or is `null` and of an order no order is named like, it is 400
+    of a review or report whose body is no JSON or is `null` and of an order no order is named like, it is 400
     `validation_failed` in words of our own. The details of a report are too long above 1000 UTF-16 units.
 13. A database that fails while a change is made is 500, also while an attempt or a report is read, and says
     no more than that. So is an event no command writes. What an attempt or a report stored of itself and
@@ -259,7 +259,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
 14. A review that is stored and then cannot be shown is told as that failure. The same request again is
     answered that it is stored.
 15. Limits out of their range are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set,
-    such as a limit that is no number, two documents at one time or an id nobody has, is 500.
+    such as a body that is no JSON or is `null`, a limit that is no number, two documents at one time or an
+    id nobody has, is 500.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.

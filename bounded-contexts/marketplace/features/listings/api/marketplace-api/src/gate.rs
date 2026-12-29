@@ -120,7 +120,7 @@ pub async fn single(db: &Pool, id: &str) -> Result<Answer, Failed> {
 }
 
 /// `POST /listing-gate-policy`, and `PUT` of the document that has `id`. Only numbers out of their limits are
-/// refused. Whatever else keeps a change from being made fails, as in the TypeScript.
+/// refused. Whatever else keeps a change from being made is a failure.
 pub async fn change(
     db: &Pool,
     maker: &Maker,
