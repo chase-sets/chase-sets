@@ -56,6 +56,16 @@ export async function printsAsInLight(browser, origin, name, session, open) {
     ]);
     const page = await context.newPage();
     await open(page);
+    // The last press leaves the pointer over a row, whose hover color may still be fading in.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter((animation) => animation instanceof CSSTransition)
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    );
     await page.evaluate(() => document.fonts.ready);
     const scheme = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
     assert.equal(scheme, mode === "light" ? "light" : "dark", `${name} is on screen in ${mode} mode`);

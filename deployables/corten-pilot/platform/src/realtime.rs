@@ -94,6 +94,23 @@ impl Caller<'_> {
         let state = Upstream { open, cursor: from, events: None, opened: false, failed: false, busy: 0, refused: false };
         futures_util::stream::unfold(state, Upstream::next).boxed()
     }
+
+    /// When a page that shows `topics` is due another read: each change after `from`, and what changed, until
+    /// the API refuses the stream. A new stream starts some time after its page was drawn, and a change in
+    /// between is neither on the page nor on the stream, so its opening is a read too. A resumed one is sent
+    /// what it missed.
+    pub fn redraws(&self, topics: &[&str], from: Option<String>) -> impl Stream<Item = (Option<String>, Changes)> + Send + use<> {
+        let resumed = from.is_some();
+        self.changes(topics, from).take_while(|tick| std::future::ready(!matches!(tick, Tick::Refused(_)))).filter_map(
+            move |tick| {
+                std::future::ready(match tick {
+                    Tick::Opened(cursor) if !resumed => Some((cursor, Changes::default())),
+                    Tick::Changed(cursor, changes) => Some((cursor, changes)),
+                    Tick::Opened(_) | Tick::Refused(_) => None,
+                })
+            },
+        )
+    }
 }
 
 /// Where the topics stream from (`resolveRealtimeEndpointPath`): an account's own topics
@@ -366,6 +383,19 @@ mod tests {
         let waits: Vec<u64> = (0..=8).map(|busy| backoff(busy).as_secs()).collect();
         assert_eq!(waits, [1, 1, 2, 4, 8, 16, 30, 30, 30]);
         assert_eq!(backoff(u32::MAX), MOST_BACKOFF);
+    }
+
+    #[tokio::test]
+    async fn a_new_stream_asks_for_a_read_as_it_opens_and_a_resumed_one_only_for_what_changed() {
+        let changed = || (Some("c2".to_owned()), Changes { ids: vec!["cat_3".into()], sync: false });
+        for (from, expected) in
+            [(None, vec![(Some("c1".to_owned()), Changes::default()), changed()]), (Some("c0".to_owned()), vec![changed()])]
+        {
+            let api = StandIn::new(vec![Answer::Events(OPEN, PATCH)]).await;
+            api.go_on();
+            let due: Vec<_> = api.caller().redraws(&["item:cat_3"], from.clone()).take(expected.len()).collect().await;
+            assert_eq!(due, expected, "{from:?}");
+        }
     }
 
     #[test]
