@@ -31,8 +31,11 @@ function paldeanFatesRow(overrides: Partial<CatalogScopeRecordRow> = {}): Catalo
   };
 }
 
+const noCards = { total: 0, ready: 0, blocked: 0, stale: 0, promoted: 0 };
+
 function buildApp(
-  services: CatalogScopeRegistryRouteServices,
+  services: Omit<CatalogScopeRegistryRouteServices, "countScopeCandidates"> &
+    Partial<CatalogScopeRegistryRouteServices>,
   actor: CatalogAuthoringEnv["Variables"]["actor"] | null,
   getAliasReview?: Parameters<typeof catalogScopeRegistryRoutes>[1],
 ) {
@@ -41,7 +44,10 @@ function buildApp(
     c.set("actor", actor);
     await next();
   });
-  app.route("/scope-records", catalogScopeRegistryRoutes(services, getAliasReview));
+  app.route(
+    "/scope-records",
+    catalogScopeRegistryRoutes({ countScopeCandidates: async () => noCards, ...services }, getAliasReview),
+  );
   return app;
 }
 

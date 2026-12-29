@@ -9,7 +9,7 @@
     "src/alerts/tests.rs": "c97641df8c246fce6ecc85fe898ace67e71a89248bb109ed4529eea31315b1d2",
     "src/categories.rs": "e03dc68934ece50a175adac2c5adb9ae9252b8725d19f9b570711e04fb83f34c",
     "src/guest_alerts.rs": "f16e2bab5ce0be6abb78d61b4d9cc7a122333b5b3bbcf98cd66dcc5f156f9750",
-    "src/incumbent_tests.rs": "75fcb49a8dd3f023df5c44e27e6928931406519219c861503ca896d55b0ea081",
+    "src/incumbent_tests.rs": "cb16be239252a30fe455d003d09e6ff8f1dc5849aa631b9dd39156793167fd7e",
     "src/items.rs": "c09332cda94b396dc41c7e3118b69f1c4afa8bdb0100f372dc0a2e6bcc486dad",
     "src/lib.rs": "a051af147bf2f92ed935eba963196c961e2ea788a0a7111dbfbcc7845f621d4e",
     "src/maker.rs": "1f99054452e1e878ef14f611a9959686c43555acc7e0267891ccdd7e0e8710cf",

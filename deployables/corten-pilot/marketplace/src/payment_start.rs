@@ -28,6 +28,7 @@
 //! Marketplace's `autostart=1`, which submits the form as the page loads, is not carried: nothing
 //! links to it.
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode},
     prelude::*,
 };
@@ -327,6 +328,7 @@ pub(crate) async fn start(
     Caller(PaymentBuyer(viewer)): Caller<PaymentBuyer>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Params(route): Params<url::payments::BuyerPaymentNew>,
     Form(form): Form<StartForm>,
 ) -> HtmlResult {
@@ -367,7 +369,8 @@ pub(crate) async fn start(
             return Ok(Ok(Some(None)));
         }
         let fingerprint = quote.marketplace_checkout_fee.quote_fingerprint.clone();
-        caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint).await.map(|started| Ok(Some(Some(started))))
+        let started = caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint, client).await;
+        started.map(|started| Ok(Some(Some(started))))
     };
     let refusal = match started.await {
         Ok(Err(read)) => {
