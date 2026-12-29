@@ -1,8 +1,8 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, five changes of reviews and four of the policies,
-under `/api/marketplace`, for the
+the reviews both write, of how a seller does and of the policies of listings, five changes of reviews and four of
+those policies, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
@@ -128,8 +128,13 @@ of an order are shown `review-sweeps-runner`'s.
 5. Once both have written of an order both reviews are shown, in an append for each after the review itself
    is stored. Where that does not happen, because the other is not seen yet or the host ended, the sweep of
    the worker shows them.
+6. A document of either policy is stored by
+   [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),
+   and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the
+   runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.
 
-6. A document of either policy is stored by`n   [`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents/README.md),`n   and the next read is told to wait for `marketplace`. `evidence_rules.rs` puts a draft in the one form the`n   runners read: lists sorted and without repeats, amounts to the cent, and rules by priority and id.`n`n## Settings`n
+## Settings
+
 1. `MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL`: where photos are served from. The TypeScript API falls
    back to its own port on a developer's machine, and this host does not.
 2. `MARKETPLACE_LISTING_PHOTO_STORAGE_KIND` and `DEPLOYMENT_ENVIRONMENT`: photos kept in files are
@@ -222,8 +227,14 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     cannot be read is `history_incomplete`, as there.
 14. A review that is stored and then cannot be shown is told as that failure. The same request again is
     answered that it is stored.
+15. Limits that are none are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set, such as
+    two documents at one time or an id nobody has, is 500, as in the TypeScript.
+16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
+    dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
+    here, because no reader of the policy could tell where it goes among the others.
 
-15. Limits that are none are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set, such as`n    two documents at one time or an id nobody has, is 500, as in the TypeScript.`n16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a`n    dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused`n    here, because no reader of the policy could tell where it goes among the others.`n`n## Proof`n
+## Proof
+
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
