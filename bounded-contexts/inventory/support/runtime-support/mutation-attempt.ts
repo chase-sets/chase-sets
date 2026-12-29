@@ -2,14 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createInventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
-import {
-  type PgPoolClient,
-  type PgQueryable,
-  type PgTransactionalPool,
-  type PostgresEventStore,
-} from "@chase-sets/event-core-postgres";
+import type { InventoryStockReservations } from "../../features/inventory-items/api/stock-reservations";
+import type { PgPoolClient, PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { assert } from "./common";
+import type { InventoryEventReader } from "./event-store";
 import {
   inventoryMutationFamilies,
   inventoryMutationFingerprint,
@@ -132,8 +128,8 @@ function validateReceipt(receipt: Receipt) {
 
 export function createInventoryMutationRuntime(
   pool: PgTransactionalPool,
-  postgresEventStore: PostgresEventStore,
-  stockReservations = createInventoryStockReservations(pool, postgresEventStore),
+  events: InventoryEventReader,
+  stockReservations: InventoryStockReservations,
 ) {
   type Transaction = Readonly<{
     client: PgPoolClient;
@@ -190,7 +186,7 @@ export function createInventoryMutationRuntime(
     }
   }
   const eventStore: EventStore = {
-    ...postgresEventStore,
+    readAll: events.readAll,
     appendToStream: (input) => {
       const active = transactions.getStore();
       return active
@@ -205,7 +201,7 @@ export function createInventoryMutationRuntime(
     },
     readStream: (input) => {
       const client = transactions.getStore()?.client;
-      return client ? postgresEventStore.readStreamInTransaction(client, input) : postgresEventStore.readStream(input);
+      return client ? events.readStreamInTransaction(client, input) : events.readStream(input);
     },
   };
 
