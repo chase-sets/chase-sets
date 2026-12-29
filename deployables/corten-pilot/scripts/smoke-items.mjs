@@ -23,7 +23,7 @@ function check(ok, what) {
 // out it answers "preparing" (503) and asks for a refresh. Do what it asks, for up to 90 s.
 async function settled(page) {
   const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
+  while ((await page.getByText("Your change is saved").count()) && Date.now() - start < 90_000) {
     await page.waitForTimeout(2_000);
     await page.reload();
   }

@@ -32,7 +32,7 @@ async function landed(page, what, shown) {
 
 async function settled(page) {
   const start = Date.now();
-  while ((await page.getByText("Refresh in a moment").count()) && Date.now() - start < 90_000) {
+  while ((await page.getByText("Your change is saved").count()) && Date.now() - start < 90_000) {
     await page.waitForTimeout(2_000);
     await page.reload();
   }
