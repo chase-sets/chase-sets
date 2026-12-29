@@ -274,7 +274,7 @@ fn batch(events: &[Row], context: &Context) -> Result<Option<Batch>, Stop> {
     let count = if is(first, &[CONFIRMED_IN_PARTS]) {
         announced.and_then(safe)
     } else {
-        Some(1).filter(|_| announced.is_none())
+        announced.is_none().then_some(1)
     };
     let is_whole = count == Some(parts.len() as i64 + 1)
         && (1..).zip(&parts).all(|(at, (part, _))| *part == Some(at));
@@ -683,7 +683,7 @@ impl Work<'_> {
         let reason = why.left()?;
         let is_sent = reason == CHANGED
             && (self.again(id).await?).is_some_and(|now| now.package.is_dispatched);
-        Ok(Some(reason).filter(|_| !is_sent))
+        Ok((!is_sent).then_some(reason))
     }
 
     async fn again(&self, id: &str) -> Result<Option<Loaded>, Failed> {
@@ -823,9 +823,12 @@ pub async fn make(db: &Pool, call: Call, step: Step) -> Result<Answer, Failed> {
 async fn ship(work: &Work<'_>, ids: &[&str]) -> Result<Answer, Failed> {
     let packages = &work.load(ids).await.map_err(Stop::thrown)?;
     let at = now();
-    let sent = ids.iter().map(|id| work.ship(id, packages.get(*id), &at));
+    let mut sending = Vec::with_capacity(ids.len());
+    for id in ids {
+        sending.push(work.ship(id, packages.get(*id), &at));
+    }
     // One that fails keeps none of the others from being tried.
-    let sent: Vec<_> = stream::iter(sent).buffered(AT_ONCE).collect().await;
+    let sent: Vec<_> = stream::iter(sending).buffered(AT_ONCE).collect().await;
     let mut left = Vec::new();
     for (id, sent) in ids.iter().zip(sent) {
         if let Some(reason) = sent? {

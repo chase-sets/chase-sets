@@ -627,7 +627,7 @@ mod tests {
             label: Some(Label {
                 is_test: false,
                 reference: "label_1".into(),
-                tracking: Some("9400".into()).filter(|_| !is_letter),
+                tracking: (!is_letter).then(|| "9400".into()),
                 tracking_url: None,
                 carrier: Some("USPS".into()),
             }),
