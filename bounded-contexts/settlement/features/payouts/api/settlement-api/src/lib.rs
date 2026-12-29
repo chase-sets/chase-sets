@@ -34,13 +34,17 @@ macro_rules! object {
 }
 
 mod adjustments;
+mod collections;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
+mod kept;
 mod operations;
+mod operator;
 mod page;
 mod payouts;
 mod policies;
+mod prepaid;
 mod readiness;
 mod reconciliation;
 mod routes;
@@ -52,14 +56,18 @@ pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed};
 use chase_sets_event_store::{DbError, Param, Row, Session, column};
-use chase_sets_projection_runner::time::{self, Parsed};
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
+use chase_sets_settlement_fulfillment_source_runner::wallet::signed_cents;
 use http::StatusCode;
 use serde_json::{Value, json};
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "settlement";
 
-/// Why a read has nothing to show: a refusal its caller is told, or a failure that is only logged.
+/// Why there is nothing to answer with: a refusal its caller is told, or a failure that is only logged.
 #[derive(Debug)]
 enum Stop {
     Refused(Answer),
@@ -86,6 +94,16 @@ impl From<DbError> for Stop {
 
 fn not_found(message: &str) -> Stop {
     Stop::Refused(Answer::error(StatusCode::NOT_FOUND, "not_found", message))
+}
+
+/// `normalizeMoneyAmount`, in cents.
+fn cents(text: &str, field: &str, may_be_zero: bool) -> Result<i64, String> {
+    let is_signed = js::trim(text).starts_with('-');
+    match signed_cents(text).filter(|_| !is_signed) {
+        None => Err(format!("{field} must be a valid decimal.")),
+        Some(0) if !may_be_zero => Err(format!("{field} must be greater than zero.")),
+        Some(cents) => Ok(cents),
+    }
 }
 
 /// The one JSON column of every row.

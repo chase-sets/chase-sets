@@ -5,7 +5,7 @@
 use crate::{
     CONTEXT, adjustments, operations, payouts,
     policies::{self, Policy},
-    wallet,
+    prepaid, wallet,
 };
 use chase_sets_api_mounts::{Refusals, Waits};
 use chase_sets_policy_documents::{Definition, reads::Policy as _};
@@ -16,6 +16,10 @@ use std::collections::BTreeSet;
 const API: &str = include_str!("../../../../../api.ts");
 const WALLET_ROUTES: &str = include_str!("../../../../wallets/api/route.ts");
 const WALLET_RUNTIME: &str = include_str!("../../../../wallets/api/runtime.ts");
+const FUNDINGS: &str = include_str!("../../../../wallets/api/prepaid-funding-candidates.ts");
+const KEPT: &str = include_str!(
+    "../../../../wallets/integrations/wallet-funding-source/wallet-funding-source-projection.ts"
+);
 const HOLD_ROUTES: &str = include_str!("../../../../wallets/api/payout-review-hold-route.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../wallets/api/payout-review-hold-runtime.ts");
 const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.ts");
@@ -471,6 +475,145 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport function parseOptionalTypedIdBoundary<",
             0xf841_d33e_c084_a568,
         ),
+        (
+            WALLET_ROUTES,
+            "function prepaidFundingCandidatesRequest(",
+            "\n}\n",
+            0x40ba_1396_0309_dc54,
+        ),
+        (
+            WALLET_ROUTES,
+            "async function operatorReason(",
+            "\n/** A list of distinct ids",
+            0xe666_a41c_0536_1844,
+        ),
+        (
+            WALLET_ROUTES,
+            "function requireKeptFactOperator(",
+            "\nexport function createWalletRoutes(",
+            0x5a18_ce17_2d7c_56a2,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid-funding-candidates\", async",
+            "\n  });\n",
+            0x6843_5f3e_180f_270e,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid-funding-candidates/:fundingId\"",
+            "\n  });\n",
+            0xdad6_6913_54ca_980c,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/prepaid/kept-facts/:eventId/set-aside\"",
+            "\n  /**",
+            0x6561_b74c_f4fd_5fb1,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.get(\"/wallet/prepaid/accounts/:accountId\"",
+            "\n  });\n",
+            0xcaeb_77c2_df83_5d15,
+        ),
+        (
+            WALLET_ROUTES,
+            "app.post(\"/wallet/negative-balances/evaluate-collections\"",
+            "\n  });\n",
+            0x1d5f_d3ab_2a26_82ae,
+        ),
+        (
+            WALLET_RUNTIME,
+            "export const defaultNegativeBalancePolicy:",
+            "\n};\n",
+            0x755a_2e70_80be_b384,
+        ),
+        (
+            WALLET_RUNTIME,
+            "  async function loadPrepaidFundingLots(",
+            "\n  }\n",
+            0x6c7b_1af1_fcfc_ea7c,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async evaluateNegativeBalanceCollections(params, context) {",
+            "\n    },\n",
+            0x78c7_e3b0_9c16_4b49,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async setAsideKeptFundingFact(eventId, operator, context) {",
+            "\n    async getSpendableBalanceAmount(",
+            0x07a3_f68e_6b05_3a37,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async getPrepaidBalance(accountId) {",
+            "\n    projectors: [",
+            0x8ab8_3519_2e10_44c9,
+        ),
+        (
+            FUNDINGS,
+            "export const PREPAID_FUNDING_CANDIDATES_PAGE_SIZE",
+            "\n",
+            0xb83f_0cba_40ce_282b,
+        ),
+        (FUNDINGS, "function candidates(", "", 0xc846_eb28_4c13_a1ca),
+        (
+            KEPT,
+            "export const KEPT_FACT_OPERATOR_HOLD_REASON",
+            "\n",
+            0x70f1_1c56_44de_158f,
+        ),
+        (
+            KEPT,
+            "export const KEPT_FACT_SET_ASIDE_MIN_ATTEMPTS",
+            "\n",
+            0x54bb_5bb5_de74_e3ba,
+        ),
+        (
+            KEPT,
+            "export function keptFactSetAsideRefusal(",
+            "\n}\n",
+            0xf09f_84ce_b80a_d283,
+        ),
+        (
+            KEPT,
+            "export function walletShowsFact(",
+            "\n}\n",
+            0x3718_e847_e497_6145,
+        ),
+        (
+            KEPT,
+            "    async find(eventId) {",
+            "\n    },\n",
+            0x514a_f670_ff0a_8837,
+        ),
+        (
+            KEPT,
+            "const KEPT_FACT_ACTION_COLUMNS",
+            "\n\n",
+            0x9a88_01e9_64e7_8bb0,
+        ),
+        (
+            KEPT,
+            "    async setAside(eventId, action) {",
+            "\n    async hold(",
+            0xdfe9_a21f_fcd0_d187,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function listNegativeBalanceCollectionsCandidates(",
+            "\n}\n",
+            0x1254_5105_c47d_6a95,
+        ),
+        (
+            WALLET_QUERIES,
+            "export async function hasLedgerEntry(",
+            "\n}\n",
+            0x55be_d342_8f80_a8f3,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -497,15 +640,12 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 30] = [
+const LEFT: [&str; 24] = [
     "DELETE /accounts/{accountId}/payout-review-hold",
     "GET /money-health",
     "GET /payouts/platform-balance-forecast",
     "GET /payouts/reconciliation/jobs/{jobId}/events",
     "GET /provider-health",
-    "GET /wallet/prepaid-funding-candidates",
-    "GET /wallet/prepaid-funding-candidates/{fundingId}",
-    "GET /wallet/prepaid/accounts/{accountId}",
     "GET /wallet/prepaid/attention",
     "GET /wallet/staging-proof-credits/{accountId}",
     "POST /accounts/{accountId}/payout-review-hold",
@@ -521,12 +661,9 @@ const LEFT: [&str; 30] = [
     "POST /wallet-adjustments/{adjustmentId}/approve",
     "POST /wallet-adjustments/{adjustmentId}/reject",
     "POST /wallet-adjustments/{adjustmentId}/reverse",
-    "POST /wallet/negative-balances/evaluate-collections",
     "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
-    "POST /wallet/prepaid/kept-facts/{eventId}/return",
-    "POST /wallet/prepaid/kept-facts/{eventId}/set-aside",
     "POST /wallet/staging-proof-credits",
 ];
 
@@ -767,6 +904,18 @@ fn a_caller_reads_the_same_words() {
         (
             "wallets.api.route.wallet.adjustment.not.found",
             wallet::NO_ADJUSTMENT,
+        ),
+        (
+            "wallets.api.route.prepaid.funding.not.found",
+            prepaid::NO_FUNDING,
+        ),
+        (
+            "wallets.api.route.prepaid.funding.candidates.changed",
+            prepaid::CHANGED,
+        ),
+        (
+            "wallets.api.route.prepaid.funding.candidates.invalid",
+            prepaid::INVALID,
         ),
         (
             "wallets.api.wallet-adjustment-route.adjustment.not-found",
