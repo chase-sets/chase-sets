@@ -29,7 +29,8 @@ const MOST_SESSION_EVENTS: usize = 10_000;
 const SESSION_TOKEN: &str = "SELECT session_id FROM identity_session_tokens WHERE token_hash = $1 AND expires_at > $2::text::timestamptz";
 const USER_MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key FROM auth_identity_user_memberships AS memberships INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id WHERE memberships.user_id = $1 AND memberships.account_id = $2 AND memberships.status = 'active' AND accounts.status = 'active' AND NOT EXISTS (SELECT 1 FROM auth_identity_users AS users WHERE users.user_id = $1 AND users.status <> 'active') ORDER BY memberships.updated_at DESC LIMIT 1";
 const MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key FROM auth_identity_memberships AS memberships INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id WHERE memberships.user_id = $1 AND memberships.account_id = $2 AND memberships.status = 'active' AND accounts.status = 'active' AND NOT EXISTS (SELECT 1 FROM auth_identity_users AS users WHERE users.user_id = $1 AND users.status <> 'active') ORDER BY memberships.updated_at DESC LIMIT 1";
-const USER: &str = "SELECT primary_email, contact_methods, social_login_links FROM auth_identity_users WHERE user_id = $1";
+const USER: &str =
+    "SELECT primary_email, contact_methods FROM auth_identity_users WHERE user_id = $1";
 const GUEST_TOKEN: &str = "SELECT token_id, account_id FROM identity_guest_checkout_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND expires_at > $2::text::timestamptz";
 const GRANT: &str = "SELECT authorization_id, user_id, account_id, scopes FROM identity_linked_platform_authorizations WHERE access_token_hash = $1 AND status = 'active' AND access_token_expires_at > now() LIMIT 1";
 
@@ -139,19 +140,20 @@ impl Actors {
         }
     }
 
-    /// The grant is read again after the membership, so an actor it names was active and for the
-    /// same User and account at the last look. That look is also `fenceAgentGrantActor`'s.
+    /// The grant is read again after the membership and the User, so an actor it names was active and
+    /// for the same User and account at the last look. That look is also `fenceAgentGrantActor`'s.
     async fn agent(&self, token: &str) -> Result<Option<Actor>, Unresolved> {
         let hash = hashed(token);
         let Some(grant) = self.grant(&hash).await? else {
             return Ok(None);
         };
-        let membership = {
+        let (membership, user) = {
             let mut db = self.auth.session().await?;
-            membership(&mut db, &grant.user_id, &grant.account_id).await?
-        };
-        let Some(membership) = membership else {
-            return Ok(None);
+            let Some(membership) = membership(&mut db, &grant.user_id, &grant.account_id).await?
+            else {
+                return Ok(None);
+            };
+            (membership, user(&mut db, &grant.user_id).await?)
         };
         let same = |again: &Grant| {
             again.id == grant.id
@@ -165,7 +167,7 @@ impl Actors {
             session_id: format!("ucp:{}", grant.id),
             provenance: Provenance::LinkedPlatform,
             tenant_id: TENANT.to_owned(),
-            permissions: permissions::of_agent(&grant.scopes, &membership.role),
+            permissions: permissions::of_agent(&grant.scopes, &membership.role, user.as_ref()),
             user_id: grant.user_id,
             account_id: grant.account_id,
             membership_id: membership.id,
@@ -214,29 +216,21 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
     let stream = format!("auth.user-session-authority-{}", started.user_id);
     let history = read_stream(db, &stream, session::MOST_AUTHORITY_EVENTS).await?;
     let authority = session::authority(started.user_id, &history)?;
-    let Some(current) = started.current(&id, authority, now_ms()) else {
+    let Some(account_id) = started.current(&id, authority, now_ms()) else {
         return Ok(None);
     };
-    let Some(membership) = membership(db, started.user_id, &current.account_id).await? else {
+    let Some(membership) = membership(db, started.user_id, account_id).await? else {
         return Ok(None);
     };
-    let rows = db.query(USER, &[(&started.user_id, Type::TEXT)]).await?;
-    let user = match rows.first() {
-        Some(row) => Some(User {
-            primary_email: column(row, 0)?,
-            contact_methods: column(row, 1)?,
-            social_login_links: column(row, 2)?,
-        }),
-        None => None,
-    };
+    let user = user(db, started.user_id).await?;
     Ok(Some(Actor {
         session_id: id,
         provenance: Provenance::Session,
         tenant_id: TENANT.to_owned(),
         user_id: started.user_id.to_owned(),
-        account_id: current.account_id,
+        account_id: account_id.to_owned(),
         membership_id: membership.id,
-        permissions: permissions::of_member(&membership.role, user.as_ref(), &current.method),
+        permissions: permissions::of_member(&membership.role, user.as_ref()),
         role_key: membership.role,
         agent_grant_id: None,
     }))
@@ -261,6 +255,19 @@ async fn membership(
         }
     }
     Ok(None)
+}
+
+/// `getUser`, as far as the primary email goes.
+async fn user(db: &mut Session, user_id: &str) -> Result<Option<User>, Unresolved> {
+    let rows = db.query(USER, &[(&user_id, Type::TEXT)]).await?;
+    rows.first()
+        .map(|row| {
+            Ok(User {
+                primary_email: column(row, 0)?,
+                contact_methods: column(row, 1)?,
+            })
+        })
+        .transpose()
 }
 
 /// `resolveGuestCheckoutActor`

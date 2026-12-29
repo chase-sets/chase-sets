@@ -49,10 +49,16 @@ const callerNames = [
   "stranger",
   "recovery",
   "platform admin",
+  "member by Google",
+  "member with a linked login",
+  "member without an email",
+  "member Auth's copy does not have",
   "agent",
   "agent of payouts only",
   "agent of the catalog only",
   "platform admin's agent of the catalog only",
+  "agent that sells",
+  "agent that sells for one whose email is not verified",
   "checkout guest",
   "nobody",
   "session behind an empty one",
@@ -109,10 +115,19 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     [7, accounts.owner, "manager"],
     [8, accounts.owner, "fulfillment"],
     [9, accounts.platform, "platform-admin"],
+    [10, accounts.owner, "owner"],
+    [11, accounts.owner, "owner"],
+    [12, accounts.owner, "owner"],
+    [13, accounts.owner, "owner"],
   ] as const;
-  /** The one whose email is not verified, for which Auth withholds some of what the role may do. */
-  const unverified = 4;
+  const [withLinkedLogin, withoutEmail, withoutUser] = [11, 12, 13];
+  /** Those with no verified email, from whom Auth withholds some of what the role may do. */
+  const unverified: ReadonlySet<number> = new Set([4, 10, withLinkedLogin, withoutUser]);
   const withheld: ReadonlySet<string> = new Set(EMAIL_VERIFICATION_RESTRICTED_PERMISSIONS);
+  const held = (user: number) =>
+    resolveRolePermissions(members[user - 1]![2]).filter(
+      (permission) => !unverified.has(user) || !withheld.has(permission),
+    );
   for (const [n, account, role] of members) {
     await insert(auth, "auth_identity_user_memberships", {
       membership_id: id("mem", n),
@@ -122,25 +137,31 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
       role_permissions: resolveRolePermissions(role),
       status: "active",
     });
+    if (n === withoutUser) continue;
+    const email = `member-${n}@example.test`;
     await insert(auth, "auth_identity_users", {
       user_id: id("usr", n),
       display_name: `Member ${n}`,
       given_name: "Member",
       family_name: String(n),
-      primary_email: `member-${n}@example.test`,
+      primary_email: n === withoutEmail ? null : email,
       status: "active",
-      contact_methods: [
-        {
-          type: "email",
-          value: `member-${n}@example.test`,
-          verifiedAt: n === unverified ? null : "2026-12-01T00:00:00.000Z",
-        },
-      ],
+      contact_methods:
+        n === withoutEmail
+          ? []
+          : [{ type: "email", value: email, verifiedAt: unverified.has(n) ? null : "2026-12-01T00:00:00.000Z" }],
+      social_login_links:
+        n === withLinkedLogin
+          ? [{ providerName: "google", providerSubject: "parity", email, linkedAt: "2026-12-01T00:00:00.000Z" }]
+          : [],
     });
   }
 
   let sessions = 0;
-  const session = async (user: number, expires = inAnHour) => {
+  const session = async (
+    user: number,
+    { expires = inAnHour, by = "passkey" }: Readonly<{ expires?: string; by?: "passkey" | "google" }> = {},
+  ) => {
     const [, account] = members[user - 1]!;
     const sessionId = id("ses", ++sessions);
     const secret = token("session_");
@@ -152,7 +173,7 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
         userId: id("usr", user),
         accountId: account,
         availableAccountIds: [account],
-        authenticationMethod: "passkey",
+        authenticationMethod: by,
         expiresAt: inAnHour,
       },
       context: context(id("usr", user), account),
@@ -166,9 +187,7 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
   };
   const member = async (user: number, headers?: Headers): Promise<Caller> => ({
     headers: headers ?? (await session(user)).headers,
-    may: resolveRolePermissions(members[user - 1]![2]).filter(
-      (permission) => user !== unverified || !withheld.has(permission),
-    ),
+    may: held(user),
   });
 
   const owner = await session(1);
@@ -194,7 +213,7 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
   let grants = 0;
   /** An agent that acts for a member, and may do no more than its scopes and the member may. */
   const agent = async (scopes: readonly string[], user = 1): Promise<Caller> => {
-    const [, account, role] = members[user - 1]!;
+    const [, account] = members[user - 1]!;
     const secret = token("ucp_at_");
     await insert(identity, "identity_linked_platform_authorizations", {
       authorization_id: id("upa", ++grants),
@@ -210,9 +229,10 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     });
     return {
       headers: { authorization: `Bearer ${secret}` },
-      may: resolveAgentOAuthScopedPermissions(scopes, resolveRolePermissions(role)),
+      may: resolveAgentOAuthScopedPermissions(scopes, held(user)),
     };
   };
+  const selling = ["listings:read", "listings:write", "dev.ucp.shopping.checkout:manage"];
   const guest = token("guest_");
   await insert(auth, "identity_guest_checkout_tokens", {
     token_id: id("gct", 1),
@@ -234,10 +254,16 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     stranger: await member(3),
     recovery: await member(4),
     "platform admin": await member(9),
+    "member by Google": await member(10, (await session(10, { by: "google" })).headers),
+    "member with a linked login": await member(withLinkedLogin),
+    "member without an email": await member(withoutEmail),
+    "member Auth's copy does not have": await member(withoutUser),
     agent: await agent(["account:read"]),
     "agent of payouts only": await agent(["payouts:read"]),
     "agent of the catalog only": await agent(["catalog:read"]),
     "platform admin's agent of the catalog only": await agent(["catalog:read"], 9),
+    "agent that sells": await agent(selling),
+    "agent that sells for one whose email is not verified": await agent(selling, 10),
     "checkout guest": {
       headers: { cookie: `${AUTH_GUEST_CHECKOUT_COOKIE_NAME}=${guest}` },
       may: ["guest-checkout.manage"],
@@ -245,7 +271,7 @@ export async function seedCallers(auth: PgTransactionalPool, identity: PgTransac
     nobody: nobody(),
     "session behind an empty one": nobody({ cookie: `${owner.headers.cookie}; ${AUTH_SESSION_COOKIE_NAME}` }),
     "unknown session": nobody({ cookie: `${AUTH_SESSION_COOKIE_NAME}=${token("session_")}` }),
-    "expired session": nobody((await session(1, "2026-12-01T00:00:00.000Z")).headers),
+    "expired session": nobody((await session(1, { expires: "2026-12-01T00:00:00.000Z" })).headers),
     "revoked session": nobody(revoked.headers),
     "superseded session": nobody(superseded.headers),
     "suspended account": nobody((await session(5)).headers),

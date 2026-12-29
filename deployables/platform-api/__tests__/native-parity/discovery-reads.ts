@@ -333,6 +333,12 @@ export async function overlays(bench: Bench) {
     ["stranger", "charizard", 7, 0, false],
     ["stranger", "plain-item", 0, 0, false],
     ["recovery", "charizard", 0, 0, false],
+    // Their own stock is only for those who may sell.
+    ["member by Google", "charizard", 33, 0, false],
+    ["member with a linked login", "charizard", 33, 0, false],
+    ["member Auth's copy does not have", "charizard", 33, 0, false],
+    ["member without an email", "charizard", 33, 3, true],
+    ["agent that sells", "charizard", 0, 3, true],
   ] as const) {
     const name = `${reference} beside ${caller}`;
     const answers = await compare.same(name, 200, at(overlay(reference), caller));
