@@ -438,7 +438,7 @@ pub fn snapshot(
         "needs-resolution"
     };
     let revision = match union {
-        Some(union) => union_revision(&sorted, union),
+        Some(union) => union_revision(&sorted, union)?,
         None => revision(&sorted),
     };
     let groups = if status == READY {
@@ -685,27 +685,27 @@ fn revision(lines: &[&Line<'_>]) -> String {
 }
 
 /// `unionSourceRevisionFor`
-fn union_revision(lines: &[&Line<'_>], union: Union<'_>) -> String {
-    let facts: Vec<Value> = lines
+fn union_revision(lines: &[&Line<'_>], union: Union<'_>) -> Result<String, Failed> {
+    let facts: Result<Vec<Value>, Failed> = lines
         .iter()
         .map(|line| {
             let mut listings: Vec<&Listing<'_>> = line.listings.iter().collect();
             listings.sort_by(|left, right| collated(left.id, right.id));
-            let mut options: Vec<(&Value, &Value)> = line
-                .options
-                .iter()
-                .map(|option| (&option["dimensionId"], &option["optionId"]))
-                .collect();
-            let text = |value: &'_ Value| value.as_str().unwrap_or_default().to_owned();
+            // Only options with both names can be put in an order.
+            let chosen = line.options.iter().map(|option| {
+                let name = |name: &str| option[name].as_str();
+                name("dimensionId").zip(name("optionId"))
+            });
+            let mut options: Vec<(&str, &str)> =
+                chosen.collect::<Option<_>>().ok_or_else(unread)?;
             options.sort_by(|left, right| {
-                collated(&text(left.0), &text(right.0))
-                    .then_with(|| collated(&text(left.1), &text(right.1)))
+                collated(left.0, right.0).then_with(|| collated(left.1, right.1))
             });
             let options: Vec<Value> = options
                 .into_iter()
                 .map(|(dimension, option)| json!({ "dimensionId": dimension, "optionId": option }))
                 .collect();
-            json!({
+            Ok(json!({
                 "lineId": line.id,
                 "catalogItemId": line.item,
                 "productId": line.product,
@@ -719,14 +719,14 @@ fn union_revision(lines: &[&Line<'_>], union: Union<'_>) -> String {
                 "sellerPreferenceId": line.preference,
                 "availabilityState": line.availability,
                 "sellerOptions": listings.into_iter().map(Listing::fact).collect::<Vec<_>>(),
-            })
+            }))
         })
         .collect();
-    hashed(&json!({
+    Ok(hashed(&json!({
         "accountId": js::trim(union.account),
         "presentedAnonymousCartId": js::trim(union.presented),
-        "lines": facts,
-    }))
+        "lines": facts?,
+    })))
 }
 
 /// `stableHash`

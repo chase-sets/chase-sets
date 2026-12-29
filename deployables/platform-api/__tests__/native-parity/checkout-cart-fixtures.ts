@@ -46,6 +46,9 @@ const products = {
 type ProductName = keyof typeof products;
 const product = (name: ProductName) => `prd_parity_cart_${products[name]}`;
 
+/** What an item without options is sold as, which is what a cart can be sent. */
+const plain = `${id("cat", products.sold)}::`;
+
 const sellers = {
   one: id("acc", 81),
   other: id("acc", 82),
@@ -121,6 +124,7 @@ const listings: readonly Row[] = [
   listing(190, "mixed", { price_amount: "4.00" }),
   listing(191, "mixed", { price_amount: "4.00", price_currency_code: "CAD" }),
   listing(195, "free", { price_amount: "0" }),
+  listing(200, "sold", { product_id: plain }),
 ];
 
 export const lineId = (n: number) => id("cli", n);
@@ -315,4 +319,4 @@ export async function seedCarts(db: PgTransactionalPool) {
 }
 
 /** What a caller sends to add the item that can be added to a cart. */
-export const toAdd = { catalogItemId: id("cat", products.sold), productId: product("sold"), quantity: 1 } as const;
+export const toAdd = { catalogItemId: id("cat", products.sold), productId: plain, quantity: 1 } as const;

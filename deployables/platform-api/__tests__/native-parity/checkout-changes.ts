@@ -382,6 +382,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/checkout-payment-summaries/{paymentId}"],
+    ["what was counted", hosts.exported(), "chase_sets_checkout_observability_events_total"],
+    ["what was counted of a decision", hosts.exported(), "optimization-accepted"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const secret of [...fixture.secrets, accounts.owner, paymentId(summaries.captured), id("sll", 1)])

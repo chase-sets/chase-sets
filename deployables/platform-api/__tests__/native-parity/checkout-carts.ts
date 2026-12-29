@@ -1,6 +1,7 @@
 import {
   CHASE_SETS_COMMIT_RECEIPT_HEADER,
   CHASE_SETS_READ_AFTER_WRITE_HEADER,
+  CHASE_SETS_READ_TARGET_CONTEXT_HEADER,
   decodeCommitReceipt,
   encodeFreshWriteReceipt,
 } from "@chase-sets/http/responses";
@@ -10,7 +11,7 @@ import { readable, send, type Answer, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import { startTypeScriptApi } from "./hosts";
-import { cart, guestCart, guestJudged, judged } from "./checkout-reads";
+import { cart, guestCart, guestJudged, judged, readiness as payoutReadiness } from "./checkout-reads";
 import { carts, cheaper, lineId, listingId, toAdd } from "./checkout-cart-fixtures";
 import { attemptId } from "./checkout-fixtures";
 import { expected } from "./payments-reads";
@@ -171,8 +172,11 @@ export async function judgeCarts(bench: Bench) {
     expected(bench, title, native, shown, right);
   }
   for (const caller of ["owner", "stranger", "recovery", "platform admin"] as const)
-    for (const presented of [undefined, carts.open, carts.ready, carts.ofAnother])
-      await compare.same(`the cart of ${caller} beside ${presented}`, 200, ask(caller, {}, presented));
+    for (const presented of [undefined, carts.open, carts.ready, carts.ofAnother]) {
+      // Beside another cart its options are looked at, and the recovery account has some that are none.
+      const isOdd = caller === "recovery" && presented !== undefined && presented !== carts.ofAnother;
+      await compare.same(`the cart of ${caller} beside ${presented}`, isOdd ? 500 : 200, ask(caller, {}, presented));
+    }
   const abroad = { lineOutcomes: [without(35), without(37)] };
   await compare.same("a cart left with one currency", 200, ask("recovery", abroad));
   const blocked = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12].map((n) => without(n));
@@ -272,7 +276,11 @@ export async function appliedInline(bench: Bench) {
   });
   await compare.same("an event nobody stored", 503, after(besides("evt_nobody")));
   // The projections beside the cart's are not applied inside a request.
-  await compare.same("a read of all projections", 503, after(one, "/account/sell-list/payout-readiness", "owner"));
+  const all = after(one, payoutReadiness, "owner");
+  await compare.same("a read of all projections", 503, (side) => {
+    const ask = all(side);
+    return { ...ask, headers: { ...ask.headers, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: "checkout" } };
+  });
 
   const blocked = "event_projection_blocked_streams";
   await everywhere(
