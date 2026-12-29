@@ -686,7 +686,7 @@ function sanitizeYgoprodeckCard(card: YgoprodeckCard): YgoprodeckCard {
 /**
  * YGOPRODeck lists a card's pictures without saying which print shows which art, so a card with
  * alternate art gets no picture instead of possibly another print's. It also lists one picture
- * several times, which is not alternate art.
+ * several times, which is not alternate art. An entry without an address could be.
  */
 function ygoprodeckPrintPicture(card: YgoprodeckCard): Readonly<{ imageUrls?: readonly string[] }> {
   const [url, ...otherArt] = new Set((card.card_images ?? []).map(({ image_url }) => stringValue(image_url)));
