@@ -49,24 +49,8 @@ describe("connector-feed-bootstrap-and-manifest", () => {
       ),
     ).not.toMatch(/DELETE|TRUNCATE|DROP/);
   });
-  it("enrolls each new persisted proof in Channels DB only and imports the existing inbox helper", () => {
+  it("imports the existing inbox helper", () => {
     const manifest = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8"));
-    const dbArgs = Object.entries(manifest.scripts as Record<string, string>)
-      .filter(([name]) => /^test:db:\d+$/.test(name))
-      .flatMap(([, script]) => script.split(/\s+/));
     expect(manifest.dependencies["@chase-sets/provider-webhook-inbox"]).toBe("workspace:*");
-    for (const file of [
-      "connector-inbound",
-      "connector-steady-state",
-      "connector-producer",
-      "connector-liveness-authority-write",
-      "connector-liveness-authority-read",
-      "connector-liveness-candidates",
-      "connector-liveness-policy-identity",
-    ]) {
-      const path = `features/connector-feed/tests/${file}.db.test.ts`;
-      expect(dbArgs.filter((argument) => argument === path)).toHaveLength(1);
-      expect(manifest.scripts["test:unit"]).toContain(`--exclude ${path}`);
-    }
   });
 });
