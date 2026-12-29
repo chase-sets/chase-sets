@@ -65,7 +65,8 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
    they acknowledged the change, and one who saw another fee for the check is answered 409 with the new one.
 3. It then claims in steps, each a transaction of its own: the checkout, the purchase limits of each listing,
    and a place at each seller who limits their open orders. A seller without a place loses their orders, and
-   the others are made. Last, the orders are stored with the claim that names them, all or none.
+   the others are made. Last, the orders are stored with the claim that names them, all or none, and the buyer's
+   purchase limits get back what was taken of them for the sellers left out.
 4. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
 5. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.

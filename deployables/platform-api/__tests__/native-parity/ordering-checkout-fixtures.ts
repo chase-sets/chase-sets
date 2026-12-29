@@ -8,7 +8,7 @@ import { ago, day, hour } from "./times";
 
 type Row = Readonly<Record<string, unknown>>;
 
-/** Who sells. `capped` may have two open orders, and `promised` has promised its only one. */
+/** Who sells. `capped` may have two open orders, `narrow` one, and `promised` has promised its only one. */
 export const sellers = {
   usual: id("acc", 21),
   other: id("acc", 22),
@@ -17,6 +17,7 @@ export const sellers = {
   suspended: id("acc", 25),
   crowded: id("acc", 26),
   released: id("acc", 27),
+  narrow: id("acc", 28),
 } as const;
 
 /** What can be bought, by what is special about each. */
@@ -51,6 +52,11 @@ export const things = {
   signal: 28,
   heavy: 29,
   heldOfDay: 30,
+  heldMost: 31,
+  heldByGuest: 32,
+  fromHere: 33,
+  fromThere: 34,
+  beside: 35,
 } as const;
 export type Thing = keyof typeof things;
 
@@ -188,6 +194,14 @@ const kinds: Readonly<Partial<Record<Thing, Offered>>> = {
   raced: { total: 40, listed: { max_units_per_day: 3 } },
   signal: { seller: sellers.released },
   heldOfDay: { total: 2, listed: { max_units_per_day: 2 } },
+  heldMost: { total: 3 },
+  beside: { listed: { max_units_per_day: 5 } },
+  heldByGuest: { total: 1, listed: { max_units_per_customer_account: 1 } },
+  fromHere: { seller: sellers.narrow, listed: { max_units_per_day: 5 } },
+  fromThere: {
+    seller: sellers.narrow,
+    listed: { max_units_per_day: 5, ship_from_code: "DAL", ship_from_address: { ...origin, city: "Dallas" } },
+  },
   heavy: {
     total: 90,
     listed: {
@@ -290,6 +304,9 @@ const holding = (n: number, change: Row = {}, sourceType = "cart", by: string = 
   ],
 ];
 
+/** The account of the checkout guest among the callers. */
+const guest = id("acc", 90);
+
 /** Checkouts something is known of before they are confirmed. */
 export const checkouts = {
   holds: 701,
@@ -299,6 +316,8 @@ export const checkouts = {
   ofAnother: 705,
   boughtNow: 706,
   holdsOfDay: 707,
+  holdsMost: 708,
+  ofGuest: 709,
   made: 711,
   madeByAnother: 712,
   finished: 713,
@@ -377,7 +396,7 @@ const tables = [
   ],
   [
     "ordering_seller_order_capacity_inputs",
-    [cap(sellers.capped, 2), cap(sellers.promised, 1), cap(sellers.crowded, 3), cap(sellers.released, 1)],
+    [cap(sellers.capped, 2), cap(sellers.promised, 1), cap(sellers.crowded, 3), cap(sellers.released, 1), cap(sellers.narrow, 1)],
   ],
   [
     "ordering_offer_order_admissions",
@@ -432,6 +451,8 @@ const tables = [
       hold(2, "plain", 1),
       hold(3, "plain", 3, { status: "released", released_at: ago(hour) }),
       hold(4, "heldOfDay", 2),
+      hold(5, "heldMost", 2),
+      hold(6, "heldByGuest", 1),
     ],
   ],
   [
@@ -516,11 +537,18 @@ async function seedTables(db: PgTransactionalPool) {
 }
 
 async function seedHolds(db: PgTransactionalPool) {
-  const { holds, expired, ended, ofAnother, boughtNow, holdsOfDay } = checkouts;
-  const ofDay = { holdId: id("hld", 804), inventoryItemId: item("heldOfDay"), listingId: offer("heldOfDay") };
+  const { holds, expired, ended, ofAnother, boughtNow, holdsOfDay, holdsMost, ofGuest } = checkouts;
+  const of = (n: number, thing: Thing, quantity: number) => ({
+    holdId: id("hld", 800 + n),
+    inventoryItemId: item(thing),
+    listingId: offer(thing),
+    quantity,
+  });
   for (const [n, events] of [
     [holds, holding(holds)],
-    [holdsOfDay, holding(holdsOfDay, ofDay)],
+    [holdsOfDay, holding(holdsOfDay, of(4, "heldOfDay", 2))],
+    [holdsMost, holding(holdsMost, of(5, "heldMost", 2))],
+    [ofGuest, holding(ofGuest, of(6, "heldByGuest", 1), "cart", guest)],
     [expired, holding(expired, { expiresAt: ago(hour) })],
     [
       ended,

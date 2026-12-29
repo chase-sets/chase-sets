@@ -26,6 +26,7 @@ const previewPath = `${confirmPath}/preview`;
 const nothing = "No checkout lines are currently fulfillable.";
 const busy = "Checkout order creation is already in progress.";
 const reached = "Listing purchase limit reached for this customer account.";
+const signIn = "Sign in is required to confirm checkout for listings with daily or customer purchase limits.";
 const noText = { toString: 1 };
 
 /** A line for one listing, and one for whatever is best. */
@@ -273,7 +274,7 @@ export async function confirms(bench: Bench) {
     [
       "a limited one of a guest",
       [locked("perDay")],
-      "Sign in is required to confirm checkout for listings with daily or customer purchase limits.",
+      signIn,
       {},
       "checkout guest",
     ],
@@ -441,8 +442,12 @@ export async function limits(bench: Bench) {
     [accounts.stranger, offer("perOrder")],
   );
 
-  // All there is of it is held for the checkout, which still counts for its limit.
-  const { holdsOfDay } = checkouts;
+  // What a checkout holds is there for it alone, and still counts for a limit.
+  const { holdsOfDay, holdsMost, ofGuest } = checkouts;
+  await refused(bench, "two of three that another holds", post(bench, confirmPath, body(320, [open("heldMost", 2)])), nothing);
+  await made(bench, "two of three that it holds", body(holdsMost, [locked("heldMost", 2)]), 1);
+  const last = post(bench, confirmPath, body(ofGuest, [locked("heldByGuest")]), "checkout guest");
+  await refused(bench, "the last of a limited one that a guest holds", last, signIn);
   await made(bench, "what it holds of a day", body(holdsOfDay, [locked("heldOfDay", 2)]), 1);
   must(bench, "what was held of a day", await left(bench, holdsOfDay), "limit claimed 2,source created");
 
@@ -456,6 +461,17 @@ export async function limits(bench: Bench) {
   must(bench, "the orders of who has not", told.orderIds.length, 1);
   must(bench, "what the buyer took of who has promised", await left(bench, 314), "limit released 1,source created");
   await compare.same("one of a seller who has promised, again", 201, post(bench, confirmPath, asked), { door: "back" });
+  // Two places send two orders, for which this seller has no room.
+  const both = body(315, [locked("fromHere"), locked("fromThere"), locked("beside")]);
+  const { native: sent } = await compare.same("two orders of a seller who can take one", 201, post(bench, confirmPath, both));
+  must(bench, "who can take one", sent.json<Made>().rejectedSellerAccountIds.join(), sellers.narrow);
+  await compare.same("two orders of a seller who can take one, again", 201, post(bench, confirmPath, both));
+  must(
+    bench,
+    "what the buyer took of both sellers",
+    await left(bench, 315),
+    "limit claimed 1,limit released 1,limit released 1,source created",
+  );
 }
 
 /** Rates and a postage policy that are in force from now on. */
