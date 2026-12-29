@@ -139,30 +139,32 @@ async function showOther(bench: Bench, ask: Ask) {
 
 /**
  * What was missing here after a death was stored later than on the other side, which did all of it at once. Gives
- * it the place and the span it has there, so that everything stored can be compared.
+ * it the place and the trace it has there, so that everything stored can be compared.
  */
 async function moved(bench: Bench, name: string, kind: string) {
   const { compare, databases } = bench;
-  const places = async (side: Side) => {
-    const sql = "SELECT global_position::text AS place, span_id AS span FROM event_store_events WHERE event_type = $1";
-    const { rows } = await databases.on(side, context).query<{ place: string; span: string | null }>(sql, [kind]);
-    return new Map(rows.map(({ place, span }) => [place, span]));
-  };
+  type Place = Readonly<{ place: string; trace: string | null; span: string | null; parent: string | null }>;
+  const places = async (side: Side) =>
+    (
+      await databases.on(side, context).query<Place>(
+        `SELECT global_position::text AS place, trace_id AS trace, span_id AS span, parent_span_id AS parent
+          FROM event_store_events WHERE event_type = $1`,
+        [kind],
+      )
+    ).rows;
   const [there, here] = [await places("typescript"), await places("native")];
-  const only = (one: typeof there, other: typeof there) => [...one].filter(([place]) => !other.has(place));
+  const only = (one: readonly Place[], other: readonly Place[]) =>
+    one.filter(({ place }) => !other.some((known) => known.place === place));
   const [missing, late] = [only(there, here), only(here, there)];
   if (missing.length > 1 || missing.length !== late.length)
     compare.note(`${name}, the ${kind}`, `has ${missing.length} places of its own there and ${late.length} here`);
-  for (const [n, [place, span]] of missing.entries())
-    await databases
-      .on("native", context)
-      .query("UPDATE event_store_events SET global_position = $2, span_id = $3 WHERE global_position = $1", [
-        late[n]?.[0],
-        place,
-        span,
-      ]);
+  for (const [n, { place, trace, span, parent }] of missing.entries())
+    await databases.on("native", context).query(
+      `UPDATE event_store_events SET global_position = $2, trace_id = $3, span_id = $4, parent_span_id = $5
+        WHERE global_position = $1`,
+      [late[n]?.place, place, trace, span, parent],
+    );
 }
-
 /** The host dies before or while something is stored, and a caller leaves before the answer. */
 export async function failures(bench: Bench) {
   const { compare } = bench;
