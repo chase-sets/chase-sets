@@ -93,7 +93,7 @@ fn Slip<'a>(t: ShipmentsMsg, slip: &'a ShipmentDetail) -> impl Render {
     let to = slip.shipping_destination_snapshot.as_ref().map(address_lines).unwrap_or_default();
     let from = slip.shipping_origin_snapshot.as_ref().map(address_lines);
     html! {
-        <article class={Sheet} data-packing-slip-page>
+        <article class={Sheet} data-theme="light" data-packing-slip-page>
             <header class={SheetHeader}>
                 <div>
                     <h2 class={SheetTitle}>{t.slip_packing_slip()}</h2>
@@ -121,9 +121,14 @@ fn Slip<'a>(t: ShipmentsMsg, slip: &'a ShipmentDetail) -> impl Render {
                 }
             </section>
             <section>
-                <h3 class={SectionTitle}>{t.slip_items()}</h3>
                 <table class={Items}>
+                    // Print repeats the head on every sheet a long slip takes, so each says whose order it is.
                     <thead>
+                        <tr>
+                            <th colspan="3" class={SectionTitle}>
+                                {t.slip_items()}" \u{b7} "{t.slip_order()}": "{display_reference(&slip.order_id)}
+                            </th>
+                        </tr>
                         <tr>
                             <th scope="col">{t.slip_item()}</th>
                             <th scope="col">{t.slip_product()}</th>

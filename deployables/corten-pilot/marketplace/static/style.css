@@ -86,6 +86,11 @@ main {
   body {
     background: #ffffff;
   }
+  /* The page's own color and glow outweigh that. Behind sheets of paper, light in dark mode too
+     (`data-theme`), neither may print. */
+  body:has([data-format] > [data-theme="light"]) {
+    background: #ffffff;
+  }
   main {
     max-width: none;
     margin: 0;

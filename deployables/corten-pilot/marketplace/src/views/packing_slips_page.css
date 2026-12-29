@@ -2,7 +2,8 @@
    sheet the shape of its paper, in the theme's page; on a phone the slips fill the width, the
    addresses and the header stack, and each item row stacks with its quantity labelled. Printed,
    only the slips are left (the top bar hides itself), each a page of its own size: US letter or a
-   4x6 thermal label. The sheet's colors are the paper's, not the theme's, so they print the same. */
+   4x6 thermal label. The sheet's colors are the paper's, not the theme's, so they print the same: its
+   `data-theme="light"` gives it the light palette, and style.css prints the page around it white. */
 .page {
   display: grid;
   gap: var(--space-4);
@@ -179,18 +180,21 @@
     text-align: left;
   }
   .items,
+  .items thead,
   .items tbody,
   .items tr,
+  .items th,
   .items td {
     display: block;
   }
-  .items thead {
+  .items thead tr + tr {
     display: none;
   }
   .items tr {
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--color-border);
   }
+  .items th,
   .items td {
     padding: 0.15rem 0;
     border-bottom: 0;
