@@ -51,7 +51,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function getOrderedProductSelectionDimensions(",
                 "\n/** Whether a dimension is in play",
             ),
-            0,
+            0xdcfc_36cf_1dd4_908c,
         ),
         (
             part(
@@ -59,7 +59,7 @@ fn the_typescript_is_the_one_this_follows() {
                 "export function productSelectionEntriesToRecord(",
                 "\n/** Ready-to-render field description",
             ),
-            0,
+            0xb27a_680d_f285_f4cf,
         ),
         // `Acting::is_platform_admin`
         (

@@ -15,7 +15,7 @@ use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{Bind, all, unread},
 };
-use chase_sets_event_store::{Pool, Stored, read_stream};
+use chase_sets_event_store::{Pool, read_stream};
 use chase_sets_projection_runner::js;
 use http::{HeaderValue, header};
 use serde_json::{Value, json};
@@ -503,6 +503,7 @@ pub async fn readiness(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_event_store::Stored;
 
     fn events(told: &[(&str, Value)]) -> Vec<Stored> {
         let stored = |(at, (kind, data)): (usize, &(&str, Value))| Stored {

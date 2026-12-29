@@ -1,7 +1,7 @@
 //! What a cart is after its events, and what a change makes of it: `domain.ts` of the cart, as far as
 //! a request changes one.
 
-use crate::{attempts::ANONYMOUS, readiness::is_currency};
+use crate::readiness::is_currency;
 use chase_sets_api_mounts::money;
 use chase_sets_event_store::{NewEvent, Stored};
 use chase_sets_projection_runner::js;
@@ -427,6 +427,7 @@ fn seen(data: &Map<String, Value>) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::attempts::ANONYMOUS;
 
     fn wanted(listing: &str, seen: Option<Seen>) -> Wanted {
         Wanted {
