@@ -140,6 +140,37 @@ describeDb("marketplace schema upgrades", () => {
     ).toEqual([{ migration_id: migrationId }]);
   });
 
+  it("marks storage locations from before rows had a version, and starts new ones at zero", async () => {
+    const pool = pools.marketplace;
+    const migrationId = "20261230_marketplace_supply_location_stream_version";
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    await pool.query("ALTER TABLE marketplace_supply_locations DROP COLUMN last_stream_version");
+    const add = (id: string) =>
+      pool.query(
+        `INSERT INTO marketplace_supply_locations (storage_location_id, account_id, name, ship_from_code)
+         VALUES ($1, 'acc_1', 'Shelf', 'OH')`,
+        [id],
+      );
+    await add("loc_before");
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    // Written the way a release without the column writes it.
+    await add("loc_after");
+    await bootstrapContextDatabase(marketplaceModule, pool);
+
+    expect(
+      (
+        await pool.query(
+          "SELECT storage_location_id, name, last_stream_version FROM marketplace_supply_locations ORDER BY storage_location_id",
+        )
+      ).rows,
+    ).toEqual([
+      { storage_location_id: "loc_after", name: "Shelf", last_stream_version: 0 },
+      { storage_location_id: "loc_before", name: "Shelf", last_stream_version: -1 },
+    ]);
+  });
+
   it("returns the supply tables to logged storage once and keeps their rows", async () => {
     const pool = pools.marketplace;
     const migrationId = "20261229_marketplace_supply_tables_logged";

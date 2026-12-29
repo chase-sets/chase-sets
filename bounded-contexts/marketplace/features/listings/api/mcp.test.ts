@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { ResolvedActor } from "@chase-sets/platform-runtime/auth";
 import type { McpRequestProtocolContext } from "@chase-sets/platform-runtime/mcp";
+import { ListingItemDetailsLoadingError } from "../domain/listing-error";
 import { createMarketplaceListingMcpHandlers } from "./mcp";
 import type { MarketplaceListingServices } from "./runtime";
 
@@ -413,6 +414,28 @@ describe("marketplace listing MCP handlers", () => {
       },
       expect.any(Object),
     );
+  });
+
+  it("asks for a new idempotency key when the item's details are still loading", async () => {
+    const fakeServices = services();
+    vi.mocked(fakeServices.publishListing).mockRejectedValue(new ListingItemDetailsLoadingError());
+    const handlers = createMarketplaceListingMcpHandlers(fakeServices);
+
+    await expect(
+      handlers.toolHandlers["marketplace.publish-listing"]?.({
+        actor,
+        tool: null as never,
+        arguments: {
+          idempotencyKey: "listing_mcp_attempt_0001",
+          requestHash: "a".repeat(64),
+          accountId: "acc_1",
+          listingId: "lst_1",
+          feeQuoteFingerprint: "quote_1",
+        },
+        request: new Request("https://api.test/mcp"),
+        protocol: legacyMcpProtocol,
+      }),
+    ).rejects.toThrow(/Try again in a few minutes\. Use a new idempotencyKey: this one repeats this answer\.$/u);
   });
 
   it("rejects account mismatches and dry-run writes before mutating listings", async () => {
