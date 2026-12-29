@@ -1,4 +1,9 @@
-import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
+import {
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+  type PostgresEventStore,
+} from "@chase-sets/event-core-postgres";
 import type { AppendToStreamInput, StoredEvent } from "@chase-sets/event-core/storage";
 import type { AccountId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { WalletAdjustmentActivityWindow } from "../domain/wallet-adjustment-limits-policy";
@@ -71,7 +76,7 @@ export function createWalletAdjustmentRequestCommit(
   return ({ targetAccountId, requestedBy, windowStart, append, checkLimits }) =>
     withPgTransaction(
       deps.pool,
-      async (db) => {
+      async (db: PgQueryable) => {
         // Always the account first, so two requests can't each wait for the other's lock.
         await db.query(LOCK_SQL, [`settlement.wallet-adjustment-limits:account:${targetAccountId}`]);
         await db.query(LOCK_SQL, [`settlement.wallet-adjustment-limits:operator:${requestedBy}`]);
