@@ -76,17 +76,17 @@ describeDb("searching an account's inventory items", () => {
     }
   });
 
-  it("says which printing each card is, and never a sealed product's form", async () => {
+  it("says which printing each card is, whichever game it is from", async () => {
     await pools.inventory
       .query(`INSERT INTO inventory_catalog_items (catalog_item_id, title, blueprint_id, card_variant, status) VALUES
       ('cat_nonfoil', 'Acidic Slime', 'bpr_seed_magic_card_print', 'Nonfoil', 'active'),
       ('cat_foil', 'Acidic Slime', 'bpr_seed_magic_card_print', ' Foil ', 'active'),
       ('cat_plain', 'Acidic Slime', 'bpr_seed_magic_card_print', NULL, 'active'),
-      ('cat_pack', 'Acidic Slime Pack', 'bpr_seed_magic_sealed_product', 'booster-pack', 'active')`);
+      ('cat_other', 'Slime of another game', 'bpr_another_game_card', 'Cold Foil', 'active')`);
     await pools.inventory.query(`INSERT INTO inventory_items
       (item_id, account_id, catalog_catalog_item_id, product_id, storage_location_id, total_quantity)
-      SELECT 'inv_' || id, 'acc_seller', 'cat_' || id, id, 'loc_1', 1 FROM unnest(ARRAY['nonfoil', 'foil', 'plain', 'pack']) AS id`);
-    const printings = { inv_nonfoil: "Nonfoil", inv_foil: "Foil", inv_plain: null, inv_pack: null };
+      SELECT 'inv_' || id, 'acc_seller', 'cat_' || id, id, 'loc_1', 1 FROM unnest(ARRAY['nonfoil', 'foil', 'plain', 'other']) AS id`);
+    const printings = { inv_nonfoil: "Nonfoil", inv_foil: "Foil", inv_plain: null, inv_other: "Cold Foil" };
 
     const { items } = await listInventoryItems(pools.inventory, { accountId: "acc_seller", search: "slime" });
     expect(Object.fromEntries(items.map((item) => [item.item_id, item.card_variant]))).toEqual(printings);

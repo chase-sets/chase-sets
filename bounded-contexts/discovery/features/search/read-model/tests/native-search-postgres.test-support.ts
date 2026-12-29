@@ -95,7 +95,7 @@ async function seedMore(db: PgQueryable) {
     `UPDATE discovery_search_items AS item SET blueprint_id=printed.blueprint_id,
  field_filter_values=field_filter_values || jsonb_build_array(jsonb_build_object('fieldId','fld_seed_card_variant','label','Card Variant','value',lower(printed.label),'valueLabel',printed.label))
  FROM (VALUES ('cat_a','bpr_seed_lorcana_card_print','Nonfoil'),('cat_b','bpr_seed_magic_card_print','Foil'),
- ('cat_c','bpr_seed_pokemon_sealed_product','booster-pack'),('cat_d','bpr_seed_pokemon_card_single','Standard Set')) AS printed(id,blueprint_id,label)
+ ('cat_c','bpr_another_game_card','Cold Foil'),('cat_d','bpr_seed_pokemon_card_single','Standard Set')) AS printed(id,blueprint_id,label)
  WHERE item.catalog_item_id=printed.id`,
   );
   await db.query(
@@ -229,7 +229,7 @@ export async function compareNativeSearch(connection: string, seed: (db: PgQuery
           const first = await compare(ranked);
           expect(first.answer.items.map((i) => [i.catalog_item_id, i.card_variant])).toEqual([
             ["cat_b", "Foil"],
-            ["cat_c", null],
+            ["cat_c", "Cold Foil"],
           ]);
           expect(first.answer.category_counts.length).toBeGreaterThan(0);
           const cursor = first.answer.nextCursor;

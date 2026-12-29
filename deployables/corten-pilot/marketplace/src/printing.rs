@@ -11,25 +11,10 @@ use crate::{
 
 /// The item's field that holds it (`fields.cardVariant` in Catalog's seed).
 const FIELD: &str = "fld_seed_card_variant";
-/// The Blueprints of single cards. A sealed product keeps a key of its form, such as
-/// `booster-pack`, in the same field, so any other Blueprint has no printing. Discovery's search
-/// reads keep the same list (`card-variant.ts`).
-const CARDS: [&str; 5] = [
-    "bpr_seed_pokemon_card_single",
-    "bpr_seed_magic_card_print",
-    "bpr_seed_one_piece_card_print",
-    "bpr_seed_lorcana_card_print",
-    "bpr_seed_yugioh_card_print",
-];
 
 /// The item's printing, from its fields.
 pub fn of(item: &Item) -> Option<&str> {
-    of_card(item.blueprint_id.as_deref(), item.field_values.iter().find(|field| field.field_id == FIELD)?.value.as_str())
-}
-
-/// The value kept for an item of `blueprint`, when it is a card's.
-pub fn of_card<'a>(blueprint: Option<&str>, value: Option<&'a str>) -> Option<&'a str> {
-    value.filter(|_| blueprint.is_some_and(|id| CARDS.contains(&id)))
+    item.field_values.iter().find(|field| field.field_id == FIELD)?.value.as_str()
 }
 
 /// The item in words with its set line: "Acidic Slime, Magic 2011 #161, Foil".
@@ -120,20 +105,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_card_has_a_printing_and_its_line_says_it_once() {
-        assert_eq!(of_card(Some("bpr_seed_magic_card_print"), Some("Foil")), Some("Foil"));
-        assert_eq!(of_card(Some("bpr_seed_magic_sealed_product"), Some("booster-pack")), None);
-        assert_eq!(of_card(None, Some("Foil")), None);
+    fn a_line_says_the_printing_once() {
         assert_eq!(identity("Acidic Slime", Some("Magic 2011 #161"), Some("Foil")), "Acidic Slime, Magic 2011 #161, Foil");
         assert_eq!(identity("Charizard", Some("Base Set Shadowless"), Some("Shadowless")), "Charizard, Base Set Shadowless");
         assert_eq!(identity("Charizard", Some(" "), None), "Charizard");
     }
 
     #[test]
-    fn the_field_and_the_single_card_blueprints_are_catalogs() {
+    fn the_field_is_catalogs() {
         let seed = include_str!("../../../../contracts/catalog-seed/ids.ts");
         assert!(seed.contains(&format!("cardVariant: \"{FIELD}\"")));
-        let ids = seed.split('"').filter(|id| id.starts_with("bpr_seed_") && id.contains("_card_"));
-        assert_eq!(ids.collect::<Vec<_>>(), CARDS);
     }
 }
