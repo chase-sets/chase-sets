@@ -317,7 +317,11 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundAmount": "Refund amount",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundProgress": "Refund progress",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundPending":
-    "Decision made; refund processing details will appear here when available.",
+    "The order page shows the refund as it goes through.",
+  "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundWaitsReturn":
+    "Waiting for the item to come back",
+  "support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundWaitsCheck":
+    "Waiting for the item to be checked",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.complete": "Resolution complete",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.progress.decision-pending":
     "Decision pending",
@@ -630,6 +634,18 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.returnShipping.buyerPays": "{amount} will be deducted from the buyer refund.",
   "support.features.supportRequests.ui.returnShipping.sellerPays":
     "Return postage will be deducted from the seller balance.",
+  "support.features.supportRequests.ui.returnShipping.buyer.making": "We're making your return label",
+  "support.features.supportRequests.ui.returnShipping.buyer.making.about":
+    "It will be on this page when it's ready. Don't send the item back without it.",
+  "support.features.supportRequests.ui.returnShipping.buyer.send": "Send the item back",
+  "support.features.supportRequests.ui.returnShipping.buyer.shipBy": "Ship it with your return label by {date}.",
+  "support.features.supportRequests.ui.returnShipping.buyer.refundAfter":
+    "We send your refund once it's back and the checks are done.",
+  "support.features.supportRequests.ui.returnShipping.seller.making": "We're making the buyer's return label",
+  "support.features.supportRequests.ui.returnShipping.seller.waiting": "The buyer is sending the item back",
+  "support.features.supportRequests.ui.returnShipping.seller.shipBy": "They need to ship it by {date}.",
+  "support.features.supportRequests.ui.returnShipping.onItsWay": "The item is on its way back",
+  "support.features.supportRequests.ui.returnShipping.back": "The item is back",
   "support.features.supportRequests.ui.returnEnding.title": "Return ended",
   "support.features.supportRequests.ui.returnEnding.title.labelFailed": "No return label",
   "support.features.supportRequests.ui.returnEnding.buyer.labelFailed": "We couldn't create your return label.",
@@ -737,5 +753,5 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.adjudication.decision.summaryVerbatim":
     "This summary is shown to both the buyer and the seller exactly as written, and the decision is binding.",
   "support.features.supportRequests.ui.supportOperationsPage.adjudication.decision.refundCap":
-    "A full refund is {amount}. To refund less, choose a partial refund.",
+    "Fill this in for a partial refund only, up to {amount}. Any other outcome sets its own amount.",
 } as const;

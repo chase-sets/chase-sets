@@ -1626,6 +1626,59 @@ describe("support request domain", () => {
       ).toThrow("This case has no return-for-refund refund awaiting return delivery.");
     });
 
+    it.each([
+      ["2026-05-21T00:00:00.000Z", "2026-05-25T00:00:00.000Z"],
+      ["2026-05-21T00:00:00.001Z", "2026-05-26T00:00:00.001Z"],
+    ])("ends the window of a delivery the carrier reported and recorded at %s on %s", (recordedAt, dueAt) => {
+      const deliveredAt = "2026-05-20T00:00:00.000Z";
+      const delivered = decideSupportRequest(fold(resolveReturnForRefund()), {
+        type: "RecordCarrierReturnDelivery",
+        deliveredAt,
+        recordedAt,
+      });
+      expect(delivered).toMatchObject([
+        { data: { deliveredAt, returnRefundReleaseDueAt: dueAt, recordedByRole: null } },
+      ]);
+    });
+
+    it.each(["reservation-pending", "approval-pending", "approved", "authorized"])(
+      "leaves a return whose platform remedy is %s to the remedy, and to support",
+      (status) => {
+        const withRemedy = (state: SupportRequestState): SupportRequestState => ({
+          ...state,
+          remedy: status === "authorized" ? ({} as never) : null,
+          remedyApproval: { status } as never,
+        });
+        const deliveredAt = "2026-05-20T00:00:00.000Z";
+        const waiting = withRemedy(fold(resolveReturnForRefund()));
+        expect(() =>
+          decideSupportRequest(waiting, { type: "RecordCarrierReturnDelivery", deliveredAt, recordedAt: deliveredAt }),
+        ).toThrow("The refund of this case goes with its platform remedy.");
+        const delivered = decideSupportRequest(waiting, {
+          type: "RecordReturnDelivery",
+          deliveredAt,
+          recordedByRole: "support",
+        });
+
+        const inspecting = delivered.reduce(evolveSupportRequest, waiting);
+        const releasedAt = "2026-05-25T00:00:00.000Z";
+        expect(() =>
+          decideSupportRequest(inspecting, { type: "ReleaseReturnRefund", releasedAt, releasedByRole: null }),
+        ).toThrow("The refund of this case goes with its platform remedy.");
+        expect(
+          decideSupportRequest(inspecting, { type: "ReleaseReturnRefund", releasedAt, releasedByRole: "support" }),
+        ).toHaveLength(1);
+      },
+    );
+
+    it("starts the window of a return whose platform remedy was turned down", () => {
+      const state = { ...fold(resolveReturnForRefund()), remedyApproval: { status: "reservation-rejected" } as never };
+      const deliveredAt = "2026-05-20T00:00:00.000Z";
+      expect(
+        decideSupportRequest(state, { type: "RecordCarrierReturnDelivery", deliveredAt, recordedAt: deliveredAt }),
+      ).toHaveLength(1);
+    });
+
     it("lets the seller dispute the returned item's condition within the inspection window", () => {
       const events = resolveReturnForRefund();
       const delivered = decideSupportRequest(fold(events), {

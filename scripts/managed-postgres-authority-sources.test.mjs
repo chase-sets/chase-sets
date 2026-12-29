@@ -1,197 +1,59 @@
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  AUTHORITY_ROOT,
-  MANIFEST_PATH,
-  generateManagedPostgresAuthority,
-  validateManagedPostgresAuthoritySources,
-  writeManagedPostgresAuthorityManifest,
-} from "./managed-postgres-authority-sources.mjs";
 import { parseVerifyStaticChain } from "./lib/verify-static-chain.mjs";
+import { AUTHORITY_ROOT, readSecretGrants, stepAnchors } from "./managed-postgres-authority-sources.mjs";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
-const sourceCli = "scripts/managed-postgres-authority-sources.mjs";
-const guardCli = "scripts/managed-postgres-authority-guard.mjs";
-const schemaPath = "scripts/managed-postgres-authority-manifest.schema.json";
 const workflowPath = ".github/workflows/platform-production.yml";
-const fragmentPath = `${AUTHORITY_ROOT}/platform-production/deploy.json`;
-const boundaryTarget = "./.github/actions/export-managed-postgres-authority";
+const grantPath = `${AUTHORITY_ROOT}/platform-production/deploy.json`;
+const validGrants = { "name:Deploy": { A_SECRET: "application-runtime" } };
 const roots = [];
 afterEach(async () => Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))));
 
 async function write(root, path, contents) {
   await mkdir(dirname(join(root, path)), { recursive: true });
-  await writeFile(join(root, path), contents);
+  await writeFile(join(root, path), typeof contents === "string" ? contents : `${JSON.stringify(contents, null, 2)}\n`);
 }
 
-async function writeJson(root, path, value) {
-  await write(root, path, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-async function readJson(root, path) {
-  return JSON.parse(await readFile(join(root, path), "utf8"));
-}
-
-async function trackSources(root) {
+async function track(root) {
   await execFileAsync("git", ["-c", "core.ignorecase=false", "add", "-A", "--", AUTHORITY_ROOT], { cwd: root });
 }
 
-function grant(overrides = {}) {
-  return {
-    file: workflowPath,
-    jobId: "deploy",
-    stepAnchor: "step:1",
-    secretName: "A_SECRET",
-    purpose: "application-runtime",
-    ...overrides,
-  };
-}
-
-function dockerConsumer(overrides = {}) {
-  return {
-    file: workflowPath,
-    jobId: "deploy",
-    stepAnchor: "step:1",
-    pathMapping: "/tmp/ca:/etc/ssl/ca.pem",
-    ...overrides,
-  };
-}
-
-async function fixture(fragment = { grants: [grant()] }) {
+async function fixture(grants = validGrants) {
   const root = await mkdtemp(join(tmpdir(), "managed-postgres-authority-sources-"));
   roots.push(root);
   await execFileAsync("git", ["init", "--initial-branch=main"], { cwd: root });
-  await writeJson(root, workflowPath, { jobs: { deploy: { "runs-on": "ubuntu-latest", steps: [] } } });
-  await writeJson(root, fragmentPath, fragment);
-  await trackSources(root);
-  await mkdir(join(root, "scripts"), { recursive: true });
-  await copyFile(join(repositoryRoot, schemaPath), join(root, schemaPath));
+  await write(root, workflowPath, { jobs: { deploy: { steps: [] } } });
+  await write(root, grantPath, grants);
+  await track(root);
   return root;
 }
 
-async function boundaryFixture() {
-  const grants = ["SPACES_ACCESS_ID", "SPACES_SECRET_KEY", "DIGITALOCEAN_ACCESS_TOKEN"].map((secretName) =>
-    grant({ secretName, stepAnchor: `uses:${boundaryTarget}`, purpose: "managed-postgres-boundary" }),
-  );
-  const root = await fixture({ grants });
-  await writeJson(root, workflowPath, {
-    jobs: {
-      deploy: {
-        "runs-on": "ubuntu-latest",
-        steps: [
-          {
-            uses: boundaryTarget,
-            env: Object.fromEntries(grants.map(({ secretName }) => [secretName, `\${{ secrets.${secretName} }}`])),
-            with: { environment: "staging", contexts: "catalog", "connection-mode": "pooled" },
-          },
-          { name: "Remove managed Postgres CA", if: "always()", run: 'rm -f -- "$PGSSLROOTCERT"' },
-        ],
-      },
-    },
-  });
-  await writeJson(root, `${boundaryTarget.slice(2)}/action.yml`, {
-    runs: { using: "composite", steps: [{ shell: "bash", run: "echo bounded" }] },
-  });
-  return root;
-}
-
-async function addWorkflow(root) {
-  const file = ".github/workflows/unfamiliar-zone/new-owner.yaml";
-  const source = `${AUTHORITY_ROOT}/new-owner/probe.json`;
-  const record = grant({ file, jobId: "probe", secretName: "SYNTHETIC_NEW_SECRET" });
-  await writeJson(root, file, {
-    jobs: {
-      probe: {
-        "runs-on": "ubuntu-latest",
-        steps: [{ env: { TOKEN: "${{ secrets.SYNTHETIC_NEW_SECRET }}" }, run: "echo bounded" }],
-      },
-    },
-  });
-  await writeJson(root, source, { grants: [record] });
-  await trackSources(root);
-  return { file, source, record };
-}
-
-async function runCli(script, root, args = []) {
-  try {
-    const result = await execFileAsync(
-      process.execPath,
-      [join(repositoryRoot, script), "--repository-root", root, ...args],
-      { cwd: repositoryRoot, encoding: "utf8" },
-    );
-    return { ...result, exitCode: 0 };
-  } catch (error) {
-    if (typeof error.code !== "number") throw error;
-    return { stdout: error.stdout, stderr: error.stderr, exitCode: error.code };
-  }
-}
-
-async function runGuard(root, args = []) {
-  const result = await runCli(guardCli, root, args);
-  return { ...result, report: JSON.parse(result.stdout) };
-}
-
-async function snapshot(root, prefix = "") {
-  const files = {};
-  for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
-    if (entry.name === ".git") continue;
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) Object.assign(files, await snapshot(root, path));
-    else files[path] = await readFile(join(root, path), "utf8");
-  }
-  return files;
-}
-
-// Sort object keys independently of generator tuple sorting; retain every occurrence.
-function multiset(records) {
-  return records
-    .map((record) =>
-      JSON.stringify(Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))),
-    )
-    .sort();
-}
-
-function expectParity(expected, actual) {
-  expect(actual.schemaVersion).toBe(expected.schemaVersion);
-  expect(multiset(actual.grants)).toEqual(multiset(expected.grants));
-  expect(multiset(actual.dockerConsumers ?? [])).toEqual(multiset(expected.dockerConsumers ?? []));
-}
-
-describe("managed Postgres authority source generator", () => {
-  it("keeps the committed manifest current and grants no operator session keyring", async () => {
-    const generated = await generateManagedPostgresAuthority(repositoryRoot);
-    expect(await readJson(repositoryRoot, MANIFEST_PATH)).toEqual(generated);
-    expect(generated.grants.length).toBeGreaterThan(0);
-    expect(generated.grants.map(({ secretName }) => secretName)).not.toContain("CATALOG_OPERATOR_SESSION_KEYRING_JSON");
-  });
-
-  it("keeps repeated grants and Docker consumers, and omits an empty consumer list", async () => {
-    const populated = {
-      schemaVersion: 1,
-      grants: [grant(), grant()],
-      dockerConsumers: [dockerConsumer(), dockerConsumer({ pathMapping: "/var/ca:/etc/ssl/ca.pem" }), dockerConsumer()],
-    };
-    const root = await fixture({ grants: populated.grants, dockerConsumers: populated.dockerConsumers });
-    expectParity(populated, await generateManagedPostgresAuthority(root));
-    await writeJson(root, fragmentPath, { grants: [grant()], dockerConsumers: [] });
-    expect(await generateManagedPostgresAuthority(root)).not.toHaveProperty("dockerConsumers");
+describe("workflow secret grants", () => {
+  it("reads every committed grant and grants no operator session keyring", async () => {
+    const { grants, errors } = await readSecretGrants(repositoryRoot);
+    expect(errors).toEqual([]);
+    expect(grants.length).toBeGreaterThan(0);
+    expect(grants.map(({ secretName }) => secretName)).not.toContain("CATALOG_OPERATOR_SESSION_KEYRING_JSON");
   });
 
   it("grants release-marker-publication only to the production marker App key at its mint steps", async () => {
-    const generated = await generateManagedPostgresAuthority(repositoryRoot);
-    const markerApp = ({ secretName, purpose }) =>
-      secretName === "PRODUCTION_MARKER_APP_PRIVATE_KEY" || purpose === "release-marker-publication";
+    const { grants } = await readSecretGrants(repositoryRoot);
     const mint = "uses:actions/create-github-app-token";
-    const grants = generated.grants
-      .filter(markerApp)
-      .map((record) => ({ ...record, stepAnchor: record.stepAnchor.replace(/@[0-9a-f]{40}/, "") }));
-    expect(grants).toEqual(
+    expect(
+      grants
+        .filter(
+          ({ secretName, purpose }) =>
+            secretName === "PRODUCTION_MARKER_APP_PRIVATE_KEY" || purpose === "release-marker-publication",
+        )
+        .map((grant) => ({ ...grant, stepAnchor: grant.stepAnchor.replace(/@[0-9a-f]{40}/, "") })),
+    ).toEqual(
       [
         ["deploy-production", mint],
         ["deploy-production", `${mint}#2`],
@@ -204,319 +66,155 @@ describe("managed Postgres authority source generator", () => {
         purpose: "release-marker-publication",
       })),
     );
-    const schema = await readJson(repositoryRoot, schemaPath);
-    expect(schema.properties.grants.items.properties.purpose.enum).toContain("release-marker-publication");
   });
 
-  it("missing authority fragment cannot authorize ingress", async () => {
-    const root = await boundaryFixture();
-    const added = await addWorkflow(root);
-    expect((await runCli(sourceCli, root)).exitCode).toBe(0);
-    expect((await runGuard(root)).report.violations).toEqual([]);
-    const yamlBefore = await readFile(join(root, added.file), "utf8");
-    await rm(join(root, added.source));
-    expect((await runCli(sourceCli, root)).exitCode).toBe(0);
-    expect((await runCli(sourceCli, root, ["--check"])).exitCode).toBe(0);
-    expect(await readFile(join(root, added.file), "utf8")).toBe(yamlBefore);
-    expect((await readJson(root, MANIFEST_PATH)).grants).not.toContainEqual(added.record);
-    const result = await runGuard(root);
-    expect(result.exitCode).toBe(1);
-    expect(result.report.ingressCoverage).toBe("3/4");
-    expect(result.report.violations).toEqual([
-      {
-        code: "unmanifested-secret-ingress",
-        file: added.file,
-        jobId: "probe",
-        stepAnchor: "step:1",
-      },
-    ]);
+  it("runs the guard on every change", async () => {
+    const pkg = JSON.parse(await readFile(join(repositoryRoot, "package.json"), "utf8"));
+    expect(parseVerifyStaticChain(pkg).map(({ name }) => name)).toContain("check:managed-postgres-authority");
+    expect(pkg.scripts["check:managed-postgres-authority"]).toBe("node ./scripts/managed-postgres-authority-guard.mjs");
   });
 
-  it("discovers tracked JSON only and refuses freshness bypass by removing all sources", async () => {
-    const root = await boundaryFixture();
-    await writeManagedPostgresAuthorityManifest(root);
-    const before = await readJson(root, MANIFEST_PATH);
+  it("reads tracked JSON files only", async () => {
+    const root = await fixture();
+    await write(root, `${AUTHORITY_ROOT}/README.md`, "Not a grant.\n");
+    await track(root);
     await write(root, `${AUTHORITY_ROOT}/untracked/job.json`, "{invalid");
-    await write(root, `${AUTHORITY_ROOT}/README.md`, "Not authorization data.\n");
-    await execFileAsync("git", ["add", "--", `${AUTHORITY_ROOT}/README.md`], { cwd: root });
-    expect(await generateManagedPostgresAuthority(root)).toEqual(before);
-    expect((await runGuard(root)).exitCode).toBe(0);
+    expect(await readSecretGrants(root)).toEqual({
+      grants: [
+        {
+          file: workflowPath,
+          jobId: "deploy",
+          stepAnchor: "name:Deploy",
+          secretName: "A_SECRET",
+          purpose: "application-runtime",
+        },
+      ],
+      errors: [],
+    });
     await rm(join(root, AUTHORITY_ROOT), { recursive: true });
-    expect(await writeManagedPostgresAuthorityManifest(root, { check: true })).toBe(false);
-    const stale = await runGuard(root);
-    expect(stale.exitCode).toBe(1);
-    expect(stale.report.violations.map(({ code }) => code)).toContain("authority-source-invalid");
-    expect(await readJson(root, MANIFEST_PATH)).toEqual(before);
-    await writeManagedPostgresAuthorityManifest(root);
-    expect(await readJson(root, MANIFEST_PATH)).toEqual({ schemaVersion: 1, grants: [] });
-    const empty = await runGuard(root);
-    expect(empty.exitCode).toBe(1);
-    expect(empty.report.violations.map(({ code }) => code)).toContain("unmanifested-secret-ingress");
+    expect(await readSecretGrants(root)).toEqual({ grants: [], errors: [] });
   });
 
-  describe("authority source validation fails closed", () => {
-    const invalidFragments = [
-      ["null source", null, "source shape"],
-      ["array source", [], "source shape"],
-      ["unknown root key", { grants: [], unexpected: true }, "source shape"],
-      ["non-array grants", { grants: {} }, "source shape"],
-      ["non-array consumers", { grants: [], dockerConsumers: {} }, "source shape"],
-      ...[
-        null,
-        [],
-        "grant",
-        { ...grant(), unexpected: true },
-        { ...grant(), secretName: "invalid-name" },
-        { ...grant(), purpose: "unreviewed" },
-      ].map((value, index) => [`malformed grant ${index}`, { grants: [value] }, "authority"]),
-      ...Object.keys(grant()).flatMap((key) => [
-        [
-          `missing grant ${key}`,
-          { grants: [Object.fromEntries(Object.entries(grant()).filter(([name]) => name !== key))] },
-          "record shape",
-        ],
-        [`nested grant ${key}`, { grants: [{ ...grant(), [key]: {} }] }, "record shape"],
-        [`empty grant ${key}`, { grants: [{ ...grant(), [key]: "" }] }, "record shape"],
-      ]),
-      ...Object.keys(dockerConsumer()).flatMap((key) => [
-        [
-          `missing consumer ${key}`,
-          {
-            grants: [],
-            dockerConsumers: [Object.fromEntries(Object.entries(dockerConsumer()).filter(([name]) => name !== key))],
-          },
-          "record shape",
-        ],
-        [
-          `nested consumer ${key}`,
-          { grants: [], dockerConsumers: [{ ...dockerConsumer(), [key]: [] }] },
-          "record shape",
-        ],
-      ]),
-      ["null consumer", { grants: [], dockerConsumers: [null] }, "record shape"],
-      [
-        "unknown consumer key",
-        { grants: [], dockerConsumers: [{ ...dockerConsumer(), unexpected: true }] },
-        "record shape",
-      ],
-      ["wrong workflow", { grants: [grant({ file: ".github/workflows/other.yml" })] }, "owner mismatch"],
-      ["wrong job", { grants: [grant({ jobId: "other" })] }, "owner mismatch"],
-      ["wrong consumer owner", { grants: [], dockerConsumers: [dockerConsumer({ jobId: "other" })] }, "owner mismatch"],
-    ];
-    it.each(invalidFragments)("rejects %s without writing", async (_label, fragment, message) => {
-      const root = await fixture(fragment);
-      const before = await snapshot(root);
-      const result = await validateManagedPostgresAuthoritySources(root, { checkManifest: false });
-      expect(result.valid).toBe(false);
-      expect(result.errors.join("; ")).toContain(message);
-      await expect(generateManagedPostgresAuthority(root)).rejects.toThrow(/source validation failed/);
-      await expect(writeManagedPostgresAuthorityManifest(root)).rejects.toThrow(/source validation failed/);
-      expect(await snapshot(root)).toEqual(before);
-    });
-
-    it.each([
-      ["invalid JSON", async (root) => write(root, fragmentPath, "{broken"), "not valid JSON"],
-      [
-        "orphaned job",
-        async (root) =>
-          rename(join(root, fragmentPath), join(root, `${AUTHORITY_ROOT}/platform-production/absent.json`)),
-        "job is orphaned",
-      ],
-      ["orphaned workflow", async (root) => rm(join(root, workflowPath)), "not a workflow"],
-      [
-        "non-workflow owner",
-        async (root) => {
-          await rm(join(root, workflowPath));
-          await writeJson(root, ".github/actions/platform-production/action.yml", {
-            runs: { using: "composite", steps: [] },
-          });
-        },
-        "not a workflow",
-      ],
-      [
-        "owner case mismatch",
-        async (root) => {
-          const source = join(root, `${AUTHORITY_ROOT}/platform-production`);
-          const intermediate = join(root, `${AUTHORITY_ROOT}/platform-production-renamed`);
-          await rename(source, intermediate);
-          await rename(intermediate, join(root, `${AUTHORITY_ROOT}/Platform-Production`));
-        },
-        "case mismatch",
-      ],
-      [
-        "ambiguous extension",
-        async (root) => copyFile(join(root, workflowPath), join(root, ".github/workflows/platform-production.yaml")),
-        "ambiguous workflow basename",
-      ],
-      [
-        "ambiguous nested basename",
-        async (root) =>
-          write(root, ".github/workflows/nested/platform-production.yml", await readFile(join(root, workflowPath))),
-        "ambiguous workflow basename",
-      ],
-      [
-        "ambiguous case",
-        async (root) => copyFile(join(root, workflowPath), join(root, ".github/workflows/Platform-Production.yaml")),
-        "ambiguous workflow basename casing",
-      ],
-      [
-        "cross-fragment duplicate grants",
-        async (root) => {
-          await writeJson(root, workflowPath, { jobs: { deploy: {}, other: {} } });
-          await writeJson(root, `${AUTHORITY_ROOT}/platform-production/other.json`, { grants: [grant()] });
-        },
-        "owner mismatch",
-      ],
-      [
-        "cross-fragment duplicate consumers",
-        async (root) => {
-          await writeJson(root, workflowPath, { jobs: { deploy: {}, other: {} } });
-          await writeJson(root, fragmentPath, { grants: [], dockerConsumers: [dockerConsumer()] });
-          await writeJson(root, `${AUTHORITY_ROOT}/platform-production/other.json`, {
-            grants: [],
-            dockerConsumers: [dockerConsumer()],
-          });
-        },
-        "owner mismatch",
-      ],
-      [
-        "nested source path",
-        async (root) =>
-          writeJson(root, `${AUTHORITY_ROOT}/nested/platform-production/deploy.json`, { grants: [grant()] }),
-        "must be <workflow-basename>",
-      ],
-      [
-        "invalid workflow YAML",
-        async (root) => write(root, workflowPath, "jobs: [unterminated"),
-        "workflow cannot be parsed",
-      ],
-    ])("rejects %s", async (_label, mutate, message) => {
-      const root = await fixture();
-      await mutate(root);
-      await trackSources(root);
-      const result = await validateManagedPostgresAuthoritySources(root, { checkManifest: false });
-      expect(result.valid).toBe(false);
-      expect(result.errors.join("; ")).toContain(message);
-      await expect(generateManagedPostgresAuthority(root)).rejects.toThrow(/source validation failed/);
-    });
-
-    it("sorts every tuple field by code unit across shuffled sources and records", async () => {
-      const grants = [];
-      const dockerConsumers = [];
-      for (const owner of ["Z-owner", "a-owner"])
-        for (const jobId of ["Z_job", "a_job"])
-          for (const stepAnchor of ["Z", "a"]) {
-            const file = `.github/workflows/${owner}.yml`;
-            for (const secretName of ["Z_SECRET", "a_SECRET"])
-              for (const purpose of ["alerting", "application-runtime"])
-                grants.push(grant({ file, jobId, stepAnchor, secretName, purpose }));
-            for (const pathMapping of ["/Z:/ca", "/a:/ca"])
-              dockerConsumers.push(dockerConsumer({ file, jobId, stepAnchor, pathMapping }));
-          }
-      const results = [];
-      for (const reverse of [false, true]) {
-        const root = await fixture({ grants: [] });
-        const ordered = reverse ? [...grants].reverse() : grants;
-        const consumers = reverse ? [...dockerConsumers].reverse() : dockerConsumers;
-        const owners = [...new Set(ordered.map(({ file, jobId }) => `${file}\0${jobId}`))];
-        for (const owner of owners) {
-          const [file, jobId] = owner.split("\0");
-          await writeJson(root, file, { jobs: { Z_job: {}, a_job: {} } });
-          await writeJson(root, `${AUTHORITY_ROOT}/${basename(file, ".yml")}/${jobId}.json`, {
-            grants: ordered.filter((r) => r.file === file && r.jobId === jobId),
-            dockerConsumers: consumers.filter((r) => r.file === file && r.jobId === jobId),
-          });
-        }
-        await trackSources(root);
-        results.push(await generateManagedPostgresAuthority(root));
-      }
-      const grantTuples = grants
-        .map(({ file, jobId, stepAnchor, secretName, purpose }) =>
-          [file, jobId, stepAnchor, secretName, purpose].join("\0"),
-        )
-        .sort();
-      const dockerTuples = dockerConsumers
-        .map(({ file, jobId, stepAnchor, pathMapping }) => [file, jobId, stepAnchor, pathMapping].join("\0"))
-        .sort();
-      expect(results[0].grants.map((r) => [r.file, r.jobId, r.stepAnchor, r.secretName, r.purpose].join("\0"))).toEqual(
-        grantTuples,
-      );
-      expect(results[0].dockerConsumers.map((r) => [r.file, r.jobId, r.stepAnchor, r.pathMapping].join("\0"))).toEqual(
-        dockerTuples,
-      );
-      expect(results[1]).toEqual(results[0]);
-    });
-
-    it("authority source validation fails closed", async () => {
-      const root = await boundaryFixture();
-      expect((await runCli(sourceCli, root)).exitCode).toBe(0);
-      expect((await runCli(sourceCli, root, ["--check"])).exitCode).toBe(0);
-      expect((await runGuard(root)).exitCode).toBe(0);
-      await addWorkflow(root);
-      expect((await validateManagedPostgresAuthoritySources(root, { checkManifest: false })).valid).toBe(true);
-      const before = await snapshot(root);
-      const validation = await validateManagedPostgresAuthoritySources(root);
-      expect(validation.errors).toEqual(["canonical manifest is stale; regenerate from authority fragments"]);
-      expect(await writeManagedPostgresAuthorityManifest(root, { check: true })).toBe(false);
-      expect((await runCli(sourceCli, root, ["--check"])).exitCode).toBe(1);
-      const direct = await runGuard(root);
-      expect(direct.exitCode).toBe(1);
-      expect(direct.report.violations.map(({ code }) => code)).toContain("authority-source-invalid");
-      expect(await snapshot(root)).toEqual(before);
-      expect((await runCli(sourceCli, root)).exitCode).toBe(0);
-      expect((await runCli(sourceCli, root, ["--check"])).exitCode).toBe(0);
-      expect((await runGuard(root)).exitCode).toBe(0);
-    });
-
-    it("runs the independent guard on every change", async () => {
-      const pkg = await readJson(repositoryRoot, "package.json");
-      expect(parseVerifyStaticChain(pkg).map(({ name }) => name)).toContain("check:managed-postgres-authority");
-      expect(pkg.scripts["check:managed-postgres-authority"]).toBe(`node ./${guardCli}`);
-
-      const root = await boundaryFixture();
-      await writeManagedPostgresAuthorityManifest(root);
-      await addWorkflow(root);
-      expect((await runCli(guardCli, root)).exitCode).toBe(1);
+  it("refuses to run without a tracked file list", async () => {
+    const root = await fixture();
+    await rm(join(root, ".git"), { recursive: true, force: true });
+    await writeFile(join(root, ".git"), "gitdir: ./absent\n");
+    expect(await readSecretGrants(root)).toEqual({
+      grants: [],
+      errors: [{ file: AUTHORITY_ROOT, reason: "tracked files cannot be listed" }],
     });
   });
 
-  it("new workflow authority uses only its owner fragment", async () => {
-    const root = await boundaryFixture();
-    expect((await runCli(sourceCli, root)).exitCode).toBe(0);
-    const before = await snapshot(root);
-    const added = await addWorkflow(root);
-    expect((await runCli(sourceCli, root)).exitCode).toBe(0);
-    const after = await snapshot(root);
-    expect(
-      Object.keys(after)
-        .filter((path) => !(path in before))
-        .sort(),
-    ).toEqual([added.file, added.source].sort());
-    for (const path of Object.keys(before).filter((path) => path !== MANIFEST_PATH))
-      expect(after[path]).toBe(before[path]);
-    expectParity(
-      { schemaVersion: 1, grants: [...JSON.parse(before[MANIFEST_PATH]).grants, added.record] },
-      JSON.parse(after[MANIFEST_PATH]),
-    );
-    const result = await runGuard(root);
-    expect(result.exitCode).toBe(0);
-    expect(result.report.violations).toEqual([]);
-    expect(result.report.ingressCoverage).toBe("4/4");
-    expect(result.report.manifestGrantCount).toBe(4);
+  it.each([
+    ["null", null, "must name at least one step, and at least one secret under each step"],
+    ["an array", [], "must name at least one step, and at least one secret under each step"],
+    ["no steps", {}, "must name at least one step, and at least one secret under each step"],
+    [
+      "a step without secrets",
+      { "step:1": {} },
+      "must name at least one step, and at least one secret under each step",
+    ],
+    [
+      "the list form this replaced",
+      { grants: [{ secretName: "A_SECRET", purpose: "alerting" }] },
+      "must name at least one step, and at least one secret under each step",
+    ],
+    ["an invalid secret name", { "step:1": { "bad-name": "alerting" } }, "has an invalid secret name"],
+    ["an unknown purpose", { "step:1": { A_SECRET: "unreviewed" } }, "has an unknown purpose"],
+    ["a purpose that is not text", { "step:1": { A_SECRET: ["alerting"] } }, "has an unknown purpose"],
+    ["invalid JSON", "{broken", "is not valid JSON"],
+    [
+      "a repeated step",
+      '{\n  "step:1": {\n    "A_SECRET": "alerting"\n  },\n  "step:1": {\n    "B_SECRET": "alerting"\n  }\n}\n',
+      "repeats a name or is not formatted",
+    ],
+    [
+      "a repeated secret",
+      '{\n  "step:1": {\n    "A_SECRET": "alerting",\n    "A_SECRET": "test-credentials"\n  }\n}\n',
+      "repeats a name or is not formatted",
+    ],
+  ])("refuses a grant file with %s", async (_label, contents, reason) => {
+    const root = await fixture(contents);
+    expect(await readSecretGrants(root)).toEqual({ grants: [], errors: [{ file: grantPath, reason }] });
   });
 
-  it("rejects the retired manifest writer flag without canonical or source writes", async () => {
-    const root = await boundaryFixture();
-    await writeManagedPostgresAuthorityManifest(root);
-    await addWorkflow(root);
-    const before = await snapshot(root);
-    const result = await runCli(guardCli, root, ["--generate-manifest"]);
-    expect(result.exitCode).toBe(1);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("--generate-manifest has been retired");
-    expect(await snapshot(root)).toEqual(before);
-    const guardSource = await readFile(join(repositoryRoot, guardCli), "utf8");
-    for (const retired of ["writeSuggestedManifest", "suggestedManifestForReport", "suggestedPurpose"])
-      expect(guardSource).not.toContain(retired);
+  it.each([
+    [
+      "a missing job",
+      async (root) => rename(join(root, grantPath), join(root, `${AUTHORITY_ROOT}/platform-production/absent.json`)),
+      { file: `${AUTHORITY_ROOT}/platform-production/absent.json`, reason: "the workflow has no such job" },
+    ],
+    [
+      "a missing workflow",
+      async (root) => rm(join(root, workflowPath)),
+      { file: grantPath, reason: "no such workflow" },
+    ],
+    [
+      "a workflow name in another case",
+      async (root) => {
+        const from = join(root, `${AUTHORITY_ROOT}/platform-production`);
+        await rename(from, `${from}-renamed`);
+        await rename(`${from}-renamed`, join(root, `${AUTHORITY_ROOT}/Platform-Production`));
+      },
+      { file: `${AUTHORITY_ROOT}/Platform-Production/deploy.json`, reason: "workflow name differs in case" },
+    ],
+    [
+      "a nested path",
+      async (root) => write(root, `${AUTHORITY_ROOT}/nested/platform-production/deploy.json`, validGrants),
+      {
+        file: `${AUTHORITY_ROOT}/nested/platform-production/deploy.json`,
+        reason: "must be named <workflow>/<job>.json",
+      },
+    ],
+    [
+      "two workflows of one name",
+      async (root) => copyFile(join(root, workflowPath), join(root, ".github/workflows/platform-production.yaml")),
+      { file: workflowPath, reason: "shares its name with .github/workflows/platform-production.yaml" },
+    ],
+    [
+      "two workflows of one name in different folders and case",
+      async (root) => write(root, ".github/workflows/nested/Platform-Production.yml", { jobs: { deploy: {} } }),
+      { file: workflowPath, reason: "shares its name with .github/workflows/nested/Platform-Production.yml" },
+    ],
+    [
+      "a workflow that is not valid YAML",
+      async (root) => write(root, workflowPath, "jobs: [unterminated"),
+      { file: workflowPath, reason: "workflow cannot be parsed" },
+    ],
+  ])("refuses %s", async (_label, change, error) => {
+    const root = await fixture();
+    await change(root);
+    await track(root);
+    expect((await readSecretGrants(root)).errors).toContainEqual(error);
+  });
+});
+
+describe("step anchors", () => {
+  const steps = [
+    { name: " Read ", run: "true" },
+    { name: "Checkout", uses: "actions/checkout@v1" },
+    { run: "true" },
+    { name: "Read", run: "true" },
+    { name: "Read#2", run: "true" },
+    { uses: "actions/checkout@v1" },
+    { name: "Read", run: "true" },
+  ];
+  const anchors = [
+    "name:Read",
+    "uses:actions/checkout@v1",
+    "step:3",
+    "name:Read#2",
+    "name:Read#2#2",
+    "uses:actions/checkout@v1#2",
+    "name:Read#3",
+  ];
+
+  it("names each step once, by its action, its name or its position", () => {
+    expect(stepAnchors(steps)).toEqual(anchors);
+  });
+
+  it("keeps the anchors of named steps when another step is added before them", () => {
+    const [, ...after] = stepAnchors([{ name: "Added", run: "true" }, ...steps]);
+    expect(after).toEqual(anchors.with(2, "step:4"));
   });
 });

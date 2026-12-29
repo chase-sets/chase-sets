@@ -452,6 +452,17 @@ export type RecordReturnDeliveryCommand = Readonly<{
 }>;
 
 /**
+ * The delivery the carrier reported for the case's return shipment. Unlike
+ * `RecordReturnDelivery`, which a person decides, it leaves a case with a
+ * platform remedy alone: the remedy names what releases its refund.
+ */
+export type RecordCarrierReturnDeliveryCommand = Readonly<{
+  type: "RecordCarrierReturnDelivery";
+  deliveredAt: string;
+  recordedAt: string;
+}>;
+
+/**
  * The seller's structured objection to the returned item's condition,
  * recorded within the inspection window. Blocks the auto-release sweep;
  * only a support-scoped `ReleaseReturnRefund` can move the gate forward
@@ -492,6 +503,7 @@ export type SupportRequestCommand =
   | EmitSupportResponseReminderCommand
   | EmitSupportReviewReminderCommand
   | RecordReturnDeliveryCommand
+  | RecordCarrierReturnDeliveryCommand
   | DisputeReturnConditionCommand
   | ReleaseReturnRefundCommand
   | ProposeSupportRemedyCommand
@@ -656,7 +668,8 @@ export type SupportRequestReturnDeliveredEvent = DomainEvent<
     /** Inspection window end: the auto-release sweep candidate deadline. */
     returnRefundReleaseDueAt: string;
     recordedByAccountId: AccountId | null;
-    recordedByRole: SupportRequesterRole;
+    /** Null when the carrier reported the delivery. */
+    recordedByRole: SupportRequesterRole | null;
   }>
 >;
 
@@ -1151,6 +1164,14 @@ function resolveFromOffer(
     resolvedAt: offer.decidedAt!,
     ...acceptedOfferResponsibilityFact(flowType, offer.offerId),
   };
+}
+
+/** The refund of a case with a remedy, or with one that support is still deciding on, goes with the remedy. */
+function assertRefundWaitsForNoRemedy({ remedy, remedyApproval }: SupportRequestState) {
+  assert(
+    remedy === null && !remedyProposalPending({ remedy, remedy_approval: remedyApproval }),
+    "The refund of this case goes with its platform remedy.",
+  );
 }
 
 function resolutionsMatch(left: SupportResolution | null, right: SupportResolution): boolean {
@@ -1948,6 +1969,31 @@ export const decideSupportRequest = (
         },
       ];
     }
+    case "RecordCarrierReturnDelivery": {
+      assert(state.supportRequestId !== null, "Support request must be opened first.");
+      assert(
+        state.returnRefundGateStatus === "awaiting-return-delivery",
+        "This case has no return-for-refund refund awaiting return delivery.",
+      );
+      assertRefundWaitsForNoRemedy(state);
+      const { deliveredAt, recordedAt } = command;
+      assert(isIsoInstant(deliveredAt) && isIsoInstant(recordedAt), "Return delivery must record a timestamp.");
+      const lateAt = addHours(deliveredAt, returnFlowPolicy.returnDeliveryLateAfterHours)!;
+      const windowStartsAt = Date.parse(recordedAt) > Date.parse(lateAt) ? recordedAt : deliveredAt;
+      return [
+        {
+          type: "support.support-request.return-delivered",
+          data: {
+            supportRequestId: state.supportRequestId,
+            orderId: state.orderId!,
+            deliveredAt,
+            returnRefundReleaseDueAt: addHours(windowStartsAt, returnFlowPolicy.returnRefundInspectionWindowHours)!,
+            recordedByAccountId: null,
+            recordedByRole: null,
+          },
+        },
+      ];
+    }
     case "DisputeReturnCondition": {
       assert(state.supportRequestId !== null, "Support request must be opened first.");
       assert(
@@ -1985,6 +2031,7 @@ export const decideSupportRequest = (
           state.returnRefundReleaseDueAt !== null && releasedAt >= state.returnRefundReleaseDueAt,
           "The return refund inspection window has not elapsed yet.",
         );
+        assertRefundWaitsForNoRemedy(state);
       }
       return [
         {

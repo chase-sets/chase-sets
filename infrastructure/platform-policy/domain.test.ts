@@ -44,6 +44,7 @@ describe("platform policy document aggregate", () => {
     expect(() =>
       decidePolicyDocument(initialPolicyDocumentState, {
         type: "RevisePolicyDocument",
+        policyKey: "settlement.clearance-window",
         status: "active",
         value: { holdDays: 3 },
         effectiveFrom: "2026-04-30T00:00:00.000Z",
@@ -70,6 +71,7 @@ describe("platform policy document aggregate", () => {
 
     const [revised] = decidePolicyDocument(createdState, {
       type: "RevisePolicyDocument",
+      policyKey: "settlement.clearance-window",
       status: "inactive",
       value: { holdDays: 5 },
       effectiveFrom: "2026-06-01T00:00:00.000Z",
@@ -98,6 +100,23 @@ describe("platform policy document aggregate", () => {
       effectiveFrom: "2026-06-01T00:00:00.000Z",
       effectiveUntil: "2026-12-01T00:00:00.000Z",
     });
+  });
+
+  it("rejects revising a document of another policy", () => {
+    expect(() =>
+      decidePolicyDocument(
+        { ...initialPolicyDocumentState, documentId: "pol_1", policyKey: "settlement.payout-bounds" },
+        {
+          type: "RevisePolicyDocument",
+          policyKey: "settlement.clearance-window",
+          status: "active",
+          value: { holdDays: 3 },
+          effectiveFrom: "2026-04-30T00:00:00.000Z",
+          effectiveUntil: null,
+          actorUserId: "usr_admin",
+        },
+      ),
+    ).toThrow("Policy document must be created before it can be revised.");
   });
 
   it("rejects an effective-until at or before effective-from", () => {
@@ -135,8 +154,8 @@ describe("platform policy document aggregate", () => {
     ).toThrow(message);
     expect(() =>
       decidePolicyDocument(
-        { ...initialPolicyDocumentState, documentId: "pol_5" },
-        { ...command, type: "RevisePolicyDocument" },
+        { ...initialPolicyDocumentState, documentId: "pol_5", policyKey: "settlement.clearance-window" },
+        { ...command, type: "RevisePolicyDocument", policyKey: "settlement.clearance-window" },
       ),
     ).toThrow(message);
   });

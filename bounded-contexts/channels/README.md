@@ -73,7 +73,9 @@ sales are on, a connector that says `shipping` also answers how a waiting order
 ships and where to; one read without that answer is read once more. A letter can
 carry the buyer's shipped message only to a connector that says
 `letterMessages`; every other connector is handed the same letter without it and
-still marks the order shipped. If the worker crashes before completion, the
+still marks the order shipped. The message needs the public link EasyPost gave for
+that label; without one, or with the message off, the letter waits with none and
+the extension's report says which. If the worker crashes before completion, the
 window holds through lease expiry plus at least a minute. Order rereads during
 recovery need a new window. The stricter staged and per-pull request pacing
 still applies within a dispatch.

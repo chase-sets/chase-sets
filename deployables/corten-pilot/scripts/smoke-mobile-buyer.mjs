@@ -887,7 +887,7 @@ async function listingEvidence(page, js, theme) {
   await expect(panel).toHaveCount(0);
   await page.getByRole("link", { name: "Check seller photos" }).click();
   await expect(panel).toContainText("IF-70214");
-  await expect(panel).toContainText("confirm photos for this listing");
+  await expect(panel).toContainText("added photos to this listing");
   await expect(choices).toHaveCount(0);
   await expect(page.locator('form:has(button[value="add-listing"]) input[name="lock"]')).toHaveValue("lst_psa");
   await page.goBack({ waitUntil: "commit" });
@@ -2166,6 +2166,12 @@ async function focusStaysInSight(js) {
   ];
   const opened = {
     packing: () => capture(page, `packing-bar-${page.viewportSize().width}`, "light", js),
+    // The saved address and email are rows to check, not fields to fill in again.
+    "offer checkout": async () => {
+      await expect(main.getByText("42 Binder Lane")).toBeVisible();
+      await expect(main.locator('[type="email"], [data-step="delivery"]')).toHaveCount(0);
+      await capture(page, `offer-checkout-${page.viewportSize().width}`, "light", js);
+    },
     "pick list": async () => {
       await main.getByRole("button", { name: "Start picking", exact: true }).tap();
       await expect(main.locator("progress")).toBeVisible();
@@ -2983,6 +2989,17 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
   await as("card_none");
   await look([["payment-methods-empty", "/account/payment-methods", "Payment methods"]]);
+  // A return is followed on its case: the buyer's label and the day to ship by come first.
+  await as("case_ended");
+  await look([
+    ["support-return-send", "/account/support/sup_send", /\S/],
+    ["support-return-back", "/account/support/sup_back", /\S/],
+  ]);
+  await visit(page, "/account/support/sup_send");
+  const label = main.getByRole("link", { name: "Open return label", exact: true });
+  await expect(label).toHaveCount(1);
+  const box = await label.boundingBox();
+  assert(box && box.height >= 44 && box.y + box.height <= 844, "the return label is on a phone's first screen");
   await page.context().close();
 }
 

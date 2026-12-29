@@ -20,6 +20,10 @@
     "support": "Support",
     "platform": "Platform"
   },
+  "support_decision": {
+    "partial_amount": "Partial refund amount",
+    "amount_only_partial": "Only a partial refund takes an amount. Choose Partial refund, or clear the amount. Nothing was decided."
+  },
   "pages": {
     "label": "Pagination",
     "previous": "Previous",

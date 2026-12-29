@@ -24,7 +24,7 @@ const PROVIDER_TS: &str = include_str!("../../../../ebay-publication/api/provide
 /// The incumbent's rules this crate has its own copy of, each with the digest of its text
 /// without line breaks and indentation. One that changes has to be read again, and its
 /// change made here.
-const RULES: [(&str, &str, &str); 8] = [
+const RULES: [(&str, &str, &str); 9] = [
     (
         "condition.ts",
         include_str!("../../../domain/condition.ts"),
@@ -33,7 +33,7 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "listing-matches.ts",
         include_str!("../../../domain/listing-matches.ts"),
-        "f388c24ce4b6780afbeee2c2922b8e857aaf74cad03d43089200f7916ddc5310",
+        "009b9ea15e6ec02ab755cc4c41e11a53fcde554be035f93eaf4cbd02923b278b",
     ),
     (
         "legacy-listings.ts",
@@ -43,12 +43,17 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "legacy-discovery.ts",
         DISCOVERY_TS,
-        "9e097952f2f3f517aa1d3316315d1c00d002e1e6e4b94e8e8f5d1abe490da10b",
+        "c15934be4855c006479d8d76b774b2a4613ea7ac342cf2d48e09283c41b952aa",
     ),
     (
         "listing-discovery.ts",
         include_str!("../../listing-discovery.ts"),
-        "79fb6441b492ced79bdb01a5a79dce4c289b7e161e5960622740505bd66e0dd0",
+        "2d45132b1cce7e059dc026fb57dcfd77c664876edaa7663caf263f2fa647ee33",
+    ),
+    (
+        "provider-answers.ts",
+        include_str!("../../provider-answers.ts"),
+        "b7626f099a6deeaec88521aa50d3e9397434e848a3d54aa4e208ff3ba289be29",
     ),
     (
         "new-listing.ts",
@@ -63,7 +68,7 @@ const RULES: [(&str, &str, &str); 8] = [
     (
         "api/listing-matches.ts",
         include_str!("../../listing-matches.ts"),
-        "d98d4ca296c693c77e6d4e4c1c5acf4b89d469374fcb258317691308ba1d4cc3",
+        "7d53f4925e332dea09302d51109363839788fbfd962e6e6cb5d50b80d01ca607",
     ),
 ];
 
