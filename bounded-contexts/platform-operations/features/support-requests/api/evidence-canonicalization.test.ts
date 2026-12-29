@@ -246,6 +246,14 @@ function withBytesBeforeMpfSegment(name: string, bytes: (segment: Uint8Array) =>
   return new Uint8Array(Buffer.concat([body.subarray(0, start), bytes(segment), body.subarray(start)]));
 }
 
+// Bilevel, so tens of megapixels stay a few KB encoded.
+async function bilevelPng(width: number, height: number): Promise<Uint8Array> {
+  const image = sharp({ create: { width, height, channels: 3, background: "white" } });
+  return new Uint8Array(await image.png({ palette: true, colours: 2 }).toBuffer());
+}
+const atPixelLimit = await bilevelPng(5000, 5000);
+const overPixelLimit = await bilevelPng(4901, 5101);
+
 const GOLDEN_INPUTS: readonly SupportEvidenceCanonicalizationInput[] = goldens.fixtures.map((entry) => ({
   body: fixture(entry.file),
   declaredContentType: entry.declaredContentType,
@@ -673,8 +681,8 @@ const REJECTIONS: readonly RejectionCase[] = [
     reach: "no decoder",
   },
   {
-    name: "24,000,002 pixels",
-    input: () => ({ body: fixture("bilevel-24000002-pixels.png"), declaredContentType: "image/png" }),
+    name: "25,000,001 pixels",
+    input: () => ({ body: overPixelLimit, declaredContentType: "image/png" }),
     code: "too-many-pixels",
     governs: "SUPPORT_EVIDENCE_MAX_PIXELS from the header",
     mutant: "rely on the decoder limit alone",
@@ -755,12 +763,12 @@ describe("AC-B2 rejections carry a bounded code and no bytes", () => {
   });
 
   it("accepts exactly SUPPORT_EVIDENCE_MAX_PIXELS pixels and emits truecolor RGB", async () => {
-    const body = fixture("bilevel-24000000-pixels.png");
-
-    const image = canonical(await canonicalizeSupportEvidenceImage({ body, declaredContentType: "image/png" }));
+    const image = canonical(
+      await canonicalizeSupportEvidenceImage({ body: atPixelLimit, declaredContentType: "image/png" }),
+    );
 
     const metadata = await sharp(image.body).metadata();
-    expect([metadata.width, metadata.height, metadata.channels]).toEqual([6000, 4000, 3]);
+    expect([metadata.width, metadata.height, metadata.channels]).toEqual([5000, 5000, 3]);
     expect(metadata.width * metadata.height).toBe(SUPPORT_EVIDENCE_MAX_PIXELS);
     expect(pngChunks(image.body)[0]?.data[9]).toBe(2);
     expect(image.byteSize).toBeLessThanOrEqual(SUPPORT_EVIDENCE_ATTACHMENT_MAX_BYTES);
@@ -1002,36 +1010,36 @@ describe("AC-B5 process-wide bounded canonicalization queue", () => {
     return { canonicalize, started, releases, peak: () => peak };
   }
 
-  it("never exceeds 2 concurrent decodes or 10 waiting inputs; overflow rejects busy without decoding", async () => {
+  it("never runs two decodes at once or holds more than 10 waiting inputs; overflow rejects busy without decoding", async () => {
     expect([SUPPORT_EVIDENCE_CANONICALIZATION_CONCURRENCY, SUPPORT_EVIDENCE_CANONICALIZATION_QUEUE_CAPACITY]).toEqual([
-      2, 10,
+      1, 10,
     ]);
     const held = heldCanonicalizer();
     const queue = createSupportEvidenceCanonicalizationQueue({ canonicalize: held.canonicalize });
 
-    const accepted = Array.from({ length: 12 }, (_, id) => queue.canonicalize(request(id)));
+    const accepted = Array.from({ length: 11 }, (_, id) => queue.canonicalize(request(id)));
     await settle();
-    expect(held.started).toEqual([0, 1]);
-    await expect(queue.canonicalize(request(12))).resolves.toStrictEqual({ kind: "rejected", code: "busy" });
-    expect(held.canonicalize).toHaveBeenCalledTimes(2);
+    expect(held.started).toEqual([0]);
+    await expect(queue.canonicalize(request(11))).resolves.toStrictEqual({ kind: "rejected", code: "busy" });
+    expect(held.canonicalize).toHaveBeenCalledTimes(1);
 
     held.releases.shift()?.();
     await settle();
-    expect(held.started).toEqual([0, 1, 2]);
-    const refilled = queue.canonicalize(request(13));
-    await expect(queue.canonicalize(request(14))).resolves.toStrictEqual({ kind: "rejected", code: "busy" });
+    expect(held.started).toEqual([0, 1]);
+    const refilled = queue.canonicalize(request(12));
+    await expect(queue.canonicalize(request(13))).resolves.toStrictEqual({ kind: "rejected", code: "busy" });
 
-    while (held.started.length < 13 || held.releases.length > 0) {
+    while (held.started.length < 12 || held.releases.length > 0) {
       held.releases.shift()?.();
       await settle();
     }
     await Promise.all([...accepted, refilled]);
-    expect(held.started).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13]);
-    expect(held.peak()).toBe(2);
-    expect(held.canonicalize).toHaveBeenCalledTimes(13);
+    expect(held.started).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12]);
+    expect(held.peak()).toBe(1);
+    expect(held.canonicalize).toHaveBeenCalledTimes(12);
   });
 
-  it("keeps the order of a 5-input batch with real decodes and at most 2 in flight", async () => {
+  it("keeps the order of a 5-input batch with real decodes, one at a time", async () => {
     const startOrder: string[] = [];
     let active = 0;
     let peak = 0;
@@ -1051,7 +1059,7 @@ describe("AC-B5 process-wide bounded canonicalization queue", () => {
     const results = await Promise.all(GOLDEN_INPUTS.map((input) => queue.canonicalize(input)));
 
     expect(startOrder).toEqual(GOLDEN_INPUTS.map(({ body }) => sha256(body)));
-    expect(peak).toBe(2);
+    expect(peak).toBe(1);
     const sequential = [];
     for (const input of GOLDEN_INPUTS) sequential.push(canonical(await canonicalizeSupportEvidenceImage(input)).sha256);
     expect(results.map((result) => canonical(result).sha256)).toEqual(sequential);

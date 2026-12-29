@@ -3,6 +3,7 @@ import type {
   CatalogAliasReviewReadModel,
 } from "../../alias-equivalence/api/alias-review-admin-contracts";
 import type {
+  CatalogScopeCandidateCounts,
   CatalogScopeJourneyCondition,
   CatalogScopeJourneyOverviewReadModel,
   CatalogScopeJourneyResponse,
@@ -38,17 +39,20 @@ type CatalogScopeAliasReviewReader = (input: {
 }) => Promise<CatalogAliasReviewReadModel>;
 
 /**
- * Reads the alias review of the scope's Reference Record when the scope has
- * sibling editions, and composes the editions and journey. A failed alias read
- * degrades to editions without candidates and a partial-failure journey, and is
- * logged with the scope and its cause so the partial failure is not silent.
+ * Counts the scope's card candidates, reads the alias review of its Reference
+ * Record when the scope has sibling editions, and composes the editions and
+ * journey. A failed alias read degrades to editions without candidates and a
+ * partial-failure journey, and is logged with the scope and its cause so the
+ * partial failure is not silent.
  */
 export async function readCatalogScopeJourney(input: {
   scope: CatalogScopeRecordDetail;
   generatedAt: string;
+  countCandidates: (scopeRecordId: string) => Promise<CatalogScopeCandidateCounts>;
   getAliasReview: CatalogScopeAliasReviewReader | undefined;
 }): Promise<CatalogScopeJourneyResponse> {
-  const { scope, generatedAt, getAliasReview } = input;
+  const { scope, generatedAt, countCandidates, getAliasReview } = input;
+  const cards = await countCandidates(scope.scopeRecordId);
   let candidates: readonly CatalogAliasReviewCandidateSummary[] = [];
   let languageEditionReviewFailed = false;
   const hasEditionsToReview = catalogScopeHasLanguageEditionsToReview(scope);
@@ -83,6 +87,7 @@ export async function readCatalogScopeJourney(input: {
       scope,
       languageEditionReview: languageEditions,
       languageEditionReviewFailed,
+      cards,
     }),
   };
 }
@@ -169,24 +174,31 @@ export function buildCatalogScopeJourneyOverviewReadModel(input: {
   languageEditionReview: CatalogScopeLanguageEditionReviewReadModel | null;
   // True when the alias review read failed and the editions carry no candidates.
   languageEditionReviewFailed: boolean;
+  cards: CatalogScopeCandidateCounts;
 }): CatalogScopeJourneyOverviewReadModel {
-  const { scope, languageEditionReview, languageEditionReviewFailed } = input;
+  const { scope, languageEditionReview, languageEditionReviewFailed, cards } = input;
   const editionCount = scope.languageEditions.length;
   const { linkedEditionCount, pendingCandidateCount } = editionCoverage(languageEditionReview, editionCount);
   const { promotionReadiness, syncFreshness } = scope;
+  const cardsNeedReview = cards.blocked + cards.stale > 0;
+  const nothingWaits = pendingCandidateCount === 0 && !cardsNeedReview && cards.ready === 0;
+  const complete = cards.total > 0 && nothingWaits && !languageEditionReviewFailed;
   return {
     scopeRecordId: scope.scopeRecordId,
     condition: journeyCondition({
       editionCount,
       languageEditionReviewFailed,
       promotionReadiness,
-      pendingCandidateCount,
+      needsReview: pendingCandidateCount > 0 || cardsNeedReview,
+      complete,
       syncFreshness,
     }),
-    stages: journeyStages({ editionCount, syncFreshness, pendingCandidateCount, promotionReadiness }),
+    stages: journeyStages({ editionCount, syncFreshness, nothingWaits, cards, promotionReadiness }),
     editionCount,
     linkedEditionCount,
     pendingCandidateCount,
+    cards,
+    complete,
     promotionReadiness,
     syncFreshness,
   };
@@ -214,7 +226,8 @@ function journeyCondition(input: {
   editionCount: number;
   languageEditionReviewFailed: boolean;
   promotionReadiness: CatalogScopePromotionReadiness;
-  pendingCandidateCount: number;
+  needsReview: boolean;
+  complete: boolean;
   syncFreshness: CatalogScopeSyncFreshness;
 }): CatalogScopeJourneyCondition {
   if (input.editionCount === 0) {
@@ -226,10 +239,11 @@ function journeyCondition(input: {
   if (input.promotionReadiness === "deprecated" || input.promotionReadiness === "archived") {
     return "blocked";
   }
-  if (input.pendingCandidateCount > 0) {
+  if (input.needsReview) {
     return "conflict";
   }
-  if (input.syncFreshness === "stale") {
+  // A finished scope has nothing left to promote, so an old sync does not hold it back.
+  if (input.syncFreshness === "stale" && !input.complete) {
     return "projection-lag";
   }
   return "ready";
@@ -238,7 +252,8 @@ function journeyCondition(input: {
 function journeyStages(input: {
   editionCount: number;
   syncFreshness: CatalogScopeSyncFreshness;
-  pendingCandidateCount: number;
+  nothingWaits: boolean;
+  cards: CatalogScopeCandidateCounts;
   promotionReadiness: CatalogScopePromotionReadiness;
 }): readonly CatalogScopeJourneyStage[] {
   const syncFresh = input.syncFreshness === "fresh";
@@ -248,19 +263,30 @@ function journeyStages(input: {
     // Live child jobs are spawned by a sync; a fresh scope implies a recent run,
     // a stale one is waiting on the next sync.
     { key: "jobs", status: syncFresh ? "complete" : "upcoming" },
-    { key: "candidates", status: input.pendingCandidateCount > 0 ? "current" : "complete" },
-    { key: "promotion", status: promotionStageStatus(input.promotionReadiness) },
+    { key: "candidates", status: candidatesStageStatus(input.nothingWaits, input.cards) },
+    { key: "promotion", status: promotionStageStatus(input.promotionReadiness, input.cards) },
   ];
 }
 
-function promotionStageStatus(readiness: CatalogScopePromotionReadiness): CatalogScopeJourneyStageStatus {
-  switch (readiness) {
-    case "live":
-      return "complete";
-    case "deprecated":
-    case "archived":
-      return "blocked";
-    case "unpublished":
-      return "upcoming";
+function candidatesStageStatus(
+  nothingWaits: boolean,
+  cards: CatalogScopeCandidateCounts,
+): CatalogScopeJourneyStageStatus {
+  if (!nothingWaits) {
+    return "current";
   }
+  return cards.total > 0 ? "complete" : "upcoming";
+}
+
+function promotionStageStatus(
+  readiness: CatalogScopePromotionReadiness,
+  cards: CatalogScopeCandidateCounts,
+): CatalogScopeJourneyStageStatus {
+  if (readiness === "deprecated" || readiness === "archived") {
+    return "blocked";
+  }
+  if (cards.ready > 0) {
+    return "current";
+  }
+  return cards.total > 0 && cards.blocked + cards.stale === 0 ? "complete" : "upcoming";
 }

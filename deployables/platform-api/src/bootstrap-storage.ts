@@ -13,7 +13,7 @@ import {
 } from "@chase-sets/platform-operations/server";
 
 import type { PlatformApiBootstrapConfig } from "./config";
-import { createImageWorkBudget } from "./image-work-budget";
+import { createImageWorkLine, type ImageWork } from "./image-work-line";
 
 export function createPlatformBootstrapStoragePorts(
   config: Pick<PlatformApiBootstrapConfig, "catalogAssetStorage" | "listingPhotoStorage">,
@@ -75,7 +75,7 @@ function privateStoreClient(config: S3ObjectStorageOptions) {
 
 export async function openPlatformSupportEvidenceCanonicalizer(
   productionLike: boolean,
-  imageWork: ReturnType<typeof createImageWorkBudget>["evidenceRedraw"] = createImageWorkBudget().evidenceRedraw,
+  imageWork: ImageWork = createImageWorkLine(),
 ) {
   const canonicalizer = await openSupportEvidenceCanonicalizer({ productionLike });
   if (productionLike && canonicalizer.status !== "certified") {

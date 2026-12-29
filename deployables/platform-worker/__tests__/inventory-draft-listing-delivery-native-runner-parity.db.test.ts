@@ -790,7 +790,8 @@ it.skipIf(!config)(
           marketplaceSalesFeeUnitAmount: "0.00",
           shippingAllowancePercentageBps: 700,
         });
-        // What evidence a draft is asked for, by the stored policy in force.
+        // What evidence a draft is asked for, by the stored policy in force, and what a PSA card's number is.
+        const psa = { selectedOptions: [{ dimensionId: "company", optionId: "psa" }] };
         const policy = {
           schemaVersion: 1,
           policyName: "Fixture",
@@ -827,6 +828,28 @@ it.skipIf(!config)(
                 buyerAcknowledgment: "required",
               },
             },
+            {
+              ruleId: "number",
+              explanationCode: "listing-evidence.certificate-format",
+              priority: 2,
+              selector: {
+                catalogItemIds: [],
+                productIds: [],
+                blueprintIds: [],
+                categoryIds: [],
+                options: psa.selectedOptions,
+                gradedItem: null,
+                priceBand: null,
+                seller: { minimumReviewCount: null, badgeKeys: [], riskLevels: [] },
+              },
+              outcome: {
+                minimumPhotoCount: 0,
+                requiredSlots: [],
+                sellerTrust: null,
+                buyerAcknowledgment: "none",
+                certificateNumber: { minimumDigits: 8, maximumDigits: 10 },
+              },
+            },
           ],
         };
         await both(
@@ -851,8 +874,8 @@ it.skipIf(!config)(
         });
         console.info("b: drafts");
 
-        // The card is the one Inventory recorded, without its certification number. One Marketplace would
-        // have to trim is not that card.
+        // The card is the one Inventory recorded. One Marketplace would have to trim is not that card. Its
+        // certification number is on the draft of an item the row made, where it holds the company's format.
         const slab = {
           gradingCompany: "PSA",
           grade: "10",
@@ -860,9 +883,24 @@ it.skipIf(!config)(
           conditionDescriptors: ["Centered"],
           population: { populationAtGrade: 12, populationHigher: null, source: "PSA", asOf: "2026-12-01" },
         };
-        await committed("c-graded", {}, {}, slab);
+        await committed("c-graded", psa, {}, slab);
         await deliver("c-graded");
-        expect((await draft("c-graded")).gradedCard).toEqual({ ...slab, certificationNumber: null });
+        expect((await draft("c-graded")).gradedCard).toEqual(slab);
+        for (const [row, recordedNumber, onDraft] of [
+          ["c-spaced", " 1234 5678", "12345678"],
+          ["c-short", "1234567", null],
+          ["c-control", "1234\u00075678", null],
+          ["c-blank", " ", null],
+          ["c-numberless", null, null],
+        ] as const) {
+          await committed(row, psa, {}, { ...slab, certificationNumber: recordedNumber });
+          await deliver(row);
+          expect((await draft(row)).gradedCard, row).toEqual({ ...slab, certificationNumber: onDraft });
+        }
+        // A row that only added to the item may have added another card.
+        await enqueue(message("c-added", { ...psa, inventoryItemId: "inv_c-graded", quantityCap: 1 }));
+        await deliver("c-added");
+        expect((await draft("c-added")).gradedCard).toEqual({ ...slab, certificationNumber: null });
         await committed("c-untrimmed", {}, {}, { ...slab, conditionDescriptors: [" Centered "] });
         await deliver("c-untrimmed");
         await committed("c-uncounted", {}, {}, { ...slab, population: { ...slab.population, populationAtGrade: -1 } });
@@ -1310,6 +1348,12 @@ const RECEIPTS: string[] = [
   "b-founder=ran 1 1 1 | 1 | b-founder+inventory-listings.registered lst_b-founder+listing.created",
   "b-asked=ran 1 1 1 | 1 | b-asked+inventory-listings.registered lst_b-asked+listing.created",
   "c-graded=ran 1 1 1 | 1 | c-graded+inventory-listings.registered lst_c-graded+listing.created",
+  "c-spaced=ran 1 1 1 | 1 | c-spaced+inventory-listings.registered lst_c-spaced+listing.created",
+  "c-short=ran 1 1 1 | 1 | c-short+inventory-listings.registered lst_c-short+listing.created",
+  "c-control=ran 1 1 1 | 1 | c-control+inventory-listings.registered lst_c-control+listing.created",
+  "c-blank=ran 1 1 1 | 1 | c-blank+inventory-listings.registered lst_c-blank+listing.created",
+  "c-numberless=ran 1 1 1 | 1 | c-numberless+inventory-listings.registered lst_c-numberless+listing.created",
+  "c-added=ran 1 1 1 | 1 | c-graded+inventory-listings.registered lst_c-added+listing.created",
   "c-untrimmed=ran 1 0 0 failed.imr_c-untrimmed.1=inventory-draft-conflict | 1 | ",
   "c-uncounted=ran 1 0 0 requeued.imr_c-uncounted.1=listing-rejected | 1 | ",
   "c-plain-population=ran 1 1 1 | 1 | c-plain-population+inventory-listings.registered lst_c-plain-population+listing.created",
