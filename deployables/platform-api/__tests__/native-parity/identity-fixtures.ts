@@ -320,8 +320,8 @@ async function seedPeople(db: PgTransactionalPool) {
   const permissions = ["orders.view", "accounts.view", "no_such.thing"];
   await membership(60, 30, accounts.owner, "fulfillment", { role_permissions: permissions, updated_at: ago(hour + 1) });
   await membership(61, 98, accounts.owner, "viewer", { status: "revoked", updated_at: ago(3 * hour) });
-  await membership(62, 31, accounts.owner, "viewer", { status: "pending-review" });
-  await membership(63, 32, accounts.stranger, "viewer", { status: "pending-review" });
+  await membership(62, 32, accounts.owner, "viewer", { status: "pending-review" });
+  await membership(63, 31, accounts.stranger, "viewer", { status: "pending-review" });
   await membership(9, 9, accounts.platform, "platform-admin");
   await membership(64, 33, accounts.owner, "viewer", { status: "revoked" });
   await membership(65, 33, accounts.platform, "viewer", { status: "revoked" });

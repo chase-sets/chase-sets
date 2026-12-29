@@ -113,9 +113,9 @@ export async function memberReads(bench: Bench) {
   ]);
   const both = ["member_contacts", "former_members"] as const;
   for (const [caller, left, reached] of [
-    ["platform admin", "", [id("usr", 1), id("usr", 2), user.wren, user.former]],
-    ["owner", both[1], [id("usr", 1), id("usr", 2), user.wren]],
-    ["manager", both[1], [id("usr", 1), id("usr", 2), user.wren]],
+    ["platform admin", "", [id("usr", 1), id("usr", 2), user.wren, user.odd, user.former]],
+    ["owner", both[1], [id("usr", 1), id("usr", 2), user.wren, user.odd]],
+    ["manager", both[1], [id("usr", 1), id("usr", 2), user.wren, user.odd]],
     ["member by Google", both.join(), []],
     ["viewer", both.join(), [id("usr", 2)]],
     ["fulfillment member", both.join(), []],
@@ -137,7 +137,8 @@ export async function memberReads(bench: Bench) {
     ["the owner's that was revoked", id("mbr", 52), "", contacts, 403, 403, 403],
     ["the viewer's", id("mbr", 2), "", "", "", contacts, 403],
     ["one with permissions", member.wren, "", "", contacts, contacts, 403],
-    ["one whose user has no address", id("mbr", 62), "", "", contacts, contacts, 403],
+    ["one that waits for a review", id("mbr", 62), "", "", contacts, contacts, 403],
+    ["one whose user has no address", id("mbr", 63), "", 403, 403, 403, ""],
     ["one whose user has no row", member.gone, "", contacts, 403, 403, 403],
     ["a former member's", member.former, "", contacts, 403, 403, 403],
     ["one whose account has no row", member.stranger, "", 403, 403, 403, ""],

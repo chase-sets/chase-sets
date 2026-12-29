@@ -129,6 +129,10 @@ export async function hubHome(bench: Bench) {
       ["?search=shelf", 0],
     ] as const)
       await home(query, caller, [found, found, ...attention]);
+    const { memberships_awaiting_review: waiting } = await home("", caller, [1, 1, ...attention]);
+    const isReached = waiting?.some((row) => row.user_primary_email !== null) ?? false;
+    const title = `where a member who waits is reached, for ${caller}`;
+    compare.note(title, isReached === invited > 0 ? null : isReached ? "is told" : "is not told");
   }
   // An account with a stream alone is not among them, and neither are the keys of its members.
   await home("", "stranger", [0, 0, 1, 1, 0, 0]);
@@ -200,7 +204,7 @@ export async function hubAccount(bench: Bench) {
   // A former member, by each id they have. Whoever may not see them is told no more for asking.
   const former = (one: string) => `userId=${user.former}&membershipId=${one}&apiKeyId=${key["a former member's"]}`;
   const [owner, viewer] = [id("usr", 1), id("usr", 2)];
-  const team = [owner, viewer, user.wren];
+  const team = [owner, viewer, user.wren, user.odd];
   // The last number is by how many of those ids.
   for (const [caller, seen, known] of [
     ["platform admin", ["8,5,5,8,28", "8,5,5,3,8,7", [...team, user.former]], 3],
@@ -216,7 +220,7 @@ export async function hubAccount(bench: Bench) {
       `?membershipId=${member.gone}&apiKeyId=${key["of a user without a row"]}`,
       `?userId=${user.wren}&membershipId=${member.first}&invitationId=${invitation.accepted}&apiKeyId=${key["Wren's"]}`,
       // Not of this account, so they are not shown with it.
-      `?userId=${user.odd}&membershipId=${member.stranger}`,
+      `?userId=${user.plain}&membershipId=${member.stranger}`,
       `?invitationId=${invitation["a stranger's"]}&apiKeyId=${key["a stranger's"]}`,
     ]) {
       const read = await look(accounts.owner, query, caller, seen);
