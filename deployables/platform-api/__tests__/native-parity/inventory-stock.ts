@@ -50,6 +50,7 @@ export const stock = {
   soldCrowded: 70,
   soldCrowdedPromised: 71,
   soldBefore: 72,
+  unsaid: 99,
 } as const;
 
 export const contextOf = (account: string) =>
@@ -71,10 +72,14 @@ type Hold = Readonly<{
   isOdd?: true;
   /** What reserved it was let go, and it was not. */
   isLetGo?: true;
+  /** Why, unless it says so itself. */
+  reason?: string;
 }>;
 type Item = Readonly<{
   quantity: number;
   changes?: readonly unknown[];
+  /** Why it changed. */
+  reason?: string;
   certificate?: string;
   account?: string;
   /** What each cost, in dollars. */
@@ -124,6 +129,7 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   soldCrowded: { quantity: 8 },
   soldCrowdedPromised: { quantity: 5, holds: ofThree(61) },
   soldBefore: { quantity: 9 },
+  unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 
 export const orderId = (n: number) => id("ord", 40 + n);
@@ -149,7 +155,10 @@ function created(n: number, { quantity, certificate, account = accounts.owner, c
 }
 
 /** What a hold is made of, and what comes after every other of its item. */
-function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }: Hold): readonly [Stream[], Stream[]] {
+function held(
+  n: number,
+  { n: of, quantity, order, isConverted, isOdd, isLetGo, reason = "Kept" }: Hold,
+): readonly [Stream[], Stream[]] {
   const [hold, reservationRequestId] = [holdId(of), requestId(of)];
   const stream = `inventory.hold-${hold}`;
   const placed = {
@@ -157,7 +166,7 @@ function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }
     accountId: accounts.owner,
     itemId: item(n),
     quantity,
-    reason: "Kept",
+    reason,
     notes: null,
     ...(isOdd ? { more: 1 } : {}),
   };
@@ -194,9 +203,9 @@ function held(n: number, { n: of, quantity, order, isConverted, isOdd, isLetGo }
   return [[[stream, [checkout, extended]]], [[stream, [converted]], reservation]];
 }
 
-function streamsOf(n: number, one: Item): readonly Stream[] {
+function streamsOf(n: number, { reason = "Counted", ...one }: Item): readonly Stream[] {
   const changed = (one.changes ?? []).map((quantityDelta) =>
-    event("inventory.item.adjusted", { itemId: item(n), quantityDelta, reason: "Counted" }),
+    event("inventory.item.adjusted", { itemId: item(n), quantityDelta, reason }),
   );
   const holds = (one.holds ?? []).map((hold) => held(n, hold));
   return [

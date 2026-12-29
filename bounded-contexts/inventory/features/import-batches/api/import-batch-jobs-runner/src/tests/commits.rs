@@ -34,6 +34,7 @@ const GRADED: &str =
 const INTENTS: &str = include_str!("../../../../../../support/runtime-support/mutation-intent.ts");
 const RECOVERY: &str =
     include_str!("../../../../../../support/runtime-support/recovery-services.ts");
+const COMMON: &str = include_str!("../../../../../../support/runtime-support/common.ts");
 const LIVE: &str =
     include_str!("../../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
 const MONEY: &str = include_str!("../../../../../../../../contracts/primitives/money.ts");
@@ -52,10 +53,10 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function refuseAcceptedRows(",
             "export function createInventoryImportRowValidator(",
-            0xaad0_a267_73c1_9ca1,
+            0xb2da_edbe_a881_d1bf,
         ),
         (PLANS, "", "", 0x30d6_d945_3239_6007),
-        (REFUSALS, "", "", 0x9381_49ab_15a2_92e4),
+        (REFUSALS, "", "", 0x7d52_078a_543f_2032),
         (DATES, "", "", 0x149b_3747_36ee_e97b),
         (
             QUERIES,
@@ -187,7 +188,7 @@ fn the_rules_are_the_incumbent_text() {
             ITEM,
             "    case \"CreateInventoryItem\":",
             "    case \"RecordExternalChannelSaleAdjustment\":",
-            0x6a69_572d_6dd8_678e,
+            0xcaed_78e0_6c9b_0ebe,
         ),
         (
             ITEM,
@@ -202,6 +203,18 @@ fn the_rules_are_the_incumbent_text() {
             0x36f3_904c_e2de_c678,
         ),
         (GRADED, "", "", 0xe612_fa8c_ed49_f14b),
+        (
+            COMMON,
+            "export const MAX_STOCK_QUANTITY",
+            "/** A change that asks",
+            0x2bf0_05bf_6754_3eac,
+        ),
+        (
+            COMMON,
+            "export function ensureRecordableStock(",
+            "\n}\n",
+            0x4ca3_05e2_6c47_c729,
+        ),
         (
             INTENTS,
             "function object(",

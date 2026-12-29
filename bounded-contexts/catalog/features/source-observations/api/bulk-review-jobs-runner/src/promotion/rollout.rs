@@ -1,4 +1,4 @@
-//! The stops an operator sets on promotions, and those production begins with.
+//! The stops an operator sets on promotions and imports, and those production begins with.
 //! `governance/catalog-integration-rollout-controls.ts`.
 use super::{
     Refusal,
@@ -59,6 +59,35 @@ pub const SETTINGS: [&str; 10] = [
     GAMES[1].1,
     GAMES[2].1,
 ];
+/// Every setting that may stop an import or what it asks of a provider, in the same way.
+pub const IMPORT_SETTINGS: [&str; 12] = [
+    MODE,
+    ADAPTERS[0],
+    ADAPTERS[1],
+    EMERGENCY[0],
+    EMERGENCY[1],
+    IMPORTS[0],
+    IMPORTS[1],
+    MAGIC_SIGNOFF,
+    ONE_PIECE_SIGNOFF,
+    GAMES[0].1,
+    GAMES[1].1,
+    GAMES[2].1,
+];
+const ADAPTERS: [&str; 2] = [
+    "CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTERS",
+    "CATALOG_INTEGRATION_DISABLED_PROVIDER_ADAPTER_UNITS",
+];
+const EMERGENCY: [&str; 2] = [
+    "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP",
+    "CATALOG_INTEGRATION_PROVIDER_API_EMERGENCY_STOP_UNITS",
+];
+const IMPORTS: [&str; 2] = [
+    "CATALOG_INTEGRATION_IMPORTS_DISABLED",
+    "CATALOG_INTEGRATION_IMPORT_UNITS_DISABLED",
+];
+/// Says whether the lane may claim an import at all.
+pub const WORKER_MODE: &str = "CATALOG_INTEGRATION_WORKER_MODE";
 /// Says that it is production. `NODE_ENV` says so where this is empty.
 pub const ENVIRONMENT: &str = "DEPLOYMENT_ENVIRONMENT";
 const MODE: &str = "CATALOG_INTEGRATION_CONTROL_PLANE_MODE";
@@ -76,6 +105,17 @@ struct Stop {
 pub enum Work {
     Promotion,
     Reapply,
+    Import,
+    /// What is asked of a provider.
+    Transport,
+}
+
+/// A setting that lists providers and one that lists units, with what the stop of each says.
+struct Pair {
+    settings: [&'static str; 2],
+    says: [&'static str; 2],
+    /// Whether production stops the Magic providers where nothing is set.
+    guards_magic: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -96,7 +136,10 @@ impl Rollout {
         };
         let mut stops = Vec::new();
 
-        let mode = small(MODE);
+        let mode = match work {
+            Work::Transport => "open".to_owned(),
+            _ => small(MODE),
+        };
         let says = match mode.as_str() {
             "" if is_production => Some(DRY_RUN),
             "" | "open" | "false" | "none" | "rollback-ready" => None,
@@ -109,36 +152,40 @@ impl Rollout {
             ..Stop::default()
         }));
 
-        let ([providers, units], [on_providers, on_units]) = work.settings();
-        let listed = scope(&small(providers)).ok_or(providers)?;
-        let listed = match listed {
-            Scope::Unset if is_production => MAGIC.map(str::to_owned).to_vec(),
-            Scope::Unset | Scope::Open => Vec::new(),
-            Scope::All => vec![EVERY.to_owned()],
-            Scope::Listed(keys) if keys.iter().all(|key| is_provider(key)) => keys,
-            Scope::Listed(_) => return Err(providers),
-        };
-        if !listed.is_empty() {
-            stops.push(Stop {
-                providers: listed,
-                units: Vec::new(),
-                says: on_providers,
-            });
-        }
-        let listed = match scope(&small(units)).ok_or(units)? {
-            Scope::Unset | Scope::Open => Vec::new(),
-            Scope::All => vec![EVERY.to_owned()],
-            Scope::Listed(keys) => keys,
-        };
-        if !listed.is_empty() {
-            stops.push(Stop {
-                providers: Vec::new(),
-                units: listed,
-                says: on_units,
-            });
+        for pair in work.pairs() {
+            let ([providers, units], [on_providers, on_units]) = (pair.settings, pair.says);
+            let listed = scope(&small(providers)).ok_or(providers)?;
+            let listed = match listed {
+                Scope::Unset if is_production && pair.guards_magic => {
+                    MAGIC.map(str::to_owned).to_vec()
+                }
+                Scope::Unset | Scope::Open => Vec::new(),
+                Scope::All => vec![EVERY.to_owned()],
+                Scope::Listed(keys) if keys.iter().all(|key| is_provider(key)) => keys,
+                Scope::Listed(_) => return Err(providers),
+            };
+            if !listed.is_empty() {
+                stops.push(Stop {
+                    providers: listed,
+                    units: Vec::new(),
+                    says: on_providers,
+                });
+            }
+            let listed = match scope(&small(units)).ok_or(units)? {
+                Scope::Unset | Scope::Open => Vec::new(),
+                Scope::All => vec![EVERY.to_owned()],
+                Scope::Listed(keys) => keys,
+            };
+            if !listed.is_empty() {
+                stops.push(Stop {
+                    providers: Vec::new(),
+                    units: listed,
+                    says: on_units,
+                });
+            }
         }
 
-        if is_production {
+        if is_production && work != Work::Transport {
             let is_signed = |name| {
                 let reference = small(name);
                 !["", "false", "none", "open"].contains(&reference.as_str())
@@ -207,10 +254,37 @@ impl Rollout {
 const DRY_RUN: &str = "Catalog Integration Control Plane dry-run-only mode is active.";
 
 impl Work {
-    /// The settings that stop it for providers and for units, and what these stops say.
-    fn settings(self) -> ([&'static str; 2], [&'static str; 2]) {
+    fn pairs(self) -> Vec<Pair> {
+        let pair = |settings, says| Pair {
+            settings,
+            says,
+            guards_magic: true,
+        };
+        let asked = || {
+            let pair = |settings, says| Pair {
+                settings,
+                says,
+                guards_magic: false,
+            };
+            vec![
+                pair(
+                    ADAPTERS,
+                    [
+                        "Provider adapter access is disabled for the configured provider scope.",
+                        "Provider adapter access is disabled for the configured ingestion-unit scope.",
+                    ],
+                ),
+                pair(
+                    EMERGENCY,
+                    [
+                        "Provider API emergency stop is active for the configured provider scope.",
+                        "Provider API emergency stop is active for the configured ingestion-unit scope.",
+                    ],
+                ),
+            ]
+        };
         match self {
-            Self::Promotion => (
+            Self::Promotion => vec![pair(
                 [
                     "CATALOG_INTEGRATION_PROMOTION_DISABLED",
                     "CATALOG_INTEGRATION_PROMOTION_UNITS_DISABLED",
@@ -219,8 +293,8 @@ impl Work {
                     "Catalog integration promotion is disabled for the configured provider scope.",
                     "Catalog integration promotion is disabled for the configured ingestion-unit scope.",
                 ],
-            ),
-            Self::Reapply => (
+            )],
+            Self::Reapply => vec![pair(
                 [
                     "CATALOG_INTEGRATION_REAPPLY_DISABLED",
                     "CATALOG_INTEGRATION_REAPPLY_UNITS_DISABLED",
@@ -229,11 +303,32 @@ impl Work {
                     "Catalog integration reapply is disabled for the configured provider scope.",
                     "Catalog integration reapply is disabled for the configured ingestion-unit scope.",
                 ],
-            ),
+            )],
+            Self::Import => {
+                let mut pairs = asked();
+                pairs.push(pair(
+                    IMPORTS,
+                    [
+                        "Catalog integration imports are disabled for the configured provider scope.",
+                        "Catalog integration imports are disabled for the configured ingestion-unit scope.",
+                    ],
+                ));
+                pairs
+            }
+            Self::Transport => asked(),
         }
     }
 }
 
+/// Whether the lane may claim a job. An error names the setting it cannot read.
+pub fn may_work(setting: impl Fn(&str) -> Option<String>) -> Result<bool, &'static str> {
+    let mode = profile::small(&setting(WORKER_MODE).unwrap_or_default());
+    match mode.as_str() {
+        "" | "open" | "false" | "none" | "lane-limited" => Ok(true),
+        "disabled" => Ok(false),
+        _ => Err(WORKER_MODE),
+    }
+}
 /// `scopeMatches`
 fn holds(scope: &[String], key: Option<&str>) -> bool {
     let is_it = |one: &String| one == EVERY || key == Some(one);
@@ -294,12 +389,20 @@ mod tests {
     );
     const ONE_PIECE_CARD: (&str, &str) = ("scrydex", ONE_PIECE_UNITS[0]);
 
-    fn says(settings: &[(&str, &str)], (provider, unit): (&str, &str)) -> Option<String> {
+    fn says(settings: &[(&str, &str)], unit: (&str, &str)) -> Option<String> {
+        told(Work::Promotion, settings, unit)
+    }
+
+    fn told(
+        work: Work,
+        settings: &[(&str, &str)],
+        (provider, unit): (&str, &str),
+    ) -> Option<String> {
         let setting = |name: &str| {
             let found = settings.iter().find(|(known, _)| *known == name);
             found.map(|(_, value)| (*value).to_owned())
         };
-        let rollout = Rollout::read(Work::Promotion, setting).unwrap();
+        let rollout = Rollout::read(work, setting).unwrap();
         let told = rollout.allows_unit(Some(provider), Some(unit)).err()?;
         assert!(told.is_stop && told.code.is_none());
         Some(told.words)
@@ -334,18 +437,90 @@ mod tests {
 
     #[test]
     fn nothing_else_is_asked_for() {
-        let asked = std::cell::RefCell::new(BTreeSet::new());
-        for environment in ["production", ""] {
-            for work in [Work::Promotion, Work::Reapply] {
-                let setting = |name: &str| {
-                    asked.borrow_mut().insert(name.to_owned());
-                    (name == ENVIRONMENT).then(|| environment.to_owned())
-                };
-                Rollout::read(work, setting).unwrap();
+        for (settings, works) in [
+            (&SETTINGS[..], [Work::Promotion, Work::Reapply]),
+            (&IMPORT_SETTINGS[..], [Work::Import, Work::Transport]),
+        ] {
+            let asked = std::cell::RefCell::new(BTreeSet::new());
+            for environment in ["production", ""] {
+                for work in works {
+                    let setting = |name: &str| {
+                        asked.borrow_mut().insert(name.to_owned());
+                        (name == ENVIRONMENT).then(|| environment.to_owned())
+                    };
+                    Rollout::read(work, setting).unwrap();
+                }
             }
+            let known = settings.iter().copied().chain([ENVIRONMENT, "NODE_ENV"]);
+            assert_eq!(asked.into_inner(), known.map(str::to_owned).collect());
         }
-        let known = SETTINGS.iter().copied().chain([ENVIRONMENT, "NODE_ENV"]);
-        assert_eq!(asked.into_inner(), known.map(str::to_owned).collect());
+    }
+
+    #[test]
+    fn an_import_has_stops_of_its_own_and_asking_has_fewer() {
+        const SCRYFALL: (&str, &str) = ("scryfall", "scryfall:mtg:single-card:reference-data");
+        let production = ("DEPLOYMENT_ENVIRONMENT", "production");
+        let open = (MODE, "open");
+        let import = |settings: &[(&str, &str)]| told(Work::Import, settings, SCRYFALL);
+        let ask = |settings: &[(&str, &str)]| told(Work::Transport, settings, SCRYFALL);
+        assert_eq!((import(&[]), ask(&[])), (None, None));
+
+        // In the order they are read.
+        assert_eq!(import(&[production]).as_deref(), Some(DRY_RUN));
+        for (setting, value, says) in [
+            (
+                ADAPTERS[0],
+                "scryfall",
+                "Provider adapter access is disabled for the configured provider scope.",
+            ),
+            (
+                ADAPTERS[1],
+                SCRYFALL.1,
+                "Provider adapter access is disabled for the configured ingestion-unit scope.",
+            ),
+            (
+                EMERGENCY[0],
+                "all",
+                "Provider API emergency stop is active for the configured provider scope.",
+            ),
+            (
+                EMERGENCY[1],
+                SCRYFALL.1,
+                "Provider API emergency stop is active for the configured ingestion-unit scope.",
+            ),
+        ] {
+            let settings = [production, open, (setting, value)];
+            assert_eq!(import(&settings).as_deref(), Some(says));
+            assert_eq!(ask(&settings).as_deref(), Some(says));
+        }
+        let says = "Catalog integration imports are disabled for the configured provider scope.";
+        assert_eq!(import(&[production, open]).as_deref(), Some(says));
+        let imports = (IMPORTS[0], "none");
+        let told = import(&[production, open, imports]).unwrap();
+        assert!(told.starts_with("Magic production sync"));
+        let signed = (MAGIC_SIGNOFF, "SIGNOFF-1");
+        assert_eq!(import(&[production, open, imports, signed]), None);
+        let unit = (IMPORTS[1], SCRYFALL.1);
+        let says =
+            "Catalog integration imports are disabled for the configured ingestion-unit scope.";
+        assert_eq!(import(&[unit]).as_deref(), Some(says));
+
+        // None of these is about what is asked.
+        assert_eq!(
+            ask(&[production, (MODE, "read-only"), unit, (IMPORTS[0], "all")]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_lane_works_unless_it_is_told_not_to() {
+        let mode = |value: &str| may_work(|name| (name == WORKER_MODE).then(|| value.to_owned()));
+        assert_eq!(may_work(|_| None), Ok(true));
+        for open in ["", " Open ", "false", "none", "lane-limited"] {
+            assert_eq!(mode(open), Ok(true), "{open}");
+        }
+        assert_eq!(mode("Disabled"), Ok(false));
+        assert_eq!(mode("closed"), Err(WORKER_MODE));
     }
 
     #[test]

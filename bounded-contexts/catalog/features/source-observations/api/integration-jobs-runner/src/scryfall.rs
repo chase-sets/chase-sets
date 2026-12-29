@@ -1,0 +1,180 @@
+//! What Scryfall is asked for, and the records its cards become. `providers/scryfall/adapter.ts`.
+use crate::{json, mapping::plain, normalize::UNREADABLE};
+use chase_sets_projection_runner::js;
+use serde_json::{Map, Value, value::RawValue};
+use std::collections::BTreeMap;
+
+pub const CARDS: &str = "scryfall:mtg:single-card:reference-data";
+pub const PICTURES: &str = "scryfall:mtg:single-card:image-evidence";
+/// All that is asked of Scryfall is below it.
+pub const HOST: &str = "https://api.scryfall.com/";
+
+/// What an import asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// Every print of a set, by its code.
+    Set(String),
+    Card(String),
+}
+
+impl Plan {
+    /// `planImport` of what a target says.
+    pub fn read(unit: &str, values: &BTreeMap<&str, String>) -> Result<Self, String> {
+        if ![CARDS, PICTURES].contains(&unit) {
+            return Err(format!(
+                "Scryfall adapter does not support Catalog integration unit '{unit}'."
+            ));
+        }
+        let said = |member: &str| {
+            let text = js::trim(values.get(member)?);
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        let card = said("cardId");
+        let set = said("setCode").or_else(|| said("setName").filter(|_| card.is_none()));
+        let told = "Scryfall import planning requires setCode, cardId, or exactName.";
+        set.map(Self::Set)
+            .or(card.map(Self::Card))
+            .ok_or_else(|| told.to_owned())
+    }
+
+    pub fn url(&self) -> String {
+        match self {
+            Self::Set(code) => {
+                let query = encoded(&format!("set:{code}"));
+                format!("{HOST}cards/search?q={query}&unique=prints")
+            }
+            Self::Card(id) => format!("{HOST}cards/{id}"),
+        }
+    }
+
+    /// What a page of it is called where it cannot be read.
+    pub fn place(&self, page: usize) -> String {
+        match self {
+            Self::Set(_) => format!("/cards/search page {page}"),
+            Self::Card(_) => "/cards/:id".to_owned(),
+        }
+    }
+
+    /// The cards of an answer as they were sent, and where the next ones are. None where the
+    /// answer is not one.
+    pub fn cards(&self, body: &str) -> Option<(Vec<Box<RawValue>>, Option<String>)> {
+        if matches!(self, Self::Card(_)) {
+            return Some((vec![serde_json::from_str(body).ok()?], None));
+        }
+        let page: BTreeMap<String, Box<RawValue>> = serde_json::from_str(body).ok()?;
+        let said = |member: &str| page.get(member).and_then(|raw| json::parse(raw.get()));
+        let cards = page.get("data").filter(|raw| raw.get() != "null");
+        let cards = cards.map(|raw| serde_json::from_str(raw.get()));
+        let cards: Vec<Box<RawValue>> = cards.transpose().ok()?.unwrap_or_default();
+        let has_more = said("has_more") == Some(true.into());
+        let next = said("next_page").filter(|_| has_more);
+        let next = next.as_ref().and_then(Value::as_str);
+        Some((cards, next.filter(|url| !url.is_empty()).map(str::to_owned)))
+    }
+}
+
+/// `encodeURIComponent`
+fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(byte.into());
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// A foil finish: the end of its keys, and what its variant is called.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Finish(&'static str, &'static str);
+const FOILS: [Finish; 2] = [Finish("foil", "Foil"), Finish("etched", "Etched Foil")];
+
+/// The languages Magic sells sets in, by Scryfall's codes.
+const READABLE: [&str; 11] = [
+    "en", "es", "fr", "de", "it", "pt", "ja", "ko", "ru", "zhs", "zht",
+];
+
+/// `sanitizeScryfallCard`: a printed name in another language is none a collector can read, so the
+/// card goes by its English one.
+fn set_aside(card: &mut Map<String, Value>) {
+    let is_unreadable = match card.get("lang") {
+        None | Some(Value::Null | Value::Bool(false)) => false,
+        Some(Value::String(language)) => {
+            !language.is_empty() && !READABLE.contains(&language.as_str())
+        }
+        Some(Value::Number(number)) => number.as_f64() != Some(0.0),
+        Some(_) => true,
+    };
+    if is_unreadable && let Some(name) = card.shift_remove("printed_name") {
+        card.insert(UNREADABLE.to_owned(), name);
+    }
+}
+
+/// The payloads of one card, one for each finish it is printed in, nonfoil first.
+pub fn payloads(unit: &str, card: &RawValue) -> Result<Vec<Value>, String> {
+    let card = json::parse(card.get());
+    let card = card.ok_or("Scryfall card payload cannot be read.")?;
+    let missing = "Scryfall card payload is missing id.";
+    let Value::Object(mut card) = card else {
+        return Err(missing.into());
+    };
+    card.shift_remove("prices");
+    set_aside(&mut card);
+    let id = card.get("id").and_then(plain);
+    if id.is_none_or(|id| js::trim(&id).is_empty()) {
+        return Err(missing.into());
+    }
+    // What an image evidence record says of its pictures beside the card.
+    let pictures = card.get("image_uris").filter(|uris| !uris.is_null());
+    let pictures = pictures.cloned().unwrap_or_else(|| Map::new().into());
+    let made = |print: Map<String, Value>, finish: Option<Value>| {
+        let mut payload = Map::new();
+        let kind = if unit == PICTURES {
+            "image-evidence"
+        } else {
+            "single-card"
+        };
+        payload.insert("kind".into(), kind.into());
+        payload.insert("card".into(), print.into());
+        payload.extend(finish.map(|finish| ("finish".to_owned(), finish)));
+        if unit == PICTURES {
+            payload.insert("imageUris".into(), pictures.clone());
+        }
+        Value::from(payload)
+    };
+
+    let listed = card.get("finishes").and_then(Value::as_array);
+    let is_listed = |finish: &str| listed.is_some_and(|listed| listed.contains(&finish.into()));
+    let foils: Vec<Finish> = FOILS.into_iter().filter(|foil| is_listed(foil.0)).collect();
+    let has_plain = foils.is_empty() || is_listed("nonfoil");
+    let count = foils.len() + usize::from(has_plain);
+    let mut payloads = Vec::with_capacity(count);
+    for (at, Finish(key, variant)) in foils.into_iter().enumerate() {
+        let mut print = card.clone();
+        let product = print.shift_remove("tcgplayer_id");
+        let etched = print.shift_remove("tcgplayer_etched_id");
+        let own = match key {
+            // Most etched cards are sold as a product of their own.
+            "etched" => etched
+                .filter(|id| !id.is_null())
+                .or(product.filter(|_| count == 1)),
+            _ => product,
+        };
+        print.extend(own.map(|id| ("tcgplayer_id".to_owned(), id)));
+        let mut finish = Map::from_iter([
+            ("key".to_owned(), key.into()),
+            ("variant".to_owned(), variant.into()),
+        ]);
+        // It shares the product of the nonfoil before it.
+        if key == "foil" && (at > 0 || has_plain) {
+            finish.insert("tcgplayerPrinting".into(), "foil".into());
+        }
+        payloads.push(made(print, Some(finish.into())));
+    }
+    if has_plain {
+        payloads.insert(0, made(card, None));
+    }
+    Ok(payloads)
+}

@@ -467,13 +467,13 @@ export async function leaves(bench: Bench, write: Caught, ask: Ask, events: numb
   const before = await stored(bench);
   const undo = await trap(native, false, write);
   await holding(native, async (caught) => {
-    const { path, headers, body } = ask;
+    const { method = "POST", path, headers, body } = ask;
     const text = body === undefined ? "" : JSON.stringify(body);
     const left = httpRequest({
       host: "127.0.0.1",
       port: bench.native().port,
       agent: false,
-      method: "POST",
+      method,
       path,
       headers: {
         ...headers,

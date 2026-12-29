@@ -253,6 +253,30 @@ const written = (title: string, kind?: "CONSTRAINT"): Caught => ({
   ...(kind ? { kind } : {}),
 });
 
+/** Asks the native host, and hangs up when its write is caught. */
+export async function leaves(bench: Bench, { path, headers, body }: Ask, caught: () => Promise<void>) {
+  const text = JSON.stringify(body);
+  const request = httpRequest({
+    host: "127.0.0.1",
+    port: bench.native().port,
+    agent: false,
+    method: "POST",
+    path,
+    headers: {
+      ...headers,
+      host: publicHost,
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(text),
+    },
+  });
+  request.on("error", () => {});
+  request.end(text);
+  await caught();
+  request.destroy();
+  // Long enough for the host to see it.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
 /** The host dies before or while a message is stored, and a caller leaves before the answer. */
 export async function failures(bench: Bench) {
   const { compare, databases } = bench;
@@ -297,29 +321,7 @@ export async function failures(bench: Bench) {
   const left = `${struck} by a caller who left`;
   const undo = await trap(native, false, written(left));
   const before = await there("native");
-  await holding(native, async (caught) => {
-    const { path, headers, body } = post(left);
-    const text = JSON.stringify(body);
-    const request = httpRequest({
-      host: "127.0.0.1",
-      port: bench.native().port,
-      agent: false,
-      method: "POST",
-      path,
-      headers: {
-        ...headers,
-        host: publicHost,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(text),
-      },
-    });
-    request.on("error", () => {});
-    request.end(text);
-    await caught();
-    request.destroy();
-    // Long enough for the host to see it.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  });
+  await holding(native, (caught) => leaves(bench, post(left), caught));
   await until("the message of a caller who left", async () => (await there("native")) === before + 1);
   await undo();
   await compare.alone("the same message on the other side", "typescript", post(left), "front", 201);

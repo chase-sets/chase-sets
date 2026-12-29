@@ -46,7 +46,8 @@ const runs: Readonly<Record<string, Run>> = {
   ),
 };
 const idOf = (n: number) => `repricing-dry-run:00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-export const dryRun = (name: keyof typeof runs) => `${dryRuns}/${idOf(Object.keys(runs).indexOf(name) + 1)}`;
+export const runOf = (name: keyof typeof runs) => idOf(Object.keys(runs).indexOf(name) + 1);
+export const dryRun = (name: keyof typeof runs) => `${dryRuns}/${runOf(name)}`;
 const nobodys = `${dryRuns}/${idOf(999)}`;
 
 type Engine = Readonly<{

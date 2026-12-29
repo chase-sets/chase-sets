@@ -1,10 +1,11 @@
 {
   "dir": "bounded-contexts/platform-operations/support/runtime-support/platform-operations-api",
   "holds": "The native Platform Operations routes hold the append of what people say of the site, of what staff make of it, and of what they do about something that was reported, and read what was reported, accounts whose activity stands out, what people say of the site, fees that change soon, how far sales and bookings are apart, the rate limits and support deadlines in force with their history, and support requests as operators, buyers and sellers read them.",
-  "manifest": "bf31eaff55ec9fa014b7bede21e36b1b41f38e9520fe130e1ce0ca02b738d056",
+  "manifest": "3d0c650454c62ddd2d36d2243cf647839409a8527cb1a6cd6fce761c25b0a23b",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner",
     "chase-sets-support-request-page-runner"
   ],
@@ -16,15 +17,15 @@
     "src/endings.rs": "3a1f01917cca6609f4ffb6f0fda6e5ce4b5c770597867a9922e945581e04e997",
     "src/feedback.rs": "1e19f694eb98b77902890eaece99add601d843627a5a0e5deb0867ddf9723e4f",
     "src/flows.rs": "ccb6d5677fe4f74caf202854f328960b16e0a29a12068b2f5b8a9e6ade75262a",
-    "src/incumbent_tests.rs": "ba750422bcb33f236ad9c226694608050d217d2e0e20eea28591e5715d519a08",
+    "src/incumbent_tests.rs": "62decbbc739d950545e1913b8ec867eec1db567aa6aa44937f5b7f309bf72346",
     "src/lib.rs": "5ca7bb5a901ee64b85e7bcd4f929823772dd77448ee3e6704d04e6917fd81a8b",
     "src/list.rs": "2eafbdd310ecd3f3807167f5908ac24d5d982e7708e6cbf7ae7bea7fab024597",
     "src/moderation.rs": "57bcb2c497e7b0b517622ea9118e7c41cd2f0c3c52e056e1bdb006a748cf8c2c",
     "src/parties.rs": "0c4d79b73f46c628ffd5eefc50e2fb3e63aac1a4a5a414ef842c4b59d1178dd3",
-    "src/policies.rs": "d11a2de784eedf9114a43ac708ff8c8a29bbfa6fa1c221da7716626dd43a9f8f",
+    "src/policies.rs": "d8918d0db855ffe5f4ced07af728dc07c230248021460be7e880616b7aa57f84",
     "src/queue.rs": "0b6f5269e149a039e457f94352124299c7b89e34f5be6bea41451a904d801abf",
     "src/reported.rs": "f51022c44403cf1e919be29230f33438fed0d10e1f8224fd42e03dcf82c9dcf4",
-    "src/routes.rs": "c910af529e27f051e441f58decead0ee9180e6cac09bd64663b6b22824c1e414",
+    "src/routes.rs": "5b93dd6dd51ffa0b836b971450bc27d29d993a06d5fac814a5a65e3f1a4a4c82",
     "src/saying.rs": "c7b707ce77c5d22539d98265f7ba3f791dcafee341faf149d737d4e527e0a15b"
   }
 }

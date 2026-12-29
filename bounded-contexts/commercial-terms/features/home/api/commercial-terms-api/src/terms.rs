@@ -3,16 +3,19 @@
 //! documents of its policy share, so that no two of them are ever in force at one time.
 
 use crate::{
-    NAME, agreements,
-    body::{self, Fields, Window},
-    changes::{
-        self, Change, Document, Maker, Stop, account_id, agreement_policy, checked_policy, found,
-        history, missing, overlap, unknown,
-    },
+    NAME, agreements, body,
+    changes::{account_id, agreement_policy, checked_policy, stored},
     preview, schedules,
 };
 use chase_sets_api_mounts::{Answer, Caller, Failed, money};
 use chase_sets_event_store::{NewEvent, Pool, Stored, Type, create_id, now};
+use chase_sets_policy_documents::{
+    Change, Document, Maker, Stop,
+    body::{Fields, Window},
+    found, history,
+    instant::instant,
+    missing, overlap, status, unknown,
+};
 use chase_sets_projection_runner::{
     js,
     time::{self, Parsed},
@@ -86,7 +89,7 @@ impl Terms {
     fn read(kind: Kind, body: &Value) -> Result<Self, Stop> {
         const SHIPPING: &str = "Shipping allowance percentage";
         let body = Fields::of(body, "effectiveFrom")?;
-        let window = Window::read(body)?;
+        let window = body::window(body)?;
         let label = body::label(&body.text("label")?)?;
         let share = body.number("marketplaceSalesFeePercentageBps")?;
         let share = body::share(share, "Marketplace sales fee percentage")?;
@@ -173,7 +176,7 @@ pub async fn create(
         }
     };
     let id = create_id(prefix);
-    let made = Document::new(id.clone(), &policy, kind.schema());
+    let made = Document::new(id.clone(), &policy, NAME, kind.schema());
     let value = terms.value(kind, &of);
     let version = store(db, kind, (&id, &policy), Some(&made), &terms, &value, maker).await?;
     let mut told = json!({ "id": id, "version": version });
@@ -240,15 +243,15 @@ async fn store(
                 return Err(Stop::refused(kind.overlaps()));
             }
         }
-        let stored;
+        let held;
         let document = match made {
             Some(made) => made,
             None => {
-                stored = Document::stored(&own)?;
-                if stored.policy != policy {
+                held = stored(&own)?;
+                if held.policy != policy {
                     return Err(missing());
                 }
-                &stored
+                &held
             }
         };
         let change = Change {
@@ -264,7 +267,7 @@ async fn store(
             kind: RECORDED,
             payload: json!({
                 "documentId": id,
-                "status": changes::status(terms.is_active),
+                "status": status(terms.is_active),
                 "effectiveFrom": terms.window.from,
                 "effectiveUntil": terms.window.until,
             }),
@@ -312,7 +315,7 @@ fn meets_another(others: &[Stored], id: &str, window: &Window) -> Result<bool, F
 /// A time as an event has it. Those from before are in one of the forms of the database.
 fn moment(stored: &Value) -> Result<i64, Failed> {
     let text = stored.as_str().ok_or_else(unknown)?;
-    crate::instant::instant(text)
+    instant(text)
         .or(match time::parse(text) {
             Parsed::Ms(at) => Some(at),
             _ => None,
@@ -441,7 +444,7 @@ mod tests {
             )
         };
         let year = json!({ "effectiveFrom": "2026-01-01", "effectiveUntil": "2027-01-01" });
-        let window = Window::read(Fields::of(&year, "").unwrap()).unwrap();
+        let window = body::window(Fields::of(&year, "").unwrap()).unwrap();
         let meets = |others: &[Stored]| meets_another(others, "cts_1", &window);
         let open = |id, status| held(id, status, "2020-01-01 00:00:00+00", Value::Null);
         assert_eq!(meets(&[]), Ok(false));
