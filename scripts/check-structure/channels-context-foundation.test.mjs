@@ -97,7 +97,7 @@ function findChannelsRuleViolations(manifest, relativeFiles) {
     .flatMap(({ routes }) => routes);
   for (const { routeId, routePath, delivery, authorization } of sellerRoutes) {
     // Connecting eBay and downloading an upload file act on the account; pages only show it.
-    const acts = delivery === "web-resource-only" || routePath.startsWith("account/channels/ebay");
+    const acts = delivery === "web-resource-only" || /(^|\/)channels\/ebay(\/|$)/.test(routePath);
     const accepted = acts ? ["channels.manage"] : ["channels.view", "channels.manage"];
     const permissions = authorization?.requiredPermissions ?? [];
     if (authorization?.kind !== "authenticated" || !permissions.some((entry) => accepted.includes(entry))) {
@@ -132,6 +132,7 @@ describe("channels-context-foundation", () => {
           ["page", "account/channels", "server-only", "channels.view"],
           ["download", "account/channels/:connectionId/file", "web-resource-only", "channels.manage"],
           ["ebay", "account/channels/ebay", "server-only", "channels.manage"],
+          ["ebay-return", "channels/ebay/oauth", "server-only", "channels.manage"],
         ].map(([routeId, routePath, delivery, permission]) => ({
           routeId,
           routePath,
@@ -210,6 +211,11 @@ describe("channels-context-foundation", () => {
       "an eBay connection open to viewers",
       authorizeRoute(2, viewers),
       "route ebay must require sign-in and channels.manage",
+    ],
+    [
+      "an eBay return address open to viewers",
+      authorizeRoute(3, viewers),
+      "route ebay-return must require sign-in and channels.manage",
     ],
   ])("rejects %s", (_label, change, message) => {
     const manifest = syntheticManifest();
