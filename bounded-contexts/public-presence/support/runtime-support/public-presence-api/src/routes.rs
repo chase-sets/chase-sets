@@ -208,6 +208,13 @@ impl Routes {
             (_, ACTIVATE) => return promo::show(db, id, true).await,
             (_, DEACTIVATE) => return promo::show(db, id, false).await,
             (_, COHORT) if self.telling.is_over(&addresses::of(&call)) => return Ok(too_many()),
+            // Whom or what a path names comes before what is said of it.
+            (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
+                return Ok(cohort::refused(standing::NO_ID));
+            }
+            (_, ADMIT) if admission::wave(call.params.get("waveNumber")).is_none() => {
+                return Ok(cohort::refused(admission::NO_WAVE));
+            }
             _ => {}
         }
         let body = match call.body.read().await {
@@ -248,7 +255,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use crate::message;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query, Unread};
     use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
 
@@ -373,6 +380,23 @@ mod tests {
             let refused = handlers().answer(rule, call).await.unwrap();
             assert_eq!(refused.status, status, "{path} of {at}");
             assert_eq!(refused.body["error"]["code"], code, "{path} of {at}");
+        }
+    }
+
+    /// A path that names nothing is refused before a body that cannot be read.
+    #[tokio::test]
+    async fn a_path_that_names_nothing_is_told_before_the_body_is_read() {
+        for (path, status) in [
+            ("/api/public-presence/waitlist/wls_A/cohort-quality", 400),
+            ("/api/public-presence/waitlist/wls_1/cohort-quality", 413),
+            ("/api/public-presence/admin/waitlist/waves/4/admit", 400),
+            ("/api/public-presence/admin/waitlist/waves/1/admit", 413),
+        ] {
+            let rule = rule(if path.contains("/waves/") { ADMIT } else { COHORT });
+            let mut call = call(rule, path, "");
+            call.body = Body::new(async { Err(Unread::TooLarge) });
+            let refused = handlers().answer(rule, call).await.unwrap();
+            assert_eq!(refused.status, status, "{path}");
         }
     }
 
