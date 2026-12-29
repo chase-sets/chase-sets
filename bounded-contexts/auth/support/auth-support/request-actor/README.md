@@ -8,8 +8,11 @@ Decides who an API request acts as, from its `Cookie` and `Authorization` header
    is read, and it holds the role's permissions that its scopes cover.
 3. The session cookie, else the bearer token, names a Session. The Session's own stream says who it
    is and whether it is over, and its User's authority stream whether it was superseded. A projection
-   only supplies the membership, the role and the verified email.
+   only supplies the User's status, the membership, the role and the verified email.
 4. The guest checkout cookie names a guest, who can do nothing but check out.
+
+A membership counts while it, its account and its User are active. A User whose row has not arrived yet
+counts as active.
 
 A failure to read any of this is an error, never "no actor". So is a Session of more than 10,000
 events. A cookie that cannot be decoded is ignored.

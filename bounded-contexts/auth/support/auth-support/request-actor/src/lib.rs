@@ -27,8 +27,8 @@ const LINKED_PLATFORM: &str = "ucp_at_";
 const MOST_SESSION_EVENTS: usize = 10_000;
 
 const SESSION_TOKEN: &str = "SELECT session_id FROM identity_session_tokens WHERE token_hash = $1 AND expires_at > $2::text::timestamptz";
-const USER_MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key FROM auth_identity_user_memberships AS memberships INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id WHERE memberships.user_id = $1 AND memberships.account_id = $2 AND memberships.status = 'active' AND accounts.status = 'active' ORDER BY memberships.updated_at DESC LIMIT 1";
-const MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key FROM auth_identity_memberships AS memberships INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id WHERE memberships.user_id = $1 AND memberships.account_id = $2 AND memberships.status = 'active' AND accounts.status = 'active' ORDER BY memberships.updated_at DESC LIMIT 1";
+const USER_MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key FROM auth_identity_user_memberships AS memberships INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id WHERE memberships.user_id = $1 AND memberships.account_id = $2 AND memberships.status = 'active' AND accounts.status = 'active' AND NOT EXISTS (SELECT 1 FROM auth_identity_users AS users WHERE users.user_id = $1 AND users.status <> 'active') ORDER BY memberships.updated_at DESC LIMIT 1";
+const MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key FROM auth_identity_memberships AS memberships INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id WHERE memberships.user_id = $1 AND memberships.account_id = $2 AND memberships.status = 'active' AND accounts.status = 'active' AND NOT EXISTS (SELECT 1 FROM auth_identity_users AS users WHERE users.user_id = $1 AND users.status <> 'active') ORDER BY memberships.updated_at DESC LIMIT 1";
 const USER: &str = "SELECT primary_email, contact_methods, social_login_links FROM auth_identity_users WHERE user_id = $1";
 const GUEST_TOKEN: &str = "SELECT token_id, account_id FROM identity_guest_checkout_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND expires_at > $2::text::timestamptz";
 const GRANT: &str = "SELECT authorization_id, user_id, account_id, scopes FROM identity_linked_platform_authorizations WHERE access_token_hash = $1 AND status = 'active' AND access_token_expires_at > now() LIMIT 1";
@@ -242,7 +242,8 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
     }))
 }
 
-/// `getActiveAuthMembershipForUserAccount`
+/// `getActingAuthMembershipForUserAccount`: none for a User whose status is not active. A User
+/// who has no row yet still acts.
 async fn membership(
     db: &mut Session,
     user_id: &str,
