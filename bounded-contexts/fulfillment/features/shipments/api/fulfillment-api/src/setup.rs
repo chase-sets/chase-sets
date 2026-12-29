@@ -503,12 +503,13 @@ pub(crate) fn acting_for(caller: &Caller, trace: Option<Trace>) -> Context {
     }
 }
 
-fn by_the_system(trace: Option<Trace>) -> Context {
+/// `fulfillmentSystemContext`, which belongs to no request and so has no trace.
+fn by_the_system() -> Context {
     Context {
         tenant_id: SYSTEM_TENANT.into(),
         performed_by_user_id: SYSTEM_USER.into(),
         for_account_id: SYSTEM_ACCOUNT.into(),
-        trace,
+        trace: None,
     }
 }
 
@@ -524,10 +525,7 @@ pub async fn save(
     let Some((origin, preference)) = coerce::parse(body).as_ref().and_then(asked_setup) else {
         return invalid();
     };
-    let context = caller.map_or_else(
-        || by_the_system(trace.clone()),
-        |caller| acting_for(caller, trace.clone()),
-    );
+    let context = caller.map_or_else(by_the_system, |caller| acting_for(caller, trace));
     let setup = json!({ "origin": origin, "labelPreference": preference });
     let change = Change {
         owner,
@@ -884,7 +882,7 @@ impl Change<'_> {
         let next = supported_next(&now, [true, true], &said);
         let asked = supporting(self.owner, "initialize", None, &said);
         let event = next.after(now.revision, now.told(), asked);
-        let context = by_the_system(self.context.trace.clone());
+        let context = by_the_system();
         let id = receipt_id(&operation);
         append(session, stream, now.revision, &context, id, event).await
     }
