@@ -735,7 +735,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "    case \"CreateListing\": {",
             "    case \"AcceptListingTargetPrice\": {",
-            0x28a7_e779_5701_dad3,
+            0x8a31_988d_0ee8_1aef,
         ),
         (
             DOMAIN_TS,
@@ -747,13 +747,13 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN_TS,
             "function normalizeCertificationNumber(",
             end,
-            0xb268_4e2f_bca1_df00,
+            0xfdb6_e80b_8339_06d1,
         ),
         (
             DOMAIN_TS,
             "function normalizeGradedCardDetails(",
             end,
-            0xbd2d_0126_11a2_108a,
+            0x6002_7b4c_f023_15df,
         ),
         (
             RUNTIME_TS,

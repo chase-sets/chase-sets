@@ -1726,8 +1726,7 @@ function normalizeGradedCardDetails(
 ): MarketplaceGradedCardDetails | null {
   if (!details) return null;
 
-  const withoutNumber =
-    inventoryImportDraft || (publicationScope === "native" && !details.certificationNumber?.trim());
+  const withoutNumber = inventoryImportDraft || (publicationScope === "native" && !details.certificationNumber?.trim());
   const certificationNumber = withoutNumber ? null : normalizeCertificationNumber(details, certificateNumberFormats);
 
   const population = details.population
