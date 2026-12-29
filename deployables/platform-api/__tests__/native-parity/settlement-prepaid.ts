@@ -501,12 +501,10 @@ export async function races(bench: Bench) {
     const statuses = answers.map(({ status }) => status).sort();
     is(bench, `${action} many times`, () => statuses, [200, ...Array(statuses.length - 1).fill(409)]);
   }
-  const { rows } = await databases
-    .on("native", "settlement")
-    .query<{
-      action: string;
-      fact_count: number;
-    }>(`SELECT action, fact_count FROM ${recorded.table} WHERE event_id = $1 ORDER BY action_sequence`, [event]);
+  const { rows } = await databases.on("native", "settlement").query<{
+    action: string;
+    fact_count: number;
+  }>(`SELECT action, fact_count FROM ${recorded.table} WHERE event_id = $1 ORDER BY action_sequence`, [event]);
   is(bench, "what was recorded", () => rows.map((row) => [row.action, row.fact_count]), [
     ["set-aside", 1],
     ["returned", 1],
