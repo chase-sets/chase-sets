@@ -80,14 +80,14 @@ export const add = (bench: Bench, store: Store, n: number, from: number, all: re
     ),
   );
 
-/** Ends a job on both sides, with the event that says so or without one. */
+/** Ends a job on both sides, with the event that says so or without one. The event comes first: a worker stores both at once. */
 export async function end(bench: Bench, store: Store, n: number, status: string, last?: number) {
   const of = store.idOf(n);
+  if (last !== undefined) await add(bench, store, n, last, [snapshot(last, status)]);
   await both(bench, store, async (db) => {
     await db.query(`UPDATE ${store.table}s SET status = $2 WHERE job_id = $1`, [of, status]);
     await store.beside?.end(db, of, status);
   });
-  if (last !== undefined) await add(bench, store, n, last, [snapshot(last, status)]);
 }
 
 export const forget = (bench: Bench, store: Store) =>
