@@ -528,7 +528,7 @@ describe("exact-target extraction and trigger/caller structure", () => {
       target_sha: "${{ github.sha }}",
       expected_base_sha: "${{ github.event.pull_request.base.sha }}",
     });
-    // Only its caller starts it, so target_sha's code runs with the caller's own caches.
+    // Only its caller starts it.
     expect(Object.keys(receiver.workflow.on)).toEqual(["workflow_call"]);
     expect(Object.keys(receiver.workflow.on.workflow_call.inputs)).toEqual(["target_sha", "expected_base_sha"]);
 

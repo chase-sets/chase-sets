@@ -204,6 +204,10 @@ jobs:
             release_commit="$VALIDATED_RELEASE_COMMIT"
           else
             release_commit="$(git rev-parse HEAD)"
+            if ! git merge-base --is-ancestor "$release_commit" origin/main; then
+              echo "release_ref must be a commit on main." >&2
+              exit 1
+            fi
           fi
           if ! [[ "$release_commit" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The selected release did not resolve to an immutable commit SHA." >&2

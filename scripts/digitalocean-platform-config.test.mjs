@@ -5728,7 +5728,7 @@ cat "$GITHUB_OUTPUT"`,
 
     expect(platformCoverageWorkflow).toContain("name: Platform Coverage");
     expect(platformCoverageWorkflow).toContain('cron: "41 9 * * *"');
-    // A run measures the ref it was started on, with that ref's own caches.
+    // A run measures the ref it was started on.
     const coverage = parse(platformCoverageWorkflow);
     expect(coverage.on.workflow_dispatch).toEqual({});
     expect(coverage.concurrency.group).toBe("platform-coverage-${{ github.ref }}");

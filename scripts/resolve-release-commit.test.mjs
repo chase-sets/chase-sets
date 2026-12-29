@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -185,6 +185,17 @@ describe("resolve release commit", () => {
     for (const step of resolveSteps.slice(2)) {
       expect(step).toContain("--checkout true");
     }
+  });
+
+  it("hands a release ref to a step through its environment", () => {
+    const files = readdirSync(resolve(".github/workflows")).filter((file) => file.endsWith(".yml"));
+    const pasted = files.flatMap((file) =>
+      Object.values(parse(readFileSync(resolve(".github/workflows", file), "utf8")).jobs ?? {})
+        .flatMap((job) => job.steps ?? [])
+        .filter((step) => /\$\{\{[^}]*\binputs\.release_ref\b/.test(step.run ?? ""))
+        .map((step) => `${file}: ${step.name}`),
+    );
+    expect(pasted).toEqual([]);
   });
 
   it("dispatches and reads only inputs that Platform Deploy declares", () => {

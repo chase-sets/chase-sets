@@ -11,7 +11,7 @@ name: Platform Compose Boot Smoke
 #     checkout, image, container, volume, provider, or cluster state exists.
 #   skipped PR caller -> a skipped job is ineligible evidence, never a pass.
 
-# Only a pull request run calls this, so target_sha's code runs with that pull request's own caches.
+# Only a pull request run calls this.
 on:
   workflow_call:
     inputs:
