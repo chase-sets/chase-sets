@@ -3,10 +3,12 @@
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, five changes of reviews, six of
 what a seller sets for the account, three of the review of a seller's stock that is not on sale, two of what
-a guest would sell and four of those policies, under `/api/marketplace`, for the
+a guest would sell and four of those policies, and three questions of what a listing would come to, under
+`/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
-tables and store the same events, so requests may be split between them. Nothing here asks another service.
+tables and store the same events, so requests may be split between them. Nothing here asks another service. What a seller is charged is read
+from the databases of Commercial Terms and Identity.
 
 | Route | Handler |
 | --- | --- |
@@ -17,6 +19,9 @@ tables and store the same events, so requests may be split between them. Nothing
 | `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
 | `GET /account/listings/batch/{batchId}` | `batches.rs` |
+| `POST /account/listings/preview` | `previews.rs` |
+| `POST /account/listings/evidence-readiness/preview` | `previews.rs`, `evidence.rs` |
+| `POST /terms/public-standard/listing-preview` | `previews.rs` |
 | `GET /account/listing-inventory` | `supply.rs` |
 | `GET /account/supply-locations/exists` | `supply.rs` |
 | `GET /account/listing-availability` | `account.rs` |
@@ -120,6 +125,9 @@ A route the TypeScript gains fails that test until it is added here or there.
 16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
     begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
+17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
+    that account's own stock. Another account's item is not found. What the standard terms leave a seller is
+    told to anyone, and names no account.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -129,7 +137,9 @@ policy's `offer-policy-runner`'s, and what a buyer allowed `offer-payment-author
 seller's orders are counted, and the policy of it, are `seller-metrics-runner`'s. What withdrew a review is
 `review-moderation-runner`'s, which directions support holds `review-support-runner`'s, and how both reviews
 of an order are shown `review-sweeps-runner`'s. What a seller's events of time away come to is
-`seller-availability-sweeps-runner`'s.
+`seller-availability-sweeps-runner`'s. Which terms a seller has, and what they leave of a price, are
+[`native-listing-terms`](../../../../../commercial-terms/features/resolutions/read-model/native-listing-terms/README.md)'
+in Commercial Terms.
 
 ## How a change is made
 
@@ -178,7 +188,8 @@ without photos, and a seller's with the addresses they were stored with.
 5. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
    reports, 5 in ten minutes unless set. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts both limits.
 
-How many drafts one address may send, 30 in ten minutes, is for the rate limit policy to change.
+How many drafts one address may send, 30 in ten minutes, and how often it may ask for the standard terms, 120
+times in ten minutes, is for the rate limit policy to change.
 
 Each host counts for itself, so an account whose requests are split may send as many to each. Reports of
 listings are the TypeScript API's, and it counts them there.
@@ -211,6 +222,9 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams`,
    `event_subscription_applications` and `event_subscription_checkpoints`.
+
+It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
+and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`.
 
 ## What it refuses and what it keeps
 
@@ -274,6 +288,9 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
+22. A price that is none, a seller without terms and a body that is `null` are 500 where a listing is only
+    asked about, and a body that is no JSON is one that says nothing. An item no item is named like is 400
+    `listing_request_id_invalid`, and one the account does not have 400 `inventory_item_not_found`.
 
 ## Proof
 

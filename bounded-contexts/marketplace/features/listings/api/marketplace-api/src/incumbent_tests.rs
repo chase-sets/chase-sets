@@ -4,8 +4,8 @@
 
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batches, consent, drafts, evidence_policy, gate,
-    listing, listings, offers, public, reports, reviews, routes, seller_settings, time_away,
-    unlisted, unlisted_changes,
+    listing, listings, offers, previews, public, reports, reviews, routes, seller_settings,
+    time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -18,6 +18,7 @@ const ROUTES: &str = include_str!("../../route.ts");
 const PAGES: &str = include_str!("../../page-query.ts");
 const ERRORS: &str = include_str!("../../listing-errors.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const FEE_QUOTES: &str = include_str!("../../../../../support/runtime-support/fee-quotes.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const STORED_PHOTOS: &str = include_str!("../../../read-model/stored-photos.ts");
 const RESOLVER: &str = include_str!("../../evidence-requirement-resolver.ts");
@@ -1516,6 +1517,78 @@ fn the_typescript_is_the_one_this_follows() {
             0x58ee_cabe_32e0_c6e4,
         ),
         (
+            QUERIES,
+            "export async function getInventoryItemSupply(",
+            "\n}\n",
+            0xf36a_0ee9_7369_b9ae,
+        ),
+        (
+            ROUTES,
+            "const PUBLIC_STANDARD_TERMS_PREVIEW_RATE_LIMIT_WINDOW_MS",
+            "\nconst LISTING_PHOTO",
+            0xa129_bbca_88a7_5ca2,
+        ),
+        (
+            ROUTES,
+            "function rateLimitedResponse(",
+            "\n}\n",
+            0xd95e_f50c_415c_0d1a,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listings/preview\", ",
+            "\n  });\n",
+            0xf824_ca10_e1fb_5e5f,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/listings/evidence-readiness/preview\", ",
+            "\n  });\n",
+            0xf6a5_e412_f6e8_525e,
+        ),
+        (
+            ROUTES,
+            "  const publicStandardTermsPreviewRateLimiter =",
+            "\n  );\n",
+            0x4d4a_e63c_9bf5_9a0e,
+        ),
+        (
+            ROUTES,
+            "  app.post(\"/terms/public-standard/listing-preview\", ",
+            "\n  });\n",
+            0xba51_de97_0a87_312f,
+        ),
+        (
+            RUNTIME,
+            "  async function quoteListingTerms(",
+            "\n  function assertConfirmedFeeQuote(",
+            0x8c25_e063_e497_24da,
+        ),
+        (
+            RUNTIME,
+            "    previewListingEvidenceReadiness: async (",
+            "\n    },\n",
+            0x4c15_aea4_2e66_dfcc,
+        ),
+        (
+            RUNTIME,
+            "    previewListingTerms: async (",
+            "\n    createAnonymousListingDraftIntent,",
+            0xef90_f888_1e4b_6e63,
+        ),
+        (
+            FEE_QUOTES,
+            "export const PUBLIC_STANDARD_SELLER_ACCOUNT_TYPE",
+            "\n/**\n",
+            0x371c_1b35_e05e_2b10,
+        ),
+        (
+            FEE_QUOTES,
+            "export async function quotePublicStandardMarketplaceTerms(",
+            "",
+            0x700f_6d37_88d7_b15f,
+        ),
+        (
             RUNTIME,
             "function normalizeAnonymousListingDraftRow(",
             "\nexport function createMarketplaceListingRuntime(",
@@ -1657,7 +1730,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 38] = [
+const LEFT_CHANGES: [&str; 35] = [
     "POST /account/offer-policies/{id}/commands",
     "POST /account/offer-payment/commands",
     "POST /account/offers/submitted/bulk",
@@ -1670,8 +1743,6 @@ const LEFT_CHANGES: [&str; 38] = [
     "POST /account/offers/matches/{id}/decline",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
-    "POST /account/listings/preview",
-    "POST /account/listings/evidence-readiness/preview",
     "POST /account/listings",
     "POST /account/listings/{id}/photos",
     "POST /account/listings/{id}/photos/reorder",
@@ -1689,7 +1760,6 @@ const LEFT_CHANGES: [&str; 38] = [
     "POST /account/listings/{id}/publish",
     "POST /account/listings/{id}/pause",
     "POST /account/listings/{id}/withdraw",
-    "POST /terms/public-standard/listing-preview",
     "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
@@ -1982,7 +2052,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.refusals, refusals);
             continue;
         }
-        if path == "/guest/listing-draft-intents" {
+        if path == "/guest/listing-draft-intents" || path.starts_with("/terms/") {
             let handler = part(ROUTES, &format!("app.post(\"{path}\", "), "\n  });\n");
             assert!(!handler.contains("Access(") && !handler.contains("actor"));
             assert_eq!(rule.access, Access::Open);
@@ -2023,7 +2093,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 20);
+    assert_eq!(count, 23);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.
@@ -2127,11 +2197,12 @@ fn a_setting_is_refused_in_the_same_words() {
     assert_eq!(reasons.collect::<Vec<_>>(), time_away::REASONS);
 }
 
-/// What keeps a guest's draft from being kept or claimed.
+/// What keeps a guest's draft from being kept or claimed, and what a listing would come to from being told.
 #[test]
 fn a_draft_is_refused_in_the_same_words() {
     let words = WORDS.split_whitespace().collect::<Vec<_>>().join(" ");
-    for (name, answer) in drafts::refusals() {
+    let refusals = drafts::refusals().into_iter();
+    for (name, answer) in refusals.chain(previews::refusals()) {
         let text = |field: &str| answer.body["error"][field].as_str().unwrap();
         let (code, copy) = (format!("code: \"{}\"", text("code")), text("message"));
         let key = match name.contains('.') {
@@ -2151,8 +2222,10 @@ fn a_draft_is_refused_in_the_same_words() {
         let line = format!("\"{key}\": \"{copy}\",");
         assert_eq!(words.matches(&line).count(), 1, "{name}");
     }
-    let surface = format!("\"{}\"", drafts::SURFACE);
-    assert_eq!(ROUTES.matches(&surface).count(), 1);
+    for surface in [drafts::SURFACE, previews::SURFACE] {
+        let surface = format!("\"{surface}\"");
+        assert_eq!(ROUTES.matches(&surface).count(), 1);
+    }
 }
 
 /// Why a review of stock that is not on sale is not changed.

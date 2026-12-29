@@ -1,8 +1,8 @@
 //! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
 //! reviews both write, of how a seller does and of the policies of listings, what is written in reviews and
 //! reported of them, what a seller sets for the account and does with stock that is not on sale, what a guest
-//! would sell, and what operators ask of listings, for the platform API's native host. README.md lists them, those left to the
-//! TypeScript, and the database access they need.
+//! would sell, what a listing would come to, and what operators ask of listings, for the platform API's native
+//! host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
 mod attempts;
@@ -28,6 +28,7 @@ mod offer_payment;
 mod offer_policies;
 mod offers;
 mod photos;
+mod previews;
 mod public;
 mod reports;
 mod reviews;
@@ -48,6 +49,10 @@ use serde_json::{Map, Value, json};
 
 /// The context, as events, databases and counters name it.
 const NAME: &str = "marketplace";
+/// Who says what a seller is charged.
+const TERMS: &str = "commercial-terms";
+/// Who has the accounts that Commercial Terms does not have yet.
+const IDENTITY: &str = "identity";
 
 type Row = Map<String, Value>;
 

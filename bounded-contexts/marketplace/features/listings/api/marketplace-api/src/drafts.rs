@@ -101,6 +101,11 @@ impl Refused {
 /// What a guest who keeps too many too often is told.
 pub fn limited(seconds: i64) -> Answer {
     let words = "Too many anonymous listing draft requests. Wait a few minutes and try again.";
+    too_many(words, seconds)
+}
+
+/// `rateLimitedResponse`
+pub fn too_many(words: &str, seconds: i64) -> Answer {
     let code = "anonymous_request_rate_limited";
     Answer::error(StatusCode::TOO_MANY_REQUESTS, code, words).retry_after(seconds)
 }

@@ -1,10 +1,10 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    NAME, account, authoring, batches,
+    IDENTITY, NAME, TERMS, account, authoring, batches,
     changes::{Maker, limited},
     drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_payment,
-    offer_policies, offers, public, reports, reviews,
+    offer_policies, offers, previews, public, reports, reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
@@ -22,6 +22,9 @@ use std::sync::Arc;
 
 const DRAFT: &str = "/api/marketplace/guest/listing-draft-intents";
 const CLAIM: &str = "/api/marketplace/account/listing-draft-intents/{id}/claim";
+const PREVIEW: &str = "/api/marketplace/account/listings/preview";
+const READINESS: &str = "/api/marketplace/account/listings/evidence-readiness/preview";
+const STANDARD: &str = "/api/marketplace/terms/public-standard/listing-preview";
 const LISTINGS: &str = "/api/marketplace/account/listings";
 const TARGETS: &str = "/api/marketplace/account/listings/target-prices";
 const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
@@ -151,13 +154,17 @@ const fn seller_change(method: Method, path: &'static str) -> Rule {
 }
 
 /// What a guest keeps, whom a header names.
-const DRAFTING: Rule = Rule {
-    method: Method::POST,
-    path: DRAFT,
-    access: Access::Open,
-    refusals: SILENT,
-    waits: Waits::None,
-};
+const DRAFTING: Rule = sent_by_anyone(DRAFT);
+
+const fn sent_by_anyone(path: &'static str) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access: Access::Open,
+        refusals: SILENT,
+        waits: Waits::None,
+    }
+}
 
 /// A change of how many drafts and photos a listing may have.
 const fn gate_change(method: Method, path: &'static str) -> Rule {
@@ -290,6 +297,8 @@ pub static CONTEXT: Context = Context {
             seller_change(Method::POST, RETURN),
             seller_change(Method::POST, WINDOW),
             seller_change(Method::DELETE, WINDOW),
+            seller_change(Method::POST, PREVIEW),
+            seller_change(Method::POST, READINESS),
             read(FEE_LOCKS, PAGES),
             read(LISTING, PAGES),
             read(COVERAGE, Waits::All),
@@ -325,6 +334,7 @@ pub static CONTEXT: Context = Context {
             unlisted_change(UNLISTED_CONFIRM),
             DRAFTING,
             seller_change(Method::POST, CLAIM),
+            sent_by_anyone(STANDARD),
             policy_read(GATE),
             policy_read(GATE_ONE),
             gate_change(Method::POST, GATE),
@@ -371,7 +381,7 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[],
+    reads: &[TERMS, IDENTITY],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -391,6 +401,7 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     db: Pool,
+    terms: previews::Terms,
     photos: Option<Base>,
     /// What an account writes in reviews.
     authored: Limiter,
@@ -398,6 +409,8 @@ struct Routes {
     reported: Limiter,
     /// What is kept for guests at one address.
     drafted: Limiter,
+    /// What anyone at one address asks of the standard terms.
+    quoted: Limiter,
     limits: Arc<Limits>,
 }
 
@@ -413,12 +426,17 @@ impl Routes {
             Limiter::new(surface, limit)
         };
         Self {
-            // This one a policy can change.
+            // These two a policy can change.
             drafted: Limiter::new(drafts::SURFACE, in_ten_minutes(30)),
+            quoted: Limiter::new(previews::SURFACE, in_ten_minutes(previews::MOST)),
             limits: hosted.limits.clone(),
             authored: per_ten_minutes(authoring::SURFACE, authoring::LIMIT_KEY, 30),
             reported: per_ten_minutes(reports::SURFACE, reports::LIMIT_KEY, 5),
             db: hosted.database(NAME),
+            terms: previews::Terms {
+                db: hosted.database(TERMS),
+                accounts: hosted.database(IDENTITY),
+            },
             photos: Base::configured(|name| hosted.setting(name)),
         }
     }
@@ -444,6 +462,21 @@ impl Routes {
                 return self.decide(rule, call).await;
             }
             DRAFT | CLAIM => return self.draft(rule, call).await,
+            PREVIEW => {
+                let account = &call.signed_in()?.account_id;
+                return previews::listing(&self.terms, account, call.body).await;
+            }
+            READINESS => {
+                let account = &call.signed_in()?.account_id;
+                return previews::readiness(db, account, call.body).await;
+            }
+            STANDARD => {
+                let wait = self.quoted.limited(&self.limits, &call.address()).await;
+                return match wait {
+                    Some(seconds) => Ok(previews::limited(seconds)),
+                    None => previews::standard(&self.terms, call.body).await,
+                };
+            }
             UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM if rule.method != Method::GET => {
                 let caller = call.signed_in()?;
                 let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
@@ -613,7 +646,7 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let settings = settings.iter();
         Hosted::new(
-            HashMap::from([(NAME, pool.clone())]),
+            HashMap::from([NAME, TERMS, IDENTITY].map(|name| (name, pool.clone()))),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))
                 .collect(),
@@ -674,7 +707,7 @@ mod tests {
                 // Nobody has said anything yet.
                 CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
                 SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
-                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM => {
+                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM | READINESS => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -796,6 +829,25 @@ mod tests {
         assert_eq!(code, "anonymous_request_rate_limited");
         let code = told("anon_1", "192.0.2.2").await;
         assert_eq!(code, "listing_price_currency_invalid");
+    }
+
+    /// So is what anyone asks of the standard terms.
+    #[tokio::test]
+    async fn one_address_asks_for_the_standard_terms_so_often() {
+        let answers = (CONTEXT.answers)(&hosted(&[]));
+        let told = async |address: &str| {
+            let mut call = call(rule(STANDARD), "", Vec::new());
+            call.headers
+                .insert("x-forwarded-for", address.parse().unwrap());
+            answers.clone().answer(rule(STANDARD), call).await
+        };
+        for _ in 0..120 {
+            // It has no price.
+            assert!(told("192.0.2.1").await.is_err());
+        }
+        let limited = told("192.0.2.1").await.unwrap();
+        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+        assert!(told("192.0.2.2").await.is_err());
     }
 
     #[tokio::test]
