@@ -52,7 +52,7 @@ use crate::{
     app::{Config, Shared, marketplace_origin, url},
     auth::Session,
     category_names::{self, NamedCategory},
-    items::Raw,
+    items::{Market, Raw},
     printing, saving,
     text::{ItemMsg, Pilot, SearchMsg},
     views,
@@ -181,6 +181,12 @@ impl Activity {
             "offers" => Activity::Offers,
             _ => Activity::Any,
         }
+    }
+
+    /// The side of its market a result opens on and offers first. Only the search for open offers is a
+    /// seller's: they are what a seller accepts.
+    pub fn leads_to(self) -> Market {
+        if self == Activity::Offers { Market::Sell } else { Market::Buy }
     }
 
     pub fn as_str(self) -> &'static str {

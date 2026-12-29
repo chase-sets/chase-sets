@@ -9,7 +9,8 @@ export const listingCompositionEnglishTranslations = {
   "channels.publication.error.title": "Your change was not saved",
   "channels.publication.empty.title": "No channel connections",
   "channels.publication.empty.description": "Connect a sales channel to start syncing.",
-  "channels.publication.review.count": "{count} details to match",
+  "channels.publication.review.countOne": "{count} detail to match",
+  "channels.publication.review.countOther": "{count} details to match",
   "channels.publication.manage": "Sync settings",
   "channels.publication.connection.title": "Channel sync",
   "channels.publication.connection.description":
