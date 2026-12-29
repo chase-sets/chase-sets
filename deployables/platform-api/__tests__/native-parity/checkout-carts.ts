@@ -54,7 +54,9 @@ export async function readCarts(bench: Bench) {
   const { native } = await compare.same("the lines of the owner", 200, at(cart, "owner"));
   const offered = () =>
     Object.fromEntries(
-      native.json<Cart>().items.map(({ line_id, seller_options }) => [Number(line_id.slice(-2)), seller_options.length]),
+      native
+        .json<Cart>()
+        .items.map(({ line_id, seller_options }) => [Number(line_id.slice(-2)), seller_options.length]),
     );
   expected(bench, "how many Listings each line is told", native, offered, {
     ...{ 1: 1, 2: 0, 3: 0, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1, 10: 25, 11: 2, 12: 1 },
@@ -135,7 +137,13 @@ export async function judgeCarts(bench: Bench) {
     ["no line", choice("accepted", { lineId: " " }), ["ready", 2, "none", 1]],
     [
       "the cheaper Listing in other words",
-      { optimization: { decision: " accepted ", line_id: lineId(cheaper.line), listing_id: listingId(cheaper.proposed) } },
+      {
+        optimization: {
+          decision: " accepted ",
+          line_id: lineId(cheaper.line),
+          listing_id: listingId(cheaper.proposed),
+        },
+      },
       ["ready", 2, "accepted", 2],
     ],
     ["to remove a line", { lineOutcomes: [without(41)] }, ["ready", 1, "none", 1]],
@@ -210,9 +218,9 @@ export async function appliedInline(bench: Bench) {
     const ids = sides.map(async (side) => {
       const { rows } = await databases
         .on(side, "checkout")
-        .query<{ event_id: string }>("SELECT event_id FROM event_store_events WHERE stream_id = $1 ORDER BY global_position", [
-          streamId,
-        ]);
+        .query<{
+          event_id: string;
+        }>("SELECT event_id FROM event_store_events WHERE stream_id = $1 ORDER BY global_position", [streamId]);
       return [side, rows.map(({ event_id }) => event_id)] as const;
     });
     return { position, streamId, events: Object.fromEntries(await Promise.all(ids)) as Stored };

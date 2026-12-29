@@ -297,7 +297,11 @@ export async function callers(bench: Bench) {
     }
   for (const name of names) {
     const post = { method: "POST", body: {} };
-    await compare.same(`a cart judged by ${name}`, refusal(fixture.callers[name], "a caller") ?? 200, at(judged, name, post));
+    await compare.same(
+      `a cart judged by ${name}`,
+      refusal(fixture.callers[name], "a caller") ?? 200,
+      at(judged, name, post),
+    );
     await compare.same(`a guest's cart judged by ${name}`, 400, at(guestJudged, name, post));
   }
 }

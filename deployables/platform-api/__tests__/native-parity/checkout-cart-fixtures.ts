@@ -54,7 +54,14 @@ const sellers = {
   unknown: id("acc", 84),
 } as const;
 const sellerAccounts: readonly Row[] = [
-  { account_id: sellers.one, display_name: words, slug: "one", average_rating: "4.50", rating_count: 3, review_count: 2 },
+  {
+    account_id: sellers.one,
+    display_name: words,
+    slug: "one",
+    average_rating: "4.50",
+    rating_count: 3,
+    review_count: 2,
+  },
   { account_id: sellers.other, display_name: " Other ", slug: " " },
   { account_id: sellers.suspended, display_name: "Suspended", slug: "suspended", status: "suspended" },
 ];
