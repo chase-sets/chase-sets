@@ -250,6 +250,8 @@ pub struct Acting {
     pub role_key: String,
     /// The caller's session, where they have one.
     pub session_id: Option<String>,
+    /// The grant an agent acts under: `agentGrant.grantId`.
+    pub grant_id: Option<String>,
 }
 
 impl Acting {
@@ -517,6 +519,7 @@ mod tests {
             membership_id: "mbr_1".into(),
             role_key: role.into(),
             session_id: session.map(str::to_owned),
+            grant_id: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());

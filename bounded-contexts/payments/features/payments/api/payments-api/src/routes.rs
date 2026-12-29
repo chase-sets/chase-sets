@@ -1,16 +1,16 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files of
+//! The routes themselves: who may call each, and what is behind it. `api.ts` and the route files of
 //! the two features it mounts for an account.
 
 use crate::{
     NAME,
     checkout::Checkout,
-    fees, funding,
+    chosen, fees, funding,
     methods::{self, View},
     orders, payments,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
-    Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -30,24 +30,42 @@ const METHODS: &str = "/api/marketplace/account/payment-methods";
 const PAYMENT: &str = "/api/marketplace/account/payments/{id}";
 const TIMELINE: &str = "/api/marketplace/account/payments/{id}/timeline";
 const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
+const FUNDING: &str = "/api/marketplace/account/wallet-fundings/{fundingId}";
+const DEFAULT: &str = "/api/marketplace/account/payment-methods/{instrumentId}/default";
 
 /// A read of a payment that also asks the provider how it stands.
 pub(crate) const ASKS_PROVIDER: Asked = Asked::Query("readProcessorStatus", "1");
 
+/// Whether an account can add to its balance now.
+pub(crate) const AVAILABILITY: &str = "/api/marketplace/account/wallet-fundings/availability";
+
 const PUBLISHABLE_KEY: &str = "STRIPE_PUBLISHABLE_KEY";
 const TERMS: &str = "commercial-terms";
 const SETTLEMENT: &str = "settlement";
+
+const REFUSALS: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some("Forbidden."),
+};
 
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access,
-        refusals: Refusals {
-            signed_out: Some("Authentication required."),
-            forbidden: Some("Forbidden."),
-        },
+        refusals: REFUSALS,
         waits,
+    }
+}
+
+/// Refused with a code alone.
+const fn of_fundings(path: &'static str) -> Rule {
+    Rule {
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        ..read(path, BUYER, Waits::All)
     }
 }
 
@@ -92,23 +110,30 @@ pub static CONTEXT: Context = Context {
                 Waits::On(&["payments-payment-projection"]),
             ),
             read(TIMELINE, BUYER_OR_GUEST, Waits::All),
-            // Refused with a code alone.
+            of_fundings(FUNDINGS),
+            of_fundings(FUNDING),
+            // It looks at what is there, and waits for nothing.
             Rule {
-                method: Method::GET,
-                path: FUNDINGS,
-                access: BUYER,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
-                waits: Waits::All,
+                method: Method::POST,
+                path: DEFAULT,
+                access: Access::Permission("orders.manage"),
+                refusals: REFUSALS,
+                waits: Waits::None,
             },
         ],
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: PAYMENT,
-            asked: Some(ASKS_PROVIDER),
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::GET,
+                path: PAYMENT,
+                asked: Some(ASKS_PROVIDER),
+            },
+            // It needs settings of Settlement's and of wallet funding that this host is not given.
+            Relayed {
+                method: Method::GET,
+                path: AVAILABILITY,
+                asked: None,
+            },
+        ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "payments-payment-projection": "payments" "v1";
@@ -178,7 +203,21 @@ impl Routes {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move {
+            if rule.path == DEFAULT {
+                return chosen::choose(&self.payments, call, acting.as_ref()).await;
+            }
+            self.handle(rule, call).await
+        })
     }
 }
 
@@ -205,6 +244,7 @@ impl Routes {
             PAYMENT => payments::single(db, self.publishable_key.as_deref(), account, id).await,
             TIMELINE => payments::timeline(db, account, id).await,
             FUNDINGS => funding::list(db, account).await,
+            FUNDING => funding::single(db, account, call.params.get("fundingId")).await,
             _ => Err(unhandled()),
         }
     }
@@ -223,6 +263,15 @@ mod tests {
 
     /// What a route answers over databases that never do.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        asked(rule, &rule.path.replace("{id}", "pay_1"), query, "").await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        path: &str,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -243,23 +292,91 @@ mod tests {
         };
         let call = Call {
             caller: Some(caller),
-            params: rule.params(&rule.path.replace("{id}", "pay_1")),
+            params: rule.params(path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
         (CONTEXT.answers)(&hosted).answer(rule, call).await
     }
 
+    const FUNDED: &str = "wfp_01H00000000000000000000001";
+
     #[tokio::test]
     async fn every_rule_has_a_handler_that_asks_the_database() {
         for rule in CONTEXT.mount.rules {
-            let told = answered(rule, "orderId=ord_1").await;
+            if rule.method != Method::GET {
+                continue;
+            }
+            let path = rule.path.replace("{id}", "pay_1");
+            let path = path.replace("{fundingId}", FUNDED);
+            let told = asked(rule, &path, "orderId=ord_1", "").await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             assert!(told.is_err(), "{}", rule.path);
         }
+    }
+
+    fn rule(path: &str) -> &'static Rule {
+        let mut rules = CONTEXT.mount.rules.iter();
+        rules.find(|rule| rule.path == path).unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_is_no_funding_s_id_is_not_found_without_the_database() {
+        for id in [
+            "",
+            "wfp_1",
+            "pay_01H00000000000000000000001",
+            &FUNDED.to_lowercase(),
+        ] {
+            let path = FUNDING.replace("{fundingId}", id);
+            let told = asked(rule(FUNDING), &path, "", "").await.unwrap();
+            assert_eq!(told.status, StatusCode::NOT_FOUND, "{id}");
+            assert_eq!(
+                told.body.to_string(),
+                r#"{"error":{"code":"funding_not_found"}}"#
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_method_is_only_chosen_for_the_account_and_the_change_that_are_named() {
+        let choose = |method: &'static str, body| async move {
+            let path = DEFAULT.replace("{instrumentId}", method);
+            let told = asked(rule(DEFAULT), &path, "", body).await.unwrap();
+            let error = &told.body["error"];
+            (
+                told.status.as_u16(),
+                error["message"].as_str().unwrap().to_owned(),
+            )
+        };
+        for body in [
+            "",
+            "{",
+            "null",
+            "[]",
+            r#""acc_1""#,
+            r#"{"accountId":"acc_2","attemptId":"0f4c1b1e-7f1a-4a5e-9b1c-0123456789ab"}"#,
+        ] {
+            let right = (409, chosen::OTHER_ACCOUNT.to_owned());
+            assert_eq!(choose("sci_1", body).await, right, "{body}");
+        }
+        for body in [
+            r#"{"accountId":"acc_1"}"#,
+            r#"{"accountId":"acc_1","attemptId":5}"#,
+            r#"{"accountId":"acc_1","attemptId":"0F4C1B1E-7F1A-4A5E-9B1C-0123456789AB"}"#,
+        ] {
+            // It is looked at before the method is.
+            let right = (400, chosen::NO_ATTEMPT.to_owned());
+            assert_eq!(choose("%20", body).await, right, "{body}");
+        }
+        let whole = r#"{"accountId":"acc_1","attemptId":"0f4c1b1e-7f1a-4a5e-9b1c-0123456789ab"}"#;
+        let right = (400, chosen::NO_METHOD.to_owned());
+        assert_eq!(choose("%20", whole).await, right);
+        let right = (503, chosen::UNCONFIRMED.to_owned());
+        assert_eq!(choose("sci_1", whole).await, right);
     }
 
     #[tokio::test]

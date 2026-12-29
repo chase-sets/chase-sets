@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, checkout, fees, fold, orders, payments, routes};
+use crate::{CONTEXT, affordances, checkout, chosen, fees, fold, orders, payments, routes};
 use chase_sets_api_mounts::{Asked, Waits};
 use http::Method;
 use serde_json::Value;
@@ -13,6 +13,7 @@ const ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const TRANSACTION: &str = include_str!("../../webhook-transaction.ts");
 const FEES: &str = include_str!("../../marketplace-checkout-fee-policy.ts");
+const AFFORDANCES: &str = include_str!("../../checkout-affordances.ts");
 const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const ORDER_QUERIES: &str =
@@ -434,6 +435,132 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xbc8f_aaad_c2c5_c090,
         ),
+        (
+            ROUTES,
+            "async function readSavedCheckoutInstrumentCommand(",
+            "\n}\n",
+            0x834e_4731_93ae_7dde,
+        ),
+        (
+            ROUTES,
+            "function savedCheckoutInstrumentCommandFailure(",
+            "\n}\n",
+            0x14cd_417b_50dc_c940,
+        ),
+        (
+            ROUTES,
+            "\"/payment-methods/:instrumentId/default\",\n      jsonInput",
+            "\n    .post(",
+            0x6613_4344_c71c_4de7,
+        ),
+        (
+            RUNTIME,
+            "function instrumentRiskClusterKey(",
+            "\n}\n",
+            0xcb23_f7de_dca6_58d3,
+        ),
+        (
+            RUNTIME,
+            "export const SAVED_CHECKOUT_INSTRUMENT_ATTEMPT_STARTED",
+            "\nexport type SavedCheckoutInstrumentAttemptKind",
+            0xfbee_c0ca_0f6c_3441,
+        ),
+        (
+            RUNTIME,
+            "function requireSavedCheckoutInstrumentAttemptId(",
+            "\n}\n",
+            0xb2bb_c5ba_56bc_b4db,
+        ),
+        (
+            RUNTIME,
+            "export function savedCheckoutInstrumentAttemptFingerprint(",
+            "\n}\n",
+            0xaf83_4b5b_cdc5_6f55,
+        ),
+        (
+            RUNTIME,
+            "async function closeSavedCheckoutInstrumentAttemptFailure<T>(",
+            "\n}\n",
+            0x6d5b_a02b_a151_4064,
+        ),
+        (
+            RUNTIME,
+            "function savedCheckoutInstrumentAttempt(",
+            "\n}\n",
+            0xc370_feb9_0326_6a37,
+        ),
+        (
+            RUNTIME,
+            "function mapCheckoutAffordanceInstrument(",
+            "\n  }\n",
+            0x861a_334d_f275_6ff1,
+        ),
+        (
+            RUNTIME,
+            "const readCheckoutAffordancePayloads = ",
+            "\n  /** The account's saved methods as readers",
+            0xca70_25e6_3eb4_5658,
+        ),
+        (
+            RUNTIME,
+            "async function publishCheckoutAffordances(",
+            "\n  }\n",
+            0x169c_c2f0_775b_7863,
+        ),
+        (
+            RUNTIME,
+            "async function admitSavedCheckoutInstrumentAttempt(",
+            "\n  }\n",
+            0xd783_abc7_11a1_2c79,
+        ),
+        (
+            RUNTIME,
+            "    setSavedCheckoutInstrumentDefault: (params, context) =>",
+            "\n    removeSavedCheckoutInstrument:",
+            0xb612_889a_42b4_d6ff,
+        ),
+        (
+            TRANSACTION,
+            "function transactionLock(",
+            "\n}\n",
+            0x2b34_29d6_8f42_d2df,
+        ),
+        (
+            TRANSACTION,
+            "export function createPaymentTransactionRunner(",
+            "\n}\n",
+            0x1591_22f7_eca5_eda5,
+        ),
+        (
+            AFFORDANCES,
+            "const KEPT_METHODS_MAX_BYTES",
+            "",
+            0xfaca_934e_c43a_1e15,
+        ),
+        (
+            QUERIES,
+            "export async function getSavedCheckoutInstrument(",
+            "\n}\n",
+            0xbad9_1567_7504_7392,
+        ),
+        (
+            QUERIES,
+            "export async function setSavedCheckoutInstrumentDefault(",
+            "\n}\n",
+            0x1508_e17d_c9fd_d6e6,
+        ),
+        (
+            QUERIES,
+            "export async function recordSavedCheckoutInstrumentAudit(",
+            "\n}\n",
+            0x6ae3_7f8a_9d35_7077,
+        ),
+        (
+            FUNDING_RUNTIME,
+            "async function ownFunding(",
+            "\n  }\n",
+            0xd821_53e4_859b_a81f,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -557,11 +684,18 @@ fn a_checkout_is_refused_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript, which reads one funding from its own events.
-const NOT_HERE: [&str; 2] = [
-    "/api/marketplace/account/wallet-fundings/availability",
-    "/api/marketplace/account/wallet-fundings/{fundingId}",
-];
+/// The changes of these routes that are made here. Every other one asks the payment provider, or may.
+const CHANGES: [&str; 1] = ["POST /api/marketplace/account/payment-methods/{instrumentId}/default"];
+
+#[test]
+fn the_changes_here_are_the_ones_that_ask_no_provider() {
+    let rules = CONTEXT.mount.rules.iter();
+    let changes = rules.filter(|rule| rule.method != Method::GET);
+    let changes: Vec<String> = changes
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
+    assert_eq!(changes, CHANGES);
+}
 
 /// The paths a function registers a `GET` for under an account, with its parameters as a rule
 /// writes them.
@@ -606,11 +740,10 @@ fn every_read_of_an_account_is_here_or_left_on_purpose() {
         "\n}\n",
     )));
     offered.sort_unstable();
-    let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(NOT_HERE).collect();
+    let rules = CONTEXT.mount.rules.iter();
+    let here = rules.filter(|rule| rule.method == Method::GET);
+    let here = here.map(|rule| rule.path);
+    let mut here: Vec<&str> = here.chain([routes::AVAILABILITY]).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
@@ -623,10 +756,14 @@ fn a_read_that_asks_the_provider_is_relayed() {
     };
     let asks = format!("c.req.query(\"{name}\") === \"{value}\"");
     assert_eq!(ROUTES.matches(&asks).count(), 1);
-    let [relayed] = CONTEXT.mount.relayed else {
-        panic!("one is relayed");
-    };
-    assert_eq!(relayed.asked, Some(routes::ASKS_PROVIDER));
+    let relayed = CONTEXT.mount.relayed.iter();
+    let relayed: Vec<_> = relayed.map(|one| (one.path, one.asked)).collect();
+    let payment = "/api/marketplace/account/payments/{id}";
+    let right = [
+        (payment, Some(routes::ASKS_PROVIDER)),
+        (routes::AVAILABILITY, None),
+    ];
+    assert_eq!(relayed, right);
 }
 
 fn json(text: &str) -> Value {
@@ -693,6 +830,10 @@ fn a_read_waits_for_what_the_context_names() {
     let is_own = |one: &&Value| one["targetContextName"].is_null();
     let (mut named, mut elsewhere) = (0, Vec::new());
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = routes.iter();
         let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
@@ -734,6 +875,23 @@ fn a_caller_reads_the_same_words() {
     }
     said("payment.not.found", payments::NOT_FOUND);
     said("payment.not.found.2", payments::NOT_FOUND);
+    said("saved.payment.method.not.found", chosen::NOT_FOUND);
+    let words = WORDS.replace('\r', "");
+    for (key, told) in [
+        ("account.changed", chosen::OTHER_ACCOUNT),
+        ("attempt.conflict", chosen::CONFLICT),
+        ("attempt.unconfirmed", chosen::UNCONFIRMED),
+    ] {
+        let line = format!(
+            "  \"payments.features.payments.api.route.saved.payment.method.{key}\":\n    \"{told}\",\n"
+        );
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
+    for told in [chosen::NO_ATTEMPT, chosen::NO_METHOD] {
+        assert!(RUNTIME.contains(&format!("\"{told}\"")), "{told}");
+    }
+    let published = format!("eventType: \"{}\",", affordances::PUBLISHED);
+    assert_eq!(RUNTIME.matches(&published).count(), 1);
     for told in [orders::NONE_ASKED, orders::NOT_AN_ORDER] {
         assert!(COMMON.contains(&format!("\"{told}\"")), "{told}");
     }
