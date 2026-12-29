@@ -407,6 +407,113 @@ process.stderr.write(${JSON.stringify(`${spreadOverflowMarker}\n`)});
     expect(codes(result.report)).toContain("secret-scope-too-wide");
   });
 
+  it.each([
+    ["by path", `${canonicalActionTarget}/`],
+    ["pinned", `Chase-Sets/chase-sets/${canonicalActionTarget.slice(2)}@${"a".repeat(40)}`],
+  ])("requires CA cleanup and a Docker mapping for the export action %s, whatever its purpose", async (_form, uses) => {
+    const file = ".github/workflows/relabelled.yml";
+    const root = await createFixture({
+      files: {
+        [file]: JSON.stringify({
+          on: "workflow_dispatch",
+          jobs: {
+            probe: {
+              steps: [
+                { uses, env: { TOKEN: "${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}" } },
+                { name: "Containerized consumer", uses: "docker://postgres:17" },
+              ],
+            },
+          },
+        }),
+      },
+      extraGrants: [grant({ file, stepAnchor: `uses:${uses}`, purpose: "digitalocean-ops" })],
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    expect(exitCode).toBe(1);
+    expect(report.violations).toEqual([
+      { code: "docker-consumer-unsupported", file, jobId: "probe", stepAnchor: "uses:docker://postgres:17" },
+      { code: "missing-ca-cleanup", file, jobId: "probe", stepAnchor: `uses:${uses}` },
+    ]);
+  });
+
+  it("refuses a granted secret in job env outside the listed jobs, and a root secret in those too", async () => {
+    const listed = ".github/workflows/platform-staging-admin-smoke.yml";
+    const other = ".github/workflows/other.yml";
+    const jobs = [
+      { file: other, jobId: "probe", secretNames: ["STRIPE_SECRET_KEY", "GITHUB_TOKEN"] },
+      { file: listed, jobId: "staging-admin-smoke-evidence", secretNames: ["SOME_SECRET", "GITHUB_TOKEN"] },
+      { file: listed, jobId: "combined-parcel-probe", secretNames: ["GITHUB_TOKEN"] },
+    ];
+    const report = async () => {
+      const files = {};
+      for (const { file, jobId, secretNames } of jobs) {
+        const env = Object.fromEntries(secretNames.map((name) => [name, `\${{ secrets.${name} }}`]));
+        files[file] ??= { on: "workflow_dispatch", jobs: {} };
+        files[file].jobs[jobId] = { env, steps: [] };
+      }
+      const root = await createFixture({
+        files: Object.fromEntries(Object.entries(files).map(([file, workflow]) => [file, JSON.stringify(workflow)])),
+        extraGrants: jobs.flatMap(({ secretNames, ...job }) =>
+          secretNames.map((secretName) => grant({ ...job, stepAnchor: "job", secretName })),
+        ),
+      });
+      return (await runGuard(root)).report.violations;
+    };
+    const refused = ({ file, jobId }) => ({ code: "secret-scope-too-wide", file, jobId, stepAnchor: "job" });
+
+    expect(await report()).toEqual([refused(jobs[0])]);
+    jobs[1].secretNames.push("SPACES_SECRET_KEY");
+    jobs[2].secretNames.push("SOME_SECRET");
+    expect(await report()).toEqual([refused(jobs[0]), refused(jobs[2]), refused(jobs[1])]);
+  });
+
+  it("refuses a granted secret in a pull request workflow, or one it calls, outside the two preview jobs", async () => {
+    const secretNames = ["STRIPE_SECRET_KEY", "GITHUB_TOKEN"];
+    const job = {
+      steps: secretNames.map((name) => ({ name: "Read", env: { VALUE: `\${{ secrets.${name} }}` }, run: "true" })),
+    };
+    const call = (file) => ({ uses: `./.github/workflows/${file}` });
+    const pinnedCall = (file) => ({ uses: `chase-sets/chase-sets/.github/workflows/${file}@${"a".repeat(40)}` });
+    const workflows = {
+      "called.yml": { on: { workflow_call: {} }, jobs: { nested: pinnedCall("nested.yml") } },
+      "manual.yml": { on: "workflow_dispatch", jobs: { probe: job } },
+      "nested.yml": { on: { workflow_call: {} }, jobs: { probe: job } },
+      "platform-pr.yml": {
+        on: { pull_request: {}, merge_group: {} },
+        jobs: { "docker-image": job, "preview-deploy-smoke": job, probe: job, call: call("called.yml") },
+      },
+      "target.yml": { on: "pull_request_target", jobs: { probe: job } },
+      "trigger-list.yml": { on: ["push", "pull_request"], jobs: { probe: job } },
+    };
+    const entries = Object.entries(workflows).map(([name, workflow]) => [`.github/workflows/${name}`, workflow]);
+    const root = await createFixture({
+      files: Object.fromEntries(entries.map(([file, workflow]) => [file, JSON.stringify(workflow)])),
+      extraGrants: entries.flatMap(([file, { jobs }]) =>
+        Object.keys(jobs)
+          .filter((jobId) => jobs[jobId] === job)
+          .flatMap((jobId) =>
+            secretNames.map((secretName, index) =>
+              grant({ file, jobId, stepAnchor: `name:Read#${index + 1}`, secretName }),
+            ),
+          ),
+      ),
+    });
+
+    const { exitCode, report } = await runGuard(root);
+
+    expect(exitCode).toBe(1);
+    expect(report.violations).toEqual(
+      ["nested.yml", "platform-pr.yml", "target.yml", "trigger-list.yml"].map((name) => ({
+        code: "pull-request-secret-forbidden",
+        file: `.github/workflows/${name}`,
+        jobId: "probe",
+        stepAnchor: "name:Read#1",
+      })),
+    );
+  });
+
   it("refuses every secrets reference that is not the plain dot form", async () => {
     const steps = [
       ["single-quoted index", { env: { VALUE: "${{ secrets['SOME_SECRET'] }}" } }],
@@ -996,7 +1103,9 @@ async function createFixture(options = {}) {
   for (const record of [...baseGrants, ...(options.extraGrants ?? [])]) {
     const source = `.github/authority/${basename(record.file).replace(/\.ya?ml$/, "")}/${record.jobId}.json`;
     owners.set(source, [...(owners.get(source) ?? []), record]);
-    if (!(record.file in files)) {
+    if (Object.hasOwn(options.files ?? {}, record.file)) {
+      await write(join(root, record.file), options.files[record.file]);
+    } else if (!(record.file in files)) {
       await writeJson(join(root, record.file), { jobs: { [record.jobId]: { steps: [] } } });
     }
   }

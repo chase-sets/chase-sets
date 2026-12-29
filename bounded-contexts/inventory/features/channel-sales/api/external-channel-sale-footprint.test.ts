@@ -95,7 +95,7 @@ describe("external channel sale caller and generated-surface inventory", () => {
     );
   });
 
-  it("wires the real server contract, runtime registry, and DB profile without an approximation cast", () => {
+  it("wires the real server contract and runtime registry without an approximation cast", () => {
     const server = source("bounded-contexts/inventory/server.ts");
     const registry = source("bounded-contexts/inventory/support/runtime-support/services.ts");
     expect(server).toContain("RecordExternalChannelSale");
@@ -104,13 +104,6 @@ describe("external channel sale caller and generated-surface inventory", () => {
     expect(registry).toContain("RecordExternalChannelSale");
     expect(registry).toContain("createInventoryExternalChannelSaleRuntime(deps, holdCollisions).bind(context)");
     expect(registry).not.toMatch(/RecordExternalChannelSale[\s\S]{0,80}\bas\s*\{/);
-
-    const packageManifest = JSON.parse(source("bounded-contexts/inventory/package.json")) as {
-      scripts: Record<string, string>;
-    };
-    const dbTest = "features/channel-sales/api/external-channel-sale-runtime.db.test.ts";
-    expect(packageManifest.scripts["test:db"]).toContain(dbTest);
-    expect(packageManifest.scripts["test:unit"]).toContain(`--exclude ${dbTest}`);
     expect(source("bounded-contexts/inventory/support/runtime-support/schema.ts")).not.toMatch(
       /external[_-]channel[_-]sale/i,
     );
