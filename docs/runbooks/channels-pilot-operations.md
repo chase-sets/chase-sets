@@ -509,10 +509,11 @@ A listing made elsewhere and moved can come back from the Inventory API without 
 
 Once the seller lets Chase Sets manage a moved listing, a price or stock change goes to eBay through
 [bulkUpdatePriceQuantity](https://developer.ebay.com/api-docs/sell/inventory/resources/inventory_item/methods/bulkUpdatePriceQuantity),
-which carries the custom label, the offer number, the price and the quantity and nothing else. The
-title, description, photos, item specifics, condition, certificate number, shipping and policies are
-never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0. Only when eBay
-refuses that is the offer withdrawn, which ends the listing.
+which sends only what the change needs. A price change carries the offer number and the price. A
+quantity change carries the offer number, the custom label and the quantity. One request can carry
+both. The title, description, photos, item specifics, condition, certificate number, shipping and
+policies are never sent, so they are not replaced. Taking a listing off sale sets its quantity to 0.
+Only when eBay refuses that is the offer withdrawn, which ends the listing.
 
 This has not run against a moved listing whose item lacks its condition details. Try it on one listing
 of a seller who agreed, before others manage theirs:
