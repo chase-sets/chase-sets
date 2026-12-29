@@ -7,6 +7,9 @@ import type { PostageProviderWebhookEvent } from "@chase-sets/postage-labels";
  */
 export const carrierEventRetryMinutes = [5, 15, 35, 75, 155, 315, 675, 1035, 1395, 2115, 2835, 3555] as const;
 
+/** A worker that was down for a while still catches up, but nothing older than twice the schedule is applied by itself. */
+const oldestTriedMinutes = 2 * Math.max(...carrierEventRetryMinutes);
+
 export type CarrierEventRetryProblem = Readonly<{
   providerEventId: string;
   eventKind: string;
@@ -44,10 +47,11 @@ type DueCarrierEvent = Readonly<{
  * one whose request stopped halfway. Events stored before `event_json` existed are left as they are.
  */
 async function listDueCarrierEvents(db: PgQueryable, now: Date, limit: number): Promise<readonly DueCarrierEvent[]> {
+  const oldest = new Date(now.getTime() - oldestTriedMinutes * 60_000);
   const result = await db.query<DueCarrierEvent>(
     `SELECT provider_event_id, event_kind, payload_hash, GREATEST(claim_generation, 1) AS tries, event_json, payload_json
      FROM fulfillment_postage_provider_events
-     WHERE received_at > $1::timestamptz - interval '7 days'
+     WHERE received_at > $4::timestamptz
        AND handoff_state IN ('reserved', 'unmatched')
        AND event_kind IN ('tracking-status', 'refund-status')
        AND event_json IS NOT NULL
@@ -56,7 +60,7 @@ async function listDueCarrierEvents(db: PgQueryable, now: Date, limit: number): 
        AND received_at + ($2::integer[])[GREATEST(claim_generation, 1)] * interval '1 minute' <= $1::timestamptz
      ORDER BY occurred_at ASC, provider_event_id ASC
      LIMIT $3`,
-    [now.toISOString(), [...carrierEventRetryMinutes], limit],
+    [now.toISOString(), [...carrierEventRetryMinutes], limit, oldest.toISOString()],
   );
   return result.rows;
 }

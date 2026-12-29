@@ -360,6 +360,16 @@ describeDb("carrier events and the shipment they are about", () => {
     ]);
   });
 
+  it("does not try an event older than twice its schedule, even one that was never tried", async () => {
+    const { deliver, retry } = carrier();
+    await deliver(scan("delivered"));
+    const limit = 2 * carrierEventRetryMinutes[carrierEventRetryMinutes.length - 1]!;
+    await age(limit + 1);
+    expect(await retry()).toMatchObject({ checked: 0 });
+    await age(limit - 1);
+    expect(await retry()).toMatchObject({ checked: 1 });
+  });
+
   it("finishes an event whose request stopped halfway, and one failure does not hold up the next", async () => {
     let broken = true;
     const eventStore = createPostgresEventStore({ pool });
