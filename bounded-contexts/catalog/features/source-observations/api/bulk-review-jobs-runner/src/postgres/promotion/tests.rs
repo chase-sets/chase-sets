@@ -87,6 +87,15 @@ fn has_room_for_a_picture_within_the_time_of_a_pass() {
 }
 
 #[test]
+fn has_no_room_for_a_picture_after_a_long_wait() {
+    let schedule = <BulkReviews as Lane>::SCHEDULE;
+    assert!(ROOM + Duration::from_secs(5 + 10) <= schedule.pass_timeout);
+    assert!(!has_room_for(pictures::LIMIT, WAIT) && !has_room_for(WAIT, WAIT));
+    let short = Duration::from_secs(10);
+    assert!(has_room_for(pictures::LIMIT, short) && has_room_for(WAIT, short));
+}
+
+#[test]
 fn goes_on_with_what_is_left_of_a_step() {
     assert_eq!(
         [limit_after(true), limit_after(false)],
