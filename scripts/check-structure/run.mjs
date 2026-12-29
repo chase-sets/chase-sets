@@ -601,7 +601,7 @@ function extractImportSpecifiers(content) {
     /from\s+["']([^"']+)["']/g,
     /import\s*\(\s*["']([^"']+)["']\s*\)/g,
     /export\s+[^\n]*from\s+["']([^"']+)["']/g,
-    /(?:^|[\s;])import\s*["']([^"']+)["']/g,
+    /(?:^|;)[ \t]*import\s*["']([^"'\s]+)["']/gm,
   ];
 
   for (const pattern of patterns) {
