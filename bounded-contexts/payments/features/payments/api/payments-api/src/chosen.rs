@@ -53,25 +53,25 @@ enum Stop {
     /// The id was given to another change.
     Another,
     /// Something failed, and the change may have been made or not. Whoever asks again with the same id learns which:
-    /// `closeSavedCheckoutInstrumentAttemptFailure`.
-    Unconfirmed,
+    /// `closeSavedCheckoutInstrumentAttemptFailure`. The reason is logged and not told.
+    Unconfirmed(String),
 }
 
 impl From<DbError> for Stop {
-    fn from(_: DbError) -> Self {
-        Self::Unconfirmed
+    fn from(error: DbError) -> Self {
+        Self::Unconfirmed(error.to_string())
     }
 }
 
 impl From<StoreError> for Stop {
-    fn from(_: StoreError) -> Self {
-        Self::Unconfirmed
+    fn from(error: StoreError) -> Self {
+        Self::Unconfirmed(error.to_string())
     }
 }
 
 impl From<Failed> for Stop {
-    fn from(_: Failed) -> Self {
-        Self::Unconfirmed
+    fn from(Failed(why): Failed) -> Self {
+        Self::Unconfirmed(why)
     }
 }
 
@@ -79,9 +79,15 @@ impl From<Unlike> for Stop {
     fn from(unlike: Unlike) -> Self {
         match unlike {
             Unlike::Another => Self::Another,
-            Unlike::Unreadable => Self::Unconfirmed,
+            Unlike::Unreadable => {
+                unconfirmed("the history of the attempt is not one of such a change")
+            }
         }
     }
+}
+
+fn unconfirmed(why: &str) -> Stop {
+    Stop::Unconfirmed(why.into())
 }
 
 impl Stop {
@@ -90,11 +96,11 @@ impl Stop {
         let (status, code, message) = match self {
             Self::Refused(message) => (StatusCode::BAD_REQUEST, "validation_failed", message),
             Self::Another => (StatusCode::CONFLICT, "attempt_conflict", CONFLICT),
-            Self::Unconfirmed => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "attempt_unconfirmed",
-                UNCONFIRMED,
-            ),
+            Self::Unconfirmed(why) => {
+                tracing::error!(%why, "Payment method change not confirmed.");
+                let status = StatusCode::SERVICE_UNAVAILABLE;
+                (status, "attempt_unconfirmed", UNCONFIRMED)
+            }
         };
         Answer::error(status, code, message)
     }
@@ -195,7 +201,7 @@ impl Chooser<'_> {
     /// What is answered of a change that was made before: the method as it is now, also when it has been removed since.
     async fn done(&self, session: &mut Session, method: &str) -> Result<Row, Stop> {
         let row = methods::one(session, self.account(), method).await?;
-        row.ok_or(Stop::Unconfirmed)
+        row.ok_or_else(|| unconfirmed("the method that was chosen has no row"))
     }
 
     /// Only the first of several can begin an attempt. The others go on from where it has come.
@@ -210,7 +216,7 @@ impl Chooser<'_> {
         match append(session, started).await {
             Ok(_) => Ok(Come::Begun),
             Err(StoreError::Conflict) => match come(session, attempt).await? {
-                Come::Nowhere => Err(Stop::Unconfirmed),
+                Come::Nowhere => Err(StoreError::Conflict.into()),
                 come => Ok(come),
             },
             Err(error) => Err(error.into()),
@@ -233,7 +239,7 @@ impl Chooser<'_> {
         }
         let row = match come(session, attempt).await? {
             Come::Done => Some(self.done(session, method).await?),
-            Come::Nowhere => return Err(Stop::Unconfirmed),
+            Come::Nowhere => return Err(unconfirmed("the attempt that was begun has no history")),
             Come::Begun if self.usable(session, method).await?.is_none() => None,
             Come::Begun => {
                 self.change(session, attempt, method).await?;

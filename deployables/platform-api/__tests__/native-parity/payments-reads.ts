@@ -306,6 +306,15 @@ export async function oneByOne(bench: Bench) {
     for (const word of ["pi_funding", "dp_1", "issfr_1"])
       compare.note(`a funding that is ${name}`, native.text.includes(word) ? `tells ${word}` : null);
   }
+  const name = "a funding with two refunds";
+  const { native } = await compare.same(name, 200, at(oneFunding(funded.refundedTwice), "owner"));
+  const refunds = () => (native.json<Lines[number]>().refunds as Lines).map((one) => Object.values(one));
+  expected(bench, name, native, refunds, [
+    [id("wfr", 8), "2.50", "succeeded", null, "2026-12-02T12:00:00.000Z"],
+    [id("wfr", 7), "1.25", "refused", "authority-refused", "2026-12-02T11:00:00.000Z"],
+  ]);
+  for (const word of ["re_parity", "evidence_parity", "refund_key_parity", "reservation_parity"])
+    compare.note(name, native.text.includes(word) ? `tells ${word}` : null);
   await compare.same("a stranger's own funding", 200, at(oneFunding(funded.ofStranger), "stranger"));
   const own = id("wfp", funded.captured);
   for (const [name, path, caller] of [

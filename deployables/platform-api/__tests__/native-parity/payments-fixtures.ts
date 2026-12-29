@@ -575,7 +575,14 @@ const fundingRows: readonly Row[] = [
 ];
 
 /** Fundings that their own events tell of, by what is special about each. No page has them. */
-export const funded = { quoted: 401, captured: 402, refunded: 403, disputed: 404, ofStranger: 405 } as const;
+export const funded = {
+  quoted: 401,
+  captured: 402,
+  refunded: 403,
+  disputed: 404,
+  ofStranger: 405,
+  refundedTwice: 406,
+} as const;
 /** Histories that no funding has. */
 export const unfunded = { noQuote: 411, unknownEvent: 412, oddRefund: 413 } as const;
 const quoted = (n: number, account: string = accounts.owner): Event => [
@@ -601,6 +608,25 @@ const paid: Event = ["payments.wallet-funding-captured", { occurredAt: "2026-12-
 const paidBack = (refundAmount: string): Event => [
   "payments.wallet-funding-refunded",
   { refundId: id("wfr", 9), refundAmount },
+];
+const operated = (n: number, change: Row): Event => [
+  "payments.wallet-funding-refund-operation-recorded",
+  {
+    refundId: id("wfr", n),
+    fundingId: id("wfp", funded.refundedTwice),
+    accountId: accounts.owner,
+    amount: "2.50",
+    currencyCode: "usd",
+    status: "submitted",
+    reservationId: "reservation_parity",
+    processorRefundReference: null,
+    providerIdempotencyKey: "refund_key_parity",
+    processorStatus: "unknown",
+    outcomeEvidenceId: null,
+    updatedAt: "2026-12-02T11:00:00.000Z",
+    exception: "provider-outcome-unknown",
+    ...change,
+  },
 ];
 const fundingHistories: readonly (readonly [n: number, events: readonly Event[]])[] = [
   [funded.quoted, [quoted(funded.quoted)]],
@@ -633,6 +659,26 @@ const fundingHistories: readonly (readonly [n: number, events: readonly Event[]]
       paid,
       ["payments.wallet-funding-dispute-recorded", { disputeId: "dp_1", lifecycle: "opened" }],
       ["payments.wallet-funding-fraud-warning-recorded", { warningId: "issfr_1" }],
+    ],
+  ],
+  // The one that began first stays first, whatever its id and however often it is recorded.
+  [
+    funded.refundedTwice,
+    [
+      quoted(funded.refundedTwice),
+      claimed,
+      begun,
+      paid,
+      operated(8, {}),
+      operated(7, { status: "intent", exception: "authority-refused", amount: "1.25" }),
+      operated(8, {
+        status: "succeeded",
+        processorRefundReference: "re_parity",
+        processorStatus: "succeeded",
+        outcomeEvidenceId: "evidence_parity",
+        updatedAt: "2026-12-02T12:00:00.000Z",
+        exception: null,
+      }),
     ],
   ],
   [funded.ofStranger, [quoted(funded.ofStranger, accounts.stranger), claimed]],

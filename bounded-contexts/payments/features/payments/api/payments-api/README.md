@@ -100,8 +100,8 @@ In Commercial Terms it needs `SELECT` on `platform_policy_documents`, and in Set
    same ones, unless `Chase-Sets-Read-Target-Context` names another context: then it waits for that
    context's.
 6. What is stored and cannot be read is 500, and the answer does not say why: a history that no payment
-   has, a fee policy, an order's photos. The TypeScript routes answer 400, except for
-   an order's photos.
+   has, a fee policy, an order's photos. The TypeScript routes answer 400, except for an order's photos
+   and for an event of a payment or a wallet that they do not know.
 7. What a checkout costs never has a part paid from the balance. That needs the buyer's agreement to
    the current Terms of Service, and the ones that are published cannot be agreed to yet. A buyer who
    asks for it and has a balance is told so. So `checkout/status` does not wait for what buyers agreed
