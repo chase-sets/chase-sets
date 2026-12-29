@@ -449,20 +449,18 @@ async function readItemListings(
     ) {
       throw new MarketplaceChannelInboundClampError("listing-membership-incomplete");
     }
-    const itemByListing = new Map<string, string>();
-    for (const batch of chunkItems([...inventoryItemIds].sort(), MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE)) {
-      // The item condition is the one `marketplace_listing_created_item_idx` serves.
-      const created = await client.query<{ stream_id: string; inventory_item_id: string }>(
-        `SELECT stream_id,payload->>'inventoryItemId' AS inventory_item_id
-           FROM event_store_events
-          WHERE event_type='marketplace.listing.created' AND payload->>'accountId'=$1
-            AND starts_with(stream_id,'${LISTING_STREAM_PREFIX}')
-            AND payload->'inventoryItemId' = ANY($2::jsonb[])`,
-        [input.accountId, batch.map((inventoryItemId) => JSON.stringify(inventoryItemId))],
-      );
-      for (const row of created.rows)
-        itemByListing.set(row.stream_id.slice(LISTING_STREAM_PREFIX.length), row.inventory_item_id);
-    }
+    // One read however many items there are; `marketplace_listing_created_item_idx` serves its item condition.
+    const created = await client.query<{ stream_id: string; inventory_item_id: string }>(
+      `SELECT stream_id,payload->>'inventoryItemId' AS inventory_item_id
+         FROM event_store_events
+        WHERE event_type='marketplace.listing.created' AND payload->>'accountId'=$1
+          AND starts_with(stream_id,'${LISTING_STREAM_PREFIX}')
+          AND payload->'inventoryItemId' = ANY($2::jsonb[])`,
+      [input.accountId, [...inventoryItemIds].map((inventoryItemId) => JSON.stringify(inventoryItemId))],
+    );
+    const itemByListing = new Map(
+      created.rows.map((row) => [row.stream_id.slice(LISTING_STREAM_PREFIX.length), row.inventory_item_id]),
+    );
     if (itemByListing.size > MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS) {
       throw new MarketplaceChannelInboundClampError("listing-cap-exceeded");
     }
