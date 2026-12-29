@@ -21,18 +21,9 @@ const sinkNames = new Set([
   "updateRow",
   "transitionStatus",
   "expired",
-  "createItem",
-  "adjustItem",
-  "ensureListingStock",
-  "createHold",
-  "releaseHold",
-  "consumeHold",
-  "planCreateHold",
-  "planConvertCheckoutHold",
-  "reduceItem",
 ]);
 const possibleSink =
-  /\b(?:appendToStreams?(?:InTransaction|Independently)?|append|commandHandler|createAggregateCommandHandler|query|receiptQuery|upsertRow|updateRow|transitionStatus|expired|createItem|adjustItem|ensureListingStock|createHold|releaseHold|consumeHold|planCreateHold|planConvertCheckoutHold|reduceItem)\b|\[\s*[^\s\]]/u;
+  /\b(?:appendToStreams?(?:InTransaction|Independently)?|append|commandHandler|createAggregateCommandHandler|query|receiptQuery|upsertRow|updateRow|transitionStatus|expired)\b|\[\s*[^\s\]]/u;
 const ownerPatterns = ["account", "user", "membership"].map((kind) => [
   kind,
   new RegExp(
@@ -43,10 +34,6 @@ const ownerPatterns = ["account", "user", "membership"].map((kind) => [
 ownerPatterns.push([
   "session",
   /auth\.session[-.]|\bsessions\.commandHandler|\bSession(?:Event|Command|State)\b|\b(?:StartSession|RevokeSession|ExpireSession|SwitchSessionAccount)\b|sessionEventCodec|toSessionStreamId|identity_session_tokens|identity_sessions/u,
-]);
-ownerPatterns.push([
-  "stock",
-  /inventory\.(?:item|hold|channel-stock-allocation)[-.]|\bInventory(?:Item|Hold)(?:Event|Command|State)\b|channelStockAllocationStreamId|\b(?:items\.(?:createItem|adjustItem|ensureListingStock)|holds\.(?:createHold|releaseHold|consumeHold|planCreateHold|planConvertCheckoutHold)|holdCollisions\.reduceItem)\b/u,
 ]);
 export const eventStoreMutation =
   /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?event_store_(?:events|streams)"?\b/iu;
@@ -83,7 +70,7 @@ function owner(node) {
 }
 
 /** Tracks stream/event expressions into append/handler/SQL sinks, not file-name vocabulary. */
-export function discoverOwnerWriters(sources, { mutant } = {}) {
+export function discoverOwnerWriters(sources) {
   const sites = [];
   for (const [file, text] of Object.entries(sources)) {
     if (!possibleSink.test(text)) continue;
@@ -178,11 +165,7 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
       if (sink || sql) {
         const callee = node.expression.getText(source);
         const data = `${callee} ${resolved.target} ${node.arguments.map((arg) => flow(arg)).join(" ")}`;
-        const kinds = ownerPatterns
-          .filter(
-            ([kind, pattern]) => !(mutant === "omit-stock-classification" && kind === "stock") && pattern.test(data),
-          )
-          .map(([kind]) => kind);
+        const kinds = ownerPatterns.filter(([, pattern]) => pattern.test(data)).map(([kind]) => kind);
         if (delegationSql) kinds.push("delegation");
         if (sessionSql && !kinds.includes("session")) kinds.push("session");
         if (
@@ -194,8 +177,7 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
         if (
           kinds.length ||
           file.startsWith("bounded-contexts/identity/") ||
-          file.startsWith("bounded-contexts/auth/") ||
-          file.startsWith("bounded-contexts/inventory/")
+          file.startsWith("bounded-contexts/auth/")
         ) {
           const symbol = owner(node);
           const sinkName = delegationSql

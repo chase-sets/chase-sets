@@ -33,6 +33,7 @@ import { ImportRowResolveConflict } from "../domain/row-resolve-conflict";
 import { inventoryImportBatchRoutes } from "./route";
 import type { InventoryApiEnv } from "../../../api";
 import { createInventoryMutationRuntime } from "../../../support/runtime-support/mutation-attempt";
+import { createInventoryStockReservations } from "../../inventory-items/api/stock-reservations";
 
 type StoredBatch = Readonly<{
   batch_id: string;
@@ -3953,7 +3954,12 @@ describe("issue-7169-ac7 resolve authority", () => {
     async function attemptedApp() {
       const seed = await seeded();
       const store = attemptStore(seed.db);
-      const mutations = createInventoryMutationRuntime(store.pool, {} as PostgresEventStore);
+      const events = {} as PostgresEventStore;
+      const mutations = createInventoryMutationRuntime(
+        store.pool,
+        events,
+        createInventoryStockReservations(store.pool, events),
+      );
       const services = createInventoryImportBatchRuntime({
         db: mutations.db,
         catalogItems: catalogServices(),
