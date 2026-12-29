@@ -236,6 +236,7 @@
 //   for the tokens the pilot uses, as W3C Design Tokens files and a resolver (DTCG 2025.10), which
 //   Corten's `tokens!` reads. Not committed (see GENERATED).
 // - <app>/static/fonts.css and fonts/: the Latin faces imported by the design system.
+// - <app>/static/print.css: the light theme's colors for every printed page, without the brand foil's.
 //
 // <app>/locales/pilot.en.json is each app's own text (its shell and input checks) and is not exported.
 //
@@ -699,6 +700,7 @@ function tokens() {
   return {
     base,
     kit,
+    paper: { color: light.color, shadow: light.shadow },
     dark: Object.fromEntries(Object.entries(dark).map(([group, values]) => [group, dtcgGroup(group, values, false)])),
     resolver: {
       $schema: "https://www.designtokens.org/schemas/2025.10/resolver.json",
@@ -940,6 +942,23 @@ const { adminAuthHostConfig } = await import(
 );
 const { moneyStatusLabels } = await import(pathToFileURL(path.join(repo, "contracts/http/money-status.ts")).href);
 const designTokens = tokens();
+// The theme names its colors on <html> by `data-theme`, so printed they are named there again, with more weight.
+// The structure gate keeps the brand foil's out of committed files. A color that fades would still be the
+// screen's when the page is drawn for paper.
+const printCss = `/* Written by scripts/export.mjs: on paper every page has the light theme's colors, whatever it has on screen. */
+:root:root {
+  color-scheme: light;
+${Object.entries(designTokens.paper)
+  .flatMap(([group, values]) => Object.entries(values).map(([token, value]) => [`--${group}-${token}`, value]))
+  .filter(([name]) => !name.startsWith("--color-logo-"))
+  .map(([name, value]) => `  ${name}: ${value};\n`)
+  .join("")}}
+*,
+*::before,
+*::after {
+  transition: none !important;
+}
+`;
 const paymentStartAndMethodsCatalog = "bounded-contexts/payments/features/payments/ui/localization/locales/en.ts";
 const paymentMethodStep = Object.entries(
   await catalog("payments.ts", "paymentsEnglishTranslations", [
@@ -967,6 +986,7 @@ const supportContacts = new Set(
 );
 const outputs = [
   ...apps.map((app) => [`${app}/static/fonts.css`, fontCss]),
+  ...apps.map((app) => [`${app}/static/print.css`, printCss]),
   [
     "admin/locales/en.json",
     json(

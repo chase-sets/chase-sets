@@ -6,7 +6,7 @@ use platform::{
 
 use super::{
     Draft, StatusPill,
-    dialog::{CatalogDialog, OptionForm, RuleNames, Trigger, applies},
+    dialog::{CatalogDialog, OptionForm, Refusal, RuleNames, Trigger, applies},
     ids,
     list_page::{Empty, Table},
 };
@@ -93,7 +93,7 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
     let f = ActionInput::FIELDS;
     html! {
         <form class={Lifecycle} id={id} method="post" action={action} data-patch>
-            {errors.form_message()}
+            <Refusal errors={errors} />
             <input type="hidden" name={f.status} value={status}>
             <StatusPill status={status} toned />
             for step in transitions {
