@@ -181,7 +181,8 @@ describe("registration consent resolution boundary", () => {
     expect(expected).toHaveLength(6);
     const append = vi.spyOn(store(services), "appendToStreams");
     const bind = vi.spyOn(services.registrationConsentBundles, "forRegistration");
-    expect(await register(services, submission)).toEqual(first);
+    // The same answer, but the User is no longer new.
+    expect(await register(services, submission)).toEqual({ ...first, body: { ...first.body, userExisted: true } });
     expect(append).toHaveBeenCalledOnce();
     expect(
       append.mock.calls[0][0].map(({ streamId, expectedVersion, events }) => ({ streamId, expectedVersion, events })),

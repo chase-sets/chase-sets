@@ -15,6 +15,22 @@ export function createAuthSessionEpochsFake(db: AuthServices["db"]): AuthSession
   };
 }
 
+/**
+ * The store's sign-in evidence over fakes that answer no SQL: no first proof
+ * overtakes a sign-in here. What one does to it is the DB proof's
+ * (`features/sign-in/api/first-proof.db.test.ts`).
+ */
+export const signInEvidenceFake = {
+  readSignInClock: async () => "2026-12-01T00:00:00.000Z",
+  evidenceOf: () => ({ since: "2026-12-01T00:00:00.000Z" }),
+  writeSignInCredential: <Result>(
+    pool: AuthServices["db"],
+    _signIn: unknown,
+    write: (db: AuthServices["db"]) => Promise<Result>,
+  ) => write(pool),
+  SignInEndedError: class extends Error {},
+};
+
 const DEFAULT_MEMBERSHIP: AuthSessionMembership = {
   membershipId: "mbr_test",
   accountId: "acc_test",

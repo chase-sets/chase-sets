@@ -4,6 +4,7 @@ import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { SessionClosureRequired, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
+import { applyFirstProof, withFirstProof, type FirstProofDecision } from "../../features/sign-in/api/first-proof";
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
 import {
   consumeMagicLinkToken,
@@ -13,7 +14,9 @@ import {
   insertPasskeyCredentialIfAbsent,
   insertPasswordCredentialIfAbsent,
   lockPendingMagicLinkRegistration,
+  readSignInClock,
   recordPendingRegistrationAdmission,
+  writeSignInCredential,
   type PendingMagicLinkRegistration,
 } from "../auth-support/store";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
@@ -24,6 +27,7 @@ import {
   insertRegisteredAuthIdentityUserMirror,
 } from "../auth-support/identity-projection";
 import {
+  isEmailVerified,
   startInteractiveAuth,
   startOrResumeReservedAuth,
   type AuthServices,
@@ -153,11 +157,22 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
       return c.json({ error: t("auth.support.apiSupport.magicLinkRoutes.magic.link.is.invalid.or.has") }, 401);
     }
 
-    let user = record.user_id
+    // The link proves the address, whether the person is new, known, or made by somebody else a moment ago.
+    const proveEmail = (userId: string, verified: boolean) =>
+      applyFirstProof(services, identityMutations, {
+        userId,
+        contact: { type: "email", value: services.identity.normalizeEmail(record.email) },
+        verified,
+        actor: c.var.actor,
+        context: getBootstrapContext(c),
+      });
+
+    const user = record.user_id
       ? await services.identity.getUser(record.user_id)
       : await services.identity.getUserByEmail(record.email);
 
     if (!user) {
+      const began = { since: await readSignInClock(services.db) };
       const admission = await requireRegistrationAdmission(services, record.email);
       if (!admission.ok) {
         return c.json(admission.failure.body, admission.failure.status);
@@ -186,6 +201,8 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
 
         throw error;
       }
+      const firstProof = identity.userExisted ? await proveEmail(identity.userId, false) : null;
+      if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
       const verifiedEmail = await identityMutations.verifyEmailContactMethod({
         userId: identity.userId,
         email: record.email,
@@ -196,6 +213,7 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
       });
       const authResult = await startInteractiveAuth(services, {
         userId: identity.userId,
+        evidence: firstProof ?? began,
         accountId: identity.accountId,
         authenticationMethod: "magic-link",
         context: getBootstrapContext(c),
@@ -210,10 +228,13 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
         ],
       });
 
-      return jsonWithMutationReceipts(c, authResult, 200, [identity, verifiedEmail]);
+      return jsonWithMutationReceipts(c, withFirstProof(authResult, firstProof), 200, [identity, verifiedEmail]);
     }
 
     if (isUserUnavailable(user)) return c.json(userUnavailable(), 403);
+
+    const firstProof = await proveEmail(user.user_id, isEmailVerified(user, record.email));
+    if (firstProof.outcome === "refused") return c.json(userUnavailable(), 403);
 
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({
       userId: user.user_id,
@@ -221,13 +242,14 @@ export function registerMagicLinkRoutes(app: AuthApiApp, services: AuthServices)
     });
 
     const authResult = await startInteractiveAuth(services, {
-      userId: user!.user_id,
+      userId: user.user_id,
+      evidence: firstProof,
       accountId: typeof body.accountId === "string" ? body.accountId : undefined,
       authenticationMethod: "magic-link",
       context: getBootstrapContext(c),
     });
 
-    return jsonWithMutationReceipts(c, authResult, 200, [verifiedEmail]);
+    return jsonWithMutationReceipts(c, withFirstProof(authResult, firstProof), 200, [verifiedEmail]);
   });
 }
 
@@ -344,17 +366,33 @@ async function finalizePendingRegistration(
     return invalidLink();
   }
   const pending = link.pendingRegistration;
+  const began = { since: await readSignInClock(services.db) };
   const context = getBootstrapContext(c);
   // Both bearers, the Session Token and the Account Selection token, commit only with the link's consumption.
   const tokens = { client: lockClient, epochs };
 
+  const proveEmail = (userId: string, verified: boolean): Promise<FirstProofDecision> =>
+    applyFirstProof(services, identityMutations, {
+      userId,
+      contact: { type: "email", value: services.identity.normalizeEmail(link.email) },
+      verified,
+      actor: c.var.actor,
+      context,
+    });
+
   // Ordinary verified-link sign-in: no staged details, credentials or registration mirrors.
-  const signInExistingUser = async (userId: string): Promise<PendingRegistrationOutcome> => {
+  const signInExistingUser = async (
+    user: Readonly<{ user_id: string; contact_methods?: unknown }>,
+  ): Promise<PendingRegistrationOutcome> => {
+    const userId = user.user_id;
+    const firstProof = await proveEmail(userId, isEmailVerified(user, link.email));
+    if (firstProof.outcome === "refused") return unavailableUser();
     const verifiedEmail = await identityMutations.verifyEmailContactMethod({ userId, email: link.email });
     const result = await startOrResumeReservedAuth(
       services,
       {
         userId,
+        evidence: firstProof,
         sessionId: pending.reservedSessionId,
         accountId: input.accountId,
         authenticationMethod: "magic-link",
@@ -362,13 +400,13 @@ async function finalizePendingRegistration(
       },
       tokens,
     );
-    return result ? finish(link, lockClient, result, [verifiedEmail]) : invalidLink();
+    return result ? finish(link, lockClient, withFirstProof(result, firstProof), [verifiedEmail]) : invalidLink();
   };
 
   const visibleUser = await findVisibleUser(services, link);
   if (isUserUnavailable(visibleUser)) return unavailableUser();
   if (visibleUser && visibleUser.user_id !== pending.reservedUserId) {
-    return signInExistingUser(visibleUser.user_id);
+    return signInExistingUser(visibleUser);
   }
   // Registration runs only on the admission this link committed before its first Identity write.
   if (!link.admission) {
@@ -402,7 +440,7 @@ async function finalizePendingRegistration(
     const winner = await services.identity.getUserByEmail(link.email);
     if (isUserUnavailable(winner)) return unavailableUser();
     return winner && winner.user_id !== pending.reservedUserId
-      ? signInExistingUser(winner.user_id)
+      ? signInExistingUser(winner)
       : { kind: "refused", status: 409, body: conflict };
   }
 
@@ -413,13 +451,19 @@ async function finalizePendingRegistration(
     receipts.push(
       await identityMutations.enablePasswordCredential({ userId, credentialId: pending.password.credentialId }),
     );
-    await insertPasswordCredentialIfAbsent(services.db, { ...pending.password, userId });
+    const { password } = pending;
+    await writeSignInCredential(services.pool, { userId, evidence: began }, (db) =>
+      insertPasswordCredentialIfAbsent(db, { ...password, userId }),
+    );
   }
   if (pending.passkey) {
     receipts.push(
       await identityMutations.registerPasskeyCredential({ userId, credentialId: pending.passkey.credentialId }),
     );
-    await insertPasskeyCredentialIfAbsent(services.db, { ...pending.passkey, userId });
+    const { passkey } = pending;
+    await writeSignInCredential(services.pool, { userId, evidence: began }, (db) =>
+      insertPasskeyCredentialIfAbsent(db, { ...passkey, userId }),
+    );
   }
 
   const registeredAt = new Date().toISOString();
@@ -455,6 +499,7 @@ async function finalizePendingRegistration(
     services,
     {
       userId,
+      evidence: began,
       sessionId: pending.reservedSessionId,
       accountId: identity.accountId,
       authenticationMethod: "magic-link",

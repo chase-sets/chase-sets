@@ -114,11 +114,12 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
       postJson(`users/${userId}/passkey-credential`, { credentialId }),
     disablePasskeySignIn: ({ userId }) => postJson(`users/${userId}/passkey-credential/disable`, {}),
     enableSmsCode: ({ userId }) => postJson(`users/${userId}/sms-code`, {}),
-    linkSocialLogin: ({ userId, providerName, providerSubject, email }) =>
+    linkSocialLogin: ({ userId, providerName, providerSubject, email, linkedAt }) =>
       postJson(`users/${userId}/social-login-link`, {
         providerName,
         providerSubject,
         email,
+        linkedAt,
       }),
     resolveSocialLoginSubject: (params) => postJson("social-login-subjects/resolve", params),
     claimGuestAccount: ({ accountId, userId, roleKey }) =>
@@ -144,6 +145,9 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
         acceptanceTokenHash,
       }),
     verifyEmailContactMethod: ({ userId, email }) => postJson(`users/${userId}/email-verification`, { email }),
+    verifyPhoneContactMethod: ({ userId, phone }) => postJson(`users/${userId}/phone-verification`, { phone }),
+    readContactProof: ({ userId }) => getJson(`users/${userId}/contact-proof`),
+    endAgentGrants: ({ userId, grantedBefore }) => postJson(`users/${userId}/agent-grants/end`, { grantedBefore }),
   };
 }
 

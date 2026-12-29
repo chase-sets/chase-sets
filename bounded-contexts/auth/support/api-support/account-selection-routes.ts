@@ -2,7 +2,7 @@ import { t } from "@chase-sets/localization";
 import type { Context } from "hono";
 import type { AuthMethod } from "../../features/sessions/domain/auth-flow";
 import { listAccountSelectionMemberships } from "../../features/account-selection/read-model/queries";
-import { consumeAccountSelectionToken, getAccountSelectionTokenByHash } from "../auth-support/store";
+import { consumeAccountSelectionToken, evidenceOf, getAccountSelectionTokenByHash } from "../auth-support/store";
 import {
   AdminWorkspaceEligibilityError,
   listEligibleAdminWorkspaceMemberships,
@@ -63,6 +63,7 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
       try {
         const authResult = await startAdminWorkspaceAuth(services, {
           userId: selection.user_id,
+          evidence: evidenceOf(selection),
           accountId,
           context: getBootstrapContext(c),
           destination,
@@ -79,6 +80,7 @@ export function registerAccountSelectionRoutes(app: AuthApiApp, services: AuthSe
 
     const authResult = await startInteractiveAuth(services, {
       userId: selection.user_id,
+      evidence: evidenceOf(selection),
       accountId,
       authenticationMethod: selection.authentication_method as AuthMethod,
       context: getBootstrapContext(c),
