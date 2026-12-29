@@ -33,7 +33,7 @@ export async function files(bench: Bench) {
         job_id: jobId,
         job_kind: "bulk-reprice",
         status: ended ? "completed" : "running",
-        payload: { accountId: accounts.recovery, rowCount: many, inputId: `input-${name}` },
+        payload: { accountId: accounts.stranger, rowCount: many, inputId: `input-${name}` },
         progress: { phase: "completed", completed: many, total: many, message: null, returnedAttempts: 1 },
         result: ended ? { applied: 0, unchanged: 0, failed: 0, unconfirmed: many, total: many } : null,
         event_context: {},
@@ -53,7 +53,7 @@ export async function files(bench: Bench) {
                'validationErrors', CASE WHEN n % 7 > 2 THEN '["It is \\"no\\" price.", "Really,\\nnot."]'::jsonb
                  ELSE '[]' END) ORDER BY n), ${many}, now()
            FROM generate_series(1, ${many}) AS n`,
-        [`input-${name}`, accounts.recovery],
+        [`input-${name}`, accounts.stranger],
       );
       if (name === "untold") continue;
       await db.query(
@@ -69,7 +69,7 @@ export async function files(bench: Bench) {
     }
   }
   for (const name of ["running", "ended", "untold"] as const) {
-    const { native } = await compare.same(`many results, ${name}`, 200, at(of(name), "recovery"));
+    const { native } = await compare.same(`many results, ${name}`, 200, at(of(name), "stranger"));
     const told = () => native.text.match(/^\d+,/gmu)?.length;
     // Of one that goes on, only what is known is told.
     expected(
@@ -80,11 +80,13 @@ export async function files(bench: Bench) {
       name === "running" ? many - Math.floor((many + 1) / 4) : many,
     );
   }
-  await compare.same("the head of many results", 200, at(of("ended"), "recovery", { method: "HEAD" }));
+  await compare.same("the head of many results", 200, at(of("ended"), "stranger", { method: "HEAD" }));
   for (const side of sides) {
     const db = databases.on(side, "pricing");
     for (const table of ["pricing_bulk_reprice_rows", "pricing_bulk_reprice_jobs"])
       await db.query(`DELETE FROM ${table} WHERE job_id = ANY($1)`, [Object.values(long)]);
-    await db.query("DELETE FROM pricing_bulk_reprice_job_inputs WHERE account_id = $1", [accounts.recovery]);
+    await db.query("DELETE FROM pricing_bulk_reprice_job_inputs WHERE input_id = ANY($1)", [
+      Object.keys(long).map((name) => `input-${name}`),
+    ]);
   }
 }
