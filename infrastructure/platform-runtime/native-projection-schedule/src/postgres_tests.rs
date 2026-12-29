@@ -9,7 +9,12 @@ fn words(text: &str) -> String {
 #[test]
 fn the_statements_are_the_typescript_ones() {
     let control = words(include_str!("../../control-plane.ts"));
-    for statement in [PUBLISH, LEASE_HELD, HELD_BY_OTHER] {
+    // The same question about two leases at once, and who has them.
+    let held_by_other = HELD_BY_OTHER
+        .replace("sum(fencing_token)::bigint", "1")
+        .replace("IN ($1, $2)", "= $1")
+        .replace("$3", "$2");
+    for statement in [PUBLISH, LEASE_HELD, &held_by_other] {
         assert!(control.contains(&words(statement)), "{statement}");
     }
     let signals = words(include_str!("../../work-signal-store.ts"));
