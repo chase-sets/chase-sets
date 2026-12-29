@@ -548,6 +548,7 @@ export const categoryHostImageCrates = Object.freeze([
 // closure adds to the ones above.
 export const apiHostImageCrates = Object.freeze([
   "bounded-contexts/auth/support/auth-support/request-actor",
+  "bounded-contexts/catalog/features/reference-data/api/set-keys-native",
   "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "bounded-contexts/catalog/support/request-support/product-selection",
   "bounded-contexts/checkout/features/sessions/api/checkout-api",
