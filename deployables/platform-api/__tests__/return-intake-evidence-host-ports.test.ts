@@ -112,4 +112,21 @@ describe("return intake evidence", () => {
       });
     },
   );
+
+  it("stores a default 24 megapixel iPhone photo, 5712 x 4284", async () => {
+    const body = new Uint8Array(
+      await sharp({ create: { width: 5712, height: 4284, channels: 3, background: "#c86432" } })
+        .jpeg()
+        .toBuffer(),
+    );
+    await withReturnShipments(async (services) => {
+      const attachment = await services.uploadEvidence({
+        facilityId: "fac_east",
+        uploadedAt: "2026-07-14T12:00:00.000Z",
+        upload: { body, contentType: "image/jpeg", filename: "package.jpg" },
+      });
+      const stored = (await services.getEvidence(attachment.storageKey))!;
+      expect(await sharp(stored.body).metadata()).toMatchObject({ width: 5712, height: 4284 });
+    });
+  }, 60_000);
 });

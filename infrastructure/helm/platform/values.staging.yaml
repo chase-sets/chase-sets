@@ -263,6 +263,8 @@ components:
         - "DATABASE_URL_SETTLEMENT"
     terminationGracePeriodSeconds: 60
     env:
+      - name: "MALLOC_ARENA_MAX"
+        value: "2"
       - name: "CHASE_SETS_DEPLOYMENT_INSTANCE"
         value: ""
       - name: "CHASE_SETS_IMPLEMENTATION_SHA"
