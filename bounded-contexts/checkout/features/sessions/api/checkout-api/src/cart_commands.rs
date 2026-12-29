@@ -173,9 +173,9 @@ fn options(value: Option<&Value>) -> Result<Vec<(String, String)>, Failed> {
         let entry = entry.as_object()?;
         Some((entry.get("dimensionId")?, entry.get("optionId")?))
     });
-    let said = |value| Ok(text(Some(value))?.unwrap_or_default());
+    let said = |value| text(Some(value)).map(Option::unwrap_or_default);
     entries
-        .map(|(dimension, option)| Ok::<_, Failed>((said(dimension)?, said(option)?)))
+        .map(|(dimension, option)| Ok((said(dimension)?, said(option)?)))
         .collect()
 }
 
