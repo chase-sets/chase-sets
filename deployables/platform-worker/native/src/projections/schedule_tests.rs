@@ -82,6 +82,7 @@ fn every_awaited_checkpoint_is_one_that_a_group_of_this_build_keeps() {
         "admin-blueprint",
         "admin-category",
         "admin-component",
+        "founders-window",
         "listing-photo",
         "listing-stock",
         "measure-publish",

@@ -237,7 +237,7 @@ fn the_rules_are_the_incumbent_text() {
             unfinished,
             "export function buildUnfinishedOfferBatchReactionHandlers",
             "\n}\n",
-            0x1622_9eef_fdc7_2599,
+            0x3576_884a_4baa_6495,
         ),
         (
             index,
