@@ -2143,6 +2143,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       // a stop or a later failure can never leave the buyer with some of them.
       storedEvents = await withPgTransaction(deps.db, async (client) => {
         await lockPendingOrderSourceClaim(client, sourceClaim);
+        // A seller left out gets no Order, so the buyer's limits for their listings are given back.
+        const leftOut = plan.orderDrafts.filter((draft) => rejectedSellerAccountIds.includes(draft.sellerAccountId));
+        await releasePurchaseLimitClaimsForOrder(client, {
+          source_type: sourceClaim.sourceType,
+          source_reference_id: sourceClaim.sourceReferenceId,
+          buyer_account_id: buyerAccountId,
+          lines: leftOut.flatMap((draft) => draft.lines.map((line) => ({ listing_id: line.listingId }))),
+        });
         const events = await createAll(orderHandlerInTransaction(client));
         await completeOrderSourceClaimInTransaction(client, sourceClaim, orderIds);
         return events;

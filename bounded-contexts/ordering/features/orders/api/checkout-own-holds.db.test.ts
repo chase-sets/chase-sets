@@ -626,6 +626,50 @@ describeDb("a checkout's own holds on Postgres", () => {
     await expect(check([])).rejects.toThrow("Listing purchase limit reached");
     await expect(check(["hld_own"])).rejects.toThrow("Listing purchase limit reached");
   });
+  it("gives the buyer's limit back for a seller whose orders no longer fit, and only for that seller", async () => {
+    await stock(5, { listings: ["lst_card", "lst_second", "lst_other"] });
+    await limit("max_units_per_day", 5);
+    await pools.ordering.query(
+      "INSERT INTO ordering_account_pages (account_id, display_name, status) VALUES ('acc_other', 'Other', 'active')",
+    );
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET seller_account_id = 'acc_other' WHERE listing_id = 'lst_other'",
+    );
+    // Two ship-from addresses make two orders, and this seller has room for one.
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET ship_from_address = $1::jsonb WHERE listing_id = 'lst_second'",
+      [JSON.stringify({ ...shipFromAddress, line1: "9 Second Street" })],
+    );
+    await pools.ordering.query(
+      "INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders) VALUES ($1, 1)",
+      [seller],
+    );
+    const orders = runtime();
+    const lines = ["lst_card", "lst_second", "lst_other"].map((listingId) => ({ quantity: 1, locked: true, listingId }));
+
+    const result = await orders.createOrdersFromCheckout(checkout(lines), context);
+    expect(result.orderIds).toHaveLength(1);
+    expect(result.rejectedSellerAccountIds).toEqual([seller]);
+    expect(await claimed()).toEqual([
+      { listing_id: "lst_card", quantity: 1, status: "released" },
+      { listing_id: "lst_other", quantity: 1, status: "claimed" },
+      { listing_id: "lst_second", quantity: 1, status: "released" },
+    ]);
+    const usage = await pools.ordering.query(
+      `SELECT listing_id, day_quantity, customer_account_quantity
+       FROM ordering_listing_purchase_limit_usage ORDER BY listing_id`,
+    );
+    expect(usage.rows).toEqual([
+      { listing_id: "lst_card", day_quantity: 0, customer_account_quantity: 0 },
+      { listing_id: "lst_other", day_quantity: 1, customer_account_quantity: 1 },
+      { listing_id: "lst_second", day_quantity: 0, customer_account_quantity: 0 },
+    ]);
+
+    // Confirming again answers the same order and gives nothing back twice.
+    expect((await orders.createOrdersFromCheckout(checkout(lines), context)).orderIds).toEqual(result.orderIds);
+    const next = checkout([{ quantity: 5, locked: true }], { checkoutSessionId: "chk_next" });
+    expect((await orders.createOrdersFromCheckout(next, context)).orderIds).toHaveLength(1);
+  });
   it("never credits a checkout's hold to an accepted offer", async () => {
     await stock(1);
     await projected(own);
