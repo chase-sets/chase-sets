@@ -84,6 +84,13 @@ The host reads `DATABASE_URL_CHECKOUT`, besides what every context needs. Its lo
    does, without saying whose cart it was.
 7. A time that is stored as `infinity` is 500. The TypeScript routes tell an empty text or none. Nothing
    writes one.
+8. Where an account is shown a guest's cart beside its own, a line whose only selected option lacks a name
+   is 500. The TypeScript route answers it without that name. Nothing writes one.
+9. A stored claim without an account, or with a snapshot that is `false`, `0` or an empty text, still closes
+   its cart here. Nothing writes one.
+10. While `checkout:writes` stays with the TypeScript API, carts are applied inside the request where that is
+    on. A native write applies nothing itself, so a cart then shows a change only once the worker has applied
+    it. Measure an addition until the cart shows it on both paths before that exception goes.
 
 ## Proof
 
