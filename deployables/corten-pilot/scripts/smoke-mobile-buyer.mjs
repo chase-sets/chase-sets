@@ -2166,6 +2166,12 @@ async function focusStaysInSight(js) {
   ];
   const opened = {
     packing: () => capture(page, `packing-bar-${page.viewportSize().width}`, "light", js),
+    // The saved address and email are rows to check, not fields to fill in again.
+    "offer checkout": async () => {
+      await expect(main.getByText("42 Binder Lane")).toBeVisible();
+      await expect(main.locator('[type="email"], [data-step="delivery"]')).toHaveCount(0);
+      await capture(page, `offer-checkout-${page.viewportSize().width}`, "light", js);
+    },
     "pick list": async () => {
       await main.getByRole("button", { name: "Start picking", exact: true }).tap();
       await expect(main.locator("progress")).toBeVisible();
