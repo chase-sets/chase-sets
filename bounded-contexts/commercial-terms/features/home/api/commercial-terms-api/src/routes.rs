@@ -1,10 +1,13 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files it
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the route files it
 //! mounts.
 
-use crate::{NAME, agreements, fees, home, schedules};
+use crate::{
+    NAME, agreements, body, changes::Maker, fee_changes, fees, home, preview, schedules, terms,
+    terms::Kind,
+};
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
+    Refusals, Rule, Subscription, Waits,
 };
 use chase_sets_commercial_terms_public_fee_windows::Policy;
 use chase_sets_event_store::Pool;
@@ -21,13 +24,27 @@ const CHECKOUT_FEE: &str = "/api/commercial-terms/checkout-processing-fee";
 const CHECKOUT_DOCUMENT: &str = "/api/commercial-terms/checkout-processing-fee/{id}";
 const AUTHENTICITY_FEE: &str = "/api/commercial-terms/authenticity-fee";
 const AUTHENTICITY_DOCUMENT: &str = "/api/commercial-terms/authenticity-fee/{id}";
+const PREVIEW: &str = "/api/commercial-terms/resolutions/preview";
 const PUBLISHED: &str = "/api/public/commercial-terms/marketplace-sales-fee-schedule";
 
+const VIEW: &str = "commercial-terms.view";
+const MANAGE: &str = "commercial-terms.manage";
+const MANAGE_AGREEMENTS: &str = "commercial-terms.agreements.manage";
+
 const fn read(path: &'static str, waits: Waits) -> Rule {
+    rule(Method::GET, path, VIEW, waits)
+}
+
+/// A change looks at what is stored itself, so it waits for nothing.
+const fn change(method: Method, path: &'static str, permission: &'static str) -> Rule {
+    rule(method, path, permission, Waits::None)
+}
+
+const fn rule(method: Method, path: &'static str, permission: &'static str, waits: Waits) -> Rule {
     Rule {
-        method: Method::GET,
+        method,
         path,
-        access: Access::Permission("commercial-terms.view"),
+        access: Access::Permission(permission),
         refusals: Refusals {
             signed_out: Some("Authentication required."),
             forbidden: Some("Forbidden."),
@@ -68,6 +85,15 @@ pub static CONTEXT: Context = Context {
                 },
                 waits: Waits::All,
             },
+            change(Method::POST, SCHEDULES, MANAGE),
+            change(Method::PUT, SCHEDULE, MANAGE),
+            change(Method::POST, AGREEMENTS, MANAGE_AGREEMENTS),
+            change(Method::PUT, AGREEMENT, MANAGE_AGREEMENTS),
+            change(Method::POST, CHECKOUT_FEE, MANAGE),
+            change(Method::PUT, CHECKOUT_DOCUMENT, MANAGE),
+            change(Method::POST, AUTHENTICITY_FEE, MANAGE),
+            change(Method::PUT, AUTHENTICITY_DOCUMENT, MANAGE),
+            change(Method::POST, PREVIEW, VIEW),
         ],
         relayed: &[],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
@@ -117,12 +143,27 @@ impl Routes {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move {
+            if rule.method == Method::GET {
+                self.read(rule, call).await
+            } else {
+                self.change(rule, call, acting).await
+            }
+        })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn read(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, query) = (&self.db, &call.query);
         let id = call.params.get("id");
         match rule.path {
@@ -143,6 +184,41 @@ impl Routes {
             PUBLISHED => fees::published(db).await,
             _ => Err(unhandled()),
         }
+    }
+
+    async fn change(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?.clone();
+        let body = match body::read(call.body).await? {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        let maker = Maker::new(&caller, call.trace, call.commits);
+        let (db, body, maker) = (&self.db, &body, &maker);
+        let id = call.params.get("id");
+        let of = (rule.method == Method::PUT).then_some(id);
+        let made = match rule.path {
+            SCHEDULES => terms::create(db, Kind::Schedule, body, &caller, maker).await,
+            SCHEDULE => terms::revise(db, Kind::Schedule, id, body, maker).await,
+            AGREEMENTS => terms::create(db, Kind::Agreement, body, &caller, maker).await,
+            AGREEMENT => terms::revise(db, Kind::Agreement, id, body, maker).await,
+            CHECKOUT_FEE | CHECKOUT_DOCUMENT => {
+                fee_changes::change(db, Policy::Checkout, of, body, maker).await
+            }
+            AUTHENTICITY_FEE | AUTHENTICITY_DOCUMENT => {
+                fee_changes::change(db, Policy::Authenticity, of, body, maker).await
+            }
+            PREVIEW => {
+                let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
+                preview::answer(db, body, &caller, &acting).await
+            }
+            _ => return Err(unhandled()),
+        };
+        made.or_else(|stop| stop.answer())
     }
 }
 
