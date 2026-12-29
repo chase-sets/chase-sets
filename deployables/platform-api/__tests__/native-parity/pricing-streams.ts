@@ -30,7 +30,10 @@ const ofPricing = {
   idOf: jobId,
   by: "owner",
   other: "stranger",
-  owned: (_: string, accountId: string) => ({ payload: { accountId, action: "refresh", rowCount: 3 }, event_context: {} }),
+  owned: (_: string, accountId: string) => ({
+    payload: { accountId, action: "refresh", rowCount: 3 },
+    event_context: {},
+  }),
 } as const;
 const uploads: Store = {
   ...ofPricing,
