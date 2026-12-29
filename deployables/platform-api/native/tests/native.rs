@@ -389,17 +389,17 @@ async fn nobody_reaches_a_handler_who_may_not() {
         (status, body.as_str()),
         (201, r#"{"title":null,"given":null}"#)
     );
-    let (status, headers, body) = ask(
-        host,
-        request("POST /api/lists", json, &" ".repeat(largest + 1)),
-        &["chase-sets-"],
-    )
-    .await;
-    assert_eq!((status, headers.len()), (413, 0));
-    assert_eq!(
-        body,
-        r#"{"error":{"code":"payload_too_large","message":"The request body is too large."}}"#
-    );
+    // Many small members need far more than their text.
+    let many = format!("[{}0]", r#"{"":0},"#.repeat(100_000));
+    for body in [" ".repeat(largest + 1), many] {
+        let sent = request("POST /api/lists", json, &body);
+        let (status, headers, body) = ask(host, sent, &["chase-sets-"]).await;
+        assert_eq!((status, headers.len()), (413, 0));
+        assert_eq!(
+            body,
+            r#"{"error":{"code":"payload_too_large","message":"The request body is too large."}}"#
+        );
+    }
 }
 
 #[tokio::test]
