@@ -864,9 +864,11 @@ fn a_read_waits_for_the_tables_the_context_names() {
 
 #[test]
 fn a_caller_reads_the_same_words() {
+    // A long one is on a line of its own.
+    let words = WORDS.replace('\r', "").replace(":\n    ", ": ");
     let said = |key: &str, told: &str| {
         let key = format!("\"settlement.features.{key}\": \"");
-        assert_eq!(part(WORDS, &key, "\",\n"), format!("{key}{told}"));
+        assert_eq!(part(&words, &key, "\",\n"), format!("{key}{told}"));
     };
     for rule in CONTEXT.mount.rules {
         let Refusals {
