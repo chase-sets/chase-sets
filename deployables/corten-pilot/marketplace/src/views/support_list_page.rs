@@ -32,7 +32,10 @@ use platform::{
 
 use super::{on_marketplace, on_public, order_page::display_reference, product_options::options_text, support_page};
 use crate::{
-    api::{CustomerRemedyStatus, RemedyState, ReturnEnding, ReturnNextStep, ReturnShipping, SupportCaseRow, SupportFlowSummary},
+    api::{
+        CustomerRemedyStatus, RemedyState, ReturnEnding, ReturnNextStep, ReturnShipping, ReturnStage, SupportCaseRow,
+        SupportFlowSummary,
+    },
     app::url,
     clock::Clock,
     support::{Role, countdown, terminal},
@@ -342,7 +345,7 @@ fn CaseRow<'a>(
                         if let Some(ending) = &row.return_ending {
                             <EndedReturn t={t} clock={clock} ending={ending} order={&row.order_id} role={role} />
                         } else if let Some(shipping) = &row.return_shipping {
-                            <ReturnShippingStatus t={t} shipping={shipping} role={role} />
+                            <ReturnShippingStatus t={t} clock={clock} shipping={shipping} role={role} />
                         }
                     </div>
                 }
@@ -420,7 +423,7 @@ fn return_copy(t: SupportMsg, status: &CustomerRemedyStatus, role: Role) -> &'st
 }
 
 /// When the refund can be submitted (`refundTimingCopy`).
-fn refund_timing(t: SupportMsg, status: &CustomerRemedyStatus) -> &'static str {
+pub(super) fn refund_timing(t: SupportMsg, status: &CustomerRemedyStatus) -> &'static str {
     match status.refund_trigger.as_deref() {
         Some("carrier-accepted") => t.remedy_refund_timing_carrier_accepted(),
         Some("delivered") => t.remedy_refund_timing_delivered(),
@@ -444,7 +447,7 @@ fn next_action(t: SupportMsg, status: &CustomerRemedyStatus) -> Option<&'static 
 /// A case's remedy as its buyer or seller sees it (`CustomerRemedyStatus`), from the list read's
 /// projection.
 #[component(css = SupportListPage)]
-fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role, ended: bool) -> impl Render {
+pub(super) fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role, ended: bool) -> impl Render {
     let (title, tone) = remedy_title(t, status.state);
     // Once the return ended nothing moves any more, unless a refund is proposed that asks for no return.
     let over = status.state == RemedyState::ReturnEnded || ended && status.return_directive.as_deref() != Some("no-return");
@@ -545,19 +548,11 @@ fn EndedReturn<'a>(t: SupportMsg, clock: Clock, ending: &'a ReturnEnding, order:
     }
 }
 
-/// A case's return shipment (`ReturnShippingStatus`).
-#[component(css = SupportListPage)]
-fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: Role) -> impl Render {
-    // No label is on its way, so nobody pays for one: it failed, or the return ended before it had one.
-    let closed = shipping.label_status == "failed"
-        || shipping.label_status == "pending" && matches!(shipping.status.as_str(), "cancelled" | "expired");
-    let (tone, label) = match shipping.label_status.as_str() {
-        "voided" => (BadgeTone::Neutral, t.shipping_voided()),
-        "ready" if shipping.status == "delivered" => (BadgeTone::Success, t.shipping_delivered()),
-        "ready" => (BadgeTone::Info, t.shipping_ready()),
-        _ if closed => (BadgeTone::Neutral, t.shipping_closed()),
-        _ => (BadgeTone::Neutral, t.shipping_pending()),
-    };
+/// Who the return's postage is taken from.
+pub(super) fn postage(t: SupportMsg, shipping: &ReturnShipping) -> String {
+    if shipping.cost_payer != "buyer" {
+        return t.shipping_seller_pays().to_owned();
+    }
     let amount = shipping
         .postage_amount_cents
         .map(|cents| {
@@ -568,6 +563,24 @@ fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: R
             )
         })
         .unwrap_or_default();
+    t.shipping_buyer_pays(&amount).to_string()
+}
+
+/// A case's return shipment (`ReturnShippingStatus`).
+#[component(css = SupportListPage)]
+fn ReturnShippingStatus<'a>(t: SupportMsg, clock: Clock, shipping: &'a ReturnShipping, role: Role) -> impl Render {
+    // No label is on its way, so nobody pays for one: it failed, or the return ended before it had one.
+    let closed = shipping.label_status == "failed"
+        || shipping.label_status == "pending" && matches!(shipping.status.as_str(), "cancelled" | "expired");
+    let (tone, label) = match shipping.label_status.as_str() {
+        "voided" => (BadgeTone::Neutral, t.shipping_voided()),
+        "ready" if shipping.status == "delivered" => (BadgeTone::Success, t.shipping_delivered()),
+        "ready" => (BadgeTone::Info, t.shipping_ready()),
+        _ if closed => (BadgeTone::Neutral, t.shipping_closed()),
+        _ => (BadgeTone::Neutral, t.shipping_pending()),
+    };
+    let ship_by =
+        shipping.ship_by_deadline_at.as_deref().filter(|_| role == Role::Buyer && shipping.stage() == Some(ReturnStage::ToSend));
     let label_url = shipping.label_document_url.as_deref().filter(|_| role == Role::Buyer && shipping.label_status == "ready");
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
@@ -576,17 +589,14 @@ fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: R
             if let Some(href) = label_url {
                 <a class={(Link, Small)} href={&on_marketplace(href)}>{t.shipping_open_label()}</a>
             }
+            if let Some(by) = ship_by {
+                <p class={Small}>{t.shipping_buyer_ship_by(&clock.moment(by))}</p>
+            }
             if let Some(tracking) = &shipping.tracking_identifier {
                 <p class={Small}>{t.shipping_tracking(tracking)}</p>
             }
             if !closed {
-                <p class={(Small, Muted)}>
-                    if shipping.cost_payer == "buyer" {
-                        {t.shipping_buyer_pays(&amount)}
-                    } else {
-                        {t.shipping_seller_pays()}
-                    }
-                </p>
+                <p class={(Small, Muted)}>{postage(t, shipping)}</p>
             }
         </div>
     }

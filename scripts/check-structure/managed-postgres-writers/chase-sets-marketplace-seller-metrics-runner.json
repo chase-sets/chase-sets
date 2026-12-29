@@ -5,8 +5,8 @@
   "consumers": {
     "examples/seller_metrics_runner_parity.rs": "418b0a0c2575ed119853c6eb8ed8892514e37483fb9d4d8d5f50726b7b754945",
     "src/lib.rs": "967a9afdb1a71a70bc18e182fdd0512c1fea7385da64c875b7a985437cac0516",
-    "src/policy.rs": "7c07b1d97c962c7e088621c4b39e2ddc8f0430aac04a4b36c0a4b8d7726c1882",
+    "src/policy.rs": "5ceb1f74b0867f8370334885fa6dc48a4dbdf5fa040bd98459300e4f4f8845d5",
     "src/postgres.rs": "a55a2c77f17bffb8757e1c7b63565a57e247e511216d573aff1dff7b04acdc93",
-    "src/tests.rs": "8717e531c1aa7749f07c688632887e27b6a34854123901f1f4802f6712b1b5e2"
+    "src/tests.rs": "0a046bf4f789e5799a80f4e90323c635dc7b0455e22349a07f0fd043a983d415"
   }
 }

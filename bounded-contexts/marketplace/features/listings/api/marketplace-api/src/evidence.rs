@@ -3,7 +3,7 @@
 //! `getListingEvidenceCoverage` of `runtime.ts`.
 
 use crate::{
-    counted,
+    counted, documents,
     listing::{self, Owned, unread},
     photos,
     streams::History,
@@ -24,17 +24,6 @@ use chase_sets_marketplace_public_gallery::current;
 use chase_sets_projection_runner::time::{self, Parsed};
 use serde_json::{Value, json};
 
-/// The first active document whose window covers a time, each window in whole milliseconds.
-const IN_FORCE: &str = "SELECT document_id, value FROM platform_policy_documents \
-    WHERE policy_key = $1 AND status = 'active' \
-    AND date_trunc('milliseconds', effective_from) <= $2::text::timestamptz \
-    AND (effective_until IS NULL OR date_trunc('milliseconds', effective_until) > $2::text::timestamptz) \
-    ORDER BY effective_from DESC, updated_at DESC, document_id DESC LIMIT 1";
-
-/// How many times a document was written.
-const WRITTEN: &str =
-    "SELECT COUNT(*) AS count FROM platform_policy_document_history WHERE document_id = $1";
-
 const CATALOG: &str =
     "SELECT blueprint_id, category_ids FROM marketplace_catalog_items WHERE catalog_item_id = $1";
 
@@ -49,20 +38,16 @@ const UNTRUSTED: &str = "seller-trust-requirement-unmet";
 
 /// `resolvePolicy` at `now`, or the policy the TypeScript is compiled with.
 async fn in_force(db: &Pool, now: &str) -> Result<(Policy, Option<String>), Failed> {
-    let binds = [Bind::Text(policy::KEY), Bind::Text(now)];
-    let found = rows::all(db, IN_FORCE, &binds).await?.into_iter().next();
-    let (value, id) = match found {
-        Some(mut row) => {
-            let id = text(&row, "document_id")?.to_owned();
-            (row.remove("value").ok_or_else(rows::unread)?, Some(id))
-        }
+    let (value, id) = match documents::in_force(db, policy::KEY, now).await? {
+        Some(found) => (found.value, Some(found.id)),
         None => (compiled()?, None),
     };
-    let policy = Policy::read(&value).map_err(|_| Failed("a policy could not be read".into()))?;
+    let policy = Policy::read(&value).map_err(|_| documents::unread())?;
     Ok((policy, id))
 }
 
-fn compiled() -> Result<Value, Failed> {
+/// The policy the TypeScript is compiled with.
+pub fn compiled() -> Result<Value, Failed> {
     serde_json::from_str(launch::POLICY).map_err(|_| rows::unread())
 }
 
@@ -127,10 +112,7 @@ pub async fn readiness(db: &Pool, owned: &Owned) -> Result<Value, Failed> {
     let now = now();
     let (policy, id) = in_force(db, &now).await?;
     let version = match &id {
-        Some(id) => {
-            let written = rows::all(db, WRITTEN, &[Bind::Text(id)]).await?;
-            Some(counted(written.first(), "count")?)
-        }
+        Some(id) => Some(documents::versions(db, id).await?),
         None => None,
     };
     let document = Document { id, version };

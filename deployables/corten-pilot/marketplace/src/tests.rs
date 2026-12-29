@@ -13015,7 +13015,9 @@ async fn an_order_whose_shipment_was_cancelled_is_sent_to_support_to_cancel() {
         assert_eq!(status, StatusCode::OK, "{html}");
         let shown = text(&html);
         assert!(
-            shown.contains("The shipment was cancelled The order is still open. Contact support to cancel it too."),
+            shown.contains(
+                "The shipment was cancelled The order can take a few minutes to follow. If it’s still open after that,"
+            ),
             "{shown}"
         );
         assert_eq!(hrefs(&html, "Ask to cancel"), [format!("/account/support?orderId=ord_unshipped&amp;flow={flow}")], "{html}");
@@ -26311,6 +26313,8 @@ async fn the_status_part_waits_while_the_status_holds_and_redraws_the_page_once_
     assert!(html.contains(r#"id="payment-content""#), "{html}");
     let page = text(&html);
     assert!(page.contains("Payment complete We received your payment."), "{page}");
+    // Ordering has not heard of the payment yet. The purchase it covers is not called unpaid.
+    assert!(page.contains("Paid Total") && !page.contains("Payment due"), "{page}");
     assert_eq!(page.matches("Payment received").count(), 1, "the provider's report is the history's last step: {page}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     // Without a script, the page.
@@ -31096,6 +31100,9 @@ fn support_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, b
     let lost = |attempt: &str| [APPLIED_BEFORE, NO_RECORD, CHECK_DOWN].contains(&attempt);
     let attempt = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
     Some(match (method.as_str(), path) {
+        ("GET", id) if live_return(id, session == "case_ended").is_some() => {
+            Json(live_return(id, session == "case_ended").unwrap()).into_response()
+        }
         ("GET", id) if ended_return(id, session == "case_ended").is_some() => {
             Json(ended_return(id, session == "case_ended").unwrap()).into_response()
         }
@@ -31143,6 +31150,13 @@ fn support_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, b
             .into_response()
         }
         ("GET", "sup_missing") => refusal(StatusCode::NOT_FOUND, "not_found", "Support request not found."),
+        // Saved, with the case not readable yet, or not readable at all.
+        ("GET", "sup_slow") => refusal(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "projection_freshness_timeout",
+            "Projection read model did not catch up to the requested write receipt before the freshness timeout.",
+        ),
+        ("GET", "sup_broken") => refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", "Internal error."),
         ("GET", p) if p.contains("/participant-attempts/") => {
             let attempt = p.rsplit('/').next().unwrap_or_default();
             let kind = uri.query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("actionKind="))).unwrap_or_default();
@@ -31265,6 +31279,29 @@ async fn a_support_case_shows_who_acts_next_and_only_the_viewers_part() {
     let (status, _, _) = pilot.send(post(SUPPORT_CASE, "case_reader", "intent=escalate", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "a write needs support.manage");
     assert!(support_writes(&pilot).is_empty());
+}
+
+/// A case that has not caught up with an answer just sent is read again on its own. It is not an error, and
+/// no page of a case speaks of storage locations.
+#[tokio::test]
+async fn a_case_still_catching_up_with_a_write_says_it_was_saved_and_reads_again() {
+    let pilot = Pilot::new().await;
+    let at = |id: &str| format!("/account/support/{id}?action=response&after_write={}", receipt_at("43"));
+    let (status, _, html) = pilot.send(get(&at("sup_slow"), Some("case_seller"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Response sent.") && shown.contains("This page shows the case in a moment."), "{shown}");
+    assert!(html.contains("data-corten-read-again") || html.contains(r#"http-equiv="refresh""#), "{html}");
+    assert_eq!(hrefs(&html, "Back to support"), ["/account/support"], "{html}");
+    // A read that failed for another reason says what is known, in this page's own words.
+    let (status, _, html) = pilot.send(get(&at("sup_broken"), Some("case_seller"))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("We couldn’t load this case after your last action."), "{shown}");
+    assert!(!shown.contains("Storage location"), "{shown}");
+    // Without a write there is nothing to wait for.
+    let (status, _, _) = pilot.send(get("/account/support/sup_slow", Some("case_seller"))).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
 
 #[tokio::test]
@@ -31639,6 +31676,35 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
     Some(row)
 }
 
+/// A return that is still going, by how far it is: its label is being made, it is ready to send, with the
+/// carrier, or back. No platform remedy runs, as when the two parties agreed on the return themselves.
+fn live_return(id: &str, buyer: bool) -> Option<Value> {
+    let (status, label, gate) = match id {
+        "sup_making" => ("requested", "pending", "awaiting-return-delivery"),
+        "sup_send" => ("ready-to-ship", "ready", "awaiting-return-delivery"),
+        "sup_moving" => ("in-transit", "ready", "awaiting-return-delivery"),
+        "sup_back" => ("delivered", "ready", "awaiting-return-inspection"),
+        "sup_refunded" => ("delivered", "ready", "return-refund-released"),
+        _ => return None,
+    };
+    let mut row = ended_return("sup_failed", buyer)?;
+    row["support_request_id"] = json!(id);
+    row["case_presentation"] = json!("decision-made");
+    row["flow"]["title"] = json!("Product arrived damaged");
+    row["return_refund_gate_status"] = json!(gate);
+    row["returnEnding"] = Value::Null;
+    let shipping = &mut row["return_shipping"];
+    shipping["status"] = json!(status);
+    shipping["label_status"] = json!(label);
+    shipping["ship_by_deadline_at"] = json!("2099-01-20 00:00:00+00");
+    if label == "pending" {
+        for field in ["tracking_identifier", "label_document_url", "postage_amount_cents", "postage_currency"] {
+            shipping[field] = Value::Null;
+        }
+    }
+    Some(row)
+}
+
 fn ended_returns(buyer: bool) -> Response {
     let items: Vec<Value> = ENDED_RETURNS.iter().filter_map(|id| ended_return(id, buyer)).collect();
     Json(json!({ "total": items.len(), "count": items.len(), "items": items })).into_response()
@@ -31829,6 +31895,62 @@ async fn an_ended_return_says_why_and_the_one_thing_left_to_do() {
             assert!(html.contains("No action is needed right now."), "{id}, {page}: {html}");
             assert!(!html.contains(next), "the buyer's next step is not the seller's: {id}, {page}: {html}");
         }
+    }
+}
+
+/// The case page is where a return is followed: the buyer gets the label and the day to ship by there, and
+/// both sides see how far the item is.
+#[tokio::test]
+async fn a_case_with_a_return_shows_its_label_and_how_far_it_is() {
+    let pilot = Pilot::new().await;
+    let case = async |id: &str, session: &str| {
+        let (status, _, html) = pilot.send(get(&format!("{SUPPORT_LIST}/{id}"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    for (id, buyer_told, seller_told) in [
+        (
+            "sup_making",
+            ["We&#39;re making your return label", "Don&#39;t send the item back without it."],
+            ["We&#39;re making the buyer&#39;s return label", "No action is needed right now."],
+        ),
+        (
+            "sup_send",
+            ["Send the item back", "Ship it with your return label by Jan 20, 2099, 12:00 AM UTC."],
+            ["The buyer is sending the item back", "They need to ship it by Jan 20, 2099, 12:00 AM UTC."],
+        ),
+        (
+            "sup_moving",
+            ["The item is on its way back", "We send your refund once it&#39;s back and the checks are done."],
+            ["The item is on its way back", "Tracking: 9400TEST"],
+        ),
+        (
+            "sup_back",
+            ["The item is back", "We send your refund once it&#39;s back and the checks are done."],
+            ["The item is back", "Tracking: 9400TEST"],
+        ),
+    ] {
+        for (session, told) in [("case_ended", buyer_told), ("case_ended_seller", seller_told)] {
+            let html = case(id, session).await;
+            let shown = text(&html);
+            for words in told {
+                assert!(shown.contains(words), "{id}, {session}: {words}: {shown}");
+            }
+            // The label is the buyer's, for as long as it can be used.
+            let label = hrefs(&html, "Open return label");
+            assert_eq!(label.len(), usize::from(id == "sup_send" && session == "case_ended"), "{id}, {session}: {html}");
+            assert!(!shown.contains("send your refund") || session == "case_ended", "{id}: the refund is the buyer's: {shown}");
+            assert!(!shown.contains("details will appear here"), "nothing more about the refund comes to this page: {shown}");
+            let progress =
+                if id == "sup_back" { "Waiting for the item to be checked" } else { "Waiting for the item to come back" };
+            assert!(shown.contains(progress), "{id}, {session}: {progress}: {shown}");
+        }
+    }
+    // Once the refund is on its way the return is done, and the order's page has the refund.
+    for session in ["case_ended", "case_ended_seller"] {
+        let shown = text(&case("sup_refunded", session).await);
+        assert!(!shown.contains("The item is back") && !shown.contains("Waiting for the item"), "{shown}");
+        assert!(shown.contains("The order page shows the refund as it goes through."), "{shown}");
     }
 }
 
@@ -39703,7 +39825,11 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Confirm shipping details and submit an offer for sellers to review."), "{page}");
-    assert!(page.contains("Add the address this would ship to if a seller accepts."), "{page}");
+    // The buyer's saved address and email are already filled in, as on an order's checkout.
+    assert!(page.contains("42 Binder Lane") && page.contains("collector@chasesets.test"), "{page}");
+    assert!(html.contains(r#"name="shippingAddressId" value="adr_home""#), "{html}");
+    assert!(html.contains("?edit=contact") && html.contains("?edit=delivery"), "{html}");
+    assert!(!html.contains(r#"data-step="delivery""#), "the delivery form is folded into its row: {html}");
     // The line at its offer, and No payment today: no shipping, tax, fee or wallet.
     assert!(page.contains("$24.50"), "{page}");
     assert!(page.contains("Total No payment today") && !page.contains("Not applicable"), "{page}");
@@ -39723,17 +39849,27 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     for absent in ["Marketplace Checkout Fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
-    // It has no speed to choose and no payment step: contact and delivery are its forms, and the email is optional.
-    assert!(html.contains(r#"data-step="delivery""#) && !html.contains(r#"data-step="shipping""#), "{html}");
+    // It has no speed to choose and no payment step.
+    assert!(!html.contains(r#"data-step="shipping""#) && !html.contains("?edit=shipping"), "{html}");
     assert!(!html.contains(r#"name="shippingOption""#) && !page.contains("Priority") && !page.contains("Expedited"), "{page}");
-    assert!(!html.contains(r#"data-step="payment""#) && !html.contains("?edit="), "{html}");
-    let email = &html[html.find(r#"type="email""#).unwrap()..];
+    assert!(!html.contains(r#"data-step="payment""#) && !html.contains("?edit=payment"), "{html}");
+    // Another address is one step away.
+    let (_, _, delivery) = pilot.send(get("/checkout/buy/session/chk_offer?edit=delivery", Some("payer"))).await;
+    assert!(delivery.contains(r#"data-step="delivery""#), "{delivery}");
+    assert!(
+        delivery.contains(r#"<option value="__manual""#) && delivery.contains(r#"<option value="adr_home" selected"#),
+        "{delivery}"
+    );
+    assert!(text(&delivery).contains("Add the address this would ship to if a seller accepts."), "{delivery}");
+    // The email stays optional.
+    let (_, _, contact) = pilot.send(get("/checkout/buy/session/chk_offer?edit=contact", Some("payer"))).await;
+    let email = &contact[contact.find(r#"type="email""#).unwrap()..];
     assert!(!email[..email.find('>').unwrap()].contains("required"), "{email}");
     assert!(html.contains(r#"data-commit="offer""#) && !html.contains(r#"data-commit="pay""#), "{html}");
     assert!(page.contains("Submit offer"), "{page}");
     // Nothing the page does not show is read.
     let calls = pilot.stand.calls.lock().unwrap().clone();
-    for read in ["/api/settlement/wallet", "ship-from-addresses", "checkout-payment-affordances", "preview-status"] {
+    for read in ["/api/settlement/wallet", "checkout-payment-affordances", "preview-status"] {
         assert!(!calls.iter().any(|c| c.path.contains(read)), "{read} was read");
     }
     // An order's page still offers every speed.
@@ -39770,6 +39906,29 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
     let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
     assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
     assert!(confirm.get("shippingOption").is_none(), "{confirm}");
+
+    // The saved address goes with the offer as saved.
+    let saved = "intent=confirm-checkout&shippingAddressId=adr_home&shippingEmail=collector%40chasesets.test";
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_offer", "payer", saved, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
+    assert_eq!(confirm["shippingAddress"]["shippingAddressId"], "adr_home", "{confirm}");
+    assert_eq!(confirm["shippingAddress"]["line1"], "42 Binder Lane", "{confirm}");
+
+    // A saved address typed over is the address typed: an offer has no totals step to show it otherwise.
+    assert!(delivery.contains(r#"name="shippingDrawnAddressId" value="adr_home""#), "{delivery}");
+    let drawn = hidden(&delivery, "reviewedShippingAddressSignature").replace("&quot;", "\"");
+    let drawn = percent_encoding::utf8_percent_encode(&drawn, percent_encoding::NON_ALPHANUMERIC);
+    let typed = format!(
+        "{saved}&shippingDrawnAddressId=adr_home&reviewedShippingAddressSignature={drawn}&shippingName=Demo+Collector\
+         &shippingLine1=42+Binder+Lane&shippingLine2=Unit+9&shippingCity=Evanston&shippingState=IL&shippingPostalCode=60201\
+         &shippingCountry=US"
+    );
+    let (status, _, html) = pilot.send(post("/checkout/buy/session/chk_offer", "payer", &typed, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let (_, confirm) = checkout_writes(&pilot).pop().unwrap();
+    assert_eq!(confirm["shippingAddress"]["line2"], "Unit 9", "{confirm}");
+    assert!(confirm["shippingAddress"]["shippingAddressId"].is_null(), "{confirm}");
 
     // A session whose offer was submitted is the offer's page.
     let (status, headers, _) = pilot.send(get("/checkout/buy/session/chk_offered", Some("payer"))).await;
@@ -43643,7 +43802,9 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
     assert!(!html.contains("IF-70214"));
     assert!(!pilot.stand.calls.lock().unwrap().iter().any(|c| c.path.starts_with("/api/marketplace/products/")));
     let (_, _, chosen) = pilot.send(get("/items/charizard?listing=lst_psa", None)).await;
-    assert!(chosen.contains("IF-70214") && chosen.contains("confirm photos for this listing"));
+    // The read answered with no photos: said as that, with nothing to read again.
+    assert!(chosen.contains("IF-70214") && chosen.contains("The seller hasn’t added photos to this listing."));
+    assert!(!chosen.contains("confirm photos for this listing") && !chosen.contains("Refresh photos"));
     assert!(!chosen.contains("other-seller.svg"));
     let live = pilot.events(get("/items/cat_charizard/live?listing=lst_psa", None), 1).await;
     assert!(live[0].2.contains("IF-70214") && !live[0].2.contains("add-listing"));

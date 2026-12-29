@@ -422,7 +422,8 @@ export function recordPackageWriteBack(
 /**
  * Requeues only a proven rejected write-back. Unknown outcomes are
  * deliberately terminal until an operator can establish what the connector
- * did; a retry must never create a shipped-message operation.
+ * did. The retry keeps the label's public link; Channels alone decides whether
+ * the buyer is still owed the order's one message.
  */
 export function retryRejectedTrackingWriteBack(
   pkg: ChannelPackage,
@@ -471,9 +472,7 @@ export function retryRejectedTrackingWriteBack(
       providerKey: member.providerKey,
       labelReference: pkg.label.labelReference,
       ...(rejected.kind === "tracking" ? { trackingIdentifier: pkg.label.trackingIdentifier! } : {}),
-      ...(rejected.kind === "tracking" && pkg.label.publicTrackingUrl !== undefined
-        ? { publicTrackingUrl: pkg.label.publicTrackingUrl }
-        : {}),
+      ...(pkg.label.publicTrackingUrl !== undefined ? { publicTrackingUrl: pkg.label.publicTrackingUrl } : {}),
       ...(rejected.kind === "tracking" && pkg.label.carrierName ? { carrierName: pkg.label.carrierName } : {}),
       attemptKey: input.attemptKey,
       state: "pending",

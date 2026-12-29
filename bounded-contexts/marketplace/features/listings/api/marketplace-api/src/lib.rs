@@ -1,20 +1,26 @@
-//! The reads of a seller's listings, and of what a product is offered for, for the platform API's
+//! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
+//! how a seller does, of the stock not listed yet and of the policy of evidence, for the platform API's
 //! native host. README.md lists them, those left to the TypeScript, and the database access they need.
 
 mod account;
 mod batches;
+mod documents;
 mod evidence;
+mod evidence_policy;
 mod fees;
 #[cfg(test)]
 mod incumbent_tests;
 mod listing;
 mod listings;
+mod metrics;
+mod offers;
 mod photos;
 mod public;
 mod routes;
 mod streams;
 mod supply;
 mod targets;
+mod unlisted;
 
 pub use routes::CONTEXT;
 
