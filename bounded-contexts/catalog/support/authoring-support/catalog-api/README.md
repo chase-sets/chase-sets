@@ -266,7 +266,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     disposition `no-equivalent` with its reason and none of those. A `confidence` there is none of
     is `manual`. Whether the set is there is not checked.
 35. Where these three routes take a text, a number or a list is read as JavaScript writes it. A body
-    that is null, and a value JavaScript cannot write as text, are 400. The TypeScript API answers 500.
+    that is null, and a value JavaScript cannot write as text, are 400. The TypeScript API does so for
+    decisions about mappings, and answers 500 for names and for a proposal.
 
 ## Proof
 

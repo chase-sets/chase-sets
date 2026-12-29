@@ -332,13 +332,15 @@ async fn review_aliases(commands: &Commands<'_>, sent: &Value) -> Result<Answer,
 }
 
 async fn review_mappings(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> {
-    let named = said(sent, "intent")?;
-    let intent = Intent::read(&named).ok_or_else(|| {
+    // An intent or a reason that is no text is told as an intent there is none of.
+    let unknown = || {
         refused(
             "provider_scope_mapping_invalid_intent",
             "Unknown review intent.",
         )
-    })?;
+    };
+    let named = said(sent, "intent").map_err(|_| unknown())?;
+    let intent = Intent::read(&named).ok_or_else(unknown)?;
     let ids = sent["mappingIds"].as_array().into_iter().flatten();
     let ids = ids.filter_map(Value::as_str);
     let ids = once(ids.filter(|id| filled(id).is_some()));
@@ -348,7 +350,7 @@ async fn review_mappings(commands: &Commands<'_>, sent: &Value) -> Result<Answer
             "No mapping ids were provided.",
         ));
     }
-    let reason = said(sent, "reason")?;
+    let reason = said(sent, "reason").map_err(|_| unknown())?;
     if intent != Intent::Accept && reason.is_empty() {
         return Err(no_reason());
     }

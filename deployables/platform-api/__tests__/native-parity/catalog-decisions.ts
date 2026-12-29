@@ -299,12 +299,10 @@ export async function mappings(bench: Bench) {
   await decide("one that nobody proposed", 400, { intent: "accept", mappingIds: ["missing"] });
   await decide("one with a blank before it", 400, { intent: "accept", mappingIds: [` ${one}`] });
   await decide("one that waits, revoked", 400, { intent: "revoke", mappingIds: [one], reason: "a" });
-  await unreadable(bench, "mappings: a body that is null", commands, "null");
-  await unreadable(bench, "mappings: a reason that is no text", commands, {
-    intent: "accept",
-    mappingIds: [one],
-    reason: { toString: 1 },
-  });
+  await decide("a body that is null", 400, "null");
+  for (const intent of ["accept", "reject", { toString: 1 }])
+    await decide(`to ${JSON.stringify(intent)} for no text`, 400, { intent, mappingIds: [one], reason: { toString: 1 } });
+  await decide("none, for no text", 400, { intent: "accept", mappingIds: [], reason: { toString: 1 } });
 
   await decide("rejected", 200, { intent: "reject", mappingIds: [one, 7, one, nothing], reason: ` ${words}` });
   await decide("rejected again", 200, { intent: "reject", mappingIds: [one], reason: "again" });
