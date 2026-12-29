@@ -100,20 +100,18 @@ export function governanceControlsFor(input: {
       deletionEvidenceCount: legacyRemovalEvidence.evidence.length,
     },
     rolloutMode: {
-      label:
-        stopped
-          ? "Staged rollout stopped"
+      label: stopped
+        ? "Staged rollout stopped"
+        : rolloutControls.length > 0
+          ? "Staged rollout open"
+          : "Launch rollout open",
+      state: stopped
+        ? "stopped"
+        : rolloutControls.some((control) => control.status !== "open")
+          ? "degraded"
           : rolloutControls.length > 0
-            ? "Staged rollout open"
-            : "Launch rollout open",
-      state:
-        stopped
-          ? "stopped"
-          : rolloutControls.some((control) => control.status !== "open")
-            ? "degraded"
-            : rolloutControls.length > 0
-              ? "staged"
-              : "open",
+            ? "staged"
+            : "open",
       rolloutEnabled: !stopped,
       workerState: stopped ? "paused" : input.controlPlaneOverview ? "running" : "unknown",
       providerEmergencyStopCount: rolloutControls.filter((control) => control.defaultState === "quarantined").length,

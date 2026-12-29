@@ -12,7 +12,13 @@ import type {
 
 type DailyFlowInput = Pick<
   CatalogPrimaryWorkbenchReadModel,
-  "routeContext" | "readiness" | "catalogSync" | "importJobs" | "sourceObservationReview" | "promotionPreview" | "promotionResult"
+  | "routeContext"
+  | "readiness"
+  | "catalogSync"
+  | "importJobs"
+  | "sourceObservationReview"
+  | "promotionPreview"
+  | "promotionResult"
 >;
 
 type DailyStatusInput = Pick<

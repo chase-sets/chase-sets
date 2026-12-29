@@ -88,11 +88,12 @@ export function catalogSyncFor(input: {
         },
         initialSelectedUnitKeys,
       ),
-      explanation: input.catalogSyncPreview && !blockers.some(isRolloutStopBlocker)
-        ? input.catalogSyncPreview.explanation
-        : blockers.length === 0
-          ? "Selected provider units can pull Source Observations for this Catalog scope."
-          : "Resolve the blocked scope or provider participation before starting the Catalog sync.",
+      explanation:
+        input.catalogSyncPreview && !blockers.some(isRolloutStopBlocker)
+          ? input.catalogSyncPreview.explanation
+          : blockers.length === 0
+            ? "Selected provider units can pull Source Observations for this Catalog scope."
+            : "Resolve the blocked scope or provider participation before starting the Catalog sync.",
       blockers: previewBlockers,
       units,
     },

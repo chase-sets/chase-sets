@@ -133,8 +133,7 @@ type Model = ReturnType<typeof page>["model"];
 const isStop = (blocker: string) => blocker === "rollout-disabled" || blocker === "kill-switch-active";
 const actionStops = (model: Model) =>
   model.actions.filter((action) => action.blockers.some(isStop)).map((action) => action.key);
-const row = (model: Model, unitKey: string) =>
-  model.sourceScopeWorkset.units.find((unit) => unit.unitKey === unitKey)!;
+const row = (model: Model, unitKey: string) => model.sourceScopeWorkset.units.find((unit) => unit.unitKey === unitKey)!;
 const rowStops = (model: Model, unitKey: string) => {
   const { actions } = row(model, unitKey);
   return [actions.import, actions.previewPromotion, actions.reapply].map((action) => action.blockers.some(isStop));
@@ -178,9 +177,7 @@ describe("Rollout stops on a workbench page", () => {
     expect(model.readiness.rolloutEnabled).toBe(false);
     expect(model.dailyStatus.governance).toBe("stopped");
     expect(runSync(model)).toBe("blocked");
-    expect(actionStops(model)).toEqual(
-      expect.arrayContaining(["scope.sync", "scope.import", "observation.promote"]),
-    );
+    expect(actionStops(model)).toEqual(expect.arrayContaining(["scope.sync", "scope.import", "observation.promote"]));
     expect(rowStops(model, unitKey)).toEqual([true, true, true]);
     expect(model.sourceOptions.status).toBe("blocked");
     expect(model.catalogSync).toMatchObject({
@@ -246,7 +243,9 @@ describe("Rollout stops on a workbench page", () => {
   });
 
   it("matches a unit key whatever its letter case, and a list that names everything", () => {
-    const controls = (unitKeys: string[]): CatalogIntegrationRolloutControlConfig => ({ disabledImportUnits: unitKeys });
+    const controls = (unitKeys: string[]): CatalogIntegrationRolloutControlConfig => ({
+      disabledImportUnits: unitKeys,
+    });
 
     expect(page(controls([pokemon.toUpperCase()]), { unitKey: pokemon }).model.readiness.rolloutEnabled).toBe(false);
     expect(page({ disabledImportUnits: "all" }, { unitKey: magic }).model.readiness.rolloutEnabled).toBe(false);

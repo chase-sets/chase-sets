@@ -906,10 +906,7 @@ function unitReadinessBlockers(
   input: SourceScopeWorksetInput,
 ): readonly CatalogPrimaryWorkbenchBlockerCategory[] {
   const blockers = new Set<CatalogPrimaryWorkbenchBlockerCategory>();
-  for (const stop of rolloutStopsFor(
-    input.controlPlaneOverview?.readiness.rolloutControls.controls ?? [],
-    candidate,
-  )) {
+  for (const stop of rolloutStopsFor(input.controlPlaneOverview?.readiness.rolloutControls.controls ?? [], candidate)) {
     blockers.add(rolloutStopBlocker(stop));
   }
   for (const unit of input.controlPlaneOverview?.readiness.units ?? []) {
