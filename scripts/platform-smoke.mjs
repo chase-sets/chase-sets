@@ -761,9 +761,13 @@ async function main() {
     });
     waitlistCommitReceipt = waitlistSignupResponse.headers.get(commitReceiptHeader);
     if (!waitlistCommitReceipt) {
-      throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
+      // Only a signup the API says it had before, such as a retried request's, has nothing new to wait for.
+      const waitlistSignup = await waitlistSignupResponse.json().catch(() => null);
+      if (waitlistSignup?.status !== "already-joined") {
+        throw new Error(`waitlist signup did not return ${commitReceiptHeader}.`);
+      }
     }
-    if (!createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
+    if (waitlistCommitReceipt && !createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)) {
       throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);
     }
   }
@@ -787,18 +791,21 @@ async function main() {
       await expectEventually(
         "admin waitlist list",
         async () => {
-          const waitlistReadAfterWriteReceipt = createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt);
-          if (!waitlistReadAfterWriteReceipt) {
-            throw new Error(`waitlist signup returned malformed ${commitReceiptHeader}.`);
-          }
+          const waitlistReadAfterWriteReceipt = waitlistCommitReceipt
+            ? createReadAfterWriteReceiptFromCommitReceipt(waitlistCommitReceipt)
+            : null;
           const waitlistResponse = await expectOk(
             "admin waitlist list",
             `${adminUrl}/api/public-presence/admin/waitlist?search=${encodeURIComponent(syntheticEmail)}`,
             {
               headers: {
                 Authorization: `Bearer ${authBody.sessionToken}`,
-                [readAfterWriteHeader]: waitlistReadAfterWriteReceipt,
-                [readTargetContextHeader]: "public-presence",
+                ...(waitlistReadAfterWriteReceipt
+                  ? {
+                      [readAfterWriteHeader]: waitlistReadAfterWriteReceipt,
+                      [readTargetContextHeader]: "public-presence",
+                    }
+                  : {}),
               },
             },
           );
