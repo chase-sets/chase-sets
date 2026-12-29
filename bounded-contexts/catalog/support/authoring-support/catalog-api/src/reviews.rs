@@ -1,0 +1,762 @@
+//! What an operator decides about the other names of items and sets, and about what providers call
+//! a set. `alias-equivalence/api/route.ts`, `provider-scope-mapping/api/route.ts` and the `domain.ts`
+//! of both.
+
+use crate::{
+    NAME, Refused, Stop, aliases,
+    command::{Commands, Event, Record, Seen},
+    must, sent,
+};
+use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
+use chase_sets_projection_runner::js;
+use http::StatusCode;
+use serde::Serialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+
+pub const ALIASES: &str = "/api/catalog/alias-review/commands";
+pub const MAPPINGS: &str = "/api/catalog/provider-scope-mappings/commands";
+pub const PROPOSE: &str = "/api/catalog/provider-scope-mappings/propose";
+
+const ACCEPTED: [&str; 2] = ["accepted", "auto-accepted"];
+const CONFIDENCES: [&str; 5] = ["exact", "high", "candidate", "generated", "manual"];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Intent {
+    Accept,
+    Reject,
+    Revoke,
+}
+
+impl Intent {
+    fn read(text: &str) -> Option<Self> {
+        Some(match text {
+            "accept" => Self::Accept,
+            "reject" => Self::Reject,
+            "revoke" => Self::Revoke,
+            _ => return None,
+        })
+    }
+}
+
+/// What is decided about, and what its events and refusals say.
+struct Kind {
+    stream: &'static str,
+    accepted: &'static str,
+    rejected: &'static str,
+    revoked: &'static str,
+    policy: &'static str,
+    many: &'static str,
+    one: &'static str,
+    unproposed: &'static str,
+    /// Whether one that was accepted or revoked can still be rejected.
+    always_rejects: bool,
+}
+
+const ALIAS: Kind = Kind {
+    stream: "catalog.alias-",
+    accepted: "catalog.alias.accepted",
+    rejected: "catalog.alias.rejected",
+    revoked: "catalog.alias.revoked",
+    policy: aliases::POLICY,
+    many: "aliases",
+    one: "alias",
+    unproposed: "Catalog Alias must be proposed first.",
+    always_rejects: true,
+};
+
+const MAPPING: Kind = Kind {
+    stream: "catalog.provider-scope-mapping-",
+    accepted: "catalog.provider-scope-mapping.accepted",
+    rejected: "catalog.provider-scope-mapping.rejected",
+    revoked: "catalog.provider-scope-mapping.revoked",
+    policy: "provider-scope-mapping-v1",
+    many: "Provider Scope Mappings",
+    one: "mapping",
+    unproposed: "Provider Scope Mapping must be proposed first.",
+    always_rejects: false,
+};
+
+const ALIAS_PROPOSED: &str = "catalog.alias.proposed";
+const MAPPING_PROPOSED: &str = "catalog.provider-scope-mapping.proposed";
+
+/// How far the review of one of them is, and what was proposed last.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct Review {
+    status: String,
+    proposal: Value,
+}
+
+impl Review {
+    fn is_accepted(&self) -> bool {
+        ACCEPTED.contains(&self.status.as_str())
+    }
+}
+
+impl Record for Review {
+    fn after(now: Option<Self>, kind: &str, payload: &Value) -> Option<Self> {
+        let status = payload["reviewStatus"].as_str()?.to_owned();
+        let proposal = if [ALIAS_PROPOSED, MAPPING_PROPOSED].contains(&kind) {
+            payload.clone()
+        } else {
+            let decided = [&ALIAS, &MAPPING]
+                .iter()
+                .any(|of| [of.accepted, of.rejected, of.revoked].contains(&kind));
+            now.filter(|_| decided)?.proposal
+        };
+        Some(Self { status, proposal })
+    }
+}
+
+/// What is decided, and why. The reason of an acceptance may be empty.
+struct Decision<'a> {
+    intent: Intent,
+    reason: &'a str,
+}
+
+impl Decision<'_> {
+    /// None for what was decided already.
+    fn on(&self, of: &Kind, now: Option<&Review>, actor: &str) -> Result<Option<Event>, Refused> {
+        let now = now.ok_or_else(|| Refused(of.unproposed.into()))?;
+        let (many, one, status) = (of.many, of.one, &now.status);
+        let (event, decided) = match self.intent {
+            Intent::Accept if now.is_accepted() => return Ok(None),
+            Intent::Accept => (of.accepted, "accepted"),
+            Intent::Reject if status == "rejected" => return Ok(None),
+            Intent::Reject => {
+                must(
+                    of.always_rejects || status == "proposed",
+                    &format!("Only proposed {many} can be rejected; {one} is '{status}'."),
+                )?;
+                (of.rejected, "rejected")
+            }
+            Intent::Revoke if status == "revoked" => return Ok(None),
+            Intent::Revoke => {
+                must(
+                    now.is_accepted(),
+                    &format!(
+                        "Only accepted or auto-accepted {many} can be revoked; {one} is '{status}'."
+                    ),
+                )?;
+                (of.revoked, "revoked")
+            }
+        };
+        let payload = json!({
+            "reviewStatus": decided,
+            "actor": js::trim(actor),
+            "reason": filled(self.reason),
+            "policyVersion": of.policy,
+        });
+        Ok(Some((event, payload)))
+    }
+}
+
+/// How far a review is after a command.
+struct Told {
+    status: String,
+    version: i64,
+}
+
+impl Told {
+    fn as_answer(&self, name: &str, id: &str) -> Value {
+        json!({ name: id, "reviewStatus": self.status, "version": self.version })
+    }
+}
+
+/// Carries out one command. One that has nothing to change writes nothing and tells what there is.
+async fn carry_out(
+    commands: &Commands<'_>,
+    stream: &str,
+    decide: impl FnOnce(Option<&Review>) -> Result<Option<Event>, Refused>,
+) -> Result<Told, Stop> {
+    let seen: Seen<Review> = commands.look(stream).await?;
+    let Some(event) = decide(seen.now.as_ref())? else {
+        let now = seen.now.ok_or_else(unread)?;
+        return Ok(Told {
+            status: now.status,
+            version: seen.version,
+        });
+    };
+    let status = event.1["reviewStatus"].as_str().ok_or_else(unread)?;
+    let status = status.to_owned();
+    let stored = commands.append(stream, seen.version, [event]).await?;
+    commands.commits.record(NAME, &stored);
+    let version = stored.last().ok_or_else(unread)?.version;
+    Ok(Told { status, version })
+}
+
+fn unread() -> Failed {
+    Failed("a review has no status".into())
+}
+
+async fn review(
+    commands: &Commands<'_>,
+    of: &Kind,
+    id: &str,
+    decision: &Decision<'_>,
+) -> Result<Told, Stop> {
+    let actor = &commands.context.performed_by_user_id;
+    let stream = format!("{}{id}", of.stream);
+    carry_out(commands, &stream, |now| decision.on(of, now, actor)).await
+}
+
+/// Each of the three. None for a path that is none of them.
+pub async fn command(
+    commands: &Commands<'_>,
+    path: &str,
+    body: Body,
+) -> Result<Option<Answer>, Stop> {
+    if ![ALIASES, MAPPINGS, PROPOSE].contains(&path) {
+        return Ok(None);
+    }
+    let sent = sent::any(body).await?.unwrap_or_default();
+    let answer = match path {
+        ALIASES => review_aliases(commands, &sent).await?,
+        MAPPINGS => review_mappings(commands, &sent).await?,
+        _ => propose(commands, &sent).await?,
+    };
+    Ok(Some(answer))
+}
+
+/// `String(value ?? "").trim()`
+fn said(sent: &Value, name: &str) -> Result<String, Refused> {
+    let text = coerce::text(sent.get(name));
+    let text = text.ok_or_else(|| Refused(format!("{name} must be text.")))?;
+    Ok(js::trim(&text).to_owned())
+}
+
+fn filled(text: &str) -> Option<&str> {
+    Some(js::trim(text)).filter(|text| !text.is_empty())
+}
+
+fn refused(code: &str, told: &str) -> Stop {
+    Stop::Told(Answer::error(StatusCode::BAD_REQUEST, code, told))
+}
+
+/// Each once, in the order they were first named in.
+fn once<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut seen = HashSet::new();
+    ids.filter(|id| seen.insert(*id)).collect()
+}
+
+fn no_alias() -> Stop {
+    refused(
+        "alias_review_no_candidates",
+        "Select at least one alias candidate to review.",
+    )
+}
+
+/// What is asked about the names, before any of them is looked at.
+struct AskedAliases {
+    intent: Intent,
+    named: String,
+    hashes: String,
+    only_eligible: bool,
+    reason: String,
+}
+
+impl AskedAliases {
+    fn read(sent: &Value) -> Result<Self, Stop> {
+        let named = said(sent, "intent")?;
+        let intent = Intent::read(&named).ok_or_else(|| {
+            refused(
+                "alias_review_invalid_intent",
+                "Alias review action must be accept, reject, or revoke.",
+            )
+        })?;
+        let hashes = sent["aliasHashes"].as_str().unwrap_or_default().to_owned();
+        if each(&hashes).is_empty() {
+            return Err(no_alias());
+        }
+        let only_eligible = sent["eligibleOnly"] == true;
+        if only_eligible && intent != Intent::Accept {
+            return Err(refused(
+                "alias_review_eligible_only_accept",
+                "Only an accept can be limited to the auto-accept eligible candidates.",
+            ));
+        }
+        let reason = said(sent, "reason")?;
+        if intent != Intent::Accept && reason.is_empty() {
+            return Err(refused(
+                "alias_review_reason_required",
+                "Rejecting or revoking an alias requires a reason.",
+            ));
+        }
+        Ok(Self {
+            intent,
+            named,
+            hashes,
+            only_eligible,
+            reason,
+        })
+    }
+}
+
+/// `parseAliasHashes`
+fn each(hashes: &str) -> Vec<&str> {
+    once(hashes.split(',').filter_map(filled))
+}
+
+async fn review_aliases(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> {
+    let asked = AskedAliases::read(sent)?;
+    let hashes = each(&asked.hashes);
+    let found = aliases::chosen(commands.db, &hashes).await?;
+    let found: HashMap<&str, _> = found.iter().map(|one| (one.hash(), one)).collect();
+    // None is decided about unless there is something to decide about each of them.
+    let known = hashes.iter().map(|hash| {
+        let one = found.get(hash).filter(|one| one.is_known());
+        one.copied().ok_or_else(no_alias)
+    });
+    let known = known.collect::<Result<Vec<_>, _>>()?;
+    let decision = Decision {
+        intent: asked.intent,
+        reason: &asked.reason,
+    };
+    let (mut applied, mut skipped) = (Vec::new(), Vec::new());
+    for one in known {
+        let hash = one.hash();
+        if asked.only_eligible && !one.is_eligible()? {
+            skipped.push(json!({ "aliasHash": hash, "reason": "not-eligible" }));
+            continue;
+        }
+        let told = review(commands, &ALIAS, hash, &decision).await?;
+        applied.push(told.as_answer("aliasHash", hash));
+    }
+    Ok(Answer::ok(json!({
+        "intent": asked.named,
+        "count": applied.len(),
+        "applied": applied,
+        "skipped": skipped,
+    })))
+}
+
+async fn review_mappings(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> {
+    let named = said(sent, "intent")?;
+    let intent = Intent::read(&named).ok_or_else(|| {
+        refused(
+            "provider_scope_mapping_invalid_intent",
+            "Unknown review intent.",
+        )
+    })?;
+    let ids = sent["mappingIds"].as_array().into_iter().flatten();
+    let ids = ids.filter_map(Value::as_str);
+    let ids = once(ids.filter(|id| filled(id).is_some()));
+    if ids.is_empty() {
+        return Err(refused(
+            "provider_scope_mapping_no_candidates",
+            "No mapping ids were provided.",
+        ));
+    }
+    let reason = said(sent, "reason")?;
+    if intent != Intent::Accept && reason.is_empty() {
+        return Err(no_reason());
+    }
+    let decision = Decision {
+        intent,
+        reason: &reason,
+    };
+    let mut applied = Vec::new();
+    for id in ids {
+        let told = review(commands, &MAPPING, id, &decision).await?;
+        applied.push(told.as_answer("mappingId", id));
+    }
+    Ok(Answer::ok(json!({
+        "intent": named,
+        "count": applied.len(),
+        "applied": applied,
+    })))
+}
+
+fn no_reason() -> Stop {
+    refused(
+        "provider_scope_mapping_reason_required",
+        "A reason is required.",
+    )
+}
+
+/// `Boolean(value)`
+fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(number) => number.as_f64() != Some(0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+/// `buildProviderScopeMappingCandidate`: the id of a mapping, and what is proposed.
+fn proposal(sent: &Value) -> Result<(String, Value), Stop> {
+    let scope = said(sent, "scopeRecordId")?;
+    let provider = said(sent, "providerKey")?;
+    let unit = said(sent, "unitKey")?;
+    if [&scope, &provider, &unit]
+        .iter()
+        .any(|text| text.is_empty())
+    {
+        return Err(refused(
+            "provider_scope_mapping_missing_fields",
+            "A scope record, provider key, and unit key are required.",
+        ));
+    }
+    let has_none = sent["disposition"] == "no-equivalent";
+    if has_none && said(sent, "dispositionReason")?.is_empty() {
+        return Err(no_reason());
+    }
+    let (provider, unit) = (provider.to_lowercase(), unit.to_lowercase());
+    let id = json!({ "scopeRecordId": scope, "providerKey": provider, "unitKey": unit });
+    let id = format!("{:x}", Sha256::digest(js::stringify(&id)));
+
+    let text = |value: &Value| value.as_str().and_then(filled).map(str::to_owned);
+    let names = ["productLineId", "seriesId", "setId", "setName"];
+    let named = names.map(|name| text(&sent["coordinates"][name]));
+    let is_named = named.iter().any(Option::is_some);
+    let why = text(&sent["dispositionReason"]);
+    if has_none {
+        must(
+            why.is_some(),
+            "A no-equivalent Provider Scope Mapping requires a reason.",
+        )?;
+        must(
+            !is_named,
+            "A no-equivalent Provider Scope Mapping cannot have provider coordinates.",
+        )?;
+    } else {
+        must(
+            is_named,
+            "Provider Scope Mapping requires at least one provider coordinate.",
+        )?;
+        must(
+            why.is_none(),
+            "A Provider Scope Mapping disposition reason requires a disposition.",
+        )?;
+    }
+    let confidence = sent["confidence"].as_str();
+    let confidence = confidence.filter(|one| CONFIDENCES.contains(one));
+    let [line, series, set, name] = named;
+    let proposal = json!({
+        "mappingId": id,
+        "scopeRecordId": scope,
+        "providerKey": provider,
+        "unitKey": unit,
+        "coordinates": {
+            "productLineId": line,
+            "seriesId": series,
+            "setId": set,
+            "setName": name,
+            "language": {
+                "languageCode": null,
+                "providerLanguageCode": null,
+                "providerLanguageId": null,
+                "providerLocale": null,
+                "providerLanguageName": null,
+            },
+        },
+        "confidence": confidence.unwrap_or("manual"),
+        "reviewStatus": "proposed",
+        "provenance": {
+            "source": "operator-manual-mapping",
+            "sourceId": null,
+            "sourceProfileKey": null,
+            "sourceProfileVersion": null,
+            "mappingFingerprint": null,
+        },
+        "evidence": {},
+        "disposition": has_none.then_some("no-equivalent"),
+        "dispositionReason": why,
+    });
+    Ok((id, proposal))
+}
+
+/// Whether a proposal says anything new. One that was decided about stays as it is.
+fn says_more(now: Option<&Review>, proposal: &Value) -> bool {
+    let Some(now) = now else { return true };
+    if now.is_accepted() || ["rejected", "revoked"].contains(&now.status.as_str()) {
+        return false;
+    }
+    // `isIdenticalProposal`
+    let compared = [
+        "mappingId",
+        "confidence",
+        "disposition",
+        "dispositionReason",
+        "coordinates",
+        "provenance",
+        "evidence",
+        "reviewStatus",
+    ];
+    let mut compared = compared.iter();
+    compared.any(|name| js::identity(&now.proposal[name]) != js::identity(&proposal[name]))
+}
+
+async fn propose(commands: &Commands<'_>, sent: &Value) -> Result<Answer, Stop> {
+    let (id, proposal) = proposal(sent)?;
+    let stream = format!("{}{id}", MAPPING.stream);
+    let mut told = carry_out(commands, &stream, |now| {
+        Ok(says_more(now, &proposal).then(|| {
+            let mut payload = proposal;
+            payload["actor"] = js::trim(&commands.context.performed_by_user_id).into();
+            payload["policyVersion"] = MAPPING.policy.into();
+            (MAPPING_PROPOSED, payload)
+        }))
+    })
+    .await?;
+    if is_truthy(&sent["autoAccept"]) {
+        let decision = Decision {
+            intent: Intent::Accept,
+            reason: sent["reason"].as_str().unwrap_or_default(),
+        };
+        told = review(commands, &MAPPING, &id, &decision).await?;
+    }
+    Ok(Answer::new(
+        StatusCode::CREATED,
+        told.as_answer("mappingId", &id),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(status: &str) -> Option<Review> {
+        Some(Review {
+            status: status.into(),
+            proposal: json!({}),
+        })
+    }
+
+    /// The kind of the event a decision becomes, or nothing, or why it is refused.
+    fn decided(of: &Kind, intent: Intent, status: &str) -> String {
+        let decision = Decision {
+            intent,
+            reason: " why ",
+        };
+        match decision.on(of, at(status).as_ref(), " usr_1 ") {
+            Ok(Some((kind, payload))) => {
+                assert_eq!(
+                    (&payload["actor"], &payload["reason"]),
+                    (&json!("usr_1"), &json!("why"))
+                );
+                assert!(kind.ends_with(payload["reviewStatus"].as_str().unwrap()));
+                kind.into()
+            }
+            Ok(None) => String::new(),
+            Err(Refused(told)) => told,
+        }
+    }
+
+    #[test]
+    fn a_name_can_be_decided_about_again() {
+        use Intent::{Accept, Reject, Revoke};
+        for (intent, status, told) in [
+            (Accept, "pending", ALIAS.accepted),
+            (Accept, "rejected", ALIAS.accepted),
+            (Accept, "revoked", ALIAS.accepted),
+            (Accept, "accepted", ""),
+            (Accept, "auto-accepted", ""),
+            (Reject, "pending", ALIAS.rejected),
+            (Reject, "accepted", ALIAS.rejected),
+            (Reject, "revoked", ALIAS.rejected),
+            (Reject, "rejected", ""),
+            (Revoke, "accepted", ALIAS.revoked),
+            (Revoke, "auto-accepted", ALIAS.revoked),
+            (Revoke, "revoked", ""),
+            (
+                Revoke,
+                "pending",
+                "Only accepted or auto-accepted aliases can be revoked; alias is 'pending'.",
+            ),
+        ] {
+            assert_eq!(decided(&ALIAS, intent, status), told, "{intent:?} {status}");
+        }
+    }
+
+    #[test]
+    fn a_mapping_is_rejected_only_while_it_waits() {
+        use Intent::{Accept, Reject, Revoke};
+        for (intent, status, told) in [
+            (Accept, "rejected", MAPPING.accepted),
+            (Reject, "proposed", MAPPING.rejected),
+            (Reject, "rejected", ""),
+            (
+                Reject,
+                "accepted",
+                "Only proposed Provider Scope Mappings can be rejected; mapping is 'accepted'.",
+            ),
+            (
+                Revoke,
+                "proposed",
+                "Only accepted or auto-accepted Provider Scope Mappings can be revoked; mapping is 'proposed'.",
+            ),
+            (Revoke, "auto-accepted", MAPPING.revoked),
+        ] {
+            assert_eq!(
+                decided(&MAPPING, intent, status),
+                told,
+                "{intent:?} {status}"
+            );
+        }
+        let decision = Decision {
+            intent: Accept,
+            reason: "",
+        };
+        assert_eq!(
+            decision.on(&MAPPING, None, "a"),
+            Err(Refused(MAPPING.unproposed.into()))
+        );
+    }
+
+    #[test]
+    fn a_review_follows_its_events() {
+        let status = |status: &str| json!({ "reviewStatus": status, "confidence": status });
+        let one = Review::after(None, MAPPING_PROPOSED, &status("proposed")).unwrap();
+        let one = Review::after(Some(one), MAPPING.accepted, &status("accepted")).unwrap();
+        assert_eq!(
+            (one.status.as_str(), &one.proposal["confidence"]),
+            ("accepted", &json!("proposed"))
+        );
+        let again = Review::after(Some(one.clone()), ALIAS_PROPOSED, &status("pending")).unwrap();
+        assert_eq!(again.status, "pending");
+        for (now, kind, payload) in [
+            (None, MAPPING.accepted, status("accepted")),
+            (Some(one.clone()), "catalog.alias.renamed", status("a")),
+            (Some(one), MAPPING.accepted, json!({})),
+        ] {
+            assert_eq!(Review::after(now, kind, &payload), None, "{kind}");
+        }
+    }
+
+    fn given(more: Value) -> Value {
+        let mut sent = json!({
+            "scopeRecordId": " csr_1 ", "providerKey": " TCGdex ", "unitKey": "CARDS",
+            "coordinates": { "setId": " base1 ", "setName": " ", "seriesId": 7 },
+        });
+        for (name, value) in more.as_object().unwrap() {
+            sent[name] = value.clone();
+        }
+        sent
+    }
+
+    fn told(sent: Value) -> String {
+        match proposal(&given(sent)) {
+            Err(Stop::Told(answer)) => answer.body["error"]["message"].as_str().unwrap().into(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_proposal_is_known_by_what_it_is_for() {
+        let (id, one) = proposal(&given(json!({ "confidence": "sure" }))).unwrap();
+        // sha256 of {"scopeRecordId":"csr_1","providerKey":"tcgdex","unitKey":"cards"}, by Node.
+        assert_eq!(
+            id,
+            "43d502c5a1b5c8d8c03a31aa93b7cb54930e08bc27d542617ee7e247c9b82be4"
+        );
+        assert_eq!(
+            (&one["mappingId"], &one["confidence"]),
+            (&json!(id), &json!("manual"))
+        );
+        let coordinates = &one["coordinates"];
+        assert_eq!(
+            (
+                &coordinates["setId"],
+                &coordinates["setName"],
+                &coordinates["seriesId"]
+            ),
+            (&json!("base1"), &Value::Null, &Value::Null)
+        );
+    }
+
+    #[test]
+    fn a_proposal_has_coordinates_or_a_reason_why_not() {
+        let none = "no-equivalent";
+        for (sent, reason) in [
+            (
+                json!({ "unitKey": " " }),
+                "A scope record, provider key, and unit key are required.",
+            ),
+            (json!({ "disposition": none }), "A reason is required."),
+            (
+                json!({ "disposition": none, "dispositionReason": 7 }),
+                "A no-equivalent Provider Scope Mapping requires a reason.",
+            ),
+            (
+                json!({ "disposition": none, "dispositionReason": "a" }),
+                "A no-equivalent Provider Scope Mapping cannot have provider coordinates.",
+            ),
+            (
+                json!({ "coordinates": ["setId"], "dispositionReason": "a" }),
+                "Provider Scope Mapping requires at least one provider coordinate.",
+            ),
+            (
+                json!({ "disposition": "other", "dispositionReason": "a" }),
+                "A Provider Scope Mapping disposition reason requires a disposition.",
+            ),
+            (
+                json!({ "providerKey": { "toString": 1 } }),
+                "providerKey must be text.",
+            ),
+        ] {
+            assert_eq!(told(sent), reason);
+        }
+    }
+
+    #[test]
+    fn a_proposal_that_says_the_same_changes_nothing() {
+        let (_, same) = proposal(&given(json!({}))).unwrap();
+        let mut now = Review::after(None, MAPPING_PROPOSED, &same).unwrap();
+        assert!(says_more(None, &same));
+        assert!(!says_more(Some(&now), &same));
+        let (_, surer) = proposal(&given(json!({ "confidence": "exact" }))).unwrap();
+        assert!(says_more(Some(&now), &surer));
+        now.status = "rejected".into();
+        assert!(!says_more(Some(&now), &surer));
+    }
+
+    #[test]
+    fn what_is_asked_about_names_is_read_in_order() {
+        let code = |sent: Value| match AskedAliases::read(&sent) {
+            Err(Stop::Told(answer)) => answer.body["error"]["code"].as_str().unwrap().to_owned(),
+            Err(Stop::Failed(_)) => panic!("{sent}"),
+            Ok(asked) => each(&asked.hashes).join("|"),
+        };
+        for (sent, told) in [
+            (json!(null), "alias_review_invalid_intent"),
+            (json!({ "intent": "Accept" }), "alias_review_invalid_intent"),
+            (json!({ "intent": "reject" }), "alias_review_no_candidates"),
+            (
+                json!({ "intent": "accept", "aliasHashes": ["a"] }),
+                "alias_review_no_candidates",
+            ),
+            (
+                json!({ "intent": "accept", "aliasHashes": " ,," }),
+                "alias_review_no_candidates",
+            ),
+            (
+                json!({ "intent": "reject", "aliasHashes": "a", "eligibleOnly": true }),
+                "alias_review_eligible_only_accept",
+            ),
+            (
+                json!({ "intent": "revoke", "aliasHashes": "a", "eligibleOnly": 1 }),
+                "alias_review_reason_required",
+            ),
+            (
+                json!({ "intent": [" accept"], "aliasHashes": "b, a,b ,a,c" }),
+                "b|a|c",
+            ),
+        ] {
+            assert_eq!(code(sent.clone()), told, "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_value_counts_as_yes_as_it_does_in_javascript() {
+        for no in [json!(null), json!(false), json!(0), json!(-0.0), json!("")] {
+            assert!(!is_truthy(&no), "{no}");
+        }
+        for yes in [json!(true), json!(1), json!("false"), json!([]), json!({})] {
+            assert!(is_truthy(&yes), "{yes}");
+        }
+    }
+}
