@@ -174,8 +174,8 @@ Of a change:
     out is not kept from before. It holds from now where the body does not say from when, and is in force
     unless `status` is `inactive`. No two in force may be of one policy at one time, which the table is asked.
 18. The value is checked before it is stored, and stored as it was asked for: the limits with their numbers
-    made numbers, the deadlines with everything `flows` holds. A limit that is no number is stored as null, and
-    counts as not given.
+    made numbers, the deadlines with everything `flows` holds. A limit that is no number is refused
+    before anything else of the policy is looked at.
 19. A document is changed by the route of its own policy. Any other id is refused like one that does not
     exist. There is no key to send with a change, so one that is sent twice is stored twice.
 20. Every refusal of these is 400 `validation_failed` with its reason. A body that is no JSON is 500, as in the

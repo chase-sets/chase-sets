@@ -232,6 +232,13 @@ fn asked(policy: Policy, body: &Value) -> Result<Value, Stop> {
         }),
         Policy::Deadlines => given.unwrap_or_default(),
     };
+    if let Policy::Limits = policy
+        && let Some(name) = no_number(&value)
+    {
+        return Err(Stop::Refused(format!(
+            "Policy value '{name}' must be a number."
+        )));
+    }
     let refusal = match policy {
         Policy::Limits => limits::decode(value.clone())
             .err()
@@ -263,6 +270,27 @@ fn surfaces(given: Option<&Value>) -> Result<Value, Stop> {
         }
     }
     Ok(told.into())
+}
+
+/// The first of these limits that is no number, in the order JavaScript walks them: the names that are a place
+/// in a list come before the others.
+fn no_number(limits: &Value) -> Option<&'static str> {
+    if limits["incidentMultiplier"].is_null() {
+        return Some("incidentMultiplier");
+    }
+    let place = |name: &str| {
+        name.parse()
+            .ok()
+            .filter(|place: &u32| place.to_string() == name)
+    };
+    let surfaces = limits["surfaces"].as_object().into_iter().flatten();
+    surfaces
+        .filter_map(|(name, rule)| {
+            let is_none = |field: &&str| rule.get(*field).is_some_and(Value::is_null);
+            Some((place(name), ["max", "windowMs"].into_iter().find(is_none)?))
+        })
+        .min_by_key(|&(place, _)| place.unwrap_or(u32::MAX))
+        .map(|(_, field)| field)
 }
 
 /// `Number(value)` as JSON keeps it, which is null for what is no number.
@@ -299,10 +327,10 @@ mod tests {
             "incidentMultiplier": " 2 ",
             "surfaces": {
                 " a ": { "max": "0x10", "windowMs": [2000], "disabled": 0, "more": 1 },
-                "b": { "max": "ten", "windowMs": null, "disabled": "no" },
+                "b": { "windowMs": null, "disabled": "no" },
                 "c": null,
                 "d": "text",
-                "__proto__": { "max": 5 },
+                "__proto__": { "max": "ten" },
             },
             "more": 1,
         });
@@ -310,7 +338,7 @@ mod tests {
         let wanted = json!({
             "surfaces": {
                 " a ": { "max": 16.0, "windowMs": 2000.0, "disabled": false },
-                "b": { "max": null, "disabled": true },
+                "b": { "disabled": true },
                 "c": {},
                 "d": {},
             },
@@ -324,8 +352,8 @@ mod tests {
                 json!(1),
             ),
             (
-                json!({ "surfaces": "a", "incidentMultiplier": "x" }),
-                json!(null),
+                json!({ "surfaces": "a", "incidentMultiplier": "3" }),
+                json!(3.0),
             ),
             (json!([]), json!(1)),
             (json!("text"), json!(1)),
@@ -343,13 +371,37 @@ mod tests {
             "Rate-limit policy 'max' for surface 'a' must be a whole number between 1 and 1000000.";
         let empty = "Rate-limit policy surface keys must be non-empty.";
         let odd = json!({ "toString": 1 });
+        let none = |name| format!("Policy value '{name}' must be a number.");
+        let [multiplier, most, wide] = ["incidentMultiplier", "max", "windowMs"].map(none);
+        let (multiplier, most, wide) = (&*multiplier, &*most, &*wide);
         for (body, message) in [
             (
                 json!(null),
                 "Cannot read properties of null (reading 'surfaces')",
             ),
             (json!({ "incidentMultiplier": 0 }), range),
-            (json!({ "incidentMultiplier": [2, 3] }), ""),
+            (json!({ "incidentMultiplier": [2, 3] }), multiplier),
+            (
+                json!({ "surfaces": { "a": { "max": "x" } }, "incidentMultiplier": "Infinity" }),
+                multiplier,
+            ),
+            // One that has no text is refused before any of them, and any of them before a wrong one.
+            (
+                json!({ "surfaces": { "a": { "max": "x" }, "b": { "max": odd } } }),
+                NO_TEXT,
+            ),
+            (
+                json!({ "surfaces": { "a": { "max": 0 }, "b": { "windowMs": "x", "max": "x" } } }),
+                most,
+            ),
+            (
+                json!({ "surfaces": { "a": { "max": "x" }, "10": { "windowMs": "x" } } }),
+                wide,
+            ),
+            (
+                json!({ "surfaces": { "01": { "max": "x" }, "a": { "windowMs": "x" } } }),
+                most,
+            ),
             (json!({ "incidentMultiplier": odd }), NO_TEXT),
             (json!({ "surfaces": { "a": { "max": 0 } } }), max),
             (json!({ "surfaces": { " a": { "max": 1.5 } } }), max),

@@ -64,6 +64,7 @@ const whole = (field: string, words: string, most: string) =>
   `Rate-limit policy '${field}' for surface 'a' must be a whole number ${words} ${most}.`;
 const max = whole("max", "between 1 and", "1000000");
 const wide = whole("windowMs", "of milliseconds between 1000 and", "86400000");
+const none = (field: string) => `Policy value '${field}' must be a number.`;
 const noText = "Cannot convert object to primitive value";
 const noObject = "Support deadline policy value must be an object.";
 const hours = (what: string) => `'${what} hours must be a whole number of hours between 4 and 336.`;
@@ -73,13 +74,18 @@ const wrong: Readonly<Record<Kind, readonly (readonly [Line, string])[]>> = {
     [{ incidentMultiplier: 0 }, range],
     [{ incidentMultiplier: "" }, range],
     [{ incidentMultiplier: "10.01" }, range],
-    [{ incidentMultiplier: [1, 2] }, "Policy effective-from must be an ISO timestamp."],
+    [{ incidentMultiplier: [1, 2] }, none("incidentMultiplier")],
+    [{ incidentMultiplier: "many", ...surface("a", { max: "ten" }) }, none("incidentMultiplier")],
     [{ incidentMultiplier: odd }, noText],
     [surface("a", { max: 0 }), max],
     [surface(" a ", { max: "1.5" }), max],
     [surface("a", { max: 1_000_001 }), max],
     [surface("a", { max: false }), max],
     [surface("a", { max: odd }), noText],
+    [{ surfaces: { a: { max: "ten" }, b: { max: odd } } }, noText],
+    [{ surfaces: { a: { max: 0 }, b: { windowMs: "x", max: "Infinity" } } }, none("max")],
+    // JavaScript walks a name that is a place in a list before the others.
+    [{ surfaces: { a: { max: "ten" }, "01": { max: "ten" }, "10": { windowMs: "ten" } } }, none("windowMs")],
     [surface("a", { windowMs: 999 }), wide],
     [surface("a", { windowMs: 86_400_001 }), wide],
     [surface("a", { windowMs: odd }), noText],
@@ -145,9 +151,7 @@ export async function refusals(bench: Bench) {
       for (const body of ["", "{", '{"status":}']) await compare.same(`${name} of ${body}`, 500, ask(body));
       await refused(bench, `${name} of null`, ask("null"), `Cannot read properties of null (reading '${first}')`);
       for (const [part, message] of [...wrong[kind], ...windows]) {
-        // Two numbers are none, and none is as good as nothing. So this one is refused for its time.
-        const more = Array.isArray(part.incidentMultiplier) ? { effectiveFrom: "" } : {};
-        const body = { ...good(kind, 2_040), ...part, ...more };
+        const body = { ...good(kind, 2_040), ...part };
         await refused(bench, `${name} with ${JSON.stringify(part)}`, ask(body), message);
       }
       // What says nothing is in force from now on, and for the limits that is a policy.
@@ -191,8 +195,8 @@ const values: Readonly<Record<Kind, readonly Line[]>> = {
       incidentMultiplier: " 0.5 ",
       surfaces: { b: { max: "0x10", windowMs: [2_000], disabled: "no" }, "10": {}, "9": null },
     },
-    { surfaces: { "parity.none": { max: "ten", windowMs: null, disabled: 0 }, "": undefined, text: "x", list: [1] } },
-    { incidentMultiplier: "many", surfaces: [1], more: theirWords },
+    { surfaces: { "parity.none": { windowMs: null, disabled: 0 }, "": undefined, text: "x", list: [1] } },
+    { incidentMultiplier: "3", surfaces: [1], more: theirWords },
   ],
   deadlines: [
     { flows: deadlinesValue },
@@ -269,7 +273,7 @@ export async function across(bench: Bench) {
     await compare.same(`${kind}: from now on`, 201, post(bench, kind, now));
   }
   // JavaScript takes this one for something else than a name.
-  const proto = `{"surfaces":{"__proto__":{"max":5},"a":{}},"status":"inactive","effectiveFrom":"2070-01-01"}`;
+  const proto = `{"surfaces":{"__proto__":{"max":"ten"},"a":{}},"status":"inactive","effectiveFrom":"2070-01-01"}`;
   await compare.same("a surface that is no name", 201, post(bench, "limits", proto));
 
   const before = await stored(bench);
@@ -336,7 +340,7 @@ export async function histories(bench: Bench) {
     const before = await stored(bench);
     const name = `${kind} by the route of the ${other}`;
     const ask = put(bench, other, one, good(other, year));
-    says(bench, name, await compare.alone(name, "native", ask, "front", 400), unmade);
+    await refused(bench, name, ask, unmade);
     compare.note(name, (await stored(bench)) === before ? null : "was stored");
     await compare.same(`${kind} by their own route`, 200, put(bench, kind, one, body));
 
