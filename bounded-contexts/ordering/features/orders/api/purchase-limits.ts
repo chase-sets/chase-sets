@@ -135,6 +135,8 @@ export async function assertPlanPurchaseLimits(
   plan: PurchaseLimitCheckoutPlan,
   sourceType: OrderSourceType,
   sourceReferenceId: string,
+  /** The holds of the checkout the plan is for: their stock counts here as it does in the plan. */
+  ownHoldIds: readonly string[],
 ) {
   const quantities = new Map<string, number>();
   const limits = new Map<string, MarketplaceSupplyCandidate>();
@@ -145,7 +147,7 @@ export async function assertPlanPurchaseLimits(
   }
 
   for (const listingId of quantities.keys()) {
-    const candidate = await getOrderingSupplyCandidateByListingId(db, listingId);
+    const candidate = await getOrderingSupplyCandidateByListingId(db, listingId, { ownHoldIds });
     if (candidate) {
       limits.set(listingId, candidate);
     }
@@ -164,7 +166,11 @@ export async function assertPlanPurchaseLimits(
   }
 }
 
-export async function planHasAccountScopedPurchaseLimits(db: PgQueryable, plan: PurchaseLimitCheckoutPlan) {
+export async function planHasAccountScopedPurchaseLimits(
+  db: PgQueryable,
+  plan: PurchaseLimitCheckoutPlan,
+  ownHoldIds: readonly string[],
+) {
   const listingIds = new Set<string>();
   for (const draft of plan.orderDrafts) {
     for (const line of draft.lines) {
@@ -172,7 +178,7 @@ export async function planHasAccountScopedPurchaseLimits(db: PgQueryable, plan: 
     }
   }
   for (const listingId of listingIds) {
-    const candidate = await getOrderingSupplyCandidateByListingId(db, listingId);
+    const candidate = await getOrderingSupplyCandidateByListingId(db, listingId, { ownHoldIds });
     if (candidate && hasAccountScopedPurchaseLimit(candidate)) {
       return true;
     }
@@ -186,6 +192,7 @@ export async function claimPlanPurchaseLimitUsage(
   plan: PurchaseLimitCheckoutPlan,
   governed = false,
   lockSource?: (client: PgQueryable) => Promise<void>,
+  ownHoldIds: readonly string[] = [],
 ) {
   const quantities = new Map<string, number>();
   let sourceType: OrderSourceType | null = null;
@@ -210,7 +217,7 @@ export async function claimPlanPurchaseLimitUsage(
     }
     // Every checkout takes usage locks in the same order, including reversed plans.
     for (const [listingId, quantity] of [...quantities.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-      const candidate = await getOrderingSupplyCandidateByListingId(client, listingId);
+      const candidate = await getOrderingSupplyCandidateByListingId(client, listingId, { ownHoldIds });
       if (
         !candidate ||
         (finiteLimit(candidate.maxUnitsPerOrder) === null &&
