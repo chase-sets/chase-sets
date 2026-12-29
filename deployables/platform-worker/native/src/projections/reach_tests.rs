@@ -75,8 +75,8 @@ impl Leases for Turns {
         Ok(())
     }
 
-    async fn held_by_other(&self, _: &str, _: &str) -> Result<bool, ()> {
-        Ok(false)
+    async fn held_by_other(&self, _: [&str; 2], _: &str) -> Result<Option<i64>, ()> {
+        Ok(None)
     }
 }
 

@@ -231,10 +231,16 @@ afterAll(() => {
   rmSync(fixtureRoot, { recursive: true, force: true });
 });
 
-function runProvenance({ target = targetSha, base = baseSha } = {}) {
+// The step waits between attempts to fetch; no test needs to.
+const withoutWaiting = "sleep() { :; }\n";
+/** git, whose fetches with these numbers fail as they do when GitHub refuses a commit for a moment. */
+const refusingFetches = (...numbers) =>
+  `git() { if [ "$1" = fetch ]; then fetches=$((\${fetches:-0} + 1)); case " ${numbers.join(" ")} " in *" $fetches "*) echo "refused $fetches" >&2; return 128;; esac; fi; command git "$@"; }\n`;
+
+function runProvenance({ target = targetSha, base = baseSha, shell = "" } = {}) {
   const workdir = path.join(fixtureRoot, `run-${randomUUID()}`);
   mkdirSync(workdir);
-  const result = spawnSync(bashExecutable(), ["-euo", "pipefail", "-c", provenanceScript], {
+  const result = spawnSync(bashExecutable(), ["-euo", "pipefail", "-c", withoutWaiting + shell + provenanceScript], {
     cwd: workdir,
     encoding: "utf8",
     env: {
@@ -265,6 +271,27 @@ describe("exact-target provenance assertions execute from the real workflow bloc
     expect(result.summary).toContain("The trigger ref and `github.sha` are attribution only");
   });
 
+  it("asks again for a commit that is refused for a moment, and gives up after the third refusal", () => {
+    const recovered = runProvenance({ shell: refusingFetches(1, 2) });
+    expect(recovered.output).toContain("refused 2");
+    expect(recovered.status).toBe(0);
+
+    const refused = runProvenance({ shell: refusingFetches(1, 2, 3) });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("refused 3");
+    expect(refused.output).toContain("target_sha could not be fetched from the repository");
+  });
+
+  it("asks three times for the base commit too", () => {
+    const recovered = runProvenance({ shell: refusingFetches(2, 3) });
+    expect(recovered.output).toContain("refused 3");
+    expect(recovered.status).toBe(0);
+
+    const refused = runProvenance({ shell: refusingFetches(2, 3, 4) });
+    expect(refused.status).not.toBe(0);
+    expect(refused.output).toContain("expected_base_sha could not be fetched from the repository");
+  });
+
   it.each([
     ["missing target_sha", { target: "" }, "target_sha is required and cannot be empty."],
     ["malformed target_sha", { target: "A".repeat(40) }, "target_sha must be a lowercase 40-character"],
@@ -280,11 +307,15 @@ describe("exact-target provenance assertions execute from the real workflow bloc
       { base: `${"b".repeat(40)}\n--help` },
       "expected_base_sha must be a lowercase 40-character",
     ],
-    ["nonexistent target_sha object", { target: "e".repeat(40) }, "target_sha object does not exist in the repository"],
+    [
+      "nonexistent target_sha object",
+      { target: "e".repeat(40) },
+      "target_sha could not be fetched from the repository",
+    ],
     [
       "nonexistent expected_base_sha object",
       { base: "d".repeat(40) },
-      "expected_base_sha object does not exist in the repository",
+      "expected_base_sha could not be fetched from the repository",
     ],
     [
       "non-ancestor expected_base_sha",
