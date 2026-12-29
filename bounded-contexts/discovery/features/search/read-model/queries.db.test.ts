@@ -2012,6 +2012,41 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     await bootstrapContextDatabase(discoveryModule, filterPool);
     expect(await definitions()).toEqual(once);
   }, 120_000);
+
+  it("adds the dimension list key to a table from an earlier release and keeps it through a rebuild", async () => {
+    const insert = () =>
+      filterPool.query(
+        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, dimension_filter_values)
+         VALUES ('listed', 'listed', 'Listed', 'active', '[{"dimensionId":"Finish","optionId":"Rare"}]')`,
+      );
+    const found = async () => {
+      const page = await searchDiscoveryItems(
+        filterPool,
+        { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }] },
+        { queryVocabulary },
+      );
+      return page.items.map(({ catalog_item_id }) => catalog_item_id);
+    };
+
+    await filterPool.query("DELETE FROM discovery_search_items");
+    await filterPool.query("ALTER TABLE discovery_search_items DROP COLUMN dimension_list_key");
+    await insert();
+    await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
+      "20261229_discovery_search_dimension_list_key",
+    ]);
+    await bootstrapContextDatabase(discoveryModule, filterPool);
+    expect(await found()).toEqual(["listed"]);
+    const embeddingIndexes = await filterPool.query(
+      `SELECT indisvalid AS valid FROM pg_index
+       WHERE indrelid = 'discovery_search_items'::regclass AND pg_get_indexdef(indexrelid) LIKE '%USING hnsw%'`,
+    );
+    expect(embeddingIndexes.rows).toEqual([{ valid: true }]);
+
+    await withPgTransaction(filterPool, (db) => rebuildDiscoverySearchIndex(db));
+    expect(await found()).toEqual([]);
+    await insert();
+    expect(await found()).toEqual(["listed"]);
+  }, 120_000);
 });
 
 describe("the printing of items that share a title and a subtitle", () => {

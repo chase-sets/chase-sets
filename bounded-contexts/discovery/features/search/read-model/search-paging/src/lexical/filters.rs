@@ -73,40 +73,27 @@ impl BaseFilter {
         }
     }
 
+    /// One condition per field or reference group, the same in every
+    /// statement, so each can use the token index on its column and the
+    /// planner has the tokens' statistics.
     fn group_conditions(
         &mut self,
         groups: &Groups,
         column: &'static str,
         name: &'static str,
         value: &'static str,
-        indexed: bool,
     ) {
         let column = self.scope.column(column);
-        // One condition per field or reference group, the same in every
-        // statement, so each can use the token index on its column and the
-        // planner has the tokens' statistics.
         for (id, selections) in groups {
-            let tokens: Option<Vec<String>> = if indexed {
-                selections
-                    .iter()
-                    .map(|selection| facet_token(id, selection))
-                    .collect()
-            } else {
-                None
-            };
+            let tokens: Option<Vec<String>> = selections
+                .iter()
+                .map(|selection| facet_token(id, selection))
+                .collect();
             let Some(tokens) = tokens else {
-                // Dimension values have no token index, and the index holds no
-                // text this long, so compare the stored elements themselves.
-                let key_index = self.text(id);
-                let value_index = self.array(selections.clone());
-                self.conditions.push(format!(
-                    "EXISTS (
-                   SELECT 1
-                   FROM jsonb_array_elements({column}) AS facet(value)
-                   WHERE facet.value->>'{name}' = ${key_index}
-                     AND facet.value->>'{value}' = ANY(${value_index}::text[])
-                 )"
-                ));
+                // The index holds no text this long, so compare the stored
+                // elements themselves.
+                let condition = self.element_match(&column, name, value, id, selections);
+                self.conditions.push(condition);
                 continue;
             };
             let index = self.array(tokens);
@@ -114,6 +101,52 @@ impl BaseFilter {
                 "discovery_search_facet_tokens({column}, '{name}', '{value}') && ${index}::text[]"
             ));
         }
+    }
+
+    /// Whole games share their dimension values, so each distinct list is
+    /// compared once and the items are found by their list's key.
+    fn dimension_conditions(&mut self, groups: &Groups) {
+        let key = self.scope.column("dimension_list_key");
+        for (id, selections) in groups {
+            let matches = self.element_match(
+                "list.dimension_filter_values",
+                "dimensionId",
+                "optionId",
+                id,
+                selections,
+            );
+            self.conditions.push(format!(
+                "{key} = ANY(ARRAY(
+                   SELECT list.dimension_list_key
+                   FROM (
+                     SELECT DISTINCT ON (dimension_list_key) dimension_list_key, dimension_filter_values
+                     FROM discovery_search_items
+                     ORDER BY dimension_list_key
+                   ) AS list
+                   WHERE {matches}
+                 ))"
+            ));
+        }
+    }
+
+    fn element_match(
+        &mut self,
+        column: &str,
+        name: &str,
+        value: &str,
+        id: &str,
+        selections: &[String],
+    ) -> String {
+        let key_index = self.text(id);
+        let value_index = self.array(selections.to_vec());
+        format!(
+            "EXISTS (
+                   SELECT 1
+                   FROM jsonb_array_elements({column}) AS facet(value)
+                   WHERE facet.value->>'{name}' = ${key_index}
+                     AND facet.value->>'{value}' = ANY(${value_index}::text[])
+                 )"
+        )
     }
 }
 
@@ -291,7 +324,7 @@ fn build_filter(
 
     let mut fields = grouped(request, FacetKind::Field);
     fields.retain(|(id, _)| keep(FacetKind::Field, id));
-    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value", true);
+    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value");
     let mut references = grouped(request, FacetKind::Reference);
     references.retain(|(id, _)| keep(FacetKind::Reference, id));
     filter.group_conditions(
@@ -299,15 +332,8 @@ fn build_filter(
         "reference_filter_values",
         "typeKey",
         "referenceId",
-        true,
     );
-    filter.group_conditions(
-        &dimension_groups,
-        "dimension_filter_values",
-        "dimensionId",
-        "optionId",
-        false,
-    );
+    filter.dimension_conditions(&dimension_groups);
 
     if let Some(activity) = request
         .market_activity
