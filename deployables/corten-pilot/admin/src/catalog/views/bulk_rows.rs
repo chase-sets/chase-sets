@@ -66,11 +66,14 @@ impl<'a> From<Create<'a>> for Work<'a> {
 ///
 /// `fields` are drawn after the action (what an action takes, such as the catalog items' tags)
 /// and `more` after the preview buttons (another submit of the form, with its `formaction`).
-/// A submit marked `data-checked` (admin-web's Remove drafts) is enabled, and says how many rows it
-/// takes, only while a row is checked; without the script the API refuses none checked.
+/// A submit marked `data-checked` is enabled only while a row is checked; without the script the API
+/// refuses none checked. The attribute's value names the words the script puts on the button, which say
+/// how many rows it takes: `preview`, or `drafts` (admin-web's Remove drafts). A button that names none
+/// keeps its own words.
 ///
 /// A `Create` bar has neither: its form is a `POST` with one button, which works without the script
-/// too, when the page's own answer says that none was checked.
+/// too, when the page's own answer says that none was checked. That button says what it creates in every
+/// state, so its `data-checked` names no words.
 #[component(css, js)]
 pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
     t: Cat,
@@ -80,7 +83,7 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
     more: M,
     children: C,
 ) -> impl Patch {
-    let (form, count, preview, clear) = refs();
+    let (form, count, clear) = refs();
     let f = BulkInput::FIELDS;
     let (entity, matching) = match &bar {
         Work::Preview(bar) => {
@@ -89,7 +92,7 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
         }
         Work::Create(create) => (create.entity, create.matching.to_owned()),
     };
-    let sel = js::Selection { form, count, preview, clear };
+    let sel = js::Selection { form, count, clear };
     html! {
         <div
             id={ids::ROWS}
@@ -128,7 +131,9 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
                                 </select>
                             </label>
                             {&fields}
-                            <button ref={preview} type="submit" class={small::outline()} name={f.mode} value="ids">{t.bulk_preview()}</button>
+                            <button type="submit" class={small::outline()} name={f.mode} value="ids" data-checked="preview">
+                                {t.bulk_preview()}
+                            </button>
                             <button type="submit" class={small::outline()} name={f.mode} value="filter">
                                 if bar.total == 0 {
                                     {t.bulk_preview_matching()}
@@ -145,7 +150,7 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
                 <form ref={form} id={ids::BULK} class={Bar} method="post" action={create.action} aria-label={create.entity}>
                     <output ref={count} class={Count}>{&matching}</output>
                     <div class={Actions}>
-                        <button ref={preview} type="submit" class={small::primary()}>{create.submit}</button>
+                        <button type="submit" class={small::primary()} data-checked>{create.submit}</button>
                         <button ref={clear} type="reset" class={small::ghost()}>{t.bulk_clear_selection()}</button>
                     </div>
                 </form>

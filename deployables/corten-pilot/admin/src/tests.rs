@@ -4898,7 +4898,11 @@ async fn staff_who_may_change_the_records_get_the_bulk_bar_and_a_box_on_each_row
         ),
         "the words for checked rows are the catalog's messages, sent unfilled: {html}"
     );
-    assert!(html.contains(r#"name="mode" value="ids" data-checked="preview">Preview selected</button>"#) && html.contains(r#"type="reset""#), "{html}");
+    assert!(
+        html.contains(r#"name="mode" value="ids" data-checked="preview">Preview selected</button>"#)
+            && html.contains(r#"type="reset""#),
+        "{html}"
+    );
     assert!(html.contains(r#"name="mode" value="filter">Preview all 120 matching</button>"#), "what the filters match: {html}");
     assert!(html.contains(r#"<dialog id="catalog-bulk-preview"></dialog>"#), "the preview's place: {html}");
 

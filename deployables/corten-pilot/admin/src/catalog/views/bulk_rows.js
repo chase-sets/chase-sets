@@ -8,11 +8,10 @@ import { keep } from "corten";
 
 /**
  * What the handlers read and update. The markup builds it once,
- * `js::Selection { form, count, preview, clear }`.
+ * `js::Selection { form, count, clear }`.
  * @typedef {object} Selection
  * @property {HTMLFormElement} form The bulk form; every box belongs to it.
  * @property {HTMLOutputElement} count
- * @property {HTMLButtonElement} preview Preview selected: none checked is nothing to preview.
  * @property {HTMLButtonElement} clear
  */
 
@@ -20,8 +19,8 @@ import { keep } from "corten";
  * The count's text, passed once when the rows are drawn and kept for the changes after it: how
  * many records match, while none is checked, and for checked rows the catalog's message, in the
  * page's locale, with the records' plural name; and, in the same two states, the words of the buttons
- * that take the checked rows: Preview, and the one marked `data-checked` (Remove drafts), where a list
- * has it. The markup builds it, `js::Count { .. }`.
+ * that take the checked rows, for the buttons whose markup asks for them: `data-checked="preview"` and
+ * `data-checked="drafts"` (Remove drafts). The markup builds it, `js::Count { .. }`.
  * @typedef {object} Count
  * @property {string} matching
  * @property {string} entity
@@ -94,11 +93,13 @@ function tally(sel) {
     box.checked = n > 0 && n === rows.length;
     box.indeterminate = n > 0 && n < rows.length;
   }
-  if (text) sel.preview.textContent = n === 0 ? text.preview : text.previewing({ count: n });
-  sel.preview.disabled = n === 0;
   sel.clear.hidden = n === 0;
-  for (const button of Array.from(sel.form.querySelectorAll("button[data-checked]"))) {
-    /** @type {HTMLButtonElement} */ (button).disabled = n === 0;
-    if (text) button.textContent = n === 0 ? text.drafts : text.removing({ count: n });
+  for (const element of Array.from(sel.form.querySelectorAll("button[data-checked]"))) {
+    const button = /** @type {HTMLButtonElement} */ (element);
+    button.disabled = n === 0;
+    // Only the words the markup names: a button that names none (Create) keeps its own.
+    const words = button.dataset.checked;
+    if (text && words === "preview") button.textContent = n === 0 ? text.preview : text.previewing({ count: n });
+    if (text && words === "drafts") button.textContent = n === 0 ? text.drafts : text.removing({ count: n });
   }
 }
