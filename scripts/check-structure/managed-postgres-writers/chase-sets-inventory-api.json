@@ -1,12 +1,8 @@
 {
   "dir": "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
-  "holds": "The native Inventory routes read stock, places, cards, returns, imports, the seller's own record, channel links, turnaround and the results of changes.",
+  "holds": "The native Inventory routes read stock, places, cards, returns, imports, the seller's own record, channel links, turnaround and the results of changes, and change storage locations.",
   "manifest": "5240f1e093f161ad6d7b6a5b370efb71b9ef93307ba5b1c9be9e84b1252a697f",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/attempts.rs": "7b748f25e4e0dad303709125795ef6da68499278e3857ed5c4871f6b3065fea1",
     "src/cards.rs": "a71c183ec778f97394ffa1fdd34472f75fb0552905e52d78bb295eb14c18cf5f",
