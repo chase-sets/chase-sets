@@ -585,13 +585,19 @@ export const nativeApiStagingContexts = {
 
 // What staging leaves to the TypeScript API: `<context>:writes` for every write a context has or gains, or a
 // single route as the context's crate has it (`POST /api/...`). The host's own tests refuse a name it does
-// not have, and a native write that nobody decided on.
+// not have, and a native write that nobody decided on. Previews leave none, so a context's writes are tried
+// there before its entry here goes.
 export const nativeApiStagingExcept = [
   "channels:writes",
+  "checkout:writes",
+  "discovery:writes",
   "fulfillment:writes",
+  "ordering:writes",
+  "payments:writes",
   "platform-operations:writes",
   "pricing:writes",
   "public-presence:writes",
+  "settlement:writes",
 ];
 
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
