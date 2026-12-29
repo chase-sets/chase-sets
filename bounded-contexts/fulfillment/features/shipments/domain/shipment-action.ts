@@ -153,6 +153,12 @@ export function isShipmentActionAllowed(action: ShipmentActionName, input: Shipm
   return true;
 }
 
+// Rejects an illegal transition in the module — the single guard both transports call
+// before dispatching a command, so the UI never has to encode the state machine.
+export function assertShipmentActionAllowed(action: ShipmentActionName, input: ShipmentActionLegalityInput): void {
+  assert(isShipmentActionAllowed(action, input), `${REFUSED_ACTION[action]} because ${refusalReason(action, input)}.`);
+}
+
 // A refusal is one sentence to the seller: what can't be done, then why.
 const REFUSED_ACTION: Readonly<Record<ShipmentActionName, string>> = {
   "start-packing": "You can't start packing this shipment",
@@ -205,12 +211,6 @@ function refusalReason(action: ShipmentActionName, input: ShipmentActionLegality
   if (action === "cancel-shipment" && !hasOrderCancellationConflict(input)) return "its order hasn't been cancelled";
   if (status === "awaiting-label") return action === "dispatch" ? "it has no label yet" : "it's already packed";
   return status === "awaiting-package" && action !== "buy-label" ? "packing hasn't started" : "it isn't packed yet";
-}
-
-// Rejects an illegal transition in the module — the single guard both transports call
-// before dispatching a command, so the UI never has to encode the state machine.
-export function assertShipmentActionAllowed(action: ShipmentActionName, input: ShipmentActionLegalityInput): void {
-  assert(isShipmentActionAllowed(action, input), `${REFUSED_ACTION[action]} because ${refusalReason(action, input)}.`);
 }
 
 export type ShipmentActionDisclosure = "primary" | "disclosed";
