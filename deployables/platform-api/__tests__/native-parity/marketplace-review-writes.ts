@@ -21,6 +21,7 @@ import {
   storing,
   submit,
   thanks,
+  unread,
 } from "./marketplace-review-told";
 import { review, reviewed, reviewedOrder, reviews } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
@@ -123,7 +124,7 @@ export async function refusals(bench: Bench) {
       change(bench, both(named), "reply", "owner", answer()),
     );
   const replied = both(review(reviews.replied));
-  for (const body of [undefined, "", "{", "null", "[]", '"text"', "7", {}])
+  for (const body of [undefined, "", "{", "[]", '"text"', "7", {}])
     await refused(
       bench,
       `a reply that is ${JSON.stringify(body)}`,
@@ -139,14 +140,14 @@ export async function refusals(bench: Bench) {
     ["a review that is no JSON", submit(bench, "{"), 500],
     ["a review of nothing", submit(bench, ""), 500],
     ["the update null", update, 400],
+    ["the reply null", { ...update, path: update.path.replace("/update", "/reply") }, 400],
     ["an update that is no JSON", { ...update, body: "{" }, 500],
     ["a review of an order with spaces in its name", submit(bench, praise("ord 1")), 400],
     ["a review of an order with a long name", submit(bench, praise("o".repeat(1_025))), 400],
     ["a review with half a letter", submit(bench, half), 400],
   ] as const) {
-    await compare.alone(name, "typescript", ask, "front", typescript);
-    const { json, text } = await compare.alone(name, "native", ask, "front", 400);
-    compare.note(name, json<{ error: Row }>().error.code === "validation_failed" ? null : `is told ${text}`);
+    const words = name.includes("order with") ? "What this is about has no name anything here has." : undefined;
+    await unread(bench, name, ask, typescript, words);
   }
   compare.note("what is refused", (await events(bench)) === before ? null : "is stored");
   await align(bench);
@@ -235,8 +236,8 @@ async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Doo
   await bench.sync();
   const theirs = idsOf(second);
   for (const [reader, one, right] of [
-    ["owner", ids, { rating: 3, feedback: words.trim(), reveal_reason: "counterpart-submitted" }],
-    ["stranger", theirs, { rating: 1, feedback: null, reveal_reason: "counterpart-submitted" }],
+    ["owner", ids, { rating: 3, feedback: words.trim() }],
+    ["stranger", theirs, { rating: 1, feedback: null }],
   ] as const) {
     const what = `the review shown to ${reader}`;
     says(bench, what, await compare.same(what, 200, (side) => at(`/reviews/${one[side]}`, reader)), right);

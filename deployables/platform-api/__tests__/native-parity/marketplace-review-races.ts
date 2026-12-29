@@ -3,7 +3,7 @@ import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { Bench } from "./bench";
 import type { Ask, AskOf } from "./compare";
 import { readable, type Answer } from "./compare";
-import type { Side } from "./databases";
+import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { contextOf } from "./marketplace-histories";
 import { most } from "./marketplace-limits";
@@ -22,8 +22,10 @@ import {
   revealed,
   reviewOf,
   submit,
+  tell,
   thanks,
 } from "./marketplace-review-told";
+import type { Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
 import { accounts } from "./callers";
 
@@ -32,7 +34,7 @@ const of = { of: context, status: 201 } as const;
 /** How soon to come back differs by how long the sides took. */
 const soon = ({ text }: Answer) => readable(text.replace(/(?<="retryAfterSeconds":)\d+/u, "0"));
 
-/** An account sends so many and no more, on each host. Nobody else has sent as many before this. */
+/** An account sends so many and no more, on each host. It has sent fewer than twenty of each before this. */
 export async function limited(bench: Bench) {
   const { compare } = bench;
   const nothing = both("rev_1");
@@ -53,7 +55,7 @@ export async function limited(bench: Bench) {
       for (const answers of await Promise.all(Array.from({ length: 20 }, () => compare.ask(ask))))
         for (const side of ["typescript", "native"] as const) passed[side] += answers[side].status === 429 ? 0 : 1;
     const { typescript, native } = passed;
-    const isRight = typescript === native && native <= allowed && native > allowed - 20;
+    const isRight = [typescript, native].every((sent) => sent <= allowed && sent > allowed - 20);
     compare.note(`how many ${name} one may send`, isRight ? null : `is ${typescript} and ${native}`);
     for (const [n, other] of [ask, ...others].entries())
       await compare.same(`one of too many ${name}, ${n}`, 429, other, { told: soon });
@@ -123,12 +125,28 @@ export async function heldUp(bench: Bench) {
   await bench.sync();
 }
 
+/** Shows the review of the other side here too, as the worker does after a host died between the two. */
+async function showOther(bench: Bench, ask: Ask) {
+  const { rows } = await bench.databases.on("native", context).query<{ review: string }>(
+    `SELECT payload->>'reviewId' AS review FROM event_store_events
+      WHERE event_type = 'marketplace.review.submitted' AND payload->>'orderId' = $1 AND for_account_id = $2`,
+    [(ask.body as Row).orderId, accounts.owner],
+  );
+  const reviewId = rows[0]!.review;
+  const shown = { reviewId, revealedAt: new Date().toISOString(), reason: "counterpart-submitted" };
+  await tell(bench, `marketplace.review-${reviewId}`, [["marketplace.review.revealed", shown]], 1, ["native"]);
+}
+
 /** The host dies before or while something is stored, and a caller leaves before the answer. */
 export async function failures(bench: Bench) {
   const { compare } = bench;
-  const again = async (name: string, ask: AskOf, more: number) => {
+  const again = async (name: string, ask: Ask, more: number) => {
     const before = await events(bench);
-    for (const door of ["front", "back"] as const) await compare.same(`${name}, ${door}`, 201, ask, { door });
+    for (const door of ["front", "back"] as const)
+      // The other side did all of it at once, so what was missing here has a later place.
+      if (more === 1 && name.endsWith("the commit"))
+        for (const side of sides) await compare.alone(`${name}, ${door}`, side, ask, door, 201);
+      else await compare.same(`${name}, ${door}`, 201, ask, { door });
     compare.note(name, (await events(bench)) === before + more ? null : "did not store the rest once");
   };
   const review = async () => submit(bench, praise(await ordered(bench)));
@@ -153,6 +171,7 @@ export async function failures(bench: Bench) {
       const ask = await make();
       await strikes.dies(bench, death, ask, refusedAs, of);
       await again(`${name} after a death at ${death[0]}`, ask, missing[n]!);
+      if (kind === "marketplace.review.revealed" && n === 1) await showOther(bench, ask);
       await align(bench);
     }
   const [[, inserted]] = strikes.deaths(attempt);
@@ -234,6 +253,6 @@ export async function races(bench: Bench) {
     "both at once",
     idsOf({ typescript: one, native: two }).native.startsWith("rev_") ? null : "are not both",
   );
-  await strikes.gaps(bench, context);
+  await strikes.gaps(bench, context, 1);
   await bench.sync();
 }

@@ -588,12 +588,12 @@ export async function races(bench: Bench) {
   await gaps(bench);
 }
 
-/** Every stream has all its events, and its head says so. */
-export async function gaps({ compare, databases }: Bench, of: PlatformApiContextName = context) {
+/** Every stream has all its events, and its head says so, but for those that were seeded with a gap. */
+export async function gaps({ compare, databases }: Bench, of: PlatformApiContextName = context, seeded = 0) {
   const { rows } = await databases.on("native", of).query<{ count: string }>(
     `SELECT count(*) FROM (SELECT stream_id FROM event_store_events GROUP BY stream_id
         HAVING max(stream_version) <> count(*)
           OR max(stream_version) <> (SELECT current_version FROM event_store_streams s WHERE s.stream_id = event_store_events.stream_id)) AS gaps`,
   );
-  compare.note("gaps in a stream", rows[0]!.count === "0" ? null : rows[0]!.count);
+  compare.note("gaps in a stream", rows[0]!.count === `${seeded}` ? null : rows[0]!.count);
 }

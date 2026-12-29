@@ -4,7 +4,7 @@
 use crate::{NAME, attempts::Trouble, authored_text::Rejection};
 use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce};
 use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, StoreError, Trace, append,
+    Append, Context, Expected, NewEvent, Pool, StoreError, Stored, Trace, append,
 };
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -80,15 +80,27 @@ impl Maker {
         version: i64,
         events: &[NewEvent],
     ) -> Result<i64, Stop> {
+        let stored = self.put(db, stream, version, events).await?;
+        self.commits.record(NAME, &stored);
+        Ok(version + stored.len() as i64)
+    }
+
+    /// The same, of which the answer says nothing.
+    pub async fn put(
+        &self,
+        db: &Pool,
+        stream: &str,
+        version: i64,
+        events: &[NewEvent],
+    ) -> Result<Vec<Stored>, Stop> {
         let appending = Append {
             stream,
             expected: Expected::Version(version),
             context: &self.context,
             events,
         };
-        let stored = append(&mut db.session().await.map_err(Failed::from)?, appending).await?;
-        self.commits.record(NAME, &stored);
-        Ok(version + stored.len() as i64)
+        let mut session = db.session().await.map_err(Failed::from)?;
+        Ok(append(&mut session, appending).await?)
     }
 }
 

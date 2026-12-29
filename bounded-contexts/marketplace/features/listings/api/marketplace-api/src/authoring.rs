@@ -100,8 +100,12 @@ pub async fn reply(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Ans
     };
     match replied(db, maker, id, body).await {
         Ok(done) => {
-            let mut told = told(&done, "submitted");
-            told["replyId"] = json!(done.reply);
+            let told = json!({
+                "id": done.id,
+                "replyId": done.reply,
+                "version": done.version,
+                "status": "submitted",
+            });
             Ok(Answer::new(StatusCode::CREATED, told))
         }
         Err(stop) => refused(stop),
