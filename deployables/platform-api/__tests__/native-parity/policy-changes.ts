@@ -3,7 +3,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import type { PlatformApiContextName } from "../../src/config";
 import { everyCaller, type Bench } from "./bench";
-import { accounts, id, type CallerName } from "./callers";
+import { accounts, id, type CallerName, type Needs } from "./callers";
 import type { Answer, Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
@@ -24,7 +24,7 @@ export type Kind = Readonly<{
   /** The key of the policy. */
   key: string;
   /** What sets it. */
-  needs: string;
+  needs: Needs;
   /** A document of it that is in force, and of which no host has a history. */
   document: string;
   /** The part of a body that is looked at first. */
