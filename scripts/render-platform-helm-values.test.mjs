@@ -948,6 +948,8 @@ describe("render platform Helm values", () => {
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      // As in staging, caught-up groups rest on the host's idle check.
+      { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       ...productionEbayEnv,
     ]);
     expect(productionApi.env).toEqual([
@@ -958,9 +960,10 @@ describe("render platform Helm values", () => {
     const previewWorkerEnv = buildPlatformHelmPreviewValues().components["platform-worker"].env;
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
     // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
-    // rests caught-up groups on the host's idle check and lets the host schedule its groups.
-    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_IDLE_CHECK", "WORKER_NATIVE_SCHEDULER"];
+    // lets the host schedule its groups.
+    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_SCHEDULER"];
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
     expect(doksStagingNativeJobs).toEqual([
