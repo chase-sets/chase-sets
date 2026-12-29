@@ -23,8 +23,8 @@ What a caller has to know:
 
 6. Inside a `room::Room` the rows of `query` count towards what all requests may hold at once. A read
    without room does not return from `query`: the room runs its handler again or gives it up. In a
-   write the statement ends as `Lost`, and its connection is closed. Outside a room, as in a worker,
-   nothing counts.
+   write the statement ends as `Lost`, and its connection is closed. The room also knows
+   whether the write had sent anything that may be stored. Outside a room, as in a worker, nothing counts.
 
 Not here, because no native API route needs it yet: a time of occurrence other than now, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the

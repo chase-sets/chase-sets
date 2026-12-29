@@ -64,12 +64,27 @@ and 48 MiB for the others. A small answer therefore never waits for a large one.
 2. A `GET` whose rows count more than 24 MiB, or that found no room within
    `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, is left to the TypeScript API, and
    `platform-api.native.no-room` is logged. A saved list of 1,000 lines is about 16 MiB.
-3. A write is never left to the TypeScript API. It may hold up to 48 MiB, waits for 24 of them while it
-   keeps its connection, and fails with 500 if there is no room. It rolls back what it had not committed.
-4. A body counts before it is read, by its `Content-Length`. Without room for it in time, the answer is
+3. A write may hold up to 48 MiB and waits for 24 of them while it keeps its connection. Without room it
+   ends, and what it had not committed is rolled back. It is left to the TypeScript API, with the body
+   that was read, only if its handler says that it changes nothing but its databases
+   (`room::changes_only_databases`) and it has sent nothing there that could be stored: no `COMMIT`, and
+   outside a transaction nothing but `SELECT`. Any other write fails with 500. Only Collections'
+   `POST /api/collections/account/list-additions` says so. Collections' claim of a guest's addition
+   does not, because it stores a step before it reads the list, and neither do its recovery operations,
+   which read the list while they hold a lock on their own row.
+4. The TypeScript API holds such an answer whole, so this process leaves it 4 at a time. The next waits up
+   to 5 seconds for its turn, and is then answered 503 `unavailable` with `Retry-After: 5`. A turn lasts
+   until the caller has taken the answer, but at most 30 seconds. A request that a handler leaves for
+   another reason than its size (`Answer::relayed`) needs no turn.
+5. The same 503 answers a request that failed because every connection of a pool stayed in use for
+   `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, if it was a read or a write as in 3 that had sent nothing. The
+   TypeScript API answers 500 there. `platform-api.native.no-connection` is logged.
+6. A body counts before it is read, by its `Content-Length`. Without room for it in time, the answer is
    503 `unavailable` and nothing was read. One over 16 MiB never has room, so its route stays with the
    TypeScript API: Pricing's `POST /api/marketplace/account/bulk-reprice` takes up to 34 MiB.
-5. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
+7. A task that a handler starts by itself is not counted, and neither are the answers of `Session::batch`.
+   A handler that makes much more of its rows than they are says so before (`room::makes`), as Channels'
+   sale earnings do for the labels they ask for.
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 
