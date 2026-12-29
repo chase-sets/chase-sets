@@ -1,14 +1,19 @@
-//! What an operator reads of Commercial Terms, and the fees anyone may read, for the platform API's
-//! native host. README.md lists the routes, those left to the TypeScript, and the database access
-//! they need.
+//! What an operator reads and changes of Commercial Terms, and the fees anyone may read, for the
+//! platform API's native host. README.md lists the routes and the database access they need.
 
 mod agreements;
+mod body;
+mod changes;
+mod fee_changes;
 mod fees;
 mod home;
 #[cfg(test)]
 mod incumbent_tests;
+mod instant;
+mod preview;
 mod routes;
 mod schedules;
+mod terms;
 
 pub use routes::CONTEXT;
 

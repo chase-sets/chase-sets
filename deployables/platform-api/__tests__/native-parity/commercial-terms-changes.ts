@@ -300,7 +300,7 @@ export async function readAfterWrite(bench: Bench) {
   await step("beside others", { payments: 99, auth: 99 }, []);
 }
 
-/** What an operator writes, which the TypeScript API does, is read at either one. */
+/** What an operator writes is read at either one. */
 export async function written(bench: Bench) {
   const { compare, at } = bench;
   const window = {
@@ -333,8 +333,7 @@ export async function written(bench: Bench) {
     [checkout, { ...checkoutValue, ...window }],
     [authenticity, { ...authenticityValue, bands, ...window }],
   ] as const) {
-    const relay = { relayed: true };
-    const made = await compare.same(`${path}: one more`, 201, at(path, operator, { method: "POST", body }), relay);
+    const made = await compare.same(`${path}: one more`, 201, at(path, operator, { method: "POST", body }));
     const one = (side: Side) => `${path}/${String(made[side].json<Line>().id)}`;
     const read = async (when: string, revisions: number) => {
       await bench.sync();
@@ -346,7 +345,7 @@ export async function written(bench: Bench) {
     };
     await read("that was made", 1);
     const revised = { method: "PUT", body: { ...body, effectiveFrom: "2029-01-01T00:00:00Z" } };
-    await compare.same(`${path}: one is changed`, 200, (side) => at(one(side), operator, revised), relay);
+    await compare.same(`${path}: one is changed`, 200, (side) => at(one(side), operator, revised));
     await read("that was changed", 2);
   }
 }
@@ -354,15 +353,8 @@ export async function written(bench: Bench) {
 export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
-  const post = { method: "POST", body: {} };
   const fees = published(bench, "nobody");
   for (const [name, status, ask] of [
-    ["a schedule without a caller", 401, at(allSchedules, "nobody", post)],
-    ["a schedule by a seller", 403, at(allSchedules, "owner", post)],
-    ["an agreement without a caller", 401, at(allAgreements, "nobody", post)],
-    ["a checkout fee by a seller", 403, at(checkout, "owner", post)],
-    ["an authenticity fee that is none", 400, at(authenticity, operator, post)],
-    ["terms that are tried", 401, at("/resolutions/preview", "nobody", post)],
     ["a path with a slash at its end", 404, at(`${main}/`, operator)],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/schedules/no%2Done", operator)],
@@ -372,9 +364,14 @@ export async function relayed(bench: Bench) {
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
 
-  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/commercial-terms/home" });
+  const post = { method: "POST", body: {} };
+  await bench.restart({
+    PLATFORM_API_NATIVE_EXCEPT: "GET /api/commercial-terms/home,POST /api/commercial-terms/schedules",
+  });
   await compare.same("handed back", 200, at(main, operator), relay);
+  await compare.same("a change handed back", 400, at(allSchedules, operator, post), relay);
   await compare.same("not handed back", 200, at(allSchedules, operator));
+  await compare.same("a change not handed back", 400, at(allAgreements, operator, post));
   await bench.restart();
 }
 
@@ -385,6 +382,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["platform_policy_document_history", "history_id"],
     ["commercial_terms_account_pages", "account_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "commercial-terms");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
