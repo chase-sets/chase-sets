@@ -7,9 +7,8 @@ does before it changes such state. It follows [`configuration-epoch.ts`](../conf
 [`owner-stream-reservation.ts`](../owner-stream-reservation.ts), and both runtimes can take turns on
 the same key, also in the middle of a change.
 
-Nothing uses it yet. Everything works on the `Pool` and `Session` of
-[`native-event-store`](../native-event-store/README.md), so appending stays its caller's `append_all`
-in the same transaction.
+Everything works on the `Pool` and `Session` of [`native-event-store`](../native-event-store/README.md),
+so appending stays its caller's `append_all` in the same transaction.
 
 ## Closing a configuration
 
