@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
+import type { PlatformApiContextName } from "../../src/config";
 import { atOnce, type Bench } from "./bench";
 import { accounts, id, refusal, type CallerName } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
@@ -371,8 +372,9 @@ export async function blocking<T>(
   { databases }: Bench,
   hold: (client: PgPoolClient, side: Side) => Promise<unknown>,
   during: (release: () => Promise<void>) => Promise<T>,
+  context: PlatformApiContextName = "identity",
 ): Promise<T> {
-  const clients = await Promise.all(sides.map((side) => databases.on(side, "identity").connect()));
+  const clients = await Promise.all(sides.map((side) => databases.on(side, context).connect()));
   try {
     for (const [index, client] of clients.entries()) {
       await client.query("BEGIN");
@@ -390,11 +392,11 @@ export async function blocking<T>(
 }
 
 /** Until somebody waits for a lock on each side. */
-export const waiting = ({ databases }: Bench) =>
+export const waiting = ({ databases }: Bench, context: PlatformApiContextName = "identity") =>
   until("the wait of both sides", async () => {
     const all = await Promise.all(
       sides.map(async (side) => {
-        const { rows } = await databases.on(side, "identity").query<{
+        const { rows } = await databases.on(side, context).query<{
           waits: boolean;
         }>("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock') AS waits");
         return rows[0]?.waits === true;
