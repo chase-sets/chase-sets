@@ -144,6 +144,8 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-inventory-order-reservation-runner",
+ "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -156,6 +158,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-inventory-order-reservation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -164,6 +175,18 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "url",
+]
+
+[[package]]
+name = "chase-sets-owner-writes"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]
