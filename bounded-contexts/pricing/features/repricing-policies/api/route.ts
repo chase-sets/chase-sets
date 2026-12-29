@@ -16,7 +16,7 @@ import {
   type RepricingPreset,
 } from "../domain/authoring-intent";
 import type { RepricingFloor, RepricingPolicyScope } from "../domain/domain";
-import { RepricingConfigurationConflict } from "./configuration";
+import { RepricingConfigurationConflict, UnstorableRepricingChange } from "./configuration";
 import { canonicalJson } from "../../repricing-engine/api/dry-run";
 import { reviseShippingTerms, shippingCurrencies, shippingEdit, shippingTerms } from "./shipping-terms";
 
@@ -29,6 +29,8 @@ export function createRepricingPolicyRoutes(
       return c.json({ error: { code: "concurrency_conflict" } }, 409);
     if (error instanceof PolicyControlValidationError && error.cause instanceof RepricingPolicyValidationError)
       return c.json(validationFailedResponse("Invalid policy command.", [{ message: error.cause.message }]), 400);
+    if (error instanceof UnstorableRepricingChange)
+      return c.json(validationFailedResponse("Invalid policy command.", [{ message: error.message }]), 400);
     if (error instanceof SyntaxError || error instanceof PolicyControlValidationError)
       return c.json({ error: { code: "validation_failed" } }, 400);
     throw error;
@@ -178,7 +180,7 @@ export function createRepricingPolicyRoutes(
       context,
       requestKey: c.req.header("Idempotency-Key"),
       requestFingerprint: canonicalJson({ policyId, shippingTerms: edit.data }),
-      expectedPolicyVersion: edit.data.revision,
+      expectedInstalledRevision: edit.data.revision,
       command: reviseShippingTerms(loaded.state, edit.data),
     });
     return state

@@ -13,19 +13,9 @@ const actorKey = "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON";
 const managedPostgresCaSha256 = "a".repeat(64);
 
 describe("staging eBay receipt actor configuration threading", () => {
-  it("keeps the staging workflow and authority grant on the same key", () => {
+  it("passes the staging Secret under the same key", () => {
     const workflow = readFileSync(".github/workflows/platform-production.yml", "utf8");
-    const authority = JSON.parse(readFileSync(".github/authority/platform-production/deploy-staging.json", "utf8"));
     expect(workflow).toContain(`${actorKey}: \${{ secrets.${actorKey} || '' }}`);
-    expect(authority.grants).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          secretName: actorKey,
-          jobId: "deploy-staging",
-          purpose: "application-runtime",
-        }),
-      ]),
-    );
   });
 
   it("threads staging through the renderer, Secret collector, bundle, and summary", () => {

@@ -494,6 +494,13 @@ impl<'a> Row<'a> {
         }
     }
 
+    const fn records<'b, 'h>(&'b self, handler: &'b Handler<'h>) -> Stored<'b, 'h> {
+        Stored {
+            handler,
+            account: self.account,
+        }
+    }
+
     /// Makes an item of this many, or nothing of none.
     async fn receive(
         &self,
@@ -505,6 +512,13 @@ impl<'a> Row<'a> {
         if quantity <= 0 {
             return Ok((None, 0));
         }
+        let choices = read_choices(&terms.options);
+        let schema = match terms.slab {
+            Some(_) => self.records(handler).item(catalog_item).await?,
+            None => None,
+        };
+        let schema = schema.as_ref().and_then(|item| item.schema.as_ref());
+        let slab = terms.slab.as_ref();
         let id = made(self.id, "inv");
         let item = NewItem {
             id: &id,
@@ -512,6 +526,7 @@ impl<'a> Row<'a> {
             catalog_item,
             location,
             received: &Received::of(terms, quantity, now_ms()?)?,
+            number: slab.and_then(|slab| slab.stated(schema, &choices)),
         };
         self.create(handler, &item, &terms.options).await?;
         Ok((Some(id), quantity))
@@ -560,10 +575,7 @@ impl<'a> Row<'a> {
         if self.scope.begin(handler, &step).await?.is_some() {
             return Ok(());
         }
-        let records = Stored {
-            handler,
-            account: self.account,
-        };
+        let records = self.records(handler);
         if records.archived(item.location).await? != Some(false) {
             return Err(Refused.into());
         }

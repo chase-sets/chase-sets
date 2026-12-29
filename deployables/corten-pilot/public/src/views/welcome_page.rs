@@ -49,18 +49,25 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
     let goal = referrals.goal.to_string();
     let x = format!("https://twitter.com/intent/tweet?text={}", crate::home::form_encode(&screen.share).replace('+', "%20"));
     let variant = screen.arrival.variant().as_str();
+    let already = screen.arrival.already();
     let attributed = screen.arrival.attributed.as_deref() == Some("1");
     html! {
         <div
             class={Page}
             data-variant={variant}
             data-attributed={attributed.then_some("1")}
+            data-already={already.then_some("1")}
             on:connect={handlers::welcome(target)}
         >
             <header class={Header}>
                 <p class={Eyebrow {}}>{t.welcome_eyebrow()}</p>
-                <h1 class={ReadingTitle {}}>{t.waitlist_success_title()}</h1>
-                <p class={Muted}>{t.waitlist_success_description()}</p>
+                if already {
+                    <h1 class={ReadingTitle {}}>{t.waitlist_already_title()}</h1>
+                    <p class={Muted}>{t.waitlist_already_description()}</p>
+                } else {
+                    <h1 class={ReadingTitle {}}>{t.waitlist_success_title()}</h1>
+                    <p class={Muted}>{t.waitlist_success_description()}</p>
+                }
             </header>
             if screen.asks_wave() {
                 <WaveForm t={t} p={p} screen={screen} saved={saved} />

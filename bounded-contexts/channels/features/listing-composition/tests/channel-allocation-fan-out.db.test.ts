@@ -96,6 +96,7 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
     ]);
 
     const source = createPostgresEventStore({ pool: pools.inventory });
+    await createTargetItem(source);
     const inventoryServices = inventoryModule.createServices(pools.inventory, {});
     const subscriptions = subscriptionsFor(services);
     expect(CHANNEL_STOCK_ALLOCATION_SUBSCRIPTION_VERSION).toBe(2);
@@ -164,6 +165,7 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
   it("persists the allocation fact before reaction-first reconciliation drains", async () => {
     const services = createTestChannelServices();
     const inventoryServices = inventoryModule.createServices(pools.inventory, {});
+    await createTargetItem(createPostgresEventStore({ pool: pools.inventory }));
     await seedInitialDesiredStates(services.listingComposition);
     const beforeAllocation = await desiredStates(pools.channels);
     expect(beforeAllocation).toContainEqual({
@@ -221,26 +223,7 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
       await seedInitialDesiredStates(services.listingComposition);
       const beforeSale = await desiredStates(pools.channels);
       const source = createPostgresEventStore({ pool: pools.inventory });
-      const [created] = decideInventoryItem(initialInventoryItemState, {
-        type: "CreateInventoryItem",
-        itemId: "item-target" as never,
-        accountId: "account-synthetic" as never,
-        catalogItemId: "catalog-target" as never,
-        productId: "product-synthetic-target" as never,
-        selectedOptions: [],
-        storageLocationId: "location-synthetic",
-        totalQuantity: 10,
-        acquisitionCostAmount: "10.00",
-        acquisitionCostCurrencyCode: "USD",
-        acquisitionOccurrence: { kind: "unknown" },
-        commandOccurredAt: "2026-09-09T18:00:00.000Z",
-      });
-      await source.appendToStream({
-        streamId: "inventory.item-item-target",
-        expectedVersion: "no_stream",
-        context,
-        events: [{ eventType: created!.type, payload: created!.data }],
-      });
+      await createTargetItem(source);
       if (connector) {
         await pools.channels.query(`INSERT INTO channel_connections
         (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,bindings,projection_updated_at,last_stream_version)
@@ -514,6 +497,29 @@ describeDb("channel-allocation-change-fan-out / channel-allocation-sale-fan-out"
     await drain(runners.inventoryProjection);
     await drain(runners.inventoryReaction);
     await drain(runners.channelsReaction);
+  }
+
+  async function createTargetItem(source: ReturnType<typeof createPostgresEventStore>) {
+    const [created] = decideInventoryItem(initialInventoryItemState, {
+      type: "CreateInventoryItem",
+      itemId: "item-target" as never,
+      accountId: "account-synthetic" as never,
+      catalogItemId: "catalog-target" as never,
+      productId: "product-synthetic-target" as never,
+      selectedOptions: [],
+      storageLocationId: "location-synthetic",
+      totalQuantity: 10,
+      acquisitionCostAmount: "10.00",
+      acquisitionCostCurrencyCode: "USD",
+      acquisitionOccurrence: { kind: "unknown" },
+      commandOccurredAt: "2026-09-09T18:00:00.000Z",
+    });
+    await source.appendToStream({
+      streamId: "inventory.item-item-target",
+      expectedVersion: "no_stream",
+      context,
+      events: [{ eventType: created!.type, payload: created!.data }],
+    });
   }
 
   async function setAllocation(
