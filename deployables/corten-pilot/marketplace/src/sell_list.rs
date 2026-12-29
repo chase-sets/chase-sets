@@ -27,6 +27,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use corten::{
+    ClientIp,
     http::{HeaderMap, StatusCode, Uri, header},
     prelude::*,
     security::cookie,
@@ -956,9 +957,10 @@ pub(crate) async fn write(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
-    act(&req, session.as_deref(), &config, &headers, Surface::SellList, raw).await
+    act(&req, session.as_deref(), &config, &headers, client, Surface::SellList, raw).await
 }
 
 pub(crate) async fn desk_write(
@@ -966,10 +968,11 @@ pub(crate) async fn desk_write(
     Caller(DeskSeller(viewer)): Caller<DeskSeller>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<ClientIp>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
     let session = Session::Account(viewer);
-    act(&req, Some(&session), &config, &headers, Surface::DeskOffers, raw).await
+    act(&req, Some(&session), &config, &headers, client, Surface::DeskOffers, raw).await
 }
 
 /// Why a write did not happen, or where it went.
@@ -983,11 +986,13 @@ enum Done {
     Status(StatusCode),
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn act(
     req: &Req,
     session: Option<&Session>,
     config: &Config,
     headers: &HeaderMap,
+    client: Option<ClientIp>,
     surface: Surface,
     raw: Raw,
 ) -> HtmlResult {
@@ -1009,7 +1014,7 @@ async fn act(
                 (account, guest) => {
                     let write = CartWrite::sell_list_remove(&line, guest.filter(|_| !account).map(str::to_owned));
                     let resend = cart_attempt::resend(&raw, ATTEMPT, &attempt);
-                    submit(&caller, &attempt, write, resend, surface, false, failed).await
+                    submit(&caller, client, &attempt, write, resend, surface, false, failed).await
                 }
             }
         }
@@ -1020,14 +1025,14 @@ async fn act(
                 Ok(Some(offer)) => {
                     let write = CartWrite::sell_list_add(&SellListLine::offer_match(&offer), None);
                     let resend = cart_attempt::resend(&raw, ATTEMPT, &attempt);
-                    submit(&caller, &attempt, write, resend, surface, true, failed).await
+                    submit(&caller, client, &attempt, write, resend, surface, true, failed).await
                 }
                 Ok(None) => Done::Refused(failed),
                 Err(error) => Done::Failed(error),
             }
         }
         "decline-sell-list-offers" if !account => Done::Refused(t.page_sign_in_required().to_owned()),
-        "decline-sell-list-offers" => decline(&caller, &raw, &attempt, surface, failed).await,
+        "decline-sell-list-offers" => decline(&caller, client, &raw, &attempt, surface, failed).await,
         "classify-listing-evidence" if !account => Done::Refused(t.page_sign_in_required().to_owned()),
         "classify-listing-evidence" => {
             let listing = first(&raw, "listingId");
@@ -1083,8 +1088,10 @@ async fn act(
 /// A line write sent as the form's attempt (`submitCheckoutCartAttempt`): the page read after it,
 /// the API's words for a refusal, or the page held with `resend` when it is not known to have
 /// applied or applied in part.
+#[allow(clippy::too_many_arguments)]
 async fn submit(
     caller: &platform::api::Caller<'_>,
+    client: Option<ClientIp>,
     attempt: &str,
     write: CartWrite,
     resend: Vec<(String, String)>,
@@ -1092,7 +1099,7 @@ async fn submit(
     add: bool,
     failed: String,
 ) -> Done {
-    let outcome = match cart_attempt::submit(caller, attempt, &write).await {
+    let outcome = match cart_attempt::submit(caller, attempt, &write, client).await {
         Ok(outcome) => outcome,
         Err(status) => return Done::Status(status),
     };
@@ -1129,7 +1136,14 @@ fn listing_written(result: Result<Option<Receipt>, CommandError>, surface: Surfa
 /// in one batch attempt, as marketplace's action does. The lines are the ones the first send found;
 /// the form carries them from then on. A decline that fails stops the batch, and the page says
 /// which offers were declined.
-async fn decline(caller: &platform::api::Caller<'_>, raw: &Raw, attempt: &str, surface: Surface, failed: String) -> Done {
+async fn decline(
+    caller: &platform::api::Caller<'_>,
+    client: Option<ClientIp>,
+    raw: &Raw,
+    attempt: &str,
+    surface: Surface,
+    failed: String,
+) -> Done {
     let mut ids: Vec<String> = Vec::new();
     for id in all(raw, "bulkOfferId") {
         if !ids.contains(&id) && ids.len() < 100 {
@@ -1179,7 +1193,7 @@ async fn decline(caller: &platform::api::Caller<'_>, raw: &Raw, attempt: &str, s
     if lines.is_empty() {
         return Done::To(surface.href(Place::default()));
     }
-    submit(caller, attempt, CartWrite::sell_list_remove_lines(&lines), resend, surface, false, failed).await
+    submit(caller, client, attempt, CartWrite::sell_list_remove_lines(&lines), resend, surface, false, failed).await
 }
 
 /// Continue to seller checkout (`review-sell-list-checkout`). An account's: what the seller chose

@@ -363,6 +363,67 @@ describeDb("sweeping the measures of a Blueprint's items", () => {
       expect(publication, item).toMatchObject({ event_type: resolvedType, stream_version: 2, weight: "0.07" });
   });
 
+  it("corrects items whose form changed in events that no release read, and only those", async () => {
+    const { services } = await setup(5);
+    const profile = (form: string, unitWeightOunces: number) =>
+      services.upsertProfile({
+        profileId: `p_${form}`,
+        key: form,
+        name: form,
+        matchBlueprintId: "bp_sealed",
+        matchFieldValues: [{ fieldId: "fld_form", value: form }],
+        unitLengthInches: 5,
+        unitWidthInches: 5,
+        unitHeightInches: 3,
+        unitWeightOunces,
+        physicalFlags: ["rigid"],
+        stackBehavior: "stackable-thickness",
+        confidence: "measured",
+      });
+    await pool.query("DELETE FROM catalog_product_measure_profiles");
+    await profile("booster-pack", 0.9);
+    await profile("booster-box", 27);
+    await pool.query(
+      `INSERT INTO catalog_blueprints (blueprint_id, key, name, status, dimension_rules, canonical_dimension_order)
+       VALUES ('bp_sealed', 'sealed', 'Sealed', 'active', '[]', '[]')`,
+    );
+    await pool.query("UPDATE catalog_items SET blueprint_id = 'bp_sealed'");
+    const recordForm = (item: string, form: string) =>
+      pool.query("UPDATE catalog_items SET field_values = $2 WHERE catalog_item_id = $1", [
+        item,
+        JSON.stringify([{ fieldId: "fld_form", value: form }]),
+      ]);
+    const forms = ["sealed-product", "booster-pack", "booster-pack", "booster-box", "sealed-product"];
+    for (const [index, form] of forms.entries()) await recordForm(`cat_000${index + 1}`, form);
+    // What the reaction published when each item was published.
+    for (let item = 1; item <= 5; item += 1) await services.resolveCatalogItemMeasures(`cat_000${item}`, context);
+
+    // Corrected afterwards, and nothing published for it: recorded late, from pack to box, and a pack that is several.
+    await recordForm("cat_0001", "booster-box");
+    await recordForm("cat_0002", "booster-box");
+    await recordForm("cat_0003", "sealed-product");
+    await expect(services.sweepProductMeasures(context)).resolves.toEqual({
+      checked: 5,
+      resolved: 3,
+      failed: 0,
+      lastError: null,
+    });
+
+    const newest = [...(await newestPublications()).values()].map(({ item, stream_version, weight }) => [
+      item,
+      stream_version,
+      weight,
+    ]);
+    expect(newest).toEqual([
+      ["cat_0001", 2, "27"],
+      ["cat_0002", 2, "27"],
+      ["cat_0003", 2, null],
+      ["cat_0004", 1, "27"],
+      ["cat_0005", 1, null],
+    ]);
+    await expect(services.sweepProductMeasures(context)).resolves.toMatchObject({ checked: 0 });
+  });
+
   it("publishes again when only the precedence decides that another profile matches first", async () => {
     const { services } = await setup(3);
     await pool.query(
