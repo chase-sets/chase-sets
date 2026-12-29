@@ -1574,20 +1574,15 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
           );
         });
 
-        /** Checks a file and stores each row's grader and number with it, as a later release does. */
         async function checkCards(
           inventory: Inventory,
           rows: Parameters<typeof slabs>[0],
           mode: "add" | "replace" = "add",
           grader = "PSA",
         ) {
-          const checked = await checkFile(inventory, "ebay-csv", slabs(rows), mode);
+          const csvText = slabs(rows).replaceAll(",PSA,", `,${grader},`);
+          const checked = await checkFile(inventory, "ebay-csv", csvText, mode);
           expect(checked.rows.map((row) => row.validation_errors)).toEqual(rows.map(() => []));
-          for (const [index, [, , certificate]] of rows.entries())
-            await pools.inventory.query(
-              "UPDATE inventory_import_batch_rows SET raw_row = raw_row || $2::jsonb WHERE row_id = $1",
-              [checked.rows[index]!.row_id, JSON.stringify({ ebayGrader: grader, ebayCertificate: certificate })],
-            );
           return checked.batch_id;
         }
         const cards = async () =>
@@ -1669,10 +1664,17 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
 
         it("MEASURE queries a row", async () => {
           let queries = 0;
-          const counted = countQueries(pools.inventory, () => { queries += 1; });
+          const counted = countQueries(pools.inventory, () => {
+            queries += 1;
+          });
           const inventory = createInventoryServices(counted);
-          await pools.inventory.query("INSERT INTO inventory_catalog_items (catalog_item_id, status) SELECT 'cat_m' || n, 'active' FROM generate_series(1,9) n");
-          await pools.inventory.query("INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id, selected_options) SELECT 'ebay', 'listing:' || n, 'cat_slab', $1::jsonb FROM generate_series(5,9) n", [JSON.stringify(options)]);
+          await pools.inventory.query(
+            "INSERT INTO inventory_catalog_items (catalog_item_id, status) SELECT 'cat_m' || n, 'active' FROM generate_series(1,9) n",
+          );
+          await pools.inventory.query(
+            "INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id, selected_options) SELECT 'ebay', 'listing:' || n, 'cat_slab', $1::jsonb FROM generate_series(5,9) n",
+            [JSON.stringify(options)],
+          );
           const run = async (name: string, batch: (n: number) => Promise<string>) => {
             const used: number[] = [];
             for (const n of [1, 3]) {
@@ -1686,11 +1688,37 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
             console.log("MEASURED", name, "per row", (used[1]! - used[0]!) / 2, "from", used.join(" and "));
           };
           const plain = (from: number) => async (n: number) =>
-            (await checkFile(inventory, "native-csv", ["catalogItemId,totalQuantity", ...Array.from({ length: n }, (_, i) => "cat_m" + (from + n + i) + ",1")].join("\n"), "add")).batch_id;
+            (
+              await checkFile(
+                inventory,
+                "native-csv",
+                [
+                  "catalogItemId,totalQuantity",
+                  ...Array.from({ length: n }, (_, i) => "cat_m" + (from + n + i) + ",1"),
+                ].join("\n"),
+                "add",
+              )
+            ).batch_id;
           await run("new ungraded item", plain(0));
           await run("raise of an item", plain(0));
-          await run("slab without a stored number", async (n) => (await checkFile(inventory, "ebay-csv", slabs(Array.from({ length: n }, (_, i) => [n + i, 1, "77" + n + i] as const)), "add")).batch_id);
-          await run("slab with a stored number", (n) => checkCards(inventory, Array.from({ length: n }, (_, i) => [n + i, 1, "88" + n + i] as const)));
+          await run(
+            "slab without a stored number",
+            async (n) =>
+              (
+                await checkFile(
+                  inventory,
+                  "ebay-csv",
+                  slabs(Array.from({ length: n }, (_, i) => [n + i, 1, "77" + n + i] as const)),
+                  "add",
+                )
+              ).batch_id,
+          );
+          await run("slab with a stored number", (n) =>
+            checkCards(
+              inventory,
+              Array.from({ length: n }, (_, i) => [n + i, 1, "88" + n + i] as const),
+            ),
+          );
         });
 
         it("keeps no number when the file names another grading company than the card's options", async () => {
@@ -1698,6 +1726,17 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
           await importChecked(inventory, await checkCards(inventory, [[1, 1, "11111111"]], "add", "CGC Cards"));
           expect(await cards()).toEqual([["PSA", null, 1]]);
           expect((await pools.inventory.query("SELECT 1 FROM inventory_certificate_holders")).rows).toEqual([]);
+        });
+
+        it("imports a row an earlier release stored without its number, as that release would", async () => {
+          const inventory = createInventoryServices(pools.inventory);
+          const batchId = await checkCards(inventory, [[1, 1, "11111111"]]);
+          await pools.inventory.query(
+            "UPDATE inventory_import_batch_rows SET raw_row = raw_row - 'ebayGrader' - 'ebayCertificate' WHERE batch_id = $1",
+            [batchId],
+          );
+          await importChecked(inventory, batchId);
+          expect(await cards()).toEqual([["PSA", null, 1]]);
         });
 
         it("leaves one item when an import and a card added by hand run at the same moment", async () => {
@@ -1729,14 +1768,8 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
 
         it("gives a Replace row's card an item of its own instead of restocking one that kept no number", async () => {
           const inventory = createInventoryServices(pools.inventory);
-          await importChecked(
-            inventory,
-            (await checkFile(inventory, "ebay-csv", slabs([[1, 1, "11111111"]]))).batch_id,
-          );
-          await importChecked(
-            inventory,
-            (await checkFile(inventory, "ebay-csv", slabs([[1, 0, "11111111"]]))).batch_id,
-          );
+          await importChecked(inventory, await checkCards(inventory, [[1, 1, ""]], "replace"));
+          await importChecked(inventory, await checkCards(inventory, [[1, 0, ""]], "replace"));
           expect(await cards()).toEqual([["PSA", null, 0]]);
           for (const upload of ["first", "second"]) {
             await importChecked(inventory, await checkCards(inventory, [[2, 1, "22222222"]], "replace"));

@@ -495,7 +495,8 @@ Limits:
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
 - A certificate that an item in stock already has is refused, however that item was added. An item from
-  an imported file has no certificate number, so it is never recognised.
+  a file imported before the import kept certificate numbers has none, so it is never recognised. The
+  same goes for a row whose grader was not the grading company of the item's options.
 - A graded card that was sold here is offered again when its eBay listing is still there. The listing it
   was first added from adds nothing: the page says the card is an item with none in stock and links to
   it, so the seller can raise that item's quantity instead.
