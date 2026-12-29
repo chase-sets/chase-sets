@@ -395,6 +395,7 @@ const web = (accountId: string | null = null, own: object = {}): Channel => ({
 });
 const phone = (kind: "sms" | "rcs"): Channel => ({ channel: kind, to: { phoneNumber: "+15555550100" } });
 const push: Channel = { channel: "push", recipient: { userId: "usr_push" } };
+const pushAsWeb: Channel = { ...push, channel: "web" };
 
 const config = configuration();
 it.skipIf(!config)(
@@ -459,7 +460,8 @@ it.skipIf(!config)(
             templateVersion: 1,
             locale: "en",
             templateData: {},
-            channels,
+            // The outbox refuses push, so a push delivery is queued as web and renamed below.
+            channels: channels.map((entry) => (entry === push ? pushAsWeb : entry)),
             idempotencyKey: key,
             correlationId: "trace_" + key,
             actor: { userId: null, accountId: null },
@@ -474,11 +476,15 @@ it.skipIf(!config)(
           ...(options.attempts ? { maxAttempts: options.attempts } : {}),
           ...(options.available ? { availableAt: options.available.toISOString() } : {}),
         } as unknown as EnqueueNotificationInput;
-        for (const side of options.sides ?? sides)
-          await createPostgresNotificationOutbox({
-            db: side[options.target ?? "ordering"],
-            now: () => at,
-          }).enqueueNotification(input);
+        for (const side of options.sides ?? sides) {
+          const db = side[options.target ?? "ordering"];
+          await createPostgresNotificationOutbox({ db, now: () => at }).enqueueNotification(input);
+          await db.query(
+            `UPDATE notification_outbox SET channel='push', channel_json=$2, message_json=replace(message_json,$1,$2),
+               delivery_id=replace(delivery_id,':web:',':push:') WHERE channel_json=$1`,
+            [JSON.stringify(pushAsWeb), JSON.stringify(push)],
+          );
+        }
       };
       const change = async (sql: string, values: unknown[] = [], target: Target = "ordering", of = sides) => {
         for (const side of of) await side[target].query("UPDATE notification_outbox SET " + sql, values);
