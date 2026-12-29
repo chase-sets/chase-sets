@@ -5236,10 +5236,8 @@ async fn what_redraws_part_of_a_page_writes_its_times_in_the_pages_zone() {
     assert!(html.contains("payment-content") && shown.contains("M CDT") && !shown.contains("M UTC"), "{html}");
     // An item's stream: the browser's zone, or the one its page was drawn in before the browser said.
     let page = "/items/charizard?book=sales&range=1y&dimension.dim_form=chc_raw";
-    let stream = |html: &str| {
-        let src = html.split(r#"<corten-live src=""#).nth(1).and_then(|s| s.split('"').next()).expect("the item's stream");
-        src.replace("&amp;", "&")
-    };
+    // Without what the page drew, which a page in another zone drew differently.
+    let stream = |html: &str| live_src(html).split_once("&drawn=").expect("what the page drew").0.to_owned();
     let (_, _, html) = pilot.send(get(page, None)).await;
     let live = stream(&html).strip_suffix("&clock=UTC").expect("a page in UTC says so").to_owned();
     let (_, _, html) = pilot.send(get_in(page, "shopper", "America/Chicago")).await;
@@ -9877,16 +9875,15 @@ async fn the_sales_tab_asks_for_a_product_and_says_when_its_history_cannot_be_re
 async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resumes() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/items/charizard?market=sell&book=sales", None)).await;
-    assert!(
-        html.contains(r#"<corten-live src="/items/cat_charizard/live?market=sell&amp;book=sales&amp;clock=UTC"></corten-live>"#),
-        "{html}"
-    );
+    let of_page = live_src(&html);
+    let (address, drawn) = of_page.split_once("&drawn=").expect("what the page drew");
+    assert_eq!(address, "/items/cat_charizard/live?market=sell&book=sales&clock=UTC");
     let mut first = get("/items/cat_charizard/live?market=sell&book=sales", None);
     first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:40000".parse().unwrap()));
     let events = pilot.events(first, 2).await;
     // One read as the stream opens, for a change since the page was drawn, and one for the change.
     assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
-    let (_, _, data) = &events[1];
+    let (_, _, data) = &events[0];
     // The summary, the book (on the Sales tab, its history read again) and the dock, by their ids;
     // not the rail or the options.
     for id in [r#"id="market-summary""#, r#"id="market-book-section""#, r#"id="item-dock""#] {
@@ -9894,6 +9891,8 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
     }
     assert!(!data.contains(r#"id="rail-title""#) && !data.contains(r#"id="select-options""#), "{data}");
     assert!(data.contains("Best offer") && data.contains(r#"aria-current="page">Sales</a>"#), "{data}");
+    // The change left them as they were, so there is nothing to draw, only the cursor to go on from.
+    assert_eq!(events[1].2, "");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     let streams: Vec<_> = calls.iter().filter(|c| c.path.starts_with("/api/realtime/")).collect();
     assert_eq!(streams.len(), 1);
@@ -9919,6 +9918,15 @@ async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resum
         .map(|c| c.path.clone())
         .collect();
     assert_eq!(streams[1], "/api/realtime/public/events?topic=item%3Acat_charizard&cursor=c2");
+    // The page's own stream names what the page drew. An opening that reads the same draws nothing, or it
+    // would replace the link the user has just moved to.
+    let same = pilot.events(get(&of_page, None), 1).await;
+    assert_eq!((same[0].1.as_str(), same[0].2.as_str()), ("c1", ""), "nothing changed since the page");
+    // One that reads another market than the page drew draws that part, and leaves the others.
+    let (_, others) = drawn.split_once('-').unwrap();
+    let stale = pilot.events(get(&format!("{address}&drawn=0011223344556677-{others}"), None), 1).await;
+    assert!(stale[0].2.contains(r#"id="market-summary""#), "{stale:?}");
+    assert!(!stale[0].2.contains(r#"id="market-book-section""#) && !stale[0].2.contains(r#"id="item-dock""#), "{stale:?}");
 }
 
 #[tokio::test]
@@ -11477,11 +11485,11 @@ async fn a_change_to_a_listing_draws_its_header_purchase_and_seller_again_and_no
     let events = pilot.events(get("/listings/psa-8/live/lst_psa_8", None), 2).await;
     assert_eq!(events.iter().map(|(e, c, _)| (e.as_str(), c.as_str())).collect::<Vec<_>>(), [("patch", "c1"), ("patch", "c2")]);
     for (_, cursor, data) in &events {
-        // Its header holds the photos, which are left alone while they are the same.
-        assert_eq!(data.contains(r#"id="listing-head""#), cursor == "c1", "{cursor}: {data}");
-        for id in [r#"id="listing-buy""#, r#"id="listing-seller""#] {
-            assert!(data.contains(id), "{cursor} {id}: {data}");
+        // Its header holds the photos. It and the seller's card are left alone while they are the same.
+        for id in [r#"id="listing-head""#, r#"id="listing-seller""#] {
+            assert_eq!(data.contains(id), cursor == "c1", "{cursor} {id}: {data}");
         }
+        assert!(data.contains(r#"id="listing-buy""#), "{cursor}: {data}");
         let form = r#"<form method="post" action="/listings/psa-8/buy">"#;
         assert!(data.contains(form) && data.contains("$749.00"), "{cursor}: {data}");
         assert!(!data.contains(r#"name="reason""#), "{cursor}: the report form keeps what was typed: {data}");
@@ -43784,12 +43792,16 @@ fn live_src(html: &str) -> String {
 #[test]
 fn duplicate_market_updates_preserve_inspection_but_never_hide_a_recovery_or_removal() {
     let mut redraw = crate::items::MarketRedraw::default();
-    let parts = |gallery: &str| (gallery.to_owned(), " controls".to_owned());
-    assert_eq!(redraw.parts(false, parts("unavailable")), "unavailable controls");
-    assert_eq!(redraw.parts(false, parts("front and back")), "front and back controls");
-    assert_eq!(redraw.parts(false, parts("front and back")), " controls");
-    assert_eq!(redraw.parts(false, parts("front only")), "front only controls");
-    assert_eq!(redraw.parts(true, parts("front only")), "front only controls");
+    let parts = |book: &str, photos: &str| crate::items::MarketParts {
+        kept: vec![format!("[{book}]"), format!("[{photos}]")],
+        fresh: "[form]".to_owned(),
+    };
+    assert_eq!(redraw.parts(false, parts("$5", "unavailable")), "[$5][unavailable][form]");
+    assert_eq!(redraw.parts(false, parts("$5", "front and back")), "[front and back][form]");
+    assert_eq!(redraw.parts(false, parts("$5", "front and back")), "[form]");
+    assert_eq!(redraw.parts(false, parts("$6", "front and back")), "[$6][form]");
+    assert_eq!(redraw.parts(false, parts("$6", "front only")), "[front only][form]");
+    assert_eq!(redraw.parts(true, parts("$6", "front only")), "[$6][front only][form]");
 }
 
 #[tokio::test]
@@ -43858,7 +43870,7 @@ async fn item_evidence_is_opt_in_and_patches_without_replacing_the_purchase_form
     let of_page = live_src(&chosen);
     assert!(of_page.contains("&drawn="), "{of_page}");
     let live = pilot.events(get(&of_page, None), 1).await;
-    assert!(!live[0].2.contains(photos) && live[0].2.contains(r#"id="item-dock""#), "the page has them: {}", live[0].2);
+    assert_eq!(live[0].2, "", "the page has them");
     let (_, _, stale) = pilot.send(get("/items/charizard?listing=lst_missing", None)).await;
     assert!(!stale.contains("IF-70214") && !stale.contains("seller-gallery"));
     for (action, intent) in [("cart", "add-listing"), ("buy", "buy-now")] {

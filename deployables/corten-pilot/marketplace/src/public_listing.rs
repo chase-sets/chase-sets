@@ -126,7 +126,10 @@ pub(crate) async fn live(
                         listing.listing.load_evidence(&caller).await;
                         (views::listing_live_parts(t, p, &listing), false)
                     }
-                    Ok(_) => ((String::new(), views::ListingGone { t }.to_html()), true),
+                    Ok(_) => {
+                        let fresh = views::ListingGone { t }.to_html();
+                        (crate::items::MarketParts { fresh, ..Default::default() }, true)
+                    }
                     Err(error) => {
                         tracing::warn!("the listing's read for a change failed: {error}");
                         return None;

@@ -43,7 +43,8 @@ use crate::{
     clock::Clock,
     email_verification::{self, Purpose},
     items::{
-        Address, Book, History, ItemScreen, ListingSetup, Market, MarketRedraw, OptionMarket, Picks, Range, active_dimensions,
+        Address, Book, History, ItemScreen, ListingSetup, Market, MarketParts, MarketRedraw, OptionMarket, Picks, Range,
+        active_dimensions,
         available, normalize, option_label, ordered_options,
     },
     listing::{self, ListFields},
@@ -425,7 +426,7 @@ pub fn ItemDetail<'a>(
         t.page_image_alt(crate::text::item_msg::PageImageAlt { title: &item.title, index: 1 }).to_string()
     };
     let live = clock.keep(url::ItemLive { id: &item.catalog_item_id, state: address.clone() }.href());
-    let live = MarketRedraw::keep(live, &item_gallery(screen, address, slug));
+    let live = MarketRedraw::keep(&live, &item_live_parts(clock, t, screen, address, slug).kept);
     html! {
         <nav class={Crumbs} aria-label="Breadcrumb">
             <ol>
@@ -522,27 +523,19 @@ pub fn ItemDetail<'a>(
     }
 }
 
-/// The chosen listing's photos, nothing without one.
-fn item_gallery(screen: &ItemScreen, address: &Address, slug: &str) -> String {
-    html! {
-        if address.market == Market::Buy && address.listing.is_some() {
-            <SelectedEvidence screen={screen} address={address} slug={slug} />
-        }
-    }
-    .to_html()
-}
-
 /// The parts of the page `<corten-live>` draws again on a change to the item: the market
-/// summary, selected seller evidence, market book and mobile dock. Don't replace purchase drafts.
-pub fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> (String, String) {
-    let gallery = item_gallery(screen, address, slug);
-    let controls = html! {
-        <MarketSummary t={t} screen={screen} />
-        <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} />
-        <Dock t={t} screen={screen} address={address} slug={slug} />
+/// summary, market book, mobile dock and selected seller evidence. Don't replace purchase drafts.
+pub(crate) fn item_live_parts(clock: Clock, t: ItemMsg, screen: &ItemScreen, address: &Address, slug: &str) -> MarketParts {
+    let mut kept = vec![
+        html! { <MarketSummary t={t} screen={screen} /> }.to_html(),
+        html! { <MarketBook t={t} clock={clock} screen={screen} address={address} slug={slug} /> }.to_html(),
+        html! { <Dock t={t} screen={screen} address={address} slug={slug} /> }.to_html(),
+    ];
+    // The chosen listing's photos.
+    if address.market == Market::Buy && address.listing.is_some() {
+        kept.push(html! { <SelectedEvidence screen={screen} address={address} slug={slug} /> }.to_html());
     }
-    .to_html();
-    (gallery, controls)
+    MarketParts { kept, fresh: String::new() }
 }
 
 #[component(css = ItemDetail)]

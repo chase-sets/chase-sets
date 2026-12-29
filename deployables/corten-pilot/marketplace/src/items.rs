@@ -1341,55 +1341,68 @@ impl Viewing {
     }
 }
 
-/// Don't interrupt photo inspection on an identical replay. A batch cursor alone
-/// doesn't identify the content: another projection or a previously failed read
-/// may now supply a different result. Keep only a digest, not a page per stream.
+/// What a page's live stream draws again.
 #[derive(Default)]
-pub(crate) struct MarketRedraw {
-    previous: Option<String>,
+pub(crate) struct MarketParts {
+    /// Each part that is sent only when it differs from the one sent before it, always in the same order.
+    pub kept: Vec<String>,
+    /// Sent each time: a form with its own submit key, which never reads the same twice.
+    pub fresh: String,
 }
 
-/// The query field that says which photos a page drew to its live stream ([`MarketRedraw::keep`]).
+/// Leave a part alone while it stays the same: a redraw replaces the photo or the link the user is on.
+/// A batch cursor alone doesn't identify the content: another projection or a previously failed read
+/// may now supply a different result. Keep only digests, not a page per stream.
+#[derive(Default)]
+pub(crate) struct MarketRedraw {
+    previous: Vec<String>,
+}
+
+/// The query field that says which parts a page drew to its live stream ([`MarketRedraw::keep`]).
 const DRAWN: &str = "drawn";
 
 impl MarketRedraw {
-    fn digest(gallery: &str) -> String {
+    fn digest(part: &str) -> String {
         use sha2::{Digest, Sha256};
-        Sha256::digest(gallery.as_bytes()).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
+        Sha256::digest(part.as_bytes()).iter().take(8).map(|byte| format!("{byte:02x}")).collect()
     }
 
-    /// The address of a page's stream, with a digest of the `gallery` it drew. The stream's opening reads the
-    /// page's record again, and a buyer may be looking at a photo by then.
-    pub(crate) fn keep(href: String, gallery: &str) -> String {
-        if gallery.is_empty() {
-            return href;
-        }
+    /// The address of a page's stream, with a digest of each part it `kept`. The stream's opening reads the
+    /// page's record again, and by then the user may be looking at a photo or using a link in one of them.
+    pub(crate) fn keep(href: &str, kept: &[String]) -> String {
         let join = if href.contains('?') { '&' } else { '?' };
-        format!("{href}{join}{DRAWN}={}", Self::digest(gallery))
+        let digests: Vec<_> = kept.iter().map(|part| Self::digest(part)).collect();
+        format!("{href}{join}{DRAWN}={}", digests.join("-"))
     }
 
-    /// A stream's: a new one goes on from the photos its page drew. A resumed one may follow others that
+    /// A stream's: a new one goes on from the parts its page drew. A resumed one may follow others that
     /// were sent since, so it starts from none.
     pub(crate) fn of_stream(req: &Req, since: &corten::LiveSince) -> Self {
         let address = platform::session::Appearance::return_to(req);
         let drawn = || {
             let (_, query) = address.split_once('?')?;
-            query.split('&').find_map(|field| field.strip_prefix(DRAWN)?.strip_prefix('=')).map(str::to_owned)
+            let digests = query.split('&').find_map(|field| field.strip_prefix(DRAWN)?.strip_prefix('='))?;
+            Some(digests.split('-').map(str::to_owned).collect())
         };
-        Self { previous: if since.0.is_none() { drawn() } else { None } }
+        Self { previous: if since.0.is_none() { drawn().unwrap_or_default() } else { Vec::new() } }
     }
 
-    pub(crate) fn parts(&mut self, sync: bool, (mut gallery, controls): (String, String)) -> String {
-        let key = Self::digest(&gallery);
-        let same = self.previous.replace(key.clone()) == Some(key);
-        if same && !sync {
-            return controls;
+    /// The parts to send: all of them after a `sync`, else those that differ and the fresh ones.
+    pub(crate) fn parts(&mut self, sync: bool, parts: MarketParts) -> String {
+        let digests: Vec<_> = parts.kept.iter().map(|part| Self::digest(part)).collect();
+        let previous = std::mem::replace(&mut self.previous, digests);
+        let mut html = String::new();
+        for (at, part) in parts.kept.iter().enumerate() {
+            if sync || previous.get(at) != self.previous.get(at) {
+                html.push_str(part);
+            }
         }
-        gallery.push_str(&controls);
-        gallery
+        html.push_str(&parts.fresh);
+        html
     }
 
-    pub(crate) fn fragment(&mut self, cursor: Option<String>, sync: bool, parts: (String, String)) -> corten::Fragment {
+    /// A fragment with nothing to draw still carries its cursor, so a reconnect goes on from there.
+    pub(crate) fn fragment(&mut self, cursor: Option<String>, sync: bool, parts: MarketParts) -> corten::Fragment {
         let fragment = corten::Fragment::new(self.parts(sync || cursor.is_none(), parts));
         match cursor {
             Some(cursor) => fragment.cursor(cursor),
