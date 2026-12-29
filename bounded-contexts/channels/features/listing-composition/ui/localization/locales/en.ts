@@ -3,7 +3,7 @@ export const listingCompositionEnglishTranslations = {
   "channels.publication.title": "Channel sync",
   "channels.publication.description": "Choose what Chase Sets keeps up to date on each sales channel.",
   "channels.publication.connections": "Your channels",
-  "channels.publication.loading": "Saving your change…",
+  "channels.publication.loading": "Your change is saved. This page will show it in a moment.",
   "channels.publication.forbidden.title": "Channel sync access required",
   "channels.publication.forbidden.description": "Your account does not have permission to view channel sync settings.",
   "channels.publication.error.title": "Your change was not saved",

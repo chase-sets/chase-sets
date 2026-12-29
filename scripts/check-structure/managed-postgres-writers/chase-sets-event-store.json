@@ -6,10 +6,18 @@
   "consumers": {
     "examples/event_store_parity.rs": "c06b172ca6bd9f239f3e3da51aa590d204062e42c061afcd50e194ad9f50d3f5",
     "src/id.rs": "c36f060419bab83e9a77067de44b3b4478c57bfa349fde3470cdd70212a49da4",
+<<<<<<< HEAD
     "src/incumbent_tests.rs": "d57ede557f00e7ed1fcfe5b24e8a9b92f608aa1d38bef8ff23af2017f77f9744",
     "src/lib.rs": "f322765eeecabdd8e6fc2a61d6e92ce2c9741a247ce431593daa7dbbb32823ad",
     "src/pool.rs": "9c65cdbcf035c74cc2386e2cb1127feb459abe332f7e8e263cda83a820ccc2b0",
     "src/store.rs": "fa5036646a409cf0a4ed68e0fc60ad4dc73cd7217600d816b07e8ca94b457000",
     "src/wakes.rs": "46745e406567c488c04efe798e90c767cdf9ec9f4b66ae7ebb91d79d1d6b3e72"
+=======
+    "src/incumbent_tests.rs": "0e15839760359575944e4877ef53228273dc481aa6182dad377b61d24aaa3f3f",
+    "src/lib.rs": "7daff84285d661dff2fef3a9527faf66654905965e9b6ae95f88e9adc6289553",
+    "src/pool.rs": "dbc8fc01872acabbac608fa35e38eaf189d5240fa0824fe95500ec6bcffc9b1a",
+    "src/store.rs": "e7ecb177a474ab4d8b7ed9bc671e3a92dd262d098e54c7e51048285503129ac8",
+    "src/wakes.rs": "7833f39129274a697b27a5ece9478d50a8f09dbcdf31d3f207b6d6d78d8a322f"
+>>>>>>> origin/main
   }
 }

@@ -49,7 +49,9 @@
     "bps_hint": "In hundredths of a percent: 100 is 1%.",
     "utc_hint": "In UTC, like the other dates on this page.",
     "until_hint": "In UTC. Leave blank for no end.",
-    "start_from_account": "Start over from this account's fees"
+    "start_from_account": "Start over from this account's fees",
+    "history_created": "Created",
+    "history_revised": "Revised"
   },
   "error": {
     "brand": "Chase Sets Admin",
@@ -91,6 +93,7 @@
     "image_urls_other": "{count} image URLs",
     "references_one": "{count} reference",
     "references_other": "{count} references",
+    "item_new_about": "Next, you choose a blueprint and fill in its details, such as a card's name, number and set. The item's name comes from those details.",
     "choose_blueprint": "Choose a blueprint",
     "choose_category": "Choose a category",
     "choose_component": "Choose a component",

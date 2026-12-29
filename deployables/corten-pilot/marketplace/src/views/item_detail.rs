@@ -1368,6 +1368,8 @@ fn Rail<'a>(
     let title = match (listing, offer) {
         _ if watch => t.route_watch(),
         (Some(_), _) if screen.listing_explicit => t.page_selected_listing(),
+        // The first of listings whose sellers are all at capacity: none of them is available.
+        (Some(l), _) if l.seller_at_capacity => p.item_buy_title(),
         (Some(_), _) => t.route_best_available_listing(),
         (_, Some(_)) if screen.offer_explicit => t.route_selected_offer_heading(),
         (_, Some(_)) => t.route_best_offer_heading(),

@@ -146,7 +146,9 @@ For the routes this host owns:
 1. Answers carry `Cache-Control: private, no-cache`, unless the route says otherwise of its own, and Corten's
    security headers.
 2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
-   it may still take effect.
+   it may still take effect. A read ends there, as it does when its caller leaves, but a statement the
+   database is working on keeps its connection until it is done. A host that is told to stop does not
+   wait for it.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
 4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 

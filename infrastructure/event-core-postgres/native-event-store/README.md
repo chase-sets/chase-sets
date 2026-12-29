@@ -13,6 +13,13 @@ What a caller has to know:
    caller may try again only if its command recognizes its own events.
 2. A refusal carries the SQLSTATE and never the server's text, which can quote a value.
 3. A gap in a stream's versions fails the read, as `readCompleteStream` does.
+4. A session may be dropped in the middle of a statement. PostgreSQL works on that statement to its
+   end, and until then the connection counts among the pool's, as a query does in the TypeScript
+   pool. Nothing is cancelled and the pool sets no limit on a statement.
+5. A server that is gone without closing its connections, as in a failover, is noticed after about a
+   minute without an answer to TCP's own probes. Their slots are free then, and a statement in
+   progress ends as `Lost`. A slow statement on a server that is up is not affected. Behind a pooler
+   the probes reach the pooler only.
 
 Not here, because no native API route needs it yet: a time of occurrence other than now, owner
 predicates, configuration grants, request terminals, snapshots and projections applied inside the
