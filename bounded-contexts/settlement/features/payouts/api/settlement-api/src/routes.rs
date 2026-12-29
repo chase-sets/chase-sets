@@ -4,13 +4,16 @@
 use crate::{
     NAME, Stop,
     adjustments::{self, Asked},
-    holds, milliseconds, operations, page, payouts, readiness, reconciliation, status, wallet,
+    holds, milliseconds, operations, page, payouts,
+    policies::{self, Policy},
+    readiness, reconciliation, status, wallet,
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page, Projection,
     Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{Pool, now};
+use chase_sets_policy_documents::{self as documents, reads};
 use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
@@ -36,6 +39,10 @@ const REPORT: &str = "/api/settlement/wallet-adjustments/reconciliation";
 const SUMMARY: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/summary";
 const OF_ACCOUNT: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/adjustments";
 const LEDGER: &str = "/api/settlement/wallet-adjustments/accounts/{accountId}/ledger";
+const CLEARANCES: &str = "/api/settlement/clearance-policy";
+const CLEARANCE: &str = "/api/settlement/clearance-policy/{id}";
+const BOUNDS: &str = "/api/settlement/payout-bounds-policy";
+const BOUND: &str = "/api/settlement/payout-bounds-policy/{id}";
 
 /// Opens an operator's reads, and every account's payouts in them.
 const EVERY_ACCOUNT: &str = "payouts.platform.view";
@@ -43,16 +50,33 @@ const EVERY_ACCOUNT: &str = "payouts.platform.view";
 const PAYOUT_PAGES: Waits = Waits::On(&["settlement-payout-projection"]);
 const READINESS_PAGES: Waits = Waits::On(&["settlement-payout-readiness-projection"]);
 
+const REFUSALS: Refusals = Refusals {
+    signed_out: Some("Authentication required."),
+    forbidden: Some("Forbidden."),
+};
+
 const fn read(path: &'static str, access: Access, waits: Waits) -> Rule {
     Rule {
         method: Method::GET,
         path,
         access,
-        refusals: Refusals {
-            signed_out: Some("Authentication required."),
-            forbidden: Some("Forbidden."),
-        },
+        refusals: REFUSALS,
         waits,
+    }
+}
+
+const fn of_policy(path: &'static str) -> Rule {
+    read(path, Access::Permission(EVERY_ACCOUNT), Waits::All)
+}
+
+/// A change looks at what is there, and waits for nothing.
+const fn set(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission("payouts.manage"),
+        refusals: REFUSALS,
+        waits: Waits::None,
     }
 }
 
@@ -125,6 +149,14 @@ pub static CONTEXT: Context = Context {
             of_adjustments(SUMMARY),
             of_adjustments(OF_ACCOUNT),
             of_adjustments(LEDGER),
+            of_policy(CLEARANCES),
+            of_policy(CLEARANCE),
+            set(Method::POST, CLEARANCES),
+            set(Method::PUT, CLEARANCE),
+            of_policy(BOUNDS),
+            of_policy(BOUND),
+            set(Method::POST, BOUNDS),
+            set(Method::PUT, BOUND),
         ],
         // It asks Stripe for the platform's balance.
         relayed: &[Relayed {
@@ -253,6 +285,28 @@ impl Routes {
     }
 }
 
+impl Routes {
+    /// What a policy is, one document of it, or a change to either.
+    async fn policy(&self, policy: Policy, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let db = &self.settlement;
+        let id = rule.path.ends_with("/{id}").then(|| call.params.get("id"));
+        if rule.method == Method::GET {
+            return match id {
+                None => reads::current(db, policy).await,
+                Some(id) => reads::document(db, policy, id, policies::NOT_FOUND).await,
+            };
+        }
+        let maker =
+            documents::Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let body = match documents::body::read(call.body).await? {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        let made = policies::change(db, policy, id, &body, &maker).await;
+        made.or_else(documents::Stop::answer)
+    }
+}
+
 fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
 }
@@ -260,6 +314,14 @@ fn unhandled() -> Failed {
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
         Box::pin(async move {
+            let policy = match rule.path {
+                CLEARANCES | CLEARANCE => Some(Policy::Clearance),
+                BOUNDS | BOUND => Some(Policy::Bounds),
+                _ => None,
+            };
+            if let Some(policy) = policy {
+                return self.policy(policy, rule, call).await;
+            }
             match self.handle(rule, call).await {
                 Ok(told) => Ok(Answer::ok(told)),
                 Err(Stop::Refused(refused)) => Ok(refused),
@@ -283,6 +345,16 @@ mod tests {
         query: &str,
         permissions: &[&'static str],
     ) -> Result<Answer, Failed> {
+        asked(rule, path, query, permissions, r#"{"maximumAmount":"5"}"#).await
+    }
+
+    async fn asked(
+        rule: &'static Rule,
+        path: &str,
+        query: &str,
+        permissions: &[&'static str],
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -305,7 +377,7 @@ mod tests {
             params: rule.params(path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -333,6 +405,24 @@ mod tests {
             let told = answered(rule, &filled(rule), "", &[EVERY_ACCOUNT]).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             assert!(told.is_err(), "{}", rule.path);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_policy_is_not_set_by_a_body_nobody_can_read() {
+        let changes = CONTEXT.mount.rules.iter();
+        for rule in changes.filter(|rule| rule.method != Method::GET) {
+            let path = filled(rule);
+            assert!(asked(rule, &path, "", &[], "{").await.is_err());
+            let refused = asked(rule, &path, "", &[], "null").await.unwrap();
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
+            // The proof has its own way to be changed, and nothing is asked of the database for it.
+            let proof = rule.path.replace("{id}", policies::PROOF);
+            let told = asked(rule, &proof, "", &[], r#"{"maximumAmount":"5"}"#).await;
+            if rule.method == Method::PUT {
+                let told = told.unwrap();
+                assert_eq!(told.body["error"]["message"], policies::OF_PROOF);
+            }
         }
     }
 

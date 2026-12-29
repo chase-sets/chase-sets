@@ -2,6 +2,7 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/settlement-reads");
 const changes = () => import("./native-parity/settlement-changes");
+const policies = () => import("./native-parity/settlement-policies");
 
 describeParity(
   "the native host answers for Settlement",
@@ -18,7 +19,17 @@ describeParity(
     "quick amounts": async () => (await changes()).quickAmounts,
     "money added by card": async () => (await changes()).addedFunds,
     "reads after a write": async () => (await changes()).readAfterWrite,
+    "the policies as they are set": async () => (await policies()).told,
+    "every caller who reads a policy": async () => (await policies()).readers,
+    "what is in force": async () => (await policies()).inForce,
+    "policies that cannot be set": async () => (await policies()).refusals,
+    "every caller who sets a policy": async () => (await policies()).writers,
+    "policies the other host set": async () => (await policies()).across,
+    "policies by the wrong route": async () => (await policies()).histories,
+    "policies that somebody holds up": async () => (await policies()).heldUp,
+    "policies of hosts that die and callers who leave": async () => (await policies()).failures,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
+    "many who set at once": async () => (await policies()).races,
   },
 );

@@ -1,9 +1,11 @@
 # Settlement API
 
-Twenty-one reads of wallets, payouts and payout setup under `/api/settlement`, for the
+Twenty-one reads of wallets, payouts and payout setup under `/api/settlement`, and the two policies
+behind them with four changes, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
-tables, so requests may be split between them. Nothing here writes or asks Stripe.
+tables and write the same events, so requests may be split between them. Nothing here asks Stripe.
+`settlement:writes` in `PLATFORM_API_NATIVE_EXCEPT` hands every change back.
 
 | Route                                                      | Handler             |
 | ---------------------------------------------------------- | ------------------- |
@@ -28,8 +30,18 @@ tables, so requests may be split between them. Nothing here writes or asks Strip
 | `GET /wallet-adjustments/accounts/{accountId}/summary`     | `adjustments.rs`    |
 | `GET /wallet-adjustments/accounts/{accountId}/adjustments` | `adjustments.rs`    |
 | `GET /wallet-adjustments/accounts/{accountId}/ledger`      | `wallet.rs`         |
+| `GET` and `POST /clearance-policy`                         | `policies.rs`       |
+| `GET` and `PUT /clearance-policy/{id}`                     | `policies.rs`       |
+| `GET` and `POST /payout-bounds-policy`                     | `policies.rs`       |
+| `GET` and `PUT /payout-bounds-policy/{id}`                 | `policies.rs`       |
 
-The host relays every other request under `/api/settlement`: all writes, and these reads.
+[`native-policy-documents`](../../../../../../infrastructure/platform-policy/native-policy-documents)
+reads and stores the documents of the two policies. What they hold is checked by
+[`clearance-window-backend`](../../../wallets/read-model/clearance-window-backend) and
+[`native-payout-policy-windows`](../../read-model/native-payout-policy-windows), which also know what
+each was at launch.
+
+The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
 1. `/payouts/platform-balance-forecast` and `/money-health` ask Stripe for the platform's balance.
 2. `/provider-health` tells how the TypeScript API's own Stripe connection is set up.
@@ -38,7 +50,6 @@ The host relays every other request under `/api/settlement`: all writes, and the
 5. `/wallet/prepaid/attention` and `/wallet/prepaid/accounts/{accountId}`, which are for operators,
    and `/wallet/prepaid-funding-candidates` and `/wallet/prepaid-funding-candidates/{fundingId}`,
    which are for the account itself. Prepaid Balance is off.
-6. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
 
 ## Who may read what
 
@@ -49,7 +60,8 @@ The host relays every other request under `/api/settlement`: all writes, and the
    payouts, jobs and keys of their own account.
 3. A review hold needs `payout-review-holds.manage` or `payouts.platform.view`.
 4. Everything under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account.
-5. The provider's codes and words are for operators. An account reads why a payout failed in
+5. A policy is read with `payouts.platform.view` and changed with `payouts.manage`.
+6. The provider's codes and words are for operators. An account reads why a payout failed in
    Settlement's own words (`seller.rs`), and no description of an adjustment or of a payout that
    came back.
 
@@ -63,10 +75,14 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 2. `settlement_payout_pages`, `settlement_payout_readiness_pages`,
    `settlement_provider_idempotency_keys`, `settlement_provider_operations`,
    `settlement_reconciliation_runs` and `settlement_payout_reconciliation_jobs`.
-3. `platform_policy_documents`, for the payout bounds, and `event_store_events`, for review holds
-   and for what a wallet with money added by card can spend.
+3. `platform_policy_documents` and `platform_policy_document_history`, and `event_store_events`, for
+   review holds and for what a wallet with money added by card can spend.
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+For the changes it also needs `SELECT` on `event_store_streams`, `INSERT` on that and on
+`event_store_events`, `UPDATE` on `event_store_streams`, and `USAGE` on the sequence
+`event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -88,6 +104,28 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 9. What a wallet can spend is on its page unless it has money added by card. Then it is folded from
    all of the wallet's events, 500 at a time. TypeScript starts from the wallet's last snapshot, so
    it reads fewer events of a long history; the answer is the same.
+10. A policy without a document in force is told as it was at launch, with `fallback` for its source. Of
+    two in force the one that begins last is told, then the one revised last. It is read again for every
+    request, where the TypeScript API keeps one for up to a second.
+11. A document in force that holds no such policy is 400 `validation_failed`, as in the TypeScript, and
+    one with a value nobody can take for a text or a number is 500. `/{id}` tells a document as it is
+    stored, and only one of its own policy.
+
+Of a change to a policy:
+
+1. A `POST` makes a document, and a `PUT` changes one whole: what the body leaves out is not kept from
+   before. Days that are left out are 0 and amounts `0.00`. It holds from now where the body does not say
+   from when, and is in force unless `status` is `inactive`.
+2. The value is checked before it is stored, and stored as it was asked for: days as numbers and amounts as
+   the text that was given. A currency is not asked for; it is always `usd`.
+3. No two documents of one policy may be in force at one time, which the table is asked.
+4. A document is changed by the route of its own policy. Any other id is refused like one that does not
+   exist, but for the document of the staging proof credit, which has a refusal of its own.
+5. There is no key to send with a change, so one that is sent twice is stored twice. When another writer was
+   first, nothing is stored.
+6. Every refusal is 400 `validation_failed` with its reason. A body that is no JSON is 500, as in the
+   TypeScript, and so is one with half of a surrogate pair or with a number no double holds. A connection or
+   a commit that was lost is 500, where the TypeScript answers 400.
 
 ## Proof
 

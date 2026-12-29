@@ -6,12 +6,13 @@ pub mod body;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod instant;
+pub mod reads;
 
-use body::Window;
+use body::{Fields, Window, Words};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Row, StoreError, Stored, Trace,
-    Type, append_all, column, create_id, read_stream,
+    Type, append_all, column, create_id, now, read_stream,
 };
 use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
 use http::StatusCode;
@@ -31,6 +32,13 @@ WHERE policy_key = $1 AND status = 'active' AND ($4::text IS NULL OR document_id
     && tstzrange($2::timestamptz, COALESCE($3::timestamptz, 'infinity'::timestamptz), '[)') \
 LIMIT 1";
 
+/// What is said of a time a document may not begin or end at, where a route has no words of its own.
+const WORDS: Words = Words {
+    from: "Policy effective-from must be an ISO timestamp.",
+    until: "Policy effective-until must be an ISO timestamp.",
+    order: "Policy effective-until must be after effective-from.",
+};
+
 /// A domain error, as the API answers one.
 fn refused(message: &str) -> Answer {
     Answer::error(StatusCode::BAD_REQUEST, "validation_failed", message)
@@ -49,6 +57,11 @@ pub enum Stop {
 impl Stop {
     pub fn refused(message: &str) -> Self {
         Self::Refused(message.to_owned())
+    }
+
+    /// Of a field of a value that has to be a number: `encodePolicyValue`.
+    pub fn no_number(name: &str) -> Self {
+        Self::Refused(format!("Policy value '{name}' must be a number."))
     }
 
     /// An error answer: every refusal of these routes has one code.
@@ -353,6 +366,26 @@ pub async fn change(
         status,
         json!({ "id": made, "version": version + 1 }),
     ))
+}
+
+/// [`change`] to what a body says, whose `value` is read already: `documentCommandBody` of the routes that take
+/// the status and the times as they are given. A document is in force unless it says `inactive`, and from now on
+/// unless it says from when.
+pub async fn set(
+    db: &Pool,
+    policy: Definition,
+    id: Option<&str>,
+    body: &Value,
+    value: &Value,
+    maker: &Maker,
+) -> Result<Answer, Stop> {
+    let window = Window::read(Fields::of(body, "status")?, &now(), &WORDS)?;
+    let to = Change {
+        is_active: body.get("status").and_then(Value::as_str) != Some("inactive"),
+        window: &window,
+        value,
+    };
+    change(db, policy, id, &to, maker).await
 }
 
 /// A document is one of the policy whose route it is changed by, or there is none.

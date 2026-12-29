@@ -61,9 +61,10 @@ export function composeTypeScriptApi(urls: ContextUrls) {
     },
   });
   // As the worker does, a tail without an event for the group is saved at once.
-  const sync = async (context: PlatformApiContextName) => {
+  const sync = async (context: PlatformApiContextName, only?: readonly string[]) => {
     for (const group of runtime.projectionGroups)
-      if (group.targetContextName === context) await syncProjectionGroup(group, { settleIdleCheckpoints: true });
+      if (group.targetContextName === context && (only?.includes(group.projectionName) ?? true))
+        await syncProjectionGroup(group, { settleIdleCheckpoints: true });
   };
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }

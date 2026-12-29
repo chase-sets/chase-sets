@@ -394,7 +394,7 @@ export async function addedFunds(bench: Bench) {
   await shown({});
   await written([...begun, event("nobody-knows", {})]);
   for (const path of ["/wallet", "/account-status"])
-    await unreadable(bench, `${path}: a history nobody can read`, at(path, "recovery"));
+    await compare.same(`${path}: a history nobody can read`, 500, at(path, "recovery"));
   await forget();
   await told("no history", "0.00");
   await shown({ prepaid: "0.00" });
@@ -481,8 +481,6 @@ export async function relayed(bench: Bench) {
     ["the platform's balance for a seller", 403, at("/payouts/platform-balance-forecast", "owner")],
     ["the health of money", 200, at("/money-health", "platform admin")],
     ["the health of the provider", 200, at("/provider-health", "platform admin")],
-    ["the payout bounds", 200, at("/payout-bounds-policy", "platform admin")],
-    ["the clearance policy", 200, at("/clearance-policy", "platform admin")],
     ["a proof credit nobody asked for", 200, at(`/wallet/staging-proof-credits/${accounts.owner}`, "platform admin")],
     ["a payout looked at first", 200, at("/payouts/preview", "owner", { body: { amount: "10.00" } })],
     ["a path with a slash at its end", 404, at("/wallet/", "owner")],
@@ -498,7 +496,7 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides hold the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["settlement_wallet_pages", "account_id"],
@@ -510,7 +508,9 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["settlement_provider_operations", "operation_key"],
     ["settlement_reconciliation_runs", "reconciliation_run_id"],
     ["settlement_payout_reconciliation_jobs", "job_id"],
-    ["event_store_events", "event_id"],
+    ["platform_policy_documents", "policy_key, effective_from, updated_at, value::text, document_id"],
+    ["platform_policy_document_history", "history_id"],
+    ["event_store_events", "global_position"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "settlement");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);

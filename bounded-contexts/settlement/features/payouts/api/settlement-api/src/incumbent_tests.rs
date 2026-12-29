@@ -2,8 +2,13 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, adjustments, operations, payouts, wallet};
+use crate::{
+    CONTEXT, adjustments, operations, payouts,
+    policies::{self, Policy},
+    wallet,
+};
 use chase_sets_api_mounts::{Refusals, Waits};
+use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -35,6 +40,10 @@ const PAYOUT_SUMMARY: &str = include_str!("../../../read-model/payout-summary.ts
 const PAYOUT_OPERATIONS: &str = include_str!("../../../read-model/payout-operations.ts");
 const SELLER_FAILURE: &str = include_str!("../../../domain/seller-failure.ts");
 const PAYOUT_POLICY: &str = include_str!("../../../domain/payout-policy.ts");
+const CLEARANCE_POLICY: &str = include_str!("../../../../wallets/domain/clearance-policy.ts");
+const PROOF: &str = include_str!("../../../../wallets/domain/staging-proof-credit.ts");
+const PROOF_GUARD: &str = include_str!("../../../../wallets/api/staging-proof-policy.ts");
+const SERVICES: &str = include_str!("../../../../../support/runtime-support/services.ts");
 const DURABLE_JOBS: &str =
     include_str!("../../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
 const TYPED_ID: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
@@ -167,6 +176,120 @@ fn the_typescript_is_the_one_this_follows() {
             "const walletSelect",
             "\nexport async function listNegativeBalanceAccounts(",
             0x6722_eb76_ae43_f3a1,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0xefa5_3aca_3381_4365,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "function policyValueFromBody(",
+            "\n}\n",
+            0x2d47_ae00_afd8_b0fd,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "function documentCommandBody(",
+            "\n}\n",
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x3ac7_a41a_b542_603d,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x12f2_2c50_1e40_c9c9,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xd365_955f_cc0e_2248,
+        ),
+        (
+            CLEARANCE_ROUTES,
+            "app.put(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x3f88_afce_515b_89d7,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "function requireAccess(",
+            "\n}\n",
+            0x04ea_051b_0fcf_e8c3,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "function policyValueFromBody(",
+            "\n}\n",
+            0x1832_6fbf_2d0c_d1f8,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "function documentCommandBody(",
+            "\n}\n",
+            0x27fe_a8c8_e55a_282f,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.get(\"/\", async (c) => {",
+            "\n  });\n",
+            0x7ab5_16f1_2e47_d56d,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.get(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x1fa7_fe92_f238_0446,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xac66_b149_a76e_01fb,
+        ),
+        (
+            BOUNDS_ROUTES,
+            "app.put(\"/:id\", async (c) => {",
+            "\n  });\n",
+            0x87a2_cddf_3fab_8d74,
+        ),
+        (
+            CLEARANCE_POLICY,
+            "export const SETTLEMENT_CLEARANCE_LAUNCH_POLICY_VALUE:",
+            "\nexport const settlementClearancePolicy:",
+            0xaab0_162c_3898_aef0,
+        ),
+        (
+            PAYOUT_POLICY,
+            "export const payoutAmountPolicy:",
+            "\nexport const settlementPayoutBoundsPolicy:",
+            0xdaba_b266_ab75_45c2,
+        ),
+        (
+            PROOF_GUARD,
+            "    async revisePolicyDocument(definition,",
+            "\n      if (!isProof(definition.policyKey))",
+            0xd431_360b_a10b_26b6,
+        ),
+        (
+            PROOF_GUARD,
+            "    async createPolicyDocument(definition,",
+            "\n      decodeStagingProofPolicy(",
+            0xfd7c_03b4_d560_cc22,
+        ),
+        (
+            SERVICES,
+            "  const policies = guardStagingProofPolicy(",
+            "\n",
+            0x9b5b_9b4a_3c06_c4c7,
         ),
         (
             WALLET_QUERIES,
@@ -373,29 +496,48 @@ const FEATURES: [(&str, &str); 8] = [
     ("createPayoutBoundsPolicyRoutes", BOUNDS_ROUTES),
 ];
 
-/// The reads that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 13] = [
-    "/clearance-policy",
-    "/clearance-policy/{id}",
-    "/money-health",
-    "/payout-bounds-policy",
-    "/payout-bounds-policy/{id}",
-    "/payouts/platform-balance-forecast",
-    "/payouts/reconciliation/jobs/{jobId}/events",
-    "/provider-health",
-    "/wallet/prepaid-funding-candidates",
-    "/wallet/prepaid-funding-candidates/{fundingId}",
-    "/wallet/prepaid/accounts/{accountId}",
-    "/wallet/prepaid/attention",
-    "/wallet/staging-proof-credits/{accountId}",
+/// The routes that stay with the TypeScript API. README.md says why.
+const LEFT: [&str; 30] = [
+    "DELETE /accounts/{accountId}/payout-review-hold",
+    "GET /money-health",
+    "GET /payouts/platform-balance-forecast",
+    "GET /payouts/reconciliation/jobs/{jobId}/events",
+    "GET /provider-health",
+    "GET /wallet/prepaid-funding-candidates",
+    "GET /wallet/prepaid-funding-candidates/{fundingId}",
+    "GET /wallet/prepaid/accounts/{accountId}",
+    "GET /wallet/prepaid/attention",
+    "GET /wallet/staging-proof-credits/{accountId}",
+    "POST /accounts/{accountId}/payout-review-hold",
+    "POST /payout-setup/account-management-embedded-session",
+    "POST /payout-setup/embedded-session",
+    "POST /payout-setup/notification-banner-session",
+    "POST /payout-setup/refresh",
+    "POST /payouts",
+    "POST /payouts/preview",
+    "POST /payouts/reconciliation/run",
+    "POST /wallet-adjustments",
+    "POST /wallet-adjustments/preview",
+    "POST /wallet-adjustments/{adjustmentId}/approve",
+    "POST /wallet-adjustments/{adjustmentId}/reject",
+    "POST /wallet-adjustments/{adjustmentId}/reverse",
+    "POST /wallet/negative-balances/evaluate-collections",
+    "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
+    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
+    "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
+    "POST /wallet/prepaid/kept-facts/{eventId}/return",
+    "POST /wallet/prepaid/kept-facts/{eventId}/set-aside",
+    "POST /wallet/staging-proof-credits",
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(code: &str, mount: &str) -> Vec<String> {
-    let registered = code.split("app.get(\"").skip(1);
-    registered
-        .map(|rest| {
-            let (path, _) = rest.split_once('"').unwrap();
+/// The routes a function registers, with their parameters as a rule writes them.
+fn registered(code: &str, mount: &str) -> Vec<String> {
+    let calls = code.split("\n  app.").skip(1);
+    calls
+        .filter_map(|call| {
+            let (method, rest) = call.split_once("(\"")?;
+            let is_method = ["get", "post", "put", "patch", "delete"].contains(&method);
+            let (path, _) = is_method.then(|| rest.split_once('"').unwrap())?;
             let segments = path
                 .split('/')
                 .map(|segment| match segment.strip_prefix(':') {
@@ -403,16 +545,17 @@ fn reads(code: &str, mount: &str) -> Vec<String> {
                     None => segment.to_owned(),
                 });
             let path = segments.collect::<Vec<_>>().join("/");
-            format!("{mount}{}", path.trim_end_matches('/'))
+            let method = method.to_uppercase();
+            Some(format!("{method} {mount}{}", path.trim_end_matches('/')))
         })
         .collect()
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_is_left_to_typescript() {
+fn every_route_is_here_or_is_left_to_typescript() {
     let api = part(API, "export function buildSettlementApi(", "\n}\n");
-    let mut offered = reads(&api, "");
+    let mut offered = registered(&api, "");
     for mounted in api.split("app.route(\"").skip(1) {
         let (mount, rest) = mounted.split_once("\", ").unwrap();
         let (function, _) = rest.split_once('(').unwrap();
@@ -421,11 +564,11 @@ fn every_read_is_here_or_is_left_to_typescript() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(&code, mount.trim_end_matches('/')));
+        offered.extend(registered(&code, mount.trim_end_matches('/')));
     }
     let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path.strip_prefix(BASE).unwrap().to_owned()
+        let path = rule.path.strip_prefix(BASE).unwrap();
+        format!("{} {path}", rule.method)
     });
     let mut told: Vec<String> = here.chain(LEFT.map(String::from)).collect();
     told.sort_unstable();
@@ -444,19 +587,53 @@ fn takes(pattern: &str, path: &str) -> bool {
 
 /// The host relays what no rule matches. What a rule would take must be relayed by name.
 #[test]
-fn a_read_left_to_typescript_is_not_answered_by_another_rule() {
-    let left = LEFT.map(|path| format!("{BASE}{path}"));
+fn a_route_left_to_typescript_is_not_answered_by_another_rule() {
     let rules = CONTEXT.mount.rules;
-    let taken: Vec<&str> = left
-        .iter()
-        .filter(|path| rules.iter().any(|rule| takes(rule.path, path)))
-        .map(String::as_str)
-        .collect();
-    let relayed = CONTEXT.mount.relayed.iter().map(|one| {
-        assert_eq!(one.method, Method::GET);
-        one.path
-    });
+    let mut taken = Vec::new();
+    for left in LEFT {
+        let (method, path) = left.split_once(' ').unwrap();
+        let path = format!("{BASE}{path}");
+        if rules
+            .iter()
+            .any(|rule| rule.method == method && takes(rule.path, &path))
+        {
+            taken.push((method, path));
+        }
+    }
+    let relayed = CONTEXT.mount.relayed.iter();
+    let relayed = relayed.map(|one| (one.method.as_str(), one.path.to_owned()));
     assert_eq!(relayed.collect::<Vec<_>>(), taken);
+}
+
+#[test]
+fn a_policy_is_declared_the_same_way() {
+    for (policy, source, name) in [
+        (
+            Policy::Clearance,
+            CLEARANCE_POLICY,
+            "settlementClearancePolicy",
+        ),
+        (
+            Policy::Bounds,
+            PAYOUT_POLICY,
+            "settlementPayoutBoundsPolicy",
+        ),
+    ] {
+        let declared = part(source, &format!("export const {name}:"), "\n});\n");
+        let Definition {
+            context,
+            key,
+            schema,
+        } = policy.definition();
+        for told in [key, context, schema] {
+            assert!(declared.contains(&format!("\"{told}\",")), "{told}");
+        }
+    }
+    let proof = format!(
+        "export const STAGING_PROOF_DOCUMENT = \"{}\";",
+        policies::PROOF
+    );
+    assert!(PROOF.contains(&proof));
 }
 
 fn json(text: &str) -> Value {
@@ -526,6 +703,10 @@ fn a_read_waits_for_the_tables_the_context_names() {
     assert_eq!(named.len(), 2);
     for rule in CONTEXT.mount.rules {
         let path = rule.path.strip_prefix(BASE).unwrap();
+        if rule.method != Method::GET {
+            assert!(matches!(rule.waits, Waits::None), "{path}");
+            continue;
+        }
         let projections: BTreeSet<&str> = named
             .iter()
             .filter(|route| takes(route["routePath"].as_str().unwrap(), path))
@@ -560,8 +741,10 @@ fn a_caller_reads_the_same_words() {
             continue;
         }
         for route in [
+            "payouts.api.payoutBoundsPolicyRoute",
             "payouts.api.route",
             "payoutReadiness.api.route",
+            "wallets.api.clearancePolicyRoute",
             "wallets.api.route",
             "wallets.api.wallet-adjustment-route",
         ] {
@@ -573,6 +756,14 @@ fn a_caller_reads_the_same_words() {
     for (key, told) in [
         ("payouts.api.route.payout.not.found", payouts::NO_PAYOUT),
         ("payouts.api.route.job.not.found", operations::NO_JOB),
+        (
+            "payouts.api.payoutBoundsPolicyRoute.document.not.found",
+            policies::NOT_FOUND,
+        ),
+        (
+            "wallets.api.clearancePolicyRoute.document.not.found",
+            policies::NOT_FOUND,
+        ),
         (
             "wallets.api.route.wallet.adjustment.not.found",
             wallet::NO_ADJUSTMENT,
