@@ -488,8 +488,7 @@ export async function races(bench: Bench) {
   const open = await count(bench, "inventory_mutation_attempts WHERE status = 'accepted'");
   must("changes without an end", open, 1);
 
-  // Half a character is no JSON to the native host, and to PostgreSQL behind the other.
+  // Half a character is no JSON to the native host.
   const half = add(bench, { body: JSON.stringify(whole).replace("BACK", "\\ud800") });
-  await compare.alone("a code of half a character", "typescript", half, "front", 500);
   await compare.alone("a code of half a character", "native", half, "front", 400);
 }

@@ -135,7 +135,7 @@ For its changes it also needs `INSERT` and `UPDATE` on `inventory_mutation_attem
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
 12. A change that gets no connection in 5 seconds is 500 here and 409 in the TypeScript. A body with half
-    a character is 400 here and 500 there. A place with more than 10,000 events is 500 here.
+    a character is 400 here. A place with more than 10,000 events is 500 here.
 
 ## Proof
 
