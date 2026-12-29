@@ -457,8 +457,7 @@ pub fn ItemDetail<'a>(
                     // own, and each game's is worded differently.
                     if let Some(kind) = category
                         .map(CategoryName::in_game)
-                        .or_else(|| item.blueprint.as_ref().map(|b| b.name.clone()))
-                    {
+                        .or_else(|| item.blueprint.as_ref().map(|b| b.name.clone())) {
                         <p class={Eyebrow {}}>{kind}</p>
                     }
                     <h1 class={PageTitle {}}>{&item.title}</h1>
