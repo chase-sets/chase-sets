@@ -7,11 +7,11 @@
 //!
 //! A purchase intent (an offer's checkout, `source_type` `offer-intent`, marketplace's
 //! `isOfferIntent`) makes no order and takes no payment, and an accepted offer always ships standard,
-//! so its steps are contact, delivery and review: each is a form (it is neither a signed-in buy checkout
-//! nor a guest's, so nothing collapses into a row), the email is optional, the summary prices each line at its offer and says No payment today, and Submit offer
-//! confirms it. The Checkout API submits the offer; the page then shows it, read after the write.
-//! The wallet, saved addresses, saved methods and Payments' quote are not read for it, as
-//! marketplace's page shows none of them.
+//! so its steps are contact, delivery and review. Contact and delivery start from the buyer's saved
+//! address and email, as rows, like any signed-in checkout; the email is optional, the summary prices
+//! each line at its offer and says No payment today, and Submit offer confirms it. The Checkout API
+//! submits the offer; the page then shows it, read after the write. The wallet, saved methods and
+//! Payments' quote are not read for it, since nothing is paid.
 //!
 //! A guest's contact is what Auth holds for the checkout (`GET /api/auth/guest-checkout/contact`,
 //! with the internal capability): a guest enters a name and an email, and Update totals or Pay now
@@ -146,6 +146,8 @@ impl Edit {
 pub struct CheckoutForm {
     pub intent: String,
     pub shipping_address_id: String,
+    /// The saved address the fields below were drawn with.
+    pub shipping_drawn_address_id: String,
     pub shipping_name: String,
     pub shipping_company: String,
     pub shipping_line1: String,
@@ -205,10 +207,9 @@ impl CheckoutForm {
 
     /// The address the session is given (`resolveCheckoutShippingAddress` for "use for this
     /// checkout"): a saved address picked is used as saved, with the email of the Contact step, as
-    /// most saved addresses have none; otherwise the typed one, which keeps the saved address's id
-    /// it was edited from.
+    /// most saved addresses have none; otherwise, or when its fields were typed over, the typed one.
     fn address(&self, saved: &[SavedAddress]) -> SessionAddress {
-        let picked = text(&self.shipping_address_id).filter(|id| id != MANUAL);
+        let picked = text(&self.shipping_address_id).filter(|id| id != MANUAL && !self.typed_over(id));
         match picked.as_deref().and_then(|id| saved.iter().find(|a| a.shipping_address_id == id)) {
             Some(address) => {
                 let saved = from_saved(address);
@@ -216,6 +217,20 @@ impl CheckoutForm {
             }
             None => SessionAddress { shipping_address_id: None, ..self.typed() },
         }
+    }
+
+    /// Whether the fields drawn with the saved address `id` were changed since. The email is the
+    /// Contact step's, and the page offers only one country, so neither counts.
+    fn typed_over(&self, id: &str) -> bool {
+        let fields = |signature: &str| {
+            let mut fields: [String; 10] = serde_json::from_str(signature).ok()?;
+            fields[7].clear();
+            fields[9].clear();
+            Some(fields)
+        };
+        self.shipping_drawn_address_id.trim() == id
+            && fields(&self.reviewed_shipping_address_signature)
+                .is_some_and(|drawn| fields(&signature(&self.typed())) != Some(drawn))
     }
 
     fn shipping_option(&self) -> &str {
@@ -791,7 +806,7 @@ impl Screen {
         // Once the orders exist the live preview is gone, and the quote they kept says what they cost.
         let preview = live.or_else(|| committed_quote(&session).filter(|_| settled)).cloned();
         let preview_missing = !expired && !cancelled && creates_orders && preview.is_none();
-        let (addresses, instruments) = if offer { (Vec::new(), Vec::new()) } else { (addresses, instruments) };
+        let instruments = if offer { Vec::new() } else { instruments };
         let wallet_unavailable = matches!(wallet, WalletRead::Unavailable);
         let wallet = match wallet {
             WalletRead::Read(wallet) => Some(wallet),
@@ -835,17 +850,17 @@ impl Screen {
         let saved = starting_saved(&session, &addresses);
         let mut address = starting_address(&session, saved);
         // A buyer who signed in is not asked for an email Chase Sets already has.
-        if !guest && !offer && lacks_email(&address) {
+        if !guest && lacks_email(&address) {
             address.email = account_email;
         }
 
         let edit = place.edit();
         let first_group = preview.as_ref().and_then(|p| p.seller_groups.first()).is_some();
         // A guest's steps other than its contact are never rows (`signedInBuyCheckout`), and its
-        // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent's steps are
-        // all forms, and it has no shipping or payment step. Once the orders exist everyone's address
-        // and shipping are rows, with nothing to open.
-        let rows = settled || (!guest && !offer);
+        // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent has no
+        // shipping or payment step. Once the orders exist everyone's address and shipping are rows,
+        // with nothing to open.
+        let rows = settled || !guest;
         // Only Auth's answer, never a shipping value, makes a guest's contact ready.
         let contact = match &guest_contact {
             Some(held) => matches!(held, GuestContact::Bound { .. }),
@@ -1241,7 +1256,7 @@ async fn render(
         }
     };
     let addresses = async {
-        if offer || guest || !actor.can(ACCOUNTS_VIEW) {
+        if guest || !actor.can(ACCOUNTS_VIEW) {
             return Vec::new();
         }
         caller.checkout_addresses().await.unwrap_or_else(|error| {
@@ -1295,7 +1310,7 @@ async fn render(
         }
     };
     let can_save_payment = !offer && !guest && actor.can(ORDERS_MANAGE);
-    let asks_email = !offer && !guest && lacks_email(&starting_address(&session, starting_saved(&session, &addresses)));
+    let asks_email = !guest && lacks_email(&starting_address(&session, starting_saved(&session, &addresses)));
     let account_email = if asks_email { crate::account_home::own_email(&caller).await } else { None };
     let reads = Reads {
         session,
@@ -2083,6 +2098,26 @@ mod tests {
     }
 
     #[test]
+    fn an_offer_starts_from_the_saved_address_and_a_buyer_without_one_types_it() {
+        let offer = |addresses: Vec<SavedAddress>, email: Option<&str>| {
+            let mut reads = reads(addresses, false);
+            reads.session.source_type = "offer-intent".into();
+            reads.session.fulfillment_preview_snapshot = None;
+            reads.account_email = email.map(str::to_owned);
+            Screen::new(reads, Place::default(), None)
+        };
+        let saved = offer(vec![home()], None);
+        assert_eq!(saved.address.shipping_address_id.as_deref(), Some("adr_home"));
+        assert!(saved.steps.contact && saved.steps.delivery && !saved.steps.show_contact && !saved.steps.show_delivery);
+        assert!(!saved.steps.shipping && !saved.steps.show_shipping && !saved.steps.payment && !saved.steps.show_payment);
+        assert!(saved.can_confirm && saved.notice.is_none());
+
+        let new = offer(Vec::new(), Some("collector@chasesets.test"));
+        assert!(new.steps.show_delivery && !new.steps.delivery);
+        assert_eq!(new.contact_email(), "collector@chasesets.test", "nobody types an email Chase Sets already has");
+    }
+
+    #[test]
     fn without_a_quote_the_page_asks_to_update_totals_and_a_new_buyer_sees_every_form() {
         let screen = Screen::new(reads(Vec::new(), false), Place::default(), None);
         assert!(screen.needs_quote);
@@ -2186,6 +2221,46 @@ mod tests {
         assert_eq!((sent.name.as_str(), sent.state.as_str(), sent.country.as_str()), ("Ada", "IL", "US"));
         assert!(complete(&sent) && sent.shipping_address_id.is_none());
         assert_eq!(signature(&sent), signature(&SessionAddress { state: "il".into(), ..sent.clone() }));
+    }
+
+    #[test]
+    fn a_saved_address_typed_over_is_the_address_typed() {
+        let drawn = from_saved(&home());
+        // The form as the page drew it: the saved address picked and its fields filled in.
+        let form = || CheckoutForm {
+            shipping_address_id: "adr_home".into(),
+            shipping_drawn_address_id: "adr_home".into(),
+            reviewed_shipping_address_signature: signature(&drawn),
+            shipping_name: drawn.name.clone(),
+            shipping_company: drawn.company.clone().unwrap_or_default(),
+            shipping_line1: drawn.line1.clone(),
+            shipping_line2: drawn.line2.clone().unwrap_or_default(),
+            shipping_city: drawn.city.clone(),
+            shipping_state: drawn.state.clone(),
+            shipping_postal_code: drawn.postal_code.clone(),
+            shipping_country: "US".into(),
+            shipping_phone: drawn.phone.clone().unwrap_or_default(),
+            ..Default::default()
+        };
+        let id = |form: CheckoutForm| form.address(&[home()]).shipping_address_id;
+        // Left alone, or with only the email changed, it is the saved one.
+        assert_eq!(id(form()).as_deref(), Some("adr_home"));
+        let mailed = CheckoutForm { shipping_email: "other@example.test".into(), ..form() };
+        assert_eq!(id(mailed).as_deref(), Some("adr_home"));
+        // The page draws one country, so another country saved is not a change the buyer made.
+        let abroad = from_saved(&SavedAddress { country: "CA".into(), ..home() });
+        let abroad = CheckoutForm { reviewed_shipping_address_signature: signature(&abroad), ..form() };
+        assert_eq!(id(abroad).as_deref(), Some("adr_home"));
+        let typed = CheckoutForm { shipping_line2: "Unit 9".into(), ..form() }.address(&[home()]);
+        assert_eq!((typed.shipping_address_id.as_deref(), typed.line2.as_deref()), (None, Some("Unit 9")));
+        assert_eq!(typed.line1, "42 Binder Lane");
+        // Another saved address picked is that one, though the fields still show the first.
+        let work = SavedAddress { shipping_address_id: "adr_work".into(), line1: "1 Office Park".into(), ..home() };
+        let picked = CheckoutForm { shipping_address_id: "adr_work".into(), ..form() }.address(&[home(), work]);
+        assert_eq!((picked.shipping_address_id.as_deref(), picked.line1.as_str()), (Some("adr_work"), "1 Office Park"));
+        // A page opened before this field existed sends the saved one, as it did.
+        let old = CheckoutForm { shipping_drawn_address_id: String::new(), shipping_line2: "Unit 9".into(), ..form() };
+        assert_eq!(id(old).as_deref(), Some("adr_home"));
     }
 
     #[test]

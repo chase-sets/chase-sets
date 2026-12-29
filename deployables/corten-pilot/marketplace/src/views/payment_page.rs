@@ -276,7 +276,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                                     t={t}
                                     p={p}
                                     order={order}
-                                    currency={&payment.currency_code}
+                                    payment={payment}
                                     guest={screen.guest}
                                 />
                             }
@@ -536,17 +536,27 @@ fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) 
     }
 }
 
+/// The order's status on its payment's page. Ordering hears of a payment a moment after Payments
+/// does, so an order still waiting for money that was received is paid.
+fn order_status<'a>(payment: &AccountPayment, order: &'a PaymentOrder) -> &'a str {
+    match order.status.as_str() {
+        "pending-payment" if payment.status == "captured" => "ready-for-fulfillment",
+        status => status,
+    }
+}
+
 /// One of the payment's purchases: its reference and status, its total, and Open purchase (the
 /// pilot's purchase page).
 #[component(css = PaymentPage)]
-fn Purchase<'a>(t: PaymentMsg, p: Pilot, order: &'a PaymentOrder, currency: &'a str, guest: bool) -> impl Render {
+fn Purchase<'a>(t: PaymentMsg, p: Pilot, order: &'a PaymentOrder, payment: &'a AccountPayment, guest: bool) -> impl Render {
+    let currency = payment.currency_code.as_str();
     html! {
         <li class={(Card, Line)}>
             <div class={Tight}>
                 <p class={Strong}>{t.purchase()}{display_reference(&order.order_id)}</p>
                 <p>
                     <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>
-                        {status_words(p, Side::Buyer, &order.status)}
+                        {status_words(p, Side::Buyer, order_status(payment, order))}
                     </span>
                 </p>
             </div>
