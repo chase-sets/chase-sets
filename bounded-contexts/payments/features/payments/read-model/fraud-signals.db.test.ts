@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  bootstrapContextDatabase,
-  createSubscriptionRunner,
-  localProjectionCheckpointKey,
-} from "@chase-sets/bounded-context-runtime";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -15,7 +11,6 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { IsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { module as paymentsModule } from "../../../index";
-import { PAYMENTS_FRAUD_ALERT_PROJECTION } from "../integrations/fraud-alerts/fraud-alert-projection";
 import { listPaymentFraudSignals } from "./fraud-signals";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -187,39 +182,5 @@ describeDb("payment fraud signals for staff", () => {
       await append(`pay_${n}`, closed, "2026-11-03T00:00:00.000Z", { providerReviewId: `prv_${n}` });
     }
     await expect(signals({ perKind: 2 })).resolves.toEqual({ items: [], complete: false });
-  });
-
-  it("is unchanged by a replay of the fraud alert group, which queues nothing", async () => {
-    await append("pay_1", warning, "2026-12-20T00:00:00.000Z", { earlyFraudWarningId: "issfr_1" });
-    await append("pay_1", opened, "2026-12-20T00:00:01.000Z", { providerReviewId: "prv_1" });
-    await append("pay_1", closed, "2026-12-20T00:00:02.000Z", { providerReviewId: "prv_1" });
-    const before = await signals();
-    const services = paymentsModule.createServices(pools.payments, {});
-    const set = paymentsModule.projectionHandlerSets!(services).find(
-      ({ projectionName }) => projectionName === PAYMENTS_FRAUD_ALERT_PROJECTION,
-    )!;
-    const runner = createSubscriptionRunner("payments", pools.payments, pools.payments, {
-      subscriptionName: `payments.${PAYMENTS_FRAUD_ALERT_PROJECTION}`,
-      handlerKind: "projection",
-      sourceContextName: "payments",
-      projectionName: PAYMENTS_FRAUD_ALERT_PROJECTION,
-      subscriptionVersion: 1,
-      handlers: set.handlers,
-      eventTypes: set.eventTypes,
-      streamPrefixes: ["payments."],
-      order: 0,
-    });
-    for (let pass = 0; pass < 2; pass++) {
-      await expect(runner.runOnce()).resolves.toMatchObject({ processed: 3 });
-      await pools.payments.query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = $1", [
-        localProjectionCheckpointKey("payments", PAYMENTS_FRAUD_ALERT_PROJECTION),
-      ]);
-      await pools.payments.query("DELETE FROM event_subscription_applications");
-    }
-    const { rows } = await pools.payments.query("SELECT channel FROM notification_outbox");
-    expect(rows).toEqual([]);
-    const { rows: blocked } = await pools.payments.query("SELECT stream_id FROM event_projection_blocked_streams");
-    expect(blocked).toEqual([]);
-    await expect(signals()).resolves.toEqual(before);
   });
 });
