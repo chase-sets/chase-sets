@@ -31,8 +31,11 @@ const claimed = {
   when: "NEW.status = 'claimed'",
 };
 
-/** Lets one write of a claim wait until it is told to go on, or fail. */
-async function trap(pool: PgTransactionalPool, fails: boolean, write: typeof claimed = claimed) {
+/** What a trap catches: the writes of a table that a trigger declared like this sees. */
+export type Caught = Readonly<{ table: string; on: string; when: string; kind?: "CONSTRAINT" }>;
+
+/** Lets one write, unless told otherwise the last of a claim, wait until it is told to go on, or fail. */
+export async function trap(pool: PgTransactionalPool, fails: boolean, write: Caught = claimed) {
   await pool.query(`
     CREATE OR REPLACE FUNCTION parity_trap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN
@@ -41,12 +44,12 @@ async function trap(pool: PgTransactionalPool, fails: boolean, write: typeof cla
       RETURN NEW;
     END $$;
     DROP TRIGGER IF EXISTS parity_trap ON ${write.table};
-    CREATE TRIGGER parity_trap ${write.on}
+    CREATE ${write.kind ?? ""} TRIGGER parity_trap ${write.on}
       FOR EACH ROW WHEN (${write.when}) EXECUTE FUNCTION parity_trap()`);
   return () => pool.query(`DROP TRIGGER parity_trap ON ${write.table}`);
 }
 
-async function until(what: string, done: () => Promise<boolean>) {
+export async function until(what: string, done: () => Promise<boolean>) {
   const deadline = Date.now() + 10_000;
   while (!(await done())) {
     if (Date.now() > deadline) throw new Error(`${what} did not happen`);
@@ -55,7 +58,7 @@ async function until(what: string, done: () => Promise<boolean>) {
 }
 
 /** Holds the lock while `during` runs, and passes it what waits until a write is caught in the trap. */
-async function holding(pool: PgTransactionalPool, during: (caught: () => Promise<void>) => Promise<void>) {
+export async function holding(pool: PgTransactionalPool, during: (caught: () => Promise<void>) => Promise<void>) {
   const client = await pool.connect();
   try {
     await client.query("SELECT pg_advisory_lock($1, $2)", [...lock]);
