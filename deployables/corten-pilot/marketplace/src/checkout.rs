@@ -207,10 +207,9 @@ impl CheckoutForm {
 
     /// The address the session is given (`resolveCheckoutShippingAddress` for "use for this
     /// checkout"): a saved address picked is used as saved, with the email of the Contact step, as
-    /// most saved addresses have none; otherwise the typed one, which keeps the saved address's id
-    /// it was edited from.
+    /// most saved addresses have none; otherwise, or when its fields were typed over, the typed one.
     fn address(&self, saved: &[SavedAddress]) -> SessionAddress {
-        let picked = text(&self.shipping_address_id).filter(|id| id != MANUAL);
+        let picked = text(&self.shipping_address_id).filter(|id| id != MANUAL && !self.typed_over(id));
         match picked.as_deref().and_then(|id| saved.iter().find(|a| a.shipping_address_id == id)) {
             Some(address) => {
                 let saved = from_saved(address);
@@ -218,6 +217,19 @@ impl CheckoutForm {
             }
             None => SessionAddress { shipping_address_id: None, ..self.typed() },
         }
+    }
+
+    /// Whether the fields drawn with the saved address `id` were changed since. The email is the
+    /// Contact step's, and the page offers only one country, so neither counts.
+    fn typed_over(&self, id: &str) -> bool {
+        let fields = |signature: &str| {
+            let mut fields: [String; 10] = serde_json::from_str(signature).ok()?;
+            fields[7].clear();
+            fields[9].clear();
+            Some(fields)
+        };
+        self.shipping_drawn_address_id.trim() == id
+            && fields(&self.reviewed_shipping_address_signature).is_some_and(|drawn| fields(&signature(&self.typed())) != Some(drawn))
     }
 
     fn shipping_option(&self) -> &str {
