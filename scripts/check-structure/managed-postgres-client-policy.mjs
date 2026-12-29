@@ -250,7 +250,7 @@ const projectionRunner = {
     "../../bounded-context-runtime/native/src/subscription_poison.rs":
       "b5320682e83fe641c74be2ba1d048c540973e64c204370de28e1f8c9850aee4f",
     "../../bounded-context-runtime/native/src/subscription_replay.rs":
-      "b3747d32818e4e2f43ee4345ca84086746ee87806b59b75a9cae89c32db0f064",
+      "c3db2f2d7adb5b0434a6602319215b8163e809c7cf846fbbeaaa5bd4713c00e1",
     "../../bounded-context-runtime/native/src/subscription_stream.rs":
       "5bf113f567497a01f43ff271632225ba48e04490f104d6a9033785a307733cd0",
     "../../bounded-context-runtime/native/src/subscription_stream_retry.rs":
@@ -359,7 +359,7 @@ const categoryHost = {
   manifest: "555a71fafbd09c1f7260329b7b8c26326ef6ae74fed2918898e49802b3ca3d46",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
-    "src/lib.rs": "9f2f5b5403b6b85c1603ea96175bc6901f892944ca75a4bbb458efc195c69461",
+    "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
     "src/bin/discovery-projections.rs": "bf3be0b9f6c4807b15cf10fa77eecd551ef1c2f6d9e7202360315f48d7e1f785",
     "src/projections/config.rs": "91fb0365e338c39eaa6188c0a7ade6e9d9c00c22226bda40bc23165ed6574c38",
     // Which groups and checkpoints the idle check reads in each context.
