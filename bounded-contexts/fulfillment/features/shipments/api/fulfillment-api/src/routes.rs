@@ -87,15 +87,20 @@ const fn refusing(path: &'static str, waits: Waits) -> Rule {
 const fn change(path: &'static str) -> Rule {
     Rule {
         method: Method::POST,
-        ..rule(path, Access::Optional, NO_WORDS, Waits::None)
+        path,
+        access: Access::Optional,
+        refusals: NO_WORDS,
+        waits: Waits::None,
     }
 }
 
 /// Who may change a shipment, once the key of the change can be read.
 pub(crate) static MANAGES: Rule = Rule {
+    method: Method::POST,
+    path: ONE_SOLD,
     access: Access::Permission("fulfillment.manage"),
     refusals: WORDS,
-    ..change(ONE_SOLD)
+    waits: Waits::None,
 };
 /// Who may ask what became of a change, once its key can be read.
 pub(crate) static RECOVERS: Rule = read(RECOVERY, SHIPMENTS);
