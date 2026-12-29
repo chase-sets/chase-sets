@@ -1,6 +1,7 @@
 //! Who has this host's next turn: whoever asked first, or fell due first for a group of the
 //! schedule. One that has had its turn is the last to arrive when it asks again, so nobody
-//! gets a second turn while another waits for its first.
+//! gets a second turn while another waits for its first. Which of its groups asks is the
+//! schedule's choice: it lends time to one that has work before others that have none.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::time::Duration;

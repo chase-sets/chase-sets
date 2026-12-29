@@ -196,7 +196,6 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `payments:payments-account-risk-source-projection` | Payments | **payments**, **settlement** | push-enabled | 2/2 |
 | `payments:payments-dispute-evidence-submission` | Payments | **payments** | push-enabled | 1/1 |
 | `payments:payments-fulfillment-dispute-evidence-source-projection` | Payments | fulfillment | push-eligible | 0/1 |
-| `payments:payments-fraud-alert-projection` | Payments | **payments** | push-enabled | 1/1 |
 | `payments:payments-order-cancellation-refund-effect` | Payments | **ordering**, **payments** | push-enabled | 2/2 |
 | `payments:payments-order-input-projection` | Payments | **ordering** | push-enabled | 1/1 |
 | `payments:payments-payment-projection` | Payments | **payments** | push-enabled | 1/1 |

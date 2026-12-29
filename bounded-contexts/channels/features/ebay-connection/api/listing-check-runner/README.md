@@ -49,6 +49,13 @@ as completed.
   here. Then the check stops, as only a whole list says that an offer is gone.
 - An item with a condition descriptor that has no single readable value is shown and never
   linked.
+- An offer without a quantity has the item's own. With both, the smaller one counts.
+- A card whose details the Inventory API leaves out, as for a listing made elsewhere and moved,
+  has the condition, grader, grade and certificate that the listing search of the same check
+  gives for the same listing and SKU (`described.rs`). What the Inventory API does say stands. Where
+  the two differ, or the search did not finish, the listing is not linked. One already managed
+  here stays managed.
+- A listing that can't be managed keeps the first reason why in the scan, as `blocker`.
 - A slab eBay names by its certificate is that one card, wherever eBay says that it ships
   from. Everything else about it still has to agree.
 - A listing has moved when it has an offer id beside a success. It was refused when it has
@@ -100,8 +107,8 @@ as completed.
 - A title eBay cut in the middle of a character ends in a replacement character.
 - Offers kept with a check have their members in another order.
 - The incumbent logs which part of eBay's answer stopped a check, left a move uncertain or
-  made a condition unreadable. Nothing is logged here, so only the reason kept with the check
-  says it.
+  made a condition unreadable, and which facts of the listings were missing. Nothing is logged
+  here, so only the reasons kept with the check and its listings say it.
 - A host with a commit wake context is told of this job's Channels events. The incumbent tells
   nobody.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
@@ -113,7 +120,8 @@ as completed.
 each over its own copy of the deployed Channels and Inventory schemas, with one stand-in for
 eBay on the same machine. After each pass it compares the requests eBay got, the rows and
 events written, the schedule and the commit wakes. It covers matches of every kind, moves
-with clear and unclear answers, what eBay writes otherwise than it documents, changes made
+with clear and unclear answers, moved listings that lack a quantity or a card's details, what
+eBay writes otherwise than it documents, changes made
 while a check reads, eBay's failures, new listings, a setup that is broken and
 graded cards eBay has already.
 For the native job alone it ends the process at each step above, takes its lease away, cuts

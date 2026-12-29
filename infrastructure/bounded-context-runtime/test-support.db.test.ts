@@ -3,10 +3,12 @@ import { createPgPool, type PgQueryResult, type PgTransactionalPool } from "@cha
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
   createMultiContextTestSnapshots,
   createMultiContextTestPools,
   createTestDatabaseSetSnapshot,
   createTestDatabaseSnapshot,
+  dropGeneratedTestDatabases,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "./test-support";
@@ -171,6 +173,39 @@ describeDb("multi-context schema reset cold acquisition concurrency", () => {
       platformApiContextNames.map(() => resetSql),
     );
     expect(twentiethResetQueries).toEqual([resetSql]);
+  });
+});
+
+describeDb("databases a test file created", () => {
+  it("drops those with a generated name, and leaves one that is in use or was named by its test", async () => {
+    const generated = createMultiContextTestDatabaseUrls(adminDatabaseUrl!, ["finished", "in-use"], "drop_generated");
+    const named = createOwnedDatabaseUrl(adminDatabaseUrl!, "drop_generated_named", "drop_generated_named");
+    await ensureMultiContextTestDatabases(adminDatabaseUrl!, { ...generated, named });
+    const nameOf = (url: string) => new URL(url).pathname.slice(1);
+    const urls = [generated.finished, generated["in-use"], named];
+    const admin = createPgPool(adminDatabaseUrl!);
+    const user = createPgPool(generated["in-use"]);
+    const remaining = async () =>
+      (
+        await admin.query<{ name: string }>(
+          "SELECT datname AS name FROM pg_database WHERE datname = ANY($1::text[]) UNION ALL SELECT rolname FROM pg_roles WHERE rolname = ANY($1::text[])",
+          [urls.map(nameOf)],
+        )
+      ).rows.map(({ name }) => name);
+    try {
+      await user.query("SELECT 1");
+      expect(await remaining()).toHaveLength(6);
+      await dropGeneratedTestDatabases();
+      const kept = [nameOf(generated["in-use"]), nameOf(named)];
+      expect((await remaining()).sort()).toEqual([...kept, ...kept].sort());
+    } finally {
+      await closeMultiContextTestPools({ user });
+      for (const url of urls) {
+        await admin.query(`DROP DATABASE IF EXISTS "${nameOf(url)}"`);
+        await admin.query(`DROP ROLE IF EXISTS "${nameOf(url)}"`);
+      }
+      await closeMultiContextTestPools({ admin });
+    }
   });
 });
 
