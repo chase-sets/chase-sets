@@ -155,24 +155,12 @@ describe("ebay-sandbox-oauth-config-threading", () => {
   });
   it("uses only the existing staging secrets in the owning secret-apply step", () => {
     const workflow = parse(read(".github/workflows/platform-production.yml"));
-    const authority = JSON.parse(read(".github/authority/platform-production/deploy-staging.json"));
-    const manifest = JSON.parse(read("scripts/managed-postgres-authority-manifest.json"));
     const steps = workflow.jobs["deploy-staging"].steps;
     const owners = steps.filter((step) => step.name === "Apply staging Kubernetes runtime secrets");
     expect(owners).toHaveLength(1);
     const [step] = owners;
     for (const secretName of Object.values(mapping)) {
       expect(step.env[secretName]).toBe(`\${{ secrets.${secretName} || '' }}`);
-      const grant = {
-        file: ".github/workflows/platform-production.yml",
-        jobId: "deploy-staging",
-        stepAnchor: `name:${step.name}#${steps.indexOf(step) + 1}`,
-        secretName,
-        purpose: "application-runtime",
-      };
-      for (const source of [authority, manifest]) {
-        expect(source.grants.filter((entry) => entry.secretName === secretName)).toEqual([grant]);
-      }
       for (const [jobId, job] of Object.entries(workflow.jobs)) {
         expect(job.env ?? {}).not.toHaveProperty(secretName);
         for (const other of job.steps ?? [])

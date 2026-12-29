@@ -25,7 +25,7 @@ export const inventory: Subject = {
         event_store_events, event_subscription_applications, event_subscription_checkpoints`,
       // What a change stores.
       `SELECT, INSERT, UPDATE ON inventory_mutation_attempts, inventory_storage_locations,
-        inventory_certificate_holders, event_store_streams`,
+        inventory_certificate_holders, inventory_item_adjustment_idempotency, event_store_streams`,
       // Whoever changes stock closes it to those who decide on it first.
       "SELECT, INSERT, UPDATE ON event_owner_stream_invalidations",
       "SELECT, UPDATE ON event_owner_stream_reservations",

@@ -18,6 +18,8 @@ pub enum OwnershipRefused {
     RepeatedContext(String),
     /// An exception that names no route of an enabled context hands nothing back.
     UnknownRoute(String),
+    /// Nor does one of the writes of a context that is not enabled.
+    UnknownWrites(String),
 }
 
 impl fmt::Display for OwnershipRefused {
@@ -26,6 +28,7 @@ impl fmt::Display for OwnershipRefused {
             Self::UnknownContext(name) => write!(f, "no native context is named {name:?}"),
             Self::RepeatedContext(name) => write!(f, "the context {name:?} is listed twice"),
             Self::UnknownRoute(route) => write!(f, "no enabled context has the route {route:?}"),
+            Self::UnknownWrites(name) => write!(f, "no enabled context is named {name:?}"),
         }
     }
 }
@@ -45,6 +48,9 @@ struct Route {
     handed_back: bool,
 }
 
+/// After the name of a context: all of its writes, those it gains later too.
+const WRITES: &str = ":writes";
+
 fn listed(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(',')
@@ -53,8 +59,9 @@ fn listed(value: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Ownership {
-    /// `enabled` names contexts of `known`, `except` single routes to hand back (`POST /api/...`),
-    /// both separated by commas. Neither ignores an entry it does not know.
+    /// `enabled` names contexts of `known`, `except` what to hand back: single routes (`POST /api/...`)
+    /// or all writes of a context (`lists:writes`), which is every route but its `GET`s. Both are
+    /// separated by commas. Neither ignores an entry it does not know.
     pub fn new(
         known: &[&'static Context],
         enabled: &str,
@@ -90,7 +97,8 @@ impl Ownership {
             let relayed = mount.relayed.iter().filter(|one| !answered(one));
             owned.relayed.extend(relayed);
         }
-        for route in listed(except) {
+        let writes = |entry: &&str| entry.ends_with(WRITES);
+        for route in listed(except).filter(|entry| !writes(entry)) {
             let unknown = || OwnershipRefused::UnknownRoute(route.to_owned());
             let (method, path) = route.split_once(' ').ok_or_else(unknown)?;
             let named = |route: &&mut Route| {
@@ -101,6 +109,20 @@ impl Ownership {
             };
             let route = owned.routes.iter_mut().find(named).ok_or_else(unknown)?;
             route.handed_back = true;
+        }
+        let mut named = Vec::new();
+        for name in listed(except).filter_map(|entry| entry.strip_suffix(WRITES)) {
+            if !owned.contexts.iter().any(|one| one.mount.name == name) {
+                return Err(OwnershipRefused::UnknownWrites(name.to_owned()));
+            }
+            if named.contains(&name) {
+                return Err(OwnershipRefused::RepeatedContext(name.to_owned()));
+            }
+            named.push(name);
+            for route in &mut owned.routes {
+                let Owned { mount, rule } = route.owned;
+                route.handed_back |= mount.name == name && rule.method != Method::GET;
+            }
         }
         Ok(owned)
     }
@@ -551,6 +573,60 @@ mod tests {
             path(&ownership, Method::GET, "/api/lists/svl_1"),
             Some("/api/lists/{listId}")
         );
+    }
+
+    #[test]
+    fn all_writes_of_a_context_can_be_handed_back() {
+        let known: &[&'static Context] = &[&LISTS, &OTHER];
+        for except in [
+            "lists:writes",
+            // What is named besides is handed back too, whichever comes first.
+            "lists:writes, DELETE /api/lists/{listId}/lines/{lineId}",
+            "DELETE /api/lists/{listId}/lines/{lineId},lists:writes",
+        ] {
+            let ownership = Ownership::new(known, "lists,other", except).unwrap();
+            for (method, given, owned) in [
+                (Method::POST, "/api/lists/svl_1/lines", None),
+                (Method::DELETE, "/api/lists/svl_1/lines/7", None),
+                (Method::GET, "/api/lists", Some("/api/lists")),
+                (Method::HEAD, "/api/lists", Some("/api/lists")),
+                (Method::GET, "/api/lists/svl_1", Some("/api/lists/{listId}")),
+                // Another context keeps its own.
+                (Method::POST, "/api/other", Some("/api/other")),
+            ] {
+                assert_eq!(path(&ownership, method, given), owned, "{except} {given}");
+            }
+        }
+        let both = "lists:writes,GET /api/lists";
+        let ownership = Ownership::new(known, "lists", both).unwrap();
+        assert_eq!(path(&ownership, Method::GET, "/api/lists"), None);
+        for (except, refused) in [
+            (
+                "list:writes",
+                OwnershipRefused::UnknownWrites("list".into()),
+            ),
+            (":writes", OwnershipRefused::UnknownWrites("".into())),
+            // Known, but not enabled here.
+            (
+                "other:writes",
+                OwnershipRefused::UnknownWrites("other".into()),
+            ),
+            (
+                "lists:writes,lists:writes",
+                OwnershipRefused::RepeatedContext("lists".into()),
+            ),
+            ("lists", OwnershipRefused::UnknownRoute("lists".into())),
+            (
+                "lists:reads",
+                OwnershipRefused::UnknownRoute("lists:reads".into()),
+            ),
+        ] {
+            assert_eq!(
+                Ownership::new(known, "lists", except).unwrap_err(),
+                refused,
+                "{except}"
+            );
+        }
     }
 
     #[test]

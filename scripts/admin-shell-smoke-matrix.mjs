@@ -590,13 +590,15 @@ export const ADMIN_DEPLOYED_API_SMOKE_PROBES = [
 
 // The probes above accept a refusal, so they pass on an API server that does not recognize the caller's session. Each
 // of these reads must give the one status that a recognized admin gets, with its answer. There is one for every
-// context that either API server may answer. Every read Payments has is a buyer's, which an admin is refused with 403:
-// a caller nobody recognizes gets 401.
+// context that either API server may answer. `needs` is the permission a read asks for, or null when being signed in
+// is enough. An admin without it is refused with 403, where a caller nobody recognizes gets 401. A context is read that
+// way when it has no read an admin may make.
 export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
   {
     id: "SMOKE-READ-NOTIFICATIONS-UNREAD",
     context: "notifications",
     path: "/api/notifications/center/unread-count",
+    needs: "accounts.view",
     status: 200,
     answerKey: "unread",
   },
@@ -604,6 +606,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-NOTIFICATIONS-PREFERENCES",
     context: "notifications",
     path: "/api/notifications/preferences",
+    needs: "accounts.view",
     status: 200,
     answerKey: "items",
   },
@@ -611,6 +614,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-COLLECTIONS-SAVED-LISTS",
     context: "collections",
     path: "/api/collections/saved-lists",
+    needs: "accounts.view",
     status: 200,
     answerKey: "savedLists",
   },
@@ -618,6 +622,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-SETTLEMENT-ADJUSTMENTS",
     context: "settlement",
     path: "/api/settlement/wallet-adjustments?limit=1",
+    needs: "wallet-adjustments.view",
     status: 200,
     answerKey: "items",
   },
@@ -625,6 +630,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-DISCOVERY-PRODUCT-ALERTS",
     context: "discovery",
     path: "/api/marketplace/account/product-alerts",
+    needs: "accounts.view",
     status: 200,
     answerKey: "items",
   },
@@ -632,6 +638,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-ORDERING-POSTAGE-POLICY",
     context: "ordering",
     path: "/api/marketplace/admin/postage-policies/active",
+    needs: "postage-policies.view",
     status: 200,
     answerKey: "payload",
   },
@@ -639,6 +646,7 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-PAYMENTS-FEE-POLICY-REFUSED",
     context: "payments",
     path: "/api/marketplace/account/marketplace-checkout-fee-policy",
+    needs: "orders.view",
     status: 403,
     answerKey: "error",
   },
@@ -646,8 +654,49 @@ export const ADMIN_DEPLOYED_SIGNED_IN_READS = [
     id: "SMOKE-READ-CHECKOUT-SELL-LIST",
     context: "checkout",
     path: "/api/marketplace/account/sell-list",
+    needs: null,
     status: 200,
     answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-CHANNELS-CONNECTIONS-REFUSED",
+    context: "channels",
+    path: "/api/channels/connections?limit=1",
+    needs: "channels.view",
+    status: 403,
+    answerKey: "error",
+  },
+  {
+    id: "SMOKE-READ-FULFILLMENT-SHIPMENTS-REFUSED",
+    context: "fulfillment",
+    path: "/api/marketplace/account/shipments?limit=1",
+    needs: "fulfillment.view",
+    status: 403,
+    answerKey: "error",
+  },
+  {
+    id: "SMOKE-READ-PLATFORM-OPERATIONS-SUPPORT-QUEUE",
+    context: "platform-operations",
+    path: "/api/marketplace/support-requests/ops?limit=1",
+    needs: "support.platform.view",
+    status: 200,
+    answerKey: "items",
+  },
+  {
+    id: "SMOKE-READ-PRICING-REPRICING-BUDGET-REFUSED",
+    context: "pricing",
+    path: "/api/marketplace/account/repricing-policies/budget",
+    needs: "pricing.view",
+    status: 403,
+    answerKey: "error",
+  },
+  {
+    id: "SMOKE-READ-PUBLIC-PRESENCE-WAITLIST-METRICS",
+    context: "public-presence",
+    path: "/api/public-presence/admin/waitlist/metrics",
+    needs: "public-presence.view",
+    status: 200,
+    answerKey: "total_count",
   },
 ];
 

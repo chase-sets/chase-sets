@@ -3,7 +3,7 @@
 
 use crate::{
     NAME, adjustments, attempts, cards, channel_skus, imports, items, location_changes, locations,
-    recovered, restock, switching, turnaround,
+    offline_sales, recovered, restock, switching, turnaround,
 };
 use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount,
@@ -16,6 +16,7 @@ use std::sync::Arc;
 const ITEMS: &str = "/api/inventory/items";
 const ITEM: &str = "/api/inventory/items/{id}";
 const ADJUSTMENTS: &str = "/api/inventory/items/{id}/adjustments";
+const OFFLINE_SALES: &str = "/api/inventory/items/{id}/offline-sales";
 const ALLOCATION: &str = "/api/inventory/items/{itemId}/channel-stock-allocation";
 const CARD: &str = "/api/inventory/catalog-items/{id}";
 const INTAKE_CARDS: &str = "/api/inventory/stock-intake/cards";
@@ -128,6 +129,7 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, LOCATIONS),
             change(Method::PATCH, LOCATION),
             change(Method::POST, ADJUSTMENTS),
+            change(Method::POST, OFFLINE_SALES),
         ],
         // The one group whose items are read from the import rows that wait for an answer.
         relayed: &[Relayed {
@@ -239,6 +241,7 @@ impl Routes {
             (&Method::POST, LOCATIONS) => location_changes::create(dbs, call).await,
             (&Method::PATCH, LOCATION) => location_changes::update(dbs, call, &id).await,
             (&Method::POST, ADJUSTMENTS) => adjustments::adjust(dbs, call, &id, role).await,
+            (&Method::POST, OFFLINE_SALES) => offline_sales::record(dbs, call, &id, role).await,
             _ => Err(unhandled()),
         }
     }
@@ -314,7 +317,8 @@ mod tests {
 
     fn changes() -> impl Iterator<Item = &'static Rule> {
         let rules = CONTEXT.mount.rules.iter();
-        rules.filter(|rule| rule.method != Method::GET)
+        // A sale has a name of its own, and words for a body it refuses.
+        rules.filter(|rule| rule.method != Method::GET && rule.path != OFFLINE_SALES)
     }
 
     fn holding(text: &'static str) -> Body {

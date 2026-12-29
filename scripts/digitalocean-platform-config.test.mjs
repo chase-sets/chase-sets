@@ -5869,7 +5869,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(preflightIndex).toBeLessThan(planIndex);
     expect(planIndex).toBeLessThan(inspectIndex);
     expect(inspectIndex).toBeLessThan(applyIndex);
-    expect(doksFoundationAuthority).toContain('"name:Preflight DOKS version change#');
+    expect(doksFoundationAuthority).toContain('"name:Preflight DOKS version change"');
   });
 
   it("executes the preflight against a one-element provider array", () => {
