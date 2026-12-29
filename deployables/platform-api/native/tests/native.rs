@@ -9,7 +9,7 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::Stored;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
-use corten::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{net::SocketAddr, sync::Arc};
 use tokio::{
@@ -96,7 +96,12 @@ impl Answers for Lists {
                 ("GET", "/api/lists/{listId}") => {
                     let id = call.params.get("listId");
                     assert_ne!(id, "panic", "asked to");
-                    Ok(Answer::ok(json!({ "listId": id })))
+                    let mut answer = Answer::ok(json!({ "listId": id }));
+                    if id == "for-anyone" {
+                        let kept = HeaderValue::from_static("public, max-age=60");
+                        answer.headers.push((header::CACHE_CONTROL, kept));
+                    }
+                    Ok(answer)
                 }
                 ("POST", "/api/lists/broken") => {
                     call.commits.record("lists", &stored);
@@ -266,6 +271,30 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
     assert_eq!(headers, ["content-type: application/json"]);
 }
 
+/// Only an answer that says so itself may be kept by others, and then for every caller.
+#[tokio::test]
+async fn an_answer_may_be_kept_by_others_only_where_its_route_says_so() {
+    let host = host().await;
+    for headers in [
+        &[][..],
+        &["cookie: theme=dark"],
+        &["authorization: Bearer x"],
+    ] {
+        for (id, kept) in [
+            ("svl_1", "private, no-cache"),
+            ("for-anyone", "public, max-age=60"),
+        ] {
+            let get = request(&format!("GET /api/lists/{id}"), headers, "");
+            let (status, found, _) = ask(host, get, &["cache-control"]).await;
+            assert_eq!(status, 200, "{id} {headers:?}");
+            assert_eq!(
+                found,
+                [format!("cache-control: {kept}")],
+                "{id} {headers:?}"
+            );
+        }
+    }
+}
 /// The TypeScript API compresses nothing, so moving a route here changes nothing about its answer.
 #[tokio::test]
 async fn an_answer_is_sent_uncompressed_to_a_caller_that_would_take_it_compressed() {
