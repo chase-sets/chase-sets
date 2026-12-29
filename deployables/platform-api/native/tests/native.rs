@@ -180,6 +180,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "checkout",
             "collections",
             "commercial-terms",
+            "customer-feedback",
             "discovery",
             "inventory",
             "marketplace",
