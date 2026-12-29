@@ -1,0 +1,123 @@
+# Platform Operations API
+
+Twenty-one reads, for the staff who work through what waits for them and set the limits of the site, and
+for the buyer and the seller of a support request. They are for the
+[native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
+stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
+tables, so requests may be split between them. Nothing here writes.
+
+| Route | Needs | Handler |
+| --- | --- | --- |
+| `GET /api/experience/reported-content`, `/metrics` and `/{targetType}/{targetId}` | `reported-content.view` | `reported.rs` |
+| `GET /api/experience/risk-alerts`, `/metrics` and `/{alertId}` | `reported-content.view` | `alerts.rs` |
+| `GET /api/experience/platform-feedback`, `/metrics` and `/{id}` | `platform-feedback.view` | `feedback.rs` |
+| `GET /api/experience/platform-feedback/prompt` | a caller | `feedback.rs` |
+| `GET /api/platform/commercial-terms-attention` | `platform-policy.view` | `attention.rs` |
+| `GET /api/platform/insights/ops/reconciliation-runs` | `insights-dashboards.view` | `comparisons.rs` |
+| `GET /api/platform/rate-limit-policy` and `/{id}` | `security.platform.manage` | `policies.rs` |
+| `GET /api/platform/support-deadline-policy` and `/{id}` | `support.platform.view` | `policies.rs` |
+| `GET /api/marketplace/support-requests/ops` | `support.platform.view` | `queue.rs` |
+| `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
+| `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
+
+`/prompt` tells a caller of their own account, and `/purchases`, `/sales` and `/{id}` of the support
+requests their account bought or sold. `/flows` tells everyone the same. The others tell staff of every
+account.
+
+[`native-rate-limit-window`](../../../features/rate-limit-policy/read-model/native-rate-limit-window) and
+[`native-deadline-window`](../../../features/support-requests/read-model/native-deadline-window) read the
+stored text of the two policies and hold what each was at launch. The responsibility a decision names is
+checked by the same code that
+[projects support requests](../../../features/support-requests/read-model/support-request-page-runner).
+`flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
+
+## What the host relays
+
+1. `GET /api/experience/platform-feedback/export` answers with a file.
+2. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
+   context of `/api/marketplace` where a read names the writes it must see; what was attached and who
+   looked at it; and `/participant-attempts/{attemptId}`, there and below a request.
+3. `/api/platform/public-doc-reviews`, which refuses with an empty body.
+4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
+   `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
+   `/insights/ops/series` and `/insights/offer-economics/summary`.
+5. Every `POST` and `PUT`.
+
+A test fails when the context has a `GET` that is neither served nor in this list.
+
+## Database access
+
+The host reads `DATABASE_URL_PLATFORM_OPERATIONS`, which every context needs for the rate limits. For
+these routes its login also needs `SELECT` on:
+
+1. `platform_operations_reported_content_queue_pages`, `platform_operations_risk_alert_queue_pages`,
+   `experience_platform_feedback_pages`, `experience_platform_feedback_prompt_pages`,
+   `platform_operations_commercial_terms_attention_pages` and
+   `platform_operations_gmv_reconciliation_runs`.
+2. `platform_policy_documents` and `platform_policy_document_history`.
+3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`.
+4. `event_store_events`, for the actions that answer a report.
+5. `event_projection_blocked_streams`, `event_projection_poison_events`,
+   `event_projection_recovery_markers` and `event_subscription_checkpoints`.
+
+## What it refuses and what it keeps
+
+1. A page of reports, alerts, feedback or support requests has 1 to 250 rows, 50 unless asked. One of
+   reconciliation runs has 1 to 100, 24 unless asked, and takes no offset. A limit out of range is held
+   within it, and an offset below 0 is 0. One that is no whole number is 400 `invalid_query`, where the
+   TypeScript answers 500.
+2. A filter that is empty or `all` lets everything through. One nobody knows lets nothing through, except
+   in the queue of support requests, where it is as if it were absent.
+3. What was reported is told once a report of it is there. A row without its policy counts as critical and
+   late. `attentionOnly=true` is what is open, and critical, high or late, with no action since it was
+   reported. Any other value of it is as if it were absent.
+4. The detail of a report tells how many reporters there are, and never who.
+5. An account is not asked again about one thing it has spoken of. Without a thing it is asked again after
+   30 days. It is not asked while it has put the question off.
+6. A read that names the writes it must see waits for them: those below `/platform-feedback` for
+   `experience-platform-feedback-projection`, one report for `reported-content-queue-projection`, one
+   alert and the totals of the alerts for `risk-alert-queue-projection`, those of support requests for
+   `support-request-projection`, and all others for every projection of the context. The permission is
+   checked first, where the TypeScript waits first. A read of support requests whose
+   `Chase-Sets-Read-Target-Context` names another context waits for that one's in the TypeScript, and
+   here for the same projection as without it.
+7. A failure of the database is 500 on every route. On `/prompt` the TypeScript answers 400.
+8. A reconciliation run whose times are infinite is 500, as in the TypeScript. One before the year 100 is
+   500 too, where the TypeScript tells it. Nothing writes either.
+9. A policy without a document in force is told as it was at launch, with `fallback` for its source. Of
+   two documents in force the one that begins last is told, then the one revised last.
+10. A policy is read again for every request. The TypeScript API keeps one for up to a second, and after a
+    failed read tells the last one it kept, where this host answers 500. The end of a policy in force comes
+    from the same statement as its value, where the TypeScript reads it afterwards.
+11. A document in force that holds no such policy is 400 `validation_failed`, as in the TypeScript, and one
+    with a value nobody can take for a number is 500. `/{id}` tells a document as it is stored, whatever
+    that is, and only one of its own policy.
+12. A document's revisions begin with the last one recorded. Those of one moment follow the number of
+    their id, the greatest first.
+13. A document with a time that is infinite or before the year 100 is 500. The TypeScript tells the first
+    as none. Nothing writes either.
+14. The queue shows what needs support now, unless a status or a search is asked for: open requests that
+    are urgent, late or ready for support, returned items whose condition is disputed, and remedies that
+    need an action. First come those the parties do not agree on, then the one due first.
+15. A buyer and a seller read a request without what support keeps to itself: its notes, why it took the
+    case, the account that answered, what a finding rests on, and why a label failed. A seller does not get
+    the buyer's label, and a buyer reads what a label cost only where the buyer pays for it. A request of
+    others is 404, as is one nobody opened.
+16. A decision without a finding is told with the undetermined one. An approval whose reserve ran out is
+    told as expired from that moment, before anything writes it.
+17. A decision whose finding breaks the rules of its case, and in `/{id}` a kind of case nobody knows, are
+    500, where the TypeScript answers 400. In `/ops`, `/purchases` and `/sales` a request of such a kind
+    that has a decision is told, or is 500 if the decision holds a complete finding. The TypeScript refuses
+    the whole page for it.
+18. A time that has to be compared and is infinite, or before the year 1000, is 500. So is `/ops` where the
+    only deadline of a request is infinite. The TypeScript tells the request, except where the arrival of
+    its order is infinite. Nothing writes either.
+19. `/flows` and `/{id}` tell the hours in force, by rules 9 to 11.
+
+## Proof
+
+`deployables/platform-api/__tests__/native-platform-operations-parity.test.ts` sends the same requests to
+the TypeScript API and to this host in front of a second one, on two copies of the same databases. It
+compares the status, headers and body of each answer. It is run like the one for
+[Collections](../../../../collections/features/saved-lists/api/collections-api/README.md#proof), on a
+cluster of its own.

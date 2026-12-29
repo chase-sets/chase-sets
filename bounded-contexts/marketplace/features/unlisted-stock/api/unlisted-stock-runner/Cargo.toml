@@ -1,0 +1,30 @@
+[package]
+name = "chase-sets-marketplace-unlisted-stock-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-marketplace-listing-command-runner/native-postgres",
+  "chase-sets-pricing-repricing-round-inputs/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio-postgres",
+]
+
+[dependencies]
+# Lists an item and puts it on sale.
+chase-sets-marketplace-listing-command-runner = { path = "../../../listings/api/listing-command-runner" }
+# What Pricing would list a seller's stock at.
+chase-sets-pricing-repricing-round-inputs = { path = "../../../../../pricing/features/repricing-engine/read-model/round-inputs-native" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde_json = "1"
+tokio-postgres = { version = "0.7", optional = true, features = ["with-serde_json-1"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "marketplace_unlisted_stock_runner_parity"
+required-features = ["native-postgres"]

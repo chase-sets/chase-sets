@@ -1,7 +1,7 @@
 //! One attempt at a command: the ids and the metadata its events carry, by which
 //! another send of it finds what the first one did (`listing-attempt.ts`).
 use crate::{
-    Creation, Decision, Price,
+    Creation, Decision, Price, Stock,
     create::{self, CREATED},
     engine, hash,
     price::UPDATED,
@@ -12,6 +12,7 @@ use chase_sets_marketplace_inventory_supply_runner::{
 };
 use chase_sets_projection_runner::{Fact, Stamped, js};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// What a send is known by. One a job makes is only ever a hash, so it is none of the
 /// keys Marketplace gives a meaning of their own: a browser's recovery command ends in
@@ -22,8 +23,18 @@ pub struct Key(String);
 impl Key {
     /// `<prefix>_` and the first 48 digits of the hash of `parts`.
     pub fn of(prefix: &str, parts: &[&str]) -> Self {
-        let digest = hash(&js::stringify(&json!(parts)));
+        Self::stringified(prefix, &json!(parts))
+    }
+
+    /// `of` for parts that are not all texts, in one list.
+    pub fn stringified(prefix: &str, parts: &Value) -> Self {
+        let digest = hash(&js::stringify(parts));
         Self(format!("{prefix}_{}", &digest[..48]))
+    }
+
+    /// The hash of `parts`, whole.
+    pub fn hashed(parts: &[&str]) -> Self {
+        Self(hash(&js::stringify(&json!(parts))))
     }
 
     /// The repricing engine's own.
@@ -107,6 +118,21 @@ impl Attempt {
             "priceAmount": shortest(&asked.amount),
             "priceCurrencyCode": asked.currency,
             "quantityCap": asked.cap,
+            "purchaseLimits": create::limits(),
+        });
+        Self::of(&CREATE, account, key, &asked.item, &request)
+    }
+
+    /// Of a listing that follows its item's stock, at the attempt's own id
+    /// (`listing_id`).
+    pub fn stock(account: &str, key: &Key, asked: &Stock) -> Option<Self> {
+        let request = json!({
+            "inventoryItemId": asked.item,
+            "listingIdOverride": null,
+            "publicationScope": "native",
+            "priceAmount": shortest(&asked.amount),
+            "priceCurrencyCode": asked.currency,
+            "quantityCap": null,
             "purchaseLimits": create::limits(),
         });
         Self::of(&CREATE, account, key, &asked.item, &request)
@@ -231,6 +257,21 @@ impl Attempt {
                 && amount == Some(shortest(&price.amount))
                 && data["priceCurrencyCode"] == price.currency.as_str())
     }
+}
+
+/// `attemptListingId`: the one listing that an attempt to create one can make, where it
+/// names none itself.
+pub fn listing_id(account: &str, key: &Key) -> String {
+    const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let bound = json!([CREATE.kind, account, key.as_str()]);
+    let digest = Sha256::digest(js::stringify(&bound).as_bytes());
+    let digits = digest.iter().take(26).enumerate().map(|(at, byte)| {
+        let kept = if at == 0 { byte & 7 } else { byte & 31 };
+        char::from(DIGITS[usize::from(kept)])
+    });
+    digits.fold("lst_".to_owned(), |id, digit| {
+        id + digit.encode_utf8(&mut [0; 4])
+    })
 }
 
 /// `canonicalMarketplaceMoneyAmount` of an amount with two decimals: none of the

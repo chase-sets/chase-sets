@@ -310,22 +310,40 @@ impl Shelf {
         listing::fit(&caps, self.supply)
     }
 
+    /// Whether the item has a listing that is not withdrawn, on sale or not.
+    pub fn listed(&self) -> bool {
+        let mut listings = self.listings.iter();
+        listings.any(|held| held.listing.status != Status::Withdrawn)
+    }
+
+    /// Whether `listing` is among the item's.
+    pub fn holds(&self, listing: &str) -> bool {
+        self.listings.iter().any(|held| held.listing.id == listing)
+    }
+
+    /// `unofferedQuantity`: how many of the item its listings on sale leave.
+    pub fn left(&self) -> i64 {
+        self.supply - self.active.iter().sum::<i64>()
+    }
+
+    /// What the registry is told of the listings it does not know yet, `listing`
+    /// among them.
+    pub fn registered(&self, listing: &str) -> Option<Decided> {
+        let mut unregistered = self.unregistered.clone();
+        if !self.holds(listing) {
+            unregistered.push(listing.to_owned());
+            js::sort(&mut unregistered);
+        }
+        (!unregistered.is_empty()).then(|| Decided {
+            kind: REGISTERED,
+            payload: json!({ "inventoryItemId": self.item, "listingIds": unregistered }),
+        })
+    }
+
     /// What the registry is told when `listing` changes, first of the listings it
     /// does not know yet.
     pub fn registration(&self, listing: &Listing) -> Vec<Decided> {
-        let mut unregistered = self.unregistered.clone();
-        let mut read = self.listings.iter().map(|held| &held.listing.id);
-        if !read.any(|id| *id == listing.id) {
-            unregistered.push(listing.id.clone());
-            js::sort(&mut unregistered);
-        }
-        let mut told = Vec::new();
-        if !unregistered.is_empty() {
-            told.push(Decided {
-                kind: REGISTERED,
-                payload: json!({ "inventoryItemId": self.item, "listingIds": unregistered }),
-            });
-        }
+        let mut told: Vec<_> = self.registered(&listing.id).into_iter().collect();
         told.push(Decided {
             kind: COMMITTED,
             payload: json!({

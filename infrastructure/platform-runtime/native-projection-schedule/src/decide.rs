@@ -12,6 +12,8 @@ pub struct Group {
     pub revision: i64,
     pub reset: Reset,
     pub members: Vec<Member>,
+    /// Checkpoints of other groups that must be past an event before its handler goes on.
+    pub awaits: &'static [&'static str],
 }
 
 /// How a rebuild clears the group's rows.
@@ -27,6 +29,8 @@ pub enum Reset {
 pub struct Member {
     pub checkpoint: &'static str,
     pub source: &'static str,
+    /// What its pages read, which a stream prefix may narrow.
+    pub event_types: &'static [&'static str],
     /// Refreshes a pass may commit for an event it then stops at.
     pub cascade_budget: u64,
 }
@@ -72,6 +76,14 @@ impl StoredMember {
     /// lost, but freshness reads join the marker and need it back.
     pub fn zero_marker_missing(&self) -> bool {
         self.position == Some(0) && self.marker.is_none()
+    }
+
+    /// Whether a crash or a blocked stream leaves nothing to see to before it moves on.
+    pub fn sound(&self) -> bool {
+        self.position.is_some()
+            && self.marker == self.position
+            && self.blocked == 0
+            && self.poison == 0
     }
 
     fn current(&self) -> bool {

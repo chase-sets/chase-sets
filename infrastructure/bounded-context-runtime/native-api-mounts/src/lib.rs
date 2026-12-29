@@ -239,6 +239,26 @@ impl Caller {
     }
 }
 
+/// `PLATFORM_ADMIN_ROLE_KEY`
+pub const PLATFORM_ADMIN: &str = "platform-admin";
+
+/// As what a caller acts in their account. Few reads tell callers apart by it, so it is handed over
+/// beside the call.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Acting {
+    pub membership_id: String,
+    pub role_key: String,
+    /// The caller's session, where they have one.
+    pub session_id: Option<String>,
+}
+
+impl Acting {
+    /// Whether the caller is a platform administrator.
+    pub fn is_platform_admin(&self) -> bool {
+        self.role_key == PLATFORM_ADMIN && self.session_id.is_some()
+    }
+}
+
 /// Why a body was not read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unread {
@@ -389,6 +409,17 @@ pub trait Answers: Send + Sync {
     /// Answers a call the host has let through `rule`. A write runs to its end even when its
     /// caller has gone.
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
+
+    /// What the host calls. `acting` is there exactly when the call has a caller. A context whose
+    /// routes tell callers apart by their role takes this one instead.
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        _acting: Option<Acting>,
+    ) -> Answering {
+        self.answer(rule, call)
+    }
 }
 
 #[cfg(test)]
@@ -445,6 +476,20 @@ mod tests {
             ))
         );
         assert_eq!(told(Some(caller("acc_1", &["accounts.view"]))), None);
+    }
+
+    #[test]
+    fn a_platform_administrator_has_the_role_and_a_session() {
+        let acting = |role: &str, session: Option<&str>| Acting {
+            membership_id: "mbr_1".into(),
+            role_key: role.into(),
+            session_id: session.map(str::to_owned),
+        };
+        assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
+        assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
+        for role in ["owner", "Platform-Admin", ""] {
+            assert!(!acting(role, Some("ses_1")).is_platform_admin());
+        }
     }
 
     #[test]

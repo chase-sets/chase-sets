@@ -202,6 +202,12 @@ impl Views {
     }
 }
 
+/// `readBackAtPrice` of a curve's points, or none where no point has a price.
+pub fn read_back(points: &[CurvePoint], price: f64) -> Result<Option<Forecast>> {
+    let views = Views::new(points)?;
+    Ok(views.map(|views| views.read_back(price).forecast))
+}
+
 pub(crate) struct ReadBack {
     pub equivalent_percentile: f64,
     pub forecast: Forecast,
@@ -312,7 +318,7 @@ pub(crate) fn to_cent(value: f64) -> f64 {
 }
 
 /// `netProceedsAtPrice`: signed, and exact until the total becomes a number.
-pub(crate) fn net_proceeds(price: f64, terms: &Terms) -> Result<f64> {
+pub fn net_proceeds(price: f64, terms: &Terms) -> Result<f64> {
     let cents = money::big(number::round(price * 100.0))?;
     Ok(net_proceeds_in_millionths(cents, terms)? as f64 / 1_000_000.0)
 }

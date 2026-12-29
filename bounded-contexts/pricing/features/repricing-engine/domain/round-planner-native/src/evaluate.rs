@@ -105,6 +105,20 @@ impl Evaluation {
         }
     }
 
+    /// `traceFromEvaluation`.
+    pub fn trace(&self, outcome: &str, skip_reason: Value, source: Option<&str>) -> Value {
+        let mut trace = json!(self);
+        if let Some(members) = trace.as_object_mut() {
+            members.remove("tolerance");
+            members.remove("action");
+        }
+        if let Some(source) = source {
+            trace["marketSource"] = json!(source);
+        }
+        (trace["outcome"], trace["skipReason"]) = (json!(outcome), skip_reason);
+        trace
+    }
+
     fn stopped(self, action: Action, reason: SkipReason) -> Self {
         Self {
             action,

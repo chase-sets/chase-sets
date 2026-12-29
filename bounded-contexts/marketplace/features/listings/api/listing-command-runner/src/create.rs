@@ -21,6 +21,8 @@ pub(crate) const UNMEASURED: &str = "Listings require a resolved shipping measur
 
 pub(crate) const CAP: &str = "Listing quantity cap must be a positive whole number.";
 pub(crate) const CONTROL: &str = "Certification numbers cannot contain control characters.";
+/// What follows the grading company when its rule asks for other digits.
+pub(crate) const DIGITS: &str = " certification numbers must use ";
 pub(crate) const POPULATION: &str =
     "Population metadata must use whole numbers greater than or equal to zero.";
 
@@ -185,7 +187,7 @@ fn fits(number: &str, stored: &Value, formats: &[Digits]) -> Result<(), Decision
         if !digits || !(least as usize..=most as usize).contains(&number.len()) {
             let company = stored["gradingCompany"].as_str().ok_or(Decision::Unknown)?;
             return Err(Decision::Refused(format!(
-                "{company} certification numbers must use {least} to {most} digits."
+                "{company}{DIGITS}{least} to {most} digits."
             )));
         }
     }

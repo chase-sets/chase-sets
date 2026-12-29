@@ -6,6 +6,7 @@ use crate::{
     create,
     engine::{self, Planned, Reprice, Repriced},
     price,
+    stock::{FULL, INCOMPLETE, follows},
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     listing::{self, Listing, Status},
@@ -13,14 +14,12 @@ use chase_sets_marketplace_inventory_supply_runner::{
 };
 use chase_sets_projection_runner::postgres::{
     Error, Handler,
-    append::{Append, Decided, now},
+    append::{Append, Context, Decided, now},
     lane::{Claim, Halt},
 };
 
 const WITHDRAWN: &str = "Withdrawn listings cannot refresh evidence requirements.";
-const INCOMPLETE: &str = "Listing evidence is incomplete.";
 const ACTIVE: &str = "Listing is already active.";
-const FULL: &str = "Active listing quantity caps cannot exceed current sellable inventory.";
 
 impl Prices {
     /// Gives a listing the price a repricing round planned, unless an earlier send of
@@ -85,7 +84,8 @@ pub async fn publish(
     let attempt = Attempt::publish(seller, key, listing);
     send(claim, listing, attempt, async |handler, stream, attempt| {
         let found = owned(stream, seller, listing)?;
-        offer(handler, &found, stream, attempt, standing).await
+        let (context, sale) = (context(seller), Sale::Planned(standing));
+        offer(handler, &context, &found, stream, attempt, sale).await
     })
     .await
 }
@@ -124,13 +124,13 @@ fn moved() -> Fault {
     Decision::Conflict(engine::MOVED.into()).into()
 }
 
-async fn stream(handler: &Handler<'_>, listing: &str) -> Result<Stream, Error> {
+pub(super) async fn stream(handler: &Handler<'_>, listing: &str) -> Result<Stream, Error> {
     let id = format!("{}{listing}", listing::STREAM);
     let history = handler.target_stream(&id).await?;
     Ok(Stream { id, history })
 }
 
-fn owned(stream: &Stream, seller: &str, listing: &str) -> Result<Listing, Decision> {
+pub(super) fn owned(stream: &Stream, seller: &str, listing: &str) -> Result<Listing, Decision> {
     let owned = price::owned(&stream.history, listing, seller)?;
     let owned = owned.ok_or_else(|| Decision::refused(price::NOT_FOUND))?;
     Ok(owned.1)
@@ -182,39 +182,52 @@ async fn reprice(
     })
 }
 
-async fn offer(
+/// What puts a listing on sale.
+pub(super) enum Sale {
+    /// A round, for a listing it had paused, at the version it left it at.
+    Planned(Option<i64>),
+    /// The job of unlisted stock, for the draft it made.
+    Stock,
+}
+
+pub(super) async fn offer(
     handler: &mut Handler<'_>,
+    context: &Context,
     listing: &Listing,
     stream: &Stream,
     attempt: &Attempt,
-    standing: Option<i64>,
+    sale: Sale,
 ) -> Result<Decision, Fault> {
     let price = engine::offered(listing)?;
     let at = now()?;
     let evidence = evidence(handler, listing, &stream.history, price, &at).await?;
     let evidence = evidence.ok_or(Decision::Unknown)?;
     let loaded = version(&stream.history);
-    if standing != Some(loaded) {
+    if let Sale::Planned(standing) = sale
+        && standing != Some(loaded)
+    {
         return Err(moved());
     }
     if listing.status == Status::Withdrawn {
         return Err(Decision::refused(WITHDRAWN).into());
     }
-    if listing.status == Status::Draft {
-        // A draft goes on sale by stricter rules, and no round plans for one.
+    if listing.status == Status::Draft && matches!(sale, Sale::Planned(_)) {
+        // No round plans for one.
         return Err(Decision::Unknown.into());
     }
-    let context = context(&listing.account);
     let refreshed = refreshed(evidence.requirements);
+    // A draft that follows its item's stock goes on sale with whatever is left of it, as
+    // a paused listing does. All that any other draft offers has to be there.
+    let whole = listing.status == Status::Draft && !follows(&stream.history);
     let shelf = match evidence.ready {
-        true => shelf(handler, listing).await?,
+        true => shelf(handler, listing, whole).await?,
         false => Err(INCOMPLETE),
     };
     let shelf = match shelf {
         Ok(shelf) => shelf,
         Err(words) => {
             handler
-                .append(&context, &stream.id, loaded, &[refreshed])
+                .append(context, &stream.id, loaded, &[refreshed])
                 .await?;
             return Ok(Decision::refused(words));
         }
@@ -232,7 +245,7 @@ async fn offer(
         },
     ];
     handler
-        .append_all_attempt(&context, &stamp(attempt), (&stream.id, 1), &writes)
+        .append_all_attempt(context, &stamp(attempt), (&stream.id, 1), &writes)
         .await?;
     Ok(Decision::Succeeded {
         version: loaded + 2,
@@ -240,17 +253,19 @@ async fn offer(
     })
 }
 
-/// The listings of the item `listing` offers, which have room for it, or why it
-/// cannot go on sale beside them.
+/// The listings of the item `listing` offers, which have room for it, for the `whole` of
+/// it where that is asked, or why it cannot go on sale beside them.
 async fn shelf(
     handler: &Handler<'_>,
     listing: &Listing,
+    whole: bool,
 ) -> Result<Result<Shelf, &'static str>, Error> {
     let shelf = Shelf::load(handler, &listing.item).await?;
     Ok(match shelf {
         None => Err(create::NO_ITEM),
         Some(_) if listing.status == Status::Active => Err(ACTIVE),
         Some(shelf) if !shelf.takes(listing) => Err(FULL),
+        Some(shelf) if whole && shelf.left() < listing.cap => Err(FULL),
         Some(shelf) => Ok(shelf),
     })
 }

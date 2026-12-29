@@ -9,7 +9,9 @@ use chase_sets_marketplace_listing_stock_runner::terms::{Account, Policy, Terms}
 use chase_sets_projection_runner::{Fact, Stamped};
 use serde_json::{Value, json};
 
+mod batch;
 mod engine;
+mod stock;
 
 const AT: &str = "2026-12-24T08:00:00.000Z";
 const SELLER: &str = "acc_seller";
@@ -412,9 +414,13 @@ fn a_price_is_quoted_at_the_terms_in_force() {
     // Nobody Commercial Terms knows of yet.
     let nobody = Terms {
         account: None,
-        ..known
+        ..known.clone()
     };
     assert_eq!(quote(&nobody, "20.00"), Err(Decision::Unknown));
+    // A batch refuses the price instead, and answers for a known seller as the terms do.
+    let batched = |terms: &Terms, amount: &str| price::quoted(terms, amount, AT);
+    assert_eq!(batched(&nobody, "20.00"), refused.map(|_| ()));
+    assert_eq!(batched(&known, "20.00"), Ok(()));
 }
 
 /// What the job asks for of an item it never listed.
@@ -822,6 +828,11 @@ fn the_rules_are_the_incumbent_text() {
             0x75ef_073d_a69d_9309,
         ),
     ];
+    pinned(&pins);
+}
+
+/// Fails where a text between two of a file's has another hash than it is pinned at.
+fn pinned(pins: &[(&str, &str, &str, u64)]) {
     let changed: Vec<_> = pins
         .iter()
         .filter_map(|(text, from, to, pin): &(&str, &str, &str, u64)| {
