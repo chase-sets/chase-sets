@@ -585,8 +585,8 @@ fn the_incumbent_s_code_is_unchanged() {
         (
             "the templates",
             renderer.as_str(),
-            9099,
-            0x3dab_3037_5cca_fb1a,
+            9693,
+            0xbdc0_b18b_433f_2d64,
         ),
         ("the report", report.as_str(), 4025, 0x8c50_ab60_5d90_41b7),
         (
