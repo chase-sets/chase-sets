@@ -708,7 +708,7 @@ pub async fn change_support(
 fn receipt_id(operation: &str) -> String {
     format!(
         "evt_{}",
-        hex(&format!("seller-shipping-support:{operation}"))
+        hex(format!("seller-shipping-support:{operation}"))
     )
 }
 

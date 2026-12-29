@@ -393,7 +393,7 @@ impl<'a> Maker<'a> {
         if let (Some(asked), Value::Object(own)) = (asked.as_object_mut(), command.request()) {
             asked.extend(own);
         }
-        hex(&js::identity(&asked))
+        hex(js::identity(&asked))
     }
 }
 

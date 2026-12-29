@@ -635,7 +635,7 @@ async fn resolve(
         orders.push((record, lines));
     }
     let known = details(sources, seller, &products).await?;
-    let places = records.iter().flat_map(|record| lines(record));
+    let places = records.iter().flat_map(lines);
     let places: HashSet<String> = places
         .filter_map(|line| line["storageLocationId"].as_str().map(str::to_owned))
         .collect();

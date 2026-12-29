@@ -1,16 +1,17 @@
 # Fulfillment API
 
-Fourteen reads of the shipments an account is sent and sends, of how it ships, of what comes back to a
-facility, and of what an operator asks about a seller, and fifteen changes: nine of a shipment, three of
-how one ships, what an operator lets a seller do, and two of what a facility took in, under `/api/marketplace`, for the
+Fifteen reads of the shipments an account is sent and sends, of what it picks, of how it ships, of what
+comes back to a facility, and of what an operator asks about a seller, and seventeen changes: nine of a
+shipment, two of the lists a seller picks from, three of how one ships, what an operator lets a seller do,
+and two of what a facility took in, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `fulfillment`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT`
-hands routes back: `fulfillment:writes` all fifteen changes, or a single one by its name, such as
+hands routes back: `fulfillment:writes` all seventeen changes, or a single one by its name, such as
 `POST /api/marketplace/account/sales/shipments/{id}/cancel`.
 
 Nothing here sends a file, asks a carrier, or buys, prices or voids postage. Where the TypeScript API
-writes while it reads, this leaves the request to it (point 9 of what it refuses).
+writes while it reads, this leaves the request to it (points 9 and 15 of what it refuses).
 
 | Route | Handler |
 | --- | --- |
@@ -21,6 +22,7 @@ writes while it reads, this leaves the request to it (point 9 of what it refuses
 | `GET /account/sales/shipments/packing-slips` | `shipments.rs` |
 | `GET /account/sales/shipments/{id}` | `shipments.rs`, `actions.rs` |
 | `GET /account/sales/shipments/{id}/mutation-recovery` | `recovery.rs` |
+| `GET /account/sales/channel-picks/ready` | `pick_queue.rs`, `pick_sources.rs` |
 | `GET /account/sales/channel-shipping-preferences` | `preferences.rs` |
 | `GET /account/seller-shipping-setup` | `setup.rs` |
 | `GET /guest/seller-shipping-setup` | `setup.rs` |
@@ -48,17 +50,17 @@ The other changes are these.
 
 | Route | What it asks for | Handler |
 | --- | --- | --- |
+| `POST /account/sales/channel-picks/preview` | What a list of these orders would be. It stores nothing | `pick_session.rs`, `pick_list.rs` |
+| `POST /account/sales/channel-picks/session` | A list is opened where it was left, or what was counted of it is saved | `pick_session.rs`, `pick_list.rs` |
 | `PUT /account/sales/channel-shipping-preferences` | How the account packs and sends its channel orders | `preferences.rs` |
 | `PUT /account/seller-shipping-setup` | Where the account ships from, and how it makes labels | `setup.rs` |
 | `PUT /guest/seller-shipping-setup` | The same for the list a guest sells from | `setup.rs` |
 | `POST /operations/seller-shipping-support` | Which labels an operator lets a seller make | `setup.rs`, `operator.rs` |
-| `POST /operations/return-intake/{id}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
-| `POST /operations/return-intake/unidentified/{id}/reconcile` | Which return a parcel without a name belongs to | `intake.rs` |
+| `POST /operations/return-intake/{returnShipmentId}/corrections` | What was written down wrong about a parcel that was taken in | `intake.rs` |
+| `POST /operations/return-intake/unidentified/{unidentifiedPackageId}/reconcile` | Which return a parcel without a name belongs to | `intake.rs` |
 
-The host relays the rest: the other changes, the carrier's webhook, and these reads.
-
-1. `GET /account/sales/channel-picks/ready`.
-2. `GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
+The host relays the rest: the other changes, the carrier's webhook, and
+`GET /operations/return-intake/evidence/{attachmentId}`, which sends a picture.
 
 A test names every route that is relayed, and fails when the TypeScript gains one that is in neither list.
 
@@ -85,6 +87,9 @@ A test names every route that is relayed, and fails when the TypeScript gains on
    labels, Identity's own events of the membership must say so too: the role a session has is a copy. An
    operator reads which labels an account may make and which it chose, never where it ships from.
 9. What a seller still has to ship is told to an operator who also holds `accounts.manage`, as counts only.
+10. What there is to pick is told to who holds `fulfillment.view`, of the account's own channel orders. It says
+    which cards, where they are and for which order, never who bought them or where they go. Only who
+    holds `fulfillment.manage` too may save a list.
 
 A test compares the columns kept from a buyer with those the TypeScript names.
 
@@ -113,6 +118,22 @@ A test compares the columns kept from a buyer with those the TypeScript names.
 What other contexts do about a change follows from its event alone, so it does not depend on which host
 stored it.
 
+## What a seller picks
+
+1. An order is ready to pick while its channel shows it as ready to ship, the stock it took is recorded, and
+   nothing was done with it here after its label. A list has 1 to 100 of them, each once.
+2. What was accepted is read from the order's own events. A large one is kept in parts, whose digest must fit.
+   Which stock its lines took is asked of Channels, which card each is of Catalog, and which printing and
+   language of the seller's own links in Inventory first. A card that is not linked is told in its channel's words.
+3. A list has one row for each card in each place. A row's id is made of the work it stands for and of what is
+   known of the card. A count belongs to its work, so it drops out with it.
+4. The counts are kept in the events of the list's first order, and each other order names that one. A list is
+   saved over the state its picker saw, with the version of every order in it. When an order was sent, or
+   another picker was first, it is 409 `progress_changed`. The same save sent again is told again.
+5. Orders that are in another saved list leave it only for a picker who was told: `replacesSaved` in the answer,
+   and `replace` in the request. Otherwise it is 409 `selection_in_use`.
+6. How somebody last sorted is theirs alone. Opening a list with another `sort` stores it.
+
 ## How the other things are changed
 
 1. None of them needs an `Idempotency-Key`. Preferences and setups that are saved already are told again, and
@@ -135,18 +156,29 @@ stored it.
 
 ## Database access
 
-The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_ORDERING`, `DATABASE_URL_IDENTITY` and
-`DATABASE_URL_CHANNELS`, besides what every context needs. Its login needs `SELECT` on
-`ordering_postage_policy_pages` in Ordering's database, on `event_store_events` in Identity's, and on
-`channel_fulfillment_orders` and `channels_connection_facts` in Channels'. In Fulfillment's it needs `SELECT`
-on:
+The host reads `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_CATALOG`, `DATABASE_URL_CHANNELS`,
+`DATABASE_URL_IDENTITY`, `DATABASE_URL_INVENTORY` and `DATABASE_URL_ORDERING`, besides what every context
+needs. Its login needs `SELECT` in the databases of the others on:
+
+1. Ordering: `ordering_postage_policy_pages`.
+2. Identity: `event_store_events`.
+3. Channels: `channel_fulfillment_orders`, `channels_connection_facts`, `channel_order_lines` and
+   `channels_ebay_order_lines`.
+4. Inventory: `inventory_channel_sku_links` and `inventory_storage_locations`.
+5. Catalog: `catalog_items`, `catalog_resolved_product_measures`, `catalog_dimensions`,
+   `catalog_dimension_options`, `catalog_external_product_references`,
+   `catalog_external_catalog_item_references`, `catalog_source_observations`, `catalog_reference_records` and
+   `catalog_reference_record_aliases`.
+
+In Fulfillment's it needs `SELECT` on:
 
 1. `fulfillment_shipment_pages`, `fulfillment_shipment_line_pages`,
    `fulfillment_shipment_exception_pages`, `fulfillment_shipment_conflict_pages`,
    `fulfillment_order_source_lines` and `fulfillment_account_pages`.
 2. `fulfillment_label_address_override_audit_pages`, `fulfillment_postage_label_operations`,
    `fulfillment_postage_provider_events` and `fulfillment_shipment_tenant_resolutions`.
-3. `fulfillment_return_shipment_operator_pages` and `fulfillment_unidentified_return_package_pages`.
+3. `fulfillment_return_shipment_operator_pages`, `fulfillment_unidentified_return_package_pages` and
+   `fulfillment_channel_fulfillment_record_tenant_resolutions`.
 4. `event_projection_blocked_streams`, `event_projection_group_generations`,
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams` and
@@ -197,6 +229,14 @@ For the changes it needs besides:
 
 14. What a seller still has to ship is every order its channel shows as not shipped, but those marked as sent
     here, and every shipment that has not left. A database that fails is 500.
+15. The ready orders are told 50 at a time, with how many there are in all, and the first 50 that wait for
+    something. A page begins at a `cursor` that is signed for the seller's session, so this host sends a caller
+    without a session, which an agent is, on to the TypeScript API. It does the same while the summary of an
+    order is missing, or due to be tried again a quarter of an hour after it failed, because the TypeScript
+    makes it then. A cursor that is none is 400 `validation_failed`, and one of another session, or after an
+    order that is not ready any more, is 409 `selection_unavailable`.
+16. A language is told by its English name, as the API's Node release does. The table in `pick_sources.rs` has
+    those that Catalog's providers use, and any other is told by its code.
 
 Of a change of a shipment:
 
@@ -225,7 +265,10 @@ Of the others:
    is 500.
 5. JSON with half of a surrogate pair, or a number too large for a double, is refused as no JSON. The TypeScript
    refuses it too, except for half of a pair in an address or a reason, which PostgreSQL cannot store.
-6. For the two changes of a facility, a body that is no JSON, or `null`, is 500, and so is what the last point
+6. A choice of orders, or counts, that cannot be read are 400 `validation_failed`. An order that cannot be picked
+   is 409 `selection_unavailable`, counts that do not fit the list are 400 `invalid_counts`, and a count of a
+   card that is known better by now is 409 `rows_changed`.
+7. For the two changes of a facility, a body that is no JSON, or `null`, is 500, and so is what point 5
    names. A return nobody expects at the facility is 404 for a correction, and 409 `reconciliation_conflict`
    for a parcel without a name. A correction the return does not allow is 400 `correction_failed`. A change
    that another writer went before is 409 `stale_intake` for both.
