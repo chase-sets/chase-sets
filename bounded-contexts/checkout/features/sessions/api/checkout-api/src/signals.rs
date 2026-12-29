@@ -115,3 +115,58 @@ impl Event {
         ]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::readiness::{Decisions, snapshot};
+
+    fn of<'a>(labels: &'a Labels, name: &str) -> &'a str {
+        labels.iter().find(|(label, _)| *label == name).unwrap().1
+    }
+
+    #[test]
+    fn a_cart_is_counted_only_where_something_stands_out() {
+        let empty = snapshot(&[], &Decisions::default(), None).unwrap();
+        assert!(events(&empty, Actor::Guest).is_empty());
+        let odd = Snapshot {
+            has_unassigned: true,
+            decision: "declined",
+            ..empty
+        };
+        let told = events(&odd, Actor::Guest);
+        let shown = told.iter().map(|labels| {
+            [
+                "event_name",
+                "scenario_state",
+                "visible_state",
+                "actor_mode",
+            ]
+            .map(|name| of(labels, name))
+        });
+        assert_eq!(
+            shown.collect::<Vec<_>>(),
+            [
+                [
+                    "checkout.readiness.unassigned_fulfillment",
+                    "blocked",
+                    "cart-readiness-blocked-visible",
+                    "guest"
+                ],
+                [
+                    "checkout.readiness.optimization_decision",
+                    "optimization-declined",
+                    "cart-readiness-optimization-visible",
+                    "guest"
+                ],
+            ]
+        );
+        let ready = Snapshot {
+            status: "needs-resolution",
+            ..odd
+        };
+        let told = events(&ready, Actor::SignedIn);
+        assert_eq!(of(&told[0], "scenario_state"), "unassigned-fulfillment");
+        assert_eq!(of(&told[0], "actor_mode"), "signed-in");
+    }
+}

@@ -831,3 +831,200 @@ fn subtotal(lines: &[Line<'_>], snapshot: &Snapshot) -> Result<Value, Failed> {
     let sum = money::within(sum).ok_or_else(unread)?;
     Ok(json!({ "amount": money::amount(sum), "currency": currency }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static MEASURE: LazyLock<Value> =
+        LazyLock::new(|| json!({ "weightOunces": 1.50, "Zone": "a" }));
+
+    fn listing(id: &'static str, amount: &'static str) -> Listing<'static> {
+        Listing {
+            id,
+            seller: Some("acc_seller"),
+            seller_name: Some("Seller"),
+            amount,
+            price: price(amount),
+            currency: "USD",
+            version: 2,
+            available: 3,
+            measure: &MEASURE,
+        }
+    }
+
+    /// A line that is locked to a Listing, or to none.
+    fn line(
+        id: &'static str,
+        locked: Option<&'static str>,
+        listings: &[Listing<'static>],
+    ) -> Line<'static> {
+        Line {
+            id,
+            item: "cat_1",
+            product: "prd_1",
+            title: "Card",
+            subtitle: &Value::Null,
+            options: &[],
+            summary: &Value::Null,
+            quantity: 2,
+            mode: if locked.is_some() { LOCKED } else { "optimize" },
+            locked,
+            preference: &Value::Null,
+            availability: AVAILABLE,
+            chosen: Chosen {
+                id: locked,
+                amount: Some("4.5"),
+                currency: Some("USD"),
+                version: Some(1),
+            },
+            listings: listings.to_vec(),
+        }
+    }
+
+    fn judged(lines: &[Line<'_>], decisions: &Value) -> Snapshot {
+        snapshot(lines, &Decisions::told(Some(decisions)), None).unwrap()
+    }
+
+    fn reasons(told: &Snapshot) -> Vec<&str> {
+        let outcomes = told.body["lineOutcomes"].as_array().unwrap().iter();
+        outcomes
+            .map(|one| one["reason"].as_str().unwrap())
+            .collect()
+    }
+
+    /// The hashes are those of the TypeScript for the same lines.
+    #[test]
+    fn a_hash_is_the_one_node_makes() {
+        assert_eq!(base_36(0), "0");
+        assert_eq!(base_36(u32::MAX), "1z141z3");
+        for (value, hash) in [
+            (json!([]), "@empty"),
+            (
+                json!({ "b": 1.0, "a": "\u{1f409}", "B": [null, true], "a_b": {} }),
+                "@mixed",
+            ),
+        ] {
+            assert_eq!(hashed(&value), hash, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_line_is_bought_from_the_cheapest_that_can_send_all_of_it() {
+        let (near, far) = (listing("lst_b", "3.00"), listing("lst_a", "3.00"));
+        let short = Listing {
+            available: 1,
+            ..listing("lst_c", "1.00")
+        };
+        let bare = Listing {
+            measure: &Value::Null,
+            ..listing("lst_d", "1.00")
+        };
+        let lowest = |listings: &[Listing<'static>]| {
+            let line = line("cli_1", None, listings);
+            line.lowest().map(|listing| listing.id.to_owned())
+        };
+        assert_eq!(
+            lowest(&[near.clone(), far, short.clone(), bare.clone()]).as_deref(),
+            Some("lst_a")
+        );
+        assert_eq!(lowest(&[short, bare.clone()]), None);
+        let abroad = Listing {
+            currency: "EUR",
+            ..listing("lst_e", "9.00")
+        };
+        assert_eq!(lowest(&[near, abroad]), None);
+        assert_eq!(line("cli_1", None, &[bare]).reason(), UNMEASURED);
+    }
+
+    #[test]
+    fn a_line_says_why_it_cannot_be_bought() {
+        let there = [listing("lst_1", "3.00")];
+        for (locked, listings, reason) in [
+            (Some("lst_1"), &there[..], READY),
+            (Some("lst_2"), &there[..], CHANGED),
+            (Some("lst_2"), &[], WAITING),
+            (Some(""), &there[..], UNASSIGNED),
+            (None, &[], UNASSIGNED),
+        ] {
+            assert_eq!(line("cli_1", locked, listings).reason(), reason);
+        }
+        // What it was chosen at is told while nothing is known of the Listing.
+        let waits = line("cli_1", Some("lst_2"), &[]);
+        assert_eq!(waits.money(None), Some((450, "USD")));
+    }
+
+    #[test]
+    fn a_cheaper_listing_is_told_only_to_a_buyer_who_has_decided() {
+        let lines = [line(
+            "cli_1",
+            Some("lst_1"),
+            &[listing("lst_1", "3.00"), listing("lst_2", "2.00")],
+        )];
+        let choice = |decision: &str, listing: &str| json!({ "optimization": { "decision": decision, "lineId": "cli_1", "listingId": listing } });
+        let price = |told: &Snapshot| told.body["linePresentations"][0]["price"]["amount"].clone();
+        let undecided = judged(&lines, &json!({}));
+        assert_eq!(
+            undecided.body["optimization"]["proposedListingId"],
+            json!(null)
+        );
+        assert_eq!(price(&undecided), "6.00");
+        let declined = judged(&lines, &choice("declined", "lst_2"));
+        assert_eq!(declined.body["optimization"]["proposedListingId"], "lst_2");
+        assert_eq!(price(&declined), "6.00");
+        let accepted = judged(&lines, &choice("accepted", "lst_2"));
+        assert_eq!(price(&accepted), "4.00");
+        assert_eq!(
+            accepted.body["fulfillmentGroups"][0]["listingIds"],
+            json!(["lst_2"])
+        );
+        // Another Listing than the one that was offered is told as accepted, and is not bought.
+        let other = judged(&lines, &choice("accepted", "lst_9"));
+        assert_eq!((other.decision, price(&other)), (ACCEPTED, json!("4.00")));
+        assert_eq!(
+            other.body["fulfillmentGroups"][0]["listingIds"],
+            json!(["lst_1"])
+        );
+        let ids =
+            [undecided, declined, accepted, other].map(|told| told.body["snapshotId"].clone());
+        for (at, id) in ids.iter().enumerate() {
+            assert!(!ids[..at].contains(id), "{at}");
+        }
+    }
+
+    #[test]
+    fn what_is_bought_together_has_one_currency() {
+        let abroad = Listing {
+            currency: "EUR",
+            ..listing("lst_2", "3.00")
+        };
+        let lines = [
+            line("cli_2", None, &[abroad]),
+            line("cli_1", None, &[listing("lst_1", "3.00")]),
+        ];
+        let both = judged(&lines, &json!({}));
+        assert_eq!(reasons(&both), [MISMATCHED, MISMATCHED]);
+        assert_eq!(both.status, "needs-resolution");
+        assert_eq!(subtotal(&lines, &both).unwrap(), Value::Null);
+        let left = json!({ "line_outcomes": [
+            { "line_id": " cli_2 ", "outcome": "removed" },
+            { "lineId": "cli_1", "outcome": "checkout" },
+            { "outcome": "removed" }, null,
+        ] });
+        let one = judged(&lines, &left);
+        assert_eq!((one.status, reasons(&one)), (READY, vec![READY, READY]));
+        assert_eq!(
+            subtotal(&lines, &one).unwrap(),
+            json!({ "amount": "6.00", "currency": "USD" })
+        );
+    }
+
+    #[test]
+    fn a_total_past_all_money_is_not_told() {
+        let dear = Line {
+            quantity: i64::from(i32::MAX),
+            ..line("cli_1", Some("lst_1"), &[])
+        };
+        assert!(read(&[dear], None).is_err());
+    }
+}

@@ -2,7 +2,7 @@
 //! pinned parts changes, carry the change over, or see that nothing here depends on it, and then
 //! take the hash the failure names.
 
-use crate::{CONTEXT, attempts, offer_match, payments, routes, sell_list};
+use crate::{CONTEXT, attempts, cart, offer_match, payments, readiness, routes, sell_list};
 use chase_sets_api_mounts::Waits;
 use http::Method;
 use serde_json::Value;
@@ -22,6 +22,18 @@ const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/querie
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
+const CART_RUNTIME: &str = include_str!("../../../../cart/api/runtime.ts");
+const CART_CONTRACTS: &str = include_str!("../../../../cart/api/contracts.ts");
+const CART_DOMAIN: &str = include_str!("../../../../cart/domain/domain.ts");
+const CART_QUERIES: &str = include_str!("../../../../cart/read-model/queries.ts");
+const CART_SIGNALS: &str = include_str!("../../../../cart/api/cart-readiness-observability.ts");
+const READINESS: &str = include_str!("../../../../cart/domain/readiness.ts");
+const QUOTE: &str = include_str!("../../../../cart/api/delivered-quote.ts");
+const DECISIONS: &str =
+    include_str!("../../../../../support/request-support/readiness-decision-parser.ts");
+const PROFILES: &str = include_str!("../../checkout-observability-contract.ts");
+const OBSERVABILITY: &str =
+    include_str!("../../../../../../../infrastructure/observability/index.ts");
 const ADDRESSES: &str = include_str!("../../../../cart/integrations/identity/identity-queries.ts");
 const ATTEMPT_ROUTES: &str = include_str!("../../../../command-attempts/api/route.ts");
 const ATTEMPTS: &str = include_str!("../../../../command-attempts/api/contracts.ts");
@@ -56,6 +68,156 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            CART_ROUTES,
+            "const requireCartAccess",
+            "\n});\n",
+            0x04e7_0432_6360_6935,
+        ),
+        (
+            CART_ROUTES,
+            "function countCartItems(",
+            "\n}\n",
+            0xeb7c_adfd_d1c5_e64a,
+        ),
+        (
+            CART_ROUTES,
+            "const readCart = async (",
+            "\n  });\n\n  /** Resolves the signed-in writer",
+            0x151f_4fda_f639_502d,
+        ),
+        (
+            CART_ROUTES,
+            "function requireAnonymousCartId(",
+            "\n}\n",
+            0x73ce_94d5_c961_10ba,
+        ),
+        (
+            CART_ROUTES,
+            "app.get(\"/cart\", async (c) => {",
+            "\n  });\n\n  /**\n   * Resolves the anonymous writer.",
+            0x8864_0843_b0ec_5e3a,
+        ),
+        (
+            CART_CONTRACTS,
+            "export function normalizePresentedAnonymousCartId(",
+            "\n}\n",
+            0xeb7f_eb1b_d59f_a816,
+        ),
+        (
+            CART_CONTRACTS,
+            "export function classifyCheckoutCartSourceAuthority(",
+            "\n}\n",
+            0xaf28_f519_20da_9fc4,
+        ),
+        (
+            CART_CONTRACTS,
+            "export function toPublicCheckoutCartLine(",
+            "",
+            0x6998_72fd_56d6_4120,
+        ),
+        (
+            CART_RUNTIME,
+            "const resolveCartSourceAuthority:",
+            "\n  };\n",
+            0xc7c2_7f8c_05af_ca67,
+        ),
+        (
+            CART_RUNTIME,
+            "async function resolveAuthorizedCartSource(",
+            "\n  const attempts = ",
+            0x69e5_ea09_f369_ec23,
+        ),
+        (
+            CART_RUNTIME,
+            "createReadinessSnapshot: async (params) => {",
+            "\n    },\n    readCart",
+            0x073a_7d55_3407_1f95,
+        ),
+        (
+            CART_RUNTIME,
+            "readCart: async (params) => {",
+            "\n    },\n",
+            0x6f46_9f0b_4028_6f19,
+        ),
+        (
+            CART_DOMAIN,
+            "export function checkoutCartSourceStanding(",
+            "\nfunction normalizeFulfillmentMode(",
+            0x0b71_4795_530d_1fe2,
+        ),
+        (
+            CART_DOMAIN,
+            "function normalizeOptionalPriceAmount(",
+            "\nfunction assertCartLineIsNotOwnListing(",
+            0x6be1_3aee_3499_d3fb,
+        ),
+        (
+            CART_DOMAIN,
+            "export const evolveCheckoutCart:",
+            "\n};\n",
+            0xff90_f20e_30d8_6e2f,
+        ),
+        (
+            CART_QUERIES,
+            "function mapSellerOption(",
+            "\nexport type CheckoutCartClaimPair",
+            0xac22_c3fc_7668_4bd5,
+        ),
+        (
+            CART_QUERIES,
+            "export function ownerKeyCanHoldClaims(",
+            "\n}\n",
+            0xf570_8e07_9413_27d9,
+        ),
+        (
+            CART_QUERIES,
+            "export async function listClaimedCartOwnerKeys(",
+            "\n}\n",
+            0x6bfd_8028_a569_55d8,
+        ),
+        (
+            READINESS,
+            "export function parseCartReadinessDecisionInput(",
+            "\nexport function applyCartReadinessToLines<",
+            0x1c98_7f43_5d09_6b0b,
+        ),
+        (
+            QUOTE,
+            "export function publicCartSnapshot(",
+            "",
+            0x385d_1d10_d21c_1b2c,
+        ),
+        (
+            DECISIONS,
+            "function objectValue(",
+            "",
+            0xfc7e_c98b_b2db_0928,
+        ),
+        (
+            CART_SIGNALS,
+            "function cartReadinessActorMode(",
+            "",
+            0xf9a6_4da3_f2a3_5e2a,
+        ),
+        (
+            PROFILES,
+            "state: \"buy-readiness-unassigned-fulfillment\"",
+            "\n  }),\n",
+            0x2016_43e5_ff9d_d79f,
+        ),
+        (
+            PROFILES,
+            "state: \"buy-readiness-optimization\"",
+            "\n  }),\n",
+            0x055f_b219_d3f3_97dc,
+        ),
+        (
+            OBSERVABILITY,
+            "export function checkoutObservabilityEventAttributes(",
+            "\n}\n",
+            0x34e1_5ded_8ff5_7f3f,
+        ),
         (
             GUARD,
             "export function createCheckoutAccessGuard(",
@@ -330,6 +492,21 @@ fn a_read_asks_the_same_of_the_database() {
         let asked = asked.split('`').nth(1).unwrap();
         assert_eq!(squeezed(sql), squeezed(asked), "{function}");
     }
+    // The statement of a cart is typed where it is asked, and the caller's function is not exported.
+    for (function, sql) in [
+        ("async function resolveCartLines(", cart::LINES),
+        (
+            "export async function listClaimedCartOwnerKeys(",
+            cart::CLAIMED,
+        ),
+    ] {
+        let asked = part(CART_QUERIES, function, "\n}\n");
+        assert_eq!(
+            squeezed(sql),
+            squeezed(asked.split('`').nth(1).unwrap()),
+            "{function}"
+        );
+    }
     let asked = squeezed(offer_match::MATCH);
     for from in [
         "const offerMatchSelectSql",
@@ -401,17 +578,50 @@ fn an_attempt_is_named_in_the_same_words() {
     assert!(GUARD.contains(&format!("\"{}\"", routes::GUEST)));
 }
 
+#[test]
+fn a_cart_is_told_in_the_same_words() {
+    for (source, line) in [
+        (
+            CART_QUERIES,
+            format!(
+                "export const CART_SELLER_OPTIONS_PER_LINE_LIMIT = {};",
+                cart::MOST_LISTINGS
+            ),
+        ),
+        (
+            CART_QUERIES,
+            format!("ownerKey.startsWith(\"{}\")", cart::ACCOUNT),
+        ),
+        (
+            CART_RUNTIME,
+            format!(
+                "repository.load(`{}${{params.presentedAnonymousCartId}}`)",
+                cart::STREAM
+            ),
+        ),
+        (
+            READINESS,
+            format!("schemaVersion: \"{}\",\n", readiness::CONTRACT),
+        ),
+        (
+            CART_SIGNALS,
+            format!("actor?.roleKey === \"{}\"", routes::GUEST_BUYER),
+        ),
+    ] {
+        let source = source.replace('\r', "");
+        assert_eq!(source.matches(&line).count(), 1, "{line}");
+    }
+}
+
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: what a cart, a session or a review comes to is asked of
+/// These still answer from the TypeScript: what a quote, a session or a review comes to is asked of
 /// more than Checkout's own tables.
-const NOT_HERE: [&str; 8] = [
-    "/api/marketplace/account/cart",
+const NOT_HERE: [&str; 6] = [
     "/api/marketplace/account/cart/delivered-quote",
     "/api/marketplace/account/checkout-sessions/{sessionId}",
     "/api/marketplace/account/sell-list/composite-review",
     "/api/marketplace/account/sell-list/confirmations/{confirmationId}",
-    "/api/marketplace/guest/cart",
     "/api/marketplace/guest/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/offer-reviews",
 ];
@@ -474,13 +684,17 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
         offered.extend(reads(under, &code));
     }
     offered.sort_unstable();
-    let here = CONTEXT.mount.rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(NOT_HERE).collect();
+    let of = |method: Method| {
+        let rules = CONTEXT.mount.rules.iter();
+        rules.filter_map(move |rule| (rule.method == method).then_some(rule.path))
+    };
+    let mut here: Vec<&str> = of(Method::GET).chain(NOT_HERE).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
+    // A cart is judged with a body, which changes nothing.
+    let judged = ["/account", "/guest"].map(|under| format!("{BASE}{under}/cart/readiness"));
+    assert_eq!(of(Method::POST).collect::<Vec<_>>(), judged);
+    assert_eq!(CONTEXT.mount.rules.len(), of(Method::GET).count() + 2);
 }
 
 fn json(text: &str) -> Value {
@@ -492,9 +706,8 @@ fn list(value: &Value) -> &[Value] {
 }
 
 /// What a read can wait for is what the workers run for the context, its reactions included. The
-/// cart alone may be applied inside the request that changes it: TypeScript then takes a receipt
-/// whose events are applied for read before the checkpoint has passed them. This host waits for the
-/// checkpoint, as both do for every other projection, so a read is never answered from less.
+/// cart alone may be applied inside the request that changes it, which both hosts take for read once
+/// each of its events is recorded as applied. `handled-events.json` says so to this one.
 #[test]
 fn the_projections_are_those_the_workers_run() {
     let graph = json(WORKERS);
@@ -551,6 +764,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut named = 0;
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = routes.iter();
         let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
@@ -565,14 +782,16 @@ fn a_read_waits_for_what_the_context_names() {
         let mut owners = Vec::new();
         for one in list(&route["dependencies"]) {
             assert!(one["targetContextName"].is_null(), "{path}");
-            let owner = owner(&one["readModelTable"]);
+            // A projection is named itself, or by a table it writes.
+            let named = one["projectionName"].as_str();
+            let owner = named.unwrap_or_else(|| owner(&one["readModelTable"]));
             if !owners.contains(&owner) {
                 owners.push(owner);
             }
         }
         assert_eq!(on, owners, "{path}");
     }
-    assert_eq!(named, 2);
+    assert_eq!(named, 4);
 }
 
 #[test]

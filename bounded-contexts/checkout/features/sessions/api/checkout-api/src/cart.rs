@@ -553,3 +553,105 @@ pub async fn readiness(
     let cart = Cart::read(db, owner, presented).await?;
     readiness::snapshot(&cart.judged()?, decisions, cart.union())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn events(told: &[(&str, Value)]) -> Vec<Stored> {
+        let stored = |(at, (kind, data)): (usize, &(&str, Value))| Stored {
+            id: format!("evt_{at}"),
+            version: at as i64 + 1,
+            position: at as i64 + 1,
+            kind: format!("checkout.cart.{kind}"),
+            payload: data.clone(),
+            metadata: json!({}),
+            performed_by_user_id: String::new(),
+            for_account_id: String::new(),
+        };
+        told.iter().enumerate().map(stored).collect()
+    }
+
+    #[test]
+    fn a_cart_stays_with_who_claimed_it() {
+        let added = ("line-added", json!({ "lineId": "cli_1" }));
+        let claimed = ("claimed-by-account", json!({ "accountId": "acc_1" }));
+        let out = ("checked-out", json!({}));
+        for (told, claimant_of) in [
+            (vec![], Some(None)),
+            (vec![added.clone(), out.clone()], Some(None)),
+            (vec![added, claimed, out], Some(Some("acc_1"))),
+            (vec![("merged", json!({}))], None),
+            (vec![("claimed-by-account", json!({}))], None),
+        ] {
+            assert_eq!(claimant(&events(&told)), claimant_of);
+        }
+    }
+
+    /// The TypeScript cannot fold such an event, so it cannot say whose the cart is either.
+    #[test]
+    fn a_history_that_is_refused_says_nothing() {
+        let whole = json!({ "listingId": "lst_1", "priceAmount": "3.5", "priceCurrencyCode": "usd",
+            "listingStreamVersion": 2, "source": "web" });
+        let with = |name: &str, value: Value| {
+            let mut said = whole.clone();
+            said[name] = value;
+            said
+        };
+        let added = |said: Value| json!({ "lineId": "cli_1", "lockedListingId": " lst_1 ", "selectedListingSnapshot": said });
+        for (said, is_told) in [
+            (Value::Null, true),
+            (whole.clone(), true),
+            (json!({ "listingId": "lst_1" }), true),
+            (with("source", Value::Null), true),
+            (with("source", json!(" ")), false),
+            (with("listingId", json!("lst_2")), false),
+            (with("priceCurrencyCode", Value::Null), false),
+            (with("priceCurrencyCode", json!("us")), false),
+            (with("priceAmount", json!("0.00")), false),
+            (with("priceAmount", json!("-1")), false),
+            (with("priceAmount", json!("1.005")), false),
+            (with("listingStreamVersion", json!(0)), false),
+            (with("listingStreamVersion", Value::Null), false),
+            (with("sellerSlug", json!(1)), false),
+        ] {
+            let history = events(&[("line-added", added(said.clone()))]);
+            assert_eq!(claimant(&history).is_some(), is_told, "{said}");
+            // The same for a line that is changed, unless there is no such line.
+            let changed = ("line-fulfillment-set", added(said.clone()));
+            let there = ("line-added", json!({ "lineId": "cli_1" }));
+            let history = events(&[there, changed.clone()]);
+            assert_eq!(claimant(&history).is_some(), is_told, "{said}");
+            assert_eq!(claimant(&events(&[changed])), Some(None), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_listing_nobody_can_buy_from_is_not_told() {
+        let whole = json!({ "listing_id": " lst_1 ", "seller_account_id": " ", "seller_slug": null,
+            "seller_display_name": "a", "seller_average_rating": null, "seller_review_count": 0,
+            "price_amount": "3.00", "price_currency_code": "usd", "listing_stream_version": 1,
+            "available_quantity": 2, "product_summary": "", "product_measure_snapshot": "none" });
+        let told = listing(whole.clone()).unwrap();
+        for (column, value) in [
+            ("listing_id", json!("lst_1")),
+            ("seller_account_id", Value::Null),
+            ("price_currency_code", json!("USD")),
+            ("product_summary", Value::Null),
+            ("product_measure_snapshot", Value::Null),
+        ] {
+            assert_eq!(told[column], value, "{column}");
+        }
+        for (column, value) in [
+            ("listing_id", json!(" ")),
+            ("price_amount", json!("")),
+            ("price_currency_code", json!("euro")),
+            ("listing_stream_version", json!(0)),
+            ("available_quantity", json!(0)),
+        ] {
+            let mut other = whole.clone();
+            other[column] = value;
+            assert_eq!(listing(other), None, "{column}");
+        }
+    }
+}
