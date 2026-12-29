@@ -29,6 +29,7 @@ chase-sets-platform-operations-api = { path = "../../../bounded-contexts/platfor
 chase-sets-pricing-api = { path = "../../../bounded-contexts/pricing/features/repricing-policies/api/pricing-api" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 chase-sets-public-presence-api = { path = "../../../bounded-contexts/public-presence/support/runtime-support/public-presence-api" }
+chase-sets-realtime-lease = { path = "../../../infrastructure/platform-runtime/native-realtime-lease", features = ["tokio-host"] }
 chase-sets-settlement-api = { path = "../../../bounded-contexts/settlement/features/payouts/api/settlement-api" }
 # The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml. It leaves compress out,
 # because the TypeScript API compresses nothing.
@@ -36,7 +37,7 @@ corten = { git = "https://github.com/corten-run/corten", rev = "2f476bd75098bb89
 futures-util = { version = "0.3", default-features = false }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
@@ -46,7 +47,6 @@ rustix = { version = "1", default-features = false, features = ["process", "std"
 
 [dev-dependencies]
 serde_json = "1"
-tokio = { version = "1", features = ["sync"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

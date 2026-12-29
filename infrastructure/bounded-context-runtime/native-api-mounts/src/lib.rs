@@ -5,11 +5,13 @@
 pub mod coerce;
 mod commits;
 pub mod csv;
+mod feed;
 mod file;
 mod freshness;
 mod handled;
 #[cfg(test)]
 mod incumbent_tests;
+pub mod job_events;
 mod limits;
 pub mod money;
 mod page;
@@ -20,6 +22,7 @@ pub mod rows;
 
 pub use bytes::Bytes;
 pub use commits::Commits;
+pub use feed::{Feed, Next, Steps};
 pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,
@@ -50,6 +53,22 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+}
+
+impl Access {
+    /// Whether it lets this caller through.
+    pub fn is_for(&self, caller: Option<&Caller>) -> bool {
+        let needed = match self {
+            Self::Open | Self::Optional => return true,
+            Self::SignedIn => &[],
+            Self::Permission(permission) => std::slice::from_ref(permission),
+            Self::AnyOf(permissions) => *permissions,
+        };
+        caller.is_some_and(|caller| {
+            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
+            !caller.account_id.is_empty() && may
+        })
+    }
 }
 
 /// What a caller who is turned away reads beside the code. It is not the same on every route.
@@ -203,27 +222,21 @@ impl Rule {
 
     /// Whether this caller may go on, and what is said if not.
     pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
-        let needed = match &self.access {
-            Access::Open | Access::Optional => return None,
-            Access::SignedIn => &[],
-            Access::Permission(permission) => std::slice::from_ref(permission),
-            Access::AnyOf(permissions) => *permissions,
-        };
-        let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
+        if self.access.is_for(caller) {
+            return None;
+        }
+        if caller.is_none_or(|caller| caller.account_id.is_empty()) {
             return Some(Answer::refused(
                 StatusCode::UNAUTHORIZED,
                 "authentication_required",
                 self.refusals.signed_out,
             ));
-        };
-        let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-        (!may).then(|| {
-            Answer::refused(
-                StatusCode::FORBIDDEN,
-                "authorization_forbidden",
-                self.refusals.forbidden,
-            )
-        })
+        }
+        Some(Answer::refused(
+            StatusCode::FORBIDDEN,
+            "authorization_forbidden",
+            self.refusals.forbidden,
+        ))
     }
 }
 
@@ -359,14 +372,15 @@ fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer, or a file.
+/// A JSON answer, a file, or a stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
-    /// Null beside a file.
+    /// Null beside a file or a stream.
     pub body: Value,
     file: Option<file::Attached>,
+    feed: Option<feed::Attached>,
     is_relayed: bool,
 }
 
@@ -377,6 +391,7 @@ impl Answer {
             headers: Vec::new(),
             body,
             file: None,
+            feed: None,
             is_relayed: false,
         }
     }
@@ -404,6 +419,18 @@ impl Answer {
     /// The file, for whoever sends it. There is none for the next who asks.
     pub fn take_file(&self) -> Option<File> {
         self.file.as_ref()?.take()
+    }
+
+    pub fn feed(feed: Feed) -> Self {
+        Self {
+            feed: Some(feed::Attached::new(feed)),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The stream, for whoever sends it. There is none for the next who asks.
+    pub fn take_feed(&self) -> Option<Feed> {
+        self.feed.as_ref()?.take()
     }
 
     pub fn ok(body: Value) -> Self {

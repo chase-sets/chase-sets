@@ -1351,13 +1351,6 @@ fn the_typescript_is_the_one_this_follows() {
 
 const BASE: &str = "/api/marketplace";
 
-/// A stream of events.
-const LEFT: [&str; 3] = [
-    "/api/marketplace/account/bulk-reprice/jobs/{jobId}/events",
-    "/api/marketplace/account/recommendation-jobs/{jobId}/events",
-    "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
-];
-
 /// One that works something out.
 const CHANGES_LEFT: [&str; 1] = ["/api/marketplace/account/economics/resolve"];
 
@@ -1426,7 +1419,7 @@ fn every_route_is_here_or_left_on_purpose() {
     let mount = CONTEXT.mount;
     let relayed = |left: &str| mount.relayed.iter().any(|it| it.path == left);
     for (method, mut offered, left) in [
-        (Method::GET, offered, &LEFT[..]),
+        (Method::GET, offered, &[][..]),
         (Method::POST, changes, &CHANGES_LEFT[..]),
     ] {
         offered.sort_unstable();

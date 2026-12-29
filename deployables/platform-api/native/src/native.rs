@@ -5,12 +5,13 @@ use crate::{
     config::{AUTH, Config, IDENTITY, PLATFORM_OPERATIONS},
     errors,
     ownership::Owned,
+    streams::{self, Reader, Streams, known},
 };
 use chase_sets_api_mounts::{
-    self as mounts, Access, Acting, Answers, Call, Caller, Commits, Context, Failed, Hosted,
-    Limits, Patience, Query, Unfresh, Unread, wait,
+    self as mounts, Access, Answers, Call, Commits, Context, Failed, Hosted, Limits, Patience,
+    Query, Unfresh, Unread, wait,
 };
-use chase_sets_auth_request_actor::{Actors, Credentials, Provenance};
+use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{Pool, Trace};
 use corten::{
     Answer, AnyAnswer, Params, Signal,
@@ -31,6 +32,8 @@ struct Shared {
     hosted: Option<Hosted>,
     actors: Option<Actors>,
     patience: Patience,
+    /// None where no stream can be counted.
+    streams: Option<Streams>,
 }
 
 /// On a response whose request the TypeScript API is to answer. The relay sends that request on in
@@ -63,7 +66,16 @@ impl Native {
             hosted,
             actors,
             patience: config.patience,
+            streams: config.streams.as_ref().map(|control| {
+                let contexts = config.ownership.contexts().iter();
+                let names = contexts.map(|context| context.mount.name);
+                Streams::new(control, config.databases.limits, names)
+            }),
         }))
+    }
+
+    pub fn streams(&self) -> Option<Streams> {
+        self.0.streams.clone()
     }
 
     async fn answer(&self, owned: Owned, signal: Signal, request: Request) -> Response {
@@ -98,23 +110,7 @@ impl Native {
                 }
             }
         };
-        let (caller, acting) = actor
-            .map(|actor| {
-                let caller = Caller {
-                    tenant_id: actor.tenant_id,
-                    user_id: actor.user_id,
-                    account_id: actor.account_id,
-                    permissions: actor.permissions,
-                };
-                let acting = Acting {
-                    membership_id: actor.membership_id,
-                    role_key: actor.role_key,
-                    session_id: (actor.provenance == Provenance::Session)
-                        .then_some(actor.session_id),
-                };
-                (caller, acting)
-            })
-            .unzip();
+        let (caller, acting) = actor.map(known).unzip();
         if let Some(refused) = rule.refuse(caller.as_ref()) {
             return errors::response(refused);
         }
@@ -149,6 +145,13 @@ impl Native {
         }
 
         let commits = Commits::default();
+        let reader = || Reader {
+            actors: actors.clone(),
+            credentials: credentials(&parts.headers),
+            rule,
+            caller: caller.clone(),
+        };
+        let reader = streams::ROUTES.contains(&rule.path).then(reader);
         let call = Call {
             caller,
             params: rule.params(parts.uri.path()),
@@ -176,7 +179,15 @@ impl Native {
                 }
                 failed("handler", &"only a read that stored nothing is relayed")
             }
-            Ok(answer) => errors::response(answer),
+            Ok(answer) => match answer.take_feed() {
+                None => errors::response(answer),
+                Some(feed) => match (&shared.streams, reader) {
+                    (Some(streams), Some(reader)) => {
+                        return streams.open(mount.name, feed, reader).await;
+                    }
+                    _ => failed("handler", &"a stream has nowhere to be counted"),
+                },
+            },
             Err(Failed(why)) => failed("handler", &why),
         };
         for (name, value) in commits.headers() {

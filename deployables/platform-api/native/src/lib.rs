@@ -11,6 +11,7 @@ mod native;
 mod observe;
 pub mod ownership;
 pub mod relay;
+pub mod streams;
 pub mod wakes;
 
 use chase_sets_api_mounts::Context;
@@ -45,8 +46,15 @@ pub static CONTEXTS: &[&Context] = &[
 /// The app with the relay outside everything else it does.
 pub fn app(config: config::Config) -> App {
     let native = Native::new(&config);
-    App::new(Routes::new())
-        .api(|api| native::routes::api(api).errors(errors::shape))
+    let app = App::new(Routes::new());
+    let app = match native.streams() {
+        Some(streams) => app.task("streams", |signal| async move {
+            signal.aborted().await;
+            streams.stop().await;
+        }),
+        None => app,
+    };
+    app.api(|api| native::routes::api(api).errors(errors::shape))
         .layer(Observed::for_service())
         .layer(chase_sets_observability::SpansWithRemoteParent)
         .layer(Relay::new(config.upstream, config.ownership, native))
