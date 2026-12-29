@@ -301,8 +301,16 @@ describe("Scope Sync Batch worker", () => {
 
     await worker.processNext(turn);
     expect(enqueueCatalogSyncRun).toHaveBeenCalledTimes(2);
-    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(1, { scope: first.plan.scope, context });
-    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(2, { scope: second.plan.scope, context });
+    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(1, {
+      scope: first.plan.scope,
+      context,
+      creditLimitApplied: true,
+    });
+    expect(enqueueCatalogSyncRun).toHaveBeenNthCalledWith(2, {
+      scope: second.plan.scope,
+      context,
+      creditLimitApplied: true,
+    });
     expect(repository.recordTerminal).toHaveBeenLastCalledWith({
       claim: { ...second, state: "running", syncRunId: "run-2" },
       state: "completed",

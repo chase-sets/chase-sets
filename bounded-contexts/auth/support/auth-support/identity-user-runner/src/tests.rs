@@ -171,9 +171,19 @@ fn the_incumbent_makes_the_rendered_helper_calls() {
     for sql in [LINK_VIEW_SQL, LINK_OWNER_SQL] {
         assert!(source.contains(sql), "{sql}");
     }
-    for sql in [EMAIL_DELETE_SQL, PHONE_DELETE_SQL] {
-        assert!(source.contains(sql), "{sql}");
+    // The incumbent renders one tuple of parameters for each row.
+    for sql in [EMAIL_SQL, PHONE_SQL] {
+        let (insert, conflict) = sql.split_once("($1, $2, $3, $4, $5)").unwrap();
+        for text in [insert, conflict] {
+            assert!(source.contains(text), "{text}");
+        }
     }
+    let sync = source
+        .split_once("async function syncUserEmailLookups(")
+        .and_then(|(_, rest)| rest.split_once("async function syncContactMethodLookups("))
+        .unwrap()
+        .0;
+    assert_eq!(sync.matches("db.query(").count(), 2);
     assert_eq!(
         source
             .matches("SOCIAL_LOGIN_LINK_CONFLICT_USER_ID_LIMIT = 10;")
@@ -220,7 +230,6 @@ fn created_upserts_the_user_and_syncs_the_primary_email() {
                     s(AT),
                 ],
             ),
-            Statement::new(EMAIL_DELETE_SQL, vec![s("usr_1")]),
             Statement::new(
                 EMAIL_SQL,
                 vec![
@@ -231,7 +240,6 @@ fn created_upserts_the_user_and_syncs_the_primary_email() {
                     s(AT)
                 ],
             ),
-            Statement::new(PHONE_DELETE_SQL, vec![s("usr_1")]),
         ]
     );
 }
@@ -249,7 +257,7 @@ fn created_prefers_the_primary_contact_method_and_skips_a_falsy_email() {
     );
     // No verifiedAt member: `undefined !== null`.
     assert_eq!(
-        steps[3],
+        steps[1],
         Statement::new(
             PHONE_SQL,
             vec![s("+15551234567"), s("usr_1"), s("c1"), s("true"), s(AT)]
@@ -261,7 +269,7 @@ fn created_prefers_the_primary_contact_method_and_skips_a_falsy_email() {
     ));
     assert_eq!(steps[0].values[4], s(""));
     assert_eq!(steps[0].values[6], s("[]"));
-    assert_eq!(steps.len(), 3);
+    assert_eq!(steps.len(), 1);
 }
 
 #[test]
@@ -293,7 +301,7 @@ fn lookups_keep_the_last_method_for_a_value_in_its_order() {
             (s("a@x.io"), s("c3"), s("true"))
         ]
     );
-    assert_eq!(out.len(), 4);
+    assert_eq!(out.len(), 2);
 }
 
 #[test]
@@ -318,7 +326,7 @@ fn lookups_throw_before_any_refused_bind() {
     );
     let numbered = vec![json!({"type": "email", "value": "a@x.io", "contactMethodId": 12})];
     assert_eq!(
-        lookup_writes("u", &numbered, AT).unwrap()[1].values[2],
+        lookup_writes("u", &numbered, AT).unwrap()[0].values[2],
         s("12")
     );
 }

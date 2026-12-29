@@ -216,6 +216,13 @@
       "reason": "This is the authoritative User command declaration from which the guard derives the CreateUser token."
     },
     {
+      "path": "bounded-contexts/identity/features/users/read-model/contact-method-holder.db.test.ts",
+      "command": "CreateUser",
+      "occurrences": 1,
+      "disposition": "test-fixture",
+      "reason": "This database fixture creates the users whose shared contact method the lookup rule has to settle."
+    },
+    {
       "path": "bounded-contexts/identity/support/runtime-support/admin-qa-actor-fixtures.ts",
       "command": "CreateAccount",
       "occurrences": 1,
