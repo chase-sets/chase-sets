@@ -885,14 +885,12 @@ describe("render platform Helm values", () => {
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups first, in the same order, then its own steps. `fraud-alert` among them is
-    // staging's alone.
-    const shared = doksStagingNativeProjectionGroups.filter((group) => group !== "fraud-alert");
-    expect(doksProductionNativeProjectionGroups).not.toContain("fraud-alert");
-    expect(doksStagingNativeProjectionGroups).toHaveLength(shared.length + 1);
+    // Staging lists production's groups first, in the same order, then its own steps.
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
-    expect(shared.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(doksProductionNativeProjectionGroups);
-    expect(shared.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
+    expect(doksStagingNativeProjectionGroups.slice(0, doksProductionNativeProjectionGroups.length)).toEqual(
+      doksProductionNativeProjectionGroups,
+    );
+    expect(doksStagingNativeProjectionGroups.slice(doksProductionNativeProjectionGroups.length).join(",")).toBe(
       "order-page,ship-cancel,listing-supply,support-cancel,reserve-outcome,payment-capture," +
         "review-orders,review-ships,review-support,review-notice," +
         "case-opening,hold-facts,evidence-erasure,ebay-setup," +
@@ -975,6 +973,7 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
+      "job:pricing.repricing-dry-run-jobs.lane-1",
     ]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);

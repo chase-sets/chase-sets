@@ -429,6 +429,12 @@ fn ShippingFirst<'a>(t: SellCheckoutMsg, p: Pilot, shipping: &'a Shipping, again
             again.to_owned(),
             p.sale_review_shipping_unread_retry(),
         ),
+        Shipping::Waiting(_) => (
+            p.sale_review_shipping_waiting_title(),
+            p.sale_review_shipping_waiting(),
+            again.to_owned(),
+            p.sale_review_shipping_unread_retry(),
+        ),
         Shipping::Off(_) | Shipping::Ready(_) => {
             (p.sale_review_shipping_off_title(), p.sale_review_shipping_off(), on_public("/contact"), p.sale_review_contact())
         }
