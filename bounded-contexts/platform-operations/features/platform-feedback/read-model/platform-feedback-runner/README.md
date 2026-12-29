@@ -19,7 +19,8 @@ becomes the incumbent `buildPlatformFeedbackProjectionHandlers`' one
 statement, in the pass's transaction:
 
 1. `submitted` upserts the feedback page as `new`, replacing the submission's
-   members on conflict.
+   members on conflict. A second feedback of an account about one thing in a
+   workflow writes no row.
 2. `prompt-dismissed` upserts the prompt page with its snooze.
 3. `reviewed` and `archived` set the status, operator and time.
 4. `operator-note-recorded` appends the note unless a note with its id is
@@ -43,8 +44,7 @@ an id matches every non-empty list. Their member order may differ from the
 incumbent's, which the `jsonb` columns do not keep.
 Numbers render as JavaScript renders doubles. No handler reads through a
 nested object, so none throws before its statement. A permanent PostgreSQL
-rejection (a NOT NULL column, the per-entity unique index, an unparsable time
-or number) quarantines the stream, and a transient SQLSTATE retries, as the
+rejection (a NOT NULL column, an unparsable time or number) quarantines the stream, and a transient SQLSTATE retries, as the
 incumbent's does. The plan is `plan` in `src/lib.rs`; the statement runs in
 `src/postgres.rs`, checked for its placeholder count and for types sent as
 text.
