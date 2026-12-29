@@ -778,7 +778,7 @@
         },
         {
           "id": "admin-shipping",
-          "task": "A seller has saved their shipping setup and still can't confirm a sale. Turn shipping on for them, and say why.",
+          "task": "Shipping was turned off for a seller, and the reason for it is settled. Turn it on again for the label choice they saved, and say why.",
           "pages": ["admin:/access/accounts/{id}"]
         },
         {
