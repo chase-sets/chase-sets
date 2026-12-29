@@ -369,8 +369,8 @@ pub(crate) async fn start(
             return Ok(Ok(Some(None)));
         }
         let fingerprint = quote.marketplace_checkout_fee.quote_fingerprint.clone();
-        let started = caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint, client).await?;
-        Ok(Ok(Some(Some(started))))
+        let started = caller.start_payment(&ids, credit.as_deref(), &method, &fingerprint, client).await;
+        started.map(|started| Ok(Some(Some(started))))
     };
     let refusal = match started.await {
         Ok(Err(read)) => {
