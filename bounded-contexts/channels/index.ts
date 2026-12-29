@@ -105,12 +105,7 @@ import {
   defineBoundedContextModule,
   type BcContextManifest,
 } from "@chase-sets/bounded-context-module";
-import {
-  createPostgresEventStore,
-  withPgTransaction,
-  type PgQueryable,
-  type PgTransactionalPool,
-} from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import contextManifest from "./context.json" with { type: "json" };
@@ -266,6 +261,7 @@ import {
 import type { ConnectorOAuthService, ConnectorPairingRevocation } from "./support/request-support/connector-oauth";
 import { createConnectorFeedRuntime } from "./features/connector-feed/api/runtime";
 import {
+  createChannelsEventStore,
   createConnectionEpochs,
   createConnectionPersistence,
   type ConnectionConsumerTopology,
@@ -428,7 +424,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     if (!ports?.channelSaleRecorder) {
       throw new Error("Channels reconciliation requires the typed Inventory channelSaleRecorder host port.");
     }
-    const eventStore = createPostgresEventStore({
+    const eventStore = createChannelsEventStore({
       pool,
       wakeNotifications: createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName: "channels" }),
     });

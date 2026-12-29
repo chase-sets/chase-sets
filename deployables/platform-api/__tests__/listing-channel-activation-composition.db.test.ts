@@ -11,6 +11,7 @@ import { identityWriterProbe, createIdentityOwnerEpochs } from "@chase-sets/iden
 import { inventoryWriterProbe, reserveOrderInventoryRequest } from "@chase-sets/inventory/test-support";
 import {
   connectionWriterProbe,
+  createChannelsEventStore,
   createConnectionPersistence,
   createConnectionEpochsForWitness,
   disconnectChannelConnectionForWitness,
@@ -1382,7 +1383,7 @@ describe("listing channel activation real composition", () => {
         )
       ).rows[0];
       const store = createConnectionPersistence(
-        createPostgresEventStore({ pool: pools.channels }),
+        createChannelsEventStore({ pool: pools.channels }),
         await createConnectionEpochsForWitness(pools.channels, [
           {
             identity: { storeId: consumer.store_id, incarnation: consumer.incarnation },
@@ -1549,12 +1550,15 @@ describe("listing channel activation real composition", () => {
         () => true,
         () => false,
       );
+      // The Channels store refuses a Connection write that skipped the closure, so nothing stale can commit.
+      const refused = omit && physicalWriters[writer] === "channels";
+      if (refused) expect(String(writeFailure)).toContain("was not closed first");
       expect(wrote, `${writer} must execute the physical writer, not fail during setup: ${String(writeFailure)}`).toBe(
-        true,
+        !refused,
       );
-      expect(committed, `${writer} REMOVE_PHYSICAL_WRITER_ENROLLMENT=${omit}`).toBe(omit);
+      expect(committed, `${writer} REMOVE_PHYSICAL_WRITER_ENROLLMENT=${omit}`).toBe(omit && !refused);
       const after = await f.businessEvents();
-      if (omit) {
+      if (omit && !refused) {
         expect(after.length).toBe(before.length + 2);
         expect(() => expect(after, `${writer} zero-event oracle`).toEqual(before)).toThrow();
       } else expect(after).toEqual(before);

@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, vi } from "vitest";
 import { createPostgresEventStore, eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { credentialDatabase } from "../../credentials/tests/db-support";
+import { createChannelsEventStore } from "../../connections/api/owner-epochs";
 import { channelConnectionSchemaSql } from "../../connections/read-model/schema";
 import { connectorFeedSchemaSql } from "../../connector-feed/read-model/schema";
 import { outboundSyncSchemaSql } from "../../outbound-sync/read-model/schema";
@@ -71,7 +72,7 @@ export function fixture(suffix: string) {
       identity: vi.fn(async () => "synthetic-subject"),
       revoke: vi.fn(async () => 200),
     };
-    const eventStore = createPostgresEventStore({ pool: db() });
+    const eventStore = createChannelsEventStore({ pool: db() });
     const service = createEbayConnectionRuntime({
       db: db(),
       eventStore,
@@ -86,7 +87,9 @@ export function fixture(suffix: string) {
       beforeConnectionLock: service.beforeConnectionLock,
       disconnectEffect: service.disconnectEffect,
     });
-    return { service, provider: overrides.provider ?? provider, eventStore, feed };
+    // Tests write Connection history directly, which the store of the runtimes would refuse.
+    const history = createPostgresEventStore({ pool: db() });
+    return { service, provider: overrides.provider ?? provider, eventStore: history, feed };
   }
   async function authorize(r: ReturnType<typeof runtime>, accountId = owner, connectionId: string | null = null) {
     const { authorizationUrl } = await r.service.start(accountId, false, connectionId);

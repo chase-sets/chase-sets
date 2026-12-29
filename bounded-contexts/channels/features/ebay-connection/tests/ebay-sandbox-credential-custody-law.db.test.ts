@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import { payload } from "../../credentials/tests/fixtures";
+import { createConnectionEpochs } from "../../connections/api/owner-epochs";
 import { createConnectorFeedRuntime } from "../../connector-feed/api/runtime";
 import { config, fixture, owner, context, keys, signal } from "./db-support";
 
@@ -201,7 +202,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
   it("sends no revoke for a disconnect inside a caller's transaction", async () => {
     const r = f.runtime(),
       target = { accountId: owner, ...(await f.connect(r)) };
-    await withPgTransaction(f.db(), (db) =>
+    await createConnectionEpochs(f.db()).transaction([`connection/${target.connectionId}`], (db) =>
       r.feed.disconnectChannelConnectionInTransaction(db, target, context(), "unconfirmed"),
     );
     expect(await r.service.detail(target)).toEqual(disconnected);

@@ -17,12 +17,6 @@ const sinkNames = new Set([
   "createAggregateCommandHandler",
   "query",
   "receiptQuery",
-  "connectChannel",
-  "activateChannelConnection",
-  "pauseChannelConnection",
-  "resumeChannelConnection",
-  "disconnectChannelConnection",
-  "disconnectChannelConnectionInTransaction",
   "upsertRow",
   "updateRow",
   "transitionStatus",
@@ -38,7 +32,7 @@ const sinkNames = new Set([
   "reduceItem",
 ]);
 const possibleSink =
-  /\b(?:appendToStreams?(?:InTransaction|Independently)?|append|commandHandler|createAggregateCommandHandler|query|receiptQuery|upsertRow|updateRow|transitionStatus|expired|createItem|adjustItem|ensureListingStock|createHold|releaseHold|consumeHold|planCreateHold|planConvertCheckoutHold|reduceItem|connectChannel|(?:activate|pause|resume|disconnect)ChannelConnection(?:InTransaction)?)\b|\[\s*[^\s\]]/u;
+  /\b(?:appendToStreams?(?:InTransaction|Independently)?|append|commandHandler|createAggregateCommandHandler|query|receiptQuery|upsertRow|updateRow|transitionStatus|expired|createItem|adjustItem|ensureListingStock|createHold|releaseHold|consumeHold|planCreateHold|planConvertCheckoutHold|reduceItem)\b|\[\s*[^\s\]]/u;
 const ownerPatterns = ["account", "user", "membership"].map((kind) => [
   kind,
   new RegExp(
@@ -49,10 +43,6 @@ const ownerPatterns = ["account", "user", "membership"].map((kind) => [
 ownerPatterns.push([
   "session",
   /auth\.session[-.]|\bsessions\.commandHandler|\bSession(?:Event|Command|State)\b|\b(?:StartSession|RevokeSession|ExpireSession|SwitchSessionAccount)\b|sessionEventCodec|toSessionStreamId|identity_session_tokens|identity_sessions/u,
-]);
-ownerPatterns.push([
-  "connection",
-  /channels\.connection[-.]|\bChannelConnection(?:Event|Command|State)\b|channelConnectionEventCodec|\b(?:[Cc]onnectChannel|[Aa]ctivateChannelConnection|[Pp]auseChannelConnection|[Rr]esumeChannelConnection|[Dd]isconnectChannelConnection(?:InTransaction)?)\b/u,
 ]);
 ownerPatterns.push([
   "stock",
@@ -181,15 +171,9 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
         /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?identity_session(?:_tokens|s)"?\b/iu.test(
           statement,
         );
-      const connectionSql =
-        querySink &&
-        /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?(?:channel_connections|channel_connection_(?:health|attention)|channels_connection_credentials|channels_ebay_account_deletion_receipts|channels_ebay_credential_refresh(?:_outcomes)?)"?\b/iu.test(
-          statement,
-        );
       const sql =
         delegationSql ||
         sessionSql ||
-        connectionSql ||
         (querySink &&
           /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|COPY|TRUNCATE(?:\s+TABLE)?)\s+(?:[a-z_][a-z_0-9]*\.)?"?event_store_(?:events|streams)"?\b/iu.test(
             statement,
@@ -204,11 +188,9 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
           .map(([kind]) => kind);
         if (delegationSql) kinds.push("delegation");
         if (sessionSql && !kinds.includes("session")) kinds.push("session");
-        if (connectionSql && !kinds.includes("connection")) kinds.push("connection");
         if (
           ["upsertRow", "updateRow", "transitionStatus", "expired"].includes(resolved.name) &&
-          !kinds.includes("session") &&
-          !kinds.includes("connection")
+          !kinds.includes("session")
         )
           continue;
         // Dynamic Identity sinks are deliberately UNKNOWN until explicitly classified.
@@ -216,7 +198,6 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
           kinds.length ||
           file.startsWith("bounded-contexts/identity/") ||
           file.startsWith("bounded-contexts/auth/") ||
-          file.startsWith("bounded-contexts/channels/") ||
           file.startsWith("bounded-contexts/inventory/")
         ) {
           const symbol = owner(node);
@@ -224,11 +205,9 @@ export function discoverOwnerWriters(sources, { mutant } = {}) {
             ? "delegation SQL"
             : sessionSql
               ? "session SQL"
-              : connectionSql
-                ? "connection SQL"
-                : sql
-                  ? "event-store SQL"
-                  : callee;
+              : sql
+                ? "event-store SQL"
+                : callee;
           const ordinal =
             sites.filter((site) => site.file === file && site.symbol === symbol && site.sink === sinkName).length + 1;
           sites.push({ file, symbol, sink: sinkName, ordinal, keys: kinds });

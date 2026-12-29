@@ -128,7 +128,7 @@ describe("ebay-account-deletion-consumer-races", () => {
     },
   );
   it.each([false, true])(
-    "epoch closure refuses stale terminals; REMOVE_DELETION_ENROLLMENT mutant=%s",
+    "a deletion closes the grants before it disconnects, and disconnects nothing otherwise (closure omitted=%s)",
     async (omitClosure) => {
       const r = f.runtime(),
         target = await f.connect(r);
@@ -149,7 +149,9 @@ describe("ebay-account-deletion-consumer-races", () => {
       const active: ConnectionEpochs = omitClosure
         ? { ...epochs, transaction: (_keys, work) => withConfigurationEpochTransaction(f.db(), work) }
         : epochs;
-      expect(await f.consumer(r, active).consume("synthetic-notice")).toBe(1);
+      const consume = f.consumer(r, active).consume("synthetic-notice");
+      if (omitClosure) await expect(consume).rejects.toThrow("storage-unavailable");
+      else expect(await consume).toBe(1);
       const refused = await r.eventStore.appendToStreams!([
         {
           streamId: `synthetic.deletion-terminal-${target.connectionId}`,
@@ -163,7 +165,10 @@ describe("ebay-account-deletion-consumer-races", () => {
         () => true,
       );
       expect(refused).toBe(!omitClosure);
-      expect(await f.completions()).toHaveLength(1);
+      expect(await f.completions()).toHaveLength(omitClosure ? 0 : 1);
+      expect(
+        (await r.eventStore.readStream({ streamId: `channels.connection-${target.connectionId}` })).at(-1)?.eventType,
+      ).toBe(omitClosure ? "channels.connection.connected" : "channels.connection.disconnected");
     },
   );
   it("concurrent runners and a restarted consumer act once", async () => {

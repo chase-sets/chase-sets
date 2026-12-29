@@ -1,5 +1,6 @@
 export {
   connectionWriterProbe,
+  createChannelsEventStore,
   createConnectionPersistence,
   createConnectionEpochsForWitness,
   disconnectChannelConnectionForWitness,
