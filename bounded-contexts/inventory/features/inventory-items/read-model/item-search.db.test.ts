@@ -9,7 +9,8 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as inventoryModule } from "../../../index";
-import { getInventoryItem, hasSlabInStock, listInventoryItems } from "./queries";
+import { findCertifiedSlabs } from "./certified-slabs";
+import { getInventoryItem, listInventoryItems } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -113,8 +114,10 @@ describeDb("searching an account's inventory items", () => {
     await pools.inventory.query(`UPDATE inventory_items SET graded_card = jsonb_build_object(
       'gradingCompany', 'PSA', 'grade', 'Mint 9', 'certificationNumber', CASE item_id WHEN 'inv_nm' THEN '148 00a' ELSE '777' END),
       total_quantity = CASE item_id WHEN 'inv_lp' THEN 0 ELSE 1 END WHERE item_id IN ('inv_nm', 'inv_lp')`);
-    const has = (certificationNumber: string, gradingCompany = "PSA", accountId = "acc_seller") =>
-      hasSlabInStock(pools.inventory, { accountId, gradingCompany, certificationNumber });
+    const has = async (certificationNumber: string, gradingCompany = "PSA", accountId = "acc_seller") =>
+      (await findCertifiedSlabs(pools.inventory, { accountId, certificationNumbers: [certificationNumber] })).some(
+        (slab) => slab.gradingCompany === gradingCompany,
+      );
     for (const written of ["14800A", "#14800a", " 148 00 A "]) expect(await has(written), written).toBe(true);
     expect(await has("14800A", "CGC")).toBe(false);
     expect(await has("14800A", "PSA", "acc_other")).toBe(false);

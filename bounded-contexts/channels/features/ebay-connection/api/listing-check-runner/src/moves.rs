@@ -2,10 +2,10 @@
 //! (`migrateEbayListings`).
 use crate::{
     Refusal,
-    offers::{count, text},
+    offers::{count, identifier, numbers},
 };
 use chase_sets_channels_ebay::{Ebay, Listings};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 
 /// The most listings eBay takes in one request.
@@ -19,9 +19,9 @@ pub struct Outcome {
     pub refused: Vec<(String, Option<usize>)>,
 }
 
-/// Moves the listings, five to a request. A refused request changed nothing. After
-/// anything else that does not account for every listing, some may have moved: it is never
-/// repeated, and the next check shows which.
+/// Moves the listings, five to a request. A refused request changed nothing, unless it
+/// answers for each listing. After anything else that does not account for every listing,
+/// some may have moved: it is never repeated, and the next check shows which.
 pub async fn migrate(ebay: &Ebay, token: &str, listings: &[String]) -> Result<Outcome, Refusal> {
     let mut outcome = Outcome::default();
     let mut left = listings;
@@ -38,13 +38,17 @@ pub async fn migrate(ebay: &Ebay, token: &str, listings: &[String]) -> Result<Ou
                 outcome.refused.extend(refused);
                 break;
             }
-            400..=499 => {
-                let why = error(body.get("errors"));
+            400..=499 if body.get("responses").is_none() => {
+                let why = numbers(&body).next();
                 outcome
                     .refused
                     .extend(batch.iter().map(|id| (id.clone(), why)));
             }
-            200 | 207 => answered(&body, batch, &mut outcome).ok_or(Refusal::AdoptionUncertain)?,
+            200..=299 | 400..=499 => {
+                let succeeded = status < 300;
+                let said = answered(&body, succeeded, batch, &mut outcome);
+                said.ok_or(Refusal::AdoptionUncertain)?;
+            }
             _ => return Err(Refusal::AdoptionUncertain),
         }
         left = rest;
@@ -53,38 +57,48 @@ pub async fn migrate(ebay: &Ebay, token: &str, listings: &[String]) -> Result<Ou
 }
 
 /// Adds what an answer says of each listing. None where it does not say it of every one.
-fn answered(body: &Value, batch: &[String], outcome: &mut Outcome) -> Option<()> {
+fn answered(body: &Value, succeeded: bool, batch: &[String], outcome: &mut Outcome) -> Option<()> {
     let rows = body.get("responses")?.as_array()?;
     let mut seen = HashSet::new();
     if rows.len() != batch.len() {
         return None;
     }
-    for row in rows {
-        let row = row.as_object()?;
-        let listing = text(row.get("listingId")?, 64)?;
-        if !batch.iter().any(|id| id == listing) || !seen.insert(listing) {
+    for entry in rows {
+        let row = entry.as_object()?;
+        let listing = match (row.get("listingId"), batch) {
+            // One listing was asked about, so an answer without its number is about that one.
+            (None, [only]) => only.clone(),
+            (said, _) => identifier(said?, 64)?,
+        };
+        if !batch.contains(&listing) || !seen.insert(listing.clone()) {
             return None;
         }
-        match count(row.get("statusCode")?)? {
-            200 => {
-                // One offer it can be sold by is enough.
-                let items = row.get("inventoryItems")?.as_array()?;
-                items
-                    .iter()
-                    .find_map(|item| text(item.get("offerId")?, 64))?;
-                outcome.moved.push(listing.to_owned());
-            }
-            400..=499 => {
-                let why = error(row.get("errors"));
-                outcome.refused.push((listing.to_owned(), why));
-            }
-            _ => return None,
+        if moved(row, succeeded)? {
+            outcome.moved.push(listing);
+        } else {
+            outcome.refused.push((listing, numbers(entry).next()));
         }
     }
     Some(())
 }
 
-/// eBay's number of the first of its errors.
-fn error(errors: Option<&Value>) -> Option<usize> {
-    count(errors?.as_array()?.first()?.get("errorId")?)
+/// Whether one listing's part of an answer says that it moved, or that eBay refused it. None
+/// where it says neither (`moveOutcome`). eBay gives a listing an offer id only when it moved.
+fn moved(row: &Map<String, Value>, succeeded: bool) -> Option<bool> {
+    let items = row.get("inventoryItems").and_then(Value::as_array);
+    let mut items = items.into_iter().flatten();
+    let offered = items.any(|item| {
+        let id = item.get("offerId");
+        id.is_some_and(|id| identifier(id, 64).is_some())
+    });
+    let status = row.get("statusCode");
+    let within = |least, most| {
+        let status = status.and_then(count);
+        status.is_some_and(|status| (least..most).contains(&status))
+    };
+    if offered {
+        (within(200, 300) || (status.is_none() && succeeded)).then_some(true)
+    } else {
+        within(400, 500).then_some(false)
+    }
 }

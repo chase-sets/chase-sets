@@ -52,7 +52,7 @@ When a doc, the glossary and the code disagree, settle on one term or fact and n
 
 - [Direct delivery](../AGENTS.md#direct-delivery): how to ship a change. The [Backlog Model](./contributing/backlog-model.md) explains what milestones, epics, issue types and labels mean.
 - [Public Knowledge Base Change Convention](./contributing/public-knowledge-base.md): the `KB:` pull-request/issue marker, warning-only feature-slice ratchet, and documented post-launch block-mode transition.
-- [Workflow Authority Grants](./contributing/workflow-authority-grants.md): owner fragments and generation rules for managed Postgres workflow grants.
+- [Workflow Secret Grants](./contributing/workflow-authority-grants.md): the reviewed list of secrets each workflow step may read.
 
 ### Bounded contexts and structure
 

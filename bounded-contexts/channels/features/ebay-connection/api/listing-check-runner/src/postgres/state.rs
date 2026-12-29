@@ -14,6 +14,7 @@ use chase_sets_projection_runner::{
         append::{Context, Decided},
     },
 };
+use serde::Serialize;
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -140,7 +141,7 @@ pub(crate) async fn commit(
     context: &Context,
     stream: &str,
     loaded: i64,
-    scan: &Scan,
+    scan: &impl Serialize,
 ) -> Result<(), Error> {
     let completed = Decided {
         kind: "channels.ebay-listing-scan.completed",
