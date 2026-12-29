@@ -38,6 +38,7 @@ use crate::{
     command_center::{ActionInput, CenterScreen, Place},
     packing::Outcome,
     postage::{Unfinished, Work},
+    printing,
     text::{Pilot, ShipmentsMsg, pilot},
 };
 
@@ -147,13 +148,14 @@ pub(super) fn exception_label(t: ShipmentsMsg, kind: &str) -> String {
     exception_types(t).iter().find(|(value, _)| *value == kind).map_or_else(|| kind.to_owned(), |(_, label)| (*label).to_owned())
 }
 
-/// The card's title: its first item and how many more lines it has, as a sale's card has it, or its
+/// The card's title: its first item with its printing and how many more lines it has, as a sale's card has it, or its
 /// reference when the API names no item.
 fn item_title(t: ShipmentsMsg, p: Pilot, item: &CommandCenterItem) -> String {
+    let with_printing = |first: &str| printing::named(first, item.first_item_card_variant.as_deref());
     match (named(item), item.line_count) {
         (None, _) => t.center_shipment(&item.display_reference).to_string(),
-        (Some(first), 0 | 1) => first.to_owned(),
-        (Some(first), lines) => format!("{first} {}", p.shipment_more_items(p.number(lines - 1))),
+        (Some(first), 0 | 1) => with_printing(first),
+        (Some(first), lines) => format!("{} {}", with_printing(first), p.shipment_more_items(p.number(lines - 1))),
     }
 }
 
@@ -594,6 +596,12 @@ mod tests {
         let words = |title: &str, caption: &str| (title.to_owned(), caption.to_owned());
         assert_eq!(shown(&item(Some("Pikachu"), 1, paid)), words("Pikachu", "Paid Nov 2, 2026 · Shipment SHP-1"));
         assert_eq!(shown(&item(Some("Pikachu"), 3, paid)).0, "Pikachu +2 more");
+        let foil = |line_count: u64| CommandCenterItem {
+            first_item_card_variant: Some("Reverse Holofoil".to_owned()),
+            ..item(Some("Pikachu"), line_count, paid)
+        };
+        assert_eq!(shown(&foil(1)).0, "Pikachu, Reverse Holofoil");
+        assert_eq!(shown(&foil(3)).0, "Pikachu, Reverse Holofoil +2 more");
         assert_eq!(shown(&item(None, 0, paid)), words("Shipment SHP-1", "Paid Nov 2, 2026"));
         assert_eq!(shown(&item(Some(" "), 1, "")), words("Shipment SHP-1", ""));
         // The day it is where the seller is.

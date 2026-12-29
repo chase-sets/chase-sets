@@ -1170,7 +1170,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
         // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
-        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
+        // condition or printing), `ebay` (an item with no SKU), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
         // `by-name` (this person last sorted by name) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
         assert!(sent.get("sort").is_none_or(|sort| sort == "set" || sort == "name"), "{sent}");
@@ -1215,7 +1215,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked" | "by-name") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "ebay" | "shared" | "unlinked" | "by-name") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -1250,6 +1250,10 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             for blank in ["printing", "language"] {
                 row[blank] = json!("");
             }
+        }
+        if case == "ebay" {
+            row["sku"] = json!("");
+            row["printing"] = json!("Parallel Set - Reverse Foil");
         }
         if case == "plain" {
             for blank in ["sku", "condition", "printing"] {
@@ -13649,6 +13653,8 @@ const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of 
 fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(SELLER_SHIPMENTS)?;
     let item = |id: &str, status: &str| {
+        // Only one was sold since orders keep their cards' printings.
+        let printing = (id == "shp_ex").then_some("Holofoil");
         let (title, lines, created) = match id {
             "shp_ex" => ("Charizard ex", 2, "2026-11-02"),
             "shp_rtd" => ("Monkey D. Luffy (Alternate Art)", 1, "2026-11-01"),
@@ -13660,7 +13666,7 @@ fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMa
             "shipmentId": id, "orderId": "ord_1", "displayReference": format!("SHP-{}", id.to_uppercase()),
             "status": status, "labelStatus": "none", "trackingIdentifier": null, "carrierName": null,
             "buyerDisplayName": "Collector Zero", "currentExceptionType": null, "currentExceptionNotes": null,
-            "firstItemTitle": title, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
+            "firstItemTitle": title, "firstItemCardVariant": printing, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
             "observedAt": format!("{created}T10:00:00.000Z"),
             "conflicts": [], "plan": sale_plan(id), "attention": {},
         })
@@ -14169,6 +14175,10 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     assert_eq!(status, StatusCode::OK);
     assert!(plain.contains("<span>English</span>") && plain.contains(r#"aria-label="Picked for Monkey D. Luffy""#), "{plain}");
     assert!(!plain.contains(">SKU "), "{plain}");
+    // Without a SKU its printing tells its fields from another printing's.
+    let (status, _, ebay) = pilot.send(post(uri, "shipper", "order=first&order=ebay", false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ebay.contains(r#"aria-label="Picked for Monkey D. Luffy, Parallel Set - Reverse Foil""#), "{ebay}");
     assert!(by_order.contains("Monkey D. Luffy") && !by_order.contains("No items match"));
     // A save keeps the rows of the search and view last asked for: what is still being typed or
     // chosen changes them only when the picker asks for it (Update list).
@@ -14302,7 +14312,7 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     // Each is named by what is in it; the day it was paid and its reference are under that.
     assert!(
         shown.contains(
-            "Charizard ex +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
+            "Charizard ex, Holofoil +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
         ),
         "{shown}"
     );
