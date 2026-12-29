@@ -40,10 +40,11 @@ pub fn stream(item: &str) -> String {
     format!("inventory.item-{item}")
 }
 
-/// An item of the seller's, and the graded card it is of.
+/// An item of the seller's, the graded card it is of and what it was first bought for.
 pub struct Stock {
     pub item: Item,
     pub card: Value,
+    pub cost: Option<Value>,
 }
 
 /// What of an item is kept for somebody, the earliest first.
@@ -68,12 +69,12 @@ pub async fn item(work: &mut Work<'_>, account: &str, id: &str) -> Result<Stock,
     let events = histories(work, &[stream(id)]).await?;
     let item = stock::item(&events, id, account).map_err(unreadable)?;
     let item = item.ok_or(Stop::refused(NOT_FOUND))?;
-    let card = events
-        .first()
-        .map(|event| event.payload["gradedCard"].clone());
+    let created = events.first().map(|event| &event.payload);
+    let told = |name| created.and_then(|created| created.get(name)).cloned();
     Ok(Stock {
         item,
-        card: card.unwrap_or_default(),
+        card: told("gradedCard").unwrap_or_default(),
+        cost: told("acquisitionCostAmount"),
     })
 }
 

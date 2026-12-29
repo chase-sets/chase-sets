@@ -27,7 +27,7 @@ const next = () => named((last += 1));
 
 type Body = Readonly<Record<string, unknown>>;
 type Sent = Readonly<{ attempt?: string; caller?: CallerName }>;
-type Both = Readonly<Record<Side, Answer>>;
+export type Both = Readonly<Record<Side, Answer>>;
 type Told = Readonly<{ version: number; status: string }>;
 
 const adjust = ({ at }: Bench, n: number, body: unknown, { attempt = next(), caller = "owner" }: Sent = {}) =>
@@ -60,7 +60,7 @@ async function changedTo(
 }
 
 /** The same attempt once more at either host, which stores nothing and is told the same. */
-async function again(bench: Bench, name: string, status: number, ask: Ask | ((side: Side) => Ask), first: Both) {
+export async function again(bench: Bench, name: string, status: number, ask: Ask | ((side: Side) => Ask), first: Both) {
   const before = await count(bench);
   for (const door of ["back", "front"] as const) {
     const title = `${name}, again at the ${door}`;
@@ -224,7 +224,7 @@ export async function refused(bench: Bench) {
 }
 
 /** Who may let a sale win over orders. */
-const deciders: ReadonlySet<string> = new Set([
+export const deciders: ReadonlySet<string> = new Set([
   "owner",
   "owner by bearer",
   "owner beside cookies nobody can decode",
@@ -290,7 +290,7 @@ const inOrder = ({ text }: Answer) => {
   return readable(JSON.stringify({ ...shown, ledger }));
 };
 
-const shown = async (bench: Bench, name: string, n: number, total: number) => {
+export const shown = async (bench: Bench, name: string, n: number, total: number) => {
   await bench.sync();
   const { native } = await bench.compare.same(name, 200, bench.at(single(n), "owner"), { told: inOrder });
   const is = native.json<Readonly<{ total_quantity: number }>>().total_quantity;

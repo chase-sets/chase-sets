@@ -40,6 +40,16 @@ export const stock = {
   letGo: 60,
   besideGap: 61,
   receipted: 62,
+  sold: 63,
+  soldPromised: 64,
+  soldKept: 65,
+  soldDecided: 66,
+  soldHeld: 67,
+  soldCut: 68,
+  soldCutPromised: 69,
+  soldCrowded: 70,
+  soldCrowdedPromised: 71,
+  soldBefore: 72,
   unsaid: 99,
 } as const;
 
@@ -72,6 +82,8 @@ type Item = Readonly<{
   reason?: string;
   certificate?: string;
   account?: string;
+  /** What each cost, in dollars. */
+  cost?: string;
   holds?: readonly Hold[];
 }>;
 
@@ -104,6 +116,19 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
   oddChange: { quantity: 9, changes: ["1"] },
   tooMuchHeld: { quantity: 1, holds: [ofOrder(32, 2)] },
   letGo: { quantity: 2, holds: [ofOrder(33, 2, { isLetGo: true })] },
+  sold: { quantity: 30, cost: "4.25" },
+  soldPromised: {
+    quantity: 10,
+    holds: [{ n: 51, quantity: 2 }, ofOrder(52, 2, { isConverted: true }), ofOrder(53, 4)],
+  },
+  soldKept: { quantity: 3, holds: [ofOrder(55, 3)] },
+  soldDecided: { quantity: 9 },
+  soldHeld: { quantity: 19 },
+  soldCut: { quantity: 9 },
+  soldCutPromised: { quantity: 5, holds: ofThree(41) },
+  soldCrowded: { quantity: 8 },
+  soldCrowdedPromised: { quantity: 5, holds: ofThree(61) },
+  soldBefore: { quantity: 9 },
   unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 
@@ -114,7 +139,7 @@ const then = "2026-12-20T10:00:00.000Z";
 
 type Stream = readonly [streamId: string, events: readonly EventRecordToStore[]];
 
-function created(n: number, { quantity, certificate, account = accounts.owner }: Item) {
+function created(n: number, { quantity, certificate, account = accounts.owner, cost }: Item) {
   return event("inventory.item.created", {
     itemId: item(n),
     accountId: account,
@@ -124,8 +149,8 @@ function created(n: number, { quantity, certificate, account = accounts.owner }:
     gradedCard: certificate ? { gradingCompany: "PSA", gradeLabel: "10", certificationNumber: certificate } : null,
     storageLocationId: id("loc", account === accounts.owner ? locations.main : locations.ofStranger),
     totalQuantity: quantity,
-    acquisitionCostAmount: null,
-    acquisitionCostCurrencyCode: null,
+    acquisitionCostAmount: cost ?? null,
+    acquisitionCostCurrencyCode: cost ? "USD" : null,
   });
 }
 
