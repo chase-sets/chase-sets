@@ -10,6 +10,7 @@ use super::{
 use crate::{
     Keep, Refusal,
     census::{self, Census},
+    described::described,
     matching::{Action, Facts, Scan, Screen, matched},
     moves,
     offers::{self, Before, Checkpoint, Observed},
@@ -266,8 +267,10 @@ async fn read(pass: &Pass<'_, '_>, job: &Claim, before: &State) -> Result<Read, 
         } else {
             Census::NeedsAccess
         };
+        let links = before.head.as_ref();
+        let links = links.map_or(&[][..], |head| &head.scan.assigned);
         Ok(Read {
-            offers: found.offers,
+            offers: described(found.offers, &census, &job.connection, links),
             skus: found.skus,
             quantities,
             census,

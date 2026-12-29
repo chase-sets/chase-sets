@@ -375,7 +375,7 @@ fn the_rules_are_the_incumbent_text() {
             SCRYFALL,
             "function scryfallEnvelope(",
             "\nfunction optionalMetadata(",
-            0x97d2_8525_f58d_0985,
+            0x7e15_9f15_b21a_d893,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

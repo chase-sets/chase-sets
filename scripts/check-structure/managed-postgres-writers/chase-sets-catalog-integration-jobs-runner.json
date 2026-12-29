@@ -21,11 +21,11 @@
     "src/profile.rs": "69d2d4d0bb319a2b6abc1525728de6c2e0015e23b214050ec92db7c4e34f62a4",
     "src/record.rs": "b516eb3f2bd205e71586fae553f891a6712743b2c1a6f0d699357c82b46e18b6",
     "src/record/tests.rs": "7b82214bc8ea72fd01cd7a60215e6833d90d8adf43f094e37fed38b781111fd4",
-    "src/scryfall.rs": "c5a3a59bdb839c57fc7ceb96c9c5e6923c61736c7573afe128bfb1cd927123de",
+    "src/scryfall.rs": "3a74ccef3b9ae7e16913402dee50ed728ce5629454bc5297d6207628a56bcc16",
     "src/sync.rs": "35f6e9f477a237d551050083c0c51e3169b5ad9bedbe341f8a25837ad87cae60",
     "src/target.rs": "5c63640e3846b103ecd4949873938ce343817202b92c4005d410d9077cc70b35",
-    "src/tests.rs": "79ac891d4d2217bf3e47ab63e938f3894e80f7c652cc66301b3b6a3f1af9e04e",
+    "src/tests.rs": "3664dbd7deaca4a341228f3b5b70cff350eb70040956b8410003181c6cf582cf",
     "src/tests/jobs.rs": "8e6166ab124888e9f403f4f83e7aa2e97945ea478f5af1710d2aa87ba92d64fa",
-    "src/tests/text.rs": "8c0cf8709706a43dca85648ee57baa81596851b61eb4e982ac9d0c1dfa8ed2aa"
+    "src/tests/text.rs": "7d2ed632fd304c51a8e16ed69712717d1f5d3200a607643e8ecdf73bb9f6e98a"
   }
 }

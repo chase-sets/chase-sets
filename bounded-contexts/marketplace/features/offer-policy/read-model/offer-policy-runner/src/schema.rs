@@ -25,6 +25,8 @@ pub struct Preview<'a> {
     /// The parsed terms: `itemCommitmentAllowance` removed, `adjustmentBps`
     /// defaulted to 0, every number an integer.
     pub terms: Value,
+    /// What each offer came to in the preview, where the fact has it.
+    pub outcomes: Option<Value>,
 }
 
 /// `buyerOfferPolicyAuditSchema`'s members.
@@ -102,12 +104,15 @@ pub fn decode<'a>(kind: &str, data: &'a Object) -> Option<Decoded<'a>> {
             let preview_id = hex64(get("previewId"))?;
             let policy_version = safe_integer(get("policyVersion")).filter(|v| *v > 0)?;
             let terms = terms(get("terms"))?;
-            if let Some(outcomes) = get("outcomes") {
-                let outcomes = outcomes.as_array()?;
-                if outcomes.len() > 100 || !outcomes.iter().all(outcome) {
-                    return None;
+            let outcomes = match get("outcomes") {
+                Some(outcomes) => {
+                    let outcomes = outcomes
+                        .as_array()
+                        .filter(|outcomes| outcomes.len() <= 100)?;
+                    Some(outcomes.iter().map(outcome).collect::<Option<Value>>()?)
                 }
-            }
+                None => None,
+            };
             if kind == crate::AUTHORIZED {
                 decoded.revision = Some(safe_integer(get("revision")).filter(|v| *v > 0)?);
                 if !string(get("consentedAt")).is_some_and(datetime) {
@@ -118,6 +123,7 @@ pub fn decode<'a>(kind: &str, data: &'a Object) -> Option<Decoded<'a>> {
                 preview_id,
                 policy_version,
                 terms,
+                outcomes,
             });
         }
         crate::COMMITMENT_CONSUMED => {
@@ -304,35 +310,31 @@ fn selection(value: &Value) -> Option<Value> {
 
 /// `buyerOfferPolicyOutcomeSchema`, whose `result` is discriminated by
 /// `status`.
-fn outcome(value: &Value) -> bool {
-    let Some(outcome) = value.as_object() else {
-        return false;
-    };
+fn outcome(value: &Value) -> Option<Value> {
+    let outcome = value.as_object()?;
     if !strict(
         outcome,
         &["offerId", "currentUnitItemAmount", "result"],
         &[],
-    ) || identity(outcome.get("offerId")).is_none()
-        || amount(outcome.get("currentUnitItemAmount")).is_none()
-    {
-        return false;
+    ) {
+        return None;
     }
-    let Some(result) = outcome.get("result").and_then(Value::as_object) else {
-        return false;
+    let result = outcome.get("result")?.as_object()?;
+    let status = string(result.get("status"))?;
+    let (name, told) = match status {
+        "target" => ("unitItemAmount", amount(result.get("unitItemAmount"))?),
+        "held" => ("reason", string(result.get("reason"))?),
+        _ => return None,
     };
-    match result.get("status").and_then(Value::as_str) {
-        Some("target") => {
-            strict(result, &["status", "unitItemAmount", "evidence"], &[])
-                && amount(result.get("unitItemAmount")).is_some()
-                && record(result.get("evidence"))
-        }
-        Some("held") => {
-            strict(result, &["status", "reason", "evidence"], &[])
-                && string(result.get("reason")).is_some()
-                && record(result.get("evidence"))
-        }
-        _ => false,
+    let evidence = result.get("evidence");
+    if !strict(result, &["status", name, "evidence"], &[]) || !record(evidence) {
+        return None;
     }
+    Some(json!({
+        "offerId": identity(outcome.get("offerId"))?,
+        "currentUnitItemAmount": amount(outcome.get("currentUnitItemAmount"))?,
+        "result": { "status": status, name: told, "evidence": evidence },
+    }))
 }
 
 /// `z.iso.datetime()`: zod 4's date (with leap years), `T`, hours, minutes

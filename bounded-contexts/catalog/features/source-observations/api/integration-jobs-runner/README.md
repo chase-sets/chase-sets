@@ -46,7 +46,7 @@ A set that was interrupted is asked for again. Of its cards, those that an earli
 recorded, or an import of the same sync run, are counted and not recorded once more.
 
 A name printed in a language other than the eleven that `src/scryfall.rs` lists is kept apart, and the
-card goes by its English one. The day of a card's last change is left out if no calendar has it.
+card goes by its English one. A card with two printed sides has its front's pictures as its own. The day of a card's last change is left out if no calendar has it.
 
 What the provider sent of earlier revisions stays in the database. Of a large observation, the parts
 of what was sent are counted, and what was made of it is read.
