@@ -13,16 +13,18 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import type { PricingApiEnv } from "../../../api";
-import { createPricingPlatformPolicyStore } from "../../../support/runtime-support/services";
 import { createRepricingPolicyActivationServices } from "../api/activation";
 import {
   createRepricingConfigurationWriter,
+  createRepricingStandingEpochStore,
   repricingHaltConfigurationKey,
   repricingPolicyConfigurationKey,
   repricingStandingKey,
+  type RepricingStanding,
 } from "../api/configuration";
 import { createRepricingPolicyRoutes } from "../api/route";
 import { createRepricingPolicyRuntime } from "../api/runtime";
+import { evaluationOwnerIdentity } from "../../repricing-engine/api/evaluation-owner-inputs";
 import { createRepricingEngineRuntime } from "../../repricing-engine/api/runtime";
 import type { RepricingDryRunBody } from "../../repricing-engine/api/dry-run";
 import { dryRunBody, dryRunContext } from "../../repricing-engine/tests/dry-run-fixture";
@@ -57,7 +59,15 @@ describeDb("policy changes that cannot be stored", () => {
 
   function host(store: Pick<PostgresEventStore, "appendToStreamInTransaction"> = createPostgresEventStore({ pool })) {
     const eventStore = { ...createPostgresEventStore({ pool }), ...store };
-    const { standing } = createPricingPlatformPolicyStore(pool, {});
+    const standing: RepricingStanding = {
+      async source() {
+        const { incarnation } = await evaluationOwnerIdentity(pool, "pricing");
+        return {
+          incarnation,
+          epochs: createRepricingStandingEpochStore({ pool, sourceIncarnation: incarnation, consumers: [] }),
+        };
+      },
+    };
     const configuration = createRepricingConfigurationWriter({ pool, eventStore, standing });
     const services = {
       ...createRepricingPolicyRuntime({ eventStore, db: pool, configuration, goalAdoptions: async () => [] }),
