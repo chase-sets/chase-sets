@@ -349,13 +349,13 @@ fn the_typescript_is_the_one_this_follows() {
             HUB_ROUTES,
             "  app.get(\"/\", async (c) => {",
             "\n  });\n",
-            0x7c6e_fecf_01ee_11af,
+            0x42fa_fca1_4162_d99e,
         ),
         (
             HUB_ROUTES,
             "  app.get(\"/accounts/:accountId\", async (c) => {",
             "\n  });\n",
-            0x2589_92c9_1b6d_fd98,
+            0x4fc1_0750_ee61_b3b9,
         ),
         (
             HUB_ROUTES,
@@ -367,13 +367,13 @@ fn the_typescript_is_the_one_this_follows() {
             HUB_RUNTIME,
             "const MAX_FOCUS_ID_LENGTH =",
             "",
-            0x2347_5bf0_b20f_d424,
+            0x67da_c17b_2ad4_a1f2,
         ),
         (
             HUB_QUERIES,
             "const attentionLimit =",
             "",
-            0x3e52_716e_982d_26ed,
+            0xac5a_c3b1_f32a_87ca,
         ),
         (
             KEY_ROUTES,

@@ -57,9 +57,16 @@ Another fails when a table gains a column, until somebody says whether it is tol
    the caller's own keys; `platform-admin` is told all of them, or those of the members of the `accountId`
    they name, and is the only one whose `search` counts.
 8. The access hub needs `accounts.view`. Its home and an account's page are of the caller's own account,
-   and for `platform-admin` of every account. Its home leaves out invitations and members without
-   `memberships.view`, and keys without `security.manage`. A user's account is told to themselves and to
-   `platform-admin`.
+   and for `platform-admin` of every account. Its home leaves out invitations without
+   `memberships.manage`, members without `memberships.view`, and keys without `security.manage`. A user's
+   account is told to themselves and to `platform-admin`.
+   An account's page holds what its reader may see, and names the rest in `withheld`:
+   - `member_contacts` and `invitations`, without `memberships.manage`: the e-mail address and contact
+     methods of everybody but the reader are empty, and invitations are not read.
+   - `api_keys`, without `security.manage`: keys are not read.
+   - `former_members`, for everybody but `platform-admin`: those whose membership was revoked are not among
+     the users, and neither are their keys. With `memberships.manage` their membership is told, without an
+     e-mail address, so that it can be reinstated; without it, it is not.
 9. What was done to an account to enforce a policy is not told here, and neither is what proves an
    invitation. A user's ways to sign in are told by their ids, which open nothing.
 10. The founders' count holds no account. It is told to every caller with a session or a grant, and to
@@ -123,7 +130,8 @@ needs nothing in their databases.
 12. An account's page in the hub shows up to 50 of its members, users, invitations and keys with how many
     there are, and the last 100 events of what it shows. Those named by `userId`, `membershipId`,
     `invitationId` and `apiKeyId`, and the caller, come first when they belong to the account and are beyond
-    that page. Only an account with a row has one.
+    that page. What the reader may not see is left out of the rows, the events and the numbers alike, also when
+    it is named, and a list that is not read has `null` for its numbers. Only an account with a row has a page.
 13. A read that names the writes it must see waits for the projections in `routes.rs`: those of the tables
     `context.json` names for its path, and all of the context's where it names none.
 
