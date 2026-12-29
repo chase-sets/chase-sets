@@ -14,6 +14,7 @@ import {
   template,
   words,
 } from "./catalog-fixtures";
+import { job, scope } from "./catalog-queues";
 import { kinds } from "./catalog-reads";
 import { readable, type Answer, type Ask, type Door } from "./compare";
 import { sides, type Side } from "./databases";
@@ -480,6 +481,15 @@ export async function readAfterWrite(bench: Bench) {
     "/product-contents/content-types",
     `/product-contents/containers/${item.box}/authoring`,
     `/items/gtin-lookup/${barcodes.kept}`,
+    "/scope-records?limit=1",
+    `/scope-records/${scope.set}`,
+    `/scope-records/${scope.set}/journey`,
+    "/alias-review?limit=1",
+    "/provider-scope-mappings/inbox?limit=1",
+    "/provider-scope-discovery/scope-observations?limit=1",
+    "/provider-scope-discovery/canonical-scope-record-proposals?limit=1",
+    "/bulk-authoring-jobs/active",
+    `/bulk-authoring-jobs/${job.open}`,
   ];
   const lines = ["catalog-product-contents-projection"];
   const some: readonly (readonly [path: string, needed: readonly string[]])[] = [
@@ -550,6 +560,17 @@ export async function relayed(bench: Bench) {
       400,
       at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
     ],
+    ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
+    ["names that are decided about", 400, at("/alias-review/commands", admin, post)],
+    ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
+    ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
+    ["mappings that are decided about", 400, at("/provider-scope-mappings/commands", admin, post)],
+    ["a mapping that is proposed", 400, at("/provider-scope-mappings/propose", admin, post)],
+    ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
+    ["a provider that is left alone", 404, at("/provider-scope-discovery/refresh-schedule/nothing/pause", admin, post)],
+    ["sets that are made", 400, at("/provider-scope-discovery/canonical-scope-record-proposals/create", admin, post)],
+    ["the queue of what waits, without a session", 401, at("/attention-queue", "nobody")],
+    ["a set that is changed", 404, at(`/scope-records/${scope.set}`, admin, { method: "PUT", body: {} })],
     ["a rule that is read", 404, at(`/components/${component.active}/field-rules/${field.active}`, admin)],
     ["no such path", 404, at("/nothing", admin)],
     ["a path with a slash at its end", 404, at("/dimensions/", admin)],

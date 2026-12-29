@@ -68,14 +68,14 @@ impl Filter {
         });
     }
 
-    fn sql(&self) -> String {
+    pub fn sql(&self) -> String {
         if self.conditions.is_empty() {
             return String::new();
         }
         format!(" WHERE {}", self.conditions.join(" AND "))
     }
 
-    fn binds(&self) -> Vec<Bind<'_>> {
+    pub fn binds(&self) -> Vec<Bind<'_>> {
         self.values.iter().map(|value| Bind::Text(value)).collect()
     }
 }
@@ -91,12 +91,18 @@ pub fn has(filter: &mut Filter, asked: Option<String>, column: &str) {
 }
 
 /// A page's number: what is no number, 0 or endless is as if nobody had named one.
-fn held(asked: Option<&str>, usual: i64, least: i64, most: i64) -> i64 {
+pub fn held(asked: Option<&str>, usual: i64, least: i64, most: i64) -> i64 {
     let number = asked.map_or(f64::NAN, coerce::number_of);
     if number == 0.0 || !number.is_finite() {
         return usual;
     }
     (number as i64).clamp(least, most)
+}
+
+/// A whole number above 0, or none. One past what a row can be counted with is the last such number.
+pub fn positive(asked: Option<&str>) -> Option<i64> {
+    let number = coerce::number_of(asked?);
+    (number.is_finite() && number.fract() == 0.0 && number > 0.0).then_some(number as i64)
 }
 
 impl Table {
@@ -199,6 +205,11 @@ pub fn iso_utc(column: &str, name: &str) -> String {
     format!(r#"to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS {name}"#)
 }
 
+/// A day as the time node-postgres makes of it: the midnight it begins with, in UTC.
+pub fn midnight(column: &str, name: &str) -> String {
+    format!(r#"to_char({column}, 'YYYY-MM-DD"T00:00:00.000Z"') AS {name}"#)
+}
+
 /// The pattern of a text that has `search` somewhere in it.
 pub fn containing(search: &str) -> String {
     format!("%{}%", escaped(search))
@@ -246,6 +257,17 @@ mod tests {
         }
         assert_eq!(held(Some("-1"), 0, 0, 10_000), 0);
         assert_eq!(held(Some("20000"), 0, 0, 10_000), 10_000);
+    }
+
+    #[test]
+    fn a_whole_number_above_zero_is_one_or_there_is_none() {
+        for none in ["", "0", "-1", "1.5", "ten", "Infinity"] {
+            assert_eq!(positive(Some(none)), None, "{none}");
+        }
+        assert_eq!(positive(None), None);
+        for (asked, number) in [(" 7 ", 7), ("1e3", 1000), ("0x10", 16), ("1e300", i64::MAX)] {
+            assert_eq!(positive(Some(asked)), Some(number), "{asked}");
+        }
     }
 
     #[test]
