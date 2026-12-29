@@ -1,4 +1,4 @@
-//! The routes themselves: who may call each, and the read behind it. `api.ts` and the route files it
+//! The routes themselves: who may call each, and the read or the change behind it. `api.ts` and the route files it
 //! mounts.
 
 use crate::{
@@ -6,13 +6,15 @@ use crate::{
     parties::{self, Party},
     policies::{self, Policy},
     queue, reported,
+    saying::{self, Maker, Step},
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Subscription, Waits,
+    Relayed, Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
+use serde_json::json;
 use std::sync::Arc;
 
 const REPORTED: &str = "/api/experience/reported-content";
@@ -26,6 +28,12 @@ const FEEDBACK_METRICS: &str = "/api/experience/platform-feedback/metrics";
 const FEEDBACK_PROMPT: &str = "/api/experience/platform-feedback/prompt";
 const FEEDBACK_EXPORT: &str = "/api/experience/platform-feedback/export";
 const FEEDBACK_ONE: &str = "/api/experience/platform-feedback/{id}";
+const DISMISS: &str = "/api/experience/platform-feedback/dismiss";
+const REVIEW_ALL: &str = "/api/experience/platform-feedback/bulk/review";
+const ARCHIVE_ALL: &str = "/api/experience/platform-feedback/bulk/archive";
+const NOTE: &str = "/api/experience/platform-feedback/{id}/notes";
+const REVIEW: &str = "/api/experience/platform-feedback/{id}/review";
+const ARCHIVE: &str = "/api/experience/platform-feedback/{id}/archive";
 const TERMS: &str = "/api/platform/commercial-terms-attention";
 const RECONCILIATION: &str = "/api/platform/insights/ops/reconciliation-runs";
 const LIMITS: &str = "/api/platform/rate-limit-policy";
@@ -75,6 +83,17 @@ const fn of_feedback(path: &'static str, access: Access) -> Rule {
     read(path, access, EXPERIENCE, waits)
 }
 
+/// A change of the feedback looks at what is there, and waits for nothing.
+const fn change(path: &'static str, access: Access) -> Rule {
+    Rule {
+        method: Method::POST,
+        path,
+        access,
+        refusals: EXPERIENCE,
+        waits: Waits::None,
+    }
+}
+
 const fn of_limits(path: &'static str) -> Rule {
     let refusals = Refusals {
         signed_out: Some("Authentication required."),
@@ -103,6 +122,7 @@ const fn of_cases(path: &'static str, permission: &'static str) -> Rule {
 }
 
 const FEEDBACK_VIEW: Access = Access::Permission("platform-feedback.view");
+const FEEDBACK_MANAGE: Access = Access::Permission("platform-feedback.manage");
 
 pub static CONTEXT: Context = Context {
     mount: &Mount {
@@ -118,6 +138,13 @@ pub static CONTEXT: Context = Context {
             of_feedback(FEEDBACK_METRICS, FEEDBACK_VIEW),
             of_feedback(FEEDBACK_PROMPT, Access::SignedIn),
             of_feedback(FEEDBACK_ONE, FEEDBACK_VIEW),
+            change(FEEDBACK, Access::SignedIn),
+            change(DISMISS, Access::SignedIn),
+            change(REVIEW_ALL, FEEDBACK_MANAGE),
+            change(ARCHIVE_ALL, FEEDBACK_MANAGE),
+            change(NOTE, FEEDBACK_MANAGE),
+            change(REVIEW, FEEDBACK_MANAGE),
+            change(ARCHIVE, FEEDBACK_MANAGE),
             read(
                 TERMS,
                 Access::Permission("platform-policy.view"),
@@ -334,6 +361,9 @@ impl Answers for Routes {
 
 impl Routes {
     async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        if rule.method == Method::POST {
+            return self.change(rule, call).await;
+        }
         let (db, query) = (&self.db, &call.query);
         let named = |name| call.params.get(name);
         match rule.path {
@@ -367,6 +397,43 @@ impl Routes {
     }
 }
 
+impl Routes {
+    async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let db = &self.db;
+        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let id = call.params.get("id");
+        match rule.path {
+            REVIEW => return saying::step(db, Step::Review, id, &maker).await,
+            ARCHIVE => return saying::step(db, Step::Archive, id, &maker).await,
+            _ => {}
+        }
+        let body = match call.body.read().await {
+            Ok(body) => body,
+            Err(refused) => return Ok(refused),
+        };
+        // What staff send may be no JSON, and then says nothing, as in the TypeScript.
+        let is_of_staff = !matches!(rule.path, FEEDBACK | DISMISS);
+        let or_nothing = || (is_of_staff && !holds_half(&body)).then(|| json!({}));
+        let body = coerce::parse(&body).or_else(or_nothing);
+        let body = body.as_ref();
+        match rule.path {
+            FEEDBACK => saying::submit(db, body, &maker).await,
+            DISMISS => saying::dismiss(db, body, &maker).await,
+            REVIEW_ALL => saying::step_all(db, Step::Review, body, &maker).await,
+            ARCHIVE_ALL => saying::step_all(db, Step::Archive, body, &maker).await,
+            NOTE => saying::note(db, id, body, &maker).await,
+            _ => Err(unhandled()),
+        }
+    }
+}
+
+/// Whether a body that could not be read may name half of a surrogate pair. Nothing of it could be stored, and
+/// nobody may be told that it was.
+fn holds_half(body: &[u8]) -> bool {
+    body.windows(3)
+        .any(|three| three.eq_ignore_ascii_case(b"\\ud"))
+}
+
 fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
 }
@@ -380,6 +447,18 @@ mod tests {
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
+        asked(rule, query, SAID).await
+    }
+
+    /// Enough for every change that has a body.
+    const SAID: &str = r#"{"rating":1,"topic":"other","workflow":"offer-submit","sourceRoutePath":"/",
+        "body":"One.","feedbackIds":["pfb_1"]}"#;
+
+    async fn asked(
+        rule: &'static Rule,
+        query: &str,
+        body: &'static str,
+    ) -> Result<Answer, Failed> {
         let limits = chase_sets_event_store::Limits {
             connections: 1,
             idle: Duration::ZERO,
@@ -403,7 +482,7 @@ mod tests {
             params: rule.params(rule.path),
             query: Query::parse(Some(query)),
             headers: HeaderMap::new(),
-            body: Body::empty(),
+            body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
         };
@@ -436,6 +515,28 @@ mod tests {
             let refused = answered(rule, query).await.unwrap();
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{path}");
             assert_eq!(refused.body["error"]["code"], code, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_body_nobody_can_read_changes_nothing() {
+        for rule in CONTEXT.mount.rules {
+            if rule.method != Method::POST || matches!(rule.path, REVIEW | ARCHIVE) {
+                continue;
+            }
+            for body in ["", "{", r#"{"feedbackIds":["\uD83d"],"body":"\ud83d"}"#] {
+                let told = asked(rule, "", body).await;
+                match rule.path {
+                    // The first two say nothing: there is nothing to do, or a feedback to look for.
+                    REVIEW_ALL | ARCHIVE_ALL if body.len() < 2 => assert!(told.is_err()),
+                    NOTE if body.len() < 2 => assert!(told.is_err()),
+                    _ => {
+                        let refused = told.unwrap();
+                        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", rule.path);
+                        assert_eq!(refused.body["error"]["code"], "validation_failed");
+                    }
+                }
+            }
         }
     }
 }

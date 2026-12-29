@@ -5,9 +5,9 @@
 use crate::{
     CONTEXT, flows, parties,
     policies::{self, Policy},
-    queue, reported,
+    queue, reported, saying,
 };
-use chase_sets_api_mounts::Waits;
+use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
 use serde_json::Value;
 
@@ -38,6 +38,7 @@ macro_rules! feature {
 const EXPERIENCE: &str = feature!("platform-feedback/api/http.ts");
 const FEEDBACK: &str = feature!("platform-feedback/api/runtime.ts");
 const FEEDBACK_WORDS: &str = feature!("platform-feedback/domain/common.ts");
+const FEEDBACK_RULES: &str = feature!("platform-feedback/domain/domain.ts");
 const FEEDBACK_ROWS: &str = feature!("platform-feedback/read-model/queries.ts");
 const REPORTED: &str = feature!("reported-content/api/http.ts");
 const REPORTED_ROWS: &str = feature!("reported-content/read-model/queries.ts");
@@ -126,6 +127,23 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTE,
             0x055d_c4d5_4259_997c,
         ),
+        (EXPERIENCE, "const CUSTOMER_IDENTITY_OVERRIDE_FIELDS =", "\nfunction relatedEntitiesFromQuery(", 0),
+        (EXPERIENCE, "function feedbackIdsFromBody(", FUNCTION, 0),
+        (EXPERIENCE, "app.post(\"/\", async (c) => {", ROUTE, 0),
+        (EXPERIENCE, "app.post(\"/dismiss\", async (c) => {", ROUTE, 0),
+        (EXPERIENCE, "app.post(\"/bulk/review\", async (c) => {", ROUTE, 0),
+        (EXPERIENCE, "app.post(\"/bulk/archive\", async (c) => {", ROUTE, 0),
+        (EXPERIENCE, "app.post(\"/:id/notes\", async (c) => {", ROUTE, 0),
+        (EXPERIENCE, "app.post(\"/:id/review\", async (c) => {", ROUTE, 0),
+        (EXPERIENCE, "app.post(\"/:id/archive\", async (c) => {", ROUTE, 0),
+        (FEEDBACK, "const SEVEN_DAYS_MS =", "\n", 0),
+        (FEEDBACK, "function snoozedUntil(", "\nexport function createPlatformFeedbackRuntime(", 0),
+        (FEEDBACK, "  async function ensureSubmissionAllowed(", "\n  }\n", 0),
+        (FEEDBACK, "    const uniqueIds =", "\n  }\n", 0),
+        (FEEDBACK, "    async submitPlatformFeedback(", "\n    async getPromptEligibility(", 0),
+        (FEEDBACK, "    async markReviewed(", "\n    listPlatformFeedback:", 0),
+        (FEEDBACK_WORDS, "export function normalizeRequiredText(", "\nexport function normalizeWorkflow(", 0),
+        (FEEDBACK_RULES, "function normalizeOperatorNoteBody(", "", 0),
         (
             FEEDBACK,
             "const THIRTY_DAYS_MS =",
@@ -573,7 +591,7 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
     ),
 ];
 
-/// The reads that are left to the TypeScript. The README says why.
+/// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
 const LEFT: [&str; 17] = [
     "/api/experience/platform-feedback/export",
     "/api/marketplace/support-requests/ops/{id}",
@@ -656,15 +674,88 @@ fn every_read_is_here_or_left_on_purpose() {
     assert_eq!(mounted, PARTS.map(|(_, _, name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules.iter();
-    let here = rules.map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut known: Vec<&str> = here.chain(LEFT).collect();
+    let here = rules.filter(|rule| rule.method == Method::GET);
+    let mut known: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
     known.sort_unstable();
     assert_eq!(known, offered);
     let relayed: Vec<&str> = CONTEXT.mount.relayed.iter().map(|it| it.path).collect();
     assert_eq!(relayed, LEFT[..1]);
+}
+
+/// Every route of the feedback, with who may use it, is in the one list the TypeScript keeps of them.
+#[test]
+fn the_feedback_is_open_to_the_same_people() {
+    let list = part(
+        EXPERIENCE,
+        "export const PLATFORM_FEEDBACK_ROUTE_SURFACES:",
+        "] as const;",
+    );
+    let given = |line: &str, name: &str| {
+        let (_, rest) = line.split_once(&format!("{name}: ")).unwrap();
+        let value = rest.split([',', ' ']).next().unwrap();
+        value.trim_matches('"').to_owned()
+    };
+    let base = "/api/experience/platform-feedback";
+    let mut wanted: Vec<[String; 2]> = list
+        .lines()
+        .filter(|line| line.contains("{ verb: "))
+        .map(|line| {
+            let path = given(line, "path").replace(":id", "{id}");
+            let path = path.trim_end_matches('/');
+            let route = format!("{} {base}{path}", given(line, "verb"));
+            [route, given(line, "capability")]
+        })
+        .filter(|[route, _]| !route.ends_with("/export"))
+        .collect();
+    let rules = CONTEXT.mount.rules.iter();
+    let rules = rules.filter(|rule| rule.path.starts_with(base));
+    let mut told: Vec<[String; 2]> = rules
+        .map(|rule| {
+            let needs = match rule.access {
+                Access::SignedIn => "null",
+                Access::Permission(permission) => permission,
+                _ => panic!("{} is open to others", rule.path),
+            };
+            [format!("{} {}", rule.method, rule.path), needs.to_owned()]
+        })
+        .collect();
+    wanted.sort_unstable();
+    told.sort_unstable();
+    assert_eq!(told, wanted);
+}
+
+/// What is said of the site is refused in the same words, and speaks of the same things.
+#[test]
+fn what_is_said_is_refused_with_the_same_words() {
+    let store = include_str!("../../../../../../infrastructure/event-core-postgres/event-store.ts");
+    for (source, words) in [
+        (EXPERIENCE, saying::NOT_YOURS),
+        (FEEDBACK_WORDS, saying::NO_TOPIC),
+        (FEEDBACK_WORDS, saying::NO_WORKFLOW),
+        (FEEDBACK_WORDS, saying::NOT_WHOLE),
+        (FEEDBACK_WORDS, saying::OUT_OF_RANGE),
+        (FEEDBACK_WORDS, saying::LONG_COMMENT),
+        (FEEDBACK, saying::AGAIN),
+        (FEEDBACK, saying::NOT_FOUND),
+        (FEEDBACK_RULES, saying::NO_PATH),
+        (FEEDBACK_RULES, saying::NOT_SUBMITTED),
+        (FEEDBACK_RULES, saying::IS_ARCHIVED),
+        (FEEDBACK_RULES, saying::NO_NOTE),
+        (FEEDBACK_RULES, saying::LONG_NOTE),
+        (store, saying::BEHIND),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+    let names = |source, list: &str| {
+        let list = part(source, &format!("const {list} ="), "] as const");
+        quoted(&list).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(FEEDBACK_WORDS, "platformFeedbackTopics"),
+        saying::TOPICS
+    );
+    let identity = names(EXPERIENCE, "CUSTOMER_IDENTITY_OVERRIDE_FIELDS");
+    assert_eq!(identity, saying::IDENTITY);
 }
 
 fn json(text: &str) -> Value {
@@ -725,7 +816,7 @@ fn the_projections_are_those_the_workers_run() {
 }
 
 /// The first path of `context.json` that a read's own fits names what it waits for. One step below a
-/// queue is any path there, its totals too. Every other read waits for everything.
+/// queue is any path there, its totals too. Every other read waits for everything, and a change for nothing.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -756,6 +847,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut narrow = 0;
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let mut routes = named.iter();
         let Some((_, on)) = routes.find(|(pattern, _)| fits(pattern, rule.path)) else {
             assert_eq!(rule.waits, Waits::All, "{}", rule.path);
