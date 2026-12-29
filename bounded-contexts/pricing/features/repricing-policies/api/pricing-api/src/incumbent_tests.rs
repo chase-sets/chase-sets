@@ -13,6 +13,7 @@ use serde_json::Value;
 const API: &str = include_str!("../../../../../api.ts");
 const POLICY_ROUTES: &str = include_str!("../../route.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
+const ACTIVATION: &str = include_str!("../../activation.ts");
 const CONFIGURATION: &str = include_str!("../../configuration.ts");
 const SHIPPING_TERMS: &str = include_str!("../../shipping-terms.ts");
 const RECEIPT: &str = include_str!("../../../domain/configuration-receipt.ts");
@@ -1157,6 +1158,138 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    waitForEvents:",
             0x6581_8115_5f33_ddf9,
         ),
+        (
+            POLICY_ROUTES,
+            "  app.onError((error, c) => {",
+            "\n  });\n",
+            0xaf3f_6e24_063b_ac4a,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/halt\", async (c) => {",
+            "\n  });\n",
+            0x7594_03b5_d3f7_5b54,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0xabcb_4e95_6326_7d0f,
+        ),
+        (
+            POLICY_ROUTES,
+            "  app.post(\"/:policyId/shipping-terms\", async (c) => {",
+            "\n}\n",
+            0x8244_ee8c_f245_7801,
+        ),
+        (
+            RUNTIME,
+            "  const policyAggregate = (",
+            "\n  const loadOwnedRepricingPolicy =",
+            0xcda9_f563_f075_b2d9,
+        ),
+        (
+            RUNTIME,
+            "  const requireHaltReleased = (",
+            "\n  });\n",
+            0x4d89_b65d_b0fa_cd01,
+        ),
+        (
+            RUNTIME,
+            "    executeOwnedRepricingPolicy: async ({",
+            "\n    getPolicyConfigurationStatus: async (",
+            0xb64c_01f0_2614_a853,
+        ),
+        (
+            RUNTIME,
+            "    retryPolicyConfiguration: (accountId,",
+            "\n    getBudget:",
+            0xe2f2_c0b4_a5cc_e6ca,
+        ),
+        (
+            ACTIVATION,
+            "  const codec = createPassthroughDomainEventCodec<",
+            "\n}\n",
+            0x5fe7_7515_c0c9_c690,
+        ),
+        (
+            CONFIGURATION,
+            "const sourceIncarnation =",
+            "\ntype RequestRow =",
+            0x31a8_c067_0801_c4b8,
+        ),
+        (
+            CONFIGURATION,
+            "export const repricingStandingKey =",
+            "\nexport async function restoreClosedRepricingStanding(",
+            0xdcf8_80a3_787c_f754,
+        ),
+        (
+            CONFIGURATION,
+            "export function createRepricingConfigurationEpochStore(",
+            "\n  async function head(",
+            0xdff5_5153_8ba5_607d,
+        ),
+        (
+            CONFIGURATION,
+            "const CLEARS_UNSTORABLE =",
+            "\n}\n",
+            0x511d_511f_158e_28d8,
+        ),
+        (
+            CONFIGURATION,
+            "  async function waitingRequest(",
+            "\n  return {\n    captureAccount,",
+            0x0df0_0f01_659a_22cb,
+        ),
+        (
+            CONFIGURATION,
+            "    async retry<State>(",
+            "\n    async status<State>(",
+            0xa459_a7ba_40ff_a8ce,
+        ),
+        (
+            DOMAIN,
+            "function isPolicyBodyUnchanged(",
+            "\n}\n",
+            0xbbaf_e71d_5b2f_038e,
+        ),
+        (
+            DOMAIN,
+            "    case \"ReviseRepricingPolicy\": {",
+            "\nexport const evolveRepricingPolicy:",
+            0x1eba_abef_2bd6_dc74,
+        ),
+        (
+            HALT,
+            "export const decideRepricingHalt:",
+            "\nexport const evolveRepricingHalt:",
+            0x2adb_5001_3e36_412b,
+        ),
+        (
+            SHIPPING_TERMS,
+            "const amount = z",
+            "",
+            0x01ed_48b8_5f57_af31,
+        ),
+        (
+            INTENT,
+            "export function bindGoalAuthoringIntent<",
+            "",
+            0x210d_3b8f_3d19_bf64,
+        ),
+        (
+            HEALTH_ROUTES,
+            "  app.post(\"/:policyId/apply-goal\", async (c) => {",
+            "",
+            0xf51d_c664_784c_debb,
+        ),
+        (
+            HEALTH_SERVICES,
+            "    applyGoal: async (",
+            "\nfunction createRequestScopedEconomicsResolver(",
+            0xaf64_932b_d970_dedd,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1179,18 +1312,8 @@ const LEFT: [&str; 5] = [
     "/api/marketplace/account/repricing-policies/dry-runs/{dryRunId}/events",
 ];
 
-/// Those that change something, which the TypeScript still answers, and one that works something out.
-const CHANGES_LEFT: [&str; 9] = [
-    "/api/marketplace/account/economics/resolve",
-    "/api/marketplace/account/pricing-health/{policyId}/apply-goal",
-    "/api/marketplace/account/repricing-policies",
-    "/api/marketplace/account/repricing-policies/halt",
-    "/api/marketplace/account/repricing-policies/{policyId}/delete",
-    "/api/marketplace/account/repricing-policies/{policyId}/pause",
-    "/api/marketplace/account/repricing-policies/{policyId}/resume",
-    "/api/marketplace/account/repricing-policies/{policyId}/revise",
-    "/api/marketplace/account/repricing-policies/{policyId}/shipping-terms",
-];
+/// One that works something out.
+const CHANGES_LEFT: [&str; 1] = ["/api/marketplace/account/economics/resolve"];
 
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [

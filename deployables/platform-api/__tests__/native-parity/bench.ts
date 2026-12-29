@@ -2,7 +2,7 @@ import type { PlatformApiContextName } from "../../src/config";
 import { refusal, type Caller, type CallerName, type Needs } from "./callers";
 import { Comparison, type Ask } from "./compare";
 import type { ParityConfig } from "./config";
-import { createDatabases, sides, type ContextUrls, type Databases } from "./databases";
+import { createDatabases, sides, type ContextUrls, type Databases, type Side } from "./databases";
 import { nativeHosts, startTypeScriptApi, type NativeHost, type NativeHosts, type TypeScriptApi } from "./hosts";
 
 export type Fixture = Readonly<{
@@ -108,9 +108,11 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     });
     opened.push(databases.close);
     const { callers, secrets } = fixture!;
-    let alone = await startTypeScriptApi(databases.urls.typescript, handledEvents);
+    const incumbent = (side: Side, only: boolean) =>
+      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"));
+    let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
-    const behind = await startTypeScriptApi(databases.urls.native, handledEvents);
+    const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
     if (handledEvents) await runGroups(databases, alone, context);
     const hosts = await nativeHosts(config, databases, behind.port, context);
@@ -134,7 +136,7 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
       native: () => native,
       restart,
       waitForHandledEvents: async (only) => {
-        const next = await startTypeScriptApi(databases.urls.typescript, only);
+        const next = await incumbent("typescript", only);
         const last = alone;
         alone = next;
         await last.close();
