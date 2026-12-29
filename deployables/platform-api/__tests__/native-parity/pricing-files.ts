@@ -31,7 +31,8 @@ export async function files(bench: Bench) {
       const ended = name !== "running";
       await insert(db, "pricing_bulk_reprice_jobs", {
         job_id: jobId,
-        job_kind: "bulk-reprice",
+        // An account has one upload of the usual kind at a time.
+        job_kind: "read-by-parity",
         status: ended ? "completed" : "running",
         payload: { accountId: accounts.stranger, rowCount: many, inputId: `input-${name}` },
         progress: { phase: "completed", completed: many, total: many, message: null, returnedAttempts: 1 },
