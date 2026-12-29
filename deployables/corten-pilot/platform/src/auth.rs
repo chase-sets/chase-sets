@@ -408,6 +408,9 @@ pub enum Refusal {
     InvitationRequired,
     DisposableEmail,
     ConsentUnavailable,
+    /// A new password that is too easy to guess.
+    PasswordTooShort,
+    PasswordTooCommon,
     /// Auth has no such passkey: it was removed, or never added.
     PasskeyUnknown,
     /// The passkey does not sign in with the email. It says nothing of whether the email has an account.
@@ -441,6 +444,8 @@ impl Refusal {
             401 if code == Some("passkey_challenge_expired") => Refusal::PasskeyUnconfirmed,
             403 if code == Some("registration_admission_required") => Refusal::InvitationRequired,
             403 if code == Some("disposable_email_domain") => Refusal::DisposableEmail,
+            400 if code == Some("password_too_short") => Refusal::PasswordTooShort,
+            400 if code == Some("password_too_common") => Refusal::PasswordTooCommon,
             400 if matches!(
                 code,
                 Some(

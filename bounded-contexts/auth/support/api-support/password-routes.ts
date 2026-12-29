@@ -13,6 +13,7 @@ import {
   jsonWithMutationReceipts,
   marketplacePageOrigin,
   userUnavailable,
+  weakPassword,
   type AuthApiApp,
 } from "./support";
 
@@ -54,6 +55,9 @@ function passwordChangeRefusal(code: PasswordChangeRefusal) {
       return { status: 400, message: t("auth.support.apiSupport.passwordRoutes.change.unchanged") } as const;
     case "password_change_conflict":
       return { status: 409, message: t("auth.support.apiSupport.passwordRoutes.change.conflict") } as const;
+    case "password_too_short":
+    case "password_too_common":
+      return { status: 400, message: weakPassword(code).error.message } as const;
   }
 }
 
