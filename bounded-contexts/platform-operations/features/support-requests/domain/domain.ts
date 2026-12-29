@@ -481,7 +481,9 @@ export type DisputeReturnConditionCommand = Readonly<{
  * automated sweep path (only allowed once the inspection window has
  * elapsed with no dispute); `releasedByRole: "support"` is a manual
  * operator override, allowed from either `awaiting-return-inspection` or
- * `return-condition-disputed`, with no deadline requirement.
+ * `return-condition-disputed`, with no deadline requirement. Neither path
+ * releases the refund of a case that has a platform remedy or a proposal
+ * someone can still approve: that refund goes with the remedy.
  */
 export type ReleaseReturnRefundCommand = Readonly<{
   type: "ReleaseReturnRefund";
@@ -1174,6 +1176,22 @@ function assertRefundWaitsForNoRemedy({ remedy, remedyApproval }: SupportRequest
   );
 }
 
+/** A proposal nobody can approve any more, because the coverage reserved for it has run out. */
+function remedyProposalExpired({ remedy, remedyApproval }: SupportRequestState, at: string): boolean {
+  return (
+    remedy === null &&
+    remedyApproval !== null &&
+    remedyApproval.status !== "approved" &&
+    remedyApproval.reservationExpiresAt !== null &&
+    Date.parse(at) >= Date.parse(remedyApproval.reservationExpiresAt)
+  );
+}
+
+/** Payments makes one refund for a case. Once the return's own refund is released, a remedy could not be paid. */
+function assertReturnRefundNotReleased({ returnRefundGateStatus }: SupportRequestState) {
+  assert(returnRefundGateStatus !== "return-refund-released", "The return refund of this case was already released.");
+}
+
 function resolutionsMatch(left: SupportResolution | null, right: SupportResolution): boolean {
   return (
     left !== null &&
@@ -1638,6 +1656,7 @@ export const decideSupportRequest = (
         );
         return [];
       }
+      assertReturnRefundNotReleased(state);
       let workflow = createRemedyApprovalWorkflow(command);
       for (const entry of state.deferredRemedyEffectFacts) {
         if (entry.remedyId === command.terms.remedyId && entry.coverageId === command.terms.coverageId) {
@@ -1660,6 +1679,7 @@ export const decideSupportRequest = (
       if (state.remedyApproval.approvals.some((approval) => approval.idempotencyKey === command.idempotencyKey)) {
         return [];
       }
+      assertReturnRefundNotReleased(state);
       const approval = createRemedyApproval(state.remedyApproval, command);
       const approvedWorkflow = applyRemedyApproval(state.remedyApproval, approval);
       const events: SupportRequestEvent[] = [
@@ -1764,6 +1784,7 @@ export const decideSupportRequest = (
         );
         return [];
       }
+      assertReturnRefundNotReleased(state);
 
       const deferredEntries = state.deferredRemedyEffectFacts.filter(
         (entry) =>
@@ -2022,6 +2043,7 @@ export const decideSupportRequest = (
             state.returnRefundGateStatus === "return-condition-disputed",
           "This case has no pending return refund for support to release.",
         );
+        if (!remedyProposalExpired(state, releasedAt)) assertRefundWaitsForNoRemedy(state);
       } else {
         assert(
           state.returnRefundGateStatus === "awaiting-return-inspection",
