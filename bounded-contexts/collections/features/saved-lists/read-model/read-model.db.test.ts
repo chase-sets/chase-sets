@@ -586,7 +586,9 @@ describeDb("Saved List read-model SQL boundary", () => {
          WHERE list_id = 'svl_0001'`,
     );
 
-    await db.query("UPDATE collections_saved_list_summaries SET cover_line_id = 'sll_05000' WHERE list_id = 'svl_0001'");
+    await db.query(
+      "UPDATE collections_saved_list_summaries SET cover_line_id = 'sll_05000' WHERE list_id = 'svl_0001'",
+    );
 
     const read = (cursor?: string | null) =>
       loadSavedListDetail(db, { ownerAccountId, listId: "svl_0001" as never, cursor });

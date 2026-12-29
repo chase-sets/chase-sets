@@ -600,9 +600,7 @@ function normalizeSummaryQuery(input: SavedListSummaryQuery) {
 }
 
 function pageSize(limit: number | null | undefined, otherwise: number): number {
-  return Number.isFinite(limit ?? Number.NaN)
-    ? Math.max(1, Math.min(maximumPageSize, Math.trunc(limit!)))
-    : otherwise;
+  return Number.isFinite(limit ?? Number.NaN) ? Math.max(1, Math.min(maximumPageSize, Math.trunc(limit!))) : otherwise;
 }
 
 function encodeCursor(cursor: CursorPayload | LineCursor): string {
