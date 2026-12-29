@@ -151,7 +151,9 @@ fn nullable(value: &Value, read: Read) -> Option<Value> {
 /// A text that says something, trimmed.
 pub fn text(value: &Value) -> Option<Value> {
     let text = js::trim(value.as_str()?);
-    (1..=TEXT).contains(&js::zod_length(text)).then(|| text.into())
+    (1..=TEXT)
+        .contains(&js::zod_length(text))
+        .then(|| text.into())
 }
 
 fn optional_text(value: &Value) -> Option<Value> {
