@@ -86,6 +86,11 @@ export function createInMemoryRealtimeStreamLimiter(): RealtimeStreamLimiter {
  * a statement of its own, so the next statement sees every lease committed before the lock. Its rows
  * are its own two and those of every account whose expired leases it deletes. That set stays the same
  * through the open, because a lease is dated far beyond any wait for these locks.
+ *
+ * A renewal takes no counter row. One that starts just before its lease expires and commits just after an
+ * open has counted keeps a stream that open did not count, so a limit can be passed by one until a stream
+ * closes. Waiting for the lease rows here instead could deadlock with the previous release, which takes
+ * leases before counters.
  */
 const lockCountersSql = `INSERT INTO platform_realtime_stream_counters (counter_key, active_count, updated_at)
  SELECT key.counter_key, 0, now()
