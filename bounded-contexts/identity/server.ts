@@ -114,11 +114,12 @@ export function createIdentityAuthRequestClient(request: Request): IdentityAuthM
       postJson(`users/${userId}/passkey-credential`, { credentialId }),
     disablePasskeySignIn: ({ userId }) => postJson(`users/${userId}/passkey-credential/disable`, {}),
     enableSmsCode: ({ userId }) => postJson(`users/${userId}/sms-code`, {}),
-    linkSocialLogin: ({ userId, providerName, providerSubject, email }) =>
+    linkSocialLogin: ({ userId, providerName, providerSubject, email, linkedAt }) =>
       postJson(`users/${userId}/social-login-link`, {
         providerName,
         providerSubject,
         email,
+        linkedAt,
       }),
     resolveSocialLoginSubject: (params) => postJson("social-login-subjects/resolve", params),
     claimGuestAccount: ({ accountId, userId, roleKey }) =>

@@ -61,7 +61,8 @@ const {
   mockStartOrResumeReservedAuth: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeMagicLinkToken: mockConsumeMagicLinkToken,
   finishPendingMagicLinkRegistration: mockFinishPendingMagicLinkRegistration,
   hasPendingMagicLinkRegistration: mockHasPendingMagicLinkRegistration,
@@ -822,7 +823,7 @@ describe("Pending Registration magic-link consume", () => {
       credentialId: "pwd_reserved",
     });
     // The staged hash is stored as-is under its reserved id: never rehashed, never replaced.
-    expect(mockInsertPasswordCredentialIfAbsent).toHaveBeenCalledWith(services.db, {
+    expect(mockInsertPasswordCredentialIfAbsent).toHaveBeenCalledWith(services.pool, {
       credentialId: "pwd_reserved",
       secretHash: STAGED_HASH,
       userId: RESERVED_USER,
@@ -831,7 +832,7 @@ describe("Pending Registration magic-link consume", () => {
       userId: RESERVED_USER,
       credentialId: "pk_reserved",
     });
-    expect(mockInsertPasskeyCredentialIfAbsent).toHaveBeenCalledWith(services.db, {
+    expect(mockInsertPasskeyCredentialIfAbsent).toHaveBeenCalledWith(services.pool, {
       ...pendingRegistration().passkey,
       userId: RESERVED_USER,
     });

@@ -38,14 +38,18 @@ When the browser is already signed in as that User, nothing ends. Otherwise the 
 
 - Passkeys and linked logins no longer sign anybody in, and earlier Sessions, unfinished Account selections, connected extensions and linked agents end.
 - The password is set aside. It signs nobody in until the person confirms or replaces it.
-- An email or phone entered before the proof and not confirmed since does not sign anybody in to that User.
+- An email or phone entered before the proof and not confirmed since does not sign anybody in to that User, also while the proof is still being finished.
 - What the person sees in the Account stays for them to review: the display name, other contact methods, addresses, members and API keys.
 
 The sign-in answer then carries `firstProof: true`, and the marketplace opens `/account/check-details`, which says what ended and asks for the password. `GET /api/auth/password` answers `needs-confirmation` while one is set aside. `POST /api/auth/password/confirm` with the old password puts it back in use, at the same rate limits as password sign-in, and `POST /api/auth/password` sets another. Skipping the page is safe: the password stays unusable, and password sign-in answers `403 password_needs_confirmation` to somebody who types it correctly.
 
-`auth_first_contact_proofs` keeps one row per User whose first proof ended something. It is Auth's own record, not a projection, so no reset or rebuild may clear it. The row is written together with the changes to Auth's credentials, before anything else ends, and a proof that stopped part way is finished by the next one. Writes that a sign-in from before the proof still has under way are refused.
+`auth_first_contact_proofs` keeps one row per User who proved a first contact method; `ended_earlier` says whether the proof ended something. It is Auth's own record, not a projection, so no reset or rebuild may clear it. The row is written together with the changes to Auth's credentials, before anything else ends. It counts as settled when a sign-in follows, so a proof that stopped part way is finished, and told to the person, by the next one.
 
-A Session whose primary email is not verified does not hold `memberships.manage` either, so nobody is let into the Account before its email is proven.
+Every sign-in carries when it began (`SignInEvidence`): the moment its link, code, ceremony or Account selection was stored, or the moment the request read the clock. `requireStandingEvidence` compares it with the recorded proof in the transaction that stores a Session Token, an Account selection, a password or a passkey, under the same lock as the proof. A sign-in that a first proof overtook is therefore refused with `401 sign_in_ended`, whichever finishes first. Agent and extension grants make the same check after they are stored and are taken back.
+
+Whether a person is new is Identity's answer, not Auth's: Auth's copy of a User can lag. `createPersonalIdentity` returns `userExisted`, and a route that proves an address then applies the first-proof rule. Registering an email that already has a User answers `409 email_already_taken` unless the password is the one already stored.
+
+A Session whose primary email is not verified does not hold `memberships.manage` either, so nobody is let into the Account before its email is proven. A linked agent holds no more than the person it acts for, and a User that Auth's copy does not have yet counts as not verified.
 
 ## Setting Or Changing A Password
 

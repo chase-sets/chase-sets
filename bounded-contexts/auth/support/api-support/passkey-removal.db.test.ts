@@ -377,6 +377,7 @@ describeDb("removing a passkey against the real Auth store", () => {
   }
   async function signIn(userId: string) {
     const result = await startInteractiveAuth(services, {
+      evidence: { since: null },
       userId,
       authenticationMethod: "magic-link",
       context: contextFor(userId),

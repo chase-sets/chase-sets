@@ -1,4 +1,3 @@
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import { t } from "@chase-sets/localization";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
@@ -16,8 +15,10 @@ import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity
 import {
   consumeChallenge,
   getPasskeyCredentialByExternalId,
-  isEndedByFirstProof,
-  lockSignInCredentials,
+  evidenceOf,
+  readSignInClock,
+  SignInEndedError,
+  writeSignInCredential,
   insertChallenge,
   updatePasskeySignCount,
   upsertPasskeyCredential,
@@ -40,6 +41,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  emailAlreadyTaken,
   userUnavailable,
   type AuthApiApp,
 } from "./support";
@@ -215,6 +217,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       return c.json({ error: t("auth.support.apiSupport.passkeyRoutes.passkeys.can.only.be.linked.to") }, 403);
     }
 
+    // Adding rests on the sign-in the person is in; registering rests on nothing earlier.
+    const evidence = { since: actor ? (actor.authenticatedAt ?? null) : await readSignInClock(services.db) };
     let userId = resolvedUser.userId;
     let accountId: string | undefined;
     let membershipId: string | undefined;
@@ -250,6 +254,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
 
         throw error;
       }
+      // A passkey here proves nothing about somebody who already is a User.
+      if (identity.userExisted) return c.json(emailAlreadyTaken(), 409);
       userId = identity.userId;
       accountId = identity.accountId;
       membershipId = identity.membershipId;
@@ -284,18 +290,11 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       credentialDeviceType: verifiedPasskey.credentialDeviceType,
       credentialBackedUp: verifiedPasskey.credentialBackedUp,
     };
-    const added = await withPgTransaction(
-      services.pool,
-      async (db) => {
-        await lockSignInCredentials(db, passkey.userId);
-        // The person may have proven the address elsewhere since this sign-in, which ended it.
-        if (actor && (await isEndedByFirstProof(db, passkey.userId, actor.authenticatedAt ?? null))) return false;
-        await upsertPasskeyCredential(db, passkey);
-        return true;
-      },
-      { isolationLevel: "read committed" },
-    );
-    if (!added) {
+    try {
+      await writeSignInCredential(services.pool, { userId, evidence }, (db) => upsertPasskeyCredential(db, passkey));
+    } catch (error) {
+      // The person proved the address elsewhere since this sign-in, which ended it.
+      if (!actor || !(error instanceof SignInEndedError)) throw error;
       const message = t("auth.support.apiSupport.passkeyRoutes.add.recentRequired");
       return c.json({ error: { code: "recent_sign_in_required", message } }, 403);
     }
@@ -304,6 +303,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
       !actor && accountId
         ? await startInteractiveAuth(services, {
             userId,
+            evidence,
             accountId,
             authenticationMethod: "passkey",
             context: getBootstrapContext(c),
@@ -375,6 +375,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
 
     const authResult = await startInteractiveAuth(services, {
       userId: passkey.user_id,
+      evidence: evidenceOf(challenge),
       accountId: typeof body.accountId === "string" ? body.accountId : undefined,
       authenticationMethod: "passkey",
       context: getBootstrapContext(c),

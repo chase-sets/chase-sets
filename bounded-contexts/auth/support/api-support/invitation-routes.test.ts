@@ -78,7 +78,8 @@ const {
   mockVerifyPasskeyRegistration: vi.fn(),
 }));
 
-vi.mock("../auth-support/store", () => ({
+vi.mock("../auth-support/store", async () => ({
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeChallenge: mockConsumeChallenge,
   getPasswordCredentialByUserId: mockGetPasswordCredentialByUserId,
   upsertPasskeyCredential: mockUpsertPasskeyCredential,
@@ -123,10 +124,10 @@ function buildApp(services: unknown) {
 
 function createServices() {
   mockGetPasswordCredentialByUserId.mockResolvedValue(null);
+  const db = { query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })) };
   return {
-    db: {
-      query: vi.fn(async (_sql: string, _params?: readonly unknown[]) => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     auth: {
       issueOpaqueToken: vi.fn(() => "invite_token"),
       hashSecret: vi.fn((value: string) => `hashed:${value}`),

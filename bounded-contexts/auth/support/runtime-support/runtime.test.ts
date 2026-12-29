@@ -12,6 +12,11 @@ import {
   resolveActorFromRequest,
 } from "./runtime";
 
+/** A person with no email to verify, whose role is not restricted. */
+const PHONE_ONLY_USER = { primary_email: null, contact_methods: [] } as unknown as Awaited<
+  ReturnType<AuthServices["identity"]["getUser"]>
+>;
+
 function createServices(options: {
   dbQuery?: AuthServices["db"]["query"];
   membership?: Awaited<ReturnType<AuthServices["identity"]["getActiveMembershipForUserAccount"]>>;
@@ -448,6 +453,7 @@ describe("Auth request actor resolution", () => {
 
   it("admits the synthetic linked-platform listings writer whose delegation is enrolled by Identity", async () => {
     const services = createServices({
+      user: PHONE_ONLY_USER,
       membership: {
         membership_id: "mem_synthetic",
         user_id: "usr_synthetic",
@@ -482,6 +488,7 @@ describe("Auth request actor resolution", () => {
 
   it("resolves UCP access-token actors with Auth-owned scope permission policy", async () => {
     const services = createServices({
+      user: PHONE_ONLY_USER,
       membership: {
         membership_id: "mem_1",
         user_id: "usr_1",

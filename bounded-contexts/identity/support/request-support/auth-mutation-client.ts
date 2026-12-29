@@ -54,6 +54,8 @@ export type IdentityAuthMutationClient = Readonly<{
       userId: string;
       accountId: string;
       membershipId: string;
+      /** The contact already belonged to a User, whom the caller's request alone does not identify. */
+      userExisted: boolean;
       snapshots: readonly IdentityCommandSnapshot[];
     }>
   >;
@@ -86,6 +88,8 @@ export type IdentityAuthMutationClient = Readonly<{
       providerName: "google" | "facebook";
       providerSubject: string;
       email: string;
+      /** The moment, by Auth's clock, before which nothing that ends the link had happened. */
+      linkedAt: string;
     }>,
   ) => Promise<Readonly<{ ok: true; userId: string; snapshots: readonly IdentityCommandSnapshot[] }>>;
   /** The Social Login Ownership Claim for one provider subject; Auth's only owner decision. */

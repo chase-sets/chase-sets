@@ -2,7 +2,11 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AgentGrantRevocations } from "../../features/agent-grants/api/api";
 import type { ProjectionHandlerSet } from "@chase-sets/event-core/projector";
-import { createPostgresEventStore, createPostgresProjectionStore } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  createPostgresProjectionStore,
+  withPgTransaction,
+} from "@chase-sets/event-core-postgres";
 import { createEventStoreWakeNotificationConfigForSourceContext } from "@chase-sets/platform-runtime/source-context-wake-registry";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbox";
@@ -45,8 +49,11 @@ import {
   clearMagicLinkDeliveryToken,
   getMagicLinkDeliveryToken,
   insertAccountSelectionToken,
+  requireStandingEvidence,
+  SignInEndedError,
   upsertSessionToken,
   upsertSessionTokenOnClient,
+  type SignInEvidence,
 } from "../auth-support/store";
 import { createSessionRuntime } from "../../features/sessions/api/runtime";
 import {
@@ -387,11 +394,12 @@ export function isEmailVerified(user: Readonly<{ contact_methods?: unknown }>, e
  * a social provider, or having linked one, proves the address only when the provider says so, and Auth then verifies it.
  */
 function hasVerifiedEmailForCommerce(user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null) {
-  return !user?.primary_email || isEmailVerified(user, user.primary_email);
+  // A User that Auth's copy does not have yet has proven nothing here.
+  return user !== null && (!user.primary_email || isEmailVerified(user, user.primary_email));
 }
 
 /** The permissions an unverified primary email keeps, and those it withholds with the reason. */
-function restrictPermissionsForUnverifiedEmail(
+export function restrictPermissionsForUnverifiedEmail(
   permissions: readonly string[],
   user: Awaited<ReturnType<typeof getAuthIdentityUser>> | null,
 ): Readonly<{ permissions: readonly string[]; withheld: readonly ResolvedActorWithheldPermission[] }> {
@@ -673,6 +681,7 @@ async function issueSessionToken(
   params: Readonly<{
     sessionId: string;
     expiresAt: string;
+    signIn: Readonly<{ userId: string; evidence: SignInEvidence }>;
   }>,
 ) {
   const sessionToken = services.auth.issueOpaqueToken("session");
@@ -682,6 +691,7 @@ async function issueSessionToken(
       sessionId: params.sessionId,
       tokenHash: services.auth.hashSecret(sessionToken),
       expiresAt: params.expiresAt,
+      signIn: params.signIn,
     },
     services.sessionEpochs,
   );
@@ -694,22 +704,27 @@ async function issueAccountSelectionToken(
   params: Readonly<{
     userId: string;
     authenticationMethod: AuthMethod;
+    evidence: SignInEvidence;
     adminDestination?: AdminSocialDestination;
   }>,
-  db: PgQueryable = services.db,
+  client?: PgQueryable,
 ) {
   const tokenId = createId("cmd");
   const selectionToken = services.auth.issueOpaqueToken("acct");
   const selectionExpiresAt = createExpiryTimestamp(authSecurityLifetimesOf(services).accountSelectionTtlMs);
 
-  await insertAccountSelectionToken(db, {
-    tokenId,
-    userId: params.userId,
-    authenticationMethod: params.authenticationMethod,
-    tokenHash: services.auth.hashSecret(selectionToken),
-    expiresAt: selectionExpiresAt,
-    adminDestination: params.adminDestination,
-  });
+  const issue = async (db: PgQueryable) => {
+    await requireStandingEvidence(db, params.userId, params.evidence);
+    await insertAccountSelectionToken(db, {
+      tokenId,
+      userId: params.userId,
+      authenticationMethod: params.authenticationMethod,
+      tokenHash: services.auth.hashSecret(selectionToken),
+      expiresAt: selectionExpiresAt,
+      adminDestination: params.adminDestination,
+    });
+  };
+  await (client ? issue(client) : withPgTransaction(services.pool, issue, { isolationLevel: "read committed" }));
 
   return {
     selectionToken,
@@ -721,6 +736,8 @@ export function startInteractiveAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
+    /** What the sign-in rests on. A User's first proof ends every sign-in that began before it. */
+    evidence: SignInEvidence;
     sessionId?: string;
     accountId?: string;
     authenticationMethod: AuthMethod;
@@ -736,6 +753,7 @@ export function startAdminWorkspaceAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
+    evidence: SignInEvidence;
     accountId?: string;
     context: EventStoreContext;
     destination: AdminSocialDestination;
@@ -746,7 +764,7 @@ export function startAdminWorkspaceAuth(
 
 async function startInteractiveAuthForJourney(
   services: AuthServices,
-  params: Parameters<typeof startSessionForUser>[1],
+  params: Parameters<typeof startSessionForUser>[1] & Readonly<{ evidence: SignInEvidence }>,
   adminDestination?: AdminSocialDestination,
 ): Promise<InteractiveAuthResult> {
   const sessionResult = await startSessionForUser(services, params, adminDestination);
@@ -755,6 +773,7 @@ async function startInteractiveAuthForJourney(
     const selection = await issueAccountSelectionToken(services, {
       userId: params.userId,
       authenticationMethod: params.authenticationMethod,
+      evidence: params.evidence,
       adminDestination,
     });
 
@@ -767,10 +786,19 @@ async function startInteractiveAuthForJourney(
     };
   }
 
-  const sessionToken = await issueSessionToken(services, {
-    sessionId: sessionResult.sessionId,
-    expiresAt: sessionResult.session.expires_at,
-  });
+  const { sessionId } = sessionResult;
+  let sessionToken: string;
+  try {
+    sessionToken = await issueSessionToken(services, {
+      sessionId,
+      expiresAt: sessionResult.session.expires_at,
+      signIn: params,
+    });
+  } catch (error) {
+    // Nobody holds this Session, so it must not stay listed as one of the person's own.
+    if (error instanceof SignInEndedError) await revokeSession(services, { sessionId, context: params.context });
+    throw error;
+  }
 
   return {
     type: "session-started",
@@ -802,6 +830,7 @@ export async function startOrResumeReservedAuth(
   services: AuthServices,
   params: Readonly<{
     userId: string;
+    evidence: SignInEvidence;
     sessionId: string;
     accountId?: string;
     authenticationMethod: AuthMethod;
@@ -829,7 +858,7 @@ export async function startOrResumeReservedAuth(
   if (sessionResult.requiresAccountSelection) {
     const selection = await issueAccountSelectionToken(
       services,
-      { userId: params.userId, authenticationMethod: params.authenticationMethod },
+      { userId: params.userId, authenticationMethod: params.authenticationMethod, evidence: params.evidence },
       tokens.client,
     );
     return {
@@ -848,6 +877,7 @@ export async function startOrResumeReservedAuth(
       sessionId: sessionResult.sessionId,
       tokenHash: services.auth.hashSecret(sessionToken),
       expiresAt: sessionResult.session.expires_at,
+      signIn: params,
     },
     tokens.epochs,
   );

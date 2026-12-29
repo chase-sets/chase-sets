@@ -1150,7 +1150,7 @@ async function appendPersonalIdentityRegistration(
     }
   }
 
-  return { userId, accountId, membershipId, snapshots };
+  return { userId, accountId, membershipId, userExisted: plan.user.storedEvents.length > 0, snapshots };
 }
 
 async function createGuestAccountForAuth(

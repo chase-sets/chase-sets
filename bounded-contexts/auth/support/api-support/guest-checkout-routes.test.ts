@@ -53,6 +53,11 @@ const {
   mockVerifyPasskeyRegistration: vi.fn(),
 }));
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("../runtime-support/services", async () => {
   const actual = await vi.importActual<typeof import("../runtime-support/services")>("../runtime-support/services");
 
@@ -89,10 +94,10 @@ function buildApp(
 }
 
 function createServices(options: { existingUser?: { user_id: string; status: string } | null }) {
+  const db = { query: vi.fn(async () => ({ rows: [] })) };
   return {
-    db: {
-      query: vi.fn(async () => ({ rows: [] })),
-    },
+    db,
+    pool: db,
     notificationOutbox: {
       enqueueNotification: vi.fn(async () => undefined),
     },

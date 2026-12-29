@@ -388,6 +388,7 @@ describe("staging persona sign-in", () => {
           stored = null;
           return { rows } as never;
         }
+        if (sql.includes("clock_timestamp()")) return { rows: [{ now: "2026-12-01T00:00:00.000Z" }] } as never;
         return { rows: [] } as never;
       });
       const issuance = await post(input, "card-vault", requestHeaders(), origin, destination);

@@ -1,20 +1,22 @@
 import { createHash } from "node:crypto";
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import {
   consumeChallenge,
   getPasswordCredentialByUserId,
+  readSignInClock,
   upsertPasswordCredential,
   upsertPasskeyCredential,
+  writeSignInCredential,
 } from "../../../support/auth-support/store";
 import { verifyPasskeyRegistration } from "../../../support/auth-support/webauthn";
 import { ROLE_PERMISSIONS, type ResolvedActor } from "@chase-sets/auth-context";
 import {
   answerSetAsidePassword,
   applyFirstProof,
+  isFirstProofUnfinished,
   withFirstProof,
-  type FirstProofOutcome,
+  type FirstProofDecision,
 } from "../../sign-in/api/first-proof";
 import { startInteractiveAuth, type AuthServices } from "../../../support/runtime-support/services";
 import { isUserUnavailable, UserUnavailableError } from "../../../support/runtime-support/user-availability";
@@ -144,7 +146,8 @@ export async function acceptInvitationAttempt(
   const locks = services.pendingRegistrationLocks;
   return withInvitationAttemptLock(locks, context.tenantId, input.invitationId, async () => {
     let state = await readAttempt(services.eventStore, input.attemptId, context);
-    let firstProof: FirstProofOutcome = "continue";
+    const began = { since: await readSignInClock(services.db) };
+    let firstProof: FirstProofDecision | null = null;
     if (!state && !invitationAttemptRollout.active) return { type: "attempts-not-active" as const };
     const acceptanceTokenHash = services.auth.hashSecret(input.token);
     let authority = await identity.readInvitationAcceptanceAuthority({
@@ -163,25 +166,29 @@ export async function acceptInvitationAttempt(
         state.binding.ceremony.externalCredentialId !== (input.externalCredentialId ?? null))
     )
       throw new InvitationAttemptError("invitation_attempt_conflict");
+    // The invitation proves the email. A User the attempt itself makes needs no such proof, so an attempt under way
+    // asks again only to finish, and tell of, a first proof that no sign-in has followed.
+    const proveEmail = async (user: NonNullable<typeof authority.user>) => {
+      const proof = await applyFirstProof(services, identity, {
+        userId: user.userId,
+        contact: { type: "email", value: services.identity.normalizeEmail(authority.email) },
+        verified: user.emailVerified,
+        actor,
+        context,
+      });
+      if (proof.outcome === "refused") throw new UserUnavailableError();
+      if (input.password) await answerSetAsidePassword(services, { userId: user.userId, password: input.password });
+      return proof;
+    };
+    if (state && authority.user && (await isFirstProofUnfinished(services.db, authority.user.userId)))
+      firstProof = await proveEmail(authority.user);
     if (!state) {
       if (kind === "password" && !input.password) throw new InvitationAttemptError("invitation_attempt_invalid");
       if (!authority.user) {
         const consent = await resolveUnaffirmedRegistrationConsent(identity);
         if (consent.resolution.requirements.length) throw new InvitationAttemptError("invitation_attempt_invalid");
       }
-      // Before the attempt starts, so a retry never takes a User or passkey the attempt itself made for an earlier one.
-      if (authority.user) {
-        const { userId, emailVerified } = authority.user;
-        firstProof = await applyFirstProof(services, identity, {
-          userId,
-          contact: { type: "email", value: services.identity.normalizeEmail(authority.email) },
-          verified: emailVerified,
-          actor,
-          context,
-        });
-        if (firstProof === "refused") throw new UserUnavailableError();
-        if (input.password) await answerSetAsidePassword(services, { userId, password: input.password });
-      }
+      if (authority.user) firstProof = await proveEmail(authority.user);
       const userId = authority.user?.userId ?? createId("usr");
       const credential = kind === "password" ? await getPasswordCredentialByUserId(services.db, userId) : null;
       state = await beginAttempt(
@@ -261,36 +268,40 @@ export async function acceptInvitationAttempt(
         case "ceremony-stored": {
           const stored = await storedCredential(services, state);
           if (!stored)
-            await withPgTransaction(services.pool, async (db) => {
-              if (kind === "password") {
-                if (!input.password) throw new InvitationAttemptError("invitation_attempt_ambiguous");
-                await upsertPasswordCredential(db, {
-                  userId: binding.userId,
-                  credentialId: binding.credentialId,
-                  secretHash: await services.auth.hashPassword(input.password),
-                });
-              } else {
-                const challenge = await consumeChallenge(db, {
-                  challengeId: input.challengeId!,
-                  purpose: "passkey-register",
-                  challengeValue: input.challenge ?? "",
-                });
-                if (!challenge || challenge.email !== services.identity.normalizeEmail(authority.email))
-                  throw new InvitationAttemptError("invitation_attempt_ambiguous");
-                const verified = await verifyPasskeyRegistration(request, {
-                  webauthnResponse: input.webauthnResponse,
-                  expectedChallenge: challenge.challenge_value,
-                  externalCredentialId: input.externalCredentialId ?? null,
-                });
-                if (!verified) throw new InvitationAttemptError("invitation_attempt_invalid");
-                await upsertPasskeyCredential(db, {
-                  credentialId: binding.credentialId,
-                  userId: binding.userId,
-                  ...verified,
-                  label: input.label ?? "",
-                });
-              }
-            });
+            await writeSignInCredential(
+              services.pool,
+              { userId: binding.userId, evidence: firstProof ?? began },
+              async (db) => {
+                if (kind === "password") {
+                  if (!input.password) throw new InvitationAttemptError("invitation_attempt_ambiguous");
+                  await upsertPasswordCredential(db, {
+                    userId: binding.userId,
+                    credentialId: binding.credentialId,
+                    secretHash: await services.auth.hashPassword(input.password),
+                  });
+                } else {
+                  const challenge = await consumeChallenge(db, {
+                    challengeId: input.challengeId!,
+                    purpose: "passkey-register",
+                    challengeValue: input.challenge ?? "",
+                  });
+                  if (!challenge || challenge.email !== services.identity.normalizeEmail(authority.email))
+                    throw new InvitationAttemptError("invitation_attempt_ambiguous");
+                  const verified = await verifyPasskeyRegistration(request, {
+                    webauthnResponse: input.webauthnResponse,
+                    expectedChallenge: challenge.challenge_value,
+                    externalCredentialId: input.externalCredentialId ?? null,
+                  });
+                  if (!verified) throw new InvitationAttemptError("invitation_attempt_invalid");
+                  await upsertPasskeyCredential(db, {
+                    credentialId: binding.credentialId,
+                    userId: binding.userId,
+                    ...verified,
+                    label: input.label ?? "",
+                  });
+                }
+              },
+            );
           if (kind === "password") {
             const credential = await getPasswordCredentialByUserId(services.db, binding.userId);
             if (
@@ -415,6 +426,7 @@ export async function acceptInvitationAttempt(
           }
           const result = await startInteractiveAuth(services, {
             userId: binding.userId,
+            evidence: firstProof ?? began,
             sessionId: binding.sessionId,
             accountId: binding.accountId,
             authenticationMethod: kind,

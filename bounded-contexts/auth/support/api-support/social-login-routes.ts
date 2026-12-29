@@ -12,8 +12,16 @@ import {
   clearAccountSelectionCookie,
   createRedirectResponse,
 } from "../auth-support/http";
-import { applyFirstProof, isEndedSocialLogin, type FirstProofOutcome } from "../../features/sign-in/api/first-proof";
-import { consumeSocialLoginState, insertSocialLoginState } from "../auth-support/store";
+import { applyFirstProof, isEndedSocialLogin, type FirstProofDecision } from "../../features/sign-in/api/first-proof";
+import {
+  consumeSocialLoginState,
+  evidenceOf,
+  insertSocialLoginState,
+  isEndedByFirstProof,
+  readSignInClock,
+  SignInEndedError,
+  type SignInEvidence,
+} from "../auth-support/store";
 import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import { getSafeSameSitePath } from "../auth-support/same-site-path";
 import {
@@ -332,7 +340,12 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
 
     type SocialUser = NonNullable<Awaited<ReturnType<AuthServices["identity"]["getUser"]>>>;
     let user: (Pick<SocialUser, "user_id" | "status"> & Partial<Pick<SocialUser, "contact_methods">>) | null = null;
-    let created: Readonly<{ accountId: string; membershipId: string; displayName: string }> | null = null;
+    let created: Readonly<{
+      accountId: string;
+      membershipId: string;
+      displayName: string;
+      userExisted: boolean;
+    }> | null = null;
     const identityWrites: unknown[] = [];
     let emailForNewLink: string | undefined;
 
@@ -403,7 +416,8 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
           }
           // Identity's answer, not Auth's copy: that copy may not have the new person yet.
           identityWrites.push(identity);
-          created = { accountId: identity.accountId, membershipId: identity.membershipId, displayName };
+          const { accountId, membershipId, userExisted } = identity;
+          created = { accountId, membershipId, displayName, userExisted };
           user = { user_id: identity.userId, status: "active" };
         }
       }
@@ -422,10 +436,16 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
     }
 
     // The provider's word proves an address, so it follows the same first-proof rule as an emailed link.
-    let firstProof: FirstProofOutcome = "continue";
+    let firstProof: FirstProofDecision | null = null;
+    const isNew = created !== null && !created.userExisted;
     const provenEmail =
-      profile.email && profile.emailVerified && !created ? services.identity.normalizeEmail(profile.email) : null;
-    const ownEmail = provenEmail ? findEmailContactMethod(user, provenEmail) : undefined;
+      profile.email && profile.emailVerified && !isNew ? services.identity.normalizeEmail(profile.email) : null;
+    // Identity just answered that the email is this User's, so Auth's copy is not asked for somebody it may not have.
+    const ownEmail = created
+      ? { verifiedAt: null }
+      : provenEmail
+        ? findEmailContactMethod(user, provenEmail)
+        : undefined;
     if (provenEmail && ownEmail) {
       try {
         firstProof = await applyFirstProof(services, identityMutations, {
@@ -438,7 +458,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       } catch {
         return fallback("provider_failed");
       }
-      if (firstProof === "refused") return fallback("user_unavailable");
+      if (firstProof.outcome === "refused") return fallback("user_unavailable");
     } else if (
       ownerUserId &&
       (await isEndedSocialLogin(services.db, user, { providerName, providerSubject: profile.providerSubject }))
@@ -446,7 +466,15 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       return fallback("authentication_required");
     }
 
+    // Without a proof of its own, a link rests on the sign-in that asks for it and a sign-in on when it was started.
+    const evidence: SignInEvidence =
+      firstProof ?? (linkActor ? { since: linkActor.authenticatedAt ?? null } : evidenceOf(stateRecord));
     if (emailForNewLink) {
+      // Read before the check: a link that a first proof overtakes is then dated before that proof, which ends it.
+      const linkedAt = new Date(await readSignInClock(services.db)).toISOString();
+      if (await isEndedByFirstProof(services.db, user.user_id, evidence.since)) {
+        return fallback("authentication_required");
+      }
       try {
         identityWrites.push(
           await identityMutations.linkSocialLogin({
@@ -454,6 +482,7 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
             providerName,
             providerSubject: profile.providerSubject,
             email: emailForNewLink,
+            linkedAt,
           }),
         );
         if (profile.emailVerified) {
@@ -489,11 +518,13 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
       const authResult = adminDestination
         ? await startAdminWorkspaceAuth(services, {
             userId: user.user_id,
+            evidence,
             context: getBootstrapContext(c),
             destination: adminDestination,
           })
         : await startInteractiveAuth(services, {
             userId: user.user_id,
+            evidence,
             accountId: created?.accountId,
             authenticationMethod: providerName as AuthMethod,
             context: getBootstrapContext(c),
@@ -520,12 +551,13 @@ export function registerSocialLoginRoutes(app: AuthApiApp, services: AuthService
           c.req.raw,
           authResult,
           adminDestination?.returnTo ??
-            (firstProof === "ended" ? buildCheckDetailsPath(stateRecord.return_to) : stateRecord.return_to),
+            (firstProof?.outcome === "ended" ? buildCheckDetailsPath(stateRecord.return_to) : stateRecord.return_to),
           journey,
         ),
       );
     } catch (error) {
       if (error instanceof AdminWorkspaceEligibilityError) return fallback("admin_permission_required");
+      if (error instanceof SignInEndedError) return fallback("authentication_required");
       throw error;
     }
   });

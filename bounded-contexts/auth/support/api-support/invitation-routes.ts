@@ -24,6 +24,9 @@ import { invitationAttemptRollout } from "../../features/invitation-acceptance/a
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import {
   consumeChallenge,
+  readSignInClock,
+  SignInEndedError,
+  writeSignInCredential,
   getPasswordCredentialByUserId,
   upsertPasskeyCredential,
   upgradePasswordCredentialHash,
@@ -42,6 +45,7 @@ import {
   readRegistrationConsentRejection,
   readIdentityDisplayNameRejection,
   resolveUnaffirmedRegistrationConsent,
+  signInEnded,
   userUnavailable,
   type AuthApiApp,
 } from "./support";
@@ -313,6 +317,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         return c.json(result);
       } catch (error) {
         if (error instanceof UserUnavailableError) return c.json(userUnavailable(), 403);
+        if (error instanceof SignInEndedError) return c.json(signInEnded(), 401);
         if (error instanceof InvitationAttemptError)
           return c.json(
             { error: { code: error.code, message: t("auth.invitationAttempt.safeRecovery") } },
@@ -377,6 +382,7 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     }
 
     // Read before the passkey ceremony so a failed wave lookup cannot spend the challenge.
+    const began = { since: await readSignInClock(services.db) };
     const existingUser = await services.identity.getUserByEmail(invitation.email);
     if (isUserUnavailable(existingUser)) return c.json(userUnavailable(), 403);
     const foundersBetaAccessStartedAt =
@@ -430,17 +436,20 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       userId = createdIdentity.userId;
     }
 
-    const firstProof = existingUser
-      ? await applyFirstProof(services, identityMutations, {
-          userId,
-          contact: { type: "email", value: services.identity.normalizeEmail(invitation.email) },
-          verified: isEmailVerified(existingUser, invitation.email),
-          actor: c.var.actor,
-          context: getBootstrapContext(c),
-        })
-      : "continue";
-    if (firstProof === "refused") return c.json(userUnavailable(), 403);
-    if (existingUser && body.password) {
+    // The invitation proves the email, for a User made a moment ago as for one Auth already knows.
+    const firstProof =
+      existingUser || createdIdentity?.userExisted
+        ? await applyFirstProof(services, identityMutations, {
+            userId,
+            contact: { type: "email", value: services.identity.normalizeEmail(invitation.email) },
+            verified: existingUser ? isEmailVerified(existingUser, invitation.email) : false,
+            actor: c.var.actor,
+            context: getBootstrapContext(c),
+          })
+        : null;
+    if (firstProof?.outcome === "refused") return c.json(userUnavailable(), 403);
+    const evidence = firstProof ?? began;
+    if (firstProof && body.password) {
       await answerSetAsidePassword(services, { userId, password: String(body.password) });
     }
 
@@ -469,11 +478,10 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         userId,
         credentialId,
       });
-      await upsertPasswordCredential(services.db, {
-        credentialId,
-        userId,
-        secretHash: await services.auth.hashPassword(String(body.password)),
-      });
+      const secretHash = await services.auth.hashPassword(String(body.password));
+      await writeSignInCredential(services.pool, { userId, evidence }, (db) =>
+        upsertPasswordCredential(db, { credentialId, userId, secretHash }),
+      );
     } else if (existingPasswordCredential && existingPasswordVerification?.upgradedHash) {
       // Transparent migration: strengthen a legacy/weak hash on this successful verify.
       await upgradePasswordCredentialHash(services.db, {
@@ -489,20 +497,13 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
         userId,
         credentialId,
       });
-      await upsertPasskeyCredential(services.db, {
-        credentialId,
-        userId,
-        externalCredentialId: verifiedPasskey.externalCredentialId,
-        label: String(body.label ?? ""),
-        publicKey: verifiedPasskey.publicKey,
-        signCount: verifiedPasskey.signCount,
-        credentialDeviceType: verifiedPasskey.credentialDeviceType,
-        credentialBackedUp: verifiedPasskey.credentialBackedUp,
-      });
+      const passkey = { ...verifiedPasskey, credentialId, userId, label: String(body.label ?? "") };
+      await writeSignInCredential(services.pool, { userId, evidence }, (db) => upsertPasskeyCredential(db, passkey));
     }
 
     const authResult = await startInteractiveAuth(services, {
       userId,
+      evidence,
       accountId: invitation.accountId,
       authenticationMethod: verifiedPasskey ? "passkey" : "password",
       context: getBootstrapContext(c),

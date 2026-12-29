@@ -32,6 +32,11 @@ vi.mock("@chase-sets/identity/server", async () => {
   };
 });
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("../runtime-support/services", async () => {
   const actual = await vi.importActual<typeof import("../runtime-support/services")>("../runtime-support/services");
 
@@ -462,6 +467,58 @@ describe("phone code auth routes", () => {
           }),
         ],
       }),
+    );
+  });
+
+  it("asks Identity what a person it already knows has proven before signing them in", async () => {
+    const services = {
+      db: {
+        query: vi.fn(async (sql: string, params: readonly unknown[] = []) => ({
+          rows: sql.includes("UPDATE identity_phone_code_tokens")
+            ? [
+                {
+                  token_id: "cmd_phone_1",
+                  user_id: null,
+                  phone: "+13125550177",
+                  code_hash: String(params[2]),
+                  expires_at: new Date(Date.now() + 60_000).toISOString(),
+                  consumed_at: new Date().toISOString(),
+                  invalidated_at: null,
+                  failed_attempt_count: 0,
+                  code_matches: true,
+                },
+              ]
+            : [],
+        })),
+      },
+      auth: { hashSecret: vi.fn((value: string) => `hashed:${value}`) },
+      identity: { getUserByPhone: vi.fn(async () => null) },
+      registrationAdmission: { mode: "open", disposableEmailMode: "enforce", disposableEmailDomains: [] },
+      notificationOutbox: { enqueueNotification: vi.fn() },
+    };
+    const readContactProof = vi.fn(async () => ({ proven: true, contactMethods: [] }));
+    mockCreatePersonalIdentity.mockResolvedValue({
+      userId: "usr_known",
+      accountId: "acc_known",
+      membershipId: "mbr_known",
+      userExisted: true,
+    });
+    mockCreateIdentityAuthRequestClient.mockReturnValue({
+      createPersonalIdentity: mockCreatePersonalIdentity,
+      readContactProof,
+    });
+    mockStartInteractiveAuth.mockResolvedValue({ type: "session-started", userId: "usr_known" });
+
+    const response = await buildApp(services).request("/phone-code/consume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tokenId: "cmd_phone_1", phone: "3125550177", code: "123456" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(readContactProof).toHaveBeenCalledWith({ userId: "usr_known" });
+    expect(readContactProof.mock.invocationCallOrder[0]).toBeLessThan(
+      mockStartInteractiveAuth.mock.invocationCallOrder[0]!,
     );
   });
 

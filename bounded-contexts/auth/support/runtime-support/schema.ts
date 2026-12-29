@@ -262,12 +262,14 @@ export const authAdminSocialSchemaMigrations: readonly BcSchemaMigration[] = [
 const firstProofStatements = [
   // Set while a password waits for its person to confirm or replace it after their first proof.
   "ALTER TABLE identity_password_credentials ADD COLUMN IF NOT EXISTS set_aside_at timestamptz NULL;",
-  // One row per User whose first proven contact method ended what was set up before it. Auth's own
-  // record, not a projection: no reset or rebuild may clear it.
+  // One row per User, written by the first contact method they prove. `ended_earlier`: it ended what was
+  // set up before it. `settled_at`: a sign-in followed once that had ended. Auth's own record, not a
+  // projection: no reset or rebuild may clear it.
   `CREATE TABLE IF NOT EXISTS auth_first_contact_proofs (
   user_id text PRIMARY KEY,
   proven_at timestamptz NOT NULL,
   unconfirmed_contact_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ended_earlier boolean NOT NULL DEFAULT true,
   settled_at timestamptz NULL
 );`,
 ] as const;

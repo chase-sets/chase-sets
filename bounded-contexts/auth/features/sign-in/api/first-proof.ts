@@ -7,7 +7,9 @@ import {
   getPasswordCredentialByUserId,
   listPasskeyCredentials,
   lockSignInCredentials,
+  readSignInClock,
   replacePasswordCredential,
+  type SignInEvidence,
 } from "../../../support/auth-support/store";
 import type { AuthServices } from "../../../support/runtime-support/services";
 import { endOtherSignIns } from "./other-sign-ins";
@@ -23,10 +25,17 @@ export type ProvenContact = Readonly<{ type: "email" | "phone"; value: string }>
  * - `continue`: nothing had to end.
  * - `ended`: this proof is the User's first, and what was set up before it no longer signs anybody in.
  * - `refused`: the contact method was entered before the first proof and nobody confirmed it since.
+ *
+ * It is also the evidence of the sign-in that follows.
  */
-export type FirstProofOutcome = "continue" | "ended" | "refused";
+export type FirstProofDecision = Readonly<{ outcome: "continue" | "ended" | "refused" }> & SignInEvidence;
 
-type FirstProof = Readonly<{ proven_at: Date | string; unconfirmed_contact_ids: unknown; settled_at: unknown }>;
+type FirstProof = Readonly<{
+  proven_at: Date | string;
+  unconfirmed_contact_ids: unknown;
+  ended_earlier: boolean;
+  settled_at: unknown;
+}>;
 
 /**
  * The rule for a person who proves an email or a phone. Until a User has proven
@@ -36,8 +45,11 @@ type FirstProof = Readonly<{ proven_at: Date | string; unconfirmed_contact_ids: 
  * the password waits until the person confirms or replaces it.
  *
  * Every way of proving a contact method calls this before it verifies the method
- * with Identity and before it starts a Session. The proof is recorded before
- * anything ends, so one that stopped part way is finished by the next.
+ * with Identity and before it starts a Session. One stored row decides which
+ * proof was first, and any other proof is compared with it before anything
+ * else. The row is written before anything ends and counts as settled only when
+ * a sign-in follows, so a proof that stopped part way is finished, and told to
+ * the person, by the next.
  */
 export async function applyFirstProof(
   services: Pick<AuthServices, "db" | "pool" | "sessions">,
@@ -51,42 +63,55 @@ export async function applyFirstProof(
     actor: ResolvedActor | null | undefined;
     context: EventStoreContext;
   }>,
-): Promise<FirstProofOutcome> {
-  const { userId, context } = input;
-  if (input.verified) return "continue";
-
+): Promise<FirstProofDecision> {
+  const { userId, actor, context } = input;
+  // Read first: a proof recorded after this moment is one this request has not been compared with.
+  const began = await readSignInClock(services.db);
   let proof = await readFirstProof(services.db, userId);
-  if (!proof?.settled_at) {
-    if (!proof) {
-      const { actor } = input;
-      const ownSession = actor?.userId === userId && !actor.agentGrant && currentAuthSessionIdOf(actor);
-      if (ownSession) return "continue";
-      const known = await identity.readContactProof({ userId });
-      if (known.proven) return "continue";
-      const unconfirmed = known.contactMethods
-        .filter((method) => method.type !== input.contact.type || method.value !== input.contact.value)
-        .map((method) => method.contactMethodId);
-      proof = await recordFirstProof(services, userId, unconfirmed);
-    }
-    // The database keeps microseconds; the next millisecond leaves out nothing from before the proof.
-    const provenAt = new Date(new Date(proof.proven_at).getTime() + 1);
-    await endOtherSignIns(services, { userId, startedBefore: provenAt, context });
-    await identity.endAgentGrants({ userId, grantedBefore: provenAt.toISOString() });
-    if ((await listPasskeyCredentials(services.db, userId)).length === 0)
-      await identity.disablePasskeySignIn({ userId });
-    await services.db.query("UPDATE auth_first_contact_proofs SET settled_at = now() WHERE user_id = $1", [userId]);
-    return "ended";
+  if (input.verified && !isUnfinished(proof)) return { outcome: "continue", since: began };
+  if (!proof) {
+    const known = await identity.readContactProof({ userId });
+    if (known.proven) return { outcome: "continue", since: began };
+    const ownSession = actor?.userId === userId && !actor.agentGrant && currentAuthSessionIdOf(actor);
+    const unconfirmed = known.contactMethods
+      .filter((method) => method.type !== input.contact.type || method.value !== input.contact.value)
+      .map((method) => method.contactMethodId);
+    proof = await recordFirstProof(services, userId, ownSession ? null : unconfirmed);
   }
 
-  const unconfirmedIds = Array.isArray(proof.unconfirmed_contact_ids) ? proof.unconfirmed_contact_ids : [];
-  if (unconfirmedIds.length === 0) return "continue";
-  const { contactMethods } = await identity.readContactProof({ userId });
-  const own = contactMethods.find(
-    (method) => method.type === input.contact.type && method.value === input.contact.value,
-  );
-  return own && !own.verified && unconfirmedIds.includes(own.contactMethodId) ? "refused" : "continue";
+  if (await isUnconfirmed(identity, userId, input.contact, proof)) return { outcome: "refused", since: began };
+  if (!isUnfinished(proof)) return { outcome: "continue", since: await readSignInClock(services.db) };
+
+  // The database keeps microseconds; the next millisecond leaves out nothing from before the proof.
+  const provenAt = new Date(new Date(proof.proven_at).getTime() + 1);
+  await endOtherSignIns(services, { userId, startedBefore: provenAt, context });
+  await identity.endAgentGrants({ userId, grantedBefore: provenAt.toISOString() });
+  if ((await listPasskeyCredentials(services.db, userId)).length === 0) await identity.disablePasskeySignIn({ userId });
+  return { outcome: "ended", since: await readSignInClock(services.db), finishesFirstProof: true };
 }
 
+/** Whether a contact method was entered before the first proof and nobody has confirmed it since. */
+async function isUnconfirmed(
+  identity: Pick<FirstProofIdentity, "readContactProof">,
+  userId: string,
+  contact: ProvenContact,
+  proof: FirstProof,
+) {
+  const unconfirmedIds = Array.isArray(proof.unconfirmed_contact_ids) ? proof.unconfirmed_contact_ids : [];
+  if (unconfirmedIds.length === 0) return false;
+  const { contactMethods } = await identity.readContactProof({ userId });
+  const own = contactMethods.find((method) => method.type === contact.type && method.value === contact.value);
+  return own !== undefined && !own.verified && unconfirmedIds.includes(own.contactMethodId);
+}
+
+/** Whether a first proof ended what came before it and no sign-in has followed yet. */
+function isUnfinished(proof: FirstProof | null) {
+  return proof !== null && proof.ended_earlier && !proof.settled_at;
+}
+
+export async function isFirstProofUnfinished(db: PgQueryable, userId: string) {
+  return isUnfinished(await readFirstProof(db, userId));
+}
 /**
  * An emailed proof that comes with a password answers for one that was set
  * aside: the same password is back in use, another one takes its place.
@@ -112,32 +137,38 @@ export async function answerSetAsidePassword(
 }
 
 /** Tells the page a sign-in lands on that what was set up before no longer counts, so it can say so. */
-export function withFirstProof<Result extends object>(result: Result, outcome: FirstProofOutcome) {
-  return outcome === "ended" ? { ...result, firstProof: true as const } : result;
+export function withFirstProof<Result extends object>(result: Result, proof: FirstProofDecision | null) {
+  return proof?.outcome === "ended" ? { ...result, firstProof: true as const } : result;
 }
 
 async function readFirstProof(db: PgQueryable, userId: string): Promise<FirstProof | null> {
   const result = await db.query<FirstProof>(
-    "SELECT proven_at, unconfirmed_contact_ids, settled_at FROM auth_first_contact_proofs WHERE user_id = $1",
+    `SELECT proven_at, unconfirmed_contact_ids, ended_earlier, settled_at
+     FROM auth_first_contact_proofs WHERE user_id = $1`,
     [userId],
   );
   return result.rows[0] ?? null;
 }
 
-/** Records the proof once, together with everything Auth itself keeps that it ends. */
-function recordFirstProof(services: Pick<AuthServices, "pool">, userId: string, unconfirmed: readonly string[]) {
+/**
+ * Records the first proof, once, together with everything Auth itself keeps that
+ * it ends, and returns the row that counts. `unconfirmed` is null for a proof
+ * made where the person is signed in, which ends nothing.
+ */
+function recordFirstProof(services: Pick<AuthServices, "pool">, userId: string, unconfirmed: readonly string[] | null) {
   return withPgTransaction(
     services.pool,
     async (db) => {
       await lockSignInCredentials(db, userId);
       const recorded = await db.query(
-        `INSERT INTO auth_first_contact_proofs (user_id, proven_at, unconfirmed_contact_ids)
-         VALUES ($1, clock_timestamp(), $2::jsonb)
+        `INSERT INTO auth_first_contact_proofs
+           (user_id, proven_at, unconfirmed_contact_ids, ended_earlier, settled_at)
+         VALUES ($1, clock_timestamp(), $2::jsonb, $3, CASE WHEN $3 THEN NULL ELSE now() END)
          ON CONFLICT (user_id) DO NOTHING
          RETURNING user_id`,
-        [userId, JSON.stringify(unconfirmed)],
+        [userId, JSON.stringify(unconfirmed ?? []), unconfirmed !== null],
       );
-      if (recorded.rows.length > 0) {
+      if (recorded.rows.length > 0 && unconfirmed) {
         await db.query("UPDATE identity_password_credentials SET set_aside_at = now() WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM identity_passkey_lookup WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM identity_passkey_credentials WHERE user_id = $1", [userId]);
@@ -164,7 +195,7 @@ export async function isEndedSocialLogin(
   login: SocialLogin,
 ): Promise<boolean> {
   const proof = await readFirstProof(db, user.user_id);
-  if (!proof) return false;
+  if (!proof?.ended_earlier) return false;
   const links = (Array.isArray(user.social_login_links) ? user.social_login_links : []) as readonly (SocialLogin &
     Readonly<{ linkedAt?: string }>)[];
   const link = links.find(

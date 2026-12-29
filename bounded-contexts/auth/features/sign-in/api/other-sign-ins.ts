@@ -24,7 +24,7 @@ export async function endOtherSignIns(
   params: Readonly<{ userId: string; context: EventStoreContext }> &
     (Readonly<{ sessionId: string; startedBefore?: never }> | Readonly<{ startedBefore: Date; sessionId?: never }>),
 ): Promise<number> {
-  await consumeAccountSelectionTokensForUser(services.db, params.userId);
+  await consumeAccountSelectionTokensForUser(services.db, params.userId, params.startedBefore);
   const sessionIds = await listOtherLiveSessionIds(services.db, {
     userId: params.userId,
     keepSessionId: params.sessionId,

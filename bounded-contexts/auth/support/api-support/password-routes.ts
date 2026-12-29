@@ -7,7 +7,7 @@ import {
   type PasswordChangeRefusal,
 } from "../../features/sign-in/api/password-change";
 import { createAuthRateLimitPair } from "../../features/sign-in/api/rate-limits";
-import { getPasswordCredentialByUserId, upgradePasswordCredentialHash } from "../auth-support/store";
+import { getPasswordCredentialByUserId, readSignInClock, upgradePasswordCredentialHash } from "../auth-support/store";
 import { startInteractiveAuth, type AuthServices } from "../runtime-support/services";
 import { isUserUnavailable } from "../runtime-support/user-availability";
 import {
@@ -88,6 +88,7 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
       return rateLimitResponse;
     }
 
+    const evidence = { since: await readSignInClock(services.db) };
     const user = await services.identity.getUserByEmail(email);
     const passwordCredential = user ? await getPasswordCredentialByUserId(services.db, user.user_id) : null;
     const verification = await services.auth.verifyPassword(
@@ -116,6 +117,7 @@ export function registerPasswordRoutes(app: AuthApiApp, services: AuthServices) 
 
     const authResult = await startInteractiveAuth(services, {
       userId: user.user_id,
+      evidence,
       accountId: typeof body.accountId === "string" ? body.accountId : undefined,
       authenticationMethod: "password",
       context: getBootstrapContext(c),

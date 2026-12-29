@@ -24,7 +24,11 @@ import {
   buildAuthIdentityUserProjectionHandlers,
   createAuthBootstrapContext,
 } from "../../../support/auth-support/identity-projection";
-import { insertGuestCheckoutClaimToken, upsertPasskeyCredential } from "../../../support/auth-support/store";
+import {
+  insertAccountSelectionToken,
+  insertGuestCheckoutClaimToken,
+  upsertPasskeyCredential,
+} from "../../../support/auth-support/store";
 import { resolveActorFromRequest } from "../../../support/runtime-support/runtime";
 import { createAuthServices, type AuthServices } from "../../../support/runtime-support/services";
 
@@ -51,6 +55,7 @@ type AnswerBody = Readonly<{
   sessionToken?: string;
   tokenId: string;
   permissions: readonly string[];
+  firstProof?: boolean;
   session: Readonly<{ account_id: string }>;
 }>;
 type Answer = Readonly<{ status: number; body: AnswerBody; location: string | null; session: string | null }>;
@@ -63,6 +68,10 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
   let identity: ReturnType<typeof createIdentityServices>;
   let app: Hono<AuthApiEnv>;
   let failIdentity: RegExp | null;
+  /** Holds Auth's copies of Identity back, as a projection that has not caught up does. */
+  let lagging: boolean;
+  /** Lets another request run to its end right after the first Auth query or Identity call that matches. */
+  let overtake: Readonly<{ after: RegExp; by: () => Promise<unknown> }> | null;
   let provider: Readonly<{ providerSubject: string; email: string; emailVerified: boolean }>;
   let address = 0;
   let person = 0;
@@ -80,6 +89,8 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
     pools = await snapshots!.restore();
     locks = createPgPool(snapshots!.databaseUrls.auth, { max: 2 });
     failIdentity = null;
+    lagging = false;
+    overtake = null;
     person += 1;
     EMAIL = `person-${person}@example.test`;
     PHONE = `+155555501${String(person).padStart(2, "0")}`;
@@ -96,9 +107,18 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
       if (failIdentity?.test(String(input))) return new Response("{}", { status: 503 });
       const response = await identityApp.request(String(input), init);
       await sync();
+      await overtaken(String(input));
       return response;
     });
-    auth = createAuthServices(pools.auth, {
+    const pool: PgTransactionalPool = {
+      connect: () => pools.auth.connect(),
+      query: async <Row>(text: string, values?: readonly unknown[]) => {
+        const result = await pools.auth.query<Row>(text, values);
+        await overtaken(text);
+        return result;
+      },
+    };
+    auth = createAuthServices(pool, {
       pendingRegistrationLocks: locks,
       registrationAdmission: { mode: "open", disposableEmailMode: "enforce", disposableEmailDomains: [] },
       socialLoginProviders: [
@@ -135,8 +155,27 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
   });
   afterAll(async () => snapshots?.close());
 
+  async function overtaken(step: string) {
+    if (!overtake?.after.test(step)) return;
+    const { by } = overtake;
+    overtake = null;
+    await by();
+  }
+
+  /** Takes the person out of Auth's copies, as if Identity had only just created them. */
+  async function forgetInAuth(userId: string) {
+    lagging = true;
+    for (const table of ["auth_identity_users", "auth_identity_user_emails", "auth_identity_user_phones"])
+      await pools.auth.query(`DELETE FROM ${table} WHERE user_id = $1`, [userId]);
+  }
+  async function catchUp() {
+    lagging = false;
+    await sync();
+  }
+
   /** Auth's copies of Identity, brought up to date by replaying what Identity stored. */
   async function sync() {
+    if (lagging) return;
     const handlers = {
       ...buildAuthIdentityAccountProjectionHandlers(pools.auth),
       ...buildAuthIdentityUserProjectionHandlers(pools.auth),
@@ -251,7 +290,7 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
       clientId: "https://agent.test/client",
       userId,
       accountId,
-      scopes: ["catalog:read"],
+      scopes: ["catalog:read", "account:manage"],
       accessTokenHash: auth.auth.hashSecret(AGENT_TOKEN),
       refreshTokenHash: null,
       accessTokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -294,6 +333,10 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
   it("ends what was set up before an emailed link, and the person carries on with their own password", async () => {
     const earlier = await registeredEarlier();
     expect((await actor(earlier.sessions[0]!)).permissions).not.toContain("memberships.manage");
+    // An agent reaches no further than the person who linked it.
+    const agent = (await send("GET", "/actor", { bearer: AGENT_TOKEN })).body;
+    expect(agent.permissions).toContain("accounts.manage");
+    expect(agent.permissions).not.toContain("memberships.manage");
 
     const proven = await link(EMAIL);
     await expectOwned(earlier, proven);
@@ -394,56 +437,60 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
     expect((await link(EMAIL)).body).not.toHaveProperty("firstProof");
   });
 
-  describe.each([true, false])("an invitation (as one attempt: %s)", (asAttempt) => {
-    async function accept(password: string) {
-      const context = createIdentityBootstrapContext();
-      const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
-      await identity.accounts.commandHandler({
-        streamId: "identity.account-acc_inviting",
-        command: {
-          type: "CreateAccount",
-          accountId: "acc_inviting",
-          accountType: "business",
-          name: "Shop",
-          displayName: "Shop",
-        } as never,
-        context,
-      });
-      await identity.eventStore!.appendToStream({
-        streamId: "identity.invitation-ivt_synthetic",
-        expectedVersion: "no_stream",
-        context,
-        events: [
-          {
-            eventType: "identity.invitation.created",
-            payload: {
-              invitationId: "ivt_synthetic",
-              accountId: "acc_inviting",
-              roleKey: "viewer",
-              email: EMAIL,
-              expiresAt,
-            },
+  /** An invitation to the address, and what accepting it answers. */
+  async function invited(asAttempt: boolean) {
+    const invitationId = `ivt_synthetic_${person}`;
+    const context = createIdentityBootstrapContext();
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    await identity.accounts.commandHandler({
+      streamId: "identity.account-acc_inviting",
+      command: {
+        type: "CreateAccount",
+        accountId: "acc_inviting",
+        accountType: "business",
+        name: "Shop",
+        displayName: "Shop",
+      } as never,
+      context,
+    });
+    await identity.eventStore!.appendToStream({
+      streamId: `identity.invitation-${invitationId}`,
+      expectedVersion: "no_stream",
+      context,
+      events: [
+        {
+          eventType: "identity.invitation.created",
+          payload: {
+            invitationId,
+            accountId: "acc_inviting",
+            roleKey: "viewer",
+            email: EMAIL,
+            expiresAt,
           },
-          {
-            eventType: "identity.invitation.acceptance-token-issued",
-            payload: { tokenHash: auth.auth.hashSecret("invite-token"), expiresAt },
-          },
-        ],
-      });
-      await sync();
-      const body = { invitationId: "ivt_synthetic", token: "invite-token", password };
+        },
+        {
+          eventType: "identity.invitation.acceptance-token-issued",
+          payload: { tokenHash: auth.auth.hashSecret("invite-token"), expiresAt },
+        },
+      ],
+    });
+    await sync();
+    return (password: string) => {
+      const body = { invitationId, token: "invite-token", password };
       const attemptId = "01c9f50d-cb3e-42ac-a0a8-8b5f887a01ea";
       return asAttempt
         ? send("POST", "/invitations/accept", { body: { ...body, attemptId }, key: attemptId })
         : post("/invitations/accept", body);
-    }
+    };
+  }
 
+  describe.each([true, false])("an invitation (as one attempt: %s)", (asAttempt) => {
     it.each([
       ["another password, which takes the place of the earlier one", CHOSEN],
       ["the earlier password, which stays", EARLIER],
     ])("accepted with %s", async (_label, password) => {
       const earlier = await registeredEarlier();
-      const proven = await accept(password);
+      const proven = await (await invited(asAttempt))(password);
       expect(proven).toMatchObject({ status: 200 });
       expect(proven.body.session.account_id).toBe("acc_inviting");
       if (password === CHOSEN) await expectOwned(earlier, proven, "active");
@@ -461,6 +508,163 @@ type Answer = Readonly<{ status: number; body: AnswerBody; location: string | nu
     expect(await actor(earlier.sessions[1]!)).toBeNull();
     failIdentity = null;
     await expectOwned(earlier, await link(EMAIL));
+  });
+
+  it("tells the person with the next link when the first one failed after everything had ended", async () => {
+    const earlier = await registeredEarlier();
+    failIdentity = /email-verification/;
+    expect((await link(EMAIL)).status).toBe(500);
+    failIdentity = null;
+    await expectOwned(earlier, await link(EMAIL));
+  });
+
+  it("refuses another address from before while ending what came before is unfinished", async () => {
+    const earlier = await registeredEarlier();
+    failIdentity = /agent-grants\/end/;
+    expect((await link(EMAIL)).status).toBe(500);
+    failIdentity = null;
+    expect((await phoneCode(PHONE)).status).toBe(403);
+    await expectOwned(earlier, await link(EMAIL));
+  });
+
+  it("lets one of two first proofs through when both are under way", async () => {
+    const earlier = await registeredEarlier();
+    let first: Answer | undefined;
+    overtake = { after: /contact-proof/, by: async () => (first = await link(EMAIL)) };
+    expect((await phoneCode(PHONE)).status).toBe(403);
+    await expectOwned(earlier, first!);
+  });
+
+  it("tells the person when an invitation attempt is finished later", async () => {
+    const earlier = await registeredEarlier();
+    const accept = await invited(true);
+    failIdentity = /invitations\/ivt_\w+\/accept$/;
+    expect((await accept(CHOSEN)).status).toBe(503);
+    failIdentity = null;
+    await expectOwned(earlier, await accept(CHOSEN), "active");
+  });
+
+  describe("a sign-in that began before the proof and finishes after it", () => {
+    it.each([
+      [
+        "a password",
+        async () => {
+          overtake = { after: /FROM identity_password_credentials/, by: () => link(EMAIL) };
+          return passwordSignIn(EARLIER);
+        },
+      ],
+      [
+        "a chosen account",
+        async (earlier: Earlier) => {
+          await insertAccountSelectionToken(pools.auth, {
+            tokenId: "cmd_selection",
+            userId: earlier.userId,
+            authenticationMethod: "password",
+            tokenHash: auth.auth.hashSecret("selection-token"),
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          });
+          overtake = { after: /UPDATE identity_account_selection_tokens/, by: () => link(EMAIL) };
+          return post("/account-selection/complete", {
+            selectionToken: "selection-token",
+            accountId: earlier.accountId,
+          });
+        },
+      ],
+      [
+        "a linked login",
+        async () => {
+          provider = { providerSubject: "earlier-subject", email: "earlier@other.test", emailVerified: true };
+          overtake = { after: /FROM auth_first_contact_proofs/, by: () => link(EMAIL) };
+          return social();
+        },
+      ],
+    ])("ends: %s", async (_label, signIn) => {
+      const earlier = await registeredEarlier();
+      const late = await signIn(earlier);
+      expect(overtake).toBeNull();
+      expect(late.session).toBeNull();
+      expect(late.status === 401 || late.location?.includes("socialLoginError=")).toBe(true);
+    });
+
+    it("does not leave a login linked from there able to sign in", async () => {
+      const earlier = await registeredEarlier();
+      provider = { providerSubject: "late-subject", email: "late@other.test", emailVerified: true };
+      const session = earlier.sessions[0]!;
+      const start = await send("GET", "/social/google/start?journey=link", { session });
+      const state = new URL(start.location!).searchParams.get("state");
+      overtake = { after: /UPDATE identity_social_login_states/, by: () => link(EMAIL) };
+      await send("GET", `/social/google/callback?state=${state}&code=synthetic`, { session });
+      expect(overtake).toBeNull();
+      // The login belongs to nobody, so it makes a person of its own.
+      expect(await actor((await social()).session!)).not.toMatchObject({ userId: earlier.userId });
+    });
+  });
+
+  describe("a person Auth's own copy does not have yet", () => {
+    it.each([
+      ["an emailed link", () => link(EMAIL)],
+      [
+        "a provider that says the address is verified",
+        async () => {
+          provider = { providerSubject: "owner-subject", email: EMAIL, emailVerified: true };
+          return social();
+        },
+      ],
+    ])("is not taken for a new one by %s", async (_label, prove) => {
+      const earlier = await registeredEarlier();
+      await forgetInAuth(earlier.userId);
+      const proven = await prove();
+      await catchUp();
+      expect(proven.body?.firstProof ?? proven.location?.includes("check-details")).toBe(true);
+      await expectOwned(earlier, {
+        ...proven,
+        status: 200,
+        body: { ...proven.body, firstProof: true, userId: earlier.userId },
+      });
+    });
+
+    it.each([true, false])("is not taken for a new one by an invitation (as one attempt: %s)", async (asAttempt) => {
+      const earlier = await registeredEarlier();
+      const accept = await invited(asAttempt);
+      await forgetInAuth(earlier.userId);
+      const proven = await accept(CHOSEN);
+      await catchUp();
+      await expectOwned(earlier, proven, "active");
+    });
+
+    it("keeps their password when somebody registers the address again", async () => {
+      const earlier = await registeredEarlier();
+      const consent = (await send("GET", "/registration-consent")).body;
+      const register = (password: string) =>
+        post("/register", {
+          email: EMAIL,
+          password,
+          displayName: "Later person",
+          registrationConsent: { resolution: consent, affirmed: true },
+        });
+      await forgetInAuth(earlier.userId);
+      expect(await register(CHOSEN)).toMatchObject({
+        status: 409,
+        body: { error: { code: "email_already_taken" } },
+        session: null,
+      });
+      await catchUp();
+      expect((await passwordSignIn(EARLIER)).status).toBe(200);
+      expect((await passwordSignIn(CHOSEN)).status).toBe(401);
+
+      // After the first proof not even the earlier password gets somebody in this way.
+      await expectOwned(earlier, await link(EMAIL));
+      await forgetInAuth(earlier.userId);
+      expect(await register(EARLIER)).toMatchObject({ status: 409, session: null });
+    });
+
+    it("has proven nothing", async () => {
+      const earlier = await registeredEarlier();
+      const proven = await link(EMAIL);
+      expect((await actor(proven.session!)).permissions).toContain("memberships.manage");
+      await forgetInAuth(earlier.userId);
+      expect((await actor(proven.session!)).permissions).not.toContain("memberships.manage");
+    });
   });
 
   it("refuses a password or passkey written by a sign-in that the proof ended", async () => {

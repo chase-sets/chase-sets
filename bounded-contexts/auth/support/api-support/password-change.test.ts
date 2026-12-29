@@ -23,6 +23,7 @@ const { store, enablePasswordCredential } = vi.hoisted(() => ({
 
 vi.mock("../auth-support/store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
   ...store,
 }));
 vi.mock("@chase-sets/identity/server", async (importOriginal) => ({
@@ -137,7 +138,11 @@ describe("POST /password", () => {
       ["auth.session-ses_phone", "RevokeSession"],
       ["auth.session-ses_laptop", "RevokeSession"],
     ]);
-    expect(store.consumeAccountSelectionTokensForUser).toHaveBeenCalledWith(services.db, signedIn().userId);
+    expect(store.consumeAccountSelectionTokensForUser).toHaveBeenCalledWith(
+      services.db,
+      signedIn().userId,
+      undefined,
+    );
     expect(enablePasswordCredential).toHaveBeenCalledWith({
       userId: signedIn().userId,
       credentialId: "crd_password",

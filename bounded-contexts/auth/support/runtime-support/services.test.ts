@@ -128,6 +128,7 @@ describe("startOrResumeReservedAuth", () => {
   }
 
   const params = {
+    evidence: { since: null },
     userId: RESERVED_USER,
     sessionId: RESERVED_SESSION,
     accountId: RESERVED_ACCOUNT,
@@ -228,7 +229,13 @@ describe("startOrResumeReservedAuth", () => {
 
     const result = await startOrResumeReservedAuth(
       services,
-      { userId: RESERVED_USER, sessionId: RESERVED_SESSION, authenticationMethod: "magic-link", context: {} as never },
+      {
+        userId: RESERVED_USER,
+        evidence: { since: null },
+        sessionId: RESERVED_SESSION,
+        authenticationMethod: "magic-link",
+        context: {} as never,
+      },
       tokens,
     );
 

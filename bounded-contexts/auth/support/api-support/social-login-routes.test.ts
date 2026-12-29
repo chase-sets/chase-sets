@@ -55,6 +55,11 @@ const { mockCreateIdentityAuthRequestClient, mockIdentityMutations } = vi.hoiste
   },
 }));
 
+vi.mock("../auth-support/store", async (original) => ({
+  ...(await original<typeof import("../auth-support/store")>()),
+  ...(await import("../auth-support/test-support")).signInEvidenceFake,
+}));
+
 vi.mock("@chase-sets/identity/server", async () => {
   const actual = await vi.importActual<typeof import("@chase-sets/identity/server")>("@chase-sets/identity/server");
   return {
@@ -422,6 +427,7 @@ describe("social login routes", () => {
       providerName: "google",
       providerSubject: "google-subject",
       email: "buyer@example.com",
+      linkedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(mockIdentityMutations.createPersonalIdentity).not.toHaveBeenCalled();
   });
@@ -598,6 +604,7 @@ describe("social login routes", () => {
       providerName: "facebook",
       providerSubject: "facebook-subject",
       email: "buyer@example.com",
+      linkedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(mockIdentityMutations.verifyEmailContactMethod).not.toHaveBeenCalled();
   });
@@ -777,6 +784,7 @@ describe("social login routes", () => {
       providerName: "google",
       providerSubject: "google-subject",
       email: "buyer@example.com",
+      linkedAt: "2026-12-01T00:00:00.000Z",
     });
   });
 

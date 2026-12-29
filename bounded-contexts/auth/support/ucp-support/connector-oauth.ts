@@ -1,6 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { CHANNEL_CONNECTOR_SCOPE_FAMILY, type ResolvedActor } from "@chase-sets/auth-context";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
+import { isEndedByFirstProof } from "../auth-support/store";
 import type { AuthServices } from "../runtime-support/services";
 import { resolveActorFromRequest } from "../runtime-support/runtime";
 import {
@@ -283,7 +284,8 @@ function createConnectorOAuthServiceForPort(
         token_endpoint_auth_method: "none" as const,
       };
     },
-    async authorize(input: unknown, binding: ConnectorGrantBinding) {
+    /** `signedInAt`: when the seller who approves signed in. */
+    async authorize(input: unknown, binding: ConnectorGrantBinding, signedInAt: string | null) {
       const body = await validateAuthorization(input);
       const checked = connectorRecord(binding, ["connectionId", "accountId", "pairingId", "userId"]);
       for (const key of ["connectionId", "accountId", "pairingId", "userId"]) connectorString(checked[key]);
@@ -313,6 +315,11 @@ function createConnectorOAuthServiceForPort(
         ],
       );
       if (inserted.rows.length !== 1) throw new ConnectorOAuthError("invalid-credential");
+      // A first proof revokes the grants it finds; one recorded before this grant was stored is found here.
+      if (await isEndedByFirstProof(auth.db, binding.userId, signedInAt)) {
+        await revokeConnectorPairing(auth.db, binding, now());
+        throw new ConnectorOAuthError("invalid-credential");
+      }
       return { grantId, code };
     },
     async exchange(input: unknown) {

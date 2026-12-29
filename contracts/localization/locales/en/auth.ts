@@ -397,6 +397,7 @@ export const authEnglishTranslations = {
   "auth.support.apiSupport.socialLoginRoutes.user.unavailable": "This user cannot sign in right now.",
   "auth.support.apiSupport.socialLoginRoutes.verified.email.required":
     "This provider did not return a verified email. Use another sign-in method.",
+  "auth.support.apiSupport.support.signInEnded": "This sign-in is no longer valid. Sign in again.",
   "auth.support.apiSupport.support.authentication.required": "Authentication required.",
   "auth.support.apiSupport.support.forbidden": "Forbidden.",
   "auth.support.apiSupport.support.missing.auth.actor": "Missing auth actor.",
