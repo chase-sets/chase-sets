@@ -3,6 +3,7 @@ import { describeParity } from "./native-parity/spec";
 const reads = () => import("./native-parity/inventory-reads");
 const files = () => import("./native-parity/inventory-file-reads");
 const changes = () => import("./native-parity/inventory-changes");
+const locations = () => import("./native-parity/inventory-locations");
 const handled = () => import("./native-parity/inventory-handled");
 
 describeParity(
@@ -22,6 +23,13 @@ describeParity(
     "reads after a write": async () => (await changes()).readAfterWrite,
     "reads that wait for handled events alone": async () => (await handled()).handledEvents,
     "relayed requests": async () => (await changes()).relayed,
+    "changes nobody may make": async () => (await locations()).refused,
+    "a change of a place by every caller": async () => (await locations()).callers,
+    "places that are added, told anew and put away": async () => (await locations()).changed,
+    "receipts that are damaged": async () => (await locations()).damaged,
+    "changes that wait for each other": async () => (await locations()).heldUp,
+    "changes that are cut off": async () => (await locations()).failures,
     "everything stored": async () => (await changes()).stored,
+    "changes at one time": async () => (await locations()).races,
   },
 );

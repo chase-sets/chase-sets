@@ -365,7 +365,7 @@ async fn create(
     let asked = asked.ok_or(Refused::Failed)?;
 
     let (version, unregistered) = registry(handler, message, capacity).await?;
-    let graded = draft::graded(recorded)?;
+    let graded = draft::imported(recorded, snapshot, &asked.certificates)?;
     let faithful = draft::faithful(recorded, &graded);
     let payload = draft::created(message, &described, graded, &lock, &asked.stored);
     let context = Context {

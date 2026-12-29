@@ -13,6 +13,7 @@ import {
   cardAt,
   intake,
   metrics,
+  place,
   places,
   restock,
   returned,
@@ -23,6 +24,7 @@ import {
   turnaround,
   unspoken,
 } from "./inventory-reads";
+import { unlogged } from "./inventory-locations";
 import { costEvents, stockEvents } from "./inventory-receipts";
 import { card, cards, item, raw } from "./inventory-words";
 import * as reads from "./payments-reads";
@@ -267,7 +269,6 @@ export async function relayed(bench: Bench) {
     ["an item that is added", 401, at(all, "nobody", post)],
     ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
-    ["a place that is added", 401, at(places, "nobody", post)],
     ["a file that is sent", 401, at(files, "nobody", post)],
     ["a file for a seller to fill in", 200, at(`${files}/templates/native-csv`, "owner")],
     ["a seller's stock as a file", 200, at(`${files}/exports/native-csv`, "stranger")],
@@ -293,13 +294,17 @@ export async function relayed(bench: Bench) {
     },
   );
 
-  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/items" });
+  await bench.restart({
+    PLATFORM_API_NATIVE_EXCEPT: "GET /api/inventory/items,POST /api/inventory/storage-locations",
+  });
   await compare.same("handed back", 200, at(all, "owner"), relay);
+  await compare.same("a change handed back", 400, at(places, "owner", post), relay);
+  await compare.same("a change not handed back", 400, at(place(1), "owner", { method: "PATCH", body: {} }));
   await compare.same("not handed back", 200, at(single(items.held), "owner"));
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+/** Both sides hold the same, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["inventory_items", "item_id"],
@@ -327,6 +332,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["inventory_turnaround_receipt_entries", "entry_id"],
     ["inventory_turnaround_listing_states", "event_id"],
     ["event_store_events", "global_position"],
+    ["event_store_streams", "stream_id"],
   ] as const) {
     const on = (side: Side) => databases.on(side, "inventory");
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
@@ -335,9 +341,10 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/inventory/import-batches/{id}"],
+    ["what was exported of changes", hosts.exported(), "/api/inventory/storage-locations/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...unspoken])
+    for (const secret of [...fixture.secrets, ...unspoken, ...unlogged])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }
