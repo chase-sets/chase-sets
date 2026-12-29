@@ -164,10 +164,9 @@ export async function inForce(bench: Bench) {
     await unreadable(bench, `a document nobody can name: ${kind}`, at(`${paths[kind]}/pol%00`, operator), 500);
 }
 
-/** What an operator sets, which the TypeScript API stores, is read at either one. */
+/** What an operator sets is read at either host. */
 export async function set(bench: Bench) {
   const { compare, at } = bench;
-  const relay = { relayed: true };
   const window = {
     status: "active",
     effectiveFrom: "2030-01-01T00:00:00+02:00",
@@ -184,7 +183,7 @@ export async function set(bench: Bench) {
     ["deadlines", { ...window, flows: launchHours }],
   ] as const) {
     const path = paths[kind];
-    const made = await compare.same(`${kind}: one more`, 201, at(path, operator, { method: "POST", body }), relay);
+    const made = await compare.same(`${kind}: one more`, 201, at(path, operator, { method: "POST", body }));
     const one = (side: Side) => `${path}/${String(made[side].json<Line>().id)}`;
     const read = async (when: string, revisions: number) => {
       await bench.sync();
@@ -193,10 +192,10 @@ export async function set(bench: Bench) {
     };
     await read("that was made", 1);
     const now = { method: "PUT", body: { ...body, effectiveFrom: "2029-01-01T00:00:00Z" } };
-    await compare.same(`${kind}: one is changed`, 200, (side) => at(one(side), operator, now), relay);
+    await compare.same(`${kind}: one is changed`, 200, (side) => at(one(side), operator, now));
     await read("that was changed", 2);
     const again = { method: "PUT", body: { ...body, effectiveFrom: "2028-06-01T00:00:00Z", status: "inactive" } };
-    await compare.same(`${kind}: one is taken back`, 200, (side) => at(one(side), operator, again), relay);
+    await compare.same(`${kind}: one is taken back`, 200, (side) => at(one(side), operator, again));
     await read("that was taken back", 3);
     await forgotten();
     await compare.same(`${kind}: what is in force after all that`, 200, at(path, operator));
