@@ -84,6 +84,41 @@ describe("provider Source Observation normalizer", () => {
     expect(result.observation?.sourceRecordHash).toHaveLength(64);
   });
 
+  it.each(["2023-08-18", "2023/08/18", "2024-02-29T10:00:00.123Z", "2023-08-18T10:00:00+02:00"])(
+    "keeps the provider's date %s as it was written",
+    (releaseDate) => {
+      const { observation, diagnostics } = normalizeCatalogProviderSourceObservation({
+        contract: providerProductContract(),
+        payload: { ...providerProductPayload(), releaseDate },
+        observedAt: "2026-06-03T00:00:00.000Z",
+      });
+
+      expect(diagnostics).toEqual([]);
+      expect(observation?.sourceUpdatedAt).toBe(releaseDate);
+    },
+  );
+
+  it.each(["2023-02-30", "2023/02/30", "2023", "2023-08", "TBA", 2023])(
+    "records the observation without the date when the provider sends %s",
+    (releaseDate) => {
+      const { observation, diagnostics } = normalizeCatalogProviderSourceObservation({
+        contract: providerProductContract(),
+        payload: { ...providerProductPayload(), releaseDate },
+        observedAt: "2026-06-03T00:00:00.000Z",
+      });
+
+      expect(observation).toMatchObject({ externalKey: "product:610001", sourceUpdatedAt: null });
+      expect(diagnostics).toEqual([
+        {
+          code: "transform-type-mismatch",
+          path: "sourceObservation.sourceUpdatedAt",
+          redaction: "none",
+          diagnosticText: "Provider mapping value must resolve to a date that exists or null.",
+        },
+      ]);
+    },
+  );
+
   it("keeps price and listing signals out of configured hash material", () => {
     const contract = providerProductContract();
     const base = providerProductPayload();

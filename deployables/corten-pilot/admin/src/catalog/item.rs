@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use super::{
     Sent,
     api::{
-        Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List, NotPublished,
-        Readiness, ReferenceRow, Written, under,
+        BlueprintDetail, Catalog as _, ContentChoice, ContentLine, ContentsSnapshot, Field, ItemDetail, ItemRow, Kind, List,
+        NotPublished, Readiness, ReferenceRow, Written, under,
     },
     command,
     form::{
@@ -60,6 +60,7 @@ pub mod url {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, corten::UrlValue)]
     #[serde(rename_all = "snake_case")]
     pub enum Change {
+        Created,
         Published,
         Archived,
         BlueprintAssigned,
@@ -239,6 +240,7 @@ impl Change {
     /// The toast (admin-web's; a release is the pilot's own).
     pub fn notice(self, t: Cat, p: Pilot) -> String {
         match self {
+            Change::Created => t.item_list_catalog_item_created().into(),
             Change::Published => t.item_catalog_item_published().into(),
             Change::Archived => t.item_lifecycle_completed(t.item_archived()).to_string(),
             Change::BlueprintAssigned => t.item_blueprint_assigned().into(),
@@ -315,21 +317,27 @@ fn caller<'a>(config: &'a Shared, headers: &'a HeaderMap, receipt: Option<&'a Re
 /// content lines, the names they are shown with (admin-web reads the same lists).
 ///
 /// `now` carries no receipt. What the item contains comes from the write's own stream, which is never
-/// behind, and a write here changes none of the names. With a receipt the API would wait for every one
-/// of Catalog's projections before it gave either.
+/// behind, and a write here changes neither the names nor what contains the item (an item cannot contain
+/// itself). With a receipt the API would hold the page for projections that the write has nothing for.
 async fn screen(caller: &Caller<'_>, now: &Caller<'_>, id: &str) -> Result<ItemScreen, ApiError> {
     let (item, contents, contained) = join3(
         caller.get::<ItemDetail>(Kind::Items, id),
         now.read_at::<ContentsSnapshot>(Kind::ProductContents, &authoring(id)),
-        caller.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
+        now.read_at::<List<ContentLine>>(Kind::ProductContents, &format!("/contained{}", under(id, &[]))),
     )
     .await;
     let item = item?;
     let (contents, contents_version) = contents.map_or((None, None), |s| (Some(s.lines), Some(s.version)));
     let containers = contained.ok().map(|l| l.items);
     let any = |lines: &Option<Vec<ContentLine>>| lines.as_ref().is_some_and(|l| !l.is_empty());
-    let labels = if any(&contents) || any(&containers) { labels(now).await } else { Labels::default() };
-    Ok(ItemScreen { item, contents, contents_version, containers, labels })
+    let blueprint = async {
+        let blueprint = item.blueprint.as_ref().filter(|_| item.status == "draft")?;
+        now.get::<BlueprintDetail>(Kind::Blueprints, &blueprint.blueprint_id).await.ok()
+    };
+    let labels = async { if any(&contents) || any(&containers) { labels(now).await } else { Labels::default() } };
+    let (blueprint, labels) = join(blueprint, labels).await;
+    let blueprint_fields = blueprint.map(|blueprint| blueprint.field_rules).unwrap_or_default();
+    Ok(ItemScreen { item, contents, contents_version, containers, labels, blueprint_fields })
 }
 
 /// The content types', policies' and active items' names (\`useProductContentTypes\`,
@@ -490,17 +498,21 @@ async fn publish_form(
     let id = route.id;
     let draft = Draft::new(input);
     if let Some(script) = req.action() {
-        let readiness = readiness_now(&caller(&config, &headers, None), &id).await;
-        return script.patch(views::PublishForm { t: req.t(), id: &id, form: &draft, readiness: &readiness });
+        let (readiness, blueprint) = readiness_now(&caller(&config, &headers, None), &id).await;
+        let blueprint = blueprint.as_deref();
+        return script.patch(views::PublishForm { t: req.t(), id: &id, blueprint, form: &draft, readiness: &readiness });
     }
     render(&req, &staff.viewer, &config, &headers, &id, &url::After::default(), ItemBack::Publish(draft)).await
 }
 
 /// The item's display identity readiness as the API has it now (admin-web's Recheck); unavailable
-/// when it cannot say.
-async fn readiness_now(caller: &Caller<'_>, id: &str) -> Readiness {
-    let item = caller.get::<ItemDetail>(Kind::Items, id).await;
-    item.ok().and_then(|item| item.display_identity_publication).unwrap_or_else(Readiness::unavailable)
+/// when it cannot say. And the id of its blueprint.
+async fn readiness_now(caller: &Caller<'_>, id: &str) -> (Readiness, Option<String>) {
+    let Ok(item) = caller.get::<ItemDetail>(Kind::Items, id).await else {
+        return (Readiness::unavailable(), None);
+    };
+    let readiness = item.display_identity_publication.unwrap_or_else(Readiness::unavailable);
+    (readiness, item.blueprint.map(|blueprint| blueprint.blueprint_id))
 }
 
 /// A publish the API refused for the item's name, in the page's words: the form says beside it why the
@@ -531,9 +543,10 @@ async fn publish(
             Err(denied) => return denied.answer(&req),
         },
     };
-    let readiness = readiness_now(&caller, &id).await;
+    let (readiness, blueprint) = readiness_now(&caller, &id).await;
     let draft = Draft { input: PublishInput { missing_field }, errors: name_refusal(req.t(), errors) };
-    let form = views::PublishForm { t: req.t(), id: &id, form: &draft, readiness: &readiness };
+    let blueprint = blueprint.as_deref();
+    let form = views::PublishForm { t: req.t(), id: &id, blueprint, form: &draft, readiness: &readiness };
     invalid(&req, &staff.viewer, &config, &headers, &id, &draft.errors, form, ItemBack::Publish(draft.clone())).await
 }
 

@@ -1585,6 +1585,16 @@ describe("support request domain", () => {
       expect(state.returnRefundReleaseDueAt).toBe("2026-05-25T00:00:00.000Z");
     });
 
+    it.each(["2026-02-30T00:00:00Z", "2026"])("refuses a return delivered at %s", (deliveredAt) => {
+      expect(() =>
+        decideSupportRequest(fold(resolveReturnForRefund()), {
+          type: "RecordReturnDelivery",
+          deliveredAt,
+          recordedByRole: "seller",
+        }),
+      ).toThrow("Return delivery must record a timestamp.");
+    });
+
     it("rejects recording return delivery outside the awaiting-return-delivery gate", () => {
       const opened = openProductNotReceived();
       const state = fold(opened);

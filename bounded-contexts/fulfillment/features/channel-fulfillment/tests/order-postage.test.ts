@@ -63,4 +63,42 @@ describe("order postage", () => {
     // The last one's postage may still come back, so its cost is not known either way.
     expect(await readOrderPostage(db as never, input)).toEqual([551, 50, "none", null]);
   });
+
+  it("adds a return label to what the order was sent with, unless it was refunded", async () => {
+    const refs = ["A-1", "A-2", "A-3", "A-4", "A-5"];
+    const [kept, refunded, refused, buying, alone] = refs.map((ref) =>
+      channelFulfillmentRecordId({ ...order(ref), accountId: "acc_1" }),
+    );
+    const sent = [kept, refunded, refused, buying].map((lead) => ({ lead, orders: null, cents: 100, voided: null }));
+    const returned = (lead: string | undefined, purchase: string, cents: number | null) => ({
+      lead,
+      orders: null,
+      cents,
+      voided: null,
+      returned: purchase,
+    });
+    const db = {
+      query: async (_sql: string, values: readonly unknown[]) =>
+        values.length === 4
+          ? {
+              rows: [
+                { key_digest: channelLabelVoidDigest("pop_refunded"), status: "effect-applied" },
+                { key_digest: channelLabelVoidDigest("pop_refused"), status: "failed-safe" },
+              ],
+            }
+          : {
+              rows: [
+                ...sent,
+                returned(kept, "pop_kept", 499),
+                returned(refunded, "pop_refunded", 499),
+                returned(refused, "pop_refused", 499),
+                returned(buying, "pop_buying", null),
+                // This order's own postage was not bought here, so its whole cost is still not known.
+                returned(alone, "pop_alone", 499),
+              ],
+            },
+    };
+    const input = { tenantId: "tnt_1", accountId: "acc_1", orders: refs.map(order) };
+    expect(await readOrderPostage(db as never, input)).toEqual([599, 100, 599, null, "none"]);
+  });
 });

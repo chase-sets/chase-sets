@@ -113,8 +113,17 @@ export type CatalogItemPublicationReadinessDto = Readonly<{
   retryable: boolean;
 }>;
 
+/** What a draft still needs before its display identity matters. */
+export type CatalogItemPublicationPreconditionDto = Readonly<{
+  code: "blueprint-missing" | "blueprint-inactive" | "fields-missing";
+  missing_fields: readonly Readonly<{ field_id: string; name: string }>[];
+}>;
+
 export type CatalogItemDetailWithPublicationReadiness = CatalogItemDetailRow &
-  Readonly<{ display_identity_publication: CatalogItemPublicationReadinessDto }>;
+  Readonly<{
+    display_identity_publication: CatalogItemPublicationReadinessDto &
+      Readonly<{ precondition: CatalogItemPublicationPreconditionDto | null }>;
+  }>;
 
 export class CatalogItemPublicationError extends CatalogDomainError {
   public readonly code: Exclude<CatalogItemPublicationReasonCode, "publication-precondition">;
@@ -521,10 +530,42 @@ async function getCatalogItemDetailWithReadiness(
   const readiness = await publicationReadinessForRows(deps, rows)
     .then((result) => result.get(itemId))
     .catch(() => undefined);
+  const item: CatalogItemPublicationIdentityRow["item"] | undefined = rows.get(itemId)?.item;
+  const blueprint = item?.blueprint_id
+    ? await getCatalogItemPublicationBlueprint(deps.db, item.blueprint_id).catch(() => undefined)
+    : null;
+  const read = item !== undefined && blueprint !== undefined;
 
   return {
     ...detail,
-    display_identity_publication: readinessDto(readiness ?? unavailableReadiness()),
+    display_identity_publication: {
+      ...readinessDto((read && readiness) || unavailableReadiness()),
+      precondition:
+        read && detail.status === "draft"
+          ? preconditionDto({
+              status: detail.status,
+              blueprint_id: item.blueprint_id,
+              blueprint_status: blueprint?.blueprint_status ?? null,
+              blueprint_field_rules: blueprint?.blueprint_field_rules ?? null,
+              blueprint_field_names: blueprint?.blueprint_field_names ?? null,
+              field_values: item.field_values,
+            })
+          : null,
+    },
+  };
+}
+
+function preconditionDto(row: PublicationPreconditionRow): CatalogItemPublicationPreconditionDto | null {
+  const precondition = publicationPreconditionForRow(row);
+  if (!precondition || precondition.code === "not-draft") {
+    return null;
+  }
+  return {
+    code: precondition.code,
+    missing_fields: precondition.missingFieldIds.map((fieldId) => ({
+      field_id: fieldId,
+      name: fieldName(row.blueprint_field_names, fieldId),
+    })),
   };
 }
 
@@ -869,12 +910,16 @@ function classifyBulkPublishCandidate(
   };
 }
 
-function publicationPreconditionForRow(
-  row: Pick<
-    BulkPublishCatalogItemRow,
-    "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "blueprint_field_names" | "field_values"
-  >,
-): Readonly<{ reason: string; missingFieldIds: readonly string[] }> | null {
+type PublicationPreconditionRow = Pick<
+  BulkPublishCatalogItemRow,
+  "status" | "blueprint_id" | "blueprint_status" | "blueprint_field_rules" | "blueprint_field_names" | "field_values"
+>;
+
+function publicationPreconditionForRow(row: PublicationPreconditionRow): Readonly<{
+  code: "not-draft" | CatalogItemPublicationPreconditionDto["code"];
+  reason: string;
+  missingFieldIds: readonly string[];
+}> | null {
   const requiredFieldIds = requiredFieldIdsFromBlueprint(row.blueprint_field_rules);
   const populatedFieldIds = new Set(
     asArray<FieldValue>(row.field_values)
@@ -884,17 +929,29 @@ function publicationPreconditionForRow(
   const missingFieldIds = requiredFieldIds.filter((fieldId) => !populatedFieldIds.has(fieldId));
 
   if (row.status !== "draft") {
-    return { reason: "Only draft Catalog Items can be bulk published.", missingFieldIds: [] };
+    return { code: "not-draft", reason: "Only draft Catalog Items can be bulk published.", missingFieldIds: [] };
   }
   if (!row.blueprint_id) {
-    return { reason: "Catalog Item requires a blueprint before publish.", missingFieldIds: [] };
+    return {
+      code: "blueprint-missing",
+      reason: "Catalog Item requires a blueprint before publish.",
+      missingFieldIds: [],
+    };
   }
   if (row.blueprint_status !== "active") {
-    return { reason: "Catalog Item blueprint must be active before publish.", missingFieldIds: [] };
+    return {
+      code: "blueprint-inactive",
+      reason: "Catalog Item blueprint must be active before publish.",
+      missingFieldIds: [],
+    };
   }
   if (missingFieldIds.length > 0) {
     const missingFields = missingFieldIds.map((fieldId) => fieldName(row.blueprint_field_names, fieldId));
-    return { reason: `Missing required field values: ${missingFields.join(", ")}.`, missingFieldIds };
+    return {
+      code: "fields-missing",
+      reason: `Missing required field values: ${missingFields.join(", ")}.`,
+      missingFieldIds,
+    };
   }
   return null;
 }

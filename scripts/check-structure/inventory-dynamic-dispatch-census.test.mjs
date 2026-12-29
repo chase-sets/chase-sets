@@ -44,6 +44,7 @@ const familyExpressions = [
     "catalogItems",
     "storageLocations",
     "items",
+    "listedSlabs",
     "importBatches",
     "holds",
     "holdCleanupAuthority",
@@ -887,13 +888,13 @@ describe("issue-7169-type-resolved-census-matrix", () => {
         familyExpressions.map(([family]) => ({ family, m16: 16, p1: 23, rejected: 39 })),
       );
     });
-    expect(rejectedForms).toBe(741);
-    expect(totalDiagnostics).toBe(832);
+    expect(rejectedForms).toBe(780);
+    expect(totalDiagnostics).toBe(876);
     expect(Object.fromEntries(reasonCounts)).toEqual({
-      FAMILY_DYNAMIC_KEY: 570,
-      FAMILY_TYPE_ERASURE: 133,
-      UNNAMED_FAMILY_MEMBER: 53,
-      FAMILY_ENUMERATION: 76,
+      FAMILY_DYNAMIC_KEY: 600,
+      FAMILY_TYPE_ERASURE: 140,
+      UNNAMED_FAMILY_MEMBER: 56,
+      FAMILY_ENUMERATION: 80,
     });
   });
 
@@ -1022,7 +1023,7 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // A checkout confirm looks up the holds an earlier confirm placed and never recorded (retained reader).
     // A shipped order takes its units out of stock (retained hold reader).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
-      122, 109, 13,
+      124, 111, 13,
     ]);
     expect(built.diagnostics).toEqual(result.diagnostics);
     expect(built.scanned).toEqual(result.scanned);
@@ -1215,7 +1216,7 @@ describe("issue-7169-census-throw-erasure", () => {
         expect(diagnosticsIn(base, file), control.family).toEqual([]);
         expectOneErasurePerForm(diagnosticsIn(candidate, file), control, file);
       }
-      expect(candidate.diagnostics).toHaveLength(285);
+      expect(candidate.diagnostics).toHaveLength(300);
       expect(base.diagnostics).toEqual([]);
       emit(
         "throw-erasure-t1",

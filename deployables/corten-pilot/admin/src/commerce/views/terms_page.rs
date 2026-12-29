@@ -79,6 +79,29 @@ fn TermsBadge<'a>(words: &'a str, tone: &'static str) -> impl Render {
     html! { <span class={toned_by_name(tone)}>{words}</span> }
 }
 
+/// A term's status, in the words its form offers it by. One the form does not offer is shown as it is.
+fn status(t: Com, code: &str) -> &str {
+    match code {
+        "active" => t.ct_active(),
+        "inactive" => t.ct_inactive(),
+        other => other,
+    }
+}
+
+/// The kinds of account a schedule is for, as the API names them and in words.
+fn account_types(t: Com) -> [(&'static str, &'static str); 3] {
+    [("personal", t.ct_personal()), ("business", t.ct_business()), ("enterprise", t.ct_enterprise())]
+}
+
+/// What a revision did, from its event's type (`commercial-terms.schedule.revised`).
+fn revision(p: Pilot, event: &str) -> &str {
+    match event.rsplit('.').next() {
+        Some("created") => p.terms_history_created(),
+        Some("revised") => p.terms_history_revised(),
+        _ => event,
+    }
+}
+
 /// Two sets of terms side by side (`ComparisonModule`).
 #[component(css = TermsPage)]
 fn TermsCompare<'a>(
@@ -125,7 +148,7 @@ fn TermsCompare<'a>(
 
 /// A schedule's or override's revisions (`RevisionHistory`).
 #[component(css = TermsPage)]
-fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
+fn TermsHistory<'a>(t: Com, p: Pilot, history: &'a [HistoryItem]) -> impl Render {
     html! {
         <section class={Part}>
             <h3 class={SubTitle {}}>{t.ct_revision_history()}</h3>
@@ -136,7 +159,7 @@ fn TermsHistory<'a>(t: Com, history: &'a [HistoryItem]) -> impl Render {
                     for item in history {
                         <li>
                             <p class={Strong}>
-                                {t.ct_history_event_status(crate::text::com::CtHistoryEventStatus { event_type: &item.event_type, status: &item.status })}
+                                {t.ct_history_event_status(crate::text::com::CtHistoryEventStatus { event_type: revision(p, &item.event_type), status: status(t, &item.status) })}
                             </p>
                             <p class={Muted}>{t.ct_history_actor(&item.actor_user_id)}</p>
                             <p class={Small}>{moment(t, &item.recorded_at)}</p>
@@ -295,6 +318,8 @@ fn ScheduleSheet<'a>(
     let fees = &schedule.fees;
     let form = sent.cloned().unwrap_or_else(|| TermsForm::from_fees(fees));
     let none = || words(t.ct_none());
+    let kind = account_types(t).into_iter().find(|(code, _)| *code == schedule.account_type);
+    let kind = kind.map_or(schedule.account_type.as_str(), |(_, words)| words);
     let rows = vec![
         (t.ct_label(), active.map_or_else(none, |a| words(&a.fees.label)), words(&fees.label)),
         (
@@ -312,8 +337,8 @@ fn ScheduleSheet<'a>(
         (t.ct_effective_window(), active.map_or_else(none, |a| words(window(t, &a.fees))), words(window(t, fees))),
     ];
     let facts = vec![
-        (t.ct_status(), words(&fees.status)),
-        (t.ct_account_type(), words(&schedule.account_type)),
+        (t.ct_status(), words(status(t, &fees.status))),
+        (t.ct_account_type(), words(kind)),
         (t.ct_effective_from(), words(moment(t, &fees.effective_from))),
         (t.ct_effective_until(), words(until(t, fees))),
     ];
@@ -333,7 +358,7 @@ fn ScheduleSheet<'a>(
                 right={t.ct_selected_revision()}
                 rows={rows}
             />
-            <TermsHistory t={t} history={&schedule.history} />
+            <TermsHistory t={t} p={p} history={&schedule.history} />
             <section class={Part}>
                 <h3 class={SubTitle {}}>{t.ct_revise_schedule()}</h3>
                 <form class={Form} method="post">
@@ -366,7 +391,7 @@ fn AgreementSheet<'a>(
     let form = sent.cloned().unwrap_or_else(|| TermsForm::from_fees(fees));
     let facts = vec![
         (t.ct_account(), words(format!("{} ({})", agreement.account(), agreement.account_id))),
-        (t.ct_status(), words(&fees.status)),
+        (t.ct_status(), words(status(t, &fees.status))),
         (t.ct_effective_from(), words(moment(t, &fees.effective_from))),
         (t.ct_effective_until(), words(until(t, fees))),
     ];
@@ -402,7 +427,7 @@ fn AgreementSheet<'a>(
                     ]}
                 />
             }
-            <TermsHistory t={t} history={&agreement.history} />
+            <TermsHistory t={t} p={p} history={&agreement.history} />
             <section class={Part}>
                 <h3 class={SubTitle {}}>{t.ct_revise_override()}</h3>
                 <form class={Form} method="post">
@@ -424,7 +449,7 @@ fn AgreementSheet<'a>(
 #[component(css = TermsPage)]
 fn CreateScheduleSheet<'a>(t: Com, p: Pilot, form: TermsForm, account_type: &'a str, error: Option<&'a str>) -> impl Render {
     let f = TermsForm::FIELDS;
-    let kinds = [("personal", t.ct_personal()), ("business", t.ct_business()), ("enterprise", t.ct_enterprise())];
+    let kinds = account_types(t);
     html! {
         <TermsSheet t={t} title={t.ct_create_schedule()} description={None} close={t.ct_close_create_schedule()} error={error}>
             <form class={Form} method="post">
@@ -509,7 +534,7 @@ fn TermCard<'a>(t: Com, term: &'a Term) -> impl Render {
     };
     html! {
         <li class={Term}>
-            <TermsBadge words={&fees.status} tone={tone} />
+            <TermsBadge words={status(t, &fees.status)} tone={tone} />
             <h3 class={SubTitle {}}>{&fees.label}</h3>
             <p class={Muted}>{subtitle}</p>
             if let Some(account) = account {

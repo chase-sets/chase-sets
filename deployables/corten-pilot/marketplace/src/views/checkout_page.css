@@ -58,6 +58,43 @@
   color: var(--color-text-secondary);
 }
 
+/* The kit puts four steps in a phone's row and the fifth under them. Checkout's names are short, so
+   all of its steps share one row, and the line reaches the fifth, which the kit takes for the first
+   of a second row. */
+@media not (--wide) {
+  .step-row.step-row > nav > ol {
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    max-inline-size: 26rem;
+  }
+  .step-row.step-row > nav li:nth-child(5)::after {
+    content: "";
+    position: absolute;
+    grid-area: auto;
+    inset-block-start: 0.875rem;
+    inset-inline: calc(-50% + 0.875rem) calc(50% + 0.875rem);
+    z-index: 0;
+    width: auto;
+    height: 1px;
+  }
+  /* Its color yields to the kit's, which marks a line that leaves a finished step. */
+  :where(.step-row > nav) li:nth-child(5)::after {
+    background: var(--border);
+  }
+}
+@media (width < 24rem) {
+  .step-row {
+    --control-font-size: 0.75rem;
+  }
+}
+@media (forced-colors: active) {
+  .step-row.step-row > nav li:nth-child(5)::after {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
 .wide {
   width: 100%;
 }

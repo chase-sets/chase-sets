@@ -84,17 +84,18 @@ impl LeaseSession for ControlSession {
     async fn execute(&mut self, command: Command<'_>) -> Result<Reply, Self::Error> {
         let expected = [
             Command::Begin,
-            Command::CleanupExpired,
-            Command::EnsureCounters(COUNTERS),
             Command::LockCounters(COUNTERS),
+            Command::CountLeases(COUNTERS),
             Command::InsertLease {
                 lease_id: LEASE_ID,
                 connection_key: KEY,
                 ttl_ms: TTL,
             },
-            Command::IncrementCounters(COUNTERS),
+            Command::StoreCounters(COUNTERS),
+            Command::CleanupExpired,
             Command::Commit,
             Command::Release(LEASE_ID),
+            Command::DecrementCounters(COUNTERS),
         ];
         {
             let mut trace = self.control.trace.lock().unwrap();
@@ -110,7 +111,7 @@ impl LeaseSession for ControlSession {
                 assert!(!self.in_transaction);
                 self.in_transaction = true;
             }
-            Command::LockCounters(_) => {
+            Command::CountLeases(_) => {
                 assert!(self.in_transaction);
                 return Ok(Reply::Counters(
                     COUNTERS
@@ -129,7 +130,11 @@ impl LeaseSession for ControlSession {
                 }
                 self.in_transaction = false;
             }
-            Command::Release(_) => assert!(!self.in_transaction),
+            Command::Release(_) => {
+                assert!(!self.in_transaction);
+                return Ok(Reply::Affected(1));
+            }
+            Command::DecrementCounters(_) => assert!(!self.in_transaction),
             _ => assert!(self.in_transaction),
         }
         Ok(Reply::Done)
@@ -266,9 +271,13 @@ impl PlatformHost {
 
     fn assert_released(&self, expected: End<&'static str>) {
         assert_eq!(*self.report.lock().unwrap(), Some(expected),);
+        // The lease is deleted first, then the counters are decremented.
         assert_eq!(
-            self.control.trace.lock().unwrap().last(),
-            Some(&Command::Release(LEASE_ID))
+            self.control.trace.lock().unwrap()[7..],
+            [
+                Command::Release(LEASE_ID),
+                Command::DecrementCounters(COUNTERS),
+            ]
         );
         assert_eq!(self.control.checked_out.load(Ordering::SeqCst), 2);
         assert_eq!(self.control.returned.load(Ordering::SeqCst), 2);

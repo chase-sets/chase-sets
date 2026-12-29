@@ -4283,6 +4283,22 @@ describe("canonical SLI issues", () => {
       sli: "merge-group-success",
     });
   });
+
+  it.each([undefined, null, { name: "Slice", is_enabled: true }, { name: "Bug", is_enabled: false }])(
+    "fails when the created issue comes back with type %j",
+    async (type) => {
+      const client = { paginate: async () => [], json: vi.fn(async () => ({ number: 57, type })) };
+      const record = {
+        generatedAt: "2026-07-18T12:00:00.000Z",
+        completeness: { status: "complete" },
+        slis: [sli("merge-group-success", "breaching")],
+      };
+      await expect(publishSliIssues({ client, repository: "chase-sets/chase-sets", record })).rejects.toThrow(
+        "ISSUE_CREATION_TYPE_MISMATCH",
+      );
+      expect(client.json.mock.calls).toMatchObject([["/issues", { method: "POST", body: { type: "Bug" } }]]);
+    },
+  );
 });
 
 // Advisory qualification evidence feeds no target, so only the targets that need the whole report hold.

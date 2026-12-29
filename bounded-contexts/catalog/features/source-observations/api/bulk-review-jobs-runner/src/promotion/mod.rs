@@ -1,0 +1,110 @@
+//! The promotion of a scope's approved merge candidates: each becomes one Catalog Item,
+//! or joins the one that is already its card. `promotion/catalog-merge-candidate-application.ts`.
+use chase_sets_projection_runner::js;
+use serde_json::Value;
+
+pub mod aliases;
+pub mod apply;
+pub mod approval;
+pub mod author;
+pub mod binding;
+mod casing;
+pub mod discovery;
+pub mod duplicate;
+pub mod facts;
+pub mod item;
+pub mod keys;
+pub mod mapping;
+pub mod pictures;
+pub mod plan;
+pub mod profile;
+pub mod reference;
+pub mod rollout;
+pub mod session;
+pub mod single;
+pub mod snapshot;
+pub mod source;
+pub mod target;
+#[cfg(test)]
+pub mod tests;
+#[cfg(test)]
+mod text;
+
+/// Why a candidate cannot be promoted, as its unit tells its asker.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    /// None for what the incumbent did not expect either.
+    pub code: Option<String>,
+    pub words: String,
+    /// What the item's name lacks, if that is why.
+    pub identity: Option<Box<Value>>,
+    /// That an operator stopped promotions of this kind.
+    pub is_stop: bool,
+}
+
+impl Refusal {
+    /// Of a plan that never was made. Nothing is written for it.
+    pub fn blocked(code: &str, detail: &str) -> Self {
+        Self::coded(format!("promotion-plan-blocked:{code}"), detail)
+    }
+
+    /// Of a plan that is kept, or of a target that is not the plan's.
+    pub fn refused(code: &str, detail: &str) -> Self {
+        Self::coded(format!("promotion-application-{code}"), detail)
+    }
+
+    pub fn coded(code: String, detail: &str) -> Self {
+        let words = match detail {
+            "" => code.clone(),
+            detail => format!("{code}: {detail}"),
+        };
+        Self {
+            code: Some(code),
+            words,
+            identity: None,
+            is_stop: false,
+        }
+    }
+
+    pub fn plain(words: impl Into<String>) -> Self {
+        Self {
+            code: None,
+            words: words.into(),
+            identity: None,
+            is_stop: false,
+        }
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(words: &str) -> Self {
+        Self::plain(words)
+    }
+}
+
+/// One stored event of a stream a promotion reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub kind: String,
+    pub payload: Value,
+    /// The candidate whose later evidence corrected a value with it.
+    pub corrects: Option<String>,
+}
+
+/// `isDeepStrictEqual` of two values as they are stored: neither the order of members nor how a
+/// number is written counts.
+pub fn alike(left: &Value, right: &Value) -> bool {
+    left == right || js::identity(left) == js::identity(right)
+}
+
+/// The text a value has in one of its members.
+pub fn text<'a>(of: &'a Value, member: &str) -> Option<&'a str> {
+    of.get(member).and_then(Value::as_str)
+}
+
+/// The list a value has in one of its members, or an empty one.
+pub fn list<'a>(of: &'a Value, member: &str) -> &'a [Value] {
+    of.get(member)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}

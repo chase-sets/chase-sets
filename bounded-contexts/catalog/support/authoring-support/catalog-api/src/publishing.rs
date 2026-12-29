@@ -64,11 +64,14 @@ pub async fn detail(db: &Pool, id: &str) -> Result<Option<Row>, Failed> {
     let readiness = found.get(id);
     let readiness = readiness.map_or(&Readiness::Unavailable, |found| &found.readiness);
     let code = readiness.refusal().map(|(_, code)| code);
+    let draft = row.get("status").is_some_and(|status| status == "draft");
+    let needs = found.get(id).filter(|_| draft);
     let publication = json!({
         "status": readiness.name(),
         "reason_code": code,
         "missing_tokens": readiness.missing(),
         "retryable": code.is_some(),
+        "precondition": needs.map_or(Value::Null, |found| found.row.precondition()),
     });
     row.insert("display_identity_publication".into(), publication);
     Ok(Some(row))
@@ -182,9 +185,12 @@ pub async fn publish(commands: &Commands<'_>, params: &Params, body: Body) -> Re
     let resolved = resolved.filter(|_| found.readiness == Readiness::Current);
     titled(resolved.ok_or_else(|| identity(&found.readiness))?).map_err(told)?;
     wanted.is(seen.version).map_err(Stop::Told)?;
-    let event = (PUBLISHED, json!({ "blueprintId": state.blueprint }));
+    let naming = found.naming();
+    let naming = naming.map_err(|_| identity(&Readiness::Unavailable))?;
+    let published = (PUBLISHED, json!({ "blueprintId": state.blueprint }));
+    let events = naming.into_iter().chain([published]);
     Ok(Answer::ok(
-        commands.change(&stream, &id, seen, event).await?,
+        commands.change(&stream, &id, seen, events).await?,
     ))
 }
 
@@ -277,6 +283,7 @@ mod tests {
         let conflicted =
             |error: Value| Answer::new(StatusCode::CONFLICT, json!({ "error": error }));
         let unmet = publication::Unmet {
+            code: "fields-missing",
             words: "Missing.".into(),
             missing: vec!["fld_1".into()],
         };

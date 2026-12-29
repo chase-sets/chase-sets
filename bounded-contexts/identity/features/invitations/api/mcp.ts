@@ -6,6 +6,7 @@ import {
   type McpResourceHandler,
   type McpToolHandler,
 } from "@chase-sets/platform-runtime/mcp";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { requestInvitationAcceptanceLink } from "../integrations/request-invitation-acceptance-link";
 import {
@@ -66,7 +67,7 @@ function assignmentAuthority(actor: ResolvedActor): RoleAssignmentAuthority {
 
 function readExpiry(args: Readonly<Record<string, unknown>>) {
   const expiresAt = requiredString(args, "expiresAt");
-  if (Number.isNaN(Date.parse(expiresAt))) throw new Error("expiresAt must be a valid timestamp.");
+  if (!isIsoInstant(expiresAt)) throw new Error("expiresAt must be a valid timestamp.");
   return expiresAt;
 }
 

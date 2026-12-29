@@ -414,7 +414,10 @@ describe("source observation routes: integration and bulk review jobs", () => {
     });
   });
 
-  it("sends an operator to a batch to import again what spends credits", async () => {
+  it.each([
+    ["for the first time", {}],
+    ["again", { importAgain: true, previewedAt: "2026-12-28T10:00:00.000Z" }],
+  ])("sends an operator to a batch to import %s what spends credits", async (_case, choice) => {
     const app = buildApp({
       enqueueCatalogSyncRun: vi.fn().mockRejectedValue(new CatalogSyncCreditLimitRequiredError()),
     } as unknown as SourceObservationRouteServices);
@@ -425,14 +428,13 @@ describe("source observation routes: integration and bulk review jobs", () => {
           productDomain: "one-piece",
           reference: { kind: "set", scopeRecordId: "scope_one_piece_op01" },
         },
-        importAgain: true,
-        previewedAt: "2026-12-28T10:00:00.000Z",
+        ...choice,
       }),
       headers: { "content-type": "application/json" },
     });
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toMatchObject({
-      error: { code: "credit_limit_required", message: expect.stringContaining("scope sync batch") },
+      error: { code: "credit_limit_required", message: expect.stringMatching(/skips Scrydex units.*scope sync batch/) },
     });
   });
 

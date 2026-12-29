@@ -1,4 +1,5 @@
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import { defaultPostagePolicy, type PostagePolicy, type ProductPhysicalFlag } from "@chase-sets/product-measures";
 import {
   OrderingDomainError,
@@ -220,8 +221,7 @@ function normalizePolicyPayload(payload: Partial<OrderingPostagePolicyPayload>):
 
 function normalizeEffectiveFrom(value: string) {
   const normalized = normalizeRequiredText(value, "Effective from is required.");
-  const parsed = Date.parse(normalized);
-  assert(Number.isFinite(parsed), "Effective from must be an ISO timestamp.");
+  assert(isIsoInstant(normalized), "Effective from must be an ISO timestamp.");
   return normalized;
 }
 
@@ -230,7 +230,7 @@ function normalizeEffectiveUntil(effectiveFrom: string, effectiveUntil: string |
     return null;
   }
   const normalized = effectiveUntil.trim();
-  assert(Number.isFinite(Date.parse(normalized)), "Effective until must be an ISO timestamp.");
+  assert(isIsoInstant(normalized), "Effective until must be an ISO timestamp.");
   assert(Date.parse(normalized) > Date.parse(effectiveFrom), "Effective until must be after effective from.");
   return normalized;
 }

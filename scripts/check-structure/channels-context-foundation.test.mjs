@@ -1,27 +1,10 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import ts from "@chase-sets/typescript-compiler-api";
-import { contextManifestContributesToHost, listContextManifests, repoRoot } from "../lib/repo.mjs";
-import { CONTEXT_REGISTRIES, validateContextRegistries } from "./context-registry-guard.mjs";
-import { validateGlossaryCoverage } from "./glossary-coverage.mjs";
+import { listContextManifests, repoRoot } from "../lib/repo.mjs";
 import { syncWorkspaceMetadata } from "../sync-workspace-metadata.mjs";
-import { findSchemaMigrationDdlSafetyViolationsInSource } from "./boot-schema-ddl-discipline.mjs";
-import {
-  requireSourceContextWakeRegistryEntry,
-  sourceContextWakeRegistry,
-  summarizeSourceContextWakeRegistry,
-} from "../../infrastructure/platform-runtime/source-context-wake-registry.ts";
 import {
   findTestSupportImportViolations,
   hasValidTestSupportDeclaration,
@@ -34,62 +17,29 @@ import { runImportBoundaryValidation } from "./phases.mjs";
 const channelsRoot = path.join(repoRoot, "bounded-contexts/channels");
 const manifestPath = path.join(channelsRoot, "context.json");
 const packagePath = path.join(channelsRoot, "package.json");
-const baselinePath = path.join(repoRoot, "scripts/check-structure/glossary-coverage-baseline.json");
-const registryPaths = [
-  "deployables/platform-api/src/context-registry.ts",
-  "deployables/platform-worker/src/context-registry.ts",
-  "deployables/admin-web/app/context-registry.ts",
-  "deployables/marketplace/app/context-registry.ts",
-  "deployables/public-web/app/context-registry.ts",
-];
-const requiredRootFiles = [
-  "api.ts",
-  "GLOSSARY.md",
-  "README.md",
-  "client.ts",
-  "context.json",
-  "index.ts",
-  "package.json",
-  "server.ts",
-];
-const requiredReadmeSections = [
-  "## Purpose",
-  "## Owns",
-  "## Does Not Own",
-  "## Ubiquitous Language",
-  "## Core Aggregates and Process Managers",
-  "## Incoming Dependencies",
-  "## Outgoing Integration Events",
-  "## Invariants",
-];
 const tempRoots = [];
 
-it("changed claim-to-prepared persistence trace opens at most three non-test files", () => {
-  const root = path.join(channelsRoot, "features/connector-client");
-  const journalPath = existsSync(path.join(root, "integrations/operation-indexeddb.ts"))
-    ? "integrations/operation-indexeddb.ts"
-    : "integrations/connector-indexeddb.ts";
-  const anchors = [
-    [
-      "domain/operation-coordinator.ts",
-      "claim = await parseOperationClaim(body.reservation, input.connectionId);",
-      "return journal.change(input.connectionId, state, {",
-      `from "../${journalPath.replace(/\.ts$/, "")}"`,
-    ],
-    ["domain/operation-protocol.ts", "export async function parseOperationClaim"],
-    [journalPath, "const db = await openConnectorDatabase(indexedDB);", "store.put(row);"],
-    [
-      "integrations/connector-indexeddb.ts",
-      "export function openConnectorDatabase",
-      "indexedDB.open(connectorDatabaseName, connectorDatabaseVersion)",
-    ],
-  ];
-  for (const [file, ...tokens] of anchors) {
-    const source = readFileSync(path.join(root, file), "utf8");
-    for (const token of tokens) expect(source).toContain(token);
-  }
-  expect([...new Set(anchors.map(([file]) => file))]).toHaveLength(3);
-});
+// The structure check already compares context.json with the directories, package exports, registries and
+// projections. Only rules that are narrower for Channels than for every other context belong here.
+const allowedContextDependencies = ["@chase-sets/marketplace", "@chase-sets/inventory", "@chase-sets/auth"];
+const allowedSeedRequirements = ["inventory"];
+const narrowerSlices = [
+  {
+    slice: "connector-client",
+    allowed: /^(?:(?:domain|tests)\/|integrations\/(?:raw-export|connector)-indexeddb\.ts$)/,
+    rule: "connector-client runs in the seller's browser: domain, tests and its two IndexedDB stores only, so no other code that reaches TCGplayer can live here",
+  },
+  {
+    slice: "publication-port",
+    allowed: /^(?:api|domain|tests)\//,
+    rule: "publication-port is the provider-neutral contract: api, domain and tests only",
+  },
+  {
+    slice: "manual-sync",
+    allowed: /^(?:api|domain|read-model|tests|ui)\//,
+    rule: "manual-sync works on files the seller moves by hand: no provider integration",
+  },
+];
 
 function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, "utf8"));
@@ -121,293 +71,40 @@ function listFiles(root, directory = root) {
     .sort();
 }
 
-function collectChannelsSurfaceViolations(candidate, relativeFiles) {
+function findChannelsRuleViolations(manifest, relativeFiles) {
+  const manifestFile = "bounded-contexts/channels/context.json";
   const violations = [];
-  const rootFiles = relativeFiles.filter((file) => !file.includes("/")).sort();
-  if (JSON.stringify(rootFiles) !== JSON.stringify([...requiredRootFiles].sort())) violations.push("root-files");
-  if (!relativeFiles.some((file) => file.startsWith("features/connections/"))) violations.push("connections-files");
-  if (!relativeFiles.some((file) => file.startsWith("features/credentials/"))) violations.push("credentials-files");
-  if (!relativeFiles.some((file) => file.startsWith("features/connector-client/"))) {
-    violations.push("connector-client-files");
+  for (const dependency of manifest.allowedContextDependencies) {
+    if (!allowedContextDependencies.includes(dependency)) {
+      violations.push(`${manifestFile}: Channels must not depend on ${dependency}`);
+    }
   }
-  if (!relativeFiles.some((file) => file.startsWith("features/publication-port/"))) {
-    violations.push("publication-port-files");
+  for (const requirement of manifest.seedRequirements) {
+    if (!allowedSeedRequirements.includes(requirement)) {
+      violations.push(`${manifestFile}: Channels must not need ${requirement} seeded`);
+    }
   }
-  if (!relativeFiles.some((file) => file.startsWith("features/listing-composition/"))) {
-    violations.push("listing-composition-files");
+  for (const { slice, allowed, rule } of narrowerSlices) {
+    const prefix = `features/${slice}/`;
+    for (const file of relativeFiles) {
+      if (file.startsWith(prefix) && !allowed.test(file.slice(prefix.length))) {
+        violations.push(`bounded-contexts/channels/${file}: ${rule}`);
+      }
+    }
   }
-  if (!relativeFiles.some((file) => file.startsWith("features/outbound-sync/"))) {
-    violations.push("outbound-sync-files");
+  const sellerRoutes = manifest.deployableContributions
+    .filter(({ deployable }) => deployable === "marketplace-web")
+    .flatMap(({ routes }) => routes);
+  for (const { routeId, routePath, delivery, authorization } of sellerRoutes) {
+    // Connecting eBay and downloading an upload file act on the account; pages only show it.
+    const acts = delivery === "web-resource-only" || /(^|\/)channels\/ebay(\/|$)/.test(routePath);
+    const accepted = acts ? ["channels.manage"] : ["channels.view", "channels.manage"];
+    const permissions = authorization?.requiredPermissions ?? [];
+    if (authorization?.kind !== "authenticated" || !permissions.some((entry) => accepted.includes(entry))) {
+      violations.push(`${manifestFile}: route ${routeId} must require sign-in and ${accepted.join(" or ")}`);
+    }
   }
-  if (!relativeFiles.some((file) => file.startsWith("support/request-support/"))) {
-    violations.push("request-support-files");
-  }
-  if (!relativeFiles.some((file) => file.startsWith("support/runtime-support/"))) {
-    violations.push("runtime-support-files");
-  }
-  if (
-    relativeFiles.some(
-      (file) =>
-        file.startsWith("features/connector-client/") &&
-        !/^features\/connector-client\/(?:(?:domain|tests)\/|integrations\/(?:raw-export|connector)-indexeddb\.ts$)/.test(
-          file,
-        ),
-    )
-  ) {
-    violations.push("connector-client-buckets");
-  }
-  if (
-    relativeFiles.some(
-      (file) =>
-        file.startsWith("features/connections/") &&
-        !/^features\/connections\/(?:api|domain|integrations|read-model|tests|ui)\//.test(file),
-    )
-  ) {
-    violations.push("connections-buckets");
-  }
-  if (
-    relativeFiles.some(
-      (file) =>
-        file.startsWith("features/publication-port/") &&
-        !/^features\/publication-port\/(?:api|domain|tests)\//.test(file),
-    )
-  ) {
-    violations.push("publication-port-buckets");
-  }
-  if (
-    relativeFiles.some(
-      (file) =>
-        file.startsWith("features/listing-composition/") &&
-        !/^features\/listing-composition\/(?:api|domain|integrations|read-model|tests|ui)\//.test(file),
-    )
-  ) {
-    violations.push("listing-composition-buckets");
-  }
-  if (
-    relativeFiles.some(
-      (file) =>
-        file.startsWith("features/outbound-sync/") &&
-        !/^features\/outbound-sync\/(?:api|domain|integrations|read-model|tests|ui)\//.test(file),
-    )
-  ) {
-    violations.push("outbound-sync-buckets");
-  }
-  if (!relativeFiles.some((file) => file.startsWith("features/connection-health/")))
-    violations.push("connection-health-files");
-  if (!relativeFiles.some((file) => file.startsWith("features/connection-attention/")))
-    violations.push("connection-attention-files");
-  if (
-    relativeFiles.some(
-      (file) =>
-        file.startsWith("features/manual-sync/") &&
-        !/^features\/manual-sync\/(?:api|domain|read-model|tests|ui)\//.test(file),
-    )
-  ) {
-    violations.push("manual-sync-buckets");
-  }
-  const absentManifestFields = ["sourceRuntimeDeployables", "sourceRuntimeProfiles", "accountCapabilities"];
-
-  for (const field of absentManifestFields) {
-    if (field in candidate) violations.push(field);
-  }
-  if (
-    JSON.stringify(candidate.mcpCapabilities) !==
-    JSON.stringify({ tools: [{ name: "channels.get-sale-earnings", ownerSlice: "sale-earnings" }], resources: [] })
-  ) {
-    violations.push("mcpCapabilities");
-  }
-  if (
-    JSON.stringify((candidate.readAfterWriteRouteInventory ?? []).map((entry) => entry.id)) !==
-    JSON.stringify([
-      "channels.activation-to-manual-sync",
-      "channels.connect-to-detail",
-      "channels.publication-settings-to-detail",
-    ])
-  ) {
-    violations.push("readAfterWriteRouteInventory");
-  }
-  if (
-    JSON.stringify(candidate.allowedContextDependencies) !==
-    JSON.stringify(["@chase-sets/marketplace", "@chase-sets/inventory", "@chase-sets/auth"])
-  ) {
-    violations.push("allowedContextDependencies");
-  }
-  if (JSON.stringify(candidate.seedRequirements) !== JSON.stringify(["inventory"])) {
-    violations.push("seedRequirements");
-  }
-  if (
-    JSON.stringify(candidate.hostPorts) !==
-    JSON.stringify([
-      {
-        portName: "connectionConsumers",
-        providedBy: "platform-api",
-        purpose:
-          "Transport routes to registered class-C Connection consumers; canonical Guard History alone determines required receipts.",
-      },
-      {
-        portName: "ebayOAuthConfiguration",
-        providedBy: "platform-api",
-        purpose:
-          "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection.",
-      },
-      {
-        portName: "ebayAccountDeletionConfiguration",
-        providedBy: "platform-api",
-        purpose:
-          "Supply deployment-only eBay account-deletion challenge configuration; absent configuration disables GET.",
-      },
-      {
-        portName: "webhookTelemetry",
-        providedBy: "platform-api",
-        purpose: "Record bounded provider webhook outcomes without request or configuration values.",
-      },
-      {
-        portName: "storageLocationAuthority",
-        providedBy: "platform-api, platform-worker",
-        purpose:
-          "Resolve account-owned Inventory Storage Location state and committed stream revision for connection activation and resume.",
-      },
-      {
-        portName: "connectorOAuth",
-        providedBy: "platform-api",
-        purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
-      },
-      {
-        portName: "connectorPairingRevocation",
-        providedBy: "platform-worker",
-        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
-      },
-      {
-        portName: "marketplaceChannelInboundClamp",
-        providedBy: "platform-api, platform-worker",
-        purpose:
-          "Ask Marketplace to pause every active account Listing represented by a genuine Channel Sync Run while inbound coverage is dark.",
-      },
-      {
-        portName: "channelSaleRecorder",
-        providedBy: "inventory",
-        purpose:
-          "Bind Inventory's typed account-scoped external Channel sale recorder for inline missed-sale reconciliation.",
-      },
-      {
-        portName: "channelCredentialKeyring",
-        providedBy: "platform-api, platform-worker",
-        purpose:
-          "Supply the shared parsed Channels credential keyring; absent configuration leaves custody unavailable.",
-      },
-      {
-        portName: "channelSkuReads",
-        providedBy: "inventory",
-        purpose:
-          "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs.",
-      },
-      {
-        portName: "sellerListingPhotos",
-        providedBy: "marketplace",
-        purpose:
-          "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
-      },
-      {
-        portName: "ebayListingLabelsEnabled",
-        providedBy: "platform-api, platform-worker",
-        purpose:
-          "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
-      },
-      {
-        portName: "ebayListingComparisonEnabled",
-        providedBy: "platform-worker",
-        purpose:
-          "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
-      },
-      {
-        portName: "liveExportShadowImports",
-        providedBy: "inventory",
-        purpose:
-          "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only.",
-      },
-      {
-        portName: "readInventoryCutoverHold",
-        providedBy: "inventory",
-        purpose:
-          "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
-      },
-      {
-        portName: "readSoldStockCosts",
-        providedBy: "inventory",
-        purpose:
-          "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing.",
-      },
-      {
-        portName: "readOrderPostage",
-        providedBy: "fulfillment",
-        purpose:
-          "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
-      },
-      {
-        portName: "readChaseSetsSales",
-        providedBy: "platform-api",
-        purpose:
-          "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
-      },
-    ])
-  ) {
-    violations.push("hostPorts");
-  }
-  if (
-    JSON.stringify(candidate.slices) !==
-    JSON.stringify([
-      "ebay-connection",
-      "ebay-orders",
-      "ebay-publication",
-      "ebay-listing-labels",
-      "ebay-account-deletion",
-      "connector-feed",
-      "connections",
-      "credentials",
-      "connector-client",
-      "publication-port",
-      "listing-composition",
-      "tcgplayer-csv",
-      "tcgplayer-orders",
-      "live-export-snapshot",
-      "order-fulfillment-observations",
-      "outbound-sync",
-      "connection-health",
-      "connection-attention",
-      "manual-sync",
-      "reconciliation",
-      "sale-earnings",
-      "account-closure",
-    ])
-  ) {
-    violations.push("slices");
-  }
-  if (
-    JSON.stringify(candidate.allowedSupportDirectories) !==
-    JSON.stringify(["request-support", "runtime-support", "seed-support"])
-  ) {
-    violations.push("allowedSupportDirectories");
-  }
-  if (candidate.eventSubscriptions?.length !== 7) violations.push("eventSubscriptions");
-  if (candidate.eventReactions?.length !== 8) violations.push("eventReactions");
-  if (candidate.deployableContributions?.[0]?.routes?.length !== 8) violations.push("deployableContributions");
-  if (candidate.shellContributions?.[0]?.requiredPermissions?.[0] !== "channels.view")
-    violations.push("shellContributions");
-  if (JSON.stringify(candidate.apiDeployables) !== JSON.stringify(["platform-api"])) violations.push("apiDeployables");
-  if (JSON.stringify(candidate.runtimeDeployables) !== JSON.stringify(["platform-worker"])) {
-    violations.push("runtimeDeployables");
-  }
-  if (JSON.stringify(candidate.apiRuntimeProfiles) !== JSON.stringify(["proof", "public"])) {
-    violations.push("apiRuntimeProfiles");
-  }
-  if (JSON.stringify(candidate.workerRuntimeProfiles) !== JSON.stringify(["proof", "public"])) {
-    violations.push("workerRuntimeProfiles");
-  }
-  if (candidate.apiRuntimeProfiles?.includes("landing") || candidate.workerRuntimeProfiles?.includes("landing")) {
-    violations.push("landing");
-  }
-
-  return violations.sort();
+  return violations;
 }
 
 afterEach(() => {
@@ -415,633 +112,115 @@ afterEach(() => {
 });
 
 describe("channels-context-foundation", () => {
-  it("guards the credential boot/migration parity", () => {
-    const source = readFileSync(path.join(channelsRoot, "features/credentials/read-model/schema.ts"), "utf8");
-    expect(findSchemaMigrationDdlSafetyViolationsInSource(source)).toEqual([]);
-    expect(
-      findSchemaMigrationDdlSafetyViolationsInSource(source.replaceAll("INDEX CONCURRENTLY IF", "INDEX IF")),
-    ).toHaveLength(1);
-    expect(
-      collectChannelsSurfaceViolations(
-        readJson(manifestPath),
-        listFiles(channelsRoot).filter((file) => !file.startsWith("features/credentials/")),
-      ),
-    ).toEqual(["credentials-files"]);
-  });
-  it("proves actual attention migration indexes are concurrent and rejects their omission", () => {
-    const source = readFileSync(path.join(channelsRoot, "features/connection-attention/read-model/schema.ts"), "utf8");
-    expect(findSchemaMigrationDdlSafetyViolationsInSource(source)).toEqual([]);
-    expect(
-      findSchemaMigrationDdlSafetyViolationsInSource(source.replaceAll("INDEX CONCURRENTLY IF", "INDEX IF")),
-    ).toHaveLength(2);
-  });
-  it("refuses a missing connection-attention production slice", () => {
-    expect(
-      collectChannelsSurfaceViolations(
-        readJson(manifestPath),
-        listFiles(channelsRoot).filter((file) => !file.startsWith("features/connection-attention/")),
-      ),
-    ).toEqual(["connection-attention-files"]);
-  });
-  it("refuses a missing connection-health production slice", () => {
-    expect(
-      collectChannelsSurfaceViolations(
-        readJson(manifestPath),
-        listFiles(channelsRoot).filter((file) => !file.startsWith("features/connection-health/")),
-      ),
-    ).toEqual(["connection-health-files"]);
-  });
-
-  it("supersedes the foundation with the exact connection slice, module, finite tests, and README contract", () => {
-    const manifest = readJson(manifestPath);
-    expect(manifest).toMatchObject({
-      contextName: "channels",
-      packageName: "@chase-sets/channels",
-      ownedNouns: expect.arrayContaining([
-        "channel-connection",
-        "channel-publication-facts",
-        "channel-composition-profile",
-        "channel-publication-settings",
-        "channel-publication-eligibility",
-        "channel-listing-desired-state",
-        "channel-listing-reconciliation-run",
-        "channel-inventory-snapshot",
-        "channel-sync-run",
-      ]),
-      slices: [
-        "ebay-connection",
-        "ebay-orders",
-        "ebay-publication",
-        "ebay-listing-labels",
-        "ebay-account-deletion",
-        "connector-feed",
-        "connections",
-        "credentials",
-        "connector-client",
-        "publication-port",
-        "listing-composition",
-        "tcgplayer-csv",
-        "tcgplayer-orders",
-        "live-export-snapshot",
-        "order-fulfillment-observations",
-        "outbound-sync",
-        "connection-health",
-        "connection-attention",
-        "manual-sync",
-        "reconciliation",
-        "sale-earnings",
-        "account-closure",
-      ],
-      allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
-      publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
-      allowedContextDependencies: ["@chase-sets/marketplace", "@chase-sets/inventory", "@chase-sets/auth"],
-      seedRequirements: ["inventory"],
-      hostPorts: [
-        {
-          portName: "connectionConsumers",
-          providedBy: "platform-api",
-          purpose:
-            "Transport routes to registered class-C Connection consumers; canonical Guard History alone determines required receipts.",
-        },
-        {
-          portName: "ebayOAuthConfiguration",
-          providedBy: "platform-api",
-          purpose:
-            "Supply the deployment's eBay OAuth credentials and RuName, Sandbox or Production; absent configuration disables connection.",
-        },
-        {
-          portName: "ebayAccountDeletionConfiguration",
-          providedBy: "platform-api",
-          purpose:
-            "Supply deployment-only eBay account-deletion challenge configuration; absent configuration disables GET.",
-        },
-        {
-          portName: "webhookTelemetry",
-          providedBy: "platform-api",
-          purpose: "Record bounded provider webhook outcomes without request or configuration values.",
-        },
-        {
-          portName: "storageLocationAuthority",
-          providedBy: "platform-api, platform-worker",
-          purpose:
-            "Resolve account-owned Inventory Storage Location state and committed stream revision for connection activation and resume.",
-        },
-        {
-          portName: "connectorOAuth",
-          providedBy: "platform-api",
-          purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
-        },
-        {
-          portName: "connectorPairingRevocation",
-          providedBy: "platform-worker",
-          purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
-        },
-        {
-          portName: "marketplaceChannelInboundClamp",
-          providedBy: "platform-api, platform-worker",
-          purpose:
-            "Ask Marketplace to pause every active account Listing represented by a genuine Channel Sync Run while inbound coverage is dark.",
-        },
-        {
-          portName: "channelSaleRecorder",
-          providedBy: "inventory",
-          purpose:
-            "Bind Inventory's typed account-scoped external Channel sale recorder for inline missed-sale reconciliation.",
-        },
-        {
-          portName: "channelCredentialKeyring",
-          providedBy: "platform-api, platform-worker",
-          purpose:
-            "Supply the shared parsed Channels credential keyring; absent configuration leaves custody unavailable.",
-        },
-        {
-          portName: "channelSkuReads",
-          providedBy: "inventory",
-          purpose:
-            "Open Inventory's channel SKU links from each Live export, hand due SKUs to the paired connector and record what it read; absent, connectors are never asked to read SKUs.",
-        },
-        {
-          portName: "sellerListingPhotos",
-          providedBy: "marketplace",
-          purpose:
-            "Supply the public photos of a seller's active Marketplace listings for new eBay listings; absent, nothing new can be listed on eBay.",
-        },
-        {
-          portName: "ebayListingLabelsEnabled",
-          providedBy: "platform-api, platform-worker",
-          purpose:
-            "Let sellers give the eBay listings they already have custom labels; absent or false, no label is offered or sent.",
-        },
-        {
-          portName: "ebayListingComparisonEnabled",
-          providedBy: "platform-worker",
-          purpose:
-            "Compare the eBay listings sellers manage in Chase Sets with eBay to notice what changed there; absent or false, no listing is looked at.",
-        },
-        {
-          portName: "liveExportShadowImports",
-          providedBy: "inventory",
-          purpose:
-            "Check each automatic TCGplayer Live export as an Inventory import that is never applied; absent, exports persist as snapshots only.",
-        },
-        {
-          portName: "readInventoryCutoverHold",
-          providedBy: "inventory",
-          purpose:
-            "Hold outbound channel work while an account's switch to Chase Sets waits for the Live export that verifies it.",
-        },
-        {
-          portName: "readSoldStockCosts",
-          providedBy: "inventory",
-          purpose:
-            "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing.",
-        },
-        {
-          portName: "readOrderPostage",
-          providedBy: "fulfillment",
-          purpose:
-            "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
-        },
-        {
-          portName: "readChaseSetsSales",
-          providedBy: "platform-api",
-          purpose:
-            "Read a seller's own Chase Sets orders for sale earnings from Ordering, Settlement and Inventory; absent, earnings cover connected channels only.",
-        },
-      ],
-    });
-    expect(manifest.eventSubscriptions.map((entry) => entry.order)).toEqual([31, 10, 20, 30, 40, 50, 55]);
-    expect(manifest.eventSubscriptions.map((entry) => entry.sourceContextName)).toEqual([
-      "inventory",
-      "marketplace",
-      "catalog",
-      "inventory",
-      "channels",
-      "channels",
-      "fulfillment",
-    ]);
-    expect(manifest.eventReactions.map((entry) => entry.order)).toEqual([64, 65, 60, 61, 62, 63, 66, 67]);
-    expect(manifest.deployableContributions[0].routes.map((route) => route.authorization.requiredPermissions)).toEqual([
-      ["channels.manage"],
-      ["channels.manage"],
-      ["channels.manage"],
-      ["channels.view"],
-      ["channels.view"],
-      ["channels.view"],
-      ["channels.manage"],
-      ["channels.view"],
-    ]);
-    expect(manifest.shellContributions[0]).toMatchObject({
-      key: "channels-publication",
-      requiredPermissions: ["channels.view"],
-    });
-    expect(manifest).not.toEqual({
-      contextName: "channels",
-      packageName: "@chase-sets/channels",
-      ownedNouns: ["channel-connection"],
-      streamPrefix: "channels.",
-      apiBasePath: "/api/channels",
-      slices: ["connections", "publication-port", "outbound-sync"],
-      allowedSupportDirectories: [],
-      publicExports: [".", "./context", "./server", "./routes/*"],
-      allowedContextDependencies: [],
-      seedRequirements: [],
-      hostPorts: [],
-      projectionGroups: [
-        {
-          projectionName: "channel-connection-projection",
-          sourceContextNames: ["channels"],
-          ownedTables: ["channel_connections"],
-          requiredDuringBootstrap: false,
-          resetStrategy: "truncate-owned-tables",
-        },
-      ],
-      apiDeployables: ["platform-api"],
-      apiRuntimeProfiles: ["proof", "public"],
-      apiMounts: [{ mountPath: "/api/channels", kind: "primary", requiresAuth: true }],
-      workerRuntimeProfiles: ["proof", "public"],
-      deployableContributions: [
-        {
-          deployable: "marketplace-web",
-          routes: [
-            {
-              routeId: "account-channel-connection",
-              routePath: "account/channels/:connectionId",
-              fileExport: "./routes/marketplace/account-channel-connection",
-              routeType: "route",
-              sourceContext: "channels",
-              delivery: "server-only",
-              authorization: { kind: "authenticated", requiredPermissions: ["channels.view"] },
-              canonicalLink: {
-                kind: "not-applicable",
-                reason: "Canonical-link publication is deferred with portable route extraction.",
-              },
-              availability: { web: true, mobile: false },
-              pageComponentExport: "default",
-              unsupportedMobile: {
-                owner: "channels",
-                followUp: "#7539",
-                reason: "Portable connection detail operations have not been extracted.",
-              },
-            },
-          ],
-        },
-      ],
-      shellContributions: [],
-      mutationConsistencyInventory: [
-        {
-          id: "channels.connection-command-snapshots",
-          owner: "channels",
-          risk: "important",
-          strategy: "snapshot-return",
-          surfaces: [
-            "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/pause",
-            "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/resume",
-            "api-route:bounded-contexts/channels/features/connections/api/route.ts:POST /:id/disconnect",
-          ],
-          visibleDestination: {
-            description:
-              "Each public Channel Connection mutation returns the committed aggregate snapshot without waiting for or rereading the asynchronous projection.",
-          },
-          proof: {
-            authoritativeResponse:
-              "The route maps CommandExecutionResult.state directly to the closed public DTO for writes and accepted no-ops.",
-            tests: [
-              "bounded-contexts/channels/features/connections/tests/channel-connection-http-contract.test.ts",
-              "bounded-contexts/channels/features/connections/tests/channel-connection-command-snapshot-responses.test.ts",
-            ],
-          },
-        },
-      ],
-      directoryIntent: {
-        connections: {
-          classification: "slice",
-          purpose: "Own the connections slice lifecycle, setup authority, HTTP contract, and projection.",
-          expectedConsumers: ["Internal Channels module composition"],
-        },
-        "publication-port": {
-          classification: "slice",
-          purpose: "Own the Channels publication-port contract and immutable provider registry.",
-          expectedConsumers: ["Internal Channels publication workflows and provider integrations"],
-        },
-        "outbound-sync": {
-          classification: "slice",
-          purpose:
-            "Own Channels outbound-sync operations, execution admission, leases, and connection-scoped activity.",
-          expectedConsumers: ["Internal Channels module composition", "Channel connector and manual claim workflows"],
-        },
-        "runtime-support": {
-          classification: "support",
-          purpose: "Own the context-level Channels runtime service composition contract.",
-          expectedConsumers: ["credentials"],
-        },
-        routes: {
-          classification: "routes",
-          purpose: "Expose Channels-owned account route modules consumed by generated deployable adapters.",
-          expectedConsumers: ["Generated deployable route adapters"],
-        },
-      },
-      runtimeDeployables: ["platform-worker"],
-      localeCatalogs: ["contracts/localization/locales/en/channels.ts"],
-    });
-    const packageJson = readJson(packagePath);
-    expect(packageJson).toMatchObject({
-      name: "@chase-sets/channels",
-      chaseSets: { testProfile: "db" },
-      exports: {
-        ".": "./index.ts",
-        "./client": "./client.ts",
-        "./context": "./context.json",
-        "./server": "./server.ts",
-      },
-      dependencies: {
-        "@chase-sets/http": "workspace:*",
-        "@chase-sets/localization": "workspace:*",
-        "@chase-sets/primitives": "workspace:*",
-      },
-    });
-    expect(packageJson).not.toEqual({
-      name: "@chase-sets/channels",
-      version: "0.1.0",
-      private: true,
-      type: "module",
-      chaseSets: { testProfile: "db" },
-      scripts: {
-        test: "vitest run --config ./tests/vitest.config.mjs",
-        "test:db":
-          "vitest run --config ./tests/vitest.config.mjs features/connections/tests/channel-connection-setup-activation.db.test.ts features/connections/tests/channel-connection-projection-concurrency.db.test.ts features/outbound-sync/tests/outbound-claimed-reservation-interleavings.db.test.ts",
-        "test:unit":
-          "vitest run --config ./tests/vitest.config.mjs --exclude features/connections/tests/channel-connection-setup-activation.db.test.ts --exclude features/connections/tests/channel-connection-projection-concurrency.db.test.ts --exclude features/outbound-sync/tests/outbound-claimed-reservation-interleavings.db.test.ts",
-        "test:watch": "vitest --config ./tests/vitest.config.mjs",
-      },
-      exports: {
-        ".": "./index.ts",
-        "./context": "./context.json",
-        "./server": "./server.ts",
-        "./routes/*": "./routes/*.tsx",
-      },
-      types: "./index.ts",
-      dependencies: {
-        "@chase-sets/bounded-context-module": "workspace:*",
-        "@chase-sets/bounded-context-runtime": "workspace:*",
-        "@chase-sets/design-system": "workspace:*",
-        "@chase-sets/event-core": "workspace:*",
-        "@chase-sets/event-core-postgres": "workspace:*",
-        "@chase-sets/localization": "workspace:*",
-        "@chase-sets/platform-policy": "workspace:*",
-        "@chase-sets/platform-runtime": "workspace:*",
-        "@chase-sets/primitives": "workspace:*",
-        hono: "^4.12.12",
-      },
-    });
-    expect(readFileSync(path.join(channelsRoot, "index.ts"), "utf8")).toContain("export const module =");
-
+  it("keeps the Channels dependency, slice and permission rules", () => {
     const files = listFiles(channelsRoot);
-    expect(files.filter((file) => !file.includes("/")).sort()).toEqual([...requiredRootFiles].sort());
-    expect(files).toEqual(
-      expect.arrayContaining([
-        "features/connections/domain/domain.ts",
-        "features/connections/api/route.ts",
-        "features/connector-client/domain/identity.ts",
-        "features/connector-client/domain/derive-chrome-extension-id.ts",
-        "features/connector-client/tests/connector-client-public-surface.test.ts",
-        "features/publication-port/api/registry.ts",
-        "features/publication-port/domain/contracts.ts",
-        "features/publication-port/domain/validation.ts",
-        "features/outbound-sync/api/runtime.ts",
-        "features/outbound-sync/read-model/schema.ts",
-        "features/outbound-sync/integrations/listing-composition.ts",
-        "features/listing-composition/domain/compose.ts",
-        "features/listing-composition/api/runtime.ts",
-        "features/listing-composition/read-model/schema.ts",
-        "features/manual-sync/api/runtime.ts",
-        "features/manual-sync/read-model/schema.ts",
-        "tests/vitest.config.mjs",
-      ]),
+    expect(findChannelsRuleViolations(readJson(manifestPath), files)).toEqual([]);
+    // A renamed slice must take its narrower rule along.
+    const unmatched = narrowerSlices.filter(
+      ({ slice }) => !files.some((file) => file.startsWith(`features/${slice}/`)),
     );
-
-    const readme = readFileSync(path.join(channelsRoot, "README.md"), "utf8");
-    const sectionOffsets = requiredReadmeSections.map((section) => readme.indexOf(section));
-    expect(sectionOffsets.every((offset) => offset >= 0)).toBe(true);
-    expect(sectionOffsets).toEqual([...sectionOffsets].sort((left, right) => left - right));
-    expect(readme).toContain("pnpm --filter @chase-sets/channels run test:watch");
+    expect(unmatched.map(({ slice }) => `bounded-contexts/channels/features/${slice} has no files`)).toEqual([]);
   });
-});
 
-describe("channels glossary alias evidence", () => {
-  it("passes synthetic channels.connection.connected coverage and kills the alias-removed mutant", () => {
-    const root = createTempRepo("channels-glossary-");
-    const liveBaseline = readJson(baselinePath);
-    const channelsAliases = liveBaseline.aliases.filter(
-      (entry) => entry.contextName === "channels" && entry.noun === "connection",
-    );
-    expect(channelsAliases).toEqual([
+  const syntheticManifest = () => ({
+    allowedContextDependencies: [...allowedContextDependencies],
+    seedRequirements: [...allowedSeedRequirements],
+    deployableContributions: [
       {
-        contextName: "channels",
-        noun: "connection",
-        terms: ["Channel Connection"],
-        reason:
-          "Channels events use the bounded connection stream noun while the ubiquitous term is the qualified Channel Connection.",
+        deployable: "marketplace-web",
+        routes: [
+          ["page", "account/channels", "server-only", "channels.view"],
+          ["download", "account/channels/:connectionId/file", "web-resource-only", "channels.manage"],
+          ["ebay", "account/channels/ebay", "server-only", "channels.manage"],
+          ["ebay-return", "channels/ebay/oauth", "server-only", "channels.manage"],
+        ].map(([routeId, routePath, delivery, permission]) => ({
+          routeId,
+          routePath,
+          delivery,
+          authorization: { kind: "authenticated", requiredPermissions: [permission] },
+        })),
       },
-    ]);
-
-    writeSource(
-      root,
-      "bounded-contexts/channels/GLOSSARY.md",
-      readFileSync(path.join(channelsRoot, "GLOSSARY.md"), "utf8"),
-    );
-    writeSource(root, "docs/GLOSSARY.md", readFileSync(path.join(repoRoot, "docs/GLOSSARY.md"), "utf8"));
-    const syntheticBaseline = {
-      issue: "#7558",
-      owner: "Channels",
-      reviewBy: "2026-09-03",
-      reason: "Synthetic Channels connection-event alias evidence.",
-      aliases: channelsAliases,
-      allowlist: [],
-    };
-    writeJson(path.join(root, "scripts/check-structure/glossary-coverage-baseline.json"), syntheticBaseline);
-
-    const contextManifests = new Map([
-      [
-        "bounded-contexts/channels",
-        {
-          root: "bounded-contexts/channels",
-          manifest: {
-            contextName: "channels",
-            packageName: "@chase-sets/channels",
-            ownedNouns: ["channel-connection"],
-            events: ["channels.connection.connected"],
-          },
-          packageName: "@chase-sets/channels",
-        },
-      ],
-    ]);
-    const validate = () => validateGlossaryCoverage({ repoRoot: root, contextManifests });
-
-    expect(validate().violations).toEqual([]);
-
-    writeJson(path.join(root, "scripts/check-structure/glossary-coverage-baseline.json"), {
-      ...syntheticBaseline,
-      aliases: [],
-    });
-    expect(validate().violations).toContain(
-      "channels.connection event noun is referenced by channels (channels.connection.connected) but bounded-contexts/channels/GLOSSARY.md has no term heading for 'connection'; event noun segments must resolve to the source context glossary",
-    );
+    ],
   });
-});
+  const authorizeRoute = (index, authorization) => (manifest) => {
+    manifest.deployableContributions[0].routes[index].authorization = authorization;
+  };
+  const viewers = { kind: "authenticated", requiredPermissions: ["channels.view"] };
 
-describe("channels-foundation-deployable-registration", () => {
-  it("registers Channels in API, worker, marketplace, and admin-web support hosts while excluding public-web", () => {
-    const { violations, registries } = validateContextRegistries();
-    expect(violations).toEqual([]);
-    // admin-web, marketplace-web and public-web are metadata-only hosts with no registry module, so their rows
-    // report the contexts whose manifests still contribute to them.
-    expect(registries.filter(({ metadataOnly }) => metadataOnly).map(({ path }) => path)).toEqual([
-      registryPaths[2],
-      registryPaths[3],
-      registryPaths[4],
-    ]);
+  it("accepts a manifest and files that keep the rules", () => {
     expect(
-      registries.map((registry) => [registry.path, (registry.actual ?? registry.expected).includes("channels")]),
-    ).toEqual([
-      [registryPaths[0], true],
-      [registryPaths[1], true],
-      [registryPaths[2], true],
-      [registryPaths[3], true],
-      [registryPaths[4], false],
-    ]);
-
-    const manifest = readJson(manifestPath);
-    const withdrawn = {
-      ...manifest,
-      apiDeployables: [],
-      apiRuntimeProfiles: [],
-      runtimeDeployables: [],
-      workerRuntimeProfiles: [],
-      deployableContributions: [],
-      shellContributions: [],
-    };
-    for (const registry of CONTEXT_REGISTRIES) {
-      expect(contextManifestContributesToHost(manifest, registry), registry.path).toBe(
-        registry.path !== registryPaths[4],
-      );
-      expect(contextManifestContributesToHost(withdrawn, registry), registry.path).toBe(false);
-    }
-  });
-});
-
-describe("channels-foundation-surface-fence", () => {
-  it.each(["connector-indexeddb.ts"])("admits the exact connector coordination integration %s", (file) => {
-    expect(
-      collectChannelsSurfaceViolations(readJson(manifestPath), [
-        ...listFiles(channelsRoot),
-        `features/connector-client/integrations/${file}`,
-      ]),
-    ).toEqual([]);
-  });
-  it("admits exactly the ruled raw-export IndexedDB integration", () => {
-    expect(
-      collectChannelsSurfaceViolations(readJson(manifestPath), [
-        ...listFiles(channelsRoot),
+      findChannelsRuleViolations(syntheticManifest(), [
+        "features/connector-client/integrations/connector-indexeddb.ts",
         "features/connector-client/integrations/raw-export-indexeddb.ts",
+        "features/publication-port/domain/contracts.ts",
+        "features/manual-sync/tests/fixture.ts",
       ]),
     ).toEqual([]);
   });
+
   it.each([
-    "integrations/operation-indexeddb.ts",
-    "integrations/synthetic-forbidden-sibling/worker.js",
-    "integrations/raw-export-indexeddb.ts.backup",
-    "integrations/raw-export-indexeddb.ts/extra.ts",
-    ...["connector-indexeddb.ts", "operation-indexeddb.ts"].flatMap((file) => [
-      `integrations/${file}.backup`,
-      `integrations/${file}/extra.ts`,
-      `integrations/prefix-${file}`,
-      `integrations/${file}-suffix`,
-      `integrations/nested/${file}`,
-    ]),
-    "integrations/order-authority-probe/worker.js",
-    "integrations/order-detection-pagination-probe/worker.js",
-    "ui/synthetic-forbidden-sibling.ts",
-    "synthetic-forbidden-sibling.ts",
-  ])("rejects the forbidden connector-client sibling %s", (file) => {
-    expect(
-      collectChannelsSurfaceViolations(readJson(manifestPath), [
-        ...listFiles(channelsRoot),
-        `features/connector-client/${file}`,
-      ]),
-    ).toEqual(["connector-client-buckets"]);
+    "connector-client/integrations/operation-indexeddb.ts",
+    "connector-client/integrations/connector-indexeddb.ts.backup",
+    "connector-client/integrations/connector-indexeddb.ts/extra.ts",
+    "connector-client/integrations/prefix-connector-indexeddb.ts",
+    "connector-client/integrations/nested/raw-export-indexeddb.ts",
+    "connector-client/integrations/order-authority-probe/worker.js",
+    "connector-client/integrations/order-detection-pagination-probe/worker.js",
+    "connector-client/api/fetch.ts",
+    "connector-client/ui/popup.ts",
+    "connector-client/loose.ts",
+    "publication-port/integrations/provider.ts",
+    "publication-port/read-model/schema.ts",
+    "manual-sync/integrations/provider.ts",
+    "manual-sync/support/fixture.ts",
+    "manual-sync/tests-sibling/fixture.ts",
+    "manual-sync/tests.ts",
+  ])("rejects features/%s and names it", (file) => {
+    expect(findChannelsRuleViolations(syntheticManifest(), [`features/${file}`])).toEqual([
+      expect.stringContaining(`bounded-contexts/channels/features/${file}: `),
+    ]);
   });
 
-  it("admits the manual-sync test bucket", () => {
-    expect(
-      collectChannelsSurfaceViolations(readJson(manifestPath), [
-        ...listFiles(channelsRoot),
-        "features/manual-sync/tests/synthetic-fixture.ts",
-      ]),
-    ).toEqual([]);
-  });
-
-  it.each(["integrations/fixture.ts", "support/fixture.ts", "tests-sibling/fixture.ts", "tests.ts", "fixture.ts"])(
-    "rejects the forbidden manual-sync sibling %s",
-    (file) => {
-      expect(
-        collectChannelsSurfaceViolations(readJson(manifestPath), [
-          ...listFiles(channelsRoot),
-          `features/manual-sync/${file}`,
-        ]),
-      ).toEqual(["manual-sync-buckets"]);
-    },
-  );
-
-  it("accepts the desired-state slice while freezing forbidden context dependencies and excluding landing", () => {
-    const manifest = readJson(manifestPath);
-    const files = listFiles(channelsRoot);
-    expect(collectChannelsSurfaceViolations(manifest, files)).toEqual([]);
-    expect(
-      collectChannelsSurfaceViolations(
-        { ...manifest, allowedContextDependencies: [...manifest.allowedContextDependencies, "@chase-sets/identity"] },
-        files,
-      ),
-    ).toEqual(["allowedContextDependencies"]);
-    for (const dependency of manifest.allowedContextDependencies) {
-      expect(
-        collectChannelsSurfaceViolations(
-          {
-            ...manifest,
-            allowedContextDependencies: manifest.allowedContextDependencies.filter((entry) => entry !== dependency),
-          },
-          files,
-        ),
-      ).toEqual(["allowedContextDependencies"]);
-    }
-    expect(
-      collectChannelsSurfaceViolations(
-        { ...manifest, hostPorts: manifest.hostPorts.filter((entry) => entry.portName !== "connectorOAuth") },
-        files,
-      ),
-    ).toEqual(["hostPorts"]);
-    expect(
-      collectChannelsSurfaceViolations(
-        { ...manifest, slices: manifest.slices.filter((entry) => entry !== "connector-feed") },
-        files,
-      ),
-    ).toEqual(["slices"]);
-    expect(
-      collectChannelsSurfaceViolations(
-        manifest,
-        files.filter((file) => !file.startsWith("support/runtime-support/")),
-      ),
-    ).toEqual(["runtime-support-files"]);
-    expect(
-      collectChannelsSurfaceViolations({ ...manifest, allowedSupportDirectories: ["request-support"] }, files),
-    ).toEqual(["allowedSupportDirectories"]);
-
-    const landingMutant = { ...manifest, apiRuntimeProfiles: ["proof", "public", "landing"] };
-    expect(collectChannelsSurfaceViolations(landingMutant, files)).toEqual(["apiRuntimeProfiles", "landing"]);
-    expect(collectChannelsSurfaceViolations(manifest, [...files, "schema.ts"].sort())).toEqual(["root-files"]);
-    expect(
-      collectChannelsSurfaceViolations({ ...manifest, sourceRuntimeProfiles: ["neutral-profile"] }, files),
-    ).toEqual(["sourceRuntimeProfiles"]);
+  it.each([
+    [
+      "a new context dependency",
+      (manifest) => manifest.allowedContextDependencies.push("@chase-sets/identity"),
+      "Channels must not depend on @chase-sets/identity",
+    ],
+    [
+      "a new seed requirement",
+      (manifest) => manifest.seedRequirements.push("identity"),
+      "Channels must not need identity seeded",
+    ],
+    [
+      "a page anyone can open",
+      authorizeRoute(0, { kind: "public" }),
+      "route page must require sign-in and channels.view or channels.manage",
+    ],
+    [
+      "a page without a Channels permission",
+      authorizeRoute(0, { kind: "authenticated", requiredPermissions: [] }),
+      "route page must require sign-in and channels.view or channels.manage",
+    ],
+    [
+      "a download open to viewers",
+      authorizeRoute(1, viewers),
+      "route download must require sign-in and channels.manage",
+    ],
+    [
+      "an eBay connection open to viewers",
+      authorizeRoute(2, viewers),
+      "route ebay must require sign-in and channels.manage",
+    ],
+    [
+      "an eBay return address open to viewers",
+      authorizeRoute(3, viewers),
+      "route ebay-return must require sign-in and channels.manage",
+    ],
+  ])("rejects %s", (_label, change, message) => {
+    const manifest = syntheticManifest();
+    change(manifest);
+    expect(findChannelsRuleViolations(manifest, [])).toEqual([`bounded-contexts/channels/context.json: ${message}`]);
   });
 });
 
@@ -1250,10 +429,6 @@ describe("deployable-browser-test-support-import-fence", () => {
 });
 
 describe("declared-api-db-test-support", () => {
-  afterEach(({ task }) => {
-    process.stdout.write(`declared-api-db-test-support control executed: ${task.name}\n`);
-  });
-
   const specifier = "@chase-sets/neutral-package/test-support";
   const witness = "deployables/platform-api/__tests__/connector-mount-gate-isolation.db.test.ts";
   const nested = "deployables/platform-api/__tests__/neutral/nested/neutral.db.test.ts";
@@ -1534,35 +709,6 @@ describe("declared-api-db-test-support", () => {
     const source = readFileSync(path.join(repoRoot, "scripts/check-structure/run.mjs"), "utf8");
     expect(source).toContain("addViolation(file, `deployables must use package imports (${specifier})`)");
   });
-
-  it("discriminates declaration-removal and consumer-broadening mutants independently", () => {
-    const source = readFileSync(path.join(repoRoot, "scripts/check-structure/run.mjs"), "utf8");
-    const start = source.indexOf("export function isAllowedDeployableBoundedContextImport(");
-    const end = source.indexOf("\nfunction isAllowedContextImporter", start);
-    const original = source.slice(start, end).replace("export ", "");
-    const compile = (body) =>
-      new Function(
-        "hasValidTestSupportDeclaration",
-        "hasSafePathSegments",
-        `${body}; return isAllowedDeployableBoundedContextImport;`,
-      )(hasValidTestSupportDeclaration, (value) =>
-        value.split("/").every((segment) => segment && segment !== "." && segment !== ".."),
-      );
-    const declarationRemoved = original.replace("hasValidTestSupportDeclaration(targetContext)", "true");
-    expect(declarationRemoved).not.toBe(original);
-    const target = declaredTarget();
-    target.manifest.publicExports = [];
-    expect(check(witness, target)).toBe(false);
-    expect(compile(declarationRemoved)(witness, specifier, target)).toBe(true);
-    const consumerBroadened = original.replace(
-      "/^deployables\\/platform-api\\/__tests__\\/(?:[^/]+\\/)*[^/]+\\.db\\.test\\.ts$/",
-      "/^deployables\\//",
-    );
-    expect(consumerBroadened).not.toBe(original);
-    const valid = declaredTarget();
-    expect(check(deniedConsumers[0], valid)).toBe(false);
-    expect(compile(consumerBroadened)(deniedConsumers[0], specifier, valid)).toBe(true);
-  });
 });
 
 describe.each([
@@ -1643,34 +789,6 @@ describe.each([
 });
 
 describe("channels-glossary-ownership", () => {
-  const connectionTerms = [
-    "Sales Channel",
-    "Channel Connection",
-    "BYO Channel",
-    "Channel Account",
-    "Channel Authorization",
-    "Channel Credential",
-    "Channel Webhook",
-    "Channel Health",
-    "Channel Mapping",
-  ];
-  const syncTerms = [
-    "Channel Listing Link",
-    "Channel Publication Facts",
-    "Channel Composition Profile",
-    "Channel Publication Settings",
-    "Channel Publication Eligibility",
-    "Channel Listing Desired State",
-    "Channel Listing Reconciliation Run",
-    "Channel Sync",
-    "Channel Sync Run",
-    "Channel Sync Error",
-    "Channel Inventory Snapshot",
-    "Channel Outbound Operation",
-    "Outbound Operation Lane",
-    "Outbound Operation Attempt",
-    "Claimed Operation Reservation",
-  ];
   const stockTerms = [
     "Channel Stock Allocation",
     "Channel Allocation Mode",
@@ -1678,133 +796,67 @@ describe("channels-glossary-ownership", () => {
     "Channel Reservation",
     "Channel Fulfillment Rule",
   ];
-  const headings = (source) => [...source.matchAll(/^#{2,6}\s+(.+)$/gm)].map(([, term]) => term);
-  const owners = (documents, term) =>
-    documents.flatMap(({ name, source }) =>
-      headings(source)
-        .filter((heading) => heading === term)
-        .map(() => name),
-    );
+  // Marketplace defines its own half of the clamp under the same name.
+  const sharedTerms = { "Channel Inbound Clamp": ["channels", "marketplace"] };
+  const definesTerm = (source, term) =>
+    source.split(/\r?\n/).some((line) => /^#{2,6}\s/.test(line) && line.replace(/^#+\s+/, "") === term);
 
-  it("gives every transferred term one defining owner while retaining stock truth and prose pointers", () => {
+  function findOwnershipViolations(documents, master) {
+    const row = master.split(/\r?\n/).find((line) => line.startsWith("| m116-m121 sales channels |"));
+    if (!row?.includes("[Channels](../bounded-contexts/channels/GLOSSARY.md)")) {
+      return ["docs/GLOSSARY.md: the sales channels row must point at the Channels glossary"];
+    }
+    const channelTerms = row
+      .split("|")[3]
+      .split(";")
+      .map((term) => term.trim().replace(/\.$/, ""));
+    const expected = [
+      ...channelTerms.map((term) => [term, sharedTerms[term] ?? ["channels"]]),
+      ...stockTerms.map((term) => [term, ["inventory"]]),
+    ];
+    return expected.flatMap(([term, owners]) => {
+      const actual = documents.filter(({ source }) => definesTerm(source, term)).map(({ name }) => name);
+      return actual.sort().join() === owners.join()
+        ? []
+        : [
+            `${term} must be defined in ${owners.map((name) => `bounded-contexts/${name}/GLOSSARY.md`).join(" and ")} only, found in: ${actual.join(", ") || "none"}`,
+          ];
+    });
+  }
+
+  it("gives each sales channel term to Channels and each channel stock term to Inventory", () => {
     const documents = listContextManifests().map(({ dir, manifest }) => ({
       name: manifest.contextName,
       source: readFileSync(path.join(dir, "GLOSSARY.md"), "utf8"),
     }));
-    for (const term of [...connectionTerms, ...syncTerms]) expect(owners(documents, term), term).toEqual(["channels"]);
-    for (const term of stockTerms) expect(owners(documents, term), term).toEqual(["inventory"]);
-    for (const name of ["identity", "inventory"]) {
-      expect(documents.find((document) => document.name === name).source).toContain(
-        "[Channels glossary](../channels/GLOSSARY.md)",
-      );
-    }
-    const master = readFileSync(path.join(repoRoot, "docs/GLOSSARY.md"), "utf8");
-    const channelsRow = master.split("\n").find((line) => line.startsWith("| m116-m121 sales channels |"));
-    expect(channelsRow).toContain("[Channels](../bounded-contexts/channels/GLOSSARY.md)");
-    for (const term of [...connectionTerms, ...syncTerms]) expect(channelsRow).toContain(term);
-    expect(master.split("\n").find((line) => line.startsWith("| Channel family |"))).toContain("[Channels]");
-    const duplicate = [
-      ...documents,
-      { name: "neutral-sibling", source: "## Channel Connection\n\nA duplicate definition.\n" },
-    ];
-    expect(owners(duplicate, "Channel Connection")).toEqual(["channels", "neutral-sibling"]);
-    expect(owners(duplicate, "Channel Connection")).not.toEqual(["channels"]);
-    expect(
-      owners(
-        documents.filter((document) => document.name !== "channels"),
-        "Channel Connection",
-      ),
-    ).toEqual([]);
-  });
-});
-
-describe("channels-wake-registry-derivation", () => {
-  function derive(manifests) {
-    return {
-      affectedProjectionNames: manifests
-        .flatMap((manifest) =>
-          (manifest.projectionGroups ?? [])
-            .filter((group) => group.projectionName && group.sourceContextNames?.includes("channels"))
-            .map((group) => `${manifest.contextName}:${group.projectionName}`),
-        )
-        .sort(),
-      routeDependencyIds: manifests
-        .filter((manifest) => manifest.contextName === "channels")
-        .flatMap((manifest) => (manifest.readAfterWriteRouteInventory ?? []).map((route) => route.id))
-        .sort(),
-    };
-  }
-
-  it("derives the pinned projection and route lists from every manifest and exposes new consumers", () => {
-    const manifests = listContextManifests().map(({ manifest }) => manifest);
-    const entry = requireSourceContextWakeRegistryEntry("channels");
-    expect(sourceContextWakeRegistry.filter((value) => value.sourceContextName === "channels")).toEqual([entry]);
-    expect(entry).toMatchObject({
-      sourceContextName: "channels",
-      owner: "Channels",
-      rolloutState: "not-eligible",
-      phase: "phase-3-expansion",
-      rolloutWave: "wave-4-deferred-or-not-eligible",
-      priorityLane: "bulk",
-      expectedEventVolume: "low",
-      wakeStoreLoadEstimate: "none",
-      enablement: { eventStoreWakeNotifications: false, relayFanOut: false },
-      ...derive(manifests),
-    });
-    expect(derive(manifests)).toEqual({
-      affectedProjectionNames: [
-        "channels:channel-connection-projection",
-        "channels:channel-fulfillment-observation-retry",
-        "channels:channel-listing-desired-state-reaction",
-        "channels:channel-owned-publication-state",
-        "channels:ebay-seller-setup-reconciliation",
-        "channels:platform-policy-document-projection",
-        "channels:tcgplayer-csv-projection",
-        "fulfillment:fulfillment-channel-observation-subscription",
-        "fulfillment:fulfillment-channel-tracking-writeback-subscription",
-        "pricing:pricing-seller-market-evidence-projection",
-      ],
-      routeDependencyIds: [
-        "channels.activation-to-manual-sync",
-        "channels.connect-to-detail",
-        "channels.publication-settings-to-detail",
-      ],
-    });
-    expect(summarizeSourceContextWakeRegistry()).toMatchObject({
-      entryCount: manifests.length,
-      activeEntryCount: 11,
-      enabledEventStoreWakeContextCount: 11,
-      enabledRelayFanOutContextCount: 11,
-    });
-    const projectionMutant = derive([
-      ...manifests,
-      {
-        contextName: "neutral-consumer",
-        projectionGroups: [{ projectionName: "connection-view", sourceContextNames: ["channels"] }],
-      },
-    ]);
-    expect(projectionMutant.affectedProjectionNames).toEqual([
-      "channels:channel-connection-projection",
-      "channels:channel-fulfillment-observation-retry",
-      "channels:channel-listing-desired-state-reaction",
-      "channels:channel-owned-publication-state",
-      "channels:ebay-seller-setup-reconciliation",
-      "channels:platform-policy-document-projection",
-      "channels:tcgplayer-csv-projection",
-      "fulfillment:fulfillment-channel-observation-subscription",
-      "fulfillment:fulfillment-channel-tracking-writeback-subscription",
-      "neutral-consumer:connection-view",
-      "pricing:pricing-seller-market-evidence-projection",
-    ]);
-    expect(projectionMutant.affectedProjectionNames).not.toEqual(entry.affectedProjectionNames);
-    const routeMutant = derive(
-      manifests.map((manifest) =>
-        manifest.contextName === "channels"
-          ? { ...manifest, readAfterWriteRouteInventory: [{ id: "neutral-route" }] }
-          : manifest,
-      ),
+    expect(findOwnershipViolations(documents, readFileSync(path.join(repoRoot, "docs/GLOSSARY.md"), "utf8"))).toEqual(
+      [],
     );
-    expect(routeMutant.routeDependencyIds).toEqual(["neutral-route"]);
-    expect(routeMutant.routeDependencyIds).not.toEqual(entry.routeDependencyIds);
+  });
+
+  it("names a term that a second context defines, that its owner lost, or that Channels took from Inventory", () => {
+    const master =
+      "| m116-m121 sales channels | [Channels](../bounded-contexts/channels/GLOSSARY.md) | Channel Connection; Channel Health. |";
+    const channels = { name: "channels", source: "## Channel Connection\n## Channel Health\n" };
+    const inventory = { name: "inventory", source: stockTerms.map((term) => `## ${term}\n`).join("") };
+    const connection = "Channel Connection must be defined in bounded-contexts/channels/GLOSSARY.md only, found in:";
+    expect(findOwnershipViolations([channels, inventory], master)).toEqual([]);
+    expect(
+      findOwnershipViolations([channels, inventory, { name: "sibling", source: "## Channel Connection\n" }], master),
+    ).toEqual([`${connection} channels, sibling`]);
+    expect(findOwnershipViolations([{ ...channels, source: "## Channel Health\n" }, inventory], master)).toEqual([
+      `${connection} none`,
+    ]);
+    expect(
+      findOwnershipViolations(
+        [{ ...channels, source: `${channels.source}### Channel Reservation\n` }, inventory],
+        master,
+      ),
+    ).toEqual([
+      "Channel Reservation must be defined in bounded-contexts/inventory/GLOSSARY.md only, found in: channels, inventory",
+    ]);
+    expect(findOwnershipViolations([channels, inventory], "")).toEqual([
+      "docs/GLOSSARY.md: the sales channels row must point at the Channels glossary",
+    ]);
   });
 });

@@ -5,7 +5,12 @@ import {
   createCatalogSyncRunFanoutRuntime,
 } from "./source-observation-catalog-sync-run-runtime";
 import { catalogSyncUnitScopeKeys } from "./source-observation-settled-sync-units";
-import { catalogSyncRunIdempotencyKey, selectedCatalogSyncRunUnits } from "./source-observation-job-serialization";
+import {
+  catalogScopeSyncStateDescriptor,
+  catalogSyncRunIdempotencyKey,
+  selectedCatalogSyncRunUnits,
+} from "./source-observation-job-serialization";
+import { computeCatalogSyncScopeKey } from "../../scope-sync-state/domain/state";
 import type { CatalogSyncProviderParticipationPreview } from "./providers/catalog-sync-scope-planner";
 import type {
   CatalogSyncRunSelectedUnitSnapshot,
@@ -45,7 +50,7 @@ const scope = {
   providerParticipation: null,
 };
 
-function runtime(storedChildExecutionScope: Record<string, string>) {
+function runtime(storedChildExecutionScope: Record<string, string> | null) {
   const upserts: unknown[][] = [];
   const db = {
     async query(sql: string, params: unknown[] = []) {
@@ -55,8 +60,10 @@ function runtime(storedChildExecutionScope: Record<string, string>) {
       }
       if (sql.includes("FROM catalog_scope_sync_state")) {
         return {
-          rows: [{ state: "settled", last_job_id: "job_prior", child_execution_scope: storedChildExecutionScope }],
-          rowCount: 1,
+          rows: storedChildExecutionScope
+            ? [{ state: "settled", last_job_id: "job_prior", child_execution_scope: storedChildExecutionScope }]
+            : [],
+          rowCount: storedChildExecutionScope ? 1 : 0,
         };
       }
       throw new Error(`Unexpected query: ${sql}`);
@@ -179,53 +186,115 @@ describe("Catalog scope sync fast-forward across profile content corrections", (
     ).resolves.toBe("job_prior");
   });
 
-  describe("importing again without a batch's credit limit", () => {
-    const start = async (providerKey: string, choice: { importAgainSince?: string; creditLimitApplied?: true }) => {
+  describe("a sync of one set, which has no credit limit", () => {
+    type Case = {
+      /** The selected providers, and whether each one's unit is settled. */
+      units: Readonly<Record<string, boolean>>;
+      choice?: { importAgainSince?: string; creditLimitApplied?: true };
+      activeRun?: { syncRunId: string };
+    };
+    const start = async ({ units, choice, activeRun }: Case) => {
       const reached = new Error("reached the run");
+      const enqueueRun = vi.fn().mockRejectedValue(reached);
       const enqueueIntegrationJob = vi.fn();
       const { services } = createCatalogSyncRunFanoutRuntime({
-        catalogSyncRunStore: {} as never,
+        catalogSyncRunStore: { enqueue: enqueueRun } as never,
         enqueueIntegrationJob,
         scopeSyncState: {
           previewCatalogSyncScope: async () => ({
             scope,
             startAllowed: true,
             blockers: [],
-            units: [{ ...unit({ providerKey }), eligibility: "eligible", selected: true }],
+            units: Object.keys(units).map((providerKey) => ({
+              ...unit({ providerKey }),
+              eligibility: "eligible",
+              selected: true,
+            })),
           }),
-          findReusableCatalogSyncRun: async () => {
-            throw reached;
-          },
+          scopeHoldsConflicts: async () => false,
+          resolveCatalogScopeSyncFastForwardJobId: async (
+            _scopeKeys: readonly string[],
+            selected: CatalogSyncRunSelectedUnitSnapshot,
+          ) => (units[selected.providerKey] ? "job_prior" : null),
+          findReusableCatalogSyncRun: async () => activeRun ?? null,
         } as never,
       });
-      const error = await services
+      const outcome = await services
         .enqueueCatalogSyncRun({ scope, context: { tenantId: "tenant" } as never, ...choice })
         .catch((caught: unknown) => caught);
       expect(enqueueIntegrationJob).not.toHaveBeenCalled();
-      return error === reached ? "started" : error;
+      expect(enqueueRun).toHaveBeenCalledTimes(outcome === reached ? 1 : 0);
+      return outcome === reached ? "started" : outcome;
     };
     const importAgainSince = "2026-12-28T10:00:00.000Z";
 
-    it("refuses a provider that spends credits", async () => {
-      await expect(start("scrydex", { importAgainSince })).resolves.toBeInstanceOf(CatalogSyncCreditLimitRequiredError);
+    it.each<[string, Case]>([
+      ["a first import", { units: { scrydex: false } }],
+      ["a first import beside a free provider that is settled", { units: { tcgdex: true, scrydex: false } }],
+      ["importing again", { units: { scrydex: false }, choice: { importAgainSince } }],
+    ])("refuses %s that would spend credits, before a run or job exists", async (_case, input) => {
+      await expect(start(input)).resolves.toBeInstanceOf(CatalogSyncCreditLimitRequiredError);
     });
 
-    it.each([
-      ["a batch that applied its limit", "scrydex", { importAgainSince, creditLimitApplied: true as const }],
-      ["a free provider", "tcgdex", { importAgainSince }],
-      ["an ordinary sync, which skips what is imported", "scrydex", {}],
-    ])("starts for %s", async (_case, providerKey, choice) => {
-      await expect(start(providerKey, choice)).resolves.toBe("started");
+    it.each<[string, Case]>([
+      ["a sync that skips the settled unit that spends credits", { units: { scrydex: true, tcgdex: false } }],
+      ["a free provider", { units: { tcgdex: false } }],
+      ["a batch that applied its limit", { units: { scrydex: false }, choice: { creditLimitApplied: true } }],
+      [
+        "a batch that imports again under its limit",
+        { units: { scrydex: false }, choice: { importAgainSince, creditLimitApplied: true } },
+      ],
+    ])("starts for %s", async (_case, input) => {
+      await expect(start(input)).resolves.toBe("started");
+    });
+
+    it("answers a repeated start with the run already under way", async () => {
+      const activeRun = { syncRunId: "job_active" };
+      await expect(start({ units: { scrydex: false }, activeRun })).resolves.toBe(activeRun);
     });
   });
 
-  it("finds what was settled under a unit's own product form when the scope names none", () => {
-    const unitKey = "scrydex:lorcana:set:reference-data";
-    const [exact] = catalogSyncUnitScopeKeys({ ...scope, productForm: null }, unitKey);
-    const settledAsSet = catalogSyncUnitScopeKeys({ ...scope, productForm: "set" }, unitKey);
+  it.each<[string, string, Record<string, string> | null, boolean, boolean]>([
+    ["a unit that was never imported", "scrydex", null, true, true],
+    ["a unit whose request changed since", "scrydex", { setId: "SV8" }, true, true],
+    ["a settled unit", "scrydex", {}, true, false],
+    ["a unit the page left out", "scrydex", null, false, false],
+    ["a free provider that was never imported", "tcgdex", null, true, false],
+  ])("says before a sync starts whether %s needs a credit limit", async (_case, provider, stored, selected, needs) => {
+    const execution = { ...childExecutionScope, provider };
+    const { scopeSyncState } = runtime(stored && { ...execution, profileContentDigest: "corrected", ...stored });
+    const preview = {
+      scope,
+      units: [
+        { ...unit({ providerKey: provider, childExecutionScope: execution }), eligibility: "eligible", selected },
+      ],
+    } as unknown as CatalogSyncProviderParticipationPreview;
 
-    expect(settledAsSet).toHaveLength(1);
-    expect(catalogSyncUnitScopeKeys({ ...scope, productForm: null }, unitKey)).toEqual([exact, ...settledAsSet]);
+    await expect(scopeSyncState.services.listCatalogSyncUnitsNeedingCreditLimit(preview)).resolves.toEqual(
+      needs ? ["tcgdex-pokemon-card"] : [],
+    );
+  });
+
+  it("finds what a batch settled from a set's own page, and the other way round", () => {
+    const card = unit({
+      providerKey: "scrydex",
+      unitKey: "scrydex:one-piece:single-card:source-observation-import",
+      childExecutionScope: { ...childExecutionScope, provider: "scrydex", language: "en" },
+    });
+    // The page names one form and a language. A batch names no form, and a language only when it was chosen.
+    const page = { ...scope, productForm: "single-card", languageCode: "en" };
+    const batch = { ...scope, productForm: null, languageCode: null };
+    const written = (named: typeof page | typeof batch) =>
+      computeCatalogSyncScopeKey(catalogScopeSyncStateDescriptor(named));
+
+    for (const reader of [page, batch, { ...batch, languageCode: "en" }]) {
+      const keys = catalogSyncUnitScopeKeys(reader, card);
+      expect(keys).toContain(written(page));
+      expect(keys).toContain(written(batch));
+      expect(keys).not.toContain(written({ ...page, languageCode: "ja" }));
+      expect(keys).not.toContain(written({ ...page, productForm: "sealed-product" }));
+      expect(new Set(keys).size).toBe(keys.length);
+    }
   });
 
   it("records the planned profile content digest when a child job settles", async () => {

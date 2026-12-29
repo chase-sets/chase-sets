@@ -186,6 +186,10 @@ fn replayed(contract: &Value, context: &Value, replay: &Replay, tables: &[&str])
 
 /// The incumbent rules this port follows, by the FNV-1a hash of each one's
 /// text. A change to a rule fails here: port it, then pin its new hash.
+///
+/// Not ported yet, and pinned ahead of the port: a batch is one seller's offers
+/// of one size, and each offer is looked up on the order pages by itself. No
+/// environment may select either group before that.
 #[test]
 fn the_rules_are_the_incumbent_text() {
     let index = include_str!("../../../../../../index.ts");
@@ -201,13 +205,13 @@ fn the_rules_are_the_incumbent_text() {
             index,
             "const acceptedOfferInputWaitMs",
             "\nfunction createPaymentCaptureDispatchError",
-            0xa0b4_d49f_8110_4f52,
+            0x01b1_39e8_2b4f_2849,
         ),
         (
             index,
             "\"marketplace.ordering-marketplace-offer-acceptance\": () =>",
             "params.context,\n                );\n",
-            0x4d5a_af09_5974_3f60,
+            0x98ce_a4b2_2553_181b,
         ),
         (
             unfinished,
@@ -219,19 +223,19 @@ fn the_rules_are_the_incumbent_text() {
             unfinished,
             "export async function findEndedOfferBatchSize",
             "\n}\n",
-            0x1378_1bef_e0ec_6f2c,
+            0x8ee7_d096_0c8d_f608,
         ),
         (
             unfinished,
             "export function buildUnfinishedOfferBatchReactionHandlers",
             "\n}\n",
-            0xffcc_0300_5b8e_4128,
+            0x1622_9eef_fdc7_2599,
         ),
         (
             index,
             "\"checkout.ordering-unfinished-offer-batch\": () =>",
             "),\n            ),\n",
-            0x8ffb_2708_8f67_4872,
+            0xffd8_1457_5a2b_9caa,
         ),
         (
             include_str!("../../../supply/supply-projection.ts"),
@@ -271,9 +275,9 @@ fn the_rules_are_the_incumbent_text() {
         ),
         (
             include_str!("../../../../read-model/queries.ts"),
-            "export async function hasOrderForSource",
+            "export async function listOrderedAcceptedOffers",
             "\n}\n",
-            0x3d21_d61b_d88c_2669,
+            0x9901_9556_1c76_11ce,
         ),
         (
             include_str!("../../../../api/purchase-limits.ts"),
@@ -329,7 +333,7 @@ fn the_rules_are_the_incumbent_text() {
             "",
             0xcf4b_4f02_fe70_93b1,
         ),
-        (common, "", "", 0x75fd_8fd1_6c9d_d4ac),
+        (common, "", "", 0x3bff_d886_2bdc_1050),
         (
             domain,
             "function normalizeOrderLines",
@@ -407,9 +411,9 @@ fn the_rules_are_the_incumbent_text() {
     }
     assert!(runtime.contains(&format!("${{params.listingId}} {NOT_ENOUGH}.`")));
     assert!(index.contains(&format!("${{listingId}} {NOT_AVAILABLE}.`")));
-    // And both read the same count of an ended batch.
+    // And both read the count of an ended batch the same way. The port still has to bind the seller's key.
     let ended = format!(
-        "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],"
+        "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [endedOfferBatchKey(sellerAccountId, acceptanceBatchId)],"
     );
     assert!(unfinished.replace('\r', "").contains(&ended));
 }
@@ -419,9 +423,14 @@ fn an_end_reads_and_marks_what_the_incumbent_does() {
     // The statements are the incumbent's, whatever its indentation.
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let incumbent = plain(include_str!("../../unfinished-offer-batch.ts"));
-    for sql in [ended::RECORDED_SQL, ended::END_SQL] {
-        assert!(incumbent.contains(&format!("`{}`", plain(sql))), "{sql}");
-    }
+    let end = format!("`{}`", plain(ended::END_SQL));
+    assert!(incumbent.contains(&end), "{end}");
+    // Until the port follows, the incumbent also reads by seller.
+    let by_seller = format!(
+        "`{} AND seller_account_id = $2`",
+        plain(ended::RECORDED_SQL)
+    );
+    assert!(incumbent.contains(&by_seller), "{by_seller}");
 }
 
 /// A confirmed sale whose summary is this.

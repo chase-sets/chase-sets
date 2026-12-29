@@ -8,6 +8,7 @@ import {
   subtractMoneyAmounts,
   tryMoneyToCents,
 } from "@chase-sets/primitives/money";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 
 export type RefundId = TypedUlid<"rfd">;
 
@@ -44,7 +45,7 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new PaymentsDomainError(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new PaymentsDomainError(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {

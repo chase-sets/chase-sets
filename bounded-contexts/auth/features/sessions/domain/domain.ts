@@ -1,6 +1,7 @@
 import { isSyntheticAuthSessionId } from "@chase-sets/auth-context";
 import type { AggregateDecider, AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
 import type { AccountId, SessionId, UserId } from "@chase-sets/primitives/typed-ids";
+import { unhandledVariantMessage } from "@chase-sets/primitives/unhandled-variant";
 import type { AuthMethod } from "./auth-flow";
 import { isSessionGeneration, sessionGenerationOf } from "./session-generation";
 
@@ -29,7 +30,7 @@ export class SessionRefusalError extends Error {
 }
 
 function assertNever(value: never): never {
-  throw new Error(`Unhandled variant: ${JSON.stringify(value)}`);
+  throw new Error(unhandledVariantMessage(value));
 }
 
 function toSortedUniqueList<T extends string>(values: readonly T[]): T[] {

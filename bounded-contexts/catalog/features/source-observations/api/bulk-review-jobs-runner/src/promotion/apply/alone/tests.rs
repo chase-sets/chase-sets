@@ -1,0 +1,567 @@
+use super::*;
+use crate::promotion::{
+    Entry,
+    apply::tests::{facts, item as made_of, picture, world_of},
+    item::{self, Item},
+    profile::Pinned,
+    rollout::Work,
+    tests::{MOVED, World, done},
+};
+use std::sync::Arc;
+
+const RECORD: &str = "catalog.source-observation-o1";
+const CARD: &str = "one-piece-card-print";
+
+fn contract() -> Value {
+    json!({ "sourceObservation": { "externalKey": "id" }, "unitKey": "u" })
+}
+
+/// Adds what a provider says of the card.
+fn record(world: &mut World, id: &str, kind: &str, facts: &Value) {
+    let version = &world.versions[0];
+    let fingerprint = retained::fingerprint(version, contract()).unwrap();
+    let payload = json!({
+        "observationId": id, "providerKey": "scrydex", "externalKey": "card-1",
+        "languageCode": "en", "sourceRecordHash": "h", "observedAt": "2026-01-01T00:00:00.000Z",
+        "sourceProfileKey": "cards", "sourceProfileVersion": "1",
+        "sourceMappingFingerprint": fingerprint, "sourcePayload": {}, "normalized": facts,
+    });
+    let stream = format!("{}{id}", source::STREAM);
+    world.add(
+        &stream,
+        &format!("catalog.source-observation.{kind}"),
+        payload,
+    );
+}
+
+/// A card one provider told about, without a picture.
+fn world() -> World {
+    let mut world = World {
+        contract: contract(),
+        versions: world_of(CARD).versions,
+        ..World::default()
+    };
+    let mut facts = facts(CARD);
+    facts["imageUrls"] = json!([]);
+    record(&mut world, "o1", "recorded", &facts);
+    world
+}
+
+const PROMOTE: Task = Task::Promote { as_draft: false };
+
+fn run_with(
+    world: &mut World,
+    settings: &[(&str, &str)],
+    made: &Made,
+    steps: usize,
+) -> Result<Step<Rest>, Refusal> {
+    run_task(world, &PROMOTE, settings, made, steps)
+}
+
+fn run_task(
+    world: &mut World,
+    task: &Task,
+    settings: &[(&str, &str)],
+    made: &Made,
+    steps: usize,
+) -> Result<Step<Rest>, Refusal> {
+    let setting = |name: &str| {
+        let found = settings.iter().find(|(known, _)| *known == name);
+        found.map(|(_, value)| (*value).to_owned())
+    };
+    let work = match task.is_promotion() {
+        true => Work::Promotion,
+        false => Work::Reapply,
+    };
+    let rollout = Rollout::read(work, setting).unwrap();
+    let unit = Unit {
+        observation: " o1 ",
+        task,
+        stores: made.is_ok(),
+        rollout: &rollout,
+    };
+    done(async {
+        let mut step = begin(world, unit).await?;
+        for _ in 1..steps {
+            step = match step {
+                Step::Again => begin(world, unit).await?,
+                Step::Next(rest) => go_on(world, unit, *rest, None).await?,
+                Step::Picture(_, rest) => go_on(world, unit, *rest, Some(made.clone())).await?,
+                Step::Busy | Step::End(_) => break,
+            };
+        }
+        Ok(step)
+    })
+}
+
+fn told(step: Result<Step<Rest>, Refusal>) -> Told {
+    match step.unwrap() {
+        Step::End(told) => told,
+        step => panic!("{step:?}"),
+    }
+}
+
+fn run(world: &mut World) -> Told {
+    told(run_with(world, &[], &Err("none".into()), 9))
+}
+
+fn refusal(world: &mut World) -> String {
+    let told = run(world);
+    assert_eq!(told.status, "failed", "{}", told.value);
+    assert_eq!(told.value["observationId"], "o1");
+    assert_eq!(told.value["reason"], json!(told.reason));
+    told.reason.unwrap()
+}
+
+#[test]
+fn an_observation_becomes_an_item_and_says_so() {
+    let mut world = world();
+    let told = run(&mut world);
+    let (stream, made) = made_of(&world);
+    let id = &stream[item::STREAM.len()..];
+    assert_eq!(id, keys::source_target("o1"));
+    let value = json!({
+        "observationId": "o1", "status": "promoted", "catalogItemId": id, "reason": null,
+    });
+    assert_eq!((told.status, &told.value), ("promoted", &value));
+    assert_eq!(made.field("id-rarity"), Some(&json!("Rare")));
+    assert_eq!(world.kinds(RECORD), ["recorded", "promoted"]);
+    let last = &world.streams[RECORD][1].payload;
+    let bindings = world
+        .streams
+        .keys()
+        .filter(|of| of.starts_with(keys::STREAM));
+    let bindings: Vec<_> = bindings.cloned().collect();
+    assert!(!bindings.is_empty());
+    let execution = &world.streams[&bindings[0]].last().unwrap().payload["execution"];
+    let expected = json!({
+        "catalogItemId": id, "promotedAt": "2026-01-01T00:00:00.000Z",
+        "promotionProfileKey": "cards", "promotionProfileVersion": "1",
+        "promotionPlanFingerprint": execution["planFingerprint"],
+    });
+    assert_eq!(*last, expected);
+    // Once more: the Item is what it should be, and its observation says nothing new.
+    assert_eq!(run(&mut world), told);
+    assert_eq!(world.kinds(RECORD).len(), 2);
+    let again = Item::read(&world.streams[&stream]).unwrap();
+    assert_eq!(again.told["fieldValues"], made.told["fieldValues"]);
+}
+
+#[test]
+fn whoever_comes_next_finishes_what_was_begun() {
+    let mut whole = world();
+    run(&mut whole);
+    let (stream, _) = made_of(&whole);
+    for steps in 1..=3 {
+        let mut world = world();
+        run_with(&mut world, &[], &Err("none".into()), steps).unwrap();
+        assert_eq!(run(&mut world).status, "promoted");
+        assert_eq!(world.streams[&stream], whole.streams[&stream], "{steps}");
+    }
+    // Its Item has all of the plan, or a part of it as an earlier release left it.
+    for kept in 0..=whole.streams[&stream].len() {
+        let mut world = whole.clone();
+        world.streams.get_mut(RECORD).unwrap().truncate(1);
+        world.streams.get_mut(&stream).unwrap().truncate(kept);
+        let told = run(&mut world);
+        assert_eq!(told.status, "promoted", "{kept}: {}", told.value);
+        assert_eq!(world.streams[&stream], whole.streams[&stream], "{kept}");
+        assert_eq!(world.kinds(RECORD), ["recorded", "promoted"]);
+    }
+}
+
+#[test]
+fn a_changed_record_changes_its_item() {
+    let mut world = world();
+    run(&mut world);
+    let (stream, _) = made_of(&world);
+    let mut changed = world.streams[RECORD][0].payload["normalized"].clone();
+    changed["rarity"] = "Secret".into();
+    record(&mut world, "o1", "changed", &changed);
+    let told = run(&mut world);
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let now = Item::read(&world.streams[&stream]).unwrap();
+    assert_eq!(now.field("id-rarity"), Some(&json!("Secret")));
+    assert_eq!(
+        world.kinds(RECORD),
+        ["recorded", "promoted", "changed", "promoted"]
+    );
+}
+
+#[test]
+fn an_item_that_is_the_same_card_is_joined() {
+    let mut world = world();
+    run(&mut world);
+    let (stream, _) = made_of(&world);
+    let id = stream[item::STREAM.len()..].to_owned();
+    // Another record of the card, whose rules lead to that Item.
+    let mut facts = facts(CARD);
+    facts["imageUrls"] = json!([]);
+    facts["externalCatalogItemReferences"] = json!([]);
+    let mut own = world.clone();
+    own.streams.remove(RECORD);
+    own.streams
+        .retain(|stream, _| !stream.starts_with(keys::STREAM));
+    record(&mut own, "o1", "recorded", &facts);
+    own.held = vec![id.clone()];
+    let told = run(&mut own);
+    assert_eq!(told.reason, None);
+    assert_eq!(told.value["catalogItemId"], id);
+
+    own.held = vec!["cat_a".into(), "cat_b".into()];
+    facts["externalCatalogItemReferences"] =
+        json!([{ "providerKey": "scrydex", "externalKey": "other" }]);
+    own.streams.remove(RECORD);
+    record(&mut own, "o1", "recorded", &facts);
+    let words =
+        "Multiple Catalog Items match this Source Observation's external catalog item references.";
+    assert_eq!(refusal(&mut own), words);
+}
+
+#[test]
+fn what_is_not_promoted_says_why() {
+    let mut none = World::default();
+    assert_eq!(refusal(&mut none), "Source observation was not found.");
+
+    let stopped = [("CATALOG_INTEGRATION_CONTROL_PLANE_MODE", "read-only")];
+    let told_of = |world: &mut World, settings: &[(&str, &str)]| {
+        told(run_with(world, settings, &Err("none".into()), 9))
+    };
+    let told = told_of(&mut world(), &stopped);
+    let words = "Catalog Integration Control Plane read-only mode is active.";
+    assert_eq!(
+        (told.reason.as_deref(), &told.value["observationId"]),
+        (Some(words), &json!(" o1 "))
+    );
+    let stopped = [("CATALOG_INTEGRATION_PROMOTION_DISABLED", "scrydex")];
+    let told = told_of(&mut world(), &stopped);
+    assert_eq!(
+        (told.status, &told.value["observationId"]),
+        ("failed", &json!("o1"))
+    );
+
+    let mut rejected = world();
+    rejected.add(
+        RECORD,
+        "catalog.source-observation.rejected",
+        json!({ "reason": "no" }),
+    );
+    let told = run(&mut rejected);
+    let value = json!({
+        "observationId": "o1", "status": "skipped", "catalogItemId": null,
+        "referenceRecordId": null, "reason": "Source observation is rejected.",
+    });
+    assert_eq!((told.status, told.value), ("skipped", value));
+
+    let mut changed = world();
+    let same = changed.streams[RECORD][0].payload["normalized"].clone();
+    record(&mut changed, "o1", "changed", &same);
+    let words = "Changed source observation is missing its promoted Catalog Item.";
+    assert_eq!(refusal(&mut changed), words);
+
+    let mut other = world();
+    other.streams.get_mut(RECORD).unwrap()[0].payload["normalized"]["kind"] =
+        "yugioh-card-print".into();
+    let words = "Catalog promotion for provider 'scrydex' requires a Catalog Item source observation. Normalized kind 'yugioh-card-print' is not promotable.";
+    assert_eq!(refusal(&mut other), words);
+
+    let mut other = world();
+    other.versions[0].is_active = false;
+    let words = "Provider 'scrydex' does not support Catalog Item promotion.";
+    assert_eq!(refusal(&mut other), words);
+}
+
+#[test]
+fn a_row_that_is_behind_its_stream_is_not_gone_by() {
+    let mut late = world();
+    let found = done(late.observation("o1")).unwrap();
+    late.streams.get_mut(RECORD).unwrap()[0].payload["normalized"]["rarity"] = "Secret".into();
+    late.outdated = vec![found.clone()];
+    let words = "promotion-target-source-projection-outdated";
+    assert_eq!(refusal(&mut late), words);
+    // Unless whoever moved it promoted it.
+    let mut promoted = found.clone().unwrap();
+    promoted.row.status = "promoted".into();
+    promoted.row.item = Some("cat_x".into());
+    late.outdated = vec![Some(promoted), found];
+    let told = run(&mut late);
+    let value = json!({
+        "observationId": "o1", "status": "promoted", "catalogItemId": "cat_x",
+        "referenceRecordId": null, "reason": null,
+    });
+    assert_eq!(told.value, value);
+}
+
+#[test]
+fn a_card_whose_picture_cannot_be_had_is_not_promoted() {
+    let pictured = || {
+        let mut world = world();
+        world.streams.get_mut(RECORD).unwrap()[0].payload["normalized"] = facts(CARD);
+        world
+    };
+    let mut failed = pictured();
+    let told_of = told(run_with(&mut failed, &[], &Err("fetch failed".into()), 9));
+    let value = json!({
+        "observationId": "o1", "status": "failed", "catalogItemId": null,
+        "reason": "fetch failed", "diagnosticCode": "asset-processing-failed",
+    });
+    assert_eq!(told_of.value, value);
+    let (stream, _) = made_of(&failed);
+    assert!(failed.kinds(&stream).is_empty());
+
+    let mut world = pictured();
+    let told = told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    let (_, made) = made_of(&world);
+    assert_eq!(made.told["productAssetSets"], json!([picture("a")]));
+}
+
+/// What the Item of this world shows, and its pictures.
+fn shown(world: &World) -> [Value; 2] {
+    let (_, made) = made_of(world);
+    ["imageUrls", "productAssetSets"].map(|member| made.told[member].clone())
+}
+
+/// A world in which the record names these pictures.
+fn naming(urls: &Value) -> World {
+    let mut world = world();
+    world.streams.get_mut(RECORD).unwrap()[0].payload["normalized"]["imageUrls"] = urls.clone();
+    world
+}
+
+const ELSEWHERE: &str = "https://a.example/1.png";
+const REAPPLY: Task = Task::Reapply(Choice::Now);
+
+#[test]
+fn a_card_with_a_refused_picture_becomes_an_item_without_one() {
+    // One that is not asked for, and one that led away from its provider.
+    let own = json!([ELSEWHERE, "https://images.scrydex.com/1.png"]);
+    for urls in [json!([ELSEWHERE]), own] {
+        let mut world = naming(&urls);
+        let told = told(run_with(&mut world, &[], &Ok(None), 9));
+        assert_eq!(told.status, "promoted", "{}", told.value);
+        assert_eq!(shown(&world), [json!([]), json!([])]);
+    }
+}
+
+#[test]
+fn an_item_keeps_its_picture_when_the_next_one_is_refused() {
+    let mut world = naming(&json!(["https://images.scrydex.com/1.png"]));
+    told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+    let before = shown(&world);
+    assert_eq!(before[1], json!([picture("a")]));
+    let again = |world: &mut World| told(run_task(world, &REAPPLY, &[], &Ok(None), 9));
+    assert_eq!(again(&mut world).status, "reapplied");
+    assert_eq!(shown(&world), before);
+
+    // Unless it shows an address that is refused now.
+    let (stream, _) = made_of(&world);
+    let shows = json!({ "imageUrls": [ELSEWHERE] });
+    world.add(&stream, "catalog.catalog-item.image-urls-set", shows);
+    assert_eq!(again(&mut world).status, "reapplied");
+    assert_eq!(shown(&world)[0], json!([ELSEWHERE]));
+    let named = &mut world.streams.get_mut(RECORD).unwrap()[0].payload["normalized"];
+    named["imageUrls"] = json!([ELSEWHERE]);
+    assert_eq!(again(&mut world).status, "reapplied");
+    assert_eq!(shown(&world), before);
+}
+
+#[test]
+fn a_plan_goes_on_with_its_own_picture() {
+    let mut whole = world();
+    whole.streams.get_mut(RECORD).unwrap()[0].payload["normalized"] = facts(CARD);
+    told(run_with(&mut whole, &[], &Ok(Some(picture("a"))), 9));
+    let (stream, _) = made_of(&whole);
+    let expected = whole.streams[&stream].clone();
+    whole.streams.get_mut(RECORD).unwrap().truncate(1);
+    whole.streams.get_mut(&stream).unwrap().truncate(3);
+    let mut renamed = picture("a");
+    renamed["variants"][0]["publicUrl"] = "https://a.test/2".into();
+    let told = told(run_with(&mut whole, &[], &Ok(Some(renamed)), 9));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    assert_eq!(whole.streams[&stream], expected);
+}
+
+#[test]
+fn a_set_becomes_a_record() {
+    let mut world = world();
+    let mut profile = (*world.versions[0].profile).clone();
+    profile["normalizedObservationMapping"]["kind"] = "one-piece-set-reference".into();
+    profile["capabilities"] = json!(["reference-data-promotion"]);
+    world.versions[0].profile = Arc::new(profile);
+    let facts = json!({
+        "kind": "one-piece-set-reference", "languageCode": "en", "name": "Base",
+        "setId": "base", "setCode": "OP01", "setName": "Base", "releaseDate": null,
+    });
+    world.streams.remove(RECORD);
+    record(&mut world, "o1", "recorded", &facts);
+    let told = run(&mut world);
+    let value = json!({
+        "observationId": "o1", "status": "promoted", "catalogItemId": null,
+        "referenceRecordId": "ref_set", "reason": null,
+    });
+    assert_eq!((told.status, &told.value), ("promoted", &value));
+    assert_eq!(
+        world.kinds("catalog.reference-record-ref_set"),
+        ["created", "published"]
+    );
+    assert_eq!(world.kinds(RECORD), ["recorded", "reference-promoted"]);
+    let last = &world.streams[RECORD][1].payload;
+    assert_eq!(last["referenceRecordId"], "ref_set");
+    let whole = r#"{"providerKey":"scrydex","profileKey":"cards","profileVersion":"1","normalizedKind":"one-piece-set-reference","referenceRecordId":"ref_set","setCode":"OP01","setName":"Base","releaseDate":null}"#;
+    let fingerprint = format!("sha256:{}", keys::sha256(whole));
+    assert_eq!(last["promotionPlanFingerprint"], fingerprint);
+    assert_eq!(run(&mut world), told);
+    assert_eq!(world.kinds(RECORD).len(), 2);
+    let again = reapplied(&mut world, &Choice::Now);
+    let value = json!({
+        "observationId": "o1", "status": "reapplied", "catalogItemId": null,
+        "referenceRecordId": "ref_set", "reason": null,
+    });
+    assert_eq!((again.status, &again.value), ("reapplied", &value));
+    let said = world.streams[RECORD].last().unwrap();
+    let kind = "catalog.source-observation.reference-promotion-plan-recorded";
+    assert_eq!(said.kind, kind);
+    assert_eq!(said.payload["promotionPlanFingerprint"], fingerprint);
+}
+
+fn reapplied(world: &mut World, choice: &Choice) -> Told {
+    let task = Task::Reapply(choice.clone());
+    told(run_task(world, &task, &[], &Err("none".into()), 9))
+}
+
+#[test]
+fn a_promoted_observation_is_brought_up_to_date() {
+    let mut world = world();
+    let id = run(&mut world).value["catalogItemId"].clone();
+    let (stream, _) = made_of(&world);
+    // Its Item is behind it, as one that a changed profile would make another thing of.
+    let edited = json!({ "fieldId": "id-rarity", "value": "Common" });
+    let mut kinds = world.streams[&stream].iter().map(|entry| &entry.kind);
+    let kind = kinds.rfind(|kind| kind.contains("field"));
+    let kind = kind.expect("an Item has fields").clone();
+    world.add(&stream, &kind, edited);
+    let told = reapplied(&mut world, &Choice::Now);
+    let value = json!({
+        "observationId": "o1", "status": "reapplied", "catalogItemId": id, "reason": null,
+    });
+    assert_eq!((told.status, &told.value), ("reapplied", &value));
+    let now = Item::read(&world.streams[&stream]).unwrap();
+    assert_eq!(now.field("id-rarity"), Some(&json!("Rare")));
+    assert_eq!(
+        world.kinds(RECORD),
+        ["recorded", "promoted", "promotion-plan-recorded"]
+    );
+    let last = &world.streams[RECORD][2].payload;
+    assert_eq!(last.get("promotedAt"), None);
+    let fingerprint = &world.streams[RECORD][1].payload["promotionPlanFingerprint"];
+    assert_ne!(&last["promotionPlanFingerprint"], fingerprint);
+    assert_eq!(last["promotionProfileKey"], "cards");
+    // It says so every time.
+    let held = world.streams[&stream].len();
+    assert_eq!(reapplied(&mut world, &Choice::Original).status, "reapplied");
+    assert_eq!(world.streams[&stream].len(), held);
+    assert_eq!(world.kinds(RECORD).len(), 4);
+}
+
+#[test]
+fn only_a_promoted_observation_is_brought_up_to_date() {
+    let mut never = world();
+    let told_of = reapplied(&mut never, &Choice::Now);
+    let value = json!({
+        "observationId": "o1", "status": "skipped", "catalogItemId": null,
+        "referenceRecordId": null, "reason": "Source observation is observed.",
+    });
+    assert_eq!((told_of.status, told_of.value), ("skipped", value));
+
+    let mut world = world();
+    run(&mut world);
+    let mut lost = world.clone();
+    let mut row = done(lost.observation("o1")).unwrap().unwrap();
+    row.row.item = None;
+    lost.outdated = vec![Some(row)];
+    let words = "Promoted source observation is missing its Catalog Item.";
+    let told_of = reapplied(&mut lost, &Choice::Now);
+    assert_eq!(told_of.reason.as_deref(), Some(words));
+
+    // An observation that is promoted already is not brought up to date for that.
+    let pinned = Pinned {
+        version: "2".into(),
+        ..world.versions[0].pinned()
+    };
+    let then = Choice::Then { pinned, unit: None };
+    let words = "Catalog provider profile version scrydex@2 from the integration job snapshot was not found.";
+    let told_of = reapplied(&mut world, &then);
+    assert_eq!(
+        (told_of.status, told_of.reason.as_deref()),
+        ("failed", Some(words))
+    );
+
+    let task = Task::Reapply(Choice::Now);
+    for (setting, stops) in [
+        ("CATALOG_INTEGRATION_PROMOTION_DISABLED", false),
+        ("CATALOG_INTEGRATION_REAPPLY_DISABLED", true),
+    ] {
+        let settings = [(setting, "scrydex")];
+        let step = run_task(&mut world, &task, &settings, &Err("none".into()), 9);
+        assert_eq!(told(step).status == "failed", stops, "{setting}");
+    }
+}
+
+#[test]
+fn a_picture_that_cannot_be_had_is_told_without_its_code() {
+    let mut world = world();
+    world.streams.get_mut(RECORD).unwrap()[0].payload["normalized"] = facts(CARD);
+    told(run_with(&mut world, &[], &Ok(Some(picture("a"))), 9));
+    let task = Task::Reapply(Choice::Now);
+    let step = run_task(&mut world, &task, &[], &Err("fetch failed".into()), 9);
+    let value = json!({
+        "observationId": "o1", "status": "failed", "catalogItemId": null, "reason": "fetch failed",
+    });
+    assert_eq!(told(step).value, value);
+}
+
+#[test]
+fn a_stream_that_moves_ends_the_try_and_the_next_one_does_it() {
+    let note = || {
+        let entry = Entry {
+            kind: "catalog.source-observation.deferred".into(),
+            payload: json!({ "reviewStatus": "observed" }),
+            corrects: None,
+        };
+        Some((RECORD.to_owned(), entry))
+    };
+    let mut world = world();
+    world.others = vec![note(), None];
+    let ended = run_with(&mut world, &[], &Err("none".into()), 9);
+    assert_eq!(ended.unwrap_err().words, MOVED);
+    assert_eq!(run(&mut world).status, "promoted");
+}
+
+#[test]
+fn a_profile_that_is_withdrawn_meanwhile_promotes_nothing() {
+    let rollout = Rollout::read(Work::Promotion, |_| None).unwrap();
+    let unit = Unit {
+        observation: "o1",
+        task: &PROMOTE,
+        stores: false,
+        rollout: &rollout,
+    };
+    let mut world = world();
+    let mut step = done(begin(&mut world, unit)).unwrap();
+    for _ in 0..9 {
+        let Step::Next(rest) = step else {
+            panic!("{step:?}")
+        };
+        if matches!(*rest, Rest::Referred(..)) {
+            world.versions[0].seal = "another".into();
+            step = done(go_on(&mut world, unit, *rest, None)).unwrap();
+            break;
+        }
+        step = done(go_on(&mut world, unit, *rest, None)).unwrap();
+    }
+    let told = told(Ok(step));
+    let words = "promotion-target-profile-selection-changed";
+    assert_eq!(told.reason.as_deref(), Some(words));
+    assert_eq!(world.kinds(RECORD), ["recorded"]);
+}

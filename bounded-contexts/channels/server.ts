@@ -117,6 +117,7 @@ export {
   createChannelsEbaySellerSetupReconciliationRunners,
   createChannelsEbayListingCheckRunners,
   createChannelsEbayListingLabelRunners,
+  createChannelsEbayListingStockRunners,
   createChannelsEbayListingComparisonRunners,
   createChannelsOutboundRunners,
   createChannelsReconciliationRunners,
