@@ -27274,7 +27274,7 @@ async fn the_details_page_asks_for_the_password_and_shows_what_was_entered_befor
         let body = format!("intent=replace-password&new_password={password}");
         let (status, _, html) = pilot.send(post(DETAILS, "prover", &body, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(text(&html).contains(why) && !html.contains(password), "{password}: {}", text(&html));
+        assert!(text(&html).contains(why) && !html.contains(password), "{why}: {}", text(&html));
     }
     let refused = auth_calls(&pilot, "/api/auth/password").len();
     for body in ["intent=confirm-password&password=right", "intent=replace-password&new_password=typed-new"] {
