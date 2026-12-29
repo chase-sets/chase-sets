@@ -12,6 +12,12 @@
   margin: 0 0 var(--space-3);
   color: var(--color-text-secondary);
 }
+.item-id {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
 .confirm {
   display: grid;
   gap: var(--space-3);
