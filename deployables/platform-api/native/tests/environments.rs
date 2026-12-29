@@ -29,6 +29,9 @@ const CHANGES: &[&str] = &[
 const IN_PREVIEWS: &[&str] = &[
     "POST /api/settlement/clearance-policy",
     "POST /api/settlement/payout-bounds-policy",
+    "POST /api/settlement/wallet/negative-balances/evaluate-collections",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
     "PUT /api/settlement/clearance-policy/{id}",
     "PUT /api/settlement/payout-bounds-policy/{id}",
 ];

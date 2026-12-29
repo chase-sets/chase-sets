@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/settlement/features/payouts/api/settlement-api",
-  "holds": "The native Settlement routes hold the append of the clearance and payout bounds policies, and read them, wallets, payouts, payout setup, review holds and wallet adjustments.",
+  "holds": "The native Settlement routes hold the append of the clearance and payout bounds policies and of collections, set kept facts about added funds aside and return them, and read policies, wallets, payouts, payout setup, review holds and wallet adjustments.",
   "manifest": "0ee0ad7874260b2802031c2b546e5fff456890b5c59a17812353f4bde57ccbb3",
   "through": [
     "chase-sets-api-mounts",
@@ -11,18 +11,22 @@
   ],
   "consumers": {
     "src/adjustments.rs": "e4e9f7100f471f87ab0ec6aced2fa810523f8868c72cd18cbd342f966e8a971f",
+    "src/collections.rs": "22998da4f0bfccaeca250adc45f4e7bd38a5225ca5f60eadc5a0e00e0d57660f",
     "src/holds.rs": "d58edd1fdcec96710ff8a2d7cf7c66a3f76ad1596d32a8766ddb06ea0bf83509",
-    "src/incumbent_tests.rs": "7b490582eac8c7efdea9459e260f21e9f4cc9b9fdbde793e87c35fb4a5f756a0",
-    "src/lib.rs": "2bc642e20be137d5e230cc64e5cbccad81834b7ba7b0060ac2660f953db74e9a",
+    "src/incumbent_tests.rs": "bed0e0c0fc7b0bb18868e85f58f6feed1941c40742cb7129d2c03a6fcb669538",
+    "src/kept.rs": "1aa77bb4522feac6b24ad5bfbe3158838d607ac4eb8e0368900ab310aeeee116",
+    "src/lib.rs": "67c41e93b51fc209a9ef108e41e61b631e07d93d6dcd606e82da46a5ace06c0b",
     "src/operations.rs": "e0fa86eca9c2383962e6dd6d790e14abcd47434aa511010d6c476c0eb60f0c82",
+    "src/operator.rs": "d96e680ca63b3cefcdc23a3c28447c3ca82a7e00e4a749d8f5491eeca6334fa6",
     "src/page.rs": "50999d29f672b76cd95ee89f1f4444929cd44f4742326e9caa6a2a957f4ced2b",
     "src/payouts.rs": "12b608b6ff5f3d9f0860a87586a823d8f20807ea6142d6588cec3c600c13ccf8",
     "src/policies.rs": "4ff33a1711407ea8a989d0fe053296eeccc449a8724dba996c47045ca25cc3d6",
+    "src/prepaid.rs": "8b032d61d43543fec6ffdb3582855f6f074ad925c8bdd377c585b2cd2aeb7f6f",
     "src/readiness.rs": "2bdc0ed351cb8ca29028733a893f638d0b7c2968f531a38d0de0dec05b5bfb7a",
     "src/reconciliation.rs": "1d1ed034df16e63942f068f298fa23495f2616a24600298aa2026260f729a23d",
-    "src/routes.rs": "392435e0e51c18f4d6de6360b20bbdc85708aba47e2f3a1f36f2a324c7e31d5f",
+    "src/routes.rs": "60cabaf81eb9229b2ead5fe136e60f4c334c8f76b96d3cb82f902abcd35f1133",
     "src/seller.rs": "6302a67600aec2bdc3c5f0f93a8143f9bcbc6eff75059d82e0b43019217c722a",
     "src/status.rs": "40940b22094dbc1c38b7f6d40a82822425eb56d8ea6d20ced50ea04ae3876f44",
-    "src/wallet.rs": "2b0a8abae3db9d9530a5eda6950a9d49adb7e3031f706f58046b5e39552664ce"
+    "src/wallet.rs": "c072c9c75b0b5c9684a7072a115466465e8bef5f854dee994fcd54a5733499b2"
   }
 }
