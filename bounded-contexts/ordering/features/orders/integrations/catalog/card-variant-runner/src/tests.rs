@@ -134,7 +134,9 @@ fn the_incumbent_is_pinned() {
         ("blueprint_id", KEEP_BLUEPRINT),
         ("card_variant", KEEP_VARIANT),
     ] {
-        let template = statement.replace(column, "${column}");
+        // The table's name holds the column's.
+        let (table, rest) = statement.split_once('(').unwrap();
+        let template = format!("{table}({}", rest.replace(column, "${column}"));
         assert!(handlers.contains(&format!("`{template}`")), "{template}");
     }
     assert!(file.contains(&format!(

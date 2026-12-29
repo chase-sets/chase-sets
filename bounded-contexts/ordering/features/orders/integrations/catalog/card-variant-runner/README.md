@@ -41,8 +41,8 @@ runs the example binary against the subscription Ordering's worker builds from
 its manifest, on separate schemas over the same stored facts. After each phase
 it compares the rows, the application ledger and the quarantine, and where they
 matter the checkpoint, the lease token and the group's generation. It covers each
-fact's own column in either order; blank texts, other values and other fields; a
-page of more than 500 facts; handback in both directions and a held lease; a
+fact's own column in either order; blank texts, other values and other fields;
+more facts than one page holds; handback in both directions and a held lease; a
 replay after the table and its marker are lost; an operator's rebuild; a refusal
 that holds the group until it passes and one that quarantines its item, with an
 operator's retry; a rebuild held open by a blocked stream; a payload that is no
