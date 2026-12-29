@@ -358,7 +358,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "85f77b01f9aa7aea60fe66e88b0ddfbeffafb30e72000c300280fb66a894e3b0",
+  manifest: "cd302974cfd1366b30ac30b1f8d276de47a14389631c93df86f232ac3c03ef77",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
@@ -375,7 +375,7 @@ const categoryHost = {
     "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
     "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "1d4421351f87ced674cfc90c27eea7e080e5933aa76367678f969667d250830d",
+    "src/projections/shared.rs": "09f268cb6cbf5bb524a44b33c50796360b5aa0c36e1d0a8ca36e61c2395adec0",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "f51b19cfde74e8524a6530b5bef266d718b9d8eebe1e5565edecf929806b9b4f",
     // Every retention sweep, run by the one job that crosses contexts.

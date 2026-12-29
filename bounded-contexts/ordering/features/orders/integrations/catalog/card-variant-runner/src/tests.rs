@@ -158,7 +158,10 @@ fn each_fact_keeps_its_own_column() {
     let blueprint = kept(BLUEPRINT_ASSIGNED, json!({"blueprintId": "bpr_1"}));
     assert_eq!(blueprint, Some((KEEP_BLUEPRINT, some("bpr_1"))));
     let set = json!({"fieldId": CARD_VARIANT_FIELD, "value": "Reverse Holo"});
-    assert_eq!(kept(FIELD_SET, set.clone()), Some((KEEP_VARIANT, some("Reverse Holo"))));
+    assert_eq!(
+        kept(FIELD_SET, set.clone()),
+        Some((KEEP_VARIANT, some("Reverse Holo")))
+    );
     // A cleared field keeps nothing, whatever value the fact carries.
     assert_eq!(kept(FIELD_CLEARED, set), Some((KEEP_VARIANT, None)));
 }
@@ -166,7 +169,10 @@ fn each_fact_keeps_its_own_column() {
 #[test]
 fn a_text_is_kept_as_it_is_and_a_blank_one_as_nothing() {
     let set = |value: Value| {
-        let (_, value) = kept(FIELD_SET, json!({"fieldId": CARD_VARIANT_FIELD, "value": value}))?;
+        let (_, value) = kept(
+            FIELD_SET,
+            json!({"fieldId": CARD_VARIANT_FIELD, "value": value}),
+        )?;
         value
     };
     assert_eq!(set(json!(" Holo\u{a0}")), some(" Holo\u{a0}"));
@@ -183,14 +189,21 @@ fn a_text_is_kept_as_it_is_and_a_blank_one_as_nothing() {
         let blueprint = kept(BLUEPRINT_ASSIGNED, json!({"blueprintId": none}));
         assert_eq!(blueprint, Some((KEEP_BLUEPRINT, None)));
     }
-    assert_eq!(kept(BLUEPRINT_ASSIGNED, json!({})), Some((KEEP_BLUEPRINT, None)));
+    assert_eq!(
+        kept(BLUEPRINT_ASSIGNED, json!({})),
+        Some((KEEP_BLUEPRINT, None))
+    );
     let missing = kept(FIELD_SET, json!({"fieldId": CARD_VARIANT_FIELD}));
     assert_eq!(missing, Some((KEEP_VARIANT, None)));
 }
 
 #[test]
 fn a_fact_of_another_field_or_type_is_passed_over() {
-    for field in [json!("fld_seed_rarity"), json!(null), json!([CARD_VARIANT_FIELD])] {
+    for field in [
+        json!("fld_seed_rarity"),
+        json!(null),
+        json!([CARD_VARIANT_FIELD]),
+    ] {
         for kind in [FIELD_SET, FIELD_CLEARED] {
             assert_eq!(kept(kind, json!({"fieldId": field, "value": "Rare"})), None);
             // Its stream is not read.
