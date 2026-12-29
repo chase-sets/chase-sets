@@ -45,11 +45,14 @@ fn the_pass_and_the_arithmetic_are_the_ones_ported() {
         query("listProviderListingSnapshots"),
         query("askEvidence"),
         query("latestProviderMarketCapture"),
+        lf(include_str!(
+            "../../../../../price-signals/domain/answer-coverage.ts"
+        )),
     ];
     assert_eq!(
         pinned.map(|text| (text.len(), fnv(&text))),
         [
-            (15262, 0x96f0_d202_51ca_2626),
+            (15786, 0x87fd_b699_ba86_aaa0),
             (4905, 0x3f58_8b80_5151_bc26),
             (11347, 0x18e3_d1ac_c8b2_f639),
             (4560, 0x78dd_f92d_0c09_e030),
@@ -57,11 +60,12 @@ fn the_pass_and_the_arithmetic_are_the_ones_ported() {
             (1986, 0xf6ea_1c94_5c7c_b23c),
             (7863, 0xa36a_1f44_8cd3_91c1),
             (1755, 0x190a_b304_86e9_4d71),
-            (2348, 0x73a9_4a34_977e_faa6),
+            (2385, 0xdc6b_802a_28fa_4ddf),
             (1547, 0xa228_13c2_3ee0_539e),
-            (2186, 0x21ab_baea_5c2d_df26),
+            (2233, 0x19bc_3ee3_f30c_1e63),
             (1168, 0x2451_54e1_3566_8a6c),
-            (1886, 0xbbea_363a_109d_369b),
+            (2099, 0x5316_3e25_9b8d_cbd4),
+            (565, 0xf686_282e_403b_5692),
         ],
         "the demand curve closer changed: revisit the port"
     );

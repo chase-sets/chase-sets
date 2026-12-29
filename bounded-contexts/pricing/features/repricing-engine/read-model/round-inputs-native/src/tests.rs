@@ -548,8 +548,14 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "market evidence",
             include_str!("../../../../price-signals/read-model/seller-market-evidence-queries.ts"),
-            9572,
-            0x8494_efd9_b19b_612f,
+            9838,
+            0x469b_c207_8bf6_d699,
+        ),
+        (
+            "answer coverage",
+            include_str!("../../../../price-signals/domain/answer-coverage.ts"),
+            565,
+            0xf686_282e_403b_5692,
         ),
         (
             "unit price",
