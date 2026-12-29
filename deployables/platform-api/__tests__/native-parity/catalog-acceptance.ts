@@ -24,6 +24,15 @@ const recordOf = (proposalId: string) => `ref_${sha256(proposalId).slice(0, 26)}
 const historyOf = (recordId: string) => `catalog.reference-record-${recordId}`;
 const line = { lorcana: record(1), magic: record(2) } as const;
 
+/** The product line of Magic: a game has one, and another part of the spec may have made it. */
+async function lineOfMagic({ databases }: Bench) {
+  const { rows } = await databases.on("typescript", "catalog").query<{ id: string }>(
+    `SELECT reference_record_id AS id FROM catalog_scope_records
+      WHERE product_domain = 'magic' AND scope_kind = 'product-line'`,
+  );
+  return rows[0]?.id ?? null;
+}
+
 /** Sets that were proposed, on both sides alike. Each has a name and a code that no other has. */
 let count = 0;
 async function propose({ databases }: Bench, name: string, more: Row = {}) {
@@ -156,12 +165,14 @@ export async function created(bench: Bench) {
   await bench.sync();
   await accept("a line that is a draft", 409, first, { create: {} });
   await publish(line.lorcana);
-  await author("another line", line.magic, "product-line", "magic-the-gathering");
-  await publish(line.magic);
+  const found = await lineOfMagic(bench);
+  const magicLine = found ?? line.magic;
+  if (!found) await author("another line", magicLine, "product-line", "magic-the-gathering");
+  await publish(magicLine);
   await bench.sync();
   const [series, foreign, draft] = [record(3), record(4), record(5)];
   await author("a series", series, "series", "chapters", { relationships: [isPartOf(line.lorcana)] });
-  await author("a series of another game", foreign, "series", "blocks two", { relationships: [isPartOf(line.magic)] });
+  await author("a series of another game", foreign, "series", "blocks two", { relationships: [isPartOf(magicLine)] });
   await author("a series that is a draft", draft, "series", "later", { relationships: [isPartOf(line.lorcana)] });
   for (const one of [series, foreign]) await publish(one);
   await bench.sync();
@@ -248,9 +259,9 @@ export async function created(bench: Bench) {
   // Who has the key the new one would get.
   const at = (parent: string) => ({ relationships: [isPartOf(parent)] });
   await author("a key of the same game", record(10), "set", "same-en", at(line.lorcana));
-  await author("a key of another game", record(11), "set", "other-en", at(line.magic));
+  await author("a key of another game", record(11), "set", "other-en", at(magicLine));
   await author("a key of no game", record(12), "expansion", "nobody-en");
-  await author("one key of two", record(13), "set", "both-en", at(line.magic));
+  await author("one key of two", record(13), "set", "both-en", at(magicLine));
   await author("the other key of two", record(14), "set", "lorcana-both-en", at(line.lorcana));
   await author("a key of a series", record(15), "series", "apart-en", at(line.lorcana));
   await bench.sync();
@@ -351,7 +362,7 @@ export async function repointed(bench: Bench) {
     typeKey: "set",
     key: "onto",
     name: "Onto",
-    relationships: [isPartOf(line.magic)],
+    relationships: [isPartOf((await lineOfMagic(bench)) ?? line.magic)],
   });
   // Units of providers that have a profile, which nothing else tells of.
   const [cards, prices] = ["scryfall:mtg:single-card:reference-data", "mtgjson:mtg:single-card:reference-data"];
