@@ -867,10 +867,13 @@ pub(crate) async fn create(
     let (created, created_receipt): (CreatedListing, _) = match created {
         Ok(created) => created,
         Err(error) => {
+            // The number is the stock's, and this form has no field for it.
+            let wrong_number = error.code() == Some("listing_certification_number_invalid");
             return match failed(error) {
                 Failed::SignIn => sign_in(&req),
                 Failed::Error(error) => Err(error),
                 Failed::Refused(message) => {
+                    let message = if wrong_number { p.unlisted_stock_certification_wrong().to_owned() } else { message };
                     refuse(&req, &viewer, &caller, draft, refused(message), sent_photos, StatusCode::UNPROCESSABLE_ENTITY).await
                 }
             };
@@ -881,7 +884,15 @@ pub(crate) async fn create(
         Intent::Publish if created.is_active() => (Some("publication_succeeded"), created_receipt),
         Intent::Publish => match caller.publish_listing(&created.id, created.fee_quote_fingerprint.as_deref()).await {
             Ok(receipt) => (Some("publication_succeeded"), receipt.or(created_receipt)),
-            Err(error) if error.code() == Some("listing_evidence_incomplete") => (Some("publication_blocked"), created_receipt),
+            // The listing's own page says what the draft still needs, with the form for each.
+            Err(error)
+                if matches!(
+                    error.code(),
+                    Some("listing_evidence_incomplete" | "listing_certification_number_required")
+                ) =>
+            {
+                (Some("publication_blocked"), created_receipt)
+            }
             Err(error) => {
                 return match failed(error) {
                     Failed::SignIn => sign_in(&req),
