@@ -238,11 +238,9 @@ export async function callers(bench: Bench) {
 }
 
 const eventAt = async ({ databases }: Bench, side: Side, stream: string, version: number) => {
-  const { rows } = await databases
-    .on(side, "inventory")
-    .query<{
-      id: string;
-    }>("SELECT event_id AS id FROM event_store_events WHERE stream_id = $1 AND stream_version = $2", [stream, version]);
+  const { rows } = await databases.on(side, "inventory").query<{
+    id: string;
+  }>("SELECT event_id AS id FROM event_store_events WHERE stream_id = $1 AND stream_version = $2", [stream, version]);
   return rows[0]?.id ?? "evt_none";
 };
 
@@ -251,12 +249,10 @@ async function pairReceipts({ compare, databases }: Bench, attempt: string) {
   const key = createHash("sha256").update(`${attempt}\n`).digest("hex");
   const [typescript, native] = await Promise.all(
     sides.map(async (side) => {
-      const { rows } = await databases
-        .on(side, "inventory")
-        .query<{
-          intent_hash: string;
-          result_hash: string;
-        }>("SELECT intent_hash, result_hash FROM inventory_mutation_attempts WHERE attempt_key = $1", [key]);
+      const { rows } = await databases.on(side, "inventory").query<{
+        intent_hash: string;
+        result_hash: string;
+      }>("SELECT intent_hash, result_hash FROM inventory_mutation_attempts WHERE attempt_key = $1", [key]);
       return rows[0];
     }),
   );
@@ -762,11 +758,9 @@ export async function races(bench: Bench) {
   const by = await Promise.all(
     mixed.map(async ({ text }) => {
       const { version } = JSON.parse(text) as Told;
-      const { rows } = await databases
-        .on("native", "inventory")
-        .query<{
-          delta: number;
-        }>("SELECT (payload ->> 'quantityDelta')::int AS delta FROM event_store_events WHERE stream_id = $1 AND stream_version = $2", [stockEvents(n), version]);
+      const { rows } = await databases.on("native", "inventory").query<{
+        delta: number;
+      }>("SELECT (payload ->> 'quantityDelta')::int AS delta FROM event_store_events WHERE stream_id = $1 AND stream_version = $2", [stockEvents(n), version]);
       return rows[0]!.delta;
     }),
   );
