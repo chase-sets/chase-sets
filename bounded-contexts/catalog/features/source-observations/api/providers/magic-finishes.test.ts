@@ -141,7 +141,7 @@ describe("Magic card finishes", () => {
   ])("shows a two-sided card by %s picture", async (_, card, url) => {
     for (const unitKey of [SCRYFALL_MTG_SINGLE_CARD_REFERENCE_DATA_UNIT_KEY, SCRYFALL_MTG_IMAGE_EVIDENCE_UNIT_KEY]) {
       const observations = await observe(unitKey, card);
-      const pictures = observations.map(({ normalized }) => (normalized as { imageUrls: string[] }).imageUrls);
+      const pictures = observations.map(({ normalized }) => (normalized as { imageUrls: readonly string[] }).imageUrls);
       expect(pictures).toEqual(observations.map(() => (url ? [url] : [])));
     }
   });
