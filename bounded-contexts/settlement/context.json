@@ -94,7 +94,7 @@
   "contextName": "settlement",
   "packageName": "@chase-sets/settlement",
   "localeCatalogs": ["contracts/localization/locales/en/settlement.ts"],
-  "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry", "payout-review-hold"],
+  "ownedNouns": ["wallet", "wallet-adjustment", "payout", "payout-readiness", "ledger-entry", "payout-review-hold", "support-hold-operator-release"],
   "streamPrefix": "settlement.",
   "apiBasePath": "/api/settlement",
   "slices": [
@@ -241,9 +241,13 @@
     {
       "sourceContextName": "settlement",
       "projectionName": "settlement-support-hold-release-projection",
-      "subscriptionVersion": 1,
+      "subscriptionVersion": 2,
       "filterToEventTypes": true,
-      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "eventTypes": [
+        "settlement.protection-coverage.settled.v1",
+        "settlement.support-hold-operator-release.recorded",
+        "settlement.wallet.ledger-entry-posted"
+      ],
       "order": 15,
       "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
     },
@@ -368,6 +372,7 @@
       "sourceContextNames": ["platform-operations", "payments", "settlement"],
       "ownedTables": [
         "settlement_support_hold_releases",
+        "settlement_support_hold_operator_releases",
         "settlement_support_hold_release_waits",
         "settlement_support_hold_release_facts"
       ],
@@ -564,6 +569,8 @@
       { "name": "settlement.list-prepaid-attention", "ownerSlice": "wallets" },
       { "name": "settlement.set-aside-kept-funding-fact", "ownerSlice": "wallets" },
       { "name": "settlement.return-kept-funding-facts", "ownerSlice": "wallets" },
+      { "name": "settlement.list-support-holds", "ownerSlice": "wallets" },
+      { "name": "settlement.release-support-hold", "ownerSlice": "wallets" },
       { "name": "settlement.request-payout", "ownerSlice": "payouts" },
       { "name": "settlement.refresh-readiness", "ownerSlice": "payout-readiness" },
       { "name": "settlement.create-payout-onboarding-link", "ownerSlice": "payout-readiness" }
@@ -984,6 +991,26 @@
         "tests": [
           "bounded-contexts/settlement/features/wallets/domain/payout-review-hold.test.ts",
           "bounded-contexts/settlement/features/wallets/api/payout-review-hold-route.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "settlement.support-hold-operator-release-snapshot",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/support-hold-operator-release-route.ts:POST /accounts/:accountId/support-holds/:supportRequestId/release"
+      ],
+      "visibleDestination": {
+        "routeId": "settlement-wallet-workbench",
+        "description": "The release returns the hold and the version it ended. The wallet workbench leaves that hold out of the list it draws next, without waiting for the release projection."
+      },
+      "proof": {
+        "authoritativeResponse": "release returns the outcome of the committed SupportHoldOperatorRelease aggregate command: released, or already-released when this version of the hold had been.",
+        "tests": [
+          "bounded-contexts/settlement/features/wallets/domain/support-hold-operator-release.test.ts",
+          "bounded-contexts/settlement/features/wallets/api/support-hold-operator-release-route.test.ts"
         ]
       }
     },
