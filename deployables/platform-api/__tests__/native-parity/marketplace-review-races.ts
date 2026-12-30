@@ -1,6 +1,7 @@
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { Bench } from "./bench";
+import { trap } from "./collections-failures";
 import type { Ask, AskOf } from "./compare";
 import { readable, type Answer } from "./compare";
 import { sides, type Side } from "./databases";
@@ -105,7 +106,7 @@ export async function heldUp(bench: Bench) {
         isShown ? answer() : { rating: 3, feedback: "Held up." },
       );
     for (const [name, hold, status] of [
-      ["behind somebody else", beside, 400],
+      ["behind somebody else", beside, 409],
       ...(isShown ? ([["that waits for a moment", row, 201]] as const) : []),
     ] as const)
       await held.blocking(
@@ -113,7 +114,8 @@ export async function heldUp(bench: Bench) {
         hold,
         async (release) => {
           const told = `${step} ${name}`;
-          const asked = status === 400 ? refused(bench, told, behind, ask()) : compare.same(told, status, ask());
+          const asked =
+            status === 409 ? refused(bench, told, behind, ask(), { status }) : compare.same(told, status, ask());
           await held.waiting(bench, context);
           await release();
           await asked;
@@ -198,10 +200,10 @@ export async function failures(bench: Bench) {
   const report = async () => change(bench, both(await shown(bench)), "report", "owner", complaint())("native");
   const attempt = "marketplace.mutation-attempt.completed";
   for (const [name, kind, make, refusedAs, missing] of [
-    ["a review", "marketplace.review.submitted", review, 400, [2, 0]],
-    ["a review with its attempt", attempt, review, 400, [2, 0]],
-    // What is not shown yet is shown by the worker.
-    ["a review that shows both", "marketplace.review.revealed", second, 400, [0, 0]],
+    ["a review", "marketplace.review.submitted", review, 500, [2, 0]],
+    ["a review with its attempt", attempt, review, 500, [2, 0]],
+    // It is stored, and what is not shown yet is shown by the worker.
+    ["a review that shows both", "marketplace.review.revealed", second, 201, [0, 0]],
     ["a report", "marketplace.report.submitted", report, 500, [2, 1]],
     ["the attempt of a report", attempt, report, 500, [1, 0]],
   ] as const satisfies readonly (readonly [string, string, () => Promise<Ask>, number, readonly [number, number]])[])
@@ -213,6 +215,16 @@ export async function failures(bench: Bench) {
       for (const stored of new Set([kind, attempt])) await moved(bench, name, stored);
       await align(bench);
     }
+  // A database that refuses to show them has stored the review all the same.
+  const ask = await second();
+  const [[, shows]] = strikes.deaths("marketplace.review.revealed");
+  const undo = await Promise.all(sides.map((side) => trap(bench.databases.on(side, context), true, shows)));
+  await compare.same("a review that cannot be shown", 201, ask);
+  for (const drop of undo) await drop();
+  await align(bench);
+  await again("a review that could not be shown", ask, 0);
+  const isLogged = bench.hosts.logs().includes("marketplace.review.not-revealed");
+  compare.note("the log of a review that could not be shown", isLogged ? null : "does not say so");
   const [[, inserted]] = strikes.deaths(attempt);
   for (const [name, make] of [
     ["a review", review],
@@ -252,13 +264,20 @@ export async function races(bench: Bench) {
       () => 2,
       true,
     );
+    const wanted = await ordered(bench);
+    await crowd(
+      "many reviews of one order",
+      [201, 400],
+      () => submit(bench, praise(wanted)),
+      (done) => (done === 1 ? 2 : -1),
+    );
     const mine = both(await reviewOf(bench, []));
     const theirs = both(await shown(bench));
     const update = () => change(bench, mine, "update", "stranger", { rating: 2 });
-    await crowd("many updates", [200, 400], update, (done) => done);
+    await crowd("many updates", [200, 409], update, (done) => done);
     await crowd(
       "one taken back many times",
-      [200, 400],
+      [200, 409],
       () => change(bench, mine, "withdraw", "stranger"),
       () => 1,
     );
@@ -271,7 +290,7 @@ export async function races(bench: Bench) {
       () => 2,
       true,
     );
-    await crowd("many replies", [201, 400], reply, (done) => (done === 1 ? 2 : -1));
+    await crowd("many replies", [201, 400, 409], reply, (done) => (done === 1 ? 2 : -1));
     const report = (body = complaint()) => change(bench, theirs, "report", "owner", body);
     await crowd("many reports", [201, 409], report, (done) => (done === 1 ? 2 : -1));
     await crowd(

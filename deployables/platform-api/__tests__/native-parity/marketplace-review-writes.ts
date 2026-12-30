@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, type CallerName } from "./callers";
 import type { Answers, Door } from "./compare";
 import type { Side } from "./databases";
 import { after } from "./freshness";
 import { oneReview } from "./marketplace-review-reads";
+import { broken, put } from "./marketplace-review-states";
 import {
   align,
   answer,
@@ -22,6 +24,7 @@ import {
   submit,
   thanks,
   unread,
+  type Ids,
 } from "./marketplace-review-told";
 import { review, reviewed, reviewedOrder, reviews } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
@@ -136,15 +139,15 @@ export async function refusals(bench: Bench) {
   const update = change(bench, both(review(reviews.unseen)), "update", "stranger", "null")("native");
   const half = JSON.stringify(praise(order)).replace("Packed", "\\ud800");
   for (const [name, ask, typescript] of [
-    ["the review null", submit(bench, "null"), 400],
+    ["the review null", submit(bench, "null"), 500],
     ["a review that is no JSON", submit(bench, "{"), 500],
     ["a review of nothing", submit(bench, ""), 500],
-    ["the update null", update, 400],
-    ["the reply null", { ...update, path: update.path.replace("/update", "/reply") }, 400],
+    ["the update null", update, 500],
+    ["the reply null", { ...update, path: update.path.replace("/update", "/reply") }, 500],
     ["an update that is no JSON", { ...update, body: "{" }, 500],
-    ["a review of an order with spaces in its name", submit(bench, praise("ord 1")), 400],
-    ["a review of an order with a long name", submit(bench, praise("o".repeat(1_025))), 400],
-    ["a review with half a letter", submit(bench, half), 400],
+    ["a review of an order with spaces in its name", submit(bench, praise("ord 1")), 500],
+    ["a review of an order with a long name", submit(bench, praise("o".repeat(1_025))), 500],
+    ["a review with half a letter", submit(bench, half), 500],
   ] as const) {
     const words = name.includes("order with") ? "What this is about has no name anything here has." : undefined;
     await unread(bench, name, ask, typescript, words);
@@ -152,6 +155,9 @@ export async function refusals(bench: Bench) {
   compare.note("what is refused", (await events(bench)) === before ? null : "is stored");
   await align(bench);
 }
+
+/** Hosts that do not know of each other give a review the same id. */
+const isOne = ({ typescript, native }: Ids) => typescript === native && native.startsWith("rev_");
 
 /** A review, the one of the other side, and what each may do with them. The first is written at `here`. */
 async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Door]) {
@@ -163,6 +169,7 @@ async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Doo
   const first = await storing(bench, name, 2, () => compare.same(name, 201, submit(bench, body), { door: here }));
   says(bench, name, first, { version: 1, status: "submitted" });
   const ids = idsOf(first);
+  compare.note(`the id of ${name}`, isOne(ids) ? null : `is ${ids.typescript} and ${ids.native}`);
   const isFirst = (name: string, { typescript, native }: Answers) => {
     const same = typescript.text === first.typescript.text && native.text === first.native.text;
     compare.note(name, same ? null : "is another one");
@@ -181,6 +188,8 @@ async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Doo
         const other = submit(bench, { ...body, ...more });
         await refused(bench, `the name of ${name}, with ${what}, ${door}`, "attempt_conflict", other, { door });
       }
+      // No page tells of the first one yet.
+      await refused(bench, `one more than ${name}, ${door}`, exists, submit(bench, praise(order)), { door });
     }
   });
 
@@ -291,10 +300,29 @@ async function reviewsOfAnOrder(bench: Bench, [here, there]: readonly [Door, Doo
 export async function written(bench: Bench) {
   const { compare } = bench;
   for (const pair of doors) await reviewsOfAnOrder(bench, pair);
-  // The request is what was sent, and the review has the order without what is around its name.
-  const spaced = submit(bench, praise(` ${await ordered(bench)}\n`));
+  // What is around a name is no part of it, also where an attempt was stored by what was sent.
+  const { attemptId, ...said } = praise(` ${await ordered(bench)}\n`, { subjectAccountId: `\t${owner} ` });
+  const spaced = submit(bench, { attemptId, ...said });
   await compare.same("a review of an order with spaces around it", 201, spaced);
-  await refused(bench, "the same with spaces around it", "history_incomplete", spaced);
+  const { feedback, orderId, rating, subjectAccountId } = said;
+  const canonical = JSON.stringify({ feedback, orderId, rating, subjectAccountId });
+  const asSent = put(
+    "recovery,canonicalRequestHash",
+    JSON.stringify(createHash("sha256").update(canonical).digest("hex")),
+  );
+  const again = (name: string) =>
+    storing(bench, name, 0, async () => {
+      for (const door of ["front", "back"] as const) {
+        await compare.same(`${name}, ${door}`, 201, spaced, { door });
+        const bare = { ...said, attemptId, orderId: orderId.trim(), subjectAccountId: owner };
+        const other = submit(bench, { ...said, attemptId, rating: 1 });
+        await refused(bench, `${name}, rated another, ${door}`, "attempt_conflict", other, { door });
+        if (name.startsWith("the same"))
+          await compare.same(`${name}, without, ${door}`, 201, submit(bench, bare), { door });
+      }
+    });
+  await again("the same with spaces around it");
+  await broken(bench, "marketplace.mutation-attempt.completed", asSent, () => again("one stored as it was sent"));
   for (const account of [owner, stranger]) {
     const rated = bench.at(`/accounts/${account}/review-summary`, "nobody");
     await compare.same(`what ${account} is rated after all that`, 200, rated);
@@ -331,9 +359,12 @@ export async function withdrawn(bench: Bench) {
     await again("after that is seen", "Only active reviews can be updated.");
     const reply = change(bench, ids, "reply", "owner", answer("Why?"));
     await refused(bench, "a reply to one taken back", "Withdrawn reviews cannot be replied to.", reply);
-    await storing(bench, `a new one, ${here}`, 2, () =>
+    const next = await storing(bench, `a new one, ${here}`, 2, () =>
       compare.same(`a new one, ${here}`, 201, submit(bench, praise(order)), { door: here }),
     );
+    const is = idsOf(next);
+    compare.note(`the id of a new one, ${here}`, isOne(is) && is.native !== ids.native ? null : `is ${is.native}`);
+    await refused(bench, `one after the new one, ${there}`, exists, submit(bench, praise(order)), { door: there });
     await bench.sync();
   }
 }

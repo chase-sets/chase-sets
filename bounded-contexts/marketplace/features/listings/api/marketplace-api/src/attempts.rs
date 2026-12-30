@@ -144,6 +144,8 @@ pub struct Attempt {
     fingerprint: String,
     /// The hash of what was asked for.
     request: String,
+    /// The hash of the same as it was sent, by which an earlier release may have stored it.
+    as_sent: Option<String>,
 }
 
 /// `hashMarketplaceRequest`
@@ -204,7 +206,16 @@ impl Attempt {
             target: target.to_owned(),
             fingerprint: fingerprint(account, kind.name, kind.of, target, id),
             request: hashed(&request(kind, asked)),
+            as_sent: None,
         })
+    }
+
+    /// Of a request whose names were sent with something around them.
+    pub fn sent_as(self, asked: &Value) -> Self {
+        Self {
+            as_sent: Some(hashed(&request(self.kind, asked))),
+            ..self
+        }
     }
 
     pub fn account(&self) -> &str {
@@ -277,7 +288,7 @@ impl Attempt {
             is_whole.then_some((done, as_asked.request))
         };
         let (done, request) = read().ok_or(Trouble::HistoryIncomplete)?;
-        if request != self.request {
+        if request != self.request && Some(request) != self.as_sent {
             return Err(Trouble::Reused);
         }
         Ok(done)
@@ -497,6 +508,22 @@ pub mod tests {
         assert_eq!(of(&attempt, &another), Err(Trouble::HistoryIncomplete));
         let another = stored("marketplace.review.submitted", 1, ACCOUNT, event.payload);
         assert_eq!(of(&attempt, &another), Err(Trouble::HistoryIncomplete));
+    }
+
+    /// The review itself has always been stored without what is around the names.
+    #[test]
+    fn an_attempt_stored_as_it_was_sent_is_still_the_same() {
+        let mut spaced = written("Fast.");
+        spaced["orderId"] = format!(" {ORDER}\n").into();
+        let earlier = Attempt::named(&SUBMIT, ACCOUNT, ORDER, NAMED, &spaced).unwrap();
+        let done = done(None, 1);
+        let event = stored(COMPLETED, 1, ACCOUNT, earlier.completed(&done));
+        let of = |attempt: Attempt| attempt.first(std::slice::from_ref(&event));
+        assert_eq!(of(submitting("Fast.").sent_as(&spaced)), Ok(done));
+        assert_eq!(of(submitting("Fast.")), Err(Trouble::Reused));
+        spaced["rating"] = 4.into();
+        let other = submitting("Fast.").sent_as(&spaced);
+        assert_eq!(of(other), Err(Trouble::Reused));
     }
 
     #[test]

@@ -338,7 +338,7 @@ export async function damaged(bench: Bench) {
   const caller: CallerName = "owner";
   const reply = change(bench, both(one), "reply", caller, answer());
   await move(2, 3);
-  await compare.alone("a reply to a review with a gap", "native", reply("native"), "front", 500);
+  await compare.same("a reply to a review with a gap", 500, reply);
   await move(3, 2);
   await compare.same("a reply to the review without the gap", 201, reply);
   await align(bench);
