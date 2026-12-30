@@ -31,6 +31,10 @@ const PAGES = [
   ["account-user", "/access/accounts/acc_1?tab=team&user=usr_2", "access-admin"],
   ["account-api", "/access/accounts/acc_1?tab=api-access", "access-admin"],
   ["account-audit", "/access/accounts/acc_1?tab=audit", "access-admin"],
+  ["account-photos-off", "/access/accounts/acc_staff", "access-admin"],
+  ["account-photos-on", "/access/accounts/acc_staff_on", "access-admin"],
+  ["account-photos-unlisted", "/access/accounts/acc_staff_unlisted", "access-admin"],
+  ["account-photos-unread", "/access/accounts/acc_staff_unread", "access-admin"],
 
   ["postage", "/commerce/postage-policies", "staff"],
   ["postage-policy", "/commerce/postage-policies?policy=opp_seed", "staff"],
@@ -337,10 +341,33 @@ async function review(browser, width, theme) {
 }
 
 /**
- * Publish refused without a script: the page is drawn again from its top, and the form is far down
+ * A change refused without a script: the page is drawn again from its top, and the form is far down
  * it, so the browser has to go to the refusal by itself.
  */
-async function refusedPublish(browser, width) {
+const REFUSED = [
+  {
+    name: "publish",
+    session: "staff",
+    path: "/catalog/catalog-items/cat_named_ready",
+    words: "blueprint must be active before publish",
+    async press(page) {
+      await page.getByRole("button", { name: "Publish", exact: true }).first().click();
+      const publish = page.getByRole("dialog").getByRole("button", { name: "Publish", exact: true });
+      await Promise.all([page.waitForURL("**/publish"), publish.click()]);
+    },
+  },
+  {
+    name: "photos",
+    session: "access-admin",
+    path: "/access/accounts/acc_staff_late",
+    words: "You signed in more than 15 minutes ago",
+    async press(page) {
+      await page.getByRole("button", { name: "Let them open photos" }).click();
+    },
+  },
+];
+
+async function refused(browser, width, { name, session, path, words, press }) {
   const phone = width < 600;
   const context = await browser.newContext({
     baseURL: origin,
@@ -353,25 +380,23 @@ async function refusedPublish(browser, width) {
   });
   await context.addCookies([
     { name: "chase_sets_color_mode", value: "light", url: origin },
-    { name: "chase_sets_session", value: "staff", url: origin },
+    { name: "chase_sets_session", value: session, url: origin },
   ]);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
-  await page.goto("/catalog/catalog-items/cat_named_untemplated");
-  await page.getByRole("button", { name: "Publish", exact: true }).first().click();
-  const publish = page.getByRole("dialog").getByRole("button", { name: "Publish", exact: true });
-  await Promise.all([page.waitForURL("**/publish"), publish.click()]);
-  const refusal = page.getByRole("alert").filter({ hasText: "the name buyers see" });
-  await expect(refusal, `the refused publish at ${width}`).toBeInViewport({ ratio: 1 });
-  const picture = fileURLToPath(new URL(`operator-page-refused-publish-light-${width}.png`, folder));
+  await page.goto(path);
+  await press(page);
+  const refusal = page.getByRole("alert").filter({ hasText: words });
+  await expect(refusal, `the refused ${name} at ${width}`).toBeInViewport({ ratio: 1 });
+  const picture = fileURLToPath(new URL(`operator-page-refused-${name}-light-${width}.png`, folder));
   await page.screenshot({ path: picture });
   await context.close();
-  console.log("Refused publish in view without a script:", width);
+  console.log("Refusal in view without a script:", name, width);
 }
 
 const browser = await chromium.launch();
 try {
-  for (const width of [390, 1280]) await refusedPublish(browser, width);
+  for (const width of [390, 1280]) for (const change of REFUSED) await refused(browser, width, change);
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
   // The narrowest phone, once: what stacks, and the bar at the bottom.
   await review(browser, NARROWEST, "dark");

@@ -30,6 +30,7 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as platformOperations } from "../../../index";
+import type { SupportRequestDeadlineSweepResult } from "../api/runtime";
 import {
   decideSupportRequest,
   evolveSupportRequest,
@@ -145,19 +146,26 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
           TO support_deadlines_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO support_deadlines_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO support_deadlines_target_writer;
-        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer`);
+        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO support_deadlines_target_writer;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON support_sweep_positions TO support_deadlines_target_writer`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO support_deadlines_lease_writer;
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO support_deadlines_lease_writer`);
   return { native, control, inc, otherControl, passwords };
 }
 
-/** The worker's own scheduled runner of the job, over this target and control plane. */
-function incumbent(target: PgTransactionalPool, control: PgTransactionalPool) {
+/** The worker's own scheduled runner of the job, over this target and control plane, which tells what it did. */
+function incumbent(
+  target: PgTransactionalPool,
+  control: PgTransactionalPool,
+  told: (result: SupportRequestDeadlineSweepResult) => void,
+) {
+  const log = (_: string, fields?: Readonly<Record<string, unknown>>) =>
+    told(fields?.result as SupportRequestDeadlineSweepResult);
   const runners = platformOperations.workerJobFactories.createPlatformOperationsSupportRequestDeadlineSweepRunners({
     services: { "platform-operations": platformOperations.createServices(createProjectionAwarePool(target), {}) },
     config: { supportRequestDeadlineSweepIntervalMs: intervalMs },
     controlPlane: createPostgresPlatformControlPlane(control),
-    logger: { info: () => {}, warn: () => {}, error: () => {} },
+    logger: { info: log, warn: log, error: () => {} },
   });
   expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
     { name: job, kind: "job", leaseName: undefined },
@@ -256,6 +264,10 @@ const schedules = (db: PgQueryable) =>
         FROM platform_scheduled_runners ORDER BY 1`,
   );
 
+/** Where each list goes on. */
+const places = (db: PgQueryable) =>
+  all(db, "SELECT sweep_name,after_at::text AS after_at,after_id FROM support_sweep_positions ORDER BY 1");
+
 type Facts = Record<string, unknown>;
 type ProbeInput = { interval?: number; wakes?: true };
 
@@ -296,7 +308,7 @@ async function withProbe(
         proc.stdout.setEncoding("utf8");
         proc.stdout.on("data", (chunk: string) => {
           result += chunk;
-          if (result.length > 64) proc.kill();
+          if (result.length > 1024) proc.kill();
         });
         const done = new Promise<boolean>((resolve) => {
           proc.once("error", () => resolve(false));
@@ -306,7 +318,7 @@ async function withProbe(
         proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, interval: intervalMs, ...input }));
         if (!(await done)) throw new Error("support request deadline sweep runner exited without receipt");
         const receipt: unknown = JSON.parse(result);
-        if (typeof receipt !== "string" || receipt.length > 48) throw new Error("invalid runner receipt");
+        if (typeof receipt !== "string" || receipt.length > 1000) throw new Error("invalid runner receipt");
         return receipt;
       };
       // An endpoint signed by an untrusted authority is refused before any session.
@@ -596,9 +608,13 @@ it.skipIf(!config)(
         }
       };
       const gone = () => onBoth("DELETE FROM support_request_pages");
+      /** What the incumbent's last pass told of itself. */
+      let swept: SupportRequestDeadlineSweepResult | undefined;
       const ts = async (db = inc, c = otherControl) => {
+        swept = undefined;
+        const runner = incumbent(db, c, (result) => (swept = result));
         try {
-          return `processed ${(await leased(c, "job:" + job, "support-deadlines-incumbent", () => incumbent(db, c).runOnce({} as never))).processed}`;
+          return `processed ${(await leased(c, "job:" + job, "support-deadlines-incumbent", () => runner.runOnce({} as never))).processed}`;
         } catch {
           return "failed";
         }
@@ -610,6 +626,7 @@ it.skipIf(!config)(
           expect(event).toMatchObject({ minted: true, one_time: true, stamped: true, recent: true });
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await counts(native)).toEqual(await counts(inc));
+        expect(await places(native)).toEqual(await places(inc));
         expect(await schedules(control)).toEqual(await schedules(otherControl));
       }
       // What the sweep appended since the last look.
@@ -675,6 +692,12 @@ it.skipIf(!config)(
           );
           expect(stamps.length).toBeLessThanOrEqual(1);
           note(tag, [receipt, await ts(), await news()].join(" | "));
+          // Both looked at the same cases and met an error in the same ones.
+          const [, listed] = /^ran (\d+) /u.exec(receipt) ?? [];
+          expect(swept?.examined, tag).toBe(listed === undefined ? undefined : Number(listed));
+          expect(swept?.failedSupportRequestIds ?? [], tag).toEqual(
+            Array.from(receipt.matchAll(/ (sup_\w+):/gu), ([, id]) => id),
+          );
           await parity();
         };
         const again = async (tag: string) => {
@@ -710,8 +733,8 @@ it.skipIf(!config)(
         await project();
         await again("c-amounts");
         await gone();
-        // An amount no rule reads stops the sweep where it stands, and so does
-        // a flow the page alone names.
+        // An amount no rule reads holds up no other case, nor does a flow the page
+        // alone names. A pass in which every case fails is not recorded as completed.
         await open("c_first");
         await open("c_unreadable", { lines: false });
         await stored("c_unreadable", fact("affected-line-items-recorded"), {
@@ -720,7 +743,9 @@ it.skipIf(!config)(
         await open("c_last");
         await project();
         await again("c-refused");
-        await onBoth("DELETE FROM support_request_pages WHERE support_request_id<>'sup_c_last'");
+        await gone();
+        await open("c_flow");
+        await project();
         await onBoth("UPDATE support_request_pages SET flow_type='other'");
         await again("c-unknown-flow");
         await onBoth("UPDATE support_request_pages SET flow_type=' product-damaged '");
@@ -784,7 +809,22 @@ it.skipIf(!config)(
         await delivered("g_closes_too", 240, 143);
         await delivered("g_disputed", 156, 142);
         await delivered("g_waits", 156, 96);
+        await delivered("g_declined", 156, 141);
+        await delivered("g_part", 156, 140);
         await project();
+        // Support decided two of them after their page was read.
+        for (const [id, outcome, refundAmount] of [
+          ["g_declined", "none", null],
+          ["g_part", "part", "4.00"],
+        ] as const)
+          await stored(id, fact("return-decided"), {
+            orderId: "ord_" + id,
+            outcome,
+            refundAmount,
+            reason: "Seen on the pictures",
+            decidedAt: ago(1),
+            decidedByAccountId: "acc_op",
+          });
         await act("g_disputed", {
           type: "DisputeReturnCondition",
           disputedAt: ago(1),
@@ -827,8 +867,7 @@ it.skipIf(!config)(
         await gone();
         console.info("i: a full list");
 
-        // The case moves between a sweep's read and its append. The native sweep
-        // ends there and serves the case on its next pass.
+        // The case moves between a sweep's read and its append. The next pass serves it.
         await open("j");
         await project();
         const raced = async (db: PgTransactionalPool, move: string, sweep: () => Promise<string>) => {
@@ -868,7 +907,7 @@ it.skipIf(!config)(
         console.info("j: a case that moved meanwhile");
 
         // The page group moves a page while an earlier list is served, so its case
-        // is no longer due when its turn comes.
+        // is not on its own list any more.
         await open("m_silent");
         await open("m_overdue", { status: "waiting-on-buyer" });
         await decided("m_close", 200);
@@ -1072,6 +1111,71 @@ it.skipIf(!config)(
         await gone();
         console.info("t and u: refunds of what was paid");
 
+        // Cases that are due and cannot move: pages without a stream, copied from one that has one. The first is
+        // due `head` hours before it, and the last two at its own microsecond.
+        const stick = (id: string, head: number) =>
+          onBoth(
+            `INSERT INTO support_request_pages SELECT (jsonb_populate_record(page,jsonb_build_object(
+                'support_request_id',page.support_request_id || '_' || lpad(n::text,3,'0'),'display_reference','',
+                'seller_response_due_at',page.seller_response_due_at-CASE WHEN n<99 THEN $2*interval '1 hour'+n*interval '1 microsecond' ELSE interval '0' END))).*
+              FROM support_request_pages page, generate_series(1,100) n WHERE page.support_request_id=$1`,
+            ["sup_" + id, head],
+          );
+        const stuck = {
+          v_silent: {},
+          v_reminded: { opened: 30, seller: 48 },
+          v_overdue: { status: "waiting-on-buyer", opened: 53, seller: 48 },
+        } as const;
+        for (const [id, given] of Object.entries(stuck)) {
+          await open(id, given);
+          await open(id + "_a", given);
+          await open(id + "_z", given);
+        }
+        await project();
+        const due = (id: string, micros: number) =>
+          onBoth(
+            "UPDATE support_request_pages SET seller_response_due_at=$2::timestamptz+$3*interval '1 microsecond' WHERE support_request_id=$1",
+            ["sup_" + id, ago(id.startsWith("v_reminded") ? -18 : 5), micros],
+          );
+        for (const id of Object.keys(stuck)) {
+          await due(id, 456);
+          await stick(id, 2);
+          // Of the page's end the next one has the same time, and another is a microsecond later.
+          await due(id + "_z", 456);
+          await due(id + "_a", 457);
+          await onBoth("DELETE FROM support_request_pages WHERE support_request_id=$1", ["sup_" + id]);
+        }
+        await again("v-stuck");
+        note("v-places", (await places(native)).map((place) => `${place.sweep_name} ${place.after_id}`).join("; "));
+        await again("v-behind");
+        await again("v-front");
+        // Nothing is behind the last place now, so the pass begins at the front.
+        await onBoth("DELETE FROM support_request_pages WHERE support_request_id !~ '_\\d{3}$'");
+        await again("v-front-again");
+        await gone();
+        await again("v-none");
+        note("v-no-places", String((await places(native)).length));
+        // A reminder whose time has not come takes no place of one whose time has.
+        await open("w_early", { opened: 10, seller: 48 });
+        await open("w_half", { opened: 60, seller: 100 });
+        await project();
+        await stick("w_early", 1);
+        await again("w-reminders");
+        await gone();
+        // A case whose events cannot be read holds up no other.
+        for (const id of ["x_gap", "x_moves"]) {
+          await open(id);
+          await stored(id, fact("response-recorded"), answered("waiting-on-seller"));
+          await stored(id, fact("response-recorded"), answered("waiting-on-seller"));
+        }
+        await project();
+        await onBoth("DELETE FROM event_store_events WHERE stream_id=$1 AND stream_version=2", [stream("x_gap")]);
+        await again("x-unreadable");
+        await onBoth("DELETE FROM support_request_pages WHERE support_request_id='sup_x_moves'");
+        await again("x-all-unreadable");
+        await gone();
+        console.info("v to x: longer lists than a pass");
+
         // A host given Platform Operations as a wake context notifies as the
         // incumbent does.
         await open("k");
@@ -1130,7 +1234,7 @@ it.skipIf(!config)(
   600_000,
 );
 
-// What the native sweep read as due, ran and changed; what the incumbent counted; what the native one appended.
+// What the native sweep read as due, was done with and changed, and the cases that failed; what the incumbent counted; what the native one appended.
 const RECEIPTS = [
   "a-contended=contended",
   "a-first=ran 0 0 0 | processed 0 | ",
@@ -1140,23 +1244,23 @@ const RECEIPTS = [
   "b-stale=ran 12 12 0 | processed 0 | ",
   "b-projected=ran 0 0 0 | processed 0 | ",
   "c-amounts=ran 4 4 4 | processed 4 | c_no_lines resolved return-for-refund 25.00; c_satisfied resolved return-for-refund 15.15; c_high_value escalated unsafe; c_below resolved return-for-refund 249.99",
-  "c-refused=item refused | failed | c_first resolved return-for-refund 15.15",
-  "c-unknown-flow=item refused | failed | ",
-  "c-mended=ran 1 1 1 | processed 1 | c_last resolved return-for-refund 15.15",
+  "c-refused=ran 3 2 2 sup_c_unreadable:case-unreadable | processed 2 | c_first resolved return-for-refund 15.15; c_last resolved return-for-refund 15.15",
+  "c-unknown-flow=ran 1 0 0 sup_c_flow:case-unreadable | failed | ",
+  "c-mended=ran 1 1 1 | processed 1 | c_flow resolved return-for-refund 15.15",
   "d-reminded=ran 3 3 3 | processed 3 | d_half response-reminder-emitted return-for-refund; d_half_support response-reminder-emitted support; d_review review-reminder-emitted",
   "d-stale=ran 3 3 0 | processed 0 | ",
   "d-projected=ran 0 0 0 | processed 0 | ",
   "e-overdue=ran 2 2 2 | processed 2 | e_open escalated overdue; e_buyer escalated overdue",
   "f-closed=ran 3 3 2 | processed 2 | f_closes closed; f_remedy_done closed",
   "f-projected=ran 0 0 0 | processed 0 | ",
-  "g-released=ran 4 4 3 | processed 3 | g_closes_too closed; g_releases return-refund-released; g_closes_too return-refund-released",
+  "g-released=ran 6 6 3 | processed 3 | g_closes_too closed; g_releases return-refund-released; g_closes_too return-refund-released",
   "g-projected=ran 0 0 0 | processed 0 | ",
   "h-moved=ran 5 5 2 | processed 2 | h_answered resolved return-for-refund 15.15; h_back escalated unsafe",
   "i-hundred=ran 100 100 100 | processed 100 | 100 events",
   "i-rest=ran 1 1 1 | processed 1 | i_101 escalated overdue",
-  "j-raced=database refused | failed | ",
+  "j-raced=ran 1 0 0 | processed 0 | ",
   "j-again=ran 1 1 1 | processed 1 | j resolved return-for-refund 15.15",
-  "m-left=ran 3 3 1 | processed 1 | m_silent resolved return-for-refund 15.15",
+  "m-left=ran 1 1 1 | processed 1 | m_silent resolved return-for-refund 15.15",
   "n-delivered=ran 4 4 4 | processed 4 | n_late return-delivered late; n_day return-delivered in time; n_in_time return-delivered in time; n_closed return-delivered in time",
   "n-stale=ran 4 4 0 | processed 0 | ",
   "n-projected=ran 0 0 0 | processed 0 | ",
@@ -1172,6 +1276,16 @@ const RECEIPTS = [
   "u-crashed-at-zero=ran 3 3 0 | processed 0 | ",
   "u-crashed=ran 3 3 0 | processed 0 | ",
   "u-known=ran 3 3 3 | processed 3 | u_unread resolved return-for-refund 19.36; u_order_stopped resolved return-for-refund 19.36; u_payment_stopped resolved return-for-refund 20.11",
+  "v-stuck=ran 300 300 0 | processed 0 | ",
+  "v-places=overdue-escalation sup_v_overdue_100; response-reminder sup_v_reminded_100; seller-silence sup_v_silent_100",
+  "v-behind=ran 6 6 6 | processed 6 | v_silent_z resolved return-for-refund 15.15; v_silent_a resolved return-for-refund 15.15; v_reminded_z response-reminder-emitted return-for-refund; v_reminded_a response-reminder-emitted return-for-refund; v_overdue_z escalated overdue; v_overdue_a escalated overdue",
+  "v-front=ran 300 300 0 | processed 0 | ",
+  "v-front-again=ran 300 300 0 | processed 0 | ",
+  "v-none=ran 0 0 0 | processed 0 | ",
+  "v-no-places=0",
+  "w-reminders=ran 1 1 1 | processed 1 | w_half response-reminder-emitted return-for-refund",
+  "x-unreadable=ran 2 1 1 sup_x_gap:case-unreadable | processed 1 | x_moves resolved return-for-refund 15.15",
+  "x-all-unreadable=ran 1 0 0 sup_x_gap:case-unreadable | failed | ",
   "k-woke=ran 1 1 1",
   "l-native=ran 1 1 1",
   "l-incumbent-waits=processed 0",

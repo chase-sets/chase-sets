@@ -8,7 +8,8 @@ use crate::{
     AFFECTED, CANCELLED, CLOSED, CORRECTION_REQUESTED, EFFECT_RECORDED, EFFECT_WAIVED, ESCALATED,
     EVENT_TYPES, EVIDENCE, OFFER_ACCEPTED, OFFER_DECLINED, OPENED, REMEDY_APPROVED,
     REMEDY_AUTHORIZED, REMEDY_COMPLETED, REMEDY_PROPOSED, RESOLVED, RESPONSE, RESPONSE_REMINDER,
-    RETRY_REQUESTED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, REVIEW_REMINDER, Stop,
+    RETRY_REQUESTED, RETURN_DECIDED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED,
+    REVIEW_REMINDER, Stop, gate_after,
 };
 use chase_sets_projection_runner::{Fact, js, time};
 use serde_json::{Value, json};
@@ -387,6 +388,7 @@ impl<'a> Case<'a> {
                 self.release_due = of("returnRefundReleaseDueAt");
             }
             RETURN_DISPUTED => self.gate = "return-condition-disputed",
+            RETURN_DECIDED => self.gate = gate_after(of("outcome")),
             RETURN_RELEASED => self.gate = "return-refund-released",
             REMEDY_PROPOSED => self.approval = of("workflow").unwrap_or(NULL).clone(),
             REMEDY_APPROVED | RETRY_REQUESTED | CORRECTION_REQUESTED => {
@@ -769,13 +771,6 @@ pub fn hours(opened: &str, due: &str) -> Result<i64, Stop> {
     Ok((millis(due)? - millis(opened)? + HOUR / 2).div_euclid(HOUR))
 }
 
-/// Whether `numerator` quarters of the way from `opened` to `due` have passed
-/// (`fractionalPointIso`, which drops the fraction of a millisecond).
-pub fn reached(opened: &str, due: &str, quarters: i64, now: &str) -> Result<bool, Stop> {
-    let (opened, due) = (millis(opened)?, millis(due)?);
-    Ok((opened * 4 + (due - opened) * quarters) / 4 <= millis(now)?)
-}
-
 fn millis(text: &str) -> Result<i64, Stop> {
     match time::parse(text) {
         time::Parsed::Ms(ms) => Ok(ms),
@@ -817,8 +812,8 @@ fn silence(
     basis: Option<&Basis>,
     now: &str,
 ) -> Result<Option<Event>, Halt> {
-    // The sweep reads the page's flow before it guards a case, so an unknown one
-    // ends the pass.
+    // The sweep reads the page's flow before it guards the decision, so an unknown
+    // one is an error and no refusal.
     let flow = flow_of(js::trim(flow)).ok_or(Stop::Poison)?;
     if !flow.resolves {
         return case.escalate(

@@ -12,7 +12,7 @@ chase-sets-settlement-clearance-window = { path = "../../../../bounded-contexts/
 chase-sets-settlement-payout-policy-windows = { path = "../../../../bounded-contexts/settlement/features/payouts/read-model/native-payout-policy-windows" }
 chase-sets-platform-public-rate-limit-window = { path = "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/read-model/native-rate-limit-window" }
 chase-sets-platform-support-deadline-window = { path = "../../../../bounded-contexts/platform-operations/features/support-requests/read-model/native-deadline-window" }
-corten = { git = "https://github.com/corten-run/corten", rev = "2f476bd75098bb8957d2354a78026ee7531370b4", package = "corten-run", default-features = false, features = ["json"] }
+corten = { git = "https://github.com/corten-run/corten", rev = "60b9ea013ff8eb736268950fcb4b6776ce5aeced", package = "corten-run", default-features = false, features = ["json"] }
 http-body-util = "0.1"
 serde_json = "=1.0.157"
 tokio = { version = "1", features = ["macros", "rt"] }
