@@ -6,7 +6,7 @@ use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Session, StoreError, Stored, Trace, append,
     read_stream,
 };
-use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
+use chase_sets_projection_runner::{event_store::payload_limit, js};
 use http::StatusCode;
 use serde_json::Value;
 
@@ -167,9 +167,10 @@ impl Maker {
         event: &NewEvent,
     ) -> Result<Vec<Stored>, Stop> {
         let bytes = js::stringify(&event.payload).len();
-        if bytes > PAYLOAD_LIMIT {
+        let limit = payload_limit(event.kind);
+        if bytes > limit {
             return Err(Stop::Refused(format!(
-                "Event payload is {bytes} bytes, which exceeds the {PAYLOAD_LIMIT} byte limit."
+                "Event payload is {bytes} bytes, which exceeds the {limit} byte limit."
             )));
         }
         let next = Append {
