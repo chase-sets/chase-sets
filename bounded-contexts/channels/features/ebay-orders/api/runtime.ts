@@ -6,6 +6,7 @@ import { EbayConnectionError } from "../../ebay-connection/domain/oauth";
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import { recordMappedChannelSale } from "../../reconciliation/api/sale-recorder";
 import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
+import type { CancelExternalChannelSale } from "@chase-sets/inventory/server";
 import { resolveInventoryItemSaleTarget } from "../../reconciliation/read-model/sale-target";
 import { reportTrackingWriteBack } from "../../outbound-sync/api/report-tracking-writeback";
 import {
@@ -25,7 +26,10 @@ import {
   moveEbayOrderLine,
   readEbaySalesStatus,
   readUnrecordedEbaySales,
+  readUntoldEbayCancellations,
   saveEbayOrders,
+  settleCancelledEbaySale,
+  type EbayOrderLineIdentity,
   type EbayOrderReadJob,
   type EbayOrderSale,
 } from "../read-model/store";
@@ -52,6 +56,7 @@ export function createEbayOrderRuntime(deps: {
   eventStore: Pick<PostgresEventStore, "appendToStreamInTransaction">;
   ebayConnection: Pick<EbayConnectionServices, "environment" | "withSellerSetupCredential">;
   channelSaleRecorder: ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
+  channelSaleCanceller: CancelExternalChannelSale;
   transport?: typeof fetch;
 }) {
   // The accepted order facts are stored before Inventory hears about the sale, and Inventory keeps one
@@ -88,10 +93,21 @@ export function createEbayOrderRuntime(deps: {
     );
   }
 
-  /** Records what is outstanding. One sale that fails never holds back the others. */
+  // Inventory hears of a cancellation once per sale, so a stop before the line is settled only repeats it.
+  async function cancel(job: EbayOrderReadJob, line: EbayOrderLineIdentity) {
+    await deps.channelSaleCanceller({
+      accountId: job.accountId,
+      saleKey: ebayOrderSaleKey(job.environment, job.bindingId, line),
+    });
+    await withPgTransaction(deps.db, (db) => settleCancelledEbaySale(db, job, line));
+  }
+
+  /** Records what is outstanding, then what was cancelled since. One sale that fails never holds back the others. */
   async function recordSales(job: EbayOrderReadJob, failures: unknown[]) {
     for (const sale of await readUnrecordedEbaySales(deps.db, job.connectionId))
       await record(job, sale).catch((error: unknown) => failures.push(error));
+    for (const line of await readUntoldEbayCancellations(deps.db, job.connectionId))
+      await cancel(job, line).catch((error: unknown) => failures.push(error));
   }
 
   async function read<T>(

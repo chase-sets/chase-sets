@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
-import type { RecordExternalChannelSale } from "@chase-sets/inventory/server";
+import type { CancelExternalChannelSale, RecordExternalChannelSale } from "@chase-sets/inventory/server";
 import { buildChannelConnectionProjectionHandlers } from "../../connections/read-model/projection";
 import { createEbaySellerSetupRuntime } from "../../ebay-connection/api/setup-runtime";
 import { context, fixture, owner } from "../../ebay-connection/tests/db-support";
@@ -108,11 +108,13 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
       sale: { ...command, appliedQuantity: command.requestedQuantity, refusedQuantity: 0 } as never,
     };
   });
+  const canceller = vi.fn<CancelExternalChannelSale>(async () => {});
   const service = createEbayOrderRuntime({
     db,
     eventStore: r.eventStore,
     ebayConnection: r.service,
     channelSaleRecorder: recorder,
+    channelSaleCanceller: canceller,
     transport,
   });
   return {
@@ -120,6 +122,7 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
     feed: r.feed,
     link,
     recorder,
+    canceller,
     sales,
     service,
     target,
@@ -593,6 +596,89 @@ describe("eBay sales", () => {
     await shop.later();
     await shop.service.readDueOrders();
     expect(await shop.attention()).toEqual([]);
+  });
+
+  describe("tells Inventory when eBay cancels", () => {
+    const cancelStatus = { cancelState: "CANCELED" };
+    async function shopWith(...orders: Order[]) {
+      const shop = await seller(orders);
+      return {
+        ...shop,
+        orders,
+        pass: async () => {
+          await shop.later();
+          await shop.service.readDueOrders();
+        },
+        told: () =>
+          shop.canceller.mock.calls.map(([{ accountId, saleKey }]) => [
+            accountId,
+            (JSON.parse(saleKey.orderLineIdentity) as string[])[1],
+          ]),
+      };
+    }
+
+    it("a recorded sale once, under the key it was recorded with, and never one it did not record", async () => {
+      const shop = await shopWith(sold("kept", 40), sold("gone", 30));
+      await shop.service.readDueOrders();
+      expect(shop.canceller).not.toHaveBeenCalled();
+      shop.orders[1] = { ...shop.orders[1]!, cancelStatus };
+      shop.orders.push(sold("never", 20, { cancelStatus }));
+      await shop.pass();
+      expect(shop.told()).toEqual([[owner, "gone"]]);
+      expect(shop.sales).toContain(JSON.stringify(shop.canceller.mock.calls[0]![0].saleKey));
+      await shop.pass();
+      expect(shop.canceller).toHaveBeenCalledOnce();
+    });
+
+    it("again after Inventory could not be reached, without holding back another sale or the next read", async () => {
+      const shop = await shopWith(sold("first", 40), sold("second", 30));
+      await shop.service.readDueOrders();
+      for (const index of [0, 1]) shop.orders[index] = { ...shop.orders[index]!, cancelStatus };
+      shop.canceller.mockRejectedValueOnce(new Error("inventory away"));
+      await shop.later();
+      await expect(shop.service.readDueOrders()).rejects.toThrow("inventory away");
+      expect(shop.told()).toEqual([
+        [owner, "first"],
+        [owner, "second"],
+      ]);
+      await shop.pass();
+      expect(shop.told().slice(2)).toEqual([[owner, "first"]]);
+      await shop.pass();
+      expect(shop.canceller).toHaveBeenCalledTimes(3);
+    });
+
+    it("after the sale, when it was cancelled while the sale was being recorded", async () => {
+      const shop = await shopWith(sold("quick", 30));
+      shop.recorder.mockRejectedValueOnce(new Error("stopped"));
+      await expect(shop.service.readDueOrders()).rejects.toThrow("stopped");
+      expect(await shop.lines()).toMatchObject([{ state: "recording", cancelled: false }]);
+      shop.orders[0] = { ...shop.orders[0]!, cancelStatus };
+      await shop.pass();
+      expect(await shop.lines()).toMatchObject([{ state: "recorded", cancelled: true }]);
+      expect(shop.told()).toEqual([[owner, "quick"]]);
+      expect(shop.recorder.mock.invocationCallOrder.at(-1)).toBeLessThan(shop.canceller.mock.invocationCallOrder[0]!);
+    });
+
+    it("even after the seller answered, but not about a sale cancelled before this was noted", async () => {
+      const shop = await shopWith(sold("before", 40), sold("answered", 30));
+      await shop.service.readDueOrders();
+      // An earlier release read this cancellation.
+      await shop.db.query("UPDATE channels_ebay_order_lines SET cancelled=true WHERE order_id='before'");
+      for (const index of [0, 1]) shop.orders[index] = { ...shop.orders[index]!, cancelStatus };
+      shop.canceller.mockRejectedValueOnce(new Error("inventory away"));
+      await shop.later();
+      await expect(shop.service.readDueOrders()).rejects.toThrow("inventory away");
+      await shop.service.answerOrder(shop.target, {
+        orderId: "answered",
+        lineItemId: "answered-line",
+        outcome: "handled",
+      });
+      await shop.pass();
+      expect(shop.told()).toEqual([
+        [owner, "answered"],
+        [owner, "answered"],
+      ]);
+    });
   });
 
   describe("when the buyer is refunded", () => {

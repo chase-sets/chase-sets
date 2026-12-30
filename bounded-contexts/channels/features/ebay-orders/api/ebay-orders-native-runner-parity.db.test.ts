@@ -31,7 +31,10 @@ import {
 } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import { module as channels } from "../../../index";
-import { createChannelsWorkerExternalChannelSaleRecorder } from "../../../support/runtime-support/worker-jobs";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+} from "../../../support/runtime-support/worker-jobs";
 import { buildChannelConnectionProjectionHandlers } from "../../connections/read-model/projection";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import type { ChannelOAuthTokenSet } from "../../credentials/domain/contracts";
@@ -244,6 +247,7 @@ function services({ channels: target, stock, terminals }: Side, host: Host = {})
   const environment = host.environment ?? "sandbox";
   return channels.createServices(createProjectionAwarePool(target), {
     channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(stock, terminals),
+    channelSaleCanceller: createChannelsWorkerExternalChannelSaleCanceller(stock, terminals),
     storageLocationAuthority: { resolve: async (input) => ({ ...input, revision: 1, status: "active" }) },
     ebayOAuthConfiguration:
       host.application === false ? null : parseEbayOAuthConfiguration(environment, id, secret, ruName, true),

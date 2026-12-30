@@ -3844,7 +3844,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock."
+              "value": "A TCGplayer or eBay sale counts once Chase Sets has read the order. If the whole order is cancelled there, its units count toward the listing's quantity again, unless you have set a new quantity since. Chase Sets doesn't change your stock, so add the units back if you still have them. The listing never offers more than you have in stock."
             }
           ]
         },

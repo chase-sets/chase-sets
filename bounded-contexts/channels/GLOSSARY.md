@@ -279,7 +279,9 @@ Action and never records a sale. Earlier orders stay history only.
 
 A first-seen cancelled order records nothing. A later read of an absorbed order
 that differs in its sale facts never rewrites the recorded sale: a cancellation
-contributes `tcgplayer-order-cancelled` without reversing Inventory. Once any
+contributes `tcgplayer-order-cancelled` without putting stock back. It also tells
+Inventory, once per recorded sale, so the units count toward their Listing's
+quantity again. Once any
 line of an order began recording, a read that shows other lines, such as an
 added line or a replaced product or SKU, records no sale for any line: it is a
 retried gap that contributes `tcgplayer-order-recording-refused`.
@@ -705,7 +707,8 @@ so a reconnected account does not count it again. Lines Channels cannot settle
 (`unmapped`, `refused`, `in-check`, or changed after recording) are **orders to
 check** until the seller answers them. A recorded line that is cancelled or
 refunded in full asks once what to do with its stock, and nothing is restocked by
-itself. A refund in part does not ask: eBay reports only its amount, and the buyer
+itself. A cancelled line also tells Inventory, so its units count toward their
+Listing's quantity again. A refund in part does not ask: eBay reports only its amount, and the buyer
 usually kept the card.
 
 ## eBay Seller Setup Selection

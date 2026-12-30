@@ -370,6 +370,8 @@ An indexed strict decoder joins the TCGplayer SKU component of active Links befo
 target validation. Connector gaps never write reconciliation findings or health.
 Order-scoped Channel Action contributions preserve other order, manual and health
 work. Backdated sales and cancellations stay open until the seller answers them.
+A cancellation leaves stock alone and tells Inventory once per recorded sale, for
+the quantity of the Listing it sold from.
 The connection page lists each open order with its items and the reason. The seller
 answers per order: `handled` leaves its stock to them, and `record` records a sale
 made while stock was being read. An answered issue does not open again, and an

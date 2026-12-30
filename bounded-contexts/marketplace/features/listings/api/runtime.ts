@@ -197,6 +197,7 @@ const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 12;
  * while keeping write-behind amplification to 1% of appended events.
  */
 const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
+type ReturnSoldQuantityCommand = Readonly<{ type: "ReturnSoldQuantity"; orderId: string; unlessSetSince?: true }>;
 /** What gives a Listing its quantity, unless the event says a sale used some of it up. */
 const LISTING_QUANTITY_SET_EVENTS = new Set([
   "marketplace.listing.created",
@@ -898,8 +899,13 @@ type MarketplaceListingCoreServices = Readonly<{
   sellListingQuantity: (
     sale: Readonly<{ listingId: string; orderId: string; units: number; soldAt?: string }>,
   ) => Promise<void>;
-  /** Puts back what `sellListingQuantity` took for this Order, once, with the fee terms the units had. */
-  returnListingQuantity: (sale: Readonly<{ listingId: string; orderId: string }>) => Promise<void>;
+  /**
+   * Puts back what `sellListingQuantity` took for this Order or channel sale, once, with the fee terms the units had.
+   * With `unlessSetSince`, nothing returns to a quantity the seller has set after the sale.
+   */
+  returnListingQuantity: (
+    sale: Readonly<{ listingId: string; orderId: string; unlessSetSince?: true }>,
+  ) => Promise<void>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -1258,7 +1264,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           type: "ReconcileInventoryCapacity";
           intent: "pause" | "recover" | "follow-stock";
         }>
-      | Readonly<{ type: "ReturnSoldQuantity"; orderId: string }>,
+      | ReturnSoldQuantityCommand,
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
     expectedListingVersion?: number,
@@ -1337,6 +1343,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
           const sold = uses.sold?.feeLocks ?? [];
           const { priceAmount } = listing.state;
           if (uses.returned || sold.length === 0 || !priceAmount) return listing.version;
+          if (command.unlessSetSince && uses.setSinceSold) return listing.version;
           listingEvents = decideMarketplaceListing(listing.state, {
             type: "ReturnListingQuantity",
             orderId: command.orderId,
@@ -1430,25 +1437,28 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   /**
-   * What this Order or channel sale has already taken from the Listing's typed quantity, whether it was put back, and
-   * when the quantity was last set.
+   * What this Order or channel sale has already taken from the Listing's typed quantity, whether it was put back, when
+   * the quantity was last set, and whether that was after the sale took its units.
    */
   async function readListingQuantityUses(listingStreamId: string, orderId: string) {
     const uses: Partial<Record<ListingQuantityUse["change"], ListingQuantityUse>> = {};
     let setAt: string | null = null;
+    let setSinceSold = false;
     for (const { eventType, payload, recordedAt } of await readCompleteStream(deps.eventStore, {
       streamId: listingStreamId,
     })) {
       const use = (payload as { quantityUse?: ListingQuantityUse } | null)?.quantityUse;
       if (use?.orderId === orderId) uses[use.change] = use;
-      if (!use && LISTING_QUANTITY_SET_EVENTS.has(eventType)) setAt = recordedAt;
+      if (use || !LISTING_QUANTITY_SET_EVENTS.has(eventType)) continue;
+      setAt = recordedAt;
+      setSinceSold = uses.sold !== undefined;
     }
-    return { ...uses, setAt };
+    return { ...uses, setAt, setSinceSold };
   }
 
   async function commitListingQuantityUse(
     listingId: string,
-    command: SellListingQuantityCommand | Readonly<{ type: "ReturnSoldQuantity"; orderId: string }>,
+    command: SellListingQuantityCommand | ReturnSoldQuantityCommand,
   ) {
     const { accountId } = (await repository.load(`marketplace.listing-${listingId}`)).state;
     if (!accountId) return;
@@ -3822,8 +3832,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     raiseListingsBesideListing,
     sellListingQuantity: ({ listingId, ...sale }) =>
       commitListingQuantityUse(listingId, { type: "SellListingQuantity", ...sale }),
-    returnListingQuantity: ({ listingId, orderId }) =>
-      commitListingQuantityUse(listingId, { type: "ReturnSoldQuantity", orderId }),
+    returnListingQuantity: ({ listingId, ...sale }) =>
+      commitListingQuantityUse(listingId, { type: "ReturnSoldQuantity", ...sale }),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "marketplace-listing-projection",

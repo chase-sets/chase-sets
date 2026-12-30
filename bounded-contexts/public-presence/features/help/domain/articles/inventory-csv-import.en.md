@@ -19,8 +19,8 @@ promiseTable:
   - claim: Committing an import can create inventory items and draft listings while preserving rejected rows for review, and publication stays a separate listing action.
     issues: ["#4358"]
     tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"]
-  - claim: A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships; added stock never raises it.
-    issues: ["#14580"]
+  - claim: A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships or a TCGplayer or eBay order is cancelled in full; added stock never raises it.
+    issues: ["#14580", "#14590"]
     tests: ["bounded-contexts/marketplace/features/listings/tests/inventory-capacity-recovery.db.test.ts"]
 ---
 
@@ -94,7 +94,7 @@ If you type a quantity, that is how many are for sale from then on:
 - If a Chase Sets order is cancelled before it ships, its units go back on sale.
 - Adding stock never raises the number. To sell more, open the listing and set a new quantity.
 
-A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock.
+A TCGplayer or eBay sale counts once Chase Sets has read the order. If the whole order is cancelled there, its units count toward the listing's quantity again, unless you have set a new quantity since. Chase Sets doesn't change your stock, so add the units back if you still have them. The listing never offers more than you have in stock.
 
 ## Import checklist
 

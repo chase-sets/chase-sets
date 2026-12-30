@@ -66,6 +66,7 @@ CSV import row formats and examples are documented in [Inventory CSV Import Exam
 - `InventoryItemAdjusted`
 - `inventory.item.offline-sale-recorded`
 - `inventory.external-channel-sale.recorded`
+- `inventory.external-channel-sale.cancelled`
 - `inventory.channel-stock-allocation.set`
 - `inventory.recovered-item.authenticity-review-required.v1`
 - `inventory.recovered-item.sellable.v1`
@@ -127,6 +128,8 @@ To replace a cost, post an adjustment with `quantityDelta: 0`, `reasonCode: "cor
 ## External Channel Sales
 
 Inventory records each provider-neutral external order-line key once in a permanent one-event stream. Notification and polling delivery replay the same immutable result. The sale record and any applied `inventory.item.adjusted` decrement commit atomically; active order holds are always protected and any refused quantity is preserved as a stable shortfall reference. When the caller knows which Listing the channel sold from, the decrement names it in `channelSale`, so Marketplace can take the applied units off that Listing's quantity. The Listing is no part of the sale's identity: a retry may name another, or none, and gets the same result.
+
+When the channel cancels the whole order, Channels tells Inventory, which records `inventory.external-channel-sale.cancelled` once per sale in a stream of its own: the sale's stream keeps its single event. The event names the Listing and the stock change, so Marketplace can give the units back to that Listing's quantity. A sale that was never recorded, took nothing out of stock or named no Listing gets no such event. Stock never changes: the seller decides whether the units are there.
 
 ## Recovered Returns
 

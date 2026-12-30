@@ -275,6 +275,7 @@ Notes:
 - The canonical event stream is the sole permanent uniqueness authority; notification and polling delivery replay the first committed result.
 - Inventory protects active order commitments, applies only currently available stock, and preserves any refused quantity as a stable shortfall reference.
 - Provider events, connection identity, paging state, and delivery path are never the durable sale identity.
+- A channel's cancellation is a separate fact beside the sale. It never changes the sale or puts stock back.
 
 ## Unit Price Amount
 

@@ -46,6 +46,7 @@ import type {
   IdentityFounderNumberClaimedPayload,
   InventoryHoldPlacedPayload,
   InventoryChannelStockAllocationSetPayload,
+  InventoryExternalChannelSaleCancelledPayload,
   InventoryExternalChannelSaleRecordedPayload,
   InventoryItemCreatedPayload,
   InventoryItemAdjustedPayload,
@@ -1060,6 +1061,10 @@ const aggregateTypeIdentity = {
   "inventory.external-channel-sale.recorded": true satisfies IsExactly<
     ChaseSetsEventPayloads["inventory.external-channel-sale.recorded"],
     InventoryExternalChannelSaleRecordedPayload
+  >,
+  "inventory.external-channel-sale.cancelled": true satisfies IsExactly<
+    ChaseSetsEventPayloads["inventory.external-channel-sale.cancelled"],
+    InventoryExternalChannelSaleCancelledPayload
   >,
   "inventory.channel-stock-allocation.set": true satisfies IsExactly<
     ChaseSetsEventPayloads["inventory.channel-stock-allocation.set"],

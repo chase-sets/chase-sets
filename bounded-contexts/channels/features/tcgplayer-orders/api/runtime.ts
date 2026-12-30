@@ -3,6 +3,7 @@ import { canaryPageClaim } from "../../outbound-sync/domain/ready-to-ship-canary
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { ChannelReconciliationRuntimeDependencies } from "../../reconciliation/domain/contracts";
 type RecordExternalChannelSale = ChannelReconciliationRuntimeDependencies["channelSaleRecorder"];
+import type { CancelExternalChannelSale } from "@chase-sets/inventory/server";
 import type { ConnectorTransportServices } from "../../connector-feed/api/transport";
 import type { ChannelSkuReadPort } from "../../connector-feed/domain/sku-reads";
 import { hashChannelDesiredState } from "../../listing-composition/domain/canonical";
@@ -25,6 +26,7 @@ import {
   type TcgplayerOrderObservation,
   type TcgplayerOrderRecord,
   type TcgplayerPullSummary,
+  type TcgplayerSaleLine,
 } from "../domain/contracts";
 import {
   absorbedLineFacts,
@@ -41,6 +43,7 @@ type Dependencies = Readonly<{
   db: PgTransactionalPool;
   readAdmittedConnectorInboundEvents: ConnectorTransportServices["readAdmittedConnectorInboundEvents"];
   channelSaleRecorder: RecordExternalChannelSale;
+  channelSaleCanceller: CancelExternalChannelSale;
   /** When Inventory last counted an item's stock; absent, every sale is taken out of it. */
   readStockCount?: ChannelSkuReadPort["stockCount"];
   backdatingAttentionAfterMs: () => Promise<number>;
@@ -340,6 +343,31 @@ async function readHistoryRule(
   };
 }
 
+/**
+ * What the order's reads say about its cancellation. `told`: a read that said so was interpreted before, which told
+ * Inventory about every sale begun by then. `started`: the lines any read began recording.
+ */
+async function readCancellation(db: PgQueryable, accountId: string, connectionId: string, orderNumber: string) {
+  const { rows } = await db.query<{
+    cancelled: boolean;
+    told: boolean;
+    started: readonly string[];
+    lines: readonly TcgplayerSaleLine[];
+  }>(
+    `SELECT record->'cancelled'='true'::jsonb AS cancelled,
+       line_outcomes @> '[{"reason":"tcgplayer-order-cancelled"}]' AS told,sale_started AS started,record->'lines' AS lines
+     FROM channel_order_observations WHERE account_id=$1 AND connection_id=$2 AND order_reference=$3
+       AND (record->'cancelled'='true'::jsonb OR sale_started<>'[]'::jsonb)`,
+    [accountId, connectionId, orderNumber],
+  );
+  return {
+    cancelled: rows.some((read) => read.cancelled),
+    told: rows.some((read) => read.told),
+    started: rows.flatMap(({ started, lines }) =>
+      lines.filter((line) => started.includes(JSON.stringify([line.productId, line.skuId]))),
+    ),
+  };
+}
 async function interpretOrder(
   deps: Dependencies,
   connectionId: string,
@@ -365,6 +393,14 @@ async function interpretOrder(
       ? []
       : [{ identity: "order", state: "gap", reason: "tcgplayer-order-identity-ambiguous", detail: null }];
   const absorbed = history ? (seller.record ? "sale" : history.absorbed) : null;
+  const cancellation = await readCancellation(deps.db, accountId, connectionId, order.orderNumber);
+  // Before anything says the read is done, so a stop in between only tells Inventory again.
+  if (order.cancelled && !cancellation.told)
+    for (const line of cancellation.started)
+      await deps.channelSaleCanceller({
+        accountId,
+        saleKey: tcgplayerSaleKey(accountId, connectionId, order.orderNumber, line),
+      });
   // A sale the seller just asked to record needs no second look for being late.
   const backdated = !seller.record && Date.parse(now) - Date.parse(order.soldAt) >= threshold;
   let recordedLines = history?.recorded.size ?? 0;
@@ -485,6 +521,8 @@ async function interpretOrder(
       outcomes.push({ identity, state: "gap", reason: "tcgplayer-order-recording-refused", detail: null });
       continue;
     }
+    // An earlier read of the order can be the last to finish, after the one that says it was cancelled.
+    if (cancellation.cancelled) await deps.channelSaleCanceller({ accountId, saleKey });
     await fenced(async (db) => {
       await db.query(
         `INSERT INTO channel_order_lines (connection_id,sale_key_fingerprint,facts_fingerprint,committed_sale,backdated)

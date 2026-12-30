@@ -11,6 +11,8 @@ import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-
 import { ebayCredentialMaintenancePolicy } from "../../features/ebay-connection/domain/credential-maintenance";
 import {
   createInventoryExternalChannelSaleRecorderForPool,
+  createInventoryExternalChannelSaleCancellationForPool,
+  type CancelExternalChannelSale,
   type RecordExternalChannelSale,
 } from "@chase-sets/inventory/server";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
@@ -325,6 +327,19 @@ export function createChannelsWorkerExternalChannelSaleRecorder(
 ): RecordExternalChannelSale {
   return async (command) =>
     createInventoryExternalChannelSaleRecorderForPool(
+      pool,
+      { ...accountScopedWorkerContext(command.accountId), tenantId: sellerInventoryTenantId },
+      consumerPool,
+    )(command);
+}
+
+/** Tells Inventory that a channel cancelled a sale the recorder above recorded, as the same writer. */
+export function createChannelsWorkerExternalChannelSaleCanceller(
+  pool: PgTransactionalPool,
+  consumerPool?: PgTransactionalPool,
+): CancelExternalChannelSale {
+  return async (command) =>
+    createInventoryExternalChannelSaleCancellationForPool(
       pool,
       { ...accountScopedWorkerContext(command.accountId), tenantId: sellerInventoryTenantId },
       consumerPool,

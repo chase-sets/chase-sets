@@ -679,6 +679,7 @@ describe("where an eBay order ships", () => {
       db: {} as never,
       eventStore: {} as never,
       channelSaleRecorder: vi.fn(),
+      channelSaleCanceller: vi.fn(),
       transport,
       ebayConnection: {
         environment: "sandbox",

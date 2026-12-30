@@ -32,7 +32,10 @@ import {
 import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as channels } from "../../../index";
-import { createChannelsWorkerExternalChannelSaleRecorder } from "../../../support/runtime-support/worker-jobs";
+import {
+  createChannelsWorkerExternalChannelSaleCanceller,
+  createChannelsWorkerExternalChannelSaleRecorder,
+} from "../../../support/runtime-support/worker-jobs";
 import { sellerInventoryTenantId } from "../../reconciliation/api/sale-recorder";
 import { admitConnectorInbound } from "../../connector-feed/read-model/inbound";
 import { canarySalePullId } from "../../outbound-sync/domain/ready-to-ship-canary";
@@ -199,6 +202,7 @@ function incumbent({ channels: target, control, stock, terminals }: Side) {
     services: {
       channels: channels.createServices(createProjectionAwarePool(target), {
         channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(stock, terminals),
+        channelSaleCanceller: createChannelsWorkerExternalChannelSaleCanceller(stock, terminals),
         channelSkuReads: createInventoryChannelSkuReadPort(() => inventory),
       }),
     },

@@ -1,30 +1,61 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { BcContextManifest } from "@chase-sets/bounded-context-module";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { buildChannelSaleQuantityReactionHandlers } from "./channel-sale-quantity-reaction";
+import {
+  buildChannelSaleQuantityReactionHandlers,
+  channelSaleQuantityReaction,
+} from "./channel-sale-quantity-reaction";
 
 const manifest = JSON.parse(
   readFileSync(new URL("../../../../context.json", import.meta.url), "utf8"),
 ) as BcContextManifest;
 const channelSale = { saleId: "inventory.external-channel-sale-v1-1", listingId: "lst_1" };
 
-function setup({ applied = true } = {}) {
+const cancelled = {
+  saleId: channelSale.saleId,
+  listingId: "lst_1",
+  inventoryItemId: "inv_1",
+  stockChange: { eventId: "evt_sold", globalPosition: "40" },
+};
+
+function setup({ applied = true, blockedFrom }: { applied?: boolean; blockedFrom?: string } = {}) {
   const calls: unknown[][] = [];
   const record =
     (name: string) =>
     async (...args: unknown[]) =>
       void calls.push([name, ...args]);
-  const query = vi.fn(async () => ({ rows: [{ applied }], rowCount: 1 }));
+  const query = vi.fn(async (sql: string, _values: unknown[]) => {
+    const blocked = sql.includes("deferred_event_count");
+    const row = {
+      projection_key: "",
+      stream_id: "",
+      first_blocked_global_position: blockedFrom,
+      first_blocked_stream_version: 1,
+      last_seen_global_position: blockedFrom,
+      deferred_event_count: 1,
+      state: "blocked",
+    };
+    return blocked ? { rows: blockedFrom ? [row] : [] } : { rows: [{ applied }], rowCount: 1 };
+  });
   const handlers = buildChannelSaleQuantityReactionHandlers({ query } as unknown as PgQueryable, {
     sellListingQuantity: record("sell"),
+    returnListingQuantity: record("return"),
     reconcileInventoryCapacity: record("reconcile") as never,
   });
   const event = (data: Record<string, unknown>) =>
     buildTransportEvent("inventory.item.adjusted", { itemId: "inv_1", ...data }, { id: "evt_1", streamId: "stream-1" });
   const apply = async (data: Record<string, unknown>) => handlers["inventory.item.adjusted"]!(event(data));
-  return { handlers, query, calls, apply, event };
+  const cancel = async () =>
+    handlers["inventory.external-channel-sale.cancelled"]!(
+      buildTransportEvent("inventory.external-channel-sale.cancelled", cancelled, {
+        id: "evt_2",
+        streamId: "stream-2",
+      }),
+    );
+  return { handlers, query, calls, apply, cancel, event };
 }
 
 describe("channel sale quantity reaction", () => {
@@ -66,12 +97,56 @@ describe("channel sale quantity reaction", () => {
     expect(calls).toEqual([]);
   });
 
-  it("reads stock changes under a checkpoint of its own", () => {
-    const named = (manifest.eventReactions ?? []).filter(
-      ({ reactionName }) => reactionName === "marketplace-channel-sale-quantity-reaction",
+  it("gives a cancelled sale's units back, unless the seller has set the quantity since", async () => {
+    const { cancel, calls } = setup({ blockedFrom: "41" });
+    await cancel();
+    expect(calls).toEqual([
+      ["return", { listingId: "lst_1", orderId: channelSale.saleId, unlessSetSince: true }],
+      ["reconcile", "inv_1"],
+    ]);
+  });
+
+  it("blocks a cancellation alone while the sale before it is blocked, instead of holding every seller's", async () => {
+    const { cancel, calls, query } = setup({ blockedFrom: "40" });
+    const refused = await cancel().then(
+      () => null,
+      (error: unknown) => error,
     );
-    expect(named.map(({ sourceContextName, eventTypes }) => [sourceContextName, eventTypes])).toEqual([
-      ["inventory", Object.keys(setup().handlers)],
+    expect(refused).toMatchObject({ message: expect.stringContaining("inventory.item-inv_1 is blocked") });
+    expect(isTransientProjectionError(refused)).toBe(false);
+    expect(query.mock.calls[0]![1]).toEqual([
+      "marketplace-channel-sale-quantity-reaction:inventory:v2",
+      "inventory.item-inv_1",
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  it("waits with a cancellation while the item's stock is rebuilt", async () => {
+    const { cancel, calls } = setup({ applied: false });
+    const waits = await cancel().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(isTransientProjectionError(waits)).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("reads stock changes and cancellations under a checkpoint of its own", () => {
+    const named = (manifest.eventReactions ?? []).filter(
+      ({ reactionName }) => reactionName === channelSaleQuantityReaction.projectionName,
+    );
+    expect(
+      named.map(({ sourceContextName, subscriptionVersion, eventTypes }) => ({
+        sourceContextName,
+        subscriptionVersion,
+        eventTypes,
+      })),
+    ).toEqual([
+      {
+        sourceContextName: channelSaleQuantityReaction.sourceContextName,
+        subscriptionVersion: channelSaleQuantityReaction.subscriptionVersion,
+        eventTypes: Object.keys(setup().handlers),
+      },
     ]);
   });
 });

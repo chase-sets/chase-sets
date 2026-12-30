@@ -559,6 +559,109 @@ describeDb("inventory capacity recovery through stored events and projections", 
       expect(await f.shown()).toEqual(["active", null, 5, 5]);
     });
 
+    it("gives a cancelled channel sale's units back once, and offers no more than is in stock", async () => {
+      const f = await selling(3);
+      await f.create("lst_typed", 3);
+      const { feeLocks } = await f.listings.loadListingState("lst_typed");
+      const sale = await f.sellOnChannel("sale_a", "lst_typed", 2);
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      const back = await sale.cancel();
+      expect(await f.shown()).toEqual(["active", null, 3, 1]);
+      expect((await f.listings.loadListingState("lst_typed")).feeLocks).toEqual(feeLocks);
+      const returned = await f.count();
+      await Promise.all([back.again(), sale.again()]);
+      await f.replay();
+      expect(await f.count()).toBe(returned);
+      await f.adjust(3);
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+    });
+
+    it("puts a sold-out Listing back on sale once the seller has the cancelled units in stock again", async () => {
+      const f = await selling(1);
+      await f.create("lst_typed", 1);
+      const sale = await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      await sale.cancel();
+      expect(await f.shown()).toEqual(["paused", "inventory-capacity", 1, 0]);
+      await f.adjust(1);
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+    });
+
+    it("gives back only the cancelled units the Listings beside it leave", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const sale = await f.sellOnChannel("sale_a", "lst_typed", 2);
+      await f.create("lst_other", 1);
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 1, 1],
+        ["active", null, 1, 1],
+      ]);
+      await sale.cancel();
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 1, 1],
+      ]);
+      // The unit that did not fit is not kept for later.
+      await f.adjust(5);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("gives nothing back to a quantity the seller set after the sale", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const sale = await f.sellOnChannel("sale_a", "lst_typed", 2);
+      const later = await f.sellOnChannel("sale_b", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      await f.setQuantity(2);
+      const afterSet = await f.sellOnChannel("sale_c", "lst_typed", 1, new Date(Date.now() + 60_000).toISOString());
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      const before = await f.count();
+      await sale.cancel();
+      await later.cancel();
+      expect(await f.count()).toBe(before);
+      // A sale made since is still part of the quantity that was set.
+      await afterSet.cancel();
+      expect(await f.shown()).toEqual(["active", null, 2, 1]);
+    });
+
+    it("leaves a Listing alone when the cancelled sale took nothing from it", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const early = await f.sellOnChannel("sale_early", "lst_typed", 1, new Date(Date.now() - 300_000).toISOString());
+      await f.create("lst_all", null);
+      const all = await f.sellOnChannel("sale_all", "lst_all", 1);
+      const before = await f.count();
+      await early.cancel();
+      await all.cancel();
+      expect(await f.count()).toBe(before);
+    });
+
+    it("takes nothing the seller took off sale back on when a channel cancels", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 1);
+      const paused = await f.sellOnChannel("sale_a", "lst_typed", 1);
+      await f.listings.pauseListing(
+        listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
+        context,
+      );
+      await f.project();
+      await paused.cancel();
+      expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+      await f.reconcile();
+      expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+
+      await f.create("lst_withdrawn", 2);
+      const withdrawn = await f.sellOnChannel("sale_b", "lst_withdrawn", 1);
+      await f.listings.withdrawListing(
+        listingTestCommand("listing.withdraw", { accountId: "acc_seller", listingId: "lst_withdrawn" }),
+        context,
+      );
+      const before = await f.count();
+      await withdrawn.cancel();
+      expect(await f.count()).toBe(before);
+      expect((await f.listings.loadListingState("lst_withdrawn")).status).toBe("withdrawn");
+    });
+
     it("keeps a seller's pause when a channel sells the last units", async () => {
       const f = await selling(5);
       await f.create("lst_typed", 1);
@@ -1257,6 +1360,34 @@ async function fixture(pool: PgTransactionalPool, total: number) {
         again: async () => {
           await channelSales["inventory.item.adjusted"]!(event);
           await project();
+        },
+        /** The channel cancelled the order. Stock stays as it is until the seller changes it. */
+        cancel: async () => {
+          const type = "inventory.external-channel-sale.cancelled";
+          const [stored] = await store.appendToStream({
+            streamId: `inventory.external-channel-sale-cancellation-v1-${saleId}`,
+            expectedVersion: "no_stream",
+            context,
+            events: [
+              {
+                eventType: type,
+                payload: {
+                  eventVersion: 1,
+                  saleId,
+                  accountId: "acc_seller",
+                  inventoryItemId: "inv_shared",
+                  listingId,
+                  stockChange: { eventId: String(event.id), globalPosition: String(event.globalPosition) },
+                },
+              },
+            ],
+          });
+          const again = async () => {
+            await channelSales[type]!(toTransportEvent(stored!));
+            await project();
+          };
+          await again();
+          return { again };
         },
       };
     },
