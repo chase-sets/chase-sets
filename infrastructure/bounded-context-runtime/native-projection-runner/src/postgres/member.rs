@@ -4,7 +4,7 @@
 //! host that serves them all; only a projection's own handler and the thin entry
 //! points are compiled per projection.
 use super::{Error, Handler, Projection, Terminals, steps::Steps};
-use crate::{Fact, Replay, recovery::Reset};
+use crate::{Cascades, Fact, Replay, recovery::Reset};
 use std::{future::Future, pin::Pin};
 
 /// A future built where it is returned. An async body is otherwise compiled in
@@ -14,6 +14,7 @@ pub(super) type Boxed<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + '
 /// A projection's handlers behind a vtable.
 trait Handles {
     fn apply<'a>(&'a self, handler: &'a mut Handler<'_>, event: &'a Fact) -> Boxed<'a, ()>;
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool;
     fn after_rollback<'a>(&'a self, steps: &'a mut Steps<'_>, event: &'a Fact) -> Boxed<'a, ()>;
     fn reset<'a>(&'a self, handler: &'a mut Handler<'_>) -> Boxed<'a, ()>;
 }
@@ -21,6 +22,9 @@ trait Handles {
 impl<P: Projection> Handles for P {
     fn apply<'a>(&'a self, handler: &'a mut Handler<'_>, event: &'a Fact) -> Boxed<'a, ()> {
         Box::pin(Projection::apply(self, handler, event))
+    }
+    fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        Projection::leaves(self, event, next)
     }
     fn after_rollback<'a>(&'a self, steps: &'a mut Steps<'_>, event: &'a Fact) -> Boxed<'a, ()> {
         Box::pin(Projection::after_rollback(self, steps, event))
@@ -59,6 +63,15 @@ impl<'a> Member<'a> {
 
     pub(super) async fn apply(&self, handler: &mut Handler<'_>, event: &Fact) -> Result<(), Error> {
         self.handlers.apply(handler, event).await
+    }
+
+    /// Whether the event's handler may leave work to the next (`Projection::leaves`),
+    /// which would skip an append or a cascade's cursor.
+    pub(super) fn leaves(&self, event: &Fact, next: &Fact) -> bool {
+        !self.reaction
+            && !self.signals
+            && matches!(self.replay.cascades, Cascades::Disabled)
+            && self.handlers.leaves(event, next)
     }
 
     /// What the event's handler deferred (`Projection::after_rollback`).
