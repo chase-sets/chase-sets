@@ -104,10 +104,10 @@ last one.
 
 A job without open units, because none were written or because one ended and left it no outcome, is
 looked at by itself. What its scope selects now and has no outcome yet becomes units of it, and once
-that is nothing the job completes. One that was just asked for may still be getting its units, so
-unless it says that it has none, it is left alone until it is five minutes old. A job for one unit of
-a provider that goes by the active version takes only what the version it was queued with maps. The
-state of a scope is told of imports only.
+that is nothing the job completes. One that somebody has claimed is left alone. One that was just
+asked for may still be getting its units, so unless it says that it has none, it is left alone until
+it is five minutes old. A job for one unit of a provider that goes by the active version takes only
+what the version it was queued with maps. The state of a scope is told of imports only.
 
 The lane takes a unit before it takes an import.
 
