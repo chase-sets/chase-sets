@@ -29,7 +29,7 @@
   ],
   "consumers": {
     "src/caller.rs": "2716426de2e68c4427e327ee649adf990f144b76416e1c0c443751d29ced05ae",
-    "src/config.rs": "776545b71c40915f3b7c7325d236d18854ecbf72f356f0868a3f40aaba424d25",
+    "src/config.rs": "f7f0e0ed81c6f1c1da6561b88df8c10f738df970e12359a12534383f911540aa",
     "src/errors.rs": "af0c35f7708fc886f8dc0b0a51da7287074da7bc579f14fb855955b418fc396a",
     "src/files.rs": "7722fc95579c8b13c1187b41db3a7aa3e93422db72b5b8bbb59eea60ae9f9387",
     "src/incumbent_tests.rs": "6f3bc83a08872267f0627182ff4a10fd55f255225710c183218ba96ee7c6e2cc",
