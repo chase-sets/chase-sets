@@ -3,7 +3,9 @@ use super::{BATCH, STREAMS, TRIES, Turn, at, versions};
 use crate::candidates::{
     MATCHED, Row, STREAM,
     matching::{Mapping, Units, candidates},
-    plan::{Evidence, Import, Linked, Loaded, Plan, Refresh, Stop, Write, reason, scope_of},
+    plan::{
+        Evidence, Import, Linked, Loaded, Plan, Refresh, Stop, Write, reason, scope_of, without,
+    },
     stored::{Candidate, observation},
 };
 use crate::record;
@@ -87,10 +89,10 @@ pub(super) async fn persist(
 ) -> Result<Option<String>, Halt> {
     turn.pace.may_go_on(claim)?;
     let mut tries = 0;
-    let plan = loop {
+    let (plan, left_out) = loop {
         tries += 1;
         let done = match prepare(claim, rows).await {
-            Ok(plan) => write(claim, turn, &plan).await.map(|()| plan),
+            Ok(of) => write(claim, turn, &of.0).await.map(|()| of),
             Err(halt) => Err(halt),
         };
         match done {
@@ -100,21 +102,28 @@ pub(super) async fn persist(
         }
     };
     let linked = link(claim, turn, &plan.refreshes).await?;
-    Ok(reason(plan.changed, linked, plan.pending))
+    let reviewed = reason(plan.changed, linked, plan.pending);
+    let told: Vec<String> = [left_out, reviewed].into_iter().flatten().collect();
+    Ok((!told.is_empty()).then(|| told.join(" ")))
 }
 
-/// Reads all that decides what becomes of the candidates.
-async fn prepare(claim: &mut Claim<'_, '_>, recorded: &[Row]) -> Result<Plan, Halt> {
+/// Reads all that decides what becomes of the candidates, and says what was recorded and is in none.
+async fn prepare(
+    claim: &mut Claim<'_, '_>,
+    recorded: &[Row],
+) -> Result<(Plan, Option<String>), Halt> {
     let at = now()?;
     let own: Vec<&Row> = recorded.iter().collect();
     let (units, mappings) = places(claim, &own).await?;
-    let first = candidates(&own, &units, &mappings, &at);
+    let (first, unplaced) = candidates(&own, &units, &mappings, &at);
+    let imported: HashSet<&str> = own.iter().map(|row| row.id.as_str()).collect();
+    let left_out = without(imported.len(), &unplaced);
     let scopes: HashSet<String> = first
         .iter()
         .map(|one| scope_of(&one.snapshot).to_owned())
         .collect();
     if scopes.is_empty() {
-        return Ok(Plan::default());
+        return Ok((Plan::default(), left_out));
     }
     let mut loaded = Loaded::default();
     let mut wanted: BTreeSet<String> = scoped(claim, &scopes).await?.into_iter().collect();
@@ -125,7 +134,7 @@ async fn prepare(claim: &mut Claim<'_, '_>, recorded: &[Row]) -> Result<Plan, Ha
         all.extend(recorded.iter().map(|row| (row.id.clone(), row.clone())));
         let of: Vec<&Row> = all.values().collect();
         let (units, mappings) = places(claim, &of).await?;
-        let batch = candidates(&of, &units, &mappings, &at);
+        let (batch, _) = candidates(&of, &units, &mappings, &at);
         if !batch
             .iter()
             .all(|one| scopes.contains(scope_of(&one.snapshot)))
@@ -149,7 +158,7 @@ async fn prepare(claim: &mut Claim<'_, '_>, recorded: &[Row]) -> Result<Plan, Ha
             now: &at,
         };
         match import.plan(batch.clone()) {
-            Ok(plan) => return Ok(plan),
+            Ok(plan) => return Ok((plan, left_out)),
             Err(Stop::Refused(words)) => return Err(Halt::Fail(words)),
             Err(Stop::Unread(asked)) => {
                 let read = seen(claim, asked).await?;

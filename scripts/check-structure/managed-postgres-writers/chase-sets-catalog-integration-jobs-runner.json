@@ -5,10 +5,10 @@
   "consumers": {
     "examples/catalog_integration_jobs_runner_parity.rs": "efd9913fda6a2f382022501b304c80002bdcfda1cde4cf5abf74273d6d1a3dac",
     "src/candidates.rs": "4dae227834e0be3f08d640930e77e98642a91c8546e4386a328b8c18bd910d67",
-    "src/candidates/matching.rs": "03eeccf905f9d508cc5b1d4b6521182a29ff923dc10958bf831c39f44300d574",
-    "src/candidates/plan.rs": "4fd8e5453a7ecec72d2cb14ef36ae717ade266714fe88f2ee345fa4a8581d161",
+    "src/candidates/matching.rs": "7fc6e888a0ab8997ab05be07b48288e12ce058e2f842eede6ec651b2126abf9a",
+    "src/candidates/plan.rs": "59c7c149f5aa464950f06c9f47d3595836f1ffab60acd9ca53719e290fac2a03",
     "src/candidates/stored.rs": "f1ab8298c35e47149fd6ea6b1355b1d5846b91cd28aa42c88de7a4d99adcfb75",
-    "src/candidates/tests.rs": "956f9a3cf99ffb124b55b4bc43adc67e91318ef0895abb486145e0d79bf16802",
+    "src/candidates/tests.rs": "e720a1c4980db3b9378e43340fc7ac36c49134ebf0cdabe1703a5670d1c60115",
     "src/job.rs": "c19dc36727d9d3209d7796c339caf583beaae9905249a9125171b86bd616e96f",
     "src/json.rs": "c6b0f2a9f7266fed7809b618fcbd6f0c0ea510e1ed9bc3c5b8171033f9e8be8c",
     "src/lib.rs": "eec4b672e5d8046c975cfdcdec1ccd51e980ac77e472e2ac6fdbbecafdb32c78",
@@ -17,7 +17,7 @@
     "src/normalize.rs": "0d415d545b3ee232e67912ca9ee6493d8dd0d21fa6c37a532e2f8422104df81e",
     "src/normalize/tests.rs": "db5a34adfcc42633c28906201fec27b553ba1169624b0ec776c5a65d28561dd7",
     "src/postgres.rs": "b1c5ea9fbd073c6f70cfad7e1b77b000150591494382176043e4d11cf5a04d6e",
-    "src/postgres/candidates.rs": "197e526dba1afba53e7dcac12949fdfcc3b16b9336b0ae4f251643e4d69dcf8f",
+    "src/postgres/candidates.rs": "009d600c51bb6564b76ce4cc6abc7838faae0c327da5880766f2e6211d54706d",
     "src/postgres/cards.rs": "d88db7ce74538197eee07ddaa4a29f3dfe03ccd8fb26879cbdc725d8df9034a6",
     "src/profile.rs": "69d2d4d0bb319a2b6abc1525728de6c2e0015e23b214050ec92db7c4e34f62a4",
     "src/record.rs": "959828588ff1aa6e8ed0a36a04cdb28a624de49fe5ba1bf724a125296d09f51f",
@@ -33,6 +33,6 @@
     "src/tcgdex/variants.rs": "21eafd7902b9a71e1f81a535fdbde58ec4a4a2586697f7a02cadb07d498406cc",
     "src/tests.rs": "3664dbd7deaca4a341228f3b5b70cff350eb70040956b8410003181c6cf582cf",
     "src/tests/jobs.rs": "8e6166ab124888e9f403f4f83e7aa2e97945ea478f5af1710d2aa87ba92d64fa",
-    "src/tests/text.rs": "8f6c74a7644932c476fa74ace2ca7f38c8dbdda61e0db84b6e6deb901c685b53"
+    "src/tests/text.rs": "263caeab8d5b7230f6e4d105c71a7557a93bfe2444281909bc0e285a174f9887"
   }
 }

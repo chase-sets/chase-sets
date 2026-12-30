@@ -819,6 +819,17 @@ it.skipIf(!config)(
         await placed("scope_tsp", { set_name: "Another", series_id: "s" });
         await gather("n-placed-elsewhere", cards(2));
         await gone();
+        // A series that is placed too gives way to the set, for what an earlier import recorded as well.
+        const ofSeries = { ...bySet, set_name: null, series_id: "s" };
+        for (const tag of ["n-set-and-series", "n-series-alone"]) {
+          await placed("scope_tsp");
+          await placed("scope_series", ofSeries);
+          if (tag === "n-set-and-series") await placed("scope_tsp", bySet);
+          await noted("m1", { seriesId: "s" });
+          await gathered();
+          await gather(tag, cards(2));
+          await gone();
+        }
         console.info("n: candidates of a set");
 
         // What two providers say of one card, whether or not the projection has seen it.
@@ -1357,11 +1368,11 @@ const RECEIPTS: readonly string[] = [
   "d-worker-off=not due | processed 0 | queued attempt 0 queued 0/0",
   "d-unknown-setting=settings refused",
   "e-settled=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "e-settled-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "e-settled-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 3 of 3 imported products got no merge candidate: 3 match no accepted scope mapping.",
   "e-settled-again=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "e-settled-again-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "e-settled-again-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 3 of 3 imported products got no merge candidate: 3 match no accepted scope mapping.",
   "e-settled-changed=ran 1 1 1 0 | processed 1 | recorded 3; refreshed 1 | asked 1",
-  "e-settled-changed-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "e-settled-changed-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 3 of 3 imported products got no merge candidate: 3 match no accepted scope mapping.",
   "e-settled-scope=settled completed 3 1 1 0 digest",
   "e-settled-exhausted=ran 1 0 0 1 | processed 0 | recorded 3; refreshed 1 | asked 0",
   "e-settled-exhausted-says=failed attempt 10 queued 0/0 Durable job retry attempts exhausted. | ",
@@ -1383,9 +1394,9 @@ const RECEIPTS: readonly string[] = [
   "e-partial-retired-says=failed attempt 1 failed 1/1 failed TCGplayer server transport is retired; use the browser handoff. | ",
   "e-partial-retired-scope=failed failed 0 0 1 1 digest TCGplayer server transport is retired; use the browser handoff.",
   "e-no-run=ran 1 1 1 0 | processed 1 | recorded 1 | asked 1",
-  "e-no-run-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
+  "e-no-run-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1 1 of 1 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "e-no-unit=ran 1 1 1 0 | processed 1 | recorded 1; refreshed 1 | asked 1",
-  "e-no-unit-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1",
+  "e-no-unit-says=completed attempt 1 completed 1/1 imported 1 observed 1 requested 1 | set:tsp imported 1 1 of 1 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "f-beside=ran 1 1 1 0 | processed 1 | recorded 1 | asked 1",
   "f-beside-says=completed attempt 10 completed 2/2 imported 2 observed 5 requested 2 | set:lea imported 4; set:tsp imported 1",
   "f-done=ran 1 1 1 0 | processed 1 |  | asked 0",
@@ -1403,13 +1414,13 @@ const RECEIPTS: readonly string[] = [
   "h-deposed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
   "h-deposed-facts=recorded 60 | recorded 60",
   "h-run-stopped=ran 1 1 1 0 | queued attempt 0 processing 0/1 | recorded 50",
-  "h-run-stopped-finished=ran 1 1 1 0 | processed 1 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
+  "h-run-stopped-finished=ran 1 1 1 0 | processed 1 | completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60 60 of 60 imported products got no merge candidate: 60 match no accepted scope mapping.",
   "h-run-stopped-facts=recorded 60 | recorded 60",
   "h-run-crashed=crashed | running attempt 1 processing 0/1 | recorded 25",
-  "h-run-crashed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
+  "h-run-crashed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60 60 of 60 imported products got no merge candidate: 60 match no accepted scope mapping.",
   "h-run-crashed-facts=recorded 60 | recorded 60",
   "h-run-deposed=lease lost | running attempt 1 processing 0/1 | recorded 25",
-  "h-run-deposed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
+  "h-run-deposed-finished=ran 1 1 1 0 | processed 1 | completed attempt 2 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60 60 of 60 imported products got no merge candidate: 60 match no accepted scope mapping.",
   "h-run-deposed-facts=recorded 60 | recorded 60",
   "h-stopped-asking=ran 1 1 1 0 | queued attempt 0 processing 0/1 | ",
   "i-robbed=ran 1 0 0 0 | running attempt 1 processing 0/1 | ",
@@ -1434,16 +1445,16 @@ const RECEIPTS: readonly string[] = [
   "m-endless=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Scryfall /cards/search page 1 was not read: the set is longer than 64 MiB. | ",
   "m-late=ran 1 1 1 0 | completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Scryfall /cards/search page 1 was not read: the set took longer than 40 seconds. | ",
   "n-created=ran 1 1 1 0 | processed 1 | recorded 14 | asked 1",
-  "n-created-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-created-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-created-decided=created has-conflicts c8+c9 name-mismatch rarity-mismatch image-source-differs; created ready c1; created ready c11; created ready c12; created ready c2; created ready c3; created ready c4; created ready c5; created ready c5_etched; created ready c5_foil; created ready c6 shared-external-catalog-item-reference; created ready c7 shared-external-catalog-item-reference",
   "n-again=ran 1 1 1 0 | processed 1 | recorded 14 | asked 1",
-  "n-again-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-again-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-again-decided=",
   "n-another-run=ran 1 1 1 0 | processed 1 | recorded 14; refreshed 14 | asked 1",
-  "n-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-another-run-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-another-run-decided=refreshed has-conflicts c8+c9 name-mismatch rarity-mismatch image-source-differs; refreshed ready c1; refreshed ready c11; refreshed ready c12; refreshed ready c2; refreshed ready c3; refreshed ready c4; refreshed ready c5; refreshed ready c5_etched; refreshed ready c5_foil; refreshed ready c6 shared-external-catalog-item-reference; refreshed ready c7 shared-external-catalog-item-reference",
   "n-projected=ran 1 1 1 0 | processed 1 | recorded 14; refreshed 14 | asked 1",
-  "n-projected-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14",
+  "n-projected-says=completed attempt 1 completed 1/1 imported 1 observed 14 requested 1 | set:tsp imported 14 1 of 14 imported products got no merge candidate: 1 matches no accepted scope mapping.",
   "n-projected-decided=",
   "n-changed=ran 1 1 1 0 | processed 1 | recorded 22; refreshed 14 | asked 1",
   "n-changed-says=completed attempt 1 completed 1/1 failed 1 requested 1 | set:tsp failed 0 Catalog Merge Candidate refresh would leave an existing candidate stale after re-keying: cand_35a955dc5a72829d3bf4ca68 (ready) keeps Source Observations this import no longer places in it; import failed closed.",
@@ -1452,14 +1463,20 @@ const RECEIPTS: readonly string[] = [
   "n-by-code-says=completed attempt 1 completed 1/1 imported 1 observed 60 requested 1 | set:tsp imported 60",
   "n-by-code-decided=created ready c1; created ready c10; created ready c11; created ready c12; created ready c13; created ready c14; created ready c15; created ready c16; created ready c17; created ready c18; created ready c19; created ready c2; created ready c20; created ready c21; created ready c22; created ready c23; created ready c24; created ready c25; created ready c26; created ready c27; created ready c28; created ready c29; created ready c3; created ready c30; created ready c31; created ready c32; created ready c33; created ready c34; created ready c35; created ready c36; created ready c37; created ready c38; created ready c39; created ready c4; created ready c40; created ready c41; created ready c42; created ready c43; created ready c44; created ready c45; created ready c46; created ready c47; created ready c48; created ready c49; created ready c5; created ready c50; created ready c51; created ready c52; created ready c53; created ready c54; created ready c55; created ready c56; created ready c57; created ready c58; created ready c59; created ready c6; created ready c60; created ready c7; created ready c8; created ready c9",
   "n-unplaced=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-unplaced-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-unplaced-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
   "n-unplaced-decided=",
   "n-placed-twice=ran 1 1 1 0 | processed 1 | recorded 3 | asked 1",
-  "n-placed-twice-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3",
+  "n-placed-twice-says=completed attempt 1 completed 1/1 imported 1 observed 3 requested 1 | set:tsp imported 3 2 of 3 imported products got no merge candidate: 2 match more than one Catalog scope.",
   "n-placed-twice-decided=created ready scryfall_card_ja_c10",
   "n-placed-elsewhere=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
-  "n-placed-elsewhere-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-placed-elsewhere-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2 2 of 2 imported products got no merge candidate: 2 match no accepted scope mapping.",
   "n-placed-elsewhere-decided=",
+  "n-set-and-series=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "n-set-and-series-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-set-and-series-decided=created ready c2; refreshed ready m1+c1",
+  "n-series-alone=ran 1 1 1 0 | processed 1 | recorded 2 | asked 1",
+  "n-series-alone-says=completed attempt 1 completed 1/1 imported 1 observed 2 requested 1 | set:tsp imported 2",
+  "n-series-alone-decided=created ready c1; created ready c2",
   "o-joined=ran 1 1 1 0 | processed 1 | recorded 7 | asked 1",
   "o-joined-says=completed attempt 1 completed 1/1 imported 1 observed 7 requested 1 | set:tsp imported 7",
   "o-joined-decided=created ready c5; created ready c6; created ready c7; refreshed has-conflicts m2+c2 name-mismatch rarity-mismatch image-source-differs; refreshed has-conflicts m33+c3 merge-identity-mismatch name-mismatch collectorNumber-mismatch repeated-external-catalog-item-reference; refreshed has-conflicts m44+m4+m5+c4 name-mismatch multiple-existing-catalog-items; refreshed ready m1+c1",
