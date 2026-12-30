@@ -216,7 +216,7 @@ async fn ask(
     let Some(claimed) = steps.on(SETTLEMENT, named).await? else {
         return Ok(Ok(false));
     };
-    match payout::ask(steps, stripe, &claimed, reference).await {
+    match payout::check(steps, stripe, &claimed, reference, None).await {
         Ok(settled) => Ok(Ok(settled.reconciled)),
         Err(Fault::Failed(reason)) => Ok(Err(reason)),
         Err(Fault::Ends(error)) => Err(error.into()),

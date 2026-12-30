@@ -931,6 +931,19 @@ const words: Readonly<Record<string, Word>> = {
         WHERE payout_id=$1 AND operation_kind=$2`,
       [payoutOf(name), operations.transfer],
     ),
+  /** What was asked of Stripe was for another amount than the payout. */
+  "asked-otherwise": ({ db }, name) =>
+    db.query(
+      `UPDATE settlement_provider_operations SET request_json=request_json || '{"amount":"94.00"}'
+        WHERE payout_id=$1 AND operation_kind<>'payout-review-required'`,
+      [payoutOf(name)],
+    ),
+  /** Its transfer was asked for without saying on which account. */
+  "transfer-unrecorded": ({ db }, name) =>
+    db.query(
+      "UPDATE settlement_provider_operations SET request_json=request_json-'providerReference' WHERE payout_id=$1 AND operation_kind=$2",
+      [payoutOf(name), operations.transfer],
+    ),
   /** What was asked of Stripe did not say on which account. */
   unrecorded: ({ db }, name) =>
     db.query(
@@ -1506,6 +1519,51 @@ it.skipIf(!config)(
         });
         await clear();
         console.info("b: payouts that were sent");
+
+        // Where Stripe or the payout's own records say something else than the payout, a person has to look. Nothing is
+        // sent and no money is given back. That Stripe paid what was asked for is still recorded.
+        await have({
+          "other-amount-paid": "requested held sent paid",
+          "other-amount-failed": "requested held sent bounced",
+          "other-currency": "requested held sent paid",
+          "of-another": "requested held sent canceled",
+          "still-on-its-way": "requested held sent on-its-way",
+          "asked-then-paid": "requested held sent paid asked-otherwise",
+          "asked-then-failed": "requested held sent bounced asked-otherwise",
+          "two-then-failed": "requested held sent bounced split",
+          "asked-before": "requested held transfer-tried asked-otherwise",
+          "asked-and-failed": "requested held transfer-tried asked-otherwise | failed",
+          "two-before": "requested held transfer-tried payout-tried split",
+          "bound-elsewhere": "requested held transfer-tried payout-tried transfer-unrecorded reconnected",
+        });
+        for (const { stripe } of sides) {
+          for (const name of ["other-amount-paid", "other-amount-failed", "still-on-its-way"])
+            stripe.payout(name).amount = 9_400;
+          stripe.payout("other-currency").currency = "cad";
+          stripe.payout("of-another").metadata = { payout_id: "pyo_someone" };
+        }
+        await both(
+          "b5",
+          "12 1 11 0",
+          {
+            "other-amount-paid": "payout : payout-mismatch",
+            "other-amount-failed": "payout : payout-mismatch",
+            "other-currency": "payout : payout-mismatch",
+            "of-another": "payout : payout-mismatch",
+            "still-on-its-way": "payout",
+            "asked-then-paid": "payout > completed : request-differs",
+            "asked-then-failed": "payout : request-differs",
+            "two-then-failed": "payout : accounts-differ",
+            "asked-before": ": request-differs",
+            "asked-and-failed": ": request-differs",
+            "two-before": ": accounts-differ",
+            "bound-elsewhere": ": accounts-differ",
+          },
+          undefined,
+          1,
+        );
+        await clear();
+        console.info("b: records that differ");
 
         // Payouts that were never sent, or only half way, and those that must not be.
         const sends = "transfer! manual! payout!";

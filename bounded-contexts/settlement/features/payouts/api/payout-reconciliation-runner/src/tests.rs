@@ -829,6 +829,69 @@ fn what_moves_money_is_decided_where_the_incumbent_decides_it() {
             &reconciliation,
             "if (!isProviderRefusal(error) || !isPastRetryReview(payout)) {",
         ),
+        // `same`.
+        (
+            &reconciliation,
+            "    reported.providerPayoutReference === reference &&
+    (reported.payoutId === null || reported.payoutId === payout.payout_id) &&
+    reported.amount === payoutAmounts(payout).netAmount &&
+    reported.currencyCode === payout.currency_code
+",
+        ),
+        // `other_request`.
+        (
+            &reconciliation,
+            "  const own = {
+    payoutId: payout.payout_id,
+    accountId: payout.account_id,
+    amount: payoutAmounts(payout).netAmount,
+    currencyCode: payout.currency_code,
+  };
+  return operations
+    .filter(({ operation_kind: kind }) =>
+      [\"platform-transfer-create\", \"connected-account-payout-create\"].includes(kind),
+    )
+    .some(({ request_json: request }) => {
+      const recorded = (request ?? {}) as Readonly<Record<string, unknown>>;
+      return Object.entries(own).some(
+        ([field, value]) => typeof recorded[field] === \"string\" && recorded[field] !== value,
+      );
+    });
+",
+        ),
+        // `contradiction`, and what a failure comes to then.
+        (
+            &reconciliation,
+            "    const recordsDiffer =
+      transferAccount && payoutAccount && transferAccount !== payoutAccount
+        ? DIFFERENT_PROVIDER_ACCOUNTS
+        : recordedRequestDiffers(operations, payout)
+          ? RECORDED_REQUEST_DIFFERS
+          : null;
+    if (recordsDiffer) {
+      await requireReview(recordsDiffer);
+    }
+",
+        ),
+        (
+            &reconciliation,
+            "      if (recordsDiffer) {
+        return { received: true, ignored: true };
+      }
+      const failedAmounts = payoutAmounts(payout);
+",
+        ),
+        // `Named::elsewhere`.
+        (
+            &reconciliation,
+            "      if (payoutAccount && account !== payoutAccount) {
+        return requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+      }
+      if (recordedRequestDiffers(operations, payout)) {
+        return requireReview(RECORDED_REQUEST_DIFFERS);
+      }
+",
+        ),
         (
             &primitives,
             "} else if (awaitsCredit || credited || transfer.returned || params.transferNotMade) {",
@@ -1023,6 +1086,8 @@ mod native {
             (&queries, UNMATCHED),
             (&primitives, NOT_SENT),
             (&reconciliation, TWO_ACCOUNTS),
+            (&reconciliation, MISMATCH),
+            (&reconciliation, OTHER_REQUEST),
             (&primitives, NOWHERE_TO_SEND),
             (&primitives, NOWHERE_TO_CHECK),
             (&primitives, NOWHERE_TO_LOOK),
@@ -1520,6 +1585,19 @@ mod native {
         ] {
             let named = Named::by(&made);
             assert_eq!((named.sent_from(), named.differ()), (sent_from, differ));
+        }
+        // Two accounts are named before what was asked for them, which can differ too.
+        let other = |kind| asked(kind, json!({ "amount": "25.00" }));
+        let two = [asked(TRANSFER, moved()), other(PAYOUT)];
+        for (made, why) in [
+            (&two[..], Some(TWO_ACCOUNTS)),
+            (&[other(TRANSFER)], Some(OTHER_REQUEST)),
+            (&[other(PAYOUT)], Some(OTHER_REQUEST)),
+            (&[other("platform-transfer-reversal")], None),
+            (&[asked(TRANSFER, moved())], None),
+            (&[], None),
+        ] {
+            assert_eq!(contradiction(&read([]), made), why);
         }
         // A transfer comes back from wherever it went, and a question is no request.
         let kept = json!({ "payoutId": null, "accountId": null, "amount": null });
