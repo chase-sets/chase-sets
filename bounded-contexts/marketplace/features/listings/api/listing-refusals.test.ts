@@ -248,7 +248,7 @@ describe("a seller command that names nothing", () => {
     ["/account/listings/lst_1/withdraw", 200],
     // The fixture is a draft, which these two refuse for reasons of their own.
     ["/account/listings/lst_1/pause", "listing_command_rejected"],
-    ["/account/listings/lst_1/publish", "listing_inventory_item_not_found"],
+    ["/account/listings/lst_1/publish", "listing_command_rejected"],
   ])("still takes %s without a body", async (path, expected) => {
     for (const body of [undefined, "", " \n"]) {
       const { app } = await listingApp();

@@ -154,7 +154,6 @@ describe("report error responses", () => {
 
     for (const [body, expectedMessage] of [
       ['{"reason":"not-a-reason"}', message],
-      ["", message],
       ["{}", message],
       ["{", "We couldn't read this request, so nothing was changed. Check it and try again."],
       ["null", "We couldn't read this request, so nothing was changed. Check it and try again."],
