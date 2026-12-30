@@ -264,7 +264,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "export function listingErrorResponse(",
             "\n}\n",
-            0x3433_8663_58a0_66ba,
+            0xfdf0_d8ae_3ef5_f8c6,
         ),
         (
             QUERIES,
@@ -1250,9 +1250,15 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             REQUEST_FIELDS,
+            "export class RequestBodyDomainError",
+            "\n}\n",
+            0x1025_7d8e_c597_678f,
+        ),
+        (
+            REQUEST_FIELDS,
             "export async function readJsonFields(",
             "",
-            0xbc96_978b_4677_9238,
+            0x143b_b722_10a0_c4b5,
         ),
         (
             REVIEW_COMMON,
@@ -1263,8 +1269,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             REVIEW_COMMON,
             "export function normalizeReplyFeedback(",
-            "",
-            0xfcd7_0e43_ab5d_709b,
+            "\n}\n",
+            0x99b9_f419_9a5c_33de,
         ),
         (
             REVIEW_SCORING,
@@ -2437,16 +2443,21 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.access, access, "{path}");
             continue;
         }
-        if path == "/account/offer-policies/:id/commands" {
+        let standing = match path.as_str() {
+            "/account/offer-policies/:id/commands" => Some(OFFER_POLICY_ROUTES),
+            "/account/offer-payment/commands" => Some(OFFER_PAYMENT_ROUTES),
+            _ => None,
+        };
+        if let Some(routes) = standing {
             // One place asks for all of them, as for the reads, and says a code alone where nobody is signed in.
-            let asks = part(OFFER_POLICY_ROUTES, "  app.use(\"*\", ", "\n  });\n");
-            assert_eq!(asks.matches("refuseOfferAccess(c)").count(), 1);
+            let asks = part(routes, "  app.use(\"*\", ", "\n  });\n");
+            assert_eq!(asks.matches("refuseOfferAccess(c)").count(), 1, "{path}");
             let commands = "requireOfferLifecycleAccess(c)).response";
             let asks = part(OFFER_ACCESS, "export function refuseOfferAccess(", "\n}\n");
             assert_eq!(asks.matches(commands).count(), 1);
-            assert_eq!(rule.access, Access::SignedIn);
+            assert_eq!(rule.access, Access::SignedIn, "{path}");
             let read = reads().find(|read| read.path.ends_with("/offer-policies"));
-            assert_eq!(rule.refusals, read.unwrap().refusals);
+            assert_eq!(rule.refusals, read.unwrap().refusals, "{path}");
             continue;
         }
         if let Some(own) = path.strip_prefix("/account") {
@@ -2474,7 +2485,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 31);
+    assert_eq!(count, 32);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

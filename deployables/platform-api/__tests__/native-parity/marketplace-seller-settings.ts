@@ -10,7 +10,19 @@ import * as held from "./identity-attempts";
 import { contextOf } from "./marketplace-histories";
 import { availability, capacity } from "./marketplace-reads";
 import { broken } from "./marketplace-review-states";
-import { align, attempt, context, doors, events, last, refused, says, storing, tell } from "./marketplace-review-told";
+import {
+  align,
+  attempt,
+  context,
+  doors,
+  events,
+  last,
+  refused,
+  says,
+  storing,
+  tell,
+  whyNot,
+} from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
 
@@ -111,7 +123,7 @@ export async function settingRefusals(bench: Bench) {
       ],
     ] as const satisfies readonly (readonly [string, string, readonly unknown[]])[])
       for (const [n, body] of bodies.entries())
-        await refused(bench, `${path} ${reason} ${n}`, reason, post(bench, path, body));
+        await refused(bench, `${path} ${reason} ${n}`, whyNot(body, reason), post(bench, path, body));
 
     // The name, and the hash of what is asked for, wherever they are said.
     const good = { maxOpenOrders: 5 };
@@ -140,13 +152,15 @@ export async function settingRefusals(bench: Bench) {
     ].entries())
       await refused(bench, `another hash ${n}`, "attempt_conflict", ask, { status: 409 });
     for (const path of [capacity, window]) await refused(bench, `no name ${path}`, unnamed, drop(bench, path, {}));
-    for (const [path, reason] of [
-      [capacity, noLimit],
-      [leave, unnamed],
-      [back, unnamed],
-      [window, startNeeded],
-    ] as const)
-      for (const body of ["null", "[1]"]) await refused(bench, `${body} to ${path}`, reason, post(bench, path, body));
+    // A body that breaks off is not taken for one that asks for less.
+    for (const path of [capacity, leave, back, window])
+      for (const body of ["null", "[1]", '{"reasonCategory":"travel","availableAg'])
+        await refused(
+          bench,
+          `${body} to ${path}`,
+          whyNot(body, unnamed),
+          post(bench, path, body, { "idempotency-key": attempt() }),
+        );
   });
   await align(bench);
 }

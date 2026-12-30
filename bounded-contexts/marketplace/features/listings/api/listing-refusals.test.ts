@@ -205,28 +205,63 @@ describe("a seller command that names nothing", () => {
     "/account/listings/evidence-readiness/preview",
     "/account/listings/prices/bulk",
     "/account/listings/batch",
-    ...listingCommands
-      .filter(([method]) => method === "POST")
-      .map(([, command]) => `/account/listings/lst_1/${command}`),
+    "/account/listings/lst_1/price",
+    "/account/listings/lst_1/quantity-cap",
+    "/account/listings/lst_1/purchase-limits",
+    "/account/listings/lst_1/publish",
+    "/account/listings/lst_1/pause",
+    "/account/listings/lst_1/withdraw",
+    "/account/listings/lst_1/photos/reorder",
+    "/account/listings/lst_1/photos/lpho_1/classify",
     "/account/listing-availability/disable",
     "/account/listing-availability/enable",
     "/account/listing-availability/away-window",
     "/account/order-capacity",
     "/guest/listing-draft-intents",
     "/terms/public-standard/listing-preview",
-  ])("refuses at %s a body that is no object", async (path) => {
-    const { app } = await listingApp();
-    for (const body of ["null", "{not json"]) {
+  ])("refuses at %s a body it cannot read, and stores nothing", async (path) => {
+    const { app, eventStore } = await listingApp();
+    const before = await eventStore.readAll();
+    for (const body of ['{"reasonCategory":"travel","availableAg', "null", "[]"]) {
       const response = await app.request(path, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...guest, "Idempotency-Key": "" },
+        headers: { "Content-Type": "application/json", ...guest, "Idempotency-Key": "seller_unread_body_0001" },
         body,
       });
-      expect([body, response.status]).toEqual([body, 400]);
+      expect([body, response.status, await response.json()]).toEqual([
+        body,
+        400,
+        {
+          error: {
+            code: "validation_failed",
+            message: "We couldn't read this request, so nothing was changed. Check it and try again.",
+          },
+        },
+      ]);
+    }
+    expect(await eventStore.readAll()).toEqual(before);
+  });
+
+  it.each([
+    ["/account/listing-availability/disable", 200],
+    ["/account/listing-availability/enable", 200],
+    ["/account/listings/lst_1/withdraw", 200],
+    // The fixture is a draft, which these two refuse for reasons of their own.
+    ["/account/listings/lst_1/pause", "listing_command_rejected"],
+    ["/account/listings/lst_1/publish", "listing_command_rejected"],
+  ])("still takes %s without a body", async (path, expected) => {
+    for (const body of [undefined, "", " \n"]) {
+      const { app } = await listingApp();
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "Idempotency-Key": "seller_absent_body_0001" },
+        body,
+      });
+      const answer = await response.json();
+      expect(response.status === 200 ? 200 : answer.error.code).toBe(expected);
     }
   });
 });
-
 describe("a repeated seller command", () => {
   it.each([
     ["POST", "/account/listing-availability/disable", { reasonCategory: "travel" }],
