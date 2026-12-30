@@ -241,38 +241,21 @@ topologySpreadConstraints:
 {{- end -}}
 
 {{- define "chase-sets-platform.previewStackAffinity" -}}
-{{- if .Values.global.previewStackIsolation }}
+{{- if .Values.global.previewStackColocation }}
 {{- if not (empty .Values.global.affinity) }}
-{{- fail "global.affinity cannot be set when global.previewStackIsolation is enabled" }}
+{{- fail "global.affinity cannot be set when global.previewStackColocation is enabled" }}
 {{- end }}
+{{- /* Preferred, so that a stack whose node has filled up continues on another node instead of staying Pending. */}}
 affinity:
   podAffinity:
-    requiredDuringSchedulingIgnoredDuringExecution:
-      - topologyKey: kubernetes.io/hostname
-        labelSelector:
-          matchExpressions:
-            - key: app.kubernetes.io/name
-              operator: In
-              values:
-                - {{ include "chase-sets-platform.name" . | quote }}
-            - key: app.kubernetes.io/instance
-              operator: In
-              values:
-                - {{ .Release.Name | quote }}
-  podAntiAffinity:
-    requiredDuringSchedulingIgnoredDuringExecution:
-      - topologyKey: kubernetes.io/hostname
-        namespaceSelector: {}
-        labelSelector:
-          matchExpressions:
-            - key: app.kubernetes.io/name
-              operator: In
-              values:
-                - {{ include "chase-sets-platform.name" . | quote }}
-            - key: app.kubernetes.io/instance
-              operator: NotIn
-              values:
-                - {{ .Release.Name | quote }}
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "chase-sets-platform.name" . | quote }}
+              app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 {{- end -}}
 
@@ -341,7 +324,7 @@ terminationGracePeriodSeconds: {{ int $grace }}
 nodeSelector:
 {{ toYaml . | nindent 2 }}
 {{- end }}
-{{- if $root.Values.global.previewStackIsolation }}
+{{- if $root.Values.global.previewStackColocation }}
 {{ include "chase-sets-platform.previewStackAffinity" $root }}
 {{- else }}
 {{- with $root.Values.global.affinity }}

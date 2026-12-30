@@ -492,7 +492,10 @@ describe("render platform Helm values", () => {
   it("reserves the D5-R measured peaks with equal memory limits for all four preview workloads", () => {
     const values = buildPlatformHelmPreviewValues();
     const rendered = readFileSync(path.join(repoRoot, chartPreviewValuesRelativePath), "utf8");
-    expect(values.global).toEqual({ previewStackIsolation: true });
+    expect(values.global).toEqual({
+      previewStackColocation: true,
+      podAnnotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "false" },
+    });
     expect(parseYaml(rendered)).toEqual(values);
     expect(rendered).toContain("43338035023");
     const measuredBytes = {

@@ -7777,26 +7777,22 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
           requests: { cpu: component === "platform-bootstrap" ? "250m" : "100m", memory: memoryByComponent[component] },
           limits: { memory: memoryByComponent[component] },
         });
-        const selector = (operator) => ({
-          matchExpressions: [
-            { key: "app.kubernetes.io/name", operator: "In", values: ["chase-sets-platform"] },
-            { key: "app.kubernetes.io/instance", operator, values: [release] },
-          ],
-        });
+        // Preferred only: a required rule would leave a stack Pending once its node had filled up.
+        const matchLabels = { "app.kubernetes.io/name": "chase-sets-platform", "app.kubernetes.io/instance": release };
         expect(spec.affinity).toEqual({
           podAffinity: {
-            requiredDuringSchedulingIgnoredDuringExecution: [
-              { topologyKey: "kubernetes.io/hostname", labelSelector: selector("In") },
-            ],
-          },
-          podAntiAffinity: {
-            requiredDuringSchedulingIgnoredDuringExecution: [
-              { topologyKey: "kubernetes.io/hostname", namespaceSelector: {}, labelSelector: selector("NotIn") },
+            preferredDuringSchedulingIgnoredDuringExecution: [
+              {
+                weight: 100,
+                podAffinityTerm: { topologyKey: "kubernetes.io/hostname", labelSelector: { matchLabels } },
+              },
             ],
           },
         });
-        for (const expression of selector("In").matchExpressions) {
-          expect(expression.values).toContain(metadata.labels[expression.key]);
+        expect(metadata.labels).toMatchObject(matchLabels);
+        // The bootstrap Job ends within minutes, sooner than the autoscaler empties a node.
+        if (component !== "platform-bootstrap") {
+          expect(metadata.annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"]).toBe("false");
         }
         if (component === "preview-postgres") {
           expect(pod.kind).toBe("Deployment");
@@ -7930,14 +7926,14 @@ describe("preview Postgres connection ceiling and diagnostics (#10022)", () => {
     }
   });
 
-  it("refuses conflicting global affinity when preview stack isolation is enabled", () => {
+  it("refuses conflicting global affinity when preview stack colocation is enabled", () => {
     expect(() =>
       helmTemplate([
         ...templateArgs(deployArgs("preview", "chase-sets-pr-123")),
         "--set",
         "global.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchExpressions[0].key=pool",
       ]),
-    ).toThrow(/global.affinity cannot be set when global.previewStackIsolation is enabled/);
+    ).toThrow(/global.affinity cannot be set when global.previewStackColocation is enabled/);
   });
 
   it("does not add pod affinity or anti-affinity to staging or production", () => {

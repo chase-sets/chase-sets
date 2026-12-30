@@ -1574,6 +1574,9 @@ jobs:
     name: Deploy Preview and Smoke
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # The static guards and Terraform plans must pass before anything is deployed. The type, unit,
+    # database, browser and image checks run beside this job: it builds its own image and uses
+    # nothing they produce. PR Required holds the merge on all of them.
     # Share only the mutation lock with single-preview cleanup. The workflow
     # concurrency above still supersedes obsolete PR runs.
     concurrency:
@@ -1587,17 +1590,6 @@ jobs:
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
        (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&
-      (needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') &&
-      (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.db_tests_required != 'true' ||
-       needs['db-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.e2e_tests_required != 'true' ||
-       needs['e2e-tests'].result == 'success') &&
-      (needs['change-scope'].outputs.build_required != 'true' ||
-       needs.build.result == 'success') &&
-      (needs['change-scope'].outputs.docker_image_required != 'true' ||
-       needs['docker-image'].result == 'success') &&
-      (needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') &&
       (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||
        (needs['terraform-preview-plan'].result == 'success' &&
         needs['terraform-staging-plan'].result == 'success' &&
@@ -1608,13 +1600,6 @@ jobs:
       - change-scope
       - static-source
       - static
-      - typecheck
-      - unit-tests
-      - db-tests
-      - e2e-tests
-      - build
-      - docker-image
-      - workflow-lint
       - terraform-preview-plan
       - terraform-staging-plan
       - terraform-production-plan
@@ -1709,6 +1694,13 @@ jobs:
         if: steps.buildx.outcome == 'failure'
         with:
           driver-opts: image=ghcr.io/chase-sets/ci-mirror-buildkit:buildx-stable-1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+
+      # Main saves this folder (native-host-image-cache.yml). Without it, both hosts compile here.
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/native-hosts
+          key: native-hosts-v1-${{ github.sha }}
+          restore-keys: native-hosts-v1-
 
       - name: Build and push platform image
         id: image

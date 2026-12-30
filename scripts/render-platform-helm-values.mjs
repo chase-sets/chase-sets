@@ -1294,7 +1294,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
   };
   return {
     global: {
-      previewStackIsolation: true,
+      previewStackColocation: true,
+      // Previews share nodes. The autoscaler may not empty one by moving a running stack, whose database is disposable.
+      podAnnotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "false" },
     },
     components: Object.fromEntries(
       Object.keys(previewMeasuredMemoryBytes)

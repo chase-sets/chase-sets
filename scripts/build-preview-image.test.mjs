@@ -24,7 +24,8 @@ const settings = {
   RUNNER_TEMP: "temp",
 };
 const gate = `node ./scripts/digitalocean-registry-gc-gate.mjs assert-writable --registry=chase-sets --out=${join("temp", "preview-registry-gc-gate.json")}`;
-const push = (cache = "") => `docker buildx build --pull ${cache}--push --tag ${image} .`;
+const nativeHosts = `--cache-from type=local,src=${join("temp", "native-hosts")}`;
+const push = (cache = "") => `docker buildx build --pull ${cache}${nativeHosts} --push --tag ${image} .`;
 
 /** Runs the script against a registry holding `images`; `fail` names the commands that exit 1. */
 function build({ env = {}, registry = "chase-sets", images = [], history = earlier, pushed = digest, fail = [] } = {}) {
