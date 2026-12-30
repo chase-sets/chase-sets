@@ -476,6 +476,8 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   refundId?: string | null;
   processorRefundReference?: string | null;
   orderIds?: readonly OrderId[] | null | undefined;
+  /** The processor could hold only the first orders of this refund. The refund request has all of them. */
+  orderIdsTruncated?: boolean;
   amount?: string | null;
   refundedAmount?: string | null;
   currencyCode?: PaymentCurrencyCode | null;

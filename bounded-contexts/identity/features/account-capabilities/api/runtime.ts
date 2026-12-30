@@ -7,6 +7,7 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import { consumeAccountCapabilityAssignmentAdmission, type AccountCapabilityAssignmentAdmission } from "./admission";
 import {
   createCapabilityAdministration,
+  type AccountCapabilityStatus,
   type CapabilityAdministrationOptions,
   type CapabilityAssignmentInput,
 } from "./administration";
@@ -91,6 +92,12 @@ export function createAccountCapabilityRuntime(
       })),
     loadAccountCapabilityAssignment: async (target: AccountCapabilityAssignmentTarget) =>
       (await repository.load(toAccountCapabilityAssignmentStreamId(target))).state,
+    readAccountCapability: (
+      actor: ResolvedActor | null,
+      context: EventStoreContext,
+      input: Readonly<{ accountId: string; capabilityKey: string }>,
+    ): Promise<AccountCapabilityStatus> =>
+      administration.read(actor, context, input, (target) => runtime.loadAccountCapabilityAssignment(target)),
   };
   return runtime;
 

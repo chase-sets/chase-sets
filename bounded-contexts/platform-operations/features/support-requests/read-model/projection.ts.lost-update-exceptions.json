@@ -163,5 +163,16 @@
     },
     "classification": "key-only but safe",
     "reason": "UPDATE at bounded-contexts/platform-operations/features/support-requests/read-model/projection.ts:487 directly synchronizes support_request_pages from an incoming projection or command fact; no prior row state decides this write."
+  },
+  {
+    "id": "exception-de7e8827aa7becfd",
+    "binding": {
+      "module": "bounded-contexts/platform-operations/features/support-requests/read-model/projection.ts",
+      "kind": "UPDATE",
+      "table": "support_request_pages",
+      "digest": "e130eef18dd4f3dc7dde03538eeae96ad459dafde8a1798275640b6044deba8d"
+    },
+    "classification": "key-only but safe",
+    "reason": "UPDATE at bounded-contexts/platform-operations/features/support-requests/read-model/projection.ts:499 directly synchronizes support_request_pages from an incoming projection or command fact; no prior row state decides this write."
   }
 ]

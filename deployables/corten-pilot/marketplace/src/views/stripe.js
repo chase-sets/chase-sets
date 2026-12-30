@@ -61,6 +61,15 @@ const STRIPE_LOADER_SVG = [
   "  ",
 ].join("\n");
 
+/**
+ * The wallets every payment form offers. Link is off: given the buyer's email, Stripe ticks its
+ * "Save my information for faster checkout" for them, and then refuses to pay without a phone
+ * number. A signed-in buyer saves a card with Chase Sets' own choice instead.
+ */
+export function wallets() {
+  return { applePay: "auto", googlePay: "auto", link: "never" };
+}
+
 /** A URL is another origin's http or https address, which the CSP then holds to Stripe's. */
 const elsewhere = (/** @type {string} */ url) => {
   try {

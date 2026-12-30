@@ -42,6 +42,8 @@ pub struct Stock {
     pub list: Option<List>,
     /// The storage locations an added card can go to.
     pub storage_location_ids: Vec<String>,
+    /// The photos of the listings can come along.
+    pub photos: bool,
     /// How many confirmed listings were not added yet.
     pub unfinished: usize,
     /// What became of the others, the latest first.
@@ -102,6 +104,8 @@ pub struct StockFields {
     /// The picks were sent, also when there are none.
     pub picked: String,
     pub location: String,
+    /// `yes` also gets the photos of the listings.
+    pub photos: String,
     /// The words to find one listing's card by, in place of its title.
     pub q: String,
 }
@@ -141,6 +145,8 @@ pub struct Review {
     pub locations: Vec<SetupLocation>,
     /// The location chosen before.
     pub location: String,
+    /// Whether the seller wants the photos too; none where that is not offered.
+    pub photos: Option<bool>,
     pub q: String,
 }
 
@@ -256,9 +262,15 @@ fn confirmation(raw: &Raw) -> Result<serde_json::Value, Refused> {
     match (listings.is_empty(), location.is_empty()) {
         (true, _) => Err(Refused::NoCard),
         (_, true) => Err(Refused::NoLocation),
-        _ => Ok(serde_json::json!({
-            "intent": ADD, "proof": first(raw, f.proof.as_str()), "storageLocationId": location, "listings": listings,
-        })),
+        _ => {
+            let mut body = serde_json::json!({
+                "intent": ADD, "proof": first(raw, f.proof.as_str()), "storageLocationId": location, "listings": listings,
+            });
+            if first(raw, f.photos.as_str()) == "yes" {
+                body["photos"] = true.into();
+            }
+            Ok(body)
+        }
     }
 }
 
@@ -271,10 +283,10 @@ pub(crate) fn allowed(viewer: &Viewer) -> bool {
     viewer.actor.can("inventory.manage") && viewer.actor.can("listings.manage")
 }
 
-/// Whether the seller can add stock from here. A read that fails only leaves the link out.
-pub(crate) async fn offered(config: &Shared, headers: &HeaderMap, id: &str) -> bool {
+/// What the seller can do from here. A read that fails only leaves the links out.
+pub(crate) async fn offered(config: &Shared, headers: &HeaderMap, id: &str) -> Option<Stock> {
     let caller = config.platform.caller(headers, config.proto, None);
-    caller.read::<Stock>(&path(id), "channels").await.is_ok_and(|stock| stock.enabled)
+    caller.read::<Stock>(&path(id), "channels").await.ok().filter(|stock| stock.enabled)
 }
 
 async fn show(
@@ -361,6 +373,7 @@ async fn review(caller: &crate::api::Caller<'_>, stock: &Stock, list: &List, key
         too_many: keys.len() > MOST,
         locations,
         location: first(raw, f.location.as_str()),
+        photos: stock.photos.then(|| first(raw, f.photos.as_str()) == "yes"),
         q,
     })
 }
