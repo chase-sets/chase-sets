@@ -25,7 +25,8 @@ open while eBay is asked.
    it is due. What sold long ago is kept as a count.
 3. Orders: one seller after another. A seller is claimed for three minutes and a stretch of up
    to two days of orders is read. Each sale of stock managed here is recorded by
-   `chase-sets-inventory-channel-sale-recorder`. Once every sale up to now is known, the
+   `chase-sets-inventory-channel-sale-recorder`, with the listing it was sold from where that
+   is still known. Once every sale up to now is known, the
    orders eBay still waits for are read, and those that can be prepared here are handed to
    Fulfillment.
 

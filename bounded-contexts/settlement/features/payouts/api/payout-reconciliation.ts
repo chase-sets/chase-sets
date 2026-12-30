@@ -108,7 +108,7 @@ const RETRY_REVIEW_AFTER_MS = 60 * 60 * 1000;
 const UNANSWERED_TRANSFER_SETTLES_AFTER_MS = 15 * 60 * 1000;
 
 const DIFFERENT_PROVIDER_ACCOUNTS = "A payout's transfer and provider payout name different provider accounts.";
-const PROVIDER_PAYOUT_DIFFERS = "Stripe's payout does not match this one.";
+export const PROVIDER_PAYOUT_DIFFERS = "Stripe's payout does not match this one.";
 const RECORDED_REQUEST_DIFFERS = "This payout is not what was asked of Stripe before.";
 const NO_PROVIDER_ACCOUNT = "Payout setup must include a provider account for reconciliation.";
 
@@ -120,11 +120,18 @@ function recordedProviderAccount(operation: SettlementProviderOperationRow | nul
   return typeof account === "string" && account.trim() ? account : null;
 }
 
+/** A payout as its page or its own history has it. */
+type IdentifiedPayout = Pick<SettlementPayoutRow, "payout_id" | "account_id" | "currency_code">;
+
 /**
  * Whether the provider's payout under `reference` is this payout, and all of it. A report without an amount or a
  * currency does not say so. One without a payout marker does, when everything else agrees.
  */
-function reportsThisPayout(reported: RetrievedProviderPayout, payout: SettlementPayoutRow, reference: string) {
+export function reportsThisPayout(
+  reported: Pick<RetrievedProviderPayout, "providerPayoutReference" | "payoutId" | "amount" | "currencyCode">,
+  payout: IdentifiedPayout,
+  reference: string,
+) {
   return (
     reported.providerPayoutReference === reference &&
     (reported.payoutId === null || reported.payoutId === payout.payout_id) &&
@@ -137,7 +144,7 @@ function reportsThisPayout(reported: RetrievedProviderPayout, payout: Settlement
  * Whether a transfer or provider payout was requested for something else than this payout. The provider account is not
  * compared here: a payout stays with the account its transfer named.
  */
-function recordedRequestDiffers(operations: readonly SettlementProviderOperationRow[], payout: SettlementPayoutRow) {
+function recordedRequestDiffers(operations: readonly SettlementProviderOperationRow[], payout: IdentifiedPayout) {
   const own = {
     payoutId: payout.payout_id,
     accountId: payout.account_id,
@@ -154,6 +161,23 @@ function recordedRequestDiffers(operations: readonly SettlementProviderOperation
         ([field, value]) => typeof recorded[field] === "string" && recorded[field] !== value,
       );
     });
+}
+
+/**
+ * Why a payout's recorded requests do not say one thing about where its money went. Null when they do.
+ * A matching paid report still completes such a payout, because it states what happened. A failed one credits
+ * nothing: the money may be somewhere these records do not say.
+ */
+export function payoutRecordsDiffer(
+  operations: readonly SettlementProviderOperationRow[],
+  payout: IdentifiedPayout,
+): string | null {
+  const transferAccount = recordedProviderAccount(providerOperationByKind(operations, "platform-transfer-create"));
+  const payoutAccount = recordedProviderAccount(providerOperationByKind(operations, "connected-account-payout-create"));
+  if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
+    return DIFFERENT_PROVIDER_ACCOUNTS;
+  }
+  return recordedRequestDiffers(operations, payout) ? RECORDED_REQUEST_DIFFERS : null;
 }
 
 function isNotFoundAtProvider(error: unknown) {
@@ -251,14 +275,7 @@ export function createPayoutReconciliation(
         reason,
       });
     };
-    // A report is still read and a matching paid one still completes the payout, because it states what happened. A
-    // failed one credits nothing: the money may be somewhere these records do not say.
-    const recordsDiffer =
-      transferAccount && payoutAccount && transferAccount !== payoutAccount
-        ? DIFFERENT_PROVIDER_ACCOUNTS
-        : recordedRequestDiffers(operations, payout)
-          ? RECORDED_REQUEST_DIFFERS
-          : null;
+    const recordsDiffer = payoutRecordsDiffer(operations, payout);
     if (recordsDiffer) {
       await requireReview(recordsDiffer);
     }
