@@ -3,10 +3,10 @@ import sharp from "sharp";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import type { ObjectStorage } from "@chase-sets/object-storage";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { initialMarketplaceListingState, type MarketplaceListingPhoto } from "../domain/domain";
 import { createMarketplaceDraftPhotoPort } from "./draft-photos";
-import type { ListingPhotoStorage } from "./listing-photo-normalization";
 import { createMarketplaceListingRuntime } from "./runtime";
 
 const accountId = createId("acc");
@@ -35,7 +35,7 @@ function fixture() {
   const { eventStore } = createInMemoryEventStore();
   const files = new Map<string, Uint8Array>();
   let whileStoring: (() => Promise<unknown>) | null = null;
-  const listingPhotoStorage: ListingPhotoStorage = {
+  const listingPhotoStorage: ObjectStorage = {
     putObject: async ({ key, body }) => {
       const during = whileStoring;
       whileStoring = null;
