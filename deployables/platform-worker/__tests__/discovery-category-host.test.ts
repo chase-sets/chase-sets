@@ -828,10 +828,10 @@ describe("Discovery category host configuration", () => {
       targetContextName: "auth",
       projectionName: "auth-agent-order-webhook-projection",
       projectionRevision: 1,
-      furtherContextNames: ["ordering", "identity"],
+      furtherContextNames: ["ordering", "fulfillment", "identity"],
       members,
     });
-    // Byte for byte the line the native host attests for these bindings, which names Ordering once.
+    // Byte for byte the line the native host attests for these bindings, which names Ordering and Fulfillment once.
     const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
     const pinned = /"(fingerprint v1 build=build-1 target=auth [^"]*)\\n"/u.exec(rust);
     const database = (name: string) => ({
@@ -872,7 +872,7 @@ describe("Discovery category host configuration", () => {
       };
     };
     const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
-    expect(names).toContain("csat-outcome");
+    expect(names).toContain("market-trades");
     for (const name of names) {
       const members = multiSourceMembers(name);
       const handlerKind = sharedGroupReacts(name) ? ("reaction" as const) : ("projection" as const);

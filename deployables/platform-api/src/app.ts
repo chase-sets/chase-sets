@@ -21,6 +21,7 @@ import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
   createCheckoutUcpOrderFactsReader,
+  createCheckoutBuyerReader,
   createCheckoutHoldReader,
   createCheckoutInventoryReservationAuthority,
   createMountedCheckoutUcpHandlers,
@@ -265,6 +266,7 @@ import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
+  createMarketplaceDraftPhotoPort,
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
@@ -686,6 +688,7 @@ export function createPlatformApiHost(
         ? {
             checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool),
             checkoutHoldReader: createCheckoutHoldReader(checkoutPool),
+            checkoutBuyerReader: createCheckoutBuyerReader(checkoutPool),
           }
         : {}),
       inventoryCleanupAuthority,
@@ -720,6 +723,10 @@ export function createPlatformApiHost(
               readSellerListingPhotos(marketplacePool, options.hostPorts?.listingPhotoDelivery, accountId),
             sellerListingNames: (accountId: string, listingIds: readonly string[]) =>
               readSellerListingNames(marketplacePool, accountId, listingIds),
+            draftListingPhotos: createMarketplaceDraftPhotoPort(
+              () => runtime?.services.marketplace,
+              options.hostPorts?.listingPhotoDelivery,
+            ),
           }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),

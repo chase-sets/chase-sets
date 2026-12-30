@@ -18,9 +18,9 @@ import {
   type ProductMeasureSnapshot,
 } from "@chase-sets/product-measures";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import type { CatalogServices } from "../../../support/authoring-support/services";
+import { saveTestProfile } from "../read-model/profile-rows.test-support";
 import { createProductMeasureRuntime } from "./runtime";
-import { seedProductMeasureProfiles } from "./seed";
+import { seededProductMeasureProfiles } from "./seed";
 
 type ProfileRow = Readonly<{
   profile_id: string;
@@ -217,7 +217,7 @@ async function createProfiledMeasureFixture(existingEvents: readonly StoredEvent
     checkpointStore: createCheckpointStore(),
   });
 
-  await services.upsertProfile({
+  await saveTestProfile(db, {
     profileId: "p_card",
     key: "pokemon-card",
     name: "Pokemon card",
@@ -263,8 +263,8 @@ function resolvedFactCount(events: readonly StoredEvent[]): number {
   return events.filter(({ eventType }) => eventType === "catalog.catalog-item.product-measures-resolved").length;
 }
 
-function upsertCardProfile(services: ReturnType<typeof createProductMeasureRuntime>) {
-  return services.upsertProfile({
+function saveCardProfile(db: PgQueryable) {
+  return saveTestProfile(db, {
     profileId: "p_card",
     key: "pokemon-card",
     name: "Pokemon card",
@@ -296,7 +296,7 @@ async function createSyntheticMeasureFixture(
     eventStore: store.eventStore,
     checkpointStore: createCheckpointStore(),
   });
-  await services.upsertProfile({
+  await saveTestProfile(db, {
     profileId: "p_synthetic",
     key: "synthetic-multipart",
     name: "Synthetic multipart regression",
@@ -463,7 +463,7 @@ describe("product measure runtime", () => {
       checkpointStore: createCheckpointStore(),
     });
 
-    await services.upsertProfile({
+    await saveTestProfile(db, {
       profileId: "p_raw",
       key: "pokemon-raw",
       name: "Pokemon raw single",
@@ -478,7 +478,7 @@ describe("product measure runtime", () => {
       stackBehavior: "stackable-thickness",
       confidence: "measured",
     });
-    await services.upsertProfile({
+    await saveTestProfile(db, {
       profileId: "p_psa",
       key: "pokemon-psa",
       name: "Pokemon PSA slab",
@@ -550,7 +550,7 @@ describe("product measure runtime", () => {
     });
     const { eventStore } = createEventStore();
     const services = createProductMeasureRuntime({ db, eventStore, checkpointStore: createCheckpointStore() });
-    await upsertCardProfile(services);
+    await saveCardProfile(db);
 
     await services.resolveCatalogItemMeasures("cat_1");
 
@@ -581,7 +581,7 @@ describe("product measure runtime", () => {
       eventStore: createEventStore().eventStore,
       checkpointStore: createCheckpointStore(),
     });
-    await upsertCardProfile(services);
+    await saveCardProfile(db);
 
     await services.resolveCatalogItemMeasures("cat_1");
 
@@ -619,7 +619,7 @@ describe("product measure runtime", () => {
       checkpointStore: createCheckpointStore(),
     });
 
-    await services.upsertProfile({
+    await saveTestProfile(db, {
       profileId: "p_raw",
       key: "pokemon-raw",
       name: "Pokemon raw single",
@@ -665,19 +665,20 @@ describe("product measure runtime", () => {
         eventStore: createEventStore().eventStore,
         checkpointStore: createCheckpointStore(),
       });
-      await seedProductMeasureProfiles({ productMeasures: services } as unknown as CatalogServices);
+      for (const profile of seededProductMeasureProfiles()) await saveTestProfile(db, profile);
       await services.resolveCatalogItemMeasures("cat_1");
       return [...resolved.values()].map((row) => (row.measure_snapshot as ProductMeasureSnapshot).measureVersion);
     };
 
-    for (const [game, blueprintId, categoryId, fieldId] of [
-      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts, fields.sealedProductForm],
-      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks, fields.sealedProductForm],
-      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts, fields.sealedProductForm],
-      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts, fields.sealedProductForm],
-      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts, fields.sealedProductForm],
+    for (const [game, blueprintId, categoryId] of [
+      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
+      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks],
+      ["one-piece", blueprints.onePieceSealedProduct, categories.onePieceSealedProducts],
+      ["lorcana", blueprints.lorcanaSealedProduct, categories.lorcanaSealedProducts],
+      ["yugioh", blueprints.yugiohSealedProduct, categories.yugiohSealedProducts],
     ] as const) {
       const other = { fieldId: fields.releaseYear, value: 2024 };
+      const fieldId = fields.sealedProductForm;
       for (const form of ["booster-pack", "booster-box"])
         expect(await measured(blueprintId, categoryId, [other, { fieldId, value: form }]), `${game} ${form}`).toEqual([
           `${game}-${form}:v1`,
@@ -685,20 +686,6 @@ describe("product measure runtime", () => {
       for (const form of ["bundle", "deck", "sealed-product", null])
         expect(await measured(blueprintId, categoryId, [{ fieldId, value: form }]), `${game} ${form}`).toEqual([]);
       expect(await measured(blueprintId, categoryId, [other]), game).toEqual([]);
-    }
-
-    // Imports used to record these two games' forms as a Card Variant. While an operator moves one to the form's
-    // own field, the item holds both.
-    for (const [game, blueprintId, categoryId] of [
-      ["pokemon", blueprints.pokemonSealedProduct, categories.sealedProducts],
-      ["magic", blueprints.magicSealedProduct, categories.magicBoosterPacks],
-    ] as const) {
-      for (const form of ["booster-pack", "booster-box"]) {
-        const before = { fieldId: fields.cardVariant, value: form };
-        const after = { fieldId: fields.sealedProductForm, value: form };
-        expect(await measured(blueprintId, categoryId, [before])).toEqual([`${game}-${form}-card-variant:v1`]);
-        expect(await measured(blueprintId, categoryId, [before, after])).toEqual([`${game}-${form}:v1`]);
-      }
     }
   });
 
@@ -710,12 +697,7 @@ describe("product measure runtime", () => {
       canonical_dimension_order: [],
       dimension_rules: [],
     });
-    const services = createProductMeasureRuntime({
-      db,
-      eventStore: createEventStore().eventStore,
-      checkpointStore: createCheckpointStore(),
-    });
-    await seedProductMeasureProfiles({ productMeasures: services } as unknown as CatalogServices);
+    for (const profile of seededProductMeasureProfiles()) await saveTestProfile(db, profile);
     const { rows } = await db.query<ProfileRow>("SELECT * FROM catalog_product_measure_profiles");
     // Earlier releases take every active profile by its Blueprint, Categories and Options alone.
     const taken = rows.filter(({ status }) => status === "active");
@@ -725,7 +707,7 @@ describe("product measure runtime", () => {
       [catalogSeedIds.blueprints.yugiohSealedProduct, []],
     ] as const)
       expect(taken.filter((row) => row.match_blueprint_id === blueprint).map(({ key }) => key)).toEqual(keys);
-    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(14);
+    expect(rows.filter(({ status }) => status === "active-by-field")).toHaveLength(10);
   });
 
   it("issue-6299-acceptance-control appends after a complete 501-event history at the final stream version", async () => {
@@ -905,7 +887,7 @@ describe("Options that apply only with certain other Options", () => {
       eventStore: store.eventStore,
       checkpointStore: createCheckpointStore(),
     });
-    await upsertCardProfile(services);
+    await saveCardProfile(db);
     await services.resolveCatalogItemMeasures("cat_1", eventStoreContext);
     return store.appended[0]!.events[0]!.payload;
   }
@@ -1007,9 +989,7 @@ async function createResolutionFixture(profile: ResolutionProfile = "matching") 
   const eventStore: EventStore = { ...store.eventStore, appendToStream: (input) => state.append(input) };
   const services = createProductMeasureRuntime({ db, eventStore, checkpointStore: createCheckpointStore() });
   const seedProfile = () =>
-    services.upsertProfile(
-      profile === "other-blueprint" ? { ...cardProfile, matchBlueprintId: "bp_other" } : cardProfile,
-    );
+    saveTestProfile(db, profile === "other-blueprint" ? { ...cardProfile, matchBlueprintId: "bp_other" } : cardProfile);
   if (profile !== "none") await seedProfile();
 
   const event = (type: string) =>
@@ -1126,7 +1106,7 @@ describe("Catalog Item event measure resolution", () => {
   it("publishes again when a Field value change alters the measures, and appends nothing when it does not", async () => {
     const fixture = await createResolutionFixture("none");
     for (const form of ["booster-pack", "booster-box"])
-      await fixture.services.upsertProfile({
+      await saveTestProfile(fixture.db, {
         ...cardProfile,
         profileId: form,
         key: form,

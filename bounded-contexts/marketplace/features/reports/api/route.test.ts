@@ -154,9 +154,9 @@ describe("report error responses", () => {
 
     for (const [body, expectedMessage] of [
       ['{"reason":"not-a-reason"}', message],
-      ["{", message],
       ["{}", message],
-      ["null", "Cannot read properties of null (reading 'attemptId')"],
+      ["{", "We couldn't read this request, so nothing was changed. Check it and try again."],
+      ["null", "We couldn't read this request, so nothing was changed. Check it and try again."],
       ['{"reason":{"toString":null}}', "Cannot convert object to primitive value"],
     ] as const) {
       const response = await fixture.requestReport(target, body);
@@ -209,6 +209,8 @@ describe("report error responses", () => {
 
   it.each([
     ["listings/lst_1", { details: "x".repeat(1001) }, "Report details must be 1000 characters or fewer."],
+    ["listings/lst_1", { details: "😀".repeat(501) }, "Report details must be 1000 characters or fewer."],
+    ["reviews/rev_1", { details: "😀".repeat(501) }, "Report details must be 1000 characters or fewer."],
     ["reviews/rev_1", { sourceRoutePath: " " }, "Source route path is required."],
   ] as const)("keeps the domain validation message for %s", async (target, body, message) => {
     const fixture = await createFixture();
@@ -227,9 +229,10 @@ describe("report error responses", () => {
     const response = await fixture.report(`${target}/invalid%20id`, "other");
 
     expect(response.status).toBe(400);
-    const { error } = await response.json();
-    expect(error.code).toBe("validation_failed");
-    expect(JSON.parse(error.message)).toMatchObject([{ path: ["target", "id"], code: "invalid_format" }]);
+    const word = target.slice(0, -1);
+    expect(await response.json()).toEqual({
+      error: { code: "validation_failed", message: `That ${word} ID isn't valid. Open the ${word} and try again.` },
+    });
   });
 
   it("keeps the missing listing and review messages", async () => {

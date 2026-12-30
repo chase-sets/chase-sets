@@ -73,7 +73,7 @@ describe("preview cleanup run observer", () => {
     expect(
       classifyPreviewCleanupRun({
         run: run(),
-        jobs: [job("Discover Stale Gate Namespaces", "skipped"), reporter()],
+        jobs: [job("Discover Stale Verification Namespaces", "skipped"), reporter()],
         totalCount: 2,
       }),
     ).toMatchObject({ classification: "clean", reason: null });

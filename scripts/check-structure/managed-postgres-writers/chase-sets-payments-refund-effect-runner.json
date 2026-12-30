@@ -1,20 +1,20 @@
 {
   "dir": "bounded-contexts/payments/features/refunds/integrations/refund-effect-runner",
-  "holds": "The Payments refund effect runner reserves the refunds of cancelled orders and support requests, keeps what a decision still waits for, and appends the reservations to Payments' own streams.",
+  "holds": "The Payments refund effect runner reserves the refunds of cancelled orders and support requests, keeps what a decision still waits for, records for an operator a remedy whose refund was not made, and appends the reservations to Payments' own streams.",
   "manifest": "b714eec1db9bb98eafb3541134e7a03adebd515da013b3a08f08e1c95d0268a1",
   "consumers": {
     "examples/payments_refund_effect_runner_parity.rs": "014a5d6289c77abdf432adc30a8ac9ea71e991e15df839c2cdb473d8448be646",
     "src/amounts.rs": "a82c361db0948b50df230ac1acff52c01c168125d81f42c072c6fe0ad3b0a67e",
-    "src/lib.rs": "68230f68b4344b052167b52d00a5a922d933133277d3a909b56ea84e7aba05da",
+    "src/lib.rs": "9623361109eb7c3b6d45c7edd7201863e0571e841dd377b8f2b8437df8e8db2d",
     "src/payment.rs": "3a84efdbb30e1cded132b546e4e487cc703b51dd70bdfcf8c526c540139ae1f8",
     "src/postgres.rs": "46150882c3625ca5ba07b909e15ff8c16dcb9181f7820963bf7e105cfede9216",
     "src/postgres/cancellation.rs": "d27e06848484a581d78d3bdbd31132e16125f6dff1e9ed25d2bbe562bc47bde4",
     "src/postgres/delivery.rs": "1c7d6aa5ecf7d09cdc9de38bc872a50b7a5e560158083698f9e161807b0088da",
     "src/postgres/labels.rs": "942c30f381a04c6f74bf768dcd06150fd67f89f085b34b332602c2d4bbc90074",
     "src/postgres/reserve.rs": "64c8ab98ca33bd28d269b70f0d224b123538e446e92d32d1b413144afe9ce3de",
-    "src/postgres/support.rs": "924bc8746b3766e8e7fea6f2bb93d5342fbf31eddb20308c70d24eb00b436376",
+    "src/postgres/support.rs": "6a6eb7d73d5fd5754f75b686a8be2c2b46ddf7134f4f689a1f94c753293f2258",
     "src/refund.rs": "2737e66f33e720be9c4ab5d12f4c3ef3caec3e10096df17e12aac1df8b7507d0",
-    "src/release.rs": "63af9e827e794f6be0d799ca49ff74374830a2b4669310967fcb003594e6d5fe",
-    "src/tests.rs": "81aa280d3495cd1b29a1de28e30f9c6de994d88e01a05c3407e97d8277b53b3b"
+    "src/release.rs": "588cd3963e8c25ff2cdf3eccf2e406003d5cc3608a9738ee174205312abe1ebd",
+    "src/tests.rs": "34b0545fe3d759c3a5c3863c9193dc2842bbaa6b7520b3453124146058ddeb13"
   }
 }

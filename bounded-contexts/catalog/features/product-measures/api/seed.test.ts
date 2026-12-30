@@ -1,29 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
-import type { CatalogServices } from "../../../support/authoring-support/services";
-import { seedProductMeasureProfiles } from "./seed";
+import { normalizeProfile } from "../domain/profile";
+import { seededProductMeasureProfiles } from "./seed";
 
-function createSeedServices() {
-  const productMeasures = {
-    upsertProfile: vi.fn<CatalogServices["productMeasures"]["upsertProfile"]>(),
-  };
-
-  return {
-    services: {
-      productMeasures,
-    } as unknown as CatalogServices,
-    productMeasures,
-  };
-}
+const profiles = seededProductMeasureProfiles();
 
 describe("product measure seed", () => {
-  it("seeds the reusable profiles", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
-    expect(productMeasures.upsertProfile).toHaveBeenCalledTimes(32);
-    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
+  it("seeds the reusable profiles", () => {
+    expect(profiles).toHaveLength(28);
+    for (const profile of profiles) expect(normalizeProfile(profile), profile.key).toMatchObject(profile);
     expect(profiles.find((profile) => profile.key === "one-piece-raw-single")).toEqual({
       ...profiles.find((profile) => profile.key === "pokemon-raw-single"),
       profileId: "pmp_seed_one_piece_raw_single",
@@ -39,24 +24,15 @@ describe("product measure seed", () => {
       matchBlueprintId: catalogSeedIds.blueprints.onePieceSealedProduct,
       matchCategoryIds: [catalogSeedIds.categories.onePieceBoosterBoxes],
     });
-    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(32);
-    expect(new Set(profiles.map(({ key }) => key)).size).toBe(32);
+    expect(new Set(profiles.map(({ profileId }) => profileId)).size).toBe(28);
+    expect(new Set(profiles.map(({ key }) => key)).size).toBe(28);
   });
 
-  it("measures every game's booster packs and boxes by the form its imports record", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
+  it("measures every game's booster packs and boxes by the form its imports record", () => {
     const { blueprints, fields, categories } = catalogSeedIds;
-    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     const sealedBlueprints = Object.entries(blueprints).filter(([name]) => name.endsWith("SealedProduct"));
     expect(sealedBlueprints).toHaveLength(5);
     for (const [name, blueprintId] of sealedBlueprints) {
-      // Imports used to record these two games' forms as a Card Variant, and items still hold them there.
-      const fieldIds = ["pokemonSealedProduct", "magicSealedProduct"].includes(name)
-        ? [fields.cardVariant, fields.sealedProductForm]
-        : [fields.sealedProductForm];
       const matching = profiles.filter(({ matchBlueprintId }) => matchBlueprintId === blueprintId);
       expect(
         matching
@@ -68,14 +44,8 @@ describe("product measure seed", () => {
           })),
         name,
       ).toEqual([
-        ...fieldIds.map((fieldId) => ({
-          matchFieldValues: [{ fieldId, value: "booster-pack" }],
-          unitWeightOunces: 0.9,
-        })),
-        ...fieldIds.map((fieldId) => ({
-          matchFieldValues: [{ fieldId, value: "booster-box" }],
-          unitWeightOunces: 27,
-        })),
+        { matchFieldValues: [{ fieldId: fields.sealedProductForm, value: "booster-pack" }], unitWeightOunces: 0.9 },
+        { matchFieldValues: [{ fieldId: fields.sealedProductForm, value: "booster-box" }], unitWeightOunces: 27 },
       ]);
       // A profile that asked for the Blueprint alone would size every sealed product alike.
       for (const { key, matchFieldValues, matchCategoryIds } of matching)
@@ -87,13 +57,8 @@ describe("product measure seed", () => {
     );
   });
 
-  it("measures the raw and graded copies of every game's cards alike", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
+  it("measures the raw and graded copies of every game's cards alike", () => {
     const { form } = catalogSeedIds.dimensions;
-    const profiles = productMeasures.upsertProfile.mock.calls.map(([profile]) => profile);
     const measuresOf = (blueprintId: string, optionId: string) =>
       profiles
         .filter(
@@ -113,32 +78,22 @@ describe("product measure seed", () => {
     }
   });
 
-  it("flags seeded profiles with physical properties only", async () => {
-    const { services, productMeasures } = createSeedServices();
-
-    await seedProductMeasureProfiles(services);
-
-    const flagsByProfileKey = Object.fromEntries(
-      productMeasures.upsertProfile.mock.calls.map(([profile]) => [profile.key, profile.physicalFlags]),
-    );
+  it("flags seeded profiles with physical properties only", () => {
+    const flagsByProfileKey = Object.fromEntries(profiles.map((profile) => [profile.key, profile.physicalFlags]));
     expect(flagsByProfileKey).toEqual({
       "pokemon-raw-single": ["bendable"],
       "pokemon-psa-slab": ["rigid"],
       "pokemon-graded-slab": ["rigid"],
       "pokemon-booster-pack": [],
-      "pokemon-booster-pack-card-variant": [],
       "pokemon-booster-pack-category": [],
       "pokemon-booster-box": ["rigid"],
-      "pokemon-booster-box-card-variant": ["rigid"],
       "pokemon-booster-box-category": ["rigid"],
       "pokemon-elite-trainer-box": ["rigid"],
       "magic-raw-single": ["bendable"],
       "magic-psa-slab": ["rigid"],
       "magic-graded-slab": ["rigid"],
       "magic-booster-pack": [],
-      "magic-booster-pack-card-variant": [],
       "magic-booster-box": ["rigid"],
-      "magic-booster-box-card-variant": ["rigid"],
       "magic-booster-box-category": ["rigid"],
       "one-piece-raw-single": ["bendable"],
       "one-piece-graded-slab": ["rigid"],

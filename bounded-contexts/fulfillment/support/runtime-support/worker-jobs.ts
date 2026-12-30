@@ -84,25 +84,6 @@ export function createFulfillmentPostageOperationReconciliationRunners({
         },
       ),
     );
-  } else if (fulfillment?.shipments?.reconcileStalePostageLabelPurchases) {
-    runners.push(
-      createScheduledJobRunner(
-        "fulfillment.postage-label-purchase-reconciliation",
-        5 * 60 * 1000,
-        controlPlane,
-        async () => {
-          const result = await fulfillment.shipments!.reconcileStalePostageLabelPurchases!({
-            staleAfterMs: 5 * 60 * 1000,
-            limit: 100,
-          });
-          logger.info("Fulfillment postage label purchase reconciliation completed.", {
-            type: "fulfillment.postage-label-purchase-reconciliation",
-            result,
-          });
-          return result.checked;
-        },
-      ),
-    );
   }
   return runners;
 }

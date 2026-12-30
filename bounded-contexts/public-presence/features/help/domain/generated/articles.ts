@@ -361,7 +361,7 @@ export const helpArticles = [
       "How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-07-15",
+    reviewedAt: "2026-12-29",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "product-not-received",
@@ -412,6 +412,15 @@ export const helpArticles = [
           "Platform-covered resolution copy shows the approved remedy and allocation without implying seller fault or exposing internal funding details.",
         issues: ["#5222"],
         tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"],
+      },
+      {
+        claim:
+          "A change-of-mind return refunds the items and their sales tax, not the original shipping or checkout fee.",
+        issues: ["#14574"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts",
+        ],
       },
       {
         claim:
@@ -811,7 +820,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, return-label cost is deducted from the buyer's refund. Chase Sets does not charge restocking fees.",
+              "When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, the refund covers the items and their sales tax, not the original shipping or checkout fee, and the return-label cost is deducted from it. Chase Sets does not charge restocking fees.",
           },
         ],
       },
@@ -1307,7 +1316,7 @@ export const helpArticles = [
       "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-12-27",
+    reviewedAt: "2026-12-29",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "return-request",
@@ -1355,6 +1364,15 @@ export const helpArticles = [
         tests: [
           "bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts",
           "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts",
+        ],
+      },
+      {
+        claim:
+          "A full refund for a whole order gives back its items, shipping, sales tax, and checkout-fee share, and a full refund for some items gives back those items and their sales tax.",
+        issues: ["#14574"],
+        tests: [
+          "bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts",
+          "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts",
         ],
       },
       {
@@ -1541,6 +1559,16 @@ export const helpArticles = [
           {
             type: "text",
             value: " for most flows. Authenticity concerns go straight to support review as urgent cases.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "A full refund for a whole order gives back everything you paid for it: the items, shipping, sales tax, and the order's share of the checkout fee. If the problem is with only some of the items, a full refund gives back those items and their sales tax.",
           },
         ],
       },
@@ -2211,7 +2239,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "A listing at the top raw conditions requires a condition photo, and a graded listing requires front, back, and slab photos, before it can go live.",
+          "A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.",
         issues: ["#4358"],
         tests: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
@@ -2599,15 +2627,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "A graded listing requires three photos — the ",
-          },
-          {
-            type: "strong",
-            value: "slab",
-          },
-          {
-            type: "text",
-            value: ", the card ",
+            value: "A graded listing requires two photos — the ",
           },
           {
             type: "strong",
@@ -2615,7 +2635,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", and the card ",
+            value: " and the ",
           },
           {
             type: "strong",
@@ -2624,7 +2644,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached.",
+              " of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached.",
           },
         ],
       },
@@ -4688,7 +4708,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number.",
+                "A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number.",
             },
           ],
           [
@@ -7078,7 +7098,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
+              "Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
           },
         ],
       },

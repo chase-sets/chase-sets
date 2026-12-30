@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -15,7 +16,9 @@ import type { AccountId, OrderId } from "@chase-sets/primitives/typed-ids";
 import { module as orderingModule } from "../../../index";
 import { claimOrderSource } from "./order-source-claims";
 import { assertPlanPurchaseLimits } from "./purchase-limits";
-import type { CheckoutHoldReader } from "./runtime";
+import type { OrderingApiEnv } from "../../../api";
+import { createAccountPurchaseOrderRoutes } from "./route";
+import type { CheckoutBuyerReader, CheckoutHoldReader } from "./runtime";
 import {
   context,
   createCheckpointStore,
@@ -120,7 +123,7 @@ describeDb("a checkout's own holds on Postgres", () => {
     async ({ checkoutSessionId, buyerAccountId }) =>
       checkoutSessionId === "chk_own" && buyerAccountId === buyer ? holds.map(reservation) : [];
 
-  function runtime(checkoutHoldReader?: CheckoutHoldReader) {
+  function runtime(checkoutHoldReader?: CheckoutHoldReader, checkoutBuyerReader?: CheckoutBuyerReader) {
     return createOrderingOrderRuntimeForTest({
       db: pools.ordering,
       eventStore: createPostgresEventStore({ pool: pools.ordering }),
@@ -129,6 +132,7 @@ describeDb("a checkout's own holds on Postgres", () => {
         quote: () => ({ shippingOption: "standard", baseAmount: "4.99", discountAmount: "0.00", chargeAmount: "4.99" }),
       },
       checkoutHoldReader,
+      checkoutBuyerReader,
     });
   }
 
@@ -230,6 +234,56 @@ describeDb("a checkout's own holds on Postgres", () => {
     const result = await runtime(ownedBy(own)).createOrdersFromCheckout(checkout(), context);
     expect(result.orderIds).toHaveLength(1);
     expect(await reservationRequests()).toEqual([[{ quantity: 1, holdId: "hld_own" }]]);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])("refuses a line of %s units and stores nothing", async (quantity) => {
+    await stock(3);
+    const orders = runtime();
+    const whole = "Checkout quantity must be a positive whole number.";
+    for (const locked of [true, false]) {
+      const lines = [{ quantity: 1 }, { quantity, locked }];
+      await expect(orders.previewCheckoutFulfillment(checkout(lines))).rejects.toThrow(whole);
+      await expect(orders.createOrdersFromCheckout(checkout(lines), context)).rejects.toThrow(whole);
+      await expect(orders.createOrdersFromCheckout(checkout([{ quantity, locked }]), context)).rejects.toThrow(whole);
+    }
+    const app = new Hono<OrderingApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", {
+        accountId: buyer,
+        permissions: ["orders.manage"],
+      } as unknown as OrderingApiEnv["Variables"]["actor"]);
+      c.set("context", context);
+      await next();
+    });
+    app.route("/account", createAccountPurchaseOrderRoutes(orders));
+    for (const path of ["/account/purchases/checkout", "/account/purchases/checkout/preview"]) {
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(checkout([{ quantity }])),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: { code: "validation_failed", message: whole } });
+    }
+    expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
+
+    // The same checkout still goes through with a quantity that can be sold.
+    expect((await orders.createOrdersFromCheckout(checkout(), context)).orderIds).toHaveLength(1);
+  });
+
+  it("creates a checkout's orders for the buyer Checkout recorded, and for nobody else", async () => {
+    await stock(3);
+    const orders = runtime(undefined, async (checkoutSessionId) => (checkoutSessionId === "chk_own" ? buyer : null));
+    const elsewhere = { buyerAccountId: "acc_elsewhere" as AccountId };
+    await expect(orders.createOrdersFromCheckout(checkout(undefined, elsewhere), context)).rejects.toThrow(
+      "Order source identity is already claimed by another buyer account.",
+    );
+    expect((await pools.ordering.query("SELECT 1 FROM ordering_order_source_claims")).rows).toEqual([]);
+    expect((await orders.createOrdersFromCheckout(checkout(), context)).orderIds).toHaveLength(1);
+
+    // A checkout that Checkout does not know belongs to whoever orders with it first, as before.
+    const unknown = { ...elsewhere, checkoutSessionId: "chk_unknown" };
+    expect((await orders.createOrdersFromCheckout(checkout(undefined, unknown), context)).orderIds).toHaveLength(1);
   });
 
   it("finds the orders a checkout became, for its buyer only", async () => {
@@ -676,7 +730,7 @@ describeDb("a checkout's own holds on Postgres", () => {
     const next = checkout([{ quantity: 5, locked: true }], { checkoutSessionId: "chk_next" });
     expect((await orders.createOrdersFromCheckout(next, context)).orderIds).toHaveLength(1);
   });
-  it("never credits a checkout's hold to an accepted offer", async () => {
+  it("orders an accepted offer without giving it a checkout's hold", async () => {
     await stock(1);
     await projected(own);
     const checkoutHoldReader = vi.fn(ownedBy(own));
@@ -720,8 +774,9 @@ describeDb("a checkout's own holds on Postgres", () => {
         },
         context,
       ),
-    ).rejects.toThrow();
+    ).resolves.toMatchObject({ orderIds: [expect.any(String)] });
     expect(checkoutHoldReader).not.toHaveBeenCalled();
-    expect(await reservationRequests()).toEqual([]);
+    // The offer asks Inventory for a unit of its own. The checkout's hold stays the checkout's.
+    expect(await reservationRequests()).toEqual([[{ quantity: 1, holdId: null }]]);
   });
 });

@@ -161,6 +161,7 @@ describe("settlement payout MCP handlers", () => {
         amount: "25.00",
         note: "Agent requested payout.",
         actorUserId: "usr_1",
+        idempotencyKey: "idem_1",
       }),
       expect.objectContaining({
         audit: {
@@ -197,7 +198,9 @@ describe("settlement payout MCP handlers", () => {
       handlers.toolHandlers["settlement.get-payout"]?.(mcpRequest({ accountId: "acc_1", payoutId: "pyo_1" })),
     ).resolves.toMatchObject({ payout: shown });
     await expect(
-      handlers.toolHandlers["settlement.request-payout"]?.(mcpRequest({ accountId: "acc_1", amount: "25.00" })),
+      handlers.toolHandlers["settlement.request-payout"]?.(
+        mcpRequest({ accountId: "acc_1", amount: "25.00", idempotencyKey: "idem_1" }),
+      ),
     ).resolves.toMatchObject({ payout: shown });
     await expect(
       handlers.resourceHandlers["chase-sets://settlement/{accountId}/payouts/{payoutId}"]?.({

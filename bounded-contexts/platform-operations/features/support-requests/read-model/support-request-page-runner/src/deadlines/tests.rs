@@ -7,6 +7,11 @@ const DUE: &str = "2026-12-03T00:00:00.000Z";
 const NOW: &str = "2026-12-10T08:30:00.000Z";
 const WEEK_ON: &str = "2026-12-17T08:30:00.000Z";
 
+/// Without a basis, as every step but a silent seller's refund is decided.
+fn decide(history: &[Fact], step: &Step, now: &str) -> Result<Option<Event>, Stop> {
+    super::decide(history, step, None, now)
+}
+
 fn opened(changes: Value) -> Fact {
     let case = json!({
         "supportRequestId": ID,
@@ -42,6 +47,7 @@ fn silent(flow: &str) -> Step {
     Step::Silence {
         flow: flow.into(),
         hours: 48,
+        order: "ord_1".into(),
     }
 }
 
@@ -107,6 +113,7 @@ fn the_rules_are_the_incumbent_text() {
     let domain = lf(include_str!("../../../../domain/domain.ts"));
     let common = lf(include_str!("../../../../domain/common.ts"));
     let ending = lf(include_str!("../../../../domain/return-ending.ts"));
+    let refund = lf(include_str!("../../../../domain/order-refund.ts"));
     let policy = lf(include_str!("../../../../domain/return-flow-policy.ts"));
     let runtime = lf(include_str!("../../../../api/runtime.ts"));
     let money = lf(include_str!(
@@ -159,6 +166,14 @@ fn the_rules_are_the_incumbent_text() {
             pin(part(&domain, "export const evolveSupportRequest", "\n};\n")),
             pin(part(&runtime, sweep, "\n    listSupportOperationsQueue:")),
             used(&runtime, &["fractionalPointIso"]),
+            pin(part(
+                &runtime,
+                "  async function refundBasisFor(",
+                "\n  }\n"
+            )),
+            used(&refund, &["fullSupportRefundAmount"]),
+            used(&domain, &["resolutionRefundAmount"]),
+            used(&money, &["applyMoneyRatio", "roundRational"]),
             pin(&policy),
             used(&common, &["normalizeCurrencyCode"]),
             used(
@@ -174,15 +189,19 @@ fn the_rules_are_the_incumbent_text() {
             ),
         ],
         [
-            (7386, 1693640906823208695),
+            (7135, 16410351789887873106),
             (1148, 15548554362090589551),
-            (1362, 14156327567705551253),
+            (1454, 6620647242086226582),
             (476, 16107900242907260671),
             (270, 13632787796118450182),
-            (4045, 15921897601189782084),
-            (9866, 12372315574525565356),
-            (12031, 8812903292834195313),
+            (4936, 11745171408308796739),
+            (10013, 14449868434342839654),
+            (12335, 4622079197874788146),
             (199, 17167462370656586046),
+            (562, 8914376557094744252),
+            (1149, 891318701578848163),
+            (824, 17118373385935244865),
+            (1490, 12128680824314705488),
             (911, 16728848717273285203),
             (254, 16596866607208164394),
             (1632, 7567576628754836121),
@@ -274,6 +293,134 @@ fn affected_lines_cap_the_refund() {
         let history = [opened(json!({})), lines(thrown)];
         assert!(decide(&history, &silent("product-damaged"), NOW).is_err());
     }
+}
+
+/// 48.00 of items in two lines, 5.00 shipping, 4.20 sales tax on both and 1.50 of the
+/// checkout fee.
+fn paid() -> Basis {
+    Basis {
+        lines: vec!["l1".into(), "l2".into()],
+        items: 4800,
+        tax: 420,
+        taxable: 5300,
+        paid: 5870,
+        refunded: 0,
+    }
+}
+
+#[test]
+fn a_full_refund_gives_back_what_was_paid_or_the_items_with_their_tax() {
+    let line =
+        |id: &str, amount: &str| json!({ "lineId": id, "amount": amount, "currencyCode": "usd" });
+    let both = || json!([line("l1", "18.00"), line("l2", "30.00")]);
+    let refund = |flow: &str, items: Value, basis: &Basis| {
+        let history = [opened(json!({ "flowType": flow })), lines(items)];
+        let (kind, data) = super::decide(&history, &silent(flow), Some(basis), NOW)
+            .unwrap()
+            .unwrap();
+        if kind == ESCALATED {
+            assert_eq!((kind, data), escalation(UNSAFE));
+            return None;
+        }
+        Some(data["resolution"]["refundAmount"].as_str()?.to_owned())
+    };
+    let gives = |flow: &str, items: Value, basis: Basis| refund(flow, items, &basis);
+    let some = |amount: &str| Some(amount.to_owned());
+    for flow in ["product-damaged", "product-not-received"] {
+        // Everything, also when the case names no line of it.
+        assert_eq!(gives(flow, both(), paid()), some("58.70"));
+        assert_eq!(gives(flow, json!([]), paid()), some("58.70"));
+        // One of two lines: 18.00 and 4.20 * 18.00 / 53.00 of the tax.
+        assert_eq!(
+            gives(flow, json!([line("l1", "18.00")]), paid()),
+            some("19.43")
+        );
+        // Never more than what is left of the order, and support decides when nothing is.
+        let refunded = |refunded: i64| Basis { refunded, ..paid() };
+        assert_eq!(gives(flow, both(), refunded(5000)), some("8.70"));
+        assert_eq!(
+            gives(flow, json!([line("l1", "18.00")]), refunded(5000)),
+            some("8.70")
+        );
+        for all in [5870, 6000] {
+            assert_eq!(gives(flow, both(), refunded(all)), None);
+        }
+    }
+    // A buyer who changed their mind gets the items and their tax back.
+    let flow = "return-request";
+    assert_eq!(gives(flow, both(), paid()), some("51.80"));
+    assert_eq!(gives(flow, json!([]), paid()), some("51.80"));
+    // Tax is on the items where no larger taxable amount is recorded, a half cent rounds up,
+    // and an order without items or tax has none.
+    let taxed = |items: i64, tax: i64, taxable: i64| Basis {
+        items,
+        tax,
+        taxable,
+        ..paid()
+    };
+    assert_eq!(gives(flow, both(), taxed(4800, 420, 0)), some("52.20"));
+    assert_eq!(gives(flow, both(), taxed(100, 420, 0)), some("52.20"));
+    assert_eq!(gives(flow, both(), taxed(4800, 1, 9600)), some("48.01"));
+    assert_eq!(gives(flow, both(), taxed(4800, 1, 9601)), some("48.00"));
+    assert_eq!(gives(flow, json!([]), taxed(0, 420, 0)), None);
+    // The lines' amounts are only read where they are what is refunded.
+    let unread = || json!([line("l1", "ten"), line("l2", "30.00")]);
+    assert_eq!(gives("product-damaged", unread(), paid()), some("58.70"));
+    let history = [opened(json!({ "flowType": flow })), lines(unread())];
+    let thrown = super::decide(&history, &silent(flow), Some(&paid()), NOW);
+    assert_eq!(thrown, Err(Stop::Poison));
+}
+
+#[test]
+fn a_refund_of_nothing_goes_to_support() {
+    let step = silent("product-damaged");
+    for total in ["0.00", "-5.00"] {
+        let history = [opened(json!({ "orderTotalAmount": total }))];
+        assert_eq!(one(&history, &step), escalation(UNSAFE));
+    }
+    let nothing = json!([{ "lineId": "l1", "amount": "0.00", "currencyCode": "usd" }]);
+    let history = [opened(json!({})), lines(nothing)];
+    assert_eq!(one(&history, &step), escalation(UNSAFE));
+    // An order without a total still has its decision, and a total that is no amount throws.
+    let history = [opened(json!({ "orderTotalAmount": null }))];
+    assert_eq!(
+        one(&history, &step).1["resolution"]["refundAmount"],
+        Value::Null
+    );
+    let history = [opened(json!({ "orderTotalAmount": "ten" }))];
+    assert_eq!(decide(&history, &step, NOW), Err(Stop::Poison));
+}
+
+#[test]
+fn a_decision_that_stands_is_not_worked_out_again() {
+    let unread = json!([{ "lineId": "l1", "amount": "ten", "currencyCode": "usd" }]);
+    let step = silent("product-damaged");
+    let after = |kind: &str| {
+        let history = [opened(json!({})), lines(unread.clone()), decision(kind)];
+        decide(&history, &step, NOW)
+    };
+    assert_eq!(after(RETURN_FOR_REFUND), Ok(None));
+    assert_eq!(after("full-refund"), Err(Stop::Poison));
+}
+
+#[test]
+fn only_a_silent_seller_s_refund_needs_the_order_s_amounts() {
+    let needs: Vec<_> = FLOWS
+        .iter()
+        .map(|flow| flow.name)
+        .filter(|name| needs_basis(name))
+        .collect();
+    assert_eq!(
+        needs,
+        [
+            "product-not-received",
+            "product-not-as-described",
+            "product-damaged",
+            "return-request",
+        ]
+    );
+    assert!(needs_basis(" product-damaged "));
+    assert!(!needs_basis("other"));
 }
 
 #[test]
@@ -449,9 +596,15 @@ fn a_delivered_return_releases_its_refund_after_the_window() {
     history.push(delivered(DUE));
     history.push(fact(RETURN_DISPUTED, json!({})));
     assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
-    let released = fact(RETURN_RELEASED, json!({}));
-    let history = [opened(json!({})), delivered(DUE), released];
-    assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+    // Nor once it was released, or support decided on it.
+    for ended in [
+        fact(RETURN_RELEASED, json!({})),
+        fact(RETURN_DECIDED, json!({ "outcome": "none" })),
+        fact(RETURN_DECIDED, json!({ "outcome": "part" })),
+    ] {
+        let history = [opened(json!({})), delivered(DUE), ended];
+        assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+    }
 }
 
 fn proposal(changes: Value) -> Fact {

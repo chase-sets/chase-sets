@@ -39,6 +39,8 @@ The host relays every other request under `/api/settlement`: all writes, and the
    and `/wallet/prepaid-funding-candidates` and `/wallet/prepaid-funding-candidates/{fundingId}`,
    which are for the account itself. Prepaid Balance is off.
 6. `/clearance-policy` and `/payout-bounds-policy` are the policy documents every context has.
+7. `/accounts/{accountId}/support-holds` lists the holds an operator may release, for the wallet
+   workbench and nothing else.
 
 ## Who may read what
 
@@ -59,7 +61,8 @@ The host reads `DATABASE_URL_SETTLEMENT`, besides what every context needs. In i
 `SELECT` on:
 
 1. `settlement_wallet_pages`, `settlement_ledger_entry_pages`, `settlement_wallet_adjustment_pages`,
-   `settlement_wallet_spend_holds` and `settlement_support_holds`.
+   `settlement_wallet_spend_holds`, `settlement_support_holds`, `settlement_support_hold_releases` and
+   `settlement_support_hold_operator_releases`.
 2. `settlement_payout_pages`, `settlement_payout_readiness_pages`,
    `settlement_provider_idempotency_keys`, `settlement_provider_operations`,
    `settlement_reconciliation_runs` and `settlement_payout_reconciliation_jobs`.

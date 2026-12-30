@@ -44,7 +44,7 @@ const cardRows: readonly Row[] = [
     card_variant: "Holofoil",
     card_number: "4/102",
   }),
-  // Made by hand, so what it calls a variant is no printing Catalog knows.
+  // Its printing is told, though nothing says what kind of item it is.
   cardRow(cards.plain, { card_variant: "Foil" }),
   cardRow(cards.draft, { status: "draft", product_schema: whole }),
   cardRow(cards.unnamed, { title: " ", product_schema: { dimensions: [] } }),
@@ -67,13 +67,50 @@ const cardRows: readonly Row[] = [
   cardRow(cards.beside, { product_schema: guarded("nm", { dimensionId: "form", optionIds: ["slab"] }) }),
   // Whether it can be graded depends on the grade, which is chosen after it.
   cardRow(cards.awaiting, { product_schema: guarded("slab", { dimensionId: "grade", optionIds: ["ten"] }) }),
-  // No card, so its variant is the form it is sold in.
+  // It says who graded it too. One of its options only sounds like a graded one, and one company has no name.
+  cardRow(cards.slabbed, {
+    product_schema: {
+      canonicalDimensionOrder: [{ dimensionId: "form" }, { dimensionId: "company" }, { dimensionId: "grade" }],
+      dimensions: [
+        {
+          dimensionId: "form",
+          dimensionName: "Form",
+          required: true,
+          allowedOptions: [
+            { optionId: "raw", label: "Raw" },
+            { optionId: "slab", label: "Graded" },
+            { optionId: "odd", label: "Graded card" },
+          ],
+        },
+        {
+          dimensionId: "company",
+          dimensionName: "Grading Company",
+          required: true,
+          appliesWhen: [{ dimensionId: "form", optionIds: ["slab"] }],
+          allowedOptions: [
+            { optionId: "psa", label: " PSA " },
+            { optionId: "none", label: " " },
+          ],
+        },
+        {
+          dimensionId: "grade",
+          dimensionName: "Grade",
+          required: true,
+          appliesWhen: [{ dimensionId: "form", optionIds: ["slab"] }],
+          allowedOptions: [
+            { optionId: "ten", label: "10" },
+            { optionId: "nine", label: "9" },
+          ],
+        },
+      ],
+    },
+  }),
+  // No card, so it has no printing.
   cardRow(cards.accented, {
     title: "Pokémon Übung",
     subtitle: "100%_sure",
     card_number: "007",
     blueprint_id: "bpr_seed_magic_sealed_product",
-    card_variant: "booster-pack",
   }),
 ];
 

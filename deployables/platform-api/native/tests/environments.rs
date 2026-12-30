@@ -1,5 +1,5 @@
-//! What the chart gives this host in staging and in previews: every name in it is one the host knows, and a
-//! change that a context gains is answered there only once somebody decided so.
+//! What the chart gives this host in staging, in previews and in production: every name in it is one the host
+//! knows, and a change that a context gains is answered there only once somebody decided so.
 
 use chase_sets_api_mounts::Asked;
 use chase_sets_platform_api::{CONTEXTS, config::Config};
@@ -7,10 +7,12 @@ use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
+const PRODUCTION: &str =
+    include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
 
-/// The changes both make natively. Another one goes here, unless `nativeApiStagingExcept` of
-/// `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API, by its own name or by its
-/// context's.
+/// The changes staging and previews make natively. Another one goes here, or to the previews' own while
+/// `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API in
+/// staging, by its own name or by its context's.
 const CHANGES: &[&str] = &[
     "POST /api/collections/account/list-additions",
     "POST /api/collections/account/list-operations",
@@ -23,6 +25,18 @@ const CHANGES: &[&str] = &[
     "POST /api/notifications/center/read-all",
     "POST /api/notifications/center/{deliveryId}/read",
     "POST /api/notifications/preferences/{key}",
+];
+
+/// The changes only previews make natively.
+const IN_PREVIEWS: &[&str] = &[
+    "POST /api/marketplace/account/purchases/{id}/cancel",
+    "POST /api/marketplace/account/sales/{id}/cancel",
+    "POST /api/marketplace/admin/postage-policies",
+    "POST /api/marketplace/admin/postage-policies/preview",
+    "POST /api/marketplace/admin/postage-policies/{id}/activate",
+    "POST /api/marketplace/admin/postage-policies/{id}/clone",
+    "POST /api/marketplace/admin/postage-policies/{id}/retire",
+    "PUT /api/marketplace/admin/postage-policies/{id}",
 ];
 
 /// A setting as the chart writes it, or nothing.
@@ -79,7 +93,13 @@ fn changes(values: &str) -> Vec<String> {
 
 #[test]
 fn a_change_is_native_only_where_that_was_decided() {
-    for (environment, values) in [("staging", STAGING), ("preview", PREVIEW)] {
-        assert_eq!(changes(values), CHANGES, "{environment}");
-    }
+    assert_eq!(changes(STAGING), CHANGES, "staging");
+    let mut in_previews = [CHANGES, IN_PREVIEWS].concat();
+    in_previews.sort_unstable();
+    assert_eq!(changes(PREVIEW), in_previews, "preview");
+}
+
+#[test]
+fn production_makes_no_change_natively() {
+    assert_eq!(changes(PRODUCTION), [""; 0]);
 }

@@ -26,6 +26,7 @@ export const orderingWakeRegistryEntry = registryEntry({
     "fulfillment:fulfillment-order-group-admission-subscription",
     "inventory:inventory-order-reservation-workflow",
     "notifications:notifications-source-facts-outbox-projection",
+    "ordering:ordering-listing-quantity-reaction",
     "ordering:ordering-order-review-opportunity-projection",
     "ordering:ordering-order-projection",
     "ordering:ordering-postage-policy-projection",
@@ -41,6 +42,7 @@ export const orderingWakeRegistryEntry = registryEntry({
     "platform-operations:seller-compliance-sales-projection",
     "platform-operations:support-order-source-projection",
     "platform-operations:support-affected-line-amount-projection",
+    "platform-operations:support-order-refund-source-projection",
   ],
   routeDependencyIds: [
     "ordering.accepted-offer-to-purchases-list",

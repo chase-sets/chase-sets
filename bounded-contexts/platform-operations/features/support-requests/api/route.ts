@@ -4,7 +4,7 @@ import { parseTypedIdBoundary } from "@chase-sets/http/typed-id";
 import { readCommandKey } from "@chase-sets/primitives/command-key";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { SupportApiEnv } from "./http";
-import { accountRoleForSupportRequest, type SupportRequestServices } from "./runtime";
+import { accountRoleForSupportRequest, ORDER_REFUND_UNKNOWN, type SupportRequestServices } from "./runtime";
 import { normalizeFlowType } from "../domain/common";
 import { projectSupportFlow, projectSupportParticipantPolicy } from "./support-flow-projection";
 import { platformRemedyCapabilities, type PlatformRemedyCapability } from "../domain/platform-remedy-policy";
@@ -108,6 +108,13 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("support.features.support_requests.api.route.request.failed");
 }
 
+/** Staff keep what they typed and send it again when the order's refund could not be worked out yet. */
+function refundDecisionFailure(c: Context<SupportApiEnv>, error: unknown) {
+  if (error instanceof ParticipantAttemptError && error.code === ORDER_REFUND_UNKNOWN)
+    return c.json({ error: { code: error.code, message: error.message } }, 409);
+  return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+}
+
 function isUploadedFile(value: FormDataEntryValue): value is File {
   return typeof value !== "string" && typeof value.arrayBuffer === "function";
 }
@@ -206,6 +213,28 @@ function attachmentRefusalMessage(error: unknown): string {
 
 export function createAccountSupportRequestRoutes(services: SupportRequestServices) {
   const app = new Hono<SupportApiEnv>();
+
+  /** What the seller said about a returned item and what support decided, for support or for one of the parties. */
+  async function readReturnDecision(c: Context<SupportApiEnv>, permission: "support.view" | "support.platform.view") {
+    const access = requireSupportAccess(c, permission);
+    if (access.response) return access.response;
+    c.header("cache-control", "private, no-store");
+    const read = await services.getReturnDecision({
+      supportRequestId: c.req.param("id") ?? "",
+      party: permission === "support.view" ? access.actor.accountId : null,
+    });
+    return read
+      ? c.json(read)
+      : c.json(
+          {
+            error: {
+              code: "not_found",
+              message: t("support.features.support_requests.api.route.support_request.not.found"),
+            },
+          },
+          404,
+        );
+  }
 
   app.post("/participant-attempts/:attemptId/attachments", async (c) => {
     const access = requireSupportAccess(c, "support.manage");
@@ -322,7 +351,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       if (error instanceof EvidenceAccessError) return evidenceAccessResponse(error);
       if (error instanceof ParticipantAttemptError)
         return c.json(
-          { error: { code: error.status === 400 ? "validation_failed" : error.code, message: error.code } },
+          { error: { code: error.status === 400 ? "validation_failed" : error.code, message: error.message } },
           error.status,
         );
       if (error instanceof SupportDomainError || error instanceof SyntaxError)
@@ -449,6 +478,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       flowType: c.req.query("flowType") || undefined,
       contested: c.req.query("contested") === "true" || undefined,
       overdue: c.req.query("overdue") === "true" || undefined,
+      returnStep: c.req.query("returnStep") || undefined,
     });
     return c.json({ items: result.items, total: result.total, count: result.items.length });
   });
@@ -587,7 +617,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       );
       return c.json({ id: result.supportRequestId, version: result.version, status: "response-recorded" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refundDecisionFailure(c, error);
     }
   });
 
@@ -661,7 +691,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       );
       return c.json({ id: result.supportRequestId, version: result.version, status: "resolved" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refundDecisionFailure(c, error);
     }
   });
 
@@ -695,6 +725,10 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
     }
   });
+
+  app.get("/ops/:id/return-decision", (c) => readReturnDecision(c, "support.platform.view"));
+
+  app.get("/:id/return-decision", (c) => readReturnDecision(c, "support.view"));
 
   app.post("/ops/:id/return-refund/release", async (c) => {
     const access = requireSupportAccess(c, "support.platform.manage");
@@ -1253,7 +1287,7 @@ export function createAccountSupportRequestRoutes(services: SupportRequestServic
       );
       return c.json({ id: result.supportRequestId, version: result.version, status: "resolved" });
     } catch (error) {
-      return c.json({ error: { code: "validation_failed", message: errorMessage(error) } }, 400);
+      return refundDecisionFailure(c, error);
     }
   });
 

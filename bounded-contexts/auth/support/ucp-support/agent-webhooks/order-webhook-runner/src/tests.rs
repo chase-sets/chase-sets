@@ -136,7 +136,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../runtime-support/worker-jobs.ts"),
             "export function createAgentWebhookOrderResolvers({",
             "export function createAgentWebhookDispatchRunners({",
-            0x0218_65b1_3821_f09a,
+            0x346c_5408_af51_6b36,
         ),
         (
             include_str!("../../../../../index.ts"),
@@ -151,10 +151,16 @@ fn the_rules_are_the_incumbent_text() {
             0x56af_c4df_4c60_4fd8,
         ),
         (
-            include_str!("../../../../../../ordering/features/orders/read-model/queries.ts"),
-            "export async function resolveOrderRecipient(",
-            "type PaymentDeadlineCursor =",
-            0x445c_001d_2e81_c40f,
+            include_str!("../../../../../../ordering/features/orders/api/order-buyer.ts"),
+            "export async function readOrderBuyer(",
+            "",
+            0x1104_8857_bcb7_03c3,
+        ),
+        (
+            include_str!("../../../../../../fulfillment/features/shipments/api/shipment-order.ts"),
+            "export async function readShipmentOrderId(",
+            "",
+            0xc41a_c196_3876_b169,
         ),
     ];
     let changed: Vec<_> = pins

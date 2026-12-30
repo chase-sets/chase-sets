@@ -57,6 +57,7 @@ import {
 import {
   OrderingDomainError,
   buildDemandSignature,
+  ensurePositiveInteger,
   normalizeMoneyAmount,
   type OrderLineId,
   type OrderSourceType,
@@ -136,6 +137,19 @@ import {
   reconcileSellerOrderCapacity,
   type SellerOrderCapacityGroup,
 } from "./order-capacity";
+import {
+  claimCheckoutListingQuantities,
+  moveOfferListingQuantitiesToOrders,
+  releaseListingQuantityClaims,
+} from "./listing-quantity-claims";
+import {
+  bestDemandPlans,
+  demandAllocations,
+  fitsStock,
+  type DemandAllocation,
+  type DemandPlan,
+  type OpenDemand,
+} from "../domain/demand-plans";
 import { orderAddressKey } from "./order-grouping";
 import {
   claimOrderSource,
@@ -260,6 +274,8 @@ type OrderRuntimeDeps = Readonly<{
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
   /** Absent when the host does not mount Checkout: then no hold counts as the checkout's own. */
   checkoutHoldReader?: CheckoutHoldReader;
+  /** Absent when the host does not mount Checkout: then a checkout is its first buyer's. */
+  checkoutBuyerReader?: CheckoutBuyerReader;
   /** Required host capability; see `OrderingServiceOptions`. */
   inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability;
   /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
@@ -316,17 +332,10 @@ export type CheckoutHoldReader = (
   }>,
 ) => Promise<readonly CheckoutInventoryReservationInput[]>;
 
+/** Reads whose checkout this is, from Checkout's own record; null when it knows none by this id. */
+export type CheckoutBuyerReader = (checkoutSessionId: string) => Promise<string | null>;
+
 export type CheckoutShippingAddressSnapshot = TaxDestinationAddress;
-
-type DemandAllocation = Readonly<{
-  candidate: MarketplaceSupplyCandidate;
-  quantity: number;
-}>;
-
-type DemandPlan = Readonly<{
-  demand: MarketplaceDemand;
-  allocations: readonly DemandAllocation[];
-}>;
 
 type SellerOrderDraft = Readonly<{
   sellerAccountId: string;
@@ -387,6 +396,8 @@ type SellerOrderDraft = Readonly<{
 }>;
 
 type CheckoutPlan = Readonly<{
+  /** The accepted Offers these Orders are for. */
+  offerIds?: readonly string[];
   orderDrafts: readonly SellerOrderDraft[];
   totalAmount: bigint;
   itemSubtotalAmount: bigint;
@@ -788,63 +799,18 @@ function isLockedCheckoutLine(line: CheckoutOrderLineSnapshot) {
   return line.fulfillmentMode === "locked-listing" || Boolean((line.lockedListingId ?? line.listingId)?.trim());
 }
 
-/**
- * Whether Inventory can give a checkout all of these together. It turns a whole hold into an order's
- * reservation and takes anything else from stock nobody holds, and an order reserves an item once. So the
- * units of one item are either exactly one of the checkout's own holds or fit in that free stock.
- */
-function fitsStock(allocations: readonly DemandAllocation[]) {
-  return allocations.every(({ candidate }) => {
-    const units = (key: "listingId" | "inventoryItemId") =>
-      allocations.reduce((sum, other) => sum + (other.candidate[key] === candidate[key] ? other.quantity : 0), 0);
-    const { unheldQuantity, ownHoldQuantities } = candidate.itemStock;
-    const itemUnits = units("inventoryItemId");
-    return (
-      units("listingId") <= candidate.availableQuantity &&
-      (itemUnits <= unheldQuantity || ownHoldQuantities.includes(itemUnits))
-    );
-  });
-}
-
-/** Every way to take `quantity` from the candidates beside what locked lines of the same product take. */
-function* demandAllocations(
-  quantity: number,
-  candidates: readonly MarketplaceSupplyCandidate[],
-  locked: readonly DemandAllocation[],
-  chosen: readonly DemandAllocation[] = [],
-): Generator<readonly DemandAllocation[]> {
-  if (quantity === 0) {
-    if (fitsStock([...locked, ...chosen])) yield chosen;
-    return;
-  }
-  const [candidate, ...rest] = candidates;
-  if (!candidate) return;
-  for (let part = Math.min(candidate.availableQuantity, quantity); part >= 0; part -= 1) {
-    yield* demandAllocations(
-      quantity - part,
-      rest,
-      locked,
-      part > 0 ? [...chosen, { candidate, quantity: part }] : chosen,
-    );
-  }
-}
-
-function enumerateDemandAllocations(
+/** The units of a product that a checkout takes from any listing, refused when they cannot be met. */
+function openDemand(
   demand: MarketplaceDemand,
   candidates: readonly MarketplaceSupplyCandidate[],
   locked: readonly DemandAllocation[] = [],
-) {
+): OpenDemand {
   const unavailable = `Not enough active supply is available for ${demand.itemTitle}.`;
   assertSupplyAvailable(candidates, demand.quantity, unavailable);
-  const results: DemandPlan[] = [...demandAllocations(demand.quantity, candidates, locked)].map((allocations) => ({
-    demand,
-    allocations,
-  }));
-  if (results.length === 0) {
+  if (demandAllocations(demand.quantity, candidates, locked).next().done) {
     throw new OrderingDomainError(unavailable);
   }
-
-  return results;
+  return { demand, candidates, locked };
 }
 
 function planShippingAllowanceBps(lines: SellerOrderDraft["lines"]) {
@@ -1190,7 +1156,7 @@ async function applyTaxToPlan(
 }
 
 function chooseBestPlan(
-  demandOptions: readonly DemandPlan[][],
+  demandOptions: readonly (readonly DemandPlan[] | OpenDemand)[],
   shippingOption: ShippingOption,
   shippingQuotePolicy: ShippingQuotePolicy,
   postagePolicy: PostagePolicy,
@@ -1212,10 +1178,10 @@ function chooseBestPlan(
   optimizationGoal: "lowest-total" | "fewest-shipments" = "lowest-total",
   checkoutReservations: readonly CheckoutInventoryReservationInput[] = [],
 ) {
-  let bestPlan: CheckoutPlan | null = null;
-  const search = (index: number, chosen: DemandPlan[]) => {
-    if (index >= demandOptions.length) {
-      const plan = quotePlan(
+  const bestPlan = bestDemandPlans(
+    demandOptions,
+    (chosen) =>
+      quotePlan(
         chosen,
         shippingOption,
         shippingQuotePolicy,
@@ -1226,32 +1192,17 @@ function chooseBestPlan(
         sourceType,
         sourceReferenceId,
         checkoutReservations,
-      );
-      const isBetter =
-        optimizationGoal === "fewest-shipments"
-          ? !bestPlan ||
-            plan.orderCount < bestPlan.orderCount ||
-            (plan.orderCount === bestPlan.orderCount && plan.totalAmount < bestPlan.totalAmount)
-          : !bestPlan ||
-            plan.totalAmount < bestPlan.totalAmount ||
-            (plan.totalAmount === bestPlan.totalAmount && plan.itemSubtotalAmount < bestPlan.itemSubtotalAmount) ||
-            (plan.totalAmount === bestPlan.totalAmount &&
-              plan.itemSubtotalAmount === bestPlan.itemSubtotalAmount &&
-              plan.orderCount < bestPlan.orderCount);
-      if (isBetter) {
-        bestPlan = plan;
-      }
-      return;
-    }
-
-    for (const option of demandOptions[index] ?? []) {
-      chosen.push(option);
-      search(index + 1, chosen);
-      chosen.pop();
-    }
-  };
-
-  search(0, []);
+      ),
+    (plan, than) =>
+      optimizationGoal === "fewest-shipments"
+        ? plan.orderCount < than.orderCount ||
+          (plan.orderCount === than.orderCount && plan.totalAmount < than.totalAmount)
+        : plan.totalAmount < than.totalAmount ||
+          (plan.totalAmount === than.totalAmount && plan.itemSubtotalAmount < than.itemSubtotalAmount) ||
+          (plan.totalAmount === than.totalAmount &&
+            plan.itemSubtotalAmount === than.itemSubtotalAmount &&
+            plan.orderCount < than.orderCount),
+  );
   if (!bestPlan) {
     throw new OrderingDomainError("No valid checkout plan could be created.");
   }
@@ -1276,7 +1227,7 @@ async function buildDemandOptions(
   ownHoldIds: readonly string[] = [],
   locked: readonly DemandAllocation[] = [],
 ) {
-  const options: DemandPlan[][] = [];
+  const options: OpenDemand[] = [];
 
   for (const demand of demandGroups) {
     const rawCandidates = await listOrderingSupplyCandidates(db, { ...demand, sellerAccountId }, ownHoldIds);
@@ -1284,7 +1235,7 @@ async function buildDemandOptions(
       ? await applyPurchaseLimitAvailability(db, buyerAccountId, rawCandidates, sourceType, sourceReferenceId)
       : rawCandidates;
     options.push(
-      enumerateDemandAllocations(
+      openDemand(
         demand,
         candidates,
         locked.filter(({ candidate }) => candidate.productId === demand.productId.trim()),
@@ -1304,7 +1255,7 @@ async function buildCheckoutDemandOptions(
   ownHoldIds: readonly string[],
 ) {
   const optimizedLines = lines.filter((line) => !isLockedCheckoutLine(line));
-  const options: DemandPlan[][] = [];
+  const options: (readonly DemandPlan[] | OpenDemand)[] = [];
   const locked: DemandAllocation[] = [];
 
   for (const line of lines.filter(isLockedCheckoutLine)) {
@@ -1440,6 +1391,19 @@ function fulfillmentDeliveryPromiseForDraft(
     shipTo: shippingDestinationSnapshot,
     authenticityCheckSelected,
   });
+}
+
+/** The most lines one checkout can ask for, as many as one change to a cart can add. */
+const MAX_CHECKOUT_LINES = 250;
+
+/** Refuses more lines than a checkout has, and units that cannot be sold, before anything is read or stored for them. */
+function assertCheckoutLines(lines: readonly CheckoutOrderLineSnapshot[]) {
+  if (lines.length > MAX_CHECKOUT_LINES) {
+    throw new OrderingDomainError(`A checkout is limited to ${MAX_CHECKOUT_LINES} products.`);
+  }
+  for (const line of lines) {
+    ensurePositiveInteger(line.quantity, "Checkout quantity must be a positive whole number.");
+  }
 }
 
 /**
@@ -1994,6 +1958,22 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       capacityGroups.set(draft.sellerAccountId, group);
     });
     const acceptedOffers = plan.orderDrafts.every((draft) => draft.sourceType === "offer-acceptance");
+    // The units are claimed for every seller at once, before the places among their open orders: a Listing that has
+    // too few left refuses the whole checkout, and an accepted Offer keeps the units it was admitted with.
+    const plannedOrders = plan.orderDrafts.map((draft, index) => ({
+      orderId: generatedOrderIds[index]!,
+      sourceReferenceId: draft.sourceReferenceId ?? null,
+      sellerAccountId: draft.sellerAccountId,
+      lines: draft.lines,
+    }));
+    if (acceptedOffers) await moveOfferListingQuantitiesToOrders(deps.db, plannedOrders, plan.offerIds ?? []);
+    else
+      await claimCheckoutListingQuantities(
+        deps.db,
+        plannedOrders,
+        governedSource,
+        sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
+      );
     const capacityClaimResult = await claimSellerOrderCapacity(
       deps.db,
       [...capacityGroups.entries()].map(
@@ -2009,6 +1989,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
     );
     const rejectedSellerAccountIds = capacityClaimResult.rejectedSellerAccountIds;
+    const leftOutOrderIds = generatedOrderIds.filter((_, index) =>
+      rejectedSellerAccountIds.includes(plan.orderDrafts[index]!.sellerAccountId),
+    );
 
     const orderIds: OrderId[] = [];
     const createCommands: Parameters<typeof commandHandler>[0][] = [];
@@ -2133,6 +2116,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     };
     let storedEvents: readonly StoredEvent[] = [];
     if (governedSource) {
+      await releaseListingQuantityClaims(deps.db, leftOutOrderIds);
       storedEvents = await createAll((command) =>
         withOpenEvidenceWindowSource(deps.db, governedSource, (client) => orderHandlerInTransaction(client)(command)),
       );
@@ -2143,7 +2127,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       // a stop or a later failure can never leave the buyer with some of them.
       storedEvents = await withPgTransaction(deps.db, async (client) => {
         await lockPendingOrderSourceClaim(client, sourceClaim);
-        // A seller left out gets no Order, so the buyer's limits for their listings are given back.
+        // A seller left out gets no Order, so the buyer's limits and the units for their listings are given back.
         const leftOut = plan.orderDrafts.filter((draft) => rejectedSellerAccountIds.includes(draft.sellerAccountId));
         await releasePurchaseLimitClaimsForOrder(client, {
           source_type: sourceClaim.sourceType,
@@ -2151,6 +2135,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           buyer_account_id: buyerAccountId,
           lines: leftOut.flatMap((draft) => draft.lines.map((line) => ({ listing_id: line.listingId }))),
         });
+        await releaseListingQuantityClaims(client, leftOutOrderIds);
         const events = await createAll(orderHandlerInTransaction(client));
         await completeOrderSourceClaimInTransaction(client, sourceClaim, orderIds);
         return events;
@@ -2210,7 +2195,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       },
     ];
     const candidate = await getOrderingSupplyCandidateByListingId(deps.db, params.listingId, {
-      allowCommitted: true,
+      committedUnits: params.quantityRequested,
     });
     if (!candidate) {
       throw new OrderingDomainError(
@@ -2293,6 +2278,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     );
     return {
       ...taxAdjustedPlan,
+      unheldQuantity: candidate.itemStock.unheldQuantity,
       orderDrafts: taxAdjustedPlan.orderDrafts.map((draft) => ({
         ...draft,
         lines: draft.lines.map((line) => ({
@@ -2342,7 +2328,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     const taxAdjustedPlan = await buildAcceptedOfferPlan(params, shippingRates);
     const result = await createOrdersFromPlan(
       params.buyerAccountId,
-      taxAdjustedPlan,
+      { ...taxAdjustedPlan, offerIds: [params.offerId] },
       normalizeAddressSnapshot(params.shippingDestinationSnapshot, "Shipping destination"),
       context,
       params.orderIdsOverride,
@@ -2363,9 +2349,14 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       {
         buyerAccountId: AccountId;
         shippingDestinationSnapshot: AddressSnapshot;
+        offerIds: Set<string>;
         drafts: SellerOrderDraft[];
       }
     >();
+    // Inventory cancels a whole order when it can't reserve one of its lines. An offer whose stock looks gone
+    // therefore gets an order of its own, so that the batch's other offers keep theirs.
+    const unheldQuantities = new Map<string, number>();
+    const draftsWithoutStock = new Map<SellerOrderDraft, string>();
 
     for (const offer of params.offers) {
       const shippingDestinationSnapshot = normalizeAddressSnapshot(
@@ -2379,7 +2370,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         },
         shippingRates,
       );
-      for (const draft of plan.orderDrafts) {
+      const unheldQuantity = unheldQuantities.get(offer.inventoryItemId) ?? plan.unheldQuantity;
+      const inStock = offer.quantityRequested <= unheldQuantity;
+      unheldQuantities.set(offer.inventoryItemId, inStock ? unheldQuantity - offer.quantityRequested : unheldQuantity);
+      for (const planned of plan.orderDrafts) {
+        const draft = { ...planned, sourceReferenceId: params.acceptanceBatchId };
+        if (!inStock) draftsWithoutStock.set(draft, offer.offerId);
         const groupKey = [
           offer.buyerAccountId,
           orderAddressKey(shippingDestinationSnapshot, "Shipping destination"),
@@ -2387,13 +2383,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         const group = groupedByBuyerAndDestination.get(groupKey) ?? {
           buyerAccountId: offer.buyerAccountId,
           shippingDestinationSnapshot,
+          offerIds: new Set<string>(),
           drafts: [],
         };
+        group.offerIds.add(offer.offerId);
         const drafts = group.drafts;
-        drafts.push({
-          ...draft,
-          sourceReferenceId: params.acceptanceBatchId,
-        });
+        drafts.push(draft);
         groupedByBuyerAndDestination.set(groupKey, {
           ...group,
           drafts,
@@ -2409,6 +2404,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         const sellerOriginKey = [
           draft.sellerAccountId,
           orderAddressKey(draft.shippingOriginSnapshot, "Shipping origin"),
+          draftsWithoutStock.get(draft) ?? "",
         ].join("|");
         const existing = mergedBySeller.get(sellerOriginKey);
         if (!existing) {
@@ -2484,7 +2480,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       );
       const buyerOrderResult = await createOrdersFromPlan(
         group.buyerAccountId,
-        taxAdjustedPlan,
+        { ...taxAdjustedPlan, offerIds: [...group.offerIds] },
         group.shippingDestinationSnapshot,
         context,
       );
@@ -2506,6 +2502,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     },
     commandHandler: publicCommandHandler,
     previewCheckoutFulfillment: async (params) => {
+      assertCheckoutLines(params.lines);
       const optimizationGoal = params.optimizationGoal ?? "lowest-total";
       const unavailableLines: Array<CheckoutFulfillmentPreview["unavailableLines"][number]> = [];
       const readyLines: CheckoutOrderLineSnapshot[] = [];
@@ -2741,6 +2738,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       return claim?.buyerAccountId === params.buyerAccountId && (await claimOrdersExist(claim)) ? claim.orderIds : [];
     },
     createOrdersFromCheckout: async (params, context) => {
+      assertCheckoutLines(params.lines);
+      // The first buyer to order with a checkout keeps it, so it has to be the one Checkout started it for.
+      const checkoutBuyer = (await deps.checkoutBuyerReader?.(params.checkoutSessionId)) ?? null;
+      if (checkoutBuyer !== null && checkoutBuyer !== params.buyerAccountId) {
+        throw new OrderingDomainError("Order source identity is already claimed by another buyer account.");
+      }
       const sourceIdentity = {
         sourceType: params.sourceType,
         sourceReferenceId: params.checkoutSessionId,

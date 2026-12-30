@@ -877,8 +877,8 @@
     },
     {
       "portName": "listingPhotoStorage",
-      "providedBy": "platform-api",
-      "purpose": "Store normalized Marketplace Listing Photo WebP assets and read retained sources for authenticated JPEG downloads without making Marketplace own object-storage infrastructure."
+      "providedBy": "platform-api, platform-worker",
+      "purpose": "Store normalized Marketplace Listing Photo WebP assets, uploaded by sellers or brought in from their eBay listings by the worker, and read retained sources for authenticated JPEG downloads without making Marketplace own object-storage infrastructure."
     },
     {
       "portName": "listingPhotoImageWork",
@@ -2539,7 +2539,7 @@
     "request-support": {
       "classification": "support",
       "purpose": "Provide reusable request-support assets shared by marketplace-owned features and composition seams.",
-      "expectedConsumers": ["listings"],
+      "expectedConsumers": ["listings", "offers", "reports", "reviews"],
       "crossCuttingRuntimeComposition": true
     },
     "realtime-support": {
