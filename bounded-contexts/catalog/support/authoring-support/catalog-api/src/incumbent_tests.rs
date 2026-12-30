@@ -538,7 +538,7 @@ fn the_typescript_is_the_one_this_follows() {
             API,
             "export function buildCatalogAuthoringApi(",
             "\n  app.route(\"/dimensions\"",
-            0x83cd_1858_2c96_690d,
+            0xda9b_0bf3_66a6_4cc6,
         ),
         (
             SCOPE_ROUTES,
@@ -824,12 +824,12 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport async function listUnprojectedAcceptedScopes(",
             0x2632_4d13_d4f0_52fe,
         ),
-        (API, "function catalogAuthoringStreamLimitKey(", "\n}\n", 0),
+        (API, "function catalogAuthoringStreamLimitKey(", "\n}\n", 0x469f_b1a3_a259_fa2c),
         (
             JOBS,
             "    get: async (jobId, context) => {",
             "\n    pruneRetention: (input = {}) =>",
-            0,
+            0xbb9e_037c_3e18_f738,
         ),
         (
             JOBS,
