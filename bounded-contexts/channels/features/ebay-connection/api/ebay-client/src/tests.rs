@@ -22,6 +22,7 @@ const CONFIGURATION_TS: &str = include_str!("../../../domain/configuration.ts");
 const CODECS_TS: &str = include_str!("../../../../credentials/domain/codecs.ts");
 const CREDENTIALS_TS: &str = include_str!("../../../../credentials/api/runtime.ts");
 const OAUTH_TS: &str = include_str!("../../../domain/oauth.ts");
+const FETCH_TS: &str = include_str!("../../ebay-fetch.ts");
 const AT: &str = "2026-12-24T00:00:00.000Z";
 
 /// Text without its line breaks and indentation.
@@ -150,6 +151,76 @@ fn asked<'a>(request: &'a str, path: &str) -> &'a str {
     assert!(head.contains("\r\nauthorization: basic atpzkw==\r\n"));
     assert!(head.contains("\r\ncontent-type: application/x-www-form-urlencoded\r\n"));
     body
+}
+
+/// What eBay says to a call whose language it does not take.
+const NO_LANGUAGE: &str = r#"{"errors":[{"errorId":25709}]}"#;
+
+/// Answers one request as eBay's Inventory API does: only one that names a language is taken.
+async fn takes(listener: TcpListener) -> bool {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut request = Vec::new();
+    while !whole(&request) {
+        assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+    }
+    let request = String::from_utf8(request).unwrap().to_ascii_lowercase();
+    let languages = request
+        .lines()
+        .filter(|line| line.starts_with("accept-language:"));
+    let named = languages.collect::<Vec<_>>() == ["accept-language: en-us"];
+    let (status, body) = if named {
+        (200, "{}")
+    } else {
+        (400, NO_LANGUAGE)
+    };
+    let length = body.len();
+    let reply = format!("HTTP/1.1 {status} A\r\nContent-Length: {length}\r\n\r\n{body}");
+    stream.write_all(reply.as_bytes()).await.unwrap();
+    let _ = stream.shutdown().await;
+    named
+}
+
+#[tokio::test]
+async fn every_call_as_a_seller_names_its_language() {
+    let upload = Feed::Upload {
+        id: "1",
+        name: "a.xml",
+        document: "<a/>",
+    };
+    let body = || Some("{}".to_owned());
+    for call in 0..12 {
+        let (ebay, listener) = stand_in().await;
+        let fed = async |step| ebay.feed(step, "t").await.map(|reply| reply.status());
+        let sent = async |call| ebay.send(call, "/a", "t").await.map(|said| said.status);
+        let ordered = async |body| {
+            let reply = ebay.order("/a", "t", body).await;
+            reply.map(|reply| reply.status())
+        };
+        let listed = async |what| {
+            let answer = ebay.listings(what, "t", "{}".to_owned()).await;
+            answer.map(|(status, _)| status)
+        };
+        let ask = async {
+            match call {
+                0 => ebay.get("/a", "t").await.map(|reply| reply.status()),
+                1 => ordered(None).await,
+                2 => ordered(body()).await,
+                3 => listed(Listings::Search).await,
+                4 => listed(Listings::Move).await,
+                5 => fed(Feed::Create("{}")).await,
+                6 => fed(upload).await,
+                7 => fed(Feed::Status("1")).await,
+                8 => fed(Feed::Answers("1")).await,
+                9 => sent(Call::Get).await,
+                10 => sent(Call::Put("{}".to_owned())).await,
+                _ => sent(Call::Post(body())).await,
+            }
+        };
+        let answered = tokio::join!(ask, takes(listener));
+        assert_eq!(answered, (Some(200), true), "{call}");
+    }
+    let rule = "headers: { \"accept-language\": \"en-US\", ...Object.fromEntries(new Headers(init?.headers)) },";
+    assert!(flat(FETCH_TS).contains(rule));
 }
 
 #[tokio::test]
