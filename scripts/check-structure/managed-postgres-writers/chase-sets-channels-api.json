@@ -25,7 +25,7 @@
     "src/cursor.rs": "83ed1b375b716580af72bccb0f12cfc94871b8a2ad4a4ea1f105da58d0e55172",
     "src/differences.rs": "55050df13c9ea2d8866b8d5733bf883b763f609c36312566bd5983c1816e2a68",
     "src/drift.rs": "ce87207fd0230a3ec5d0ed968dbf47d3d806983643368653cd5063887634fa75",
-    "src/earnings.rs": "1f3f079502d995d3f9b5f89431cf4f89269c74f42e61b10bc74bfa391aca8666",
+    "src/earnings.rs": "421c1df0cac4dabb9f1e4f472facbcc722f5cdee12255ee6f8a5f832a31eb124",
     "src/earnings/channel.rs": "afb262bc1408614f202fc933f9539fe5a685d34e9628cbee03f01e6c655c7883",
     "src/earnings/costs.rs": "259dce43ef202082d8b14a7de5213f9eea59b4dc169e26e397aa70156226cb19",
     "src/earnings/own.rs": "46ed331c39e128cc8b8e80614af0f2cf6cb686520af8ba517c1d09a24aa33ed9",

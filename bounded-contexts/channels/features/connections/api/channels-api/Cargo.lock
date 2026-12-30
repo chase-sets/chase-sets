@@ -251,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-managed-postgres",
  "chase-sets-projection-runner",
+ "futures-core",
  "getrandom 0.4.4",
  "serde_json",
  "tokio",
