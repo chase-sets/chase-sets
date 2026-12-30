@@ -2333,10 +2333,11 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["processor_status"] = json!("succeeded");
             payment["processor_client_secret"] = json!(null);
             payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
-            payment["provider_events"] = json!([{
-                "provider_event_id": "evt_1", "provider_name": "stripe", "event_kind": "payment-captured",
+            // Stripe reports the capture for the charge and again for its Checkout Session.
+            payment["provider_events"] = json!(["evt_1", "evt_2"].map(|event| json!({
+                "provider_event_id": event, "provider_name": "stripe", "event_kind": "payment-captured",
                 "provider_object_reference": "pi_1", "received_at": "2026-10-28T17:05:00.000Z",
-            }]);
+            })));
         }
         // Paid, then the money went back or the buyer's bank opened a dispute.
         "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
@@ -12511,7 +12512,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             "ord_part" => (None, "allowed"),
             _ => (None, "expired"),
         };
-        detail["reviewOutcome"] = if rest == "ord_paid" {
+        detail["reviewOutcome"] = if matches!(rest, "ord_paid" | "ord_sold") {
             json!({ "status": "unavailable", "opportunity": null })
         } else {
             json!({ "status": "ready", "opportunity": {
@@ -13226,7 +13227,6 @@ async fn a_paid_sale_can_be_cancelled_until_packing_starts() {
 async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
     let pilot = Pilot::new().await;
     for (id, said) in [
-        ("ord_paid", "Review Review status is temporarily unavailable Refresh this page to try again."),
         ("ord_packed", "Review Review paused You can write it once the problem with this order is resolved."),
         ("ord_new", "Review You reviewed this order. Not public yet Open your review"),
         ("ord_part", "Review How was the buyer? Review this sale to help others. Leave a review"),
@@ -13240,6 +13240,12 @@ async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
         assert_eq!(hrefs(&html, "Leave a review"), new, "{id}: {html}");
         let written = if id == "ord_new" { vec!["/account/reviews/rev_2"] } else { vec![] };
         assert_eq!(hrefs(&html, "Open your review"), written, "{id}: {html}");
+    }
+    // Reviews that cannot be read are worth a word only once the order may have arrived.
+    let unread = "Review status is temporarily unavailable";
+    for (id, told) in [("ord_paid", false), ("ord_sold", true)] {
+        let (_, _, html) = pilot.send(get(&format!("/account/sales/{id}"), Some("merchant"))).await;
+        assert_eq!(html.contains(unread), told, "{id}: {html}");
     }
 }
 
