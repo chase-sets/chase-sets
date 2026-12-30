@@ -1201,7 +1201,7 @@ describe("marketplace listing runtime", () => {
     const db = {
       query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
         if (sql.includes("INSERT INTO marketplace_supply_locations")) {
-          return { rows: [{ storage_location_id: String(values[0]) }] };
+          return { rows: [{ name: values[2], ship_from_code: values[3], ship_from_address: shipFromAddress }] };
         }
 
         if (sql.includes("INSERT INTO marketplace_supply_items")) {
@@ -3848,7 +3848,7 @@ describe("native Listing creation requires a resolved shipping measure", () => {
     const db = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes("INSERT INTO marketplace_supply_locations"))
-          return { rows: [{ storage_location_id: "loc_1" }] };
+          return { rows: [{ name: "Main", ship_from_code: "CHI", ship_from_address: null }] };
         if (sql.includes("INSERT INTO marketplace_supply_items")) return { rows: [{ item_id: "inv_1" }] };
         if (sql.includes("FROM marketplace_supply_items AS item")) {
           return {
@@ -4080,7 +4080,9 @@ describe("an inventory snapshot changes only supply mirror rows its account owns
       query: vi.fn(async (sql: string) => {
         statements.push(sql);
         if (sql.includes(LOCATION_WRITE)) {
-          return { rows: refused === "location" ? [] : [{ storage_location_id: "loc_1" }] };
+          return {
+            rows: refused === "location" ? [] : [{ name: "Main", ship_from_code: "CHI", ship_from_address: null }],
+          };
         }
         if (sql.includes(ITEM_WRITE)) return { rows: refused === "item" ? [] : [{ item_id: "inv_1" }] };
         if (sql.includes("FROM marketplace_supply_items AS item")) {
@@ -4270,7 +4272,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
     const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
       if (sql.includes(LOCATION_WRITE)) {
         order.push("location write");
-        return { rows: [{ storage_location_id: "loc_1" }] };
+        return { rows: [{ name: "Main", ship_from_code: "CHI", ship_from_address: null }] };
       }
       if (sql.includes(ITEM_WRITE)) {
         order.push("item write");

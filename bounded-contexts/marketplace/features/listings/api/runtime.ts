@@ -384,6 +384,13 @@ type MarketplaceCreateListing = {
   (params: MarketplaceCreateListingParams, context: EventStoreContext): Promise<MarketplaceCreateListingResult>;
 };
 
+/** A storage location as Marketplace's supply row holds it. */
+export type SupplyLocationValues = Readonly<{
+  storageLocationName: string;
+  shipFromCode: string;
+  shipFromAddress: AddressSnapshot;
+}>;
+
 export type MarketplaceListingServices = MarketplaceListingCoreServices &
   ListingTargetServices &
   ReturnType<typeof createListingRecovery>;
@@ -469,6 +476,8 @@ type MarketplaceListingCoreServices = Readonly<{
     feeQuoteFingerprint: string;
     /** Inventory's grading as this draft holds it: its number only where the draft took that too. */
     recordedGradedCard?: NonNullable<MarketplaceListingState["gradedCard"]>;
+    /** Where the draft ships from: the snapshot's values, or the newer ones Inventory's facts had already brought. */
+    storedLocation: SupplyLocationValues;
   }>;
   createListingFromInventorySnapshot: (
     params: MarketplaceListingAttemptParams &
@@ -1978,16 +1987,16 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       acquisitionCostAmount: string | null;
       acquisitionCostCurrencyCode?: string | null;
     }>,
-  ) {
+  ): Promise<SupplyLocationValues> {
     const cost = parseAcquisitionCostSnapshot(params.acquisitionCostAmount, params.acquisitionCostCurrencyCode);
     const address = parseShipFromAddressSnapshot(params.shipFromAddress);
     assert(address, "Ship-from address is required.");
-    // A snapshot bridges projection lag for the account's own stock. Each statement changes an existing row
-    // only when that row already belongs to the snapshot's account; the condition is in the write, so a row
-    // the projection puts under another account first is not overwritten. The location goes first because
+    // A snapshot bridges projection lag for the account's own stock. Each statement changes a row only when it belongs
+    // to the snapshot's account; the condition is in the write, so another account's row is not overwritten. A location
+    // Inventory's facts have reached keeps its values, because a snapshot can be older. The location goes first because
     // an item row must never point at a location row its account does not own.
-    const location = await deps.db.query(
-      `INSERT INTO marketplace_supply_locations (
+    const location = await deps.db.query<{ name: string; ship_from_code: string; ship_from_address: AddressSnapshot }>(
+      `INSERT INTO marketplace_supply_locations AS known (
          storage_location_id,
          account_id,
          name,
@@ -1998,14 +2007,14 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          updated_at
        ) VALUES ($1, $2, $3, $4, $5, false, 0, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
-         name = EXCLUDED.name,
-         ship_from_code = EXCLUDED.ship_from_code,
-         ship_from_address = EXCLUDED.ship_from_address,
-         is_archived = false,
-         last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0),
-         updated_at = EXCLUDED.updated_at
-       WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
-       RETURNING storage_location_id`,
+         name = CASE WHEN known.last_stream_version > 0 THEN known.name ELSE EXCLUDED.name END,
+         ship_from_code = CASE WHEN known.last_stream_version > 0 THEN known.ship_from_code ELSE EXCLUDED.ship_from_code END,
+         ship_from_address = CASE WHEN known.last_stream_version > 0 THEN known.ship_from_address ELSE EXCLUDED.ship_from_address END,
+         is_archived = CASE WHEN known.last_stream_version > 0 THEN known.is_archived ELSE false END,
+         last_stream_version = COALESCE(known.last_stream_version, 0),
+         updated_at = CASE WHEN known.last_stream_version > 0 THEN known.updated_at ELSE EXCLUDED.updated_at END
+       WHERE known.account_id = EXCLUDED.account_id
+       RETURNING name, ship_from_code, ship_from_address`,
       [
         params.storageLocationId,
         params.accountId,
@@ -2014,7 +2023,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         JSON.stringify(address),
       ],
     );
-    if (location.rows.length === 0) {
+    const stored = location.rows[0];
+    if (!stored) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
     const item = await deps.db.query(
@@ -2060,6 +2070,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (item.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
+    return {
+      storageLocationName: stored.name,
+      shipFromCode: stored.ship_from_code,
+      shipFromAddress: stored.ship_from_address,
+    };
   }
 
   /** Inventory alone says how an item is graded and what it selects; a create request's own values are never written. */
@@ -2655,7 +2670,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         "Listing quantity caps cannot exceed created available inventory.",
       );
       const recorded = await resolveInventoryRecordedItem(params);
-      await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
+      const storedLocation = await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2684,6 +2699,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         listingId: result.listingId,
         version: result.version,
         feeQuoteFingerprint: result.feeQuoteFingerprint,
+        storedLocation,
         ...(recorded.gradedCard ? { recordedGradedCard: { ...recorded.gradedCard, certificationNumber } } : {}),
       };
     },

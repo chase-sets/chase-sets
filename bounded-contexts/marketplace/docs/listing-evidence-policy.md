@@ -30,8 +30,11 @@ The Marketplace seed installs the launch policy only when no active Listing Evid
 
 Marketplace's existing Catalog projection subscription is versioned for Category identities and Catalog Item category assignments. Marketplace already declares Catalog as a seed requirement, so the projection is mounted only with the Catalog seed gate and rebuilds those stable selector facts from Catalog events.
 
-While those facts have not all arrived for an item, for example during a rebuild, its row is missing or still a draft.
-A rule by Blueprint or Category that could apply then can't be judged. Publishing the Listing, accepting an Offer with
+Catalog can assign a Category after an item was published, so the item's row alone can't say whether its facts are
+complete. They are incomplete until the projection group has an active generation (its first replay, a rebuild or the
+recovery after a crash has caught up), while the item's own Catalog stream is stopped at an event, and while the row is
+missing or a draft. A rule by Blueprint or Category that could apply then can't be judged. An item that has no Category
+is judged as soon as the group has caught up. Publishing the Listing, accepting an Offer with
 it and saving its certification number answer `listing_item_details_loading` and store nothing. A Listing that ran out
 of stock stays paused. Rules without a Blueprint or Category, such as the launch rules, are judged as always. Reading a
 Listing's readiness and saving a draft leave the open rule out; publishing judges it.

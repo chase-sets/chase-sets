@@ -214,6 +214,13 @@ describeDb("inventory capacity recovery through stored events and projections", 
     const publish = (listings: ReturnType<typeof createMarketplaceListingRuntime>, listingId = "lst_draft") =>
       listings.publishListing(listingTestCommand("listing.publish", { accountId: "acc_seller", listingId }), context);
     const forget = "DELETE FROM marketplace_catalog_items WHERE catalog_item_id = 'cat_test'";
+    // Every item's facts have arrived, so only the row itself says whether this one's have.
+    beforeEach(async () => {
+      await pools.marketplace.query(
+        `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+         VALUES ('marketplace', 'marketplace-catalog-item-projection', 'active', now())`,
+      );
+    });
     /** What a replay into an empty table shows between the item's first fact and its publication. */
     const halfReplayed = "UPDATE marketplace_catalog_items SET status = 'draft' WHERE catalog_item_id = 'cat_test'";
 

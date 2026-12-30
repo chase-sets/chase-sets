@@ -523,6 +523,50 @@ describeDb("Inventory snapshot PostgreSQL compatibility", () => {
       ]);
     });
 
+    it.each([
+      ["moved", false],
+      ["archived", true],
+    ])(
+      "keeps what Inventory's facts say about a %s location when a late import message is older",
+      async (_, archived) => {
+        const handlers = buildMarketplaceInventoryProjectionHandlers(pools.marketplace);
+        const { storageLocationId } = draftMessage().snapshot;
+        const fact = (type: string, streamVersion: number, data: Record<string, unknown>) =>
+          handlers[type]!(
+            buildTransportEvent(
+              type,
+              { storageLocationId, ...data },
+              { streamId: `inventory.storage-location-${storageLocationId}`, streamVersion },
+            ),
+          );
+        const first = draftMessage().snapshot;
+        await fact("inventory.storage-location.created", 1, {
+          accountId: "acc_c4",
+          name: first.storageLocationName,
+          shipFromCode: first.shipFromCode,
+          shipFromAddress: first.shipFromAddress,
+        });
+        await fact("inventory.storage-location.updated", 2, {
+          name: "Other shelf",
+          shipFromCode: "US-NY",
+          shipFromAddress: otherAddress,
+        });
+        if (archived) await fact("inventory.storage-location.archived", 3, {});
+        const before = await rows("marketplace_supply_locations");
+        expect(before).toMatchObject([
+          { ship_from_address: otherAddress, is_archived: archived, last_stream_version: archived ? 3 : 2 },
+        ]);
+
+        // The message was written before the location changed and still names its first address.
+        const { listingId } = await owner().inventoryDraftListingConsumer.accept(draftMessage(), draftContext);
+
+        expect(await rows("marketplace_supply_locations")).toEqual(before);
+        expect((await owner().listings.loadListingState(listingId)).shipFromAddress).toMatchObject({
+          line1: otherAddress.line1,
+        });
+      },
+    );
+
     it("lets the first Inventory events replace rows a snapshot inserted, under whichever account they name", async () => {
       expect((await post(routeSnapshot())).response.status).toBe(201);
       expect(await rows("marketplace_supply_items")).toMatchObject([{ account_id: "acc_c4", last_stream_version: 0 }]);

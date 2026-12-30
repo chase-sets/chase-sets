@@ -29,7 +29,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import type { ListingId } from "@chase-sets/primitives/typed-ids";
 import { normalizeAddressSnapshot } from "@chase-sets/primitives/address-snapshot";
-import type { MarketplaceListingServices } from "./runtime";
+import type { MarketplaceListingServices, SupplyLocationValues } from "./runtime";
 import { normalizePurchaseLimits, type MarketplaceGradedCardDetails } from "../domain/domain";
 import { MarketplaceListingDomainError } from "../domain/listing-error";
 import { inventoryListingCapacityStreamId } from "../domain/inventory-listing-capacity";
@@ -136,6 +136,7 @@ async function inspectDraft(
   eventStore: EventStore,
   message: InventoryDraftListingMessage,
   gradedCard: MarketplaceGradedCardDetails | null = null,
+  storedLocation: SupplyLocationValues = message.snapshot,
 ): Promise<{ version: number; feeQuoteFingerprint: string | null }> {
   const listingId = listingIdForInventoryDraftRow(message.snapshot.importRowId);
   const streamId = `marketplace.listing-${listingId}`;
@@ -170,9 +171,10 @@ async function inspectDraft(
     productId: snapshot.productId,
     selectedOptions: snapshot.selectedOptions,
     gradedCard,
-    storageLocationName: snapshot.storageLocationName,
-    shipFromCode: snapshot.shipFromCode,
-    shipFromAddress: normalizeAddressSnapshot(snapshot.shipFromAddress, "Ship-from address"),
+    // The location may have changed after the message was written; the draft then carries the newer values.
+    storageLocationName: storedLocation.storageLocationName.trim(),
+    shipFromCode: storedLocation.shipFromCode.trim(),
+    shipFromAddress: normalizeAddressSnapshot(storedLocation.shipFromAddress, "Ship-from address"),
     priceAmount: snapshot.priceAmount,
     priceCurrencyCode: snapshot.priceCurrencyCode,
     quantityCap: snapshot.quantityCap,
@@ -280,6 +282,7 @@ export function createInventoryDraftListingConsumer(
                     version: legacy.version,
                     feeQuoteFingerprint: legacy.feeQuoteFingerprint,
                     recordedGradedCard: undefined,
+                    storedLocation: undefined,
                   }
                 : await deps.createListings(client, eventStore).createBatchDraftListingFromInventorySnapshot(
                     {
@@ -305,7 +308,13 @@ export function createInventoryDraftListingConsumer(
                     },
                     context,
                   );
-            const acceptedDraft = await inspectDraft(client, eventStore, message, result.recordedGradedCard ?? null);
+            const acceptedDraft = await inspectDraft(
+              client,
+              eventStore,
+              message,
+              result.recordedGradedCard ?? null,
+              result.storedLocation,
+            );
             const { version } = acceptedDraft;
             if (
               result.listingId !== listingId ||

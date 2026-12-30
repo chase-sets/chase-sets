@@ -1940,7 +1940,7 @@ describe("marketplace listing routes", () => {
     const db = {
       query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
         if (sql.includes("INSERT INTO marketplace_supply_locations")) {
-          return { rows: [{ storage_location_id: validInventorySnapshot.storageLocationId }] };
+          return { rows: [{ name: "Main", ship_from_code: "CHI", ship_from_address: null }] };
         }
         if (sql.includes("INSERT INTO marketplace_supply_items")) {
           itemWrites.push(values[5]);
@@ -2083,7 +2083,7 @@ describe("marketplace listing routes", () => {
     const db = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes("INSERT INTO marketplace_supply_locations"))
-          return { rows: [{ storage_location_id: storageLocationId }] };
+          return { rows: [{ name: "Main", ship_from_code: "CHI", ship_from_address: null }] };
         if (sql.includes("INSERT INTO marketplace_supply_items")) return { rows: [{ item_id: inventoryItemId }] };
         if (sql.includes("FROM marketplace_supply_items AS item"))
           return {
