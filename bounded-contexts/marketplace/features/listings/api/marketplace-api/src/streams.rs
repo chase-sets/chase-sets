@@ -56,7 +56,7 @@ async fn pages(
     loop {
         let next = history.facts.len() as i64 + 1;
         let binds = [Bind::Text(stream), Bind::Whole(next), Bind::Whole(PAGE)];
-        let page = rows::all(db, EVENTS, &binds).await?;
+        let page = rows::events(db, EVENTS, &binds).await?;
         let is_last = (page.len() as i64) < PAGE;
         for (row, version) in page.into_iter().zip(next..) {
             match event(stream, version, row) {
@@ -86,7 +86,7 @@ pub async fn several(
 ) -> Result<HashMap<String, Option<Vec<Fact>>>, Failed> {
     let mut found = HashMap::new();
     let binds = [Bind::Texts(streams), Bind::Whole(PAGE)];
-    for row in rows::all(db, FIRST, &binds).await? {
+    for row in rows::events(db, FIRST, &binds).await? {
         let stream = text(&row, "stream_id")?.to_owned();
         let facts = found.entry(stream.clone()).or_insert(Some(Vec::new()));
         let Some(known) = facts else { continue };

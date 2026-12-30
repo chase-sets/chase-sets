@@ -17,7 +17,7 @@ pub use self::{
 
 use crate::{NAME, coded, refused, safe, unkept};
 use chase_sets_api_mounts::{Answer, Caller, Failed, Query, coerce, rows};
-use chase_sets_event_store::{Pool, read_stream};
+use chase_sets_event_store::{Pool, read_stream, room};
 use chase_sets_projection_runner::js;
 use costs::Costs;
 use http::StatusCode;
@@ -45,6 +45,10 @@ const ROWS: i64 = 20;
 
 /// `maxEarningsOrders`
 const MOST: i64 = 10_000;
+
+/// What one record costs whose labels are asked for, in bytes: its id as it is made, as it is sent and
+/// what is found of it. A sale has as many as the account ever had connections to its channel.
+const RECORD: usize = 320;
 
 /// `trackedFromCents` and `maxLetterCards`
 const TRACKED: f64 = 5_000.0;
@@ -210,6 +214,10 @@ async fn read(books: &Books, caller: &Caller, days: i64, offset: i64) -> Result<
     let is_limited = sales.len() as i64 > MOST;
     sales.truncate(MOST as usize);
     let costs = costs::read(&books.inventory, account, &sales).await?;
+    let records = sales
+        .iter()
+        .map(|sale| connections.of_channel(sale.channel).len());
+    room::makes(records.sum::<usize>() * RECORD).await?;
     let asked = sales.iter().flat_map(|sale| {
         let of = connections.of_channel(sale.channel).iter();
         of.map(|connection| postage::record(connection, sale.channel, &sale.number))
