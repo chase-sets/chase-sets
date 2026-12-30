@@ -1,6 +1,6 @@
 # Catalog API
 
-The 183 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 187 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -87,6 +87,9 @@ so requests may be split between them.
 | `GET /source-observations/provider-profiles` | `profiles.rs` |
 | `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
 | `PATCH /source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}` | `profiles.rs`, `profile_edit.rs` |
+| `GET /source-observations/provider-profiles/{providerKey}/{profileVersion}/lifecycle-impact` | `impact.rs` |
+| `POST /source-observations/reapply/preview` and `/reapply/impact` | `impact.rs` |
+| `POST /source-observations/catalog-sync-scope/state` | `scope_states.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 | `POST /attention-queue/commands` | `attention.rs` |
 | `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
@@ -98,7 +101,7 @@ ready each provider is, and whatever plans, starts or counts a batch of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
 options of providers and the pages of the workbench. Of a profile version it includes making one from
-nothing, the page it is edited on, trying it out, activating it and what a change of it would touch.
+nothing, the page it is edited on, trying it out and activating it.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -551,6 +554,16 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 89. Evidence for a change of how records are read is stamped with who gave it, when, and what tells apart
     how the active version and this one read theirs. A field named as something every JavaScript object
     has, such as `constructor`, is refused in other words than the TypeScript API's.
+90. What an activation, a rollback, a deprecation or a retirement of a version would touch is counted from
+    the observations that name it, and so is what a new reading would. Each lists the first of what it
+    counts. Jobs under way are looked for among the 50 oldest of each kind, and only the caller's are told.
+    A review that names no provider may be about any.
+91. A version nobody stored is 404 `profile_version_not_found` in rule 90, and one that several profiles have
+    is 409 unless `profileKey` or the unit tells them apart. The TypeScript API answers 500 to both. A
+    `profileVersion` of blanks alone is no version here, where it takes the active one.
+92. A new reading is only of what was promoted. With another `status` in its scope nothing is eligible.
+93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
+    for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.
 
 ## Proof
 

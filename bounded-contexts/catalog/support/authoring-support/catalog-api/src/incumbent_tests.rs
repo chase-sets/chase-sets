@@ -2403,7 +2403,7 @@ fn the_typescript_is_the_one_this_follows() {
             OBSERVATION_QUERIES,
             "async function listImpactedCatalogItemIds(",
             "function buildCatalogMergeCandidateObservationScopeCondition(",
-            0x3ecd_fd98_aa07_65c8,
+            0x49ee_cc60_cde0_5404,
         ),
         (
             OBSERVATION_QUERIES,
