@@ -19,6 +19,11 @@ export const channels: Subject = {
         channel_order_history_scans, channel_order_observations`,
       // What the seller turns on and off, and what they answer of an order.
       "INSERT, UPDATE ON channel_order_absorption",
+      // What they answer to a difference, and what is sent for it. An answer only locks the first three.
+      "UPDATE ON channel_reconciliation_state, channel_reconciliation_items, channels_channel_listing_links",
+      `INSERT, UPDATE ON channel_drift_decisions, channel_outbound_lanes, channel_outbound_operations,
+        channels_ebay_listing_looks`,
+      "SELECT, INSERT ON channel_drift_decision_operations",
       "UPDATE ON channel_order_attention, channel_order_observations",
       "SELECT, UPDATE ON channel_order_consumer, channel_order_history_members",
       "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",

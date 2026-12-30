@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and six changes of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and nine changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -21,6 +21,9 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
+| `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
+| `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
+| `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
 | `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
 | `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
 | `PUT /publication/{connectionId}/settings` | `configuration.rs` |
@@ -39,8 +42,8 @@ context's reads among them, and these are the reasons:
 4. The count for staff reads the table that keeps the credentials.
 
 Every other change stays there too: connecting, pausing and ending a connection, pairing a connector, a sync
-by hand, everything of eBay, an uploaded order history, and what a seller decides of a difference or of a
-connection that needs them.
+by hand, an uploaded order history, and everything of eBay but the answer to a difference. So does
+`attention/resolve`, because it also applies a changed health policy, which is the worker's.
 
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
 what channels send have prefixes of their own and stay with the TypeScript API.
@@ -59,8 +62,8 @@ what channels send have prefixes of their own and stay with the TypeScript API.
 4. Where a credential is kept is no part of any answer. A connection is told without it.
 
 What somebody changed on eBay itself, and the listings that ended there, are read from what the last looks at
-each listing found. Nothing here looks at eBay, and what was found before is told whether or not the workers
-still look.
+each listing found, and an answer is to that look. Nothing here looks at eBay, and what was found before is told
+whether or not the workers still look.
 
 One connection is told from its events, because a caller may ask right after a change. Every other read is
 of the pages the projections write. The shapes of those events are `connection-runner`'s and are not
@@ -85,7 +88,21 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
    `channel_order_consumer`. An order that is being worked on is 409 `order-busy`. `record` closes only what
    was sold while stock was read, and lets the workers record it.
 4. What a stamp costs is an event of `channels.stamp-cost-{accountId}`, stored only where the figure differs.
-5. A change waits for nothing the caller names, and no answer carries a receipt of what was stored, as in the
+5. An answer to a difference is one transaction: the event of
+   `channels.channel-drift-decision-{connectionId}-{channelListingId}`, the row of `channel_drift_decisions`
+   that says the same, and the name the caller gave it. The same name with the same answer is answered as before
+   and stores nothing twice; with another answer it is 409 `operation-reused`. The caller names how many
+   answers they have seen, and what the channel showed and Chase Sets wanted. An answer to anything else is 409
+   `stale-decision`, `stale-fingerprints` or `ineligible`.
+6. To keep a difference stores that the seller accepts it. To restore a listing queues what Chase Sets wants
+   once more in `channel_outbound_operations`, in the same transaction and under the lock of the listing's lane.
+   Where something is still on its way to the channel, nothing is stored and the answer is 503 `unavailable`.
+   The workers and the seller's connector send what is queued.
+7. `listing-differences` takes up to a page of keys. Each is answered in a transaction of its own, so one that has
+   moved on keeps no other from being settled, and the answer counts both.
+8. For eBay an answer is kept with the look it is for, and says `sending` where something was queued. A listing
+   that ended there can only be marked as seen.
+9. A change waits for nothing the caller names, and no answer carries a receipt of what was stored, as in the
    TypeScript API.
 
 ## Database access
@@ -121,9 +138,12 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
 
 The changes need these too:
 
-1. `INSERT` and `UPDATE` on `channel_order_absorption`.
-2. `UPDATE` on `channel_order_attention` and `channel_order_observations`.
-3. `SELECT` and `UPDATE` on `channel_order_consumer`, whose row is only locked, and on
+1. `INSERT` and `UPDATE` on `channel_order_absorption`, `channel_drift_decisions`, `channel_outbound_lanes`,
+   `channel_outbound_operations` and `channels_ebay_listing_looks`.
+2. `UPDATE` on `channel_order_attention` and `channel_order_observations`, and on
+   `channel_reconciliation_state`, `channel_reconciliation_items` and `channels_channel_listing_links`, whose
+   rows an answer only locks.
+3. `SELECT` and `INSERT` on `channel_drift_decision_operations`, and `SELECT` and `UPDATE` on `channel_order_consumer`, whose row is only locked, and on
    `channel_order_history_members`.
 4. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
@@ -154,7 +174,8 @@ In the other contexts it needs `SELECT` on:
 6. What sales earned takes `days` of 7, 30 or 90, 30 unless asked, and an `offset` up to 10,000. Any other is
    400 `invalid-input`. A sale of which a part is not known is told with what is missing, and is left out of
    the totals.
-7. A database that fails is 503 for the two reads of a comparison, and 500 for every other. So is a row
+7. A database that fails is 503 for the two reads of a comparison and the three answers to one, and 500 for
+   every other. So is a row
    that cannot be read. No answer says a reason. The TypeScript puts `no-store` on a failed
    `automatic-sales`, `order-history`, `sync/holds`, `market-coverage` and `sale-earnings` too, where this
    host says what it says of every failure, `private, no-cache`.

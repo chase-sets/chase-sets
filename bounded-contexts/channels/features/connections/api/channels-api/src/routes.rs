@@ -1,7 +1,9 @@
 //! The routes themselves: who may call each, and what is behind it. `api.ts` and its routers.
 
 use crate::{
-    NAME, attention,
+    NAME,
+    answers::{self, Choice},
+    attention,
     configuration::{self, Which},
     connections, coverage, differences, drift,
     earnings::{self, Books},
@@ -20,6 +22,8 @@ const HOLDS: &str = "/api/channels/connections/sync/holds";
 const CONNECTION: &str = "/api/channels/connections/{id}";
 const ATTENTION: &str = "/api/channels/connections/{connectionId}/attention";
 const DRIFT: &str = "/api/channels/connections/{connectionId}/drift";
+const KEEP: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/accept";
+const RESTORE: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/repush";
 const DIFFERENCES: &str = "/api/channels/connections/{connectionId}/listing-differences";
 const OPERATIONS: &str = "/api/channels/connections/{connectionId}/outbound-operations";
 const COVERAGE: &str = "/api/channels/connections/{id}/market-coverage";
@@ -100,6 +104,9 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            change(Method::POST, KEEP),
+            change(Method::POST, RESTORE),
+            change(Method::POST, DIFFERENCES),
             change(Method::POST, SALES),
             change(Method::POST, TO_CHECK),
             change(Method::PUT, SETTINGS),
@@ -173,7 +180,11 @@ impl Routes {
             account: &caller.account_id,
             id,
         };
+        let listing = call.params.get("channelListingId");
         match rule.path {
+            KEEP => answers::one(db, which, listing, Choice::Keep, body, context).await,
+            RESTORE => answers::one(db, which, listing, Choice::Restore, body, context).await,
+            DIFFERENCES => answers::many(db, which, body, context).await,
             SALES => sale_changes::switch(db, &caller, id, body).await,
             TO_CHECK => sale_changes::answer(db, &caller, id, body).await,
             SETTINGS => configuration::settings(db, which, body, context).await,
@@ -240,6 +251,14 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
+            KEEP => json!({
+                "operationId": "op_1",
+                "expectedDecisionRevision": 0,
+                "observedFingerprint": "a".repeat(64),
+                "expectedMaterialFingerprint": "b".repeat(64),
+            }),
+            RESTORE => json!({ "operationId": "op_1", "expectedDecisionRevision": 0 }),
+            DIFFERENCES => json!({ "decision": "keep", "keys": ["a"] }),
             SALES => json!({ "enabled": true }),
             TO_CHECK => json!({ "orderNumber": "24A", "outcome": "handled" }),
             SETTINGS => json!({ "expectedStreamVersion": 0, "settings": {
@@ -318,14 +337,15 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = answered(rule, "chn_1", "", &ALL).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            // Three routes answer whatever keeps them from reading.
+            // Some routes answer whatever keeps them from reading.
             let failed = match rule.path {
+                KEEP | RESTORE => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+                DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 _ if rule.method != Method::GET => {
                     assert!(told.is_err(), "{} {}", rule.method, rule.path);
                     continue;
                 }
                 CONNECTION => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
-                DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DRIFT => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -379,6 +399,7 @@ mod tests {
             changes += 1;
             let code = match rule.path {
                 SETTINGS | MESSAGE | MAPPING => "invalid_input",
+                KEEP | RESTORE | DIFFERENCES => "invalid-command",
                 _ => "invalid-input",
             };
             for body in ["", "{", "null", "[]", "{}", r#"{"more":1}"#] {
@@ -392,7 +413,7 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 6);
+        assert_eq!(changes, 9);
     }
 
     #[tokio::test]

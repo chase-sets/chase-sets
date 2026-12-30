@@ -32,6 +32,8 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-api-mounts",
             "chase-sets-channels-connection-health-runner",
             "chase-sets-channels-connection-runner",
+            "chase-sets-channels-desired-state-runner",
+            "chase-sets-channels-drift-runner",
             "chase-sets-event-store",
             "chase-sets-projection-runner",
             // The names of headers and statuses alone.

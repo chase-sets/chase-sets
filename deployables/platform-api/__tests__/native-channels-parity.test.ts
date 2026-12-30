@@ -5,6 +5,7 @@ const earnings = () => import("./native-parity/channels-earnings");
 const changes = () => import("./native-parity/channels-changes");
 const writes = () => import("./native-parity/channels-writes");
 const limits = () => import("./native-parity/channels-write-limits");
+const answers = () => import("./native-parity/channels-answers");
 
 describeParity(
   "the native host answers for Channels",
@@ -34,7 +35,17 @@ describeParity(
     "every caller on every change": async () => (await limits()).writers,
     "changes that wait": async () => (await limits()).heldUp,
     "a host that dies while it writes": async () => (await limits()).failures,
+    "a store somebody changed": async () => (await answers()).found,
+    "differences one by one": async () => (await answers()).oneByOne,
+    "answers nobody can read": async () => (await answers()).unread,
+    "many differences": async () => (await answers()).together,
+    "what was changed on eBay": async () => (await answers()).looks,
+    "answers nobody can give": async () => (await answers()).refusals,
+    "every caller on every answer": async () => (await answers()).writers,
+    "answers that wait": async () => (await answers()).heldUp,
+    "a host that dies while it answers": async () => (await answers()).failures,
     "everything stored": async () => (await changes()).stored,
     "many changes at once": async () => (await limits()).races,
+    "many answers at once": async () => (await answers()).races,
   },
 );

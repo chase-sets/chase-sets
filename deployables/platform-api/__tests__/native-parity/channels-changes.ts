@@ -355,6 +355,8 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["channel_connection_health", "connection_id"],
     ["channel_connection_attention", "connection_id, reason_code, reason_generation"],
     ["channel_reconciliation_items", "connection_id, channel_listing_id"],
+    ["channel_drift_decisions", "connection_id, channel_listing_id"],
+    ["channel_drift_decision_operations", "operation_id"],
     ["channel_outbound_operations", "operation_id"],
     ["channel_outbound_lanes", "connection_id, channel_listing_id"],
     ["channel_order_attention", "connection_id, order_reference, reason"],

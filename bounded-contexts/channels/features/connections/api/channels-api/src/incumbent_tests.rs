@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attention, configuration, connections, coverage, differences, drift, earnings, ebay,
-    history, holds, operations, publication, sale_changes, sales,
+    CONTEXT, answers, attention, configuration, connections, coverage, differences, drift,
+    earnings, ebay, history, holds, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -23,6 +23,10 @@ const DETAIL: &str = include_str!("../../../../reconciliation/read-model/detail.
 const DIFFERENCES: &str = include_str!("../../../../reconciliation/read-model/differences.ts");
 const DIFFERENCE: &str = include_str!("../../../../reconciliation/domain/differences.ts");
 const AGE: &str = include_str!("../../../../reconciliation/domain/snapshot-age.ts");
+const DRIFT_RUNTIME: &str = include_str!("../../../../reconciliation/api/runtime.ts");
+const DRIFT_QUERIES: &str = include_str!("../../../../reconciliation/read-model/queries.ts");
+const DRIFT_SOURCE: &str = include_str!("../../../../reconciliation/read-model/source.ts");
+const OUTBOUND: &str = include_str!("../../../../outbound-sync/api/store.ts");
 const SYNC_ROUTES: &str = include_str!("../../../../outbound-sync/api/route.ts");
 const SYNC: &str = include_str!("../../../../outbound-sync/api/runtime.ts");
 const HOLDS: &str = include_str!("../../../../outbound-sync/api/staged-holds.ts");
@@ -194,6 +198,90 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:connectionId/listing-differences\", async (c) => {",
             "\n  });\n",
             0xc673_fa9d_fe6f_8a86,
+        ),
+        (
+            DRIFT_ROUTES,
+            "const decide =",
+            "\n    };\n",
+            0x1bca_323e_bf51_73cf,
+        ),
+        (
+            DRIFT_ROUTES,
+            "app.post(\"/:connectionId/listing-differences\", async (c) => {",
+            "\n  });\n",
+            0xc732_4c96_d4d9_4c81,
+        ),
+        (
+            DRIFT_RUNTIME,
+            "async function settleListingDifferences(",
+            "\nfunction resolveObserved(",
+            0x59a7_9cba_4c9a_e95e,
+        ),
+        (
+            DRIFT_RUNTIME,
+            "async function loadDecisionHistory(",
+            "\nfunction validateEventCounts(",
+            0xf392_fbdd_9782_9c49,
+        ),
+        (
+            DRIFT_RUNTIME,
+            "async function enqueueDecisionRepush(",
+            "\nfunction incrementClassification(",
+            0x6e3e_59eb_f11f_6b42,
+        ),
+        (
+            DRIFT_RUNTIME,
+            "function assertDecisionInput(",
+            "\nasync function safeKillSwitch(",
+            0xa94d_8fd4_c759_2f69,
+        ),
+        (
+            DRIFT_RUNTIME,
+            "function queuedOperationMatchesDesired(",
+            "\n}\n",
+            0xcc18_f628_5896_1169,
+        ),
+        (
+            DRIFT_QUERIES,
+            "export async function readChannelDriftDecision(",
+            "\n}\n",
+            0x2cbf_8f71_afd9_90aa,
+        ),
+        (
+            DRIFT_SOURCE,
+            "function mapExpectedListing(",
+            "\nfunction parseBindings(",
+            0x028b_5b74_4518_ca5a,
+        ),
+        (
+            DIFFERENCE,
+            "export function parseListingDifferenceKey(",
+            "\n}\n",
+            0x9e98_b5c4_2e76_bc64,
+        ),
+        (
+            OUTBOUND,
+            "enqueueRepush: async (",
+            "\n    readOutboundOperationsByIds: ",
+            0xe5a4_5a2d_7fad_82a2,
+        ),
+        (
+            OUTBOUND,
+            "function operationValues(",
+            "\nfunction deriveOperationId(",
+            0x5736_b233_2662_15fb,
+        ),
+        (
+            CHANGES,
+            "async function settleDifferences(",
+            "\n  return {\n    enabled: ",
+            0xa530_ce18_a75d_6433,
+        ),
+        (
+            LOOKS,
+            "export async function readEbayListingLook(",
+            "\n}\n",
+            0x3450_ce6b_9a2a_28ff,
         ),
         (
             DRIFT_ROUTES,
@@ -829,6 +917,26 @@ fn a_statement_is_the_typescript_ones() {
             "Readonly<{ listingId: string; endedAt: Date }>\n  >(",
         ),
         (
+            answers::ebay::FOUND,
+            LOOKS,
+            "db.query<EbayListingKey & { answer: ",
+        ),
+        (
+            answers::ebay::LISTED,
+            LOOKS,
+            "const { rows } = await db.query<LookRow>(",
+        ),
+        (
+            answers::ebay::ANSWER,
+            LOOKS,
+            "const { rowCount } = await db.query(",
+        ),
+        (
+            answers::sending::EXPECTED,
+            DRIFT_SOURCE,
+            "    `SELECT link.connection_id,listing.account_id",
+        ),
+        (
             holds::STAGED,
             HOLDS,
             "const result = await db.query<{ reason: string;",
@@ -975,14 +1083,6 @@ fn a_statement_is_the_typescript_ones() {
             true => statement.replace("::timestamptz", ""),
             false => statement.replace("days => $2::int)", "days => $2)"),
         };
-        // The seller's page asks for the listings that ended, whichever they are.
-        let told = match from.contains("endedAt: Date") {
-            true => told.replace(
-                "\n     ORDER BY",
-                "\n       AND ($4::text[] IS NULL OR sale.listing_id=ANY($4))\n     ORDER BY",
-            ),
-            false => told,
-        };
         let pieces = template(source, from);
         let (first, rest) = pieces.split_first().unwrap();
         let mut left = told.strip_prefix(first.as_str()).expect(from);
@@ -1004,11 +1104,52 @@ fn a_change_is_the_typescript_ones() {
     use sale_changes::{RECORDED, STATUS};
     let of_sales = [LOCK, STATUS, OFF, EXPORTED, ON, AGAIN].map(|sql| (sql, SALES));
     let of_orders = [OWNED, CONSUMER, BUSY, ANSWERED, RECORDED].map(|sql| (sql, ORDERS));
-    for (statement, source) in of_sales.into_iter().chain(of_orders) {
+    let of_drift = {
+        use answers::statements::{
+            ANSWER, ANSWERED, FIRST, FOUND, KEEP, KEPT, OPEN, RESTORE, SENT, STILL_WANTED,
+        };
+        [
+            ANSWER,
+            ANSWERED,
+            FIRST,
+            FOUND,
+            KEEP,
+            KEPT,
+            OPEN,
+            RESTORE,
+            SENT,
+            STILL_WANTED,
+        ]
+        .map(|sql| (sql, DRIFT_RUNTIME))
+    };
+    let of_others = [
+        (answers::statements::CONNECTION, DRIFT_SOURCE),
+        (answers::statements::TOLD, DRIFT_QUERIES),
+        (answers::ebay::SEEN, LOOKS),
+    ];
+    let of_channels = {
+        use answers::sending::{CURRENT, LANE, LANE_LOCK, LATEST};
+        [CURRENT, LANE, LANE_LOCK, LATEST].map(|sql| (sql, OUTBOUND))
+    };
+    let of_drift = of_drift.into_iter().chain(of_others).chain(of_channels);
+    let of_sales = of_sales.into_iter().chain(of_orders);
+    for (statement, source) in of_sales.chain(of_drift) {
         let told = statement.replace("::timestamptz", "");
         let source = source.replace('\r', "");
         let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
         assert!(is_there.contains(&true), "{told}");
+    }
+}
+
+/// What is queued is told as it is stored, which nobody asks for here.
+#[test]
+fn what_is_queued_is_the_typescript_ones() {
+    use answers::sending::{REPAIR, REPUSH};
+    let source = OUTBOUND.replace('\r', "");
+    for statement in [REPAIR, REPUSH] {
+        let told = statement.replace("::timestamptz", "");
+        let told = format!("`{told}\n           RETURNING ${{operationColumns}}`");
+        assert!(source.contains(&told), "{told}");
     }
 }
 
@@ -1063,6 +1204,14 @@ fn a_constant_is_the_typescript_ones() {
     ] {
         assert!(CONFIGURED.contains(&format!("case \"{kind}\": {{")));
     }
+    for kind in {
+        use answers::statements::{KEEP_SAID, RESTORE_SAID, SENT_SAID};
+        [KEEP_SAID, RESTORE_SAID, SENT_SAID]
+    } {
+        assert!(DRIFT_RUNTIME.contains(&format!("event.eventType === \"{kind}\"")));
+    }
+    assert!(LOOK.contains("\n  againMs: 15 * minute,\n"));
+    assert_eq!(answers::ebay::AGAIN, 15.0 * 60.0);
     let age = constant(AGE, "export const SNAPSHOT_AGE_FINDING_ID");
     assert!(AGE.contains("`finding:${SNAPSHOT_AGE_FINDING_ID}`"));
     for statement in [
