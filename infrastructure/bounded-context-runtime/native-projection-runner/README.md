@@ -81,6 +81,25 @@ what it needs for each fact and holds nothing itself.
 
 A job prepares its statements each time.
 
+## Work a fact leaves to its stream's next one
+
+A handler that rebuilds a whole row from a stream's history does the same work for each
+of several facts in a row, and only the last result is ever read. `Projection::leaves`
+says whether a fact's successor would write over all it does; the handler then asks
+`Handler::may_leave` and leaves it out.
+
+- The successor is the same stream's next event in the page, with nothing in between. Both
+  commit together or neither does.
+- Each fact keeps its own ledger row, and anything a reader sees of it alone, such as its
+  realtime patch, must still be written.
+- The last handler finds the facts before it in `Handler::left`. If one of them could have
+  been refused where the last is not, it does that fact's work too. If that fails, it
+  returns a transient error: the page rolls back and each fact runs alone, so the one at
+  fault is quarantined and no other.
+- Once a page may start no further event, a fact leaves nothing more, so the page still ends.
+
+The runner never offers it to a reaction, a signalling projection or one with cascades.
+
 ## Writes that a repricing request may have reserved
 
 An append that changes a listing, an item's stock or the categories an item is in returns

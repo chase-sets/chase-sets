@@ -13,7 +13,7 @@ use crate::{
 use chase_sets_api_mounts::{Answer, Body, Caller, Commits, Failed, coerce, rows};
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Param, Pool, Session, StoreError, Stored, ToSql,
-    Trace, Type, append_all,
+    Trace, Type, append_all, append_at,
 };
 use chase_sets_owner_writes::{
     Failure, Finished, OwnerWrite, Write, close, drive, open, transaction,
@@ -370,6 +370,25 @@ impl Work<'_> {
             events,
         }])
         .await?;
+        Ok(version + 1)
+    }
+
+    /// [`Self::append`] of what happened at a time the event tells itself.
+    pub async fn append_at(
+        &mut self,
+        stream: String,
+        version: i64,
+        event: NewEvent,
+        at: &str,
+    ) -> Result<i64, Stop> {
+        let append = Append {
+            stream: &stream,
+            expected: Expected::Version(version),
+            context: &self.context,
+            events: &[event],
+        };
+        let stored = append_at(&mut self.write.session, append, at).await?;
+        self.stored.push(stored);
         Ok(version + 1)
     }
 
