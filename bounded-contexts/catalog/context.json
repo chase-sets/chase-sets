@@ -2188,6 +2188,28 @@
       }
     },
     {
+      "id": "catalog.product-measure-profile-command-snapshots",
+      "owner": "catalog",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:POST /",
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:POST /:id/archive",
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:POST /preview",
+        "api-route:bounded-contexts/catalog/features/product-measures/api/route.ts:PUT /:id"
+      ],
+      "visibleDestination": {
+        "description": "The caller receives the changed Product Measure Profile with its version, and what the change does to the active Catalog Items. A preview returns the same and saves nothing."
+      },
+      "proof": {
+        "authoritativeResponse": "A command saves the profile's events and its row in one transaction and responds with that state, so the profile list shows the change at once. No projection is involved.",
+        "tests": [
+          "bounded-contexts/catalog/features/product-measures/api/profile-access.test.ts",
+          "bounded-contexts/catalog/features/product-measures/api/profiles.db.test.ts"
+        ]
+      }
+    },
+    {
       "id": "catalog.source-observation-api-command-snapshots",
       "owner": "catalog",
       "risk": "important",

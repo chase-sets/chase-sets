@@ -447,6 +447,7 @@ export const contextManifest = {
     },
     ...catalogItems.mutationConsistencyInventory,
     ...productContents.mutationConsistencyInventory,
+    ...productMeasures.mutationConsistencyInventory,
     ...sourceObservations.mutationConsistencyInventory,
     ...aliasEquivalence.mutationConsistencyInventory,
     ...attentionQueue.mutationConsistencyInventory,
