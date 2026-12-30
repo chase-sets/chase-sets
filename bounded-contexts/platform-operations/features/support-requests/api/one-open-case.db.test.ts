@@ -1,12 +1,6 @@
 // @vitest-environment node
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import {
-  composeModuleSchemaSql,
-  createProjectionAwarePool,
-  createSubscriptionRunner,
-  resolveModuleProjectionGroups,
-  syncProjectionGroup,
-} from "@chase-sets/bounded-context-runtime";
+import { composeModuleSchemaSql, drainLocalProjectionHandlerSets } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -15,10 +9,13 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { ResolvedActor } from "@chase-sets/auth-context";
+import type { AccountId, OrderId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
 import { module as platformOperationsModule } from "../../../index";
 import { platformRemedyCapabilities } from "../domain/platform-remedy-policy";
 import type { SupportFlowType } from "../domain/common";
+import { decideSupportRequest, initialSupportRequestState, type SupportRequestEvent } from "../domain/domain";
 import { actorContext, attemptId, buyer, participantFixture, responseSeller } from "./participant-attempt.test-support";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -26,7 +23,6 @@ if (!databaseBaseUrl && process.env.CI)
   throw new Error("TEST_DATABASE_URL is required for the tests of an order's open support case in CI.");
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const contextNames = ["platform-operations"] as const;
-const projectionName = "support-request-projection";
 const alreadyOpen = "A support case is already open for this order.";
 const late = "2027-10-12T12:00:00.000Z";
 
@@ -91,17 +87,31 @@ describeDb("an order's open support case", () => {
   });
 
   it("lets two cases that were both open before this rule be ended, and opens no third", async () => {
-    const cases = [await open("ord_1", buyer)];
-    await db().query("ALTER TABLE event_store_events DISABLE TRIGGER ALL");
-    await db().query(
-      "UPDATE event_store_events SET payload = payload || '{\"orderId\":\"ord_2\"}' WHERE event_type = 'support.support-request.opened'",
-    );
-    cases.push(await open("ord_2", buyer, "other"));
+    const cases = ["sup_before_1", "sup_before_2"] as SupportRequestId[];
+    const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
+    for (const supportRequestId of cases)
+      await createPostgresEventStore({ pool: db() }).appendToStream({
+        streamId: `support.support-request-${supportRequestId}`,
+        expectedVersion: "no_stream",
+        context: actorContext(buyer),
+        events: decideSupportRequest(initialSupportRequestState, {
+          type: "OpenSupportRequest",
+          supportRequestId,
+          orderId: "ord_2" as OrderId,
+          orderTotalAmount: "24.00",
+          buyerAccountId: buyer.accountId as AccountId,
+          sellerAccountId: responseSeller.accountId as AccountId,
+          openedByAccountId: buyer.accountId as AccountId,
+          openedByRole: "buyer",
+          flowType: "buyer-cancel-request",
+          openedAt: "2026-10-12T12:00:00.000Z",
+        }).map(codec.encode),
+      });
     await project();
     await expect(open("ord_2", responseSeller)).rejects.toThrow(alreadyOpen);
-    for (const [index, { id }] of cases.entries()) {
+    for (const [index, id] of cases.entries()) {
       await expect(open("ord_2", responseSeller, `try_${index}`)).rejects.toThrow(alreadyOpen);
-      await fixture().executeParticipant("cancel", { reason: "Solved." }, id, `cancel_${index}_0123456789`, buyer);
+      await fixture().executeParticipant("cancel", { reason: "Solved." }, id, `cancel_attempt_012345678${index}`, buyer);
       await project();
     }
     await open("ord_2", responseSeller);
@@ -199,32 +209,10 @@ describeDb("an order's open support case", () => {
     return Object.fromEntries(result.rows.map((row) => [row.order_id, row.cases]));
   }
 
-  async function project() {
-    const services = platformOperationsModule.createServices(createProjectionAwarePool(db()), {});
-    const runners = platformOperationsModule.buildSubscriptions!(services)
-      .filter((subscription) => subscription.projectionName === projectionName)
-      .map((subscription) => createSubscriptionRunner("platform-operations", db(), db(), subscription));
-    const [group] = resolveModuleProjectionGroups(
-      [
-        {
-          contextName: "platform-operations",
-          pool: db(),
-          services,
-          projectionHandlerSets: [],
-          module: {
-            ...platformOperationsModule,
-            eventSubscriptions: platformOperationsModule.eventSubscriptions?.filter(
-              (s) => s.projectionName === projectionName,
-            ),
-            projectionGroups: platformOperationsModule.projectionGroups?.filter(
-              (g) => g.projectionName === projectionName,
-            ),
-          },
-        },
-      ],
-      runners,
+  const project = () =>
+    drainLocalProjectionHandlerSets(
+      "platform-operations",
+      db(),
+      fixture().runtime.projectors.filter((set) => set.projectionName === "support-request-projection"),
     );
-    if (!group) throw new Error(`Missing Platform Operations projection group ${projectionName}.`);
-    await syncProjectionGroup(group);
-  }
 });
