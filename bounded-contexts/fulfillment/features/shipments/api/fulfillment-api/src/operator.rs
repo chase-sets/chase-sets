@@ -116,6 +116,7 @@ mod tests {
             membership_id: membership.into(),
             role_key: PLATFORM_ADMIN.into(),
             session_id: Some("ses_1".into()),
+            scopes: None,
         };
         let role = |role: &str| event("role-changed", json!({ "roleKey": role }));
         let (revoked, back) = (
