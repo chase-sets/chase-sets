@@ -17,7 +17,6 @@ the same tables and events, so requests may be split between them.
 | `GET /api/customer-feedback/attention/export` | `customer-feedback.privacy.export-sensitive-feedback` | `exports.rs`, with `attention.rs` |
 | `POST /api/customer-feedback/cases/{caseId}/follow-up` | `support.notify` or `support.platform.manage` | `cases.rs` |
 | `POST /api/customer-feedback/cases/{caseId}/reopen` | `support.platform.manage` | `cases.rs` |
-
 | `GET /api/customer-feedback/privacy/responses/{invitationId}` | `customer-feedback.privacy.view-comments` | `privacy.rs` |
 | `POST /api/customer-feedback/privacy/responses/{invitationId}/redactions` | `customer-feedback.privacy.redact-feedback` | `privacy.rs` |
 | `POST /api/customer-feedback/privacy/responses/{invitationId}/holds` | `customer-feedback.privacy.manage-feedback-holds` | `privacy.rs` |
@@ -70,8 +69,8 @@ The host relays none. A test reads the TypeScript routes and fails when one is n
 1. Who reads a response is noted first, with who, when and whether there was one. If the note cannot be stored,
    nothing is told. A read that is cut off before the note leaves none.
 2. What was redacted is not told from the moment its event is stored, whatever the page of the invitation still
-   says. A redaction takes away the comment (`response-content`), what leads to the person
-   (`direct-identifiers`) or both (`all-sensitive`). It stores an event; the workers take the words from the pages.
+   says. A redaction takes the comment (`response-content`), what leads to the person
+   (`direct-identifiers`) or both (`all-sensitive`) from the pages. It stores an event, and the workers do the rest.
 3. A redaction needs a reason code and an `idempotencyKey` of up to 200 characters. One that was stored under the same
    key, or whose scope is gone already, is answered with 200 and stores nothing.
 4. While a hold is active nothing of the response is redacted, by staff or by the retention: 409

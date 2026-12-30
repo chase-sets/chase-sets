@@ -107,6 +107,21 @@ export async function retained(bench: Bench) {
   await step("the run of that policy, later", 200, unread, [2, 0, 0, 2, 0, "completed"]);
 }
 
+/** As many as one step may take, each with the longest answer there is. */
+export async function crowded(bench: Bench) {
+  const comment = "é".repeat(2_000);
+  const all = Array.from({ length: 510 });
+  while (all.length) await Promise.all(all.splice(0, 20).map(() => answered(bench, 400 * day, { comment })));
+  await bench.sync();
+  const step = post(bench, runs, { mode: "execute", batchLimit: 500 });
+  const { native } = await bench.compare.same("a full step", 202, step);
+  const told = () => {
+    const { scannedCount, redactedCount, heldCount, errorCount } = native.json<Run>();
+    return [scannedCount, redactedCount + heldCount, errorCount];
+  };
+  expected(bench, "a full step", native, told, [500, 500, 0]);
+}
+
 /** One run at a time, whoever has it. */
 export async function alone(bench: Bench) {
   const { compare, databases } = bench;

@@ -1,4 +1,4 @@
-//! What one customer wrote: who may read it, take it away for good or keep it from being taken away, and the
+//! What one customer wrote: who may read it, take it from the pages or keep it from being taken away, and the
 //! audit of all that. Five of the routes of `privacy/api/route.ts`, with `privacy/api/runtime.ts` and
 //! `csat/domain/invitation-decider.ts`; the runs of the retention are in `retention.rs`.
 //!
@@ -14,7 +14,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{
-    Append, Expected, NewEvent, Pool, StoreError, Type, append, column, create_id, now, read_stream,
+    Append, Expected, NewEvent, Pool, StoreError, Type, append, column, create_id, now,
 };
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -36,13 +36,17 @@ const RELEASED: &str = "customer-feedback.response.privacy-hold-released";
 const REDACTED: &str = "customer-feedback.response.redacted";
 
 /// More events than one invitation will ever have.
-const MOST: usize = 10_000;
+const MOST: i64 = 10_000;
 /// `COMMAND_KEY_MAX_LENGTH`
 const LONGEST_KEY: usize = 200;
 const MOST_AUDITED: i64 = 500;
 
 const STREAM: &str =
     "SELECT stream_id FROM customer_feedback_csat_invitations WHERE invitation_id = $1";
+/// What a customer wrote stays in the database, because nothing is decided on it.
+const HISTORY: &str = "SELECT stream_version, event_type, \
+        CASE event_type WHEN 'customer-feedback.survey.submitted' THEN '{}'::jsonb ELSE payload END \
+    FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT $2";
 const RESPONSE: &str = "SELECT invitation_id, comment, follow_up_consent, follow_up_consent_version, \
         follow_up_consent_statement, follow_up_consent_at::text, \
         follow_up_consent_subject_account_id, follow_up_consent_purpose, \
@@ -110,16 +114,17 @@ fn reason(body: &Map<String, Value>, code: &str) -> Result<String, Answer> {
 }
 
 /// `GET /privacy/responses/:invitationId`. What was taken away since the page was written is not told, whatever
-/// the page still says, and nothing is told before it is noted who asked.
+/// the page still says, and nothing is told before it is noted who asked. The page is read before the events, so
+/// a redaction that is stored between the two is seen.
 pub async fn response(db: &Pool, invitation: &str, actor: &str) -> Result<Answer, Failed> {
     let at = now();
+    let mut found = rows::all(db, RESPONSE, &[Bind::Text(invitation)]).await?;
     let scopes = match Invitation::load(db, invitation).await {
         Ok((_, _, invitation)) => invitation.scopes,
         Err(Unread::Unknown) => Vec::new(),
         Err(Unread::Unopened) => return Ok(missing()),
         Err(Unread::Failed(failed)) => return Err(failed),
     };
-    let mut found = rows::all(db, RESPONSE, &[Bind::Text(invitation)]).await?;
     let row = found.pop().map(|row| masked(row, &scopes));
     let outcome = if row.is_some() { "succeeded" } else { "failed" };
     let id = create_id("cfpa");
@@ -402,10 +407,23 @@ impl Invitation {
         let rows = session.query(STREAM, &[(&id, Type::TEXT)]).await?;
         let row = rows.first().ok_or(Unread::Unknown)?;
         let stream: String = column(row, 0)?;
-        let history = read_stream(&mut session, &stream, MOST).await?;
-        let events = history.iter().map(|event| (&*event.kind, &event.payload));
-        let invitation = Self::of(events)?;
-        Ok((stream, history.len() as i64, invitation))
+        let params = [(&stream as _, Type::TEXT), (&(MOST + 1) as _, Type::INT8)];
+        // Only what the events come to is kept, and their room is given back.
+        let read = session.query_into(HISTORY, &params, |rows| {
+            let mut events = Vec::with_capacity(rows.len());
+            for (row, expected) in rows.iter().zip(1_i64..) {
+                let version: i64 = column(row, 0)?;
+                let (kind, payload): (String, Value) = (column(row, 1)?, column(row, 2)?);
+                if version != expected || version > MOST || !payload.is_object() {
+                    return Err(Unread::Failed(unknown()));
+                }
+                events.push((kind, payload));
+            }
+            let told = events.iter().map(|(kind, payload)| (&**kind, payload));
+            Ok((events.len() as i64, Self::of(told)?))
+        });
+        let (version, invitation) = read.await??;
+        Ok((stream, version, invitation))
     }
 
     fn of<'a>(events: impl Iterator<Item = (&'a str, &'a Value)>) -> Result<Self, Unread> {

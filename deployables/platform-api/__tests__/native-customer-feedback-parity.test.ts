@@ -40,6 +40,7 @@ describeParity(
     "what is taken away after its time": async () => (await retention()).retained,
     "one run of the retention at a time": async () => (await retention()).alone,
     "redactions that are cut short": async () => (await retention()).failures,
+    "a full step of the retention": async () => (await retention()).crowded,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await writes()).races,
