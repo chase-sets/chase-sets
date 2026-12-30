@@ -1088,12 +1088,15 @@ export async function offerRaces(bench: Bench) {
       (done) => done * 2,
     );
     const price = reprice(bench, one, { priceAmount: `${20 + round}` });
-    await crowd(
+    const told = await crowd(
       "one price many times",
-      [200],
+      [200, 409],
       () => price,
       () => 2,
     );
+    // The native host finds the change that is stored, and says so to all of them.
+    const behind = told.filter(({ status }, n) => n % 2 === 0 && status !== 200);
+    bench.compare.note("one price", behind.length === 0 ? null : behind.map(({ text }) => text).join(" | "));
     const priced = (n: number) => ({ priceAmount: `${3 + n}.${round}1` });
     await crowd(
       "many prices",

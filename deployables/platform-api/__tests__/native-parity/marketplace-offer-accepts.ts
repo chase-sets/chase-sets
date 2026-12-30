@@ -14,7 +14,7 @@ import { everywhere, inForce } from "./marketplace-offer-changes";
 import { mostAccepted } from "./marketplace-offer-limits";
 import { begun, priced } from "./marketplace-offer-policy-writes";
 import { matches, submitted } from "./marketplace-offer-reads";
-import { caughtUp, limited, offered, own, reprice, turn } from "./marketplace-offer-writes";
+import { begin as opened, caughtUp, limited, offered, own, reprice, turn } from "./marketplace-offer-writes";
 import { offer, offers } from "./marketplace-offers";
 import { all, availability } from "./marketplace-reads";
 import { broken, put } from "./marketplace-review-states";
@@ -85,9 +85,16 @@ async function market(bench: Bench, count = 1, more: Row = {}) {
   return { there, mine, fee: await feeOf(bench, mine[0]!, there) };
 }
 
-/** Nothing is asked of a listing's photos, and Ordering knows of no limit and of no listing. */
+/** Nothing is asked of a listing's photos, both accounts are there, and Ordering knows of no limit and of no listing. */
 async function begin(bench: Bench) {
+  await opened(bench);
   await stock.begin(bench);
+  for (const who of [seller, buyer] as const)
+    await bench.compare.same(
+      `${who} is there`,
+      200,
+      bench.at(`${availability}/enable`, who, { method: "POST", body: { idempotencyKey: attempt() } }),
+    );
   await inOrdering(bench, "DELETE FROM ordering_seller_order_capacity_inputs");
   await inOrdering(bench, "UPDATE ordering_listing_quantity_start SET ready_at = now()");
 }
@@ -278,7 +285,7 @@ export async function acceptRefusals(bench: Bench) {
     ] as const) {
       const ask = send(bench, where, named(listingId, "other"));
       await refused(bench, `a listing ${name}`, notEligible, ask, conflict);
-      await compare.same(`the terms for a listing ${name}`, 404, at(termsOf(where, listingId), seller));
+      await compare.same(`the terms for a listing ${name}`, 400, at(termsOf(where, listingId), seller));
     }
     const lacks = "Seller does not have enough active supply to accept this offer.";
     await refused(bench, "more than is listed", lacks, send(bench, many, good()));
@@ -331,7 +338,7 @@ export async function acceptUnable(bench: Bench) {
     if (isSeen) await caughtUp(bench);
     for (const door of ["front", "back"] as const)
       await refused(bench, `an offer of one who is away, ${door} ${isSeen}`, notOpen, go(), { ...conflict, door });
-    await compare.same(`the terms of one who is away ${isSeen}`, isSeen ? 404 : 200, at(termsOf(one, there), seller));
+    await compare.same(`the terms of one who is away ${isSeen}`, isSeen ? 400 : 200, at(termsOf(one, there), seller));
     await align(bench);
   }
   await compare.same("a buyer who is back", 200, set("enable", buyer));
@@ -438,7 +445,7 @@ export async function accepts(bench: Bench) {
     for (const [who, path, status] of [
       ["its buyer", submittedOne(first!), 200],
       ["its seller", match(first!), 200],
-      ["its seller, of its terms", termsOf(first!, one), 404],
+      ["its seller, of its terms", termsOf(first!, one), 400],
       ["its seller, of all", matches, 200],
       ["its seller, of the listing", `${all}/${one}`, 200],
     ] as const)
@@ -943,10 +950,9 @@ export async function acceptRaces(bench: Bench) {
     compare.note("many offers for few units", done <= 3 ? null : `sold ${done}`);
     const { rows } = await databases
       .on("native", ordering)
-      .query<{ count: number }>(
-        "SELECT count(DISTINCT claim_id)::int AS count FROM ordering_listing_quantity_claims WHERE listing_id = $1",
-        [few],
-      );
+      .query<{
+        count: number;
+      }>("SELECT count(DISTINCT claim_id)::int AS count FROM ordering_listing_quantity_claims WHERE listing_id = $1", [few]);
     // Whoever is not accepted has given its units back.
     compare.note("the units of few", rows[0]!.count === done ? null : `${rows[0]!.count} are taken for ${done}`);
     await caughtUp(bench);

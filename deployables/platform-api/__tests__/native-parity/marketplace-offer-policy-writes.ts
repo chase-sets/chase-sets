@@ -35,8 +35,14 @@ const wants = (step: Step, expectedVersion: number, more: Row = {}): Row => {
 };
 const send = ({ at }: Bench, one: string, body: unknown, caller: CallerName = buyer): Ask =>
   at(pathOf(one), caller, { method: "POST", body });
-export const ask = (bench: Bench, one: string, step: Step, version: number, more: Row = {}, caller: CallerName = buyer) =>
-  send(bench, one, wants(step, version, more), caller);
+export const ask = (
+  bench: Bench,
+  one: string,
+  step: Step,
+  version: number,
+  more: Row = {},
+  caller: CallerName = buyer,
+) => send(bench, one, wants(step, version, more), caller);
 
 /** The name of what each side showed. It holds when it was made, so the sides have one each. */
 type Shown = Readonly<Record<Side, string>>;
