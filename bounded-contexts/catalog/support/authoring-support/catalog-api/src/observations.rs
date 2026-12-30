@@ -233,7 +233,7 @@ async fn one(db: &Pool, id: &str) -> Result<Option<Value>, Failed> {
     detail::body(rows).map_err(unread)
 }
 
-/// The names the Catalog has for kinds of contents. Where they cannot be read, their keys do.
+/// The names the Catalog has for kinds of contents. Where they cannot be read, their ids are told.
 async fn labels(db: &Pool) -> Labels {
     let [types, policies] = label_reads();
     // Only what the names need: a type has a weight too, which no row is read with.

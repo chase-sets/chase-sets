@@ -203,6 +203,9 @@ const CANDIDATE_JOBS: &str = include_str!(
 const JOB_SHAPES: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-job-serialization.ts"
 );
+const JOB_MODES: &str = include_str!(
+    "../../../../features/source-observations/api/governance/catalog-integration-control-plane-readiness.ts"
+);
 const OBSERVATION_REFUSALS: &str = include_str!(
     "../../../../features/source-observations/ui/localization/locales/en/api-detail-mapping.ts"
 );
@@ -1190,6 +1193,24 @@ fn the_typescript_is_the_one_this_follows() {
             "export function jobMatchesContext(",
             "\n}\n",
             0x93c8_af01_9819_afbb,
+        ),
+        (
+            JOB_SHAPES,
+            "export function normalizeBulkJobScope(",
+            "\n}\n",
+            0x0528_61e4_4ae0_e08c,
+        ),
+        (
+            JOB_MODES,
+            "export function normalizeReapplyProfileMode(",
+            "\n}\n",
+            0xbe80_0538_8236_43f7,
+        ),
+        (
+            CANDIDATE_JOBS,
+            "function encodeCompletedJobCursor(",
+            "",
+            0xed86_abdc_acb5_9b42,
         ),
     ];
     let changed: Vec<String> = pins

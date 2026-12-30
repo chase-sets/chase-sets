@@ -333,8 +333,10 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     `done` and how many were `left`. A job whose result does not add up is 500.
 49. The outcome of a promotion is read from the last event of its job. Until that says how the job ended,
     the answer is 202 with a null `outcome`.
-50. The evidence of an observation without a `kind` or a `name` is 500, and so is a job whose payload is no
-    object. The TypeScript API answers some of these without what is missing.
+50. The evidence of an observation is 500 when it cannot be read as the Catalog stores one: without a
+    `kind` or a `name`, with references that are no list or that lack a provider or a key, or with
+    contents that do not add up. So is a job whose payload is no object. The TypeScript API answers some
+    of these without what is missing, or with it left out of a text.
 
 ## Proof
 
