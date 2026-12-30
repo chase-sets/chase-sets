@@ -1037,31 +1037,31 @@ it.skipIf(!config)(
         const finishes = (tag: string, mode: Mode = "production") => again(tag, mode, "purchases");
         const bought = "provider-succeeded";
         const gone = { closed_reason: "rate-changed" };
-        const own = (id: string, more?: Record<string, unknown>) => ({
+        const labelled = (id: string, more?: Record<string, unknown>) => ({
           row: { provider_result_json: label(id, more) },
         });
         await both("p-empty", "production", "purchases");
-        await purchase("paid", bought, { ...own("paid"), minutes: 90 });
-        await purchase("unheld", bought, { ...own("unheld"), minutes: 89, held: false });
-        await purchase("priced", bought, { ...own("priced", { postageAmountCents: null }), minutes: 88 });
-        await purchase("parts", bought, { ...own("parts"), minutes: 87, confirmed: "parts" });
+        await purchase("paid", bought, { ...labelled("paid"), minutes: 90 });
+        await purchase("unheld", bought, { ...labelled("unheld"), minutes: 89, held: false });
+        await purchase("priced", bought, { ...labelled("priced", { postageAmountCents: null }), minutes: 88 });
+        await purchase("parts", bought, { ...labelled("parts"), minutes: 87, confirmed: "parts" });
         const others = [{ recordId: "cfr_more", externalOrderReference: "#more", version: 1 }];
-        await purchase("packed", bought, { ...own("packed"), minutes: 86, parcel: { others } });
-        await purchase("returned2", bought, { ...own("returned2"), minutes: 85, returns: true });
-        await purchase("taken", bought, { ...own("taken"), minutes: 84, claimed: 5 });
-        await purchase("early", bought, { ...own("early"), minutes: 4 });
-        await purchase("tested", bought, { ...own("tested", { providerMode: "test" }), mode: "test" });
-        await purchase("ended", bought, { ...own("ended", { providerMode: "test" }), mode: "test", held: false });
+        await purchase("packed", bought, { ...labelled("packed"), minutes: 86, parcel: { others } });
+        await purchase("returned2", bought, { ...labelled("returned2"), minutes: 85, returns: true });
+        await purchase("taken", bought, { ...labelled("taken"), minutes: 84, claimed: 5 });
+        await purchase("early", bought, { ...labelled("early"), minutes: 4 });
+        await purchase("tested", bought, { ...labelled("tested", { providerMode: "test" }), mode: "test" });
+        await purchase("ended", bought, { ...labelled("ended", { providerMode: "test" }), mode: "test", held: false });
         // Those it cannot finish go behind the others.
         await purchase("blank2", bought, { minutes: 80 });
-        await purchase("never", bought, { ...own("never"), minutes: 79, confirmed: "never" });
-        await purchase("else", bought, { ...own("else"), minutes: 78, confirmed: "elsewhere" });
-        await purchase("half", bought, { ...own("half"), minutes: 77, confirmed: "half" });
+        await purchase("never", bought, { ...labelled("never"), minutes: 79, confirmed: "never" });
+        await purchase("else", bought, { ...labelled("else"), minutes: 78, confirmed: "elsewhere" });
+        await purchase("half", bought, { ...labelled("half"), minutes: 77, confirmed: "half" });
         await purchase("misnamed", bought, {
           minutes: 76,
           row: { provider_result_json: label("misnamed"), key_digest: digest("another") },
         });
-        await purchase("foreign", bought, { ...own("foreign", { postageCurrency: "CAD" }), minutes: 75 });
+        await purchase("foreign", bought, { ...labelled("foreign", { postageCurrency: "CAD" }), minutes: 75 });
         await finishes("p-bought");
         await finishes("p-none");
         await finishes("p-tests", "test");
@@ -1132,7 +1132,7 @@ it.skipIf(!config)(
         console.info("r: purchases that buy nothing");
 
         // Without the wallets nothing is charged or closed, and the next pass finishes it.
-        await purchase("owing", bought, { ...own("owing"), minutes: 90 });
+        await purchase("owing", bought, { ...labelled("owing"), minutes: 90 });
         await purchase("freed", "reserved", { row: gone, minutes: 89 });
         for (const { wallets } of sides) await wallets.query("ALTER TABLE event_store_events RENAME TO gone");
         await comeDue();
@@ -1161,13 +1161,13 @@ it.skipIf(!config)(
         console.info("s: wallets and claims");
 
         // Both workers know this job too during a handover.
-        await purchase("last2", bought, own("last2"));
+        await purchase("last2", bought, labelled("last2"));
         await comeDue();
         note("t-incumbent", await incumbent("production", ours, "purchases"));
         note("t-native-waits", await probe("production", intervalMs, true, "purchases"));
         await incumbent("production", theirs, "purchases");
         await parity();
-        await purchase("last3", bought, own("last3"));
+        await purchase("last3", bought, labelled("last3"));
         await comeDue();
         note("t-native", await probe("production", intervalMs, true, "purchases"));
         note("t-incumbent-waits", await incumbent("production", ours, "purchases"));
