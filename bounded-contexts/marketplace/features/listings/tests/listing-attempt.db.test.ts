@@ -559,7 +559,8 @@ describeDb("Listing attempts on PostgreSQL", () => {
     const listingId = await f.activeListing("lst_passing_error");
     const store = createPostgresEventStore({ pool: pools.marketplace });
     const pause = async (batch: string, details?: Record<string, unknown>) => {
-      const appendToStream: EventStore["appendToStream"] = async () => {
+      const appendToStream: EventStore["appendToStream"] = async (input) => {
+        if (input.streamId !== `marketplace.listing-${listingId}`) return store.appendToStream(input);
         throw createEventStoreError("concurrency_conflict", "Synthetic conflict.", details);
       };
       const listings = f.restart(details ? { ...store, appendToStream } : store);
