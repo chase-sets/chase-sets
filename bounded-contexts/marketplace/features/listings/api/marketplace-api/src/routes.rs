@@ -8,7 +8,8 @@ use crate::{
     listings, metrics, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
-    reports, reviews,
+    reports::{self, Reporter},
+    reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
@@ -81,6 +82,7 @@ const UPDATE: &str = "/api/marketplace/reviews/{id}/update";
 const WITHDRAW: &str = "/api/marketplace/reviews/{id}/withdraw";
 const REPLY: &str = "/api/marketplace/reviews/{id}/reply";
 const REPORT: &str = "/api/marketplace/reviews/{id}/report";
+const REPORT_LISTING: &str = "/api/marketplace/listings/{id}/report";
 const RATED: &str = "/api/marketplace/accounts/{accountId}/review-summary";
 const REVIEWS: &str = "/api/marketplace/accounts/{accountId}/reviews";
 const METRICS: &str = "/api/marketplace/account/seller-metrics";
@@ -236,19 +238,26 @@ const fn review_write(path: &'static str) -> Rule {
     change(Method::POST, path, "reputation.manage", WORDS)
 }
 
+/// Reporting a listing, which a visitor may too, whom a header names.
+const REPORTING_LISTING: Rule = Rule {
+    method: Method::POST,
+    path: REPORT_LISTING,
+    access: Access::Optional,
+    refusals: SILENT,
+    waits: Waits::None,
+};
+
 /// Reporting a review, which every account may.
 const REPORTING: Rule = Rule {
     method: Method::POST,
     path: REPORT,
     access: Access::SignedIn,
     refusals: Refusals {
-        signed_out: Some(REPORTER_REQUIRED),
+        signed_out: Some(reports::REPORTER_REQUIRED),
         forbidden: None,
     },
     waits: Waits::None,
 };
-
-pub const REPORTER_REQUIRED: &str = "Start a new report session before reporting this listing.";
 
 /// A read of what the platform's operators decided.
 const fn policy_read(path: &'static str) -> Rule {
@@ -393,6 +402,7 @@ pub static CONTEXT: Context = Context {
             review_write(WITHDRAW),
             review_write(REPLY),
             REPORTING,
+            REPORTING_LISTING,
             open(RATED),
             for_anyone(REVIEWS, Access::Optional),
             read(METRICS, Waits::All),
@@ -492,7 +502,7 @@ struct Routes {
     photos: Option<Base>,
     /// What an account writes in reviews.
     authored: Limiter,
-    /// What an account reports.
+    /// What an account or a visitor reports.
     reported: Limiter,
     /// What is kept for guests at one address.
     drafted: Limiter,
@@ -656,7 +666,8 @@ impl Routes {
                 return reviews::public(db, caller, named("accountId"), query).await;
             }
             CHIPS => return metrics::chips(db, named("accountId")).await,
-            SUBMIT | UPDATE | WITHDRAW | REPLY | REPORT => return self.write(rule, call).await,
+            SUBMIT | UPDATE | WITHDRAW | REPLY => return self.write(rule, call).await,
+            REPORT | REPORT_LISTING => return self.report(rule, call).await,
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -790,13 +801,9 @@ impl Routes {
     async fn write(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
         let key = format!("account:{}", caller.account_id);
-        let (surface, limiter) = match rule.path {
-            REPORT => (reports::SURFACE, Some(&self.reported)),
-            WITHDRAW => (authoring::SURFACE, None),
-            _ => (authoring::SURFACE, Some(&self.authored)),
-        };
+        let limiter = (rule.path != WITHDRAW).then_some(&self.authored);
         if let Some(seconds) = limiter.and_then(|limiter| limiter.limited_as_made(&key)) {
-            return Ok(limited(surface, seconds));
+            return Ok(limited(authoring::SURFACE, seconds));
         }
         let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
         let (db, id) = (&self.db, call.params.get("id"));
@@ -805,9 +812,31 @@ impl Routes {
             UPDATE => authoring::update(db, &maker, id, call.body).await,
             WITHDRAW => authoring::withdraw(db, &maker, id).await,
             REPLY => authoring::reply(db, &maker, id, call.body).await,
-            REPORT => reports::submit(db, &maker, id, call.body).await,
             _ => Err(unhandled()),
         }
+    }
+
+    /// What somebody says is wrong with a review or a listing. Both are counted together.
+    async fn report(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        let by = match &call.caller {
+            Some(caller) if caller.account_id.is_empty() => return Err(unhandled()),
+            Some(caller) => {
+                let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+                Reporter::account(maker)
+            }
+            None => match Reporter::visitor(&call) {
+                Ok(visitor) => visitor,
+                Err(refused) => return Ok(refused),
+            },
+        };
+        if let Some(seconds) = self.reported.limited_as_made(&by.key()) {
+            return Ok(limited(reports::SURFACE, seconds));
+        }
+        let about = match rule.path {
+            REPORT => &reports::REVIEW,
+            _ => &reports::LISTING,
+        };
+        reports::submit(&self.db, about, &by, call.params.get("id"), call.body).await
     }
 }
 
@@ -976,12 +1005,12 @@ mod tests {
                 GATE | GATE_ONE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
                     assert!(told.is_err())
                 }
-                GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
-                | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
-                | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
-                | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS | CERTIFICATION
-                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH | LISTINGS | PRICES
-                | BATCHED | PREPARE | RETRY => {
+                GATE | GATE_ONE | SUBMIT | REPLY | REPORT | REPORT_LISTING | DRAFTS | CAPACITY
+                | LEAVE | RETURN | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM
+                | DRAFT | CLAIM | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE
+                | DECLINE | BULK | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS
+                | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH
+                | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -1154,8 +1183,8 @@ mod tests {
                 let told = if path == UPDATE { 500 } else { 400 };
                 assert_eq!(status(path).await.0, told, "{path}");
             }
-            for _ in 0..reports {
-                assert_eq!(status(REPORT).await.0, 400);
+            for path in [REPORT, REPORT_LISTING].into_iter().cycle().take(reports) {
+                assert_eq!(status(path).await.0, 400);
             }
             if settings == off {
                 continue;
@@ -1166,10 +1195,12 @@ mod tests {
                     (429, "marketplace.review.authoring".into())
                 );
             }
-            assert_eq!(
-                status(REPORT).await,
-                (429, "marketplace.report-listing.submit".into())
-            );
+            for path in [REPORT, REPORT_LISTING] {
+                assert_eq!(
+                    status(path).await,
+                    (429, "marketplace.report-listing.submit".into())
+                );
+            }
             // Taking a review back is not limited. It asks the database.
             let call = call(rule(WITHDRAW), "", vec!["reputation.manage"]);
             assert!(answers.clone().answer(rule(WITHDRAW), call).await.is_err());
@@ -1203,6 +1234,30 @@ mod tests {
         assert_eq!(code, "anonymous_request_rate_limited");
         let code = told("anon_1", "192.0.2.2").await;
         assert_eq!(code, "listing_price_currency_invalid");
+    }
+
+    /// A visitor reports as often as an account, by the name the page gave.
+    #[tokio::test]
+    async fn a_visitor_reports_so_often_in_ten_minutes() {
+        let answers = (CONTEXT.answers)(&hosted(&[]));
+        let told = async |visitor: &str| {
+            let mut call = call(rule(REPORT_LISTING), "", Vec::new());
+            call.caller = None;
+            let header = "x-marketplace-anonymous-report-id";
+            call.headers.insert(header, visitor.parse().unwrap());
+            let told = answers.clone().answer(rule(REPORT_LISTING), call).await;
+            told.unwrap().body["error"]["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for _ in 0..5 {
+            assert_eq!(told(" anon_1 ").await, "validation_failed");
+            // One who is not named is not counted.
+            assert_eq!(told("somebody").await, "reporter_required");
+        }
+        assert_eq!(told("anon_1").await, "rate_limited");
+        assert_eq!(told("anon_2").await, "validation_failed");
     }
 
     /// So is what anyone asks of the standard terms.

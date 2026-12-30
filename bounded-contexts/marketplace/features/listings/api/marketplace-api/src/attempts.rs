@@ -26,6 +26,8 @@ const COMPLETED: &str = "marketplace.mutation-attempt.completed";
 const NO_ORDER: &str = "That order ID isn't valid. Open the order and try again.";
 /// What is said of an id no review has.
 pub const NO_REVIEW: &str = "That review ID isn't valid. Open the review and try again.";
+/// What is said of an id no listing has, where it is reported.
+pub const NO_LISTING: &str = "That listing ID isn't valid. Open the listing and try again.";
 /// What is said of an offer or a product by an id nothing has.
 pub const NO_TARGET: &str = "What this is about has no name anything here has.";
 
@@ -59,6 +61,12 @@ pub static REPORT: Kind = Kind {
     of: "review",
     id: "reportId",
     invalid: NO_REVIEW,
+};
+pub static LISTING_REPORT: Kind = Kind {
+    name: "listing.report",
+    of: "listing",
+    id: "reportId",
+    invalid: NO_LISTING,
 };
 pub static OFFER_SUBMIT: Kind = Kind {
     name: "offer.submit",
@@ -110,6 +118,8 @@ pub enum Trouble {
     ReportReused,
     HistoryIncomplete,
     ReportIncomplete,
+    /// The same of the others who reported it.
+    ReportsIncomplete,
     Unconfirmed,
 }
 
@@ -141,6 +151,9 @@ impl Trouble {
                 "history_incomplete",
                 "Report history could not be confirmed.",
             ),
+            Self::ReportsIncomplete => {
+                ("history_incomplete", "Report threshold history is invalid.")
+            }
             Self::Unconfirmed => (
                 "history_incomplete",
                 "Marketplace business outcome could not be confirmed.",
@@ -158,7 +171,8 @@ pub struct Done {
     pub reply: Option<String>,
     /// Where the offer stands, where its price was changed.
     pub status: Option<&'static str>,
-    /// All that is told of a policy, or of how a buyer pays, as the change left it.
+    /// All that is told of a policy, of how a buyer pays or of what reports of a listing come to, as the change
+    /// left it.
     pub whole: Option<Value>,
     /// The version of the stream that was changed.
     pub version: i64,
@@ -193,6 +207,7 @@ impl Done {
                 .filter(|_| !kind.is_told_whole())
                 .and_then(|status| STATUSES.into_iter().find(|known| *known == status)),
             whole: match kind.id {
+                _ if *kind == LISTING_REPORT => reports::result(result),
                 id if id == OFFER_POLICY.id => offer_policies::stored(result),
                 id if id == OFFER_PAYMENT.id => payment_changes::stored(result),
                 _ => None,
@@ -251,7 +266,7 @@ pub fn request(kind: &Kind, data: &Value) -> Value {
             "feedback": words("feedback"),
         }),
         "review.reply" => json!({ "reviewId": data["reviewId"], "feedback": words("feedback") }),
-        "review.report" => json!({
+        "review.report" | "listing.report" => json!({
             "targetId": data["targetId"],
             "reason": data["reason"],
             "details": words("details"),
@@ -278,7 +293,7 @@ pub fn is_id(id: &str) -> bool {
 impl Kind {
     /// Whether its result is all that is told of what it changed.
     fn is_told_whole(&self) -> bool {
-        [OFFER_POLICY.id, OFFER_PAYMENT.id].contains(&self.id)
+        [OFFER_POLICY.id, OFFER_PAYMENT.id].contains(&self.id) || *self == LISTING_REPORT
     }
 
     /// Refuses an id nothing it is about can have.
@@ -335,6 +350,10 @@ impl Attempt {
             as_sent: Some(hashed(&request(self.kind, asked))),
             ..self
         }
+    }
+
+    pub fn kind(&self) -> &'static Kind {
+        self.kind
     }
 
     pub fn account(&self) -> &str {
@@ -416,16 +435,17 @@ impl Attempt {
     /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer, of
     /// a policy and of how a buyer pays they are not asked.
     async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
-        if self.kind.id == OFFER_SUBMIT.id || self.kind.is_told_whole() {
-            return Ok(true);
-        }
-        if *self.kind == REPORT {
+        if [&REPORT, &LISTING_REPORT].contains(&self.kind) {
             let told = reports::stored(session, self).await;
             return match told {
-                Ok(report) => Ok(report.as_ref() == Some(done)),
+                Ok(report) => Ok(report
+                    .is_some_and(|report| report.id == done.id && report.version == done.version)),
                 Err(Stop::Failed(failed)) => Err(Stop::Failed(failed)),
                 Err(_) => Ok(false),
             };
+        }
+        if self.kind.id == OFFER_SUBMIT.id || self.kind.is_told_whole() {
+            return Ok(true);
         }
         let stream = format!("marketplace.review-{}", done.id);
         let events = history(session, &stream).await?;

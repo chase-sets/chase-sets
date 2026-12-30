@@ -4,8 +4,9 @@
 
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
-    consent, drafts, evidence_policy, gate, listing, listing_changes, listings, offers, previews,
-    public, reports, reviews, routes, seller_settings, time_away, unlisted, unlisted_changes,
+    consent, drafts, evidence_policy, gate, listing, listing_changes, listing_reports, listings,
+    offers, previews, public, reports, reviews, routes, seller_settings, time_away, unlisted,
+    unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -100,6 +101,8 @@ const OUTCOMES: &str = include_str!("../../../../mutation-recovery/api/review-re
 const RECEIPT: &str = include_str!("../../../../mutation-recovery/api/receipt.ts");
 const REPORTS: &str = include_str!("../../../../reports/api/runtime.ts");
 const REPORT: &str = include_str!("../../../../reports/domain/domain.ts");
+const REPORT_POLICY: &str =
+    include_str!("../../../../reports/domain/listing-report-auto-unlist-policy.ts");
 const REPORT_FACT: &str = include_str!("../../../../reports/api/attempt-result.ts");
 const REPORTER: &str = include_str!("../../../../reports/api/reporter.ts");
 const REVIEW_WORDS: &str =
@@ -1522,6 +1525,24 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             REPORT_ROUTES,
+            "const MARKETPLACE_REPORT_SYSTEM_TENANT_ID",
+            "\n\n",
+            0xc417_0ee7_8476_7475,
+        ),
+        (
+            REPORT_ROUTES,
+            "function visitorReporterKey(",
+            "\nexport function createMarketplaceReportRoutes(",
+            0xe13e_14b7_66fe_b0cc,
+        ),
+        (
+            REPORT_ROUTES,
+            "app.post(\"/listings/:id/report\", async (c) => {",
+            "\n  });\n",
+            0xa8b0_2ed7_81fe_41c4,
+        ),
+        (
+            REPORT_ROUTES,
             "app.post(\"/reviews/:id/report\", async (c) => {",
             "\n  });\n",
             0xc1d4_7014_06c3_edac,
@@ -1537,6 +1558,30 @@ fn the_typescript_is_the_one_this_follows() {
             "  async function readReport(",
             "\n  /**\n   * The Listing Report Auto-Unlist Policy",
             0x2f2d_a360_37d1_f81c,
+        ),
+        (
+            REPORTS,
+            "  async function resolveListingReportAutoUnlistPolicy(",
+            "\n  return {\n    commandHandler,",
+            0x00f8_de2d_4d15_6a3b,
+        ),
+        (
+            REPORTS,
+            "    async reportListing(",
+            "\n    async reportReview(",
+            0xb05b_b0fc_1555_4a72,
+        ),
+        (
+            REPORT_POLICY,
+            "const defaultListingReportAutoUnlistPolicyValue",
+            "",
+            0x84a3_22fd_1fcc_4945,
+        ),
+        (
+            REPORT_FACT,
+            "export const listingReportAttemptResultSchema",
+            "",
+            0xf07e_9b1d_ee06_ffc2,
         ),
         (
             REPORTS,
@@ -2816,7 +2861,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 14] = [
+const LEFT_CHANGES: [&str; 13] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
@@ -2825,7 +2870,6 @@ const LEFT_CHANGES: [&str; 14] = [
     "POST /account/listings/{id}/photos/{photoId}/classify",
     "POST /account/listings/{id}/photos/{photoId}/replace",
     "DELETE /account/listings/{id}/photos/{photoId}",
-    "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
     "POST /listing-evidence-policy/drafts/{id}/activate",
@@ -3111,10 +3155,21 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(handler.matches(refused).count(), 2);
             assert_eq!(rule.access, Access::SignedIn);
             let refusals = Refusals {
-                signed_out: Some(routes::REPORTER_REQUIRED),
+                signed_out: Some(reports::REPORTER_REQUIRED),
                 forbidden: None,
             };
             assert_eq!(rule.refusals, refusals);
+            continue;
+        }
+        if path == "/listings/:id/report" {
+            let handler = part(
+                REPORT_ROUTES,
+                &format!("app.post(\"{path}\", "),
+                "\n  });\n",
+            );
+            assert!(!handler.contains("permissions"));
+            assert_eq!(handler.matches("if (!actor && !visitorKey)").count(), 1);
+            assert_eq!(rule.access, Access::Optional);
             continue;
         }
         if path == "/guest/listing-draft-intents" || path.starts_with("/terms/") {
@@ -3253,17 +3308,18 @@ fn a_review_and_a_report_are_refused_in_the_same_words() {
         .map(|(rejection, key)| (format!("{recovery}.{key}"), rejection.told().1))
         .to_vec();
     let reporter = "features.reports.api.reporter.required".to_owned();
-    told.push((reporter, routes::REPORTER_REQUIRED));
+    told.push((reporter, reports::REPORTER_REQUIRED));
     for (key, told) in told {
         let line = format!("\"marketplace.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
-    let reasons = listed(
-        REPORT,
-        "export const marketplaceReviewReportReasons = [",
-        "]",
-    );
-    assert_eq!(reasons, reports::REASONS);
+    for (about, name) in [(&reports::REVIEW, "Review"), (&reports::LISTING, "Listing")] {
+        let start = format!("export const marketplace{name}ReportReasons = [");
+        assert_eq!(listed(REPORT, &start, "]"), about.reasons);
+        assert!(REPORT_ROUTES.contains(&format!("\"{}\"", about.unreasoned)));
+    }
+    let key = format!("policyKey: \"{}\"", listing_reports::KEY);
+    assert_eq!(REPORT_POLICY.matches(&key).count(), 1);
     let reasons = listed(
         REVIEW_FACTS,
         "export const marketplaceReviewScoringReasonCodes = [",

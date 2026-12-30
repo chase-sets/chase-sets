@@ -73,6 +73,7 @@ worth now from that of Pricing, and what an item in stock is from that of Invent
 | `POST /reviews/{id}/withdraw` | `authoring.rs` |
 | `POST /reviews/{id}/reply` | `authoring.rs` |
 | `POST /reviews/{id}/report` | `reports.rs` |
+| `POST /listings/{id}/report` | `reports.rs`, `listing_reports.rs` |
 | `GET /accounts/{accountId}/review-summary` | `reviews.rs` |
 | `GET /accounts/{accountId}/reviews` | `reviews.rs` |
 | `GET /account/seller-metrics` | `metrics.rs` |
@@ -139,7 +140,9 @@ A route the TypeScript gains fails that test until it is added here or there.
 
 13. Writing in reviews needs `reputation.manage`. An account writes of an order it was in, once in each
     direction, changes only what it wrote and only until that is shown, and answers only what is about it.
-    Every account may report a review anyone can see, but not its own, and once.
+    Every account may report a review anyone can see, but not its own, and once. So may every account report a
+    listing that is not its own, and so may a visitor, whom the header `x-marketplace-anonymous-report-id` names
+    by an id that begins with `anon_`. That id is not stored, only a fingerprint of it.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
@@ -185,8 +188,12 @@ in Inventory.
    append of the change, as an event of a stream named after the account, the kind, the target and that
    name (`attempts.rs`). The same request sent again, to either host, is answered from it and stores
    nothing. Another request under the same name is refused.
-2. A report is a stream of the review and the account, stored before its name is. A send that ended between
-   the two is finished by the next one.
+2. A report is a stream of what it is of and of who made it, stored before its name is. A send that ended between
+   the two is finished by the next one. A listing that as many reported as the policy
+   `marketplace.listing-report-auto-unlist` asks for, within its days, goes off sale (`listing_reports.rs`): 3 in 7
+   days unless that policy says otherwise. That is an append of its own between the two, which settles what rests on
+   the listing first and is tried up to three times. A report made before the listing last went on sale does not take
+   it off again, unless it is the one that is sent.
 3. A review is decided from its own events, and appended at the version they were read at. Which review an
    account may change, and whether it may write one of an order, is asked of the read model. The id of a new one
    is made of the order, the direction and how many of it were taken back, so of two sent at once, to whichever
@@ -286,7 +293,7 @@ without photos, and a seller's with the addresses they were stored with.
    reviews, updates and replies an account may send, 30 in ten minutes unless set. Taking one back is not
    counted.
 5. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
-   reports, 5 in ten minutes unless set.
+   reports of reviews and listings together an account or a visitor may send, 5 in ten minutes unless set.
 6. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_MAX` and `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX`,
    with `_WINDOW_MS` and `_DISABLED`: how many offers an account may send, 50 in a day unless set, and one
    address, 20 in an hour. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts all these limits.
@@ -296,8 +303,7 @@ without photos, and a seller's with the addresses they were stored with.
 How many drafts one address may send, 30 in ten minutes, and how often it may ask for the standard terms, 120
 times in ten minutes, is for the rate limit policy to change.
 
-Each host counts for itself, so an account whose requests are split may send as many to each. Reports of
-listings are the TypeScript API's, and it counts them there.
+Each host counts for itself, so an account whose requests are split may send as many to each.
 
 ## Database access
 
@@ -382,7 +388,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     JSON or no object is 400 `validation_failed` and changes nothing. So is JSON with a value that cannot be
     held here, such as half a surrogate pair or a number no double holds. A review, an order or an account by
     an id nothing can be stored under is 400 `validation_failed`, and so is a report whose details have more
-    than 1000 UTF-16 units.
+    than 1000 UTF-16 units. A report of a listing that names no visitor and comes from nobody signed in is 400
+    `reporter_required`, and one of a listing there is not, or of one's own, 400 `validation_failed`. A second report
+    of the same thing by the same reporter is 409 `report_already_submitted`.
 13. A database that fails while a change is made is 500, also while an attempt or a report is read, and says
     no more than that. So is an event no command writes. What an attempt or a report stored of itself and
     cannot be read is `history_incomplete`. A change of a review that another writer came before is 409
