@@ -632,6 +632,17 @@ describe("safe Listing errors", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("refuses a batch that names a listing by an ID with a space", async () => {
+    const call = vi.fn();
+    const response = await buildApp({ applyListingBatch: call }).request(
+      "/account/listings/batch",
+      jsonRequest({ batchId: "listing_http_batch_00001", family: "listing.pause", listingIds: ["lst_1", "lst_a b"] }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "listing_request_id_invalid" } });
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed JPEG IDs before resolver or I/O and preserves the not_found body", async () => {
     const io = vi.fn(async () => null);
     const resolver = vi.fn<RateLimitRuleResolver>(async (_surface, defaults) => defaults);

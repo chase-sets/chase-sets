@@ -154,7 +154,7 @@ import {
   type ListingBatchTarget,
 } from "./listing-batch";
 import { createListingRecovery } from "./listing-recovery";
-import { MarketplaceListingRequestError } from "./listing-request-error";
+import { attemptTargetId, MarketplaceListingRequestError } from "./listing-request-error";
 import { TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import {
   getInventoryItemSupply,
@@ -3052,7 +3052,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
               priceAmount: update.priceAmount,
               priceCurrencyCode: update.priceCurrencyCode,
             },
-            update.listingId,
+            attemptTargetId(update.listingId),
           );
           return { kind: "runnable", target: { targetId: update.listingId, update, attempt } };
         } catch (error) {

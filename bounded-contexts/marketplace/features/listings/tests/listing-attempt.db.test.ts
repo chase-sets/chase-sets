@@ -481,6 +481,20 @@ describeDb("Listing attempts on PostgreSQL", () => {
     );
   });
 
+  it("refuses a price for an ID no listing can have for good, and still changes the others", async () => {
+    const f = await fixture(pools.marketplace);
+    const listingId = await f.activeListing("lst_priced_beside");
+    const update = (id: string) => ({ listingId: id, priceAmount: "11.00", priceCurrencyCode: "USD" });
+    const outcomes = await f.listings.applyBulkListingPriceUpdates(
+      { accountId: "acc_seller", batchId: key("mixed-prices"), updates: [update("lst_a b"), update(listingId)] },
+      context,
+    );
+    expect(outcomes).toMatchObject([
+      { listingId: "lst_a b", outcome: "error", message: "This ID is invalid. Check it and try again." },
+      { listingId, outcome: "applied" },
+    ]);
+  });
+
   it.each(["pause", "withdraw"] as const)(
     "never re-runs a succeeded bulk %s target and runs each unknown target once",
     async (action) => {

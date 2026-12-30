@@ -1,4 +1,4 @@
-import { MarketplaceListingRequestError } from "./listing-request-error";
+import { attemptTargetId, MarketplaceListingRequestError } from "./listing-request-error";
 import { createHash } from "node:crypto";
 import { getCookie } from "hono/cookie";
 import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf } from "@chase-sets/auth-context";
@@ -244,13 +244,6 @@ function commandAddressId(c: Readonly<{ req: Readonly<{ param: (name: "id") => s
   const id = marketplaceRecoveryTargetSchema.shape.id.safeParse(c.req.param("id"));
   if (!id.success) throw new MarketplaceListingRequestError("id-invalid", "The ID in the address is invalid.");
   return id.data;
-}
-
-/** The id of what a new Listing is made from. Its attempt is kept under this id, so it needs the same form. */
-function attemptTargetId<Id extends string>(id: Id): Id {
-  if (!marketplaceRecoveryTargetSchema.shape.id.safeParse(id).success)
-    throw new MarketplaceListingRequestError("id-invalid", "The Inventory item ID is invalid.");
-  return id;
 }
 
 /** The id a caller names a new Listing by. One outside the shared shape could never be taken off sale by staff. */
@@ -503,7 +496,7 @@ function parseListingLifecycleBatch(
   return {
     batchId: batchId as string,
     family,
-    listingIds: [...new Set((listingIds as string[]).map((listingId) => listingId.trim()))],
+    listingIds: [...new Set((listingIds as string[]).map((listingId) => attemptTargetId(listingId.trim())))],
   };
 }
 
