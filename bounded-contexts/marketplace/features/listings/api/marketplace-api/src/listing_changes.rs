@@ -33,7 +33,6 @@ use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
 const LIMITED: &str = "marketplace.listing.purchase-limits-updated";
-const CAPPED: &str = "marketplace.listing.quantity-cap-updated";
 const CERTIFIED: &str = "marketplace.listing.certification-number-set";
 const WITHDRAWN: &str = "marketplace.listing.withdrawn";
 const ACTIVATED: &str = "marketplace.listing.channel-activated";
@@ -55,7 +54,7 @@ pub enum Step {
 }
 
 /// The most units of an order, of a day and of a customer.
-type Limits = [Option<f64>; 3];
+pub type Limits = [Option<f64>; 3];
 
 /// What its caller asks for.
 #[derive(Debug, PartialEq)]
@@ -67,9 +66,9 @@ enum Asked {
     Withdraw,
 }
 
-/// `listingErrorContract`, for what these routes refuse.
+/// `listingErrorContract`, for what the changes of a listing refuse.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Refused {
+pub enum Refused {
     Field,
     Currency,
     Certificate,
@@ -77,10 +76,20 @@ enum Refused {
     Misnamed(Misnamed),
     Address,
     Missing,
+    /// The item is not in stock at all.
+    NoItem,
+    /// Not as many are left as would be on sale.
+    Full,
+    SoldOut,
+    Uncertified,
 }
 
 impl Refused {
     fn told(self) -> Answer {
+        let status = match self {
+            Self::SoldOut | Self::Uncertified => StatusCode::CONFLICT,
+            _ => StatusCode::BAD_REQUEST,
+        };
         let (code, words) = match self {
             Self::Field => (
                 "listing_request_unknown_field",
@@ -98,15 +107,29 @@ impl Refused {
             Self::Misnamed(misnamed) => return misnamed.told(),
             Self::Address => return previews::misnamed(),
             Self::Missing => return listing::not_found(),
+            Self::NoItem => return previews::missing(),
+            Self::Full => ("listing_quantity_exceeds_stock", FULL),
+            Self::SoldOut => ("listing_quantity_sold", SOLD_OUT),
+            Self::Uncertified => (
+                "listing_certification_number_required",
+                "Add a certification number before publishing this Listing.",
+            ),
         };
-        Answer::error(StatusCode::BAD_REQUEST, code, words)
+        Answer::error(status, code, words)
     }
 }
 
+const FULL: &str = "You don't have enough stock for this. Active listings of the same item can't offer more \
+    than you have in total. Lower the quantity or add stock, then try again.";
+const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are for sale now to put this \
+    listing back on sale.";
+
 /// Why a change was not made.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub enum Stop {
     Refused(Refused),
+    /// A refusal that says more than its words.
+    Told(Answer),
     /// Another writer was first.
     Overtaken,
     Failed(Failed),
@@ -162,8 +185,12 @@ pub async fn change(
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
-    match made(db, maker, step, id, headers, &body).await {
-        Ok(answer) => Ok(answer),
+    answered(made(db, maker, step, id, headers, &body).await)
+}
+
+pub fn answered(made: Result<Answer, Stop>) -> Result<Answer, Failed> {
+    match made {
+        Ok(answer) | Err(Stop::Told(answer)) => Ok(answer),
         Err(Stop::Refused(refused)) => Ok(refused.told()),
         Err(Stop::Overtaken) => Err(StoreError::Conflict.into()),
         Err(Stop::Failed(failed)) => Err(failed),
@@ -264,11 +291,19 @@ async fn stored(
         let stored = append_identified(&mut session, &[append]).await?;
         return Ok(stored.into_iter().flatten().collect());
     }
+    closing(db, id, &[append]).await
+}
+
+/// Stores what Pricing decides on: with it end the requests that rest on the listing `id` as it was.
+pub async fn closing(
+    db: &Pool,
+    id: &str,
+    appends: &[AppendIdentified<'_>],
+) -> Result<Vec<Stored>, Stop> {
     let predicates = [predicate("repricing-listing", &[id])];
-    let appends = [append];
     let work = async |write: &mut Write| -> Result<Vec<Stored>, Stop> {
         write.enroll(&predicates).await?;
-        let stored = append_identified(&mut write.session, &appends).await?;
+        let stored = append_identified(&mut write.session, appends).await?;
         Ok(stored.into_iter().flatten().collect())
     };
     // Marketplace keeps the requests that decide on its listings itself.
@@ -282,7 +317,7 @@ async fn stored(
     }
 }
 
-type Event = (&'static str, Value);
+pub type Event = (&'static str, Value);
 
 impl Asked {
     fn read(step: Step, id: &str, body: &Value) -> Result<Self, Stop> {
@@ -319,19 +354,7 @@ impl Asked {
                         .into(),
                 })
             }
-            Step::Limit => {
-                let own = &body["purchaseLimits"];
-                let from = if is_object(own) { own } else { body };
-                Self::Limit([
-                    most(either(from, "maxUnitsPerOrder", "max_units_per_order"))?,
-                    most(either(from, "maxUnitsPerDay", "max_units_per_day"))?,
-                    most(either(
-                        from,
-                        "maxUnitsPerCustomerAccount",
-                        "max_units_per_customer_account",
-                    ))?,
-                ])
-            }
+            Step::Limit => Self::Limit(limits(body)?),
             Step::Certify => {
                 let number = text_of(body, "certificationNumber").unwrap_or_default();
                 Self::Certify(number.into())
@@ -423,6 +446,21 @@ fn undecided(decision: Decision) -> Stop {
     }
 }
 
+/// `parsePurchaseLimits`
+pub fn limits(body: &Value) -> Result<Limits, Failed> {
+    let own = &body["purchaseLimits"];
+    let from = if is_object(own) { own } else { body };
+    Ok([
+        most(either(from, "maxUnitsPerOrder", "max_units_per_order"))?,
+        most(either(from, "maxUnitsPerDay", "max_units_per_day"))?,
+        most(either(
+            from,
+            "maxUnitsPerCustomerAccount",
+            "max_units_per_customer_account",
+        ))?,
+    ])
+}
+
 /// `parseLimitValue`: what is no number is no limit.
 fn most(value: Option<&Value>) -> Result<Option<f64>, Failed> {
     let Some(value) = value.filter(|value| **value != "") else {
@@ -439,24 +477,28 @@ const LIMITS: [&str; 3] = [
 ];
 
 /// Limits as an event and a request name them.
-fn kept(limits: &Limits) -> Value {
-    let whole = |limit: f64| limit.fract() == 0.0 && limit.abs() < crate::SAFE;
-    let limits = limits.map(|limit| match limit {
-        Some(limit) if whole(limit) => json!(limit as i64),
-        limit => json!(limit),
-    });
-    LIMITS.into_iter().zip(limits).collect()
+pub fn kept(limits: &Limits) -> Value {
+    LIMITS.into_iter().zip(limits.map(number)).collect()
+}
+
+/// A number, or none, as JavaScript writes it.
+pub fn number(number: Option<f64>) -> Value {
+    let is_whole = |number: &f64| number.fract() == 0.0 && number.abs() < crate::SAFE;
+    match number {
+        Some(whole) if is_whole(&whole) => json!(whole as i64),
+        number => json!(number),
+    }
 }
 
 /// `normalizePurchaseLimits`: whether each is a number of units the listing has, and none is over the next.
-fn fit(limits: &Limits, cap: i64) -> bool {
+pub fn fit(limits: &Limits, cap: i64) -> bool {
     let is_one = |limit: &f64| limit.fract() == 0.0 && (1.0..=cap as f64).contains(limit);
     let given = || limits.iter().flatten();
     given().all(is_one) && given().is_sorted()
 }
 
 /// The limits a listing has now.
-fn in_force(facts: &[Fact]) -> Value {
+pub fn in_force(facts: &[Fact]) -> Value {
     let mut limits = kept(&[None; 3]);
     for fact in facts {
         let given = fact.payload.get("purchaseLimits");
@@ -520,7 +562,7 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 6] {
+pub fn told() -> [(&'static str, Answer); 10] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
@@ -528,19 +570,23 @@ pub fn told() -> [(&'static str, Answer); 6] {
         ("command-rejected", Refused::Rejected),
         ("id-invalid", Refused::Address),
         ("listing-not-found", Refused::Missing),
+        ("inventory-item-not-found", Refused::NoItem),
+        ("quantity-exceeds-stock", Refused::Full),
+        ("quantity-sold", Refused::SoldOut),
+        ("certification-number-required", Refused::Uncertified),
     ]
     .map(|(name, refused)| (name, refused.told()))
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::{
         commands::tests::{ACCOUNT, NAME as KEY},
         listing::tests::{created, facts},
     };
 
-    const ID: &str = "lst_1";
+    pub const ID: &str = "lst_1";
 
     fn read(step: Step, body: Value) -> Result<Asked, Stop> {
         Asked::read(step, ID, &body)
@@ -551,7 +597,7 @@ mod tests {
     }
 
     /// A listing with these changes to how it was created, and these events after that.
-    fn history(changed: &[(&str, Value)], events: &[(&str, Value)]) -> Vec<Fact> {
+    pub fn history(changed: &[(&str, Value)], events: &[(&str, Value)]) -> Vec<Fact> {
         let terms = json!({
             "marketplaceSalesFeePercentageBps": 1000,
             "marketplaceSalesFeeFixedAmount": "0.50",

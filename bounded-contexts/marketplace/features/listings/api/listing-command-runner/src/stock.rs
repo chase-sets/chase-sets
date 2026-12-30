@@ -36,7 +36,7 @@ pub(crate) const TAKEN: Outcome = Outcome::Failed("attempt-conflict");
 
 /// `followsStock`: whether a listing offers all there is of its item, until its seller
 /// caps it.
-pub(crate) fn follows(history: &[Fact]) -> bool {
+pub fn follows(history: &[Fact]) -> bool {
     let says = |event: &Fact| event.payload["followsStock"].as_bool();
     let sets = [create::CREATED, price::CAPPED];
     let mut events = history.iter().rev();

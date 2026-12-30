@@ -25,6 +25,7 @@ mod gate;
 mod incumbent_tests;
 mod listing;
 mod listing_changes;
+mod listing_stock;
 mod listings;
 mod metrics;
 mod offer;

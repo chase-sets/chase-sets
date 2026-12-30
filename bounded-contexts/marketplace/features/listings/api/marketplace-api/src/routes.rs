@@ -3,8 +3,8 @@
 use crate::{
     CONTROL, IDENTITY, NAME, PRICING, TERMS, account, authoring, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listing_changes, listings, metrics,
-    offer_changes,
+    drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_stock, listings,
+    metrics, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports, reviews,
@@ -34,6 +34,8 @@ const FEE_LOCKS: &str = "/api/marketplace/account/listings/fee-lock-report";
 const LISTING: &str = "/api/marketplace/account/listings/{id}";
 const COVERAGE: &str = "/api/marketplace/account/listings/{id}/evidence-coverage";
 const FEES: &str = "/api/marketplace/account/listings/{id}/fee-history";
+const QUANTITY: &str = "/api/marketplace/account/listings/{id}/quantity-cap";
+const PUBLISH: &str = "/api/marketplace/account/listings/{id}/publish";
 const PRICE: &str = "/api/marketplace/account/listings/{id}/price";
 const PURCHASE_LIMITS: &str = "/api/marketplace/account/listings/{id}/purchase-limits";
 const CERTIFICATION: &str = "/api/marketplace/account/listings/{id}/certification-number";
@@ -346,6 +348,8 @@ pub static CONTEXT: Context = Context {
             read(COVERAGE, Waits::All),
             read(FEES, Waits::All),
             seller_change(Method::POST, PRICE),
+            seller_change(Method::POST, QUANTITY),
+            seller_change(Method::POST, PUBLISH),
             seller_change(Method::POST, PURCHASE_LIMITS),
             seller_change(Method::POST, CERTIFICATION),
             seller_change(Method::POST, PAUSE_LISTING),
@@ -563,6 +567,12 @@ impl Routes {
             let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
             let (id, headers) = (named("id"), &call.headers);
             return listing_changes::change(db, &maker, step, id, headers, call.body).await;
+        }
+        if let Some(step) = stock_step(rule) {
+            let caller = call.signed_in()?;
+            let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+            let (id, headers, terms) = (named("id"), &call.headers, &self.terms);
+            return listing_stock::change(db, terms, &maker, step, id, headers, call.body).await;
         }
         match rule.path {
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
@@ -788,6 +798,15 @@ fn listing_step(rule: &Rule) -> Option<listing_changes::Step> {
     })
 }
 
+/// What a rule changes of a listing beside its item's others.
+fn stock_step(rule: &Rule) -> Option<listing_stock::Step> {
+    Some(match rule.path {
+        QUANTITY => listing_stock::Step::Quantity,
+        PUBLISH => listing_stock::Step::Publish,
+        _ => return None,
+    })
+}
+
 /// The role of whoever checks out without an account.
 const GUEST: &str = "guest-buyer";
 
@@ -922,7 +941,7 @@ mod tests {
                 | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
                 | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
                 | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS | CERTIFICATION
-                | PAUSE_LISTING | WITHDRAW_LISTING => {
+                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

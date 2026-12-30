@@ -2,7 +2,7 @@
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
 the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
-what a buyer lets be done with them, five of a listing, five of reviews, six of what a seller sets for the
+what a buyer lets be done with them, seven of a listing, five of reviews, six of what a seller sets for the
 account, three of the review of a seller's stock that is not on sale, two of what a guest would sell and four of
 those policies, and three questions of what a listing would come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
@@ -20,8 +20,10 @@ worth now from that of Pricing.
 | `GET /account/listings/{id}/evidence-coverage` | `evidence.rs` |
 | `GET /account/listings/{id}/fee-history` | `fees.rs` |
 | `POST /account/listings/{id}/price` | `listing_changes.rs` |
+| `POST /account/listings/{id}/quantity-cap` | `listing_stock.rs` |
 | `POST /account/listings/{id}/purchase-limits` | `listing_changes.rs` |
 | `POST /account/listings/{id}/certification-number` | `listing_changes.rs`, `evidence.rs` |
+| `POST /account/listings/{id}/publish` | `listing_stock.rs`, `evidence.rs` |
 | `POST /account/listings/{id}/pause` | `listing_changes.rs` |
 | `POST /account/listings/{id}/withdraw` | `listing_changes.rs` |
 | `GET /account/listings/batch/{batchId}` | `batches.rs` |
@@ -136,8 +138,8 @@ A route the TypeScript gains fails that test until it is added here or there.
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
-    for the session's account alone. So are the price of a listing, how many of it a buyer can have, the number of
-    its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
+    for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
+    the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
     Another account's listing is not found.
 16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
     begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
@@ -224,7 +226,15 @@ in Commercial Terms.
     withdrawal are what Pricing's requests rest on. Those are settled in the same transaction first
     ([`native-owner-writes`](../../../../../../infrastructure/event-core-postgres/native-owner-writes/README.md)).
     A number of a certificate is judged by the policy of evidence, and decided again, up to five times in all,
-    where another change came before it. The other changes are not.
+    where another change came before it. A price, limits, a pause and a withdrawal are not.
+16. How many units a listing offers, and that it goes on sale, is decided beside the item's other listings and
+    what is left of the item (`listing_stock.rs`). The append also names the version of the item's own stream,
+    which every such change writes, so of two listings changed at once one is decided again. Units on sale for
+    the first time must all be there. A listing that was on sale before may offer what is left, as long as it is
+    the item's only one. Units that are added have the terms of now, whose fingerprint the seller has to have
+    seen, and the newest go first when there are fewer. A quantity of `null` is all there is, also later.
+17. A listing that goes on sale is told first what the policy of evidence asks of it now. That is an append of
+    its own, and stays where the listing is not ready.
 
 ## Settings
 
@@ -389,6 +399,12 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     id nothing can be stored under 400 `listing_request_id_invalid`. A price below the fees of its terms, a change
     another came before, and one while a request that rests on the listing cannot be settled are 500 and store
     nothing. The same change can be sent again.
+30. A quantity is a whole number from 1 to 2,147,483,647, or `null`. Any other is 400 `listing_command_rejected`. More
+    than there is in stock is 400 `listing_quantity_exceeds_stock`, and an item that is not in stock at all 400
+    `inventory_item_not_found`. Units that are added at a fee the seller has not seen are 409 `fee_quote_stale`,
+    with the terms of now. A listing that sold every unit, or a card without its certificate's number, does not go on
+    sale: 409 `listing_quantity_sold` and `listing_certification_number_required`. One without the evidence the
+    policy asks for is 409 `listing_evidence_incomplete`, and says what is missing.
 
 ## Proof
 

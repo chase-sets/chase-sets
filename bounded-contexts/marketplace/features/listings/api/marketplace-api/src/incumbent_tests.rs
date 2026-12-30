@@ -30,6 +30,9 @@ const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
 const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
 const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
+const SHELF: &str = include_str!("../../../domain/inventory-listing-capacity.ts");
+const FEE_LOCKS: &str = include_str!("../../../domain/fee-lock.ts");
+const MADE: &str = include_str!("../../../read-model/created-listings.ts");
 const REFUSALS: &str = include_str!("../../../ui/listing-error-contract.ts");
 const TARGET_PRICE: &str = include_str!("../../../domain/target-price.ts");
 const TARGETS: &str = include_str!("../../target-runtime.ts");
@@ -2226,6 +2229,151 @@ fn the_typescript_is_the_one_this_follows() {
             0xfdb6_e80b_8339_06d1,
         ),
         (
+            ROUTES,
+            "app.post(\"/listings/:id/quantity-cap\", async (c) => {",
+            "\n  });\n",
+            0xac5a_6f3e_77c8_0efd,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listings/:id/publish\", async (c) => {",
+            "\n  });\n",
+            0x9b16_85db_8ea3_ed62,
+        ),
+        (
+            RUNTIME,
+            "  async function commitCapacityBoundListingCommand(",
+            "\n  }\n",
+            0xcf2c_e968_d7dc_5a56,
+        ),
+        (
+            RUNTIME,
+            "  async function registeredInventoryListingIds(",
+            "\n  }\n",
+            0xbf3e_da9d_de02_59de,
+        ),
+        (
+            RUNTIME,
+            "  async function everythingInStock(",
+            "\n  }\n",
+            0xd24d_813d_1d3b_1172,
+        ),
+        (
+            RUNTIME,
+            "  async function loadInventoryListings(",
+            "\n  }\n",
+            0x1864_84ed_92b6_84b1,
+        ),
+        (
+            RUNTIME,
+            "  async function inventoryCapacityRecoveryEvents(",
+            "\n  }\n",
+            0x8c3d_3cca_78ad_a6ae,
+        ),
+        (
+            RUNTIME,
+            "  async function discoverInventoryListingIds(",
+            "\n  }\n",
+            0x71ee_ce4a_ad90_10b5,
+        ),
+        (
+            RUNTIME,
+            "    updateListingQuantityCap: async (",
+            "\n    },\n",
+            0x1571_7622_5dc8_68bf,
+        ),
+        (
+            RUNTIME,
+            "    publishListing: async (",
+            "\n    },\n",
+            0x7e62_737f_03f2_fd8b,
+        ),
+        (
+            DOMAIN,
+            "    case \"UpdateListingQuantityCap\": {",
+            "\n    case ",
+            0x7242_27a5_0658_7f95,
+        ),
+        (
+            DOMAIN,
+            "    case \"RefreshListingEvidenceRequirements\":",
+            "\n    case ",
+            0x2415_a7d6_bde7_0149,
+        ),
+        (
+            DOMAIN,
+            "    case \"PublishListing\":",
+            "\n    case ",
+            0x2d3f_59ee_82fa_2994,
+        ),
+        (
+            DOMAIN,
+            "export function isListingQuantitySold(",
+            "\n}\n",
+            0x419b_8a33_f890_e327,
+        ),
+        (
+            DOMAIN,
+            "export function assertListingQuantityLeft(",
+            "\n}\n",
+            0xb117_2d96_17c1_299b,
+        ),
+        (
+            DOMAIN,
+            "function pausedAfterSold(",
+            "\n}\n",
+            0x6df8_7025_d9af_0eb3,
+        ),
+        (
+            DOMAIN,
+            "export function assertListingCertificationNumberForPublication(",
+            "\n}\n",
+            0x1043_6293_c3bc_32ec,
+        ),
+        (
+            SHELF,
+            "export const decideInventoryListingCapacity:",
+            "\n};\n",
+            0x4c9b_5048_54bc_a052,
+        ),
+        (
+            SHELF,
+            "export const evolveInventoryListingCapacity:",
+            "\n});\n",
+            0xf77a_5e00_af53_f4e9,
+        ),
+        (SHELF, "type ListedQuantity =", "", 0x70ae_80b6_52c9_371e),
+        (
+            FEE_LOCKS,
+            "export function normalizeMarketplaceListingFeeLock(",
+            "\n}\n",
+            0xaa51_7a83_8302_328b,
+        ),
+        (
+            FEE_LOCKS,
+            "export function resizeMarketplaceListingFeeLocks(",
+            "\n}\n",
+            0x2041_e921_2bfa_2ccb,
+        ),
+        (
+            FEE_LOCKS,
+            "export function splitNewestFeeLockUnits(",
+            "\n}\n",
+            0x73d9_7657_5727_a4e4,
+        ),
+        (
+            MADE,
+            "export const LISTINGS_CREATED_FOR_ITEMS_SQL",
+            "",
+            0xffa2_cdb5_e71c_53b9,
+        ),
+        (
+            FEE_QUOTES,
+            "export function feeLockFromMarketplaceTermsQuote(",
+            "\n}\n",
+            0xb2b5_1967_5185_e4b3,
+        ),
+        (
             ATTEMPT_CONTRACTS,
             "export function canonicalMarketplaceMoneyAmount(",
             "\n}\n",
@@ -2312,7 +2460,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 21] = [
+const LEFT_CHANGES: [&str; 19] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
@@ -2326,8 +2474,6 @@ const LEFT_CHANGES: [&str; 21] = [
     "POST /account/listings/batch/prepare",
     "POST /account/listings/batch/retry",
     "POST /account/listings/batch",
-    "POST /account/listings/{id}/quantity-cap",
-    "POST /account/listings/{id}/publish",
     "POST /listings/{id}/report",
     "POST /listing-evidence-policy/drafts/{id}/validate",
     "POST /listing-evidence-policy/drafts/{id}/reject",
@@ -2708,7 +2854,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 37);
+    assert_eq!(count, 39);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

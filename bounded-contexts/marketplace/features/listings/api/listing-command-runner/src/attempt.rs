@@ -4,7 +4,7 @@ use crate::{
     Creation, Decision, Price, Stock,
     create::{self, CREATED},
     engine, hash,
-    price::UPDATED,
+    price::{CAPPED, UPDATED},
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     listing::{PAUSED, PUBLISHED},
@@ -85,10 +85,17 @@ pub static PAUSE: Mutation = Mutation {
     target: "listing",
     terminal: &[PAUSED],
 };
-const PUBLISH: Mutation = Mutation {
+/// A listing put on sale.
+pub static PUBLISH: Mutation = Mutation {
     kind: "listing.publish",
     target: "listing",
     terminal: &[PUBLISHED],
+};
+/// How many units a listing offers.
+pub static QUANTITY: Mutation = Mutation {
+    kind: "listing.update-quantity",
+    target: "listing",
+    terminal: &[CAPPED],
 };
 
 /// A listing taken off sale for good.

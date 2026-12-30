@@ -152,7 +152,21 @@ pub async fn readiness(db: &Pool, owned: &Owned) -> Result<Value, Failed> {
     if needed.iter().any(|given| given.is_none_or(str::is_empty)) {
         return Err(unavailable());
     }
-    whether(db, &Offered::of(listing)?, history).await
+    Ok(whether(db, &Offered::of(listing)?, history, &now())
+        .await?
+        .1)
+}
+
+/// What the policy in force asks of a listing that is to go on sale at `at`, as the listing keeps it, and
+/// whether it may: `readiness` as it is told.
+pub async fn judged(
+    db: &Pool,
+    listing: &Listing,
+    history: &History,
+    at: &str,
+) -> Result<(Value, Value), Failed> {
+    let (snapshot, told) = whether(db, &Offered::of(listing)?, history, at).await?;
+    Ok((snapshot.stored, told))
 }
 
 /// `previewListingEvidenceReadiness`: the same of an item of the seller's stock that would be listed at a price,
@@ -167,7 +181,7 @@ pub async fn preview(
         return Ok(None);
     };
     let offered = Offered::from_stock(&item, account, price)?;
-    let told = whether(db, &offered, &History::default()).await?;
+    let (_, told) = whether(db, &offered, &History::default(), &now()).await?;
     Ok(Some(told))
 }
 
@@ -182,17 +196,22 @@ pub async fn certificates(db: &Pool, listing: &Listing) -> Result<Vec<Digits>, F
     Ok(snapshot.certificates)
 }
 
-async fn whether(db: &Pool, offered: &Offered<'_>, history: &History) -> Result<Value, Failed> {
-    let now = now();
-    let (policy, id) = in_force(db, &now).await?;
+async fn whether(
+    db: &Pool,
+    offered: &Offered<'_>,
+    history: &History,
+    now: &str,
+) -> Result<(Snapshot, Value), Failed> {
+    let (policy, id) = in_force(db, now).await?;
     let version = match &id {
         Some(id) => Some(documents::versions(db, id).await?),
         None => None,
     };
     let document = Document { id, version };
-    let asked = asked(db, &policy, &document, offered, &now).await?;
+    let asked = asked(db, &policy, &document, offered, now).await?;
     let (snapshot, seller) = asked.ok_or_else(unavailable)?;
-    told(&snapshot, &seller, history, &now)
+    let told = told(&snapshot, &seller, history, now)?;
+    Ok((snapshot, told))
 }
 
 /// `buildMarketplaceListingEvidenceReadiness`
