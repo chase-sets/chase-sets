@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { MarketplaceApiEnv } from "../../../api";
+import { readJsonFields } from "../../../support/request-support/json-body";
 import { marketplaceListingReportReasons, marketplaceReviewReportReasons } from "../domain/domain";
 import { DuplicateReportError, reportValidationError, type MarketplaceReportServices } from "./runtime";
 import { MarketplaceListingDomainError } from "../../listings/domain/listing-error";
@@ -105,7 +106,7 @@ export function createMarketplaceReportRoutes(services: MarketplaceReportService
       return rateLimitExceededJsonResponse("marketplace.report-listing.submit", rateLimit);
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonFields(c);
     const context = c.get("context") ?? createVisitorReportContext(visitorKey ?? actor!.accountId);
 
     try {
@@ -171,7 +172,7 @@ export function createMarketplaceReportRoutes(services: MarketplaceReportService
       return rateLimitExceededJsonResponse("marketplace.report-listing.submit", rateLimit);
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonFields(c);
     const context = c.get("context");
     if (!context) {
       return c.json(

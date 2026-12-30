@@ -60,10 +60,10 @@ export async function stock(bench: Bench) {
     "Holofoil",
     "Holofoil",
     "Holofoil",
+    "Foil",
     null,
     null,
-    null,
-    null,
+    "Foil",
   ]);
   for (const [search, count] of [
     ["glurak", 3],
@@ -114,10 +114,10 @@ export async function stock(bench: Bench) {
     ["held", 3, 50, "Holofoil"],
     ["alike", 1, 0, "Holofoil"],
     ["graded", 0, 0, "Holofoil"],
-    ["putAway", 0, 0, null],
+    ["putAway", 0, 0, "Foil"],
     ["soldOut", 0, 0, null],
     ["ofUnknown", 0, 0, null],
-    ["bare", 0, 0, null],
+    ["bare", 0, 0, "Foil"],
   ] as const) {
     const { native } = await compare.same(`an item: ${name}`, 200, at(single(items[name]), "owner"));
     const told = () => {

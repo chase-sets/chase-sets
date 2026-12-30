@@ -8039,7 +8039,7 @@ cat "$GITHUB_OUTPUT"`,
   });
 });
 
-describe("Release qualification evidence root (issue #5836)", () => {
+describe("Retired release qualification evidence root (issue #5836)", () => {
   const rootDir = "infrastructure/digitalocean/release-qualification";
   const rqMain = readFileSync(resolve(`${rootDir}/main.tf`), "utf8");
   const rqVersions = readFileSync(resolve(`${rootDir}/versions.tf`), "utf8");
@@ -8082,22 +8082,11 @@ describe("Release qualification evidence root (issue #5836)", () => {
     expect((stateBootstrapMain.match(/^resource "/gm) ?? []).length).toBe(1);
   });
 
-  it("documents the runtime/terraform credential split and the record contract ownership", () => {
+  it("says that nothing writes to the bucket and names the keys to revoke when it is retired", () => {
     expect(rqVariables).toMatch(/RELEASE_EVIDENCE_SPACES_\*/);
+    expect(rqReadme).toContain("Nothing writes to it");
     expect(rqReadme).toContain("RELEASE_EVIDENCE_SPACES_ACCESS_ID");
     expect(rqReadme).toContain("RELEASE_EVIDENCE_SPACES_SECRET_KEY");
-    expect(rqReadme).toContain("merge-gate");
-    expect(rqReadme).toContain("production");
-    expect(rqReadme).toContain("scripts/release-qualification-record.mjs");
-    expect(rqReadme).toContain("docs/runbooks/release-qualification-evidence.md");
-  });
-
-  it("keeps qualification records out of the Terraform-state bucket at runtime", () => {
-    // Records live in the dedicated Space; only this root's *state* uses the
-    // shared state bucket. The record CLI must default to the dedicated Space.
-    const recordScript = readFileSync(resolve("scripts/release-qualification-record.mjs"), "utf8");
-    expect(recordScript).toContain('RELEASE_QUALIFICATION_EVIDENCE_BUCKET = "chase-sets-release-qualification"');
-    expect(recordScript).not.toContain('"chase-sets-terraform-state"');
   });
 });
 

@@ -9826,6 +9826,7 @@ export const englishTranslations = {
   "ordering.features.orders.api.route.authentication.context.missing.4": "Authentication context missing.",
   "ordering.features.orders.api.route.authentication.required": "Authentication required.",
   "ordering.features.orders.api.route.authenticity.fee.quote.stale": "The authenticity check fee changed. Review the updated fee before continuing.",
+  "ordering.features.orders.api.route.checkout.body.invalid": "Send the checkout as a JSON object.",
   "ordering.features.orders.api.route.cleanup.authority.incomplete": "Cleanup authority is incomplete.",
   "ordering.features.orders.api.route.cleanup.authority.invalid": "Cleanup authority request is invalid.",
   "ordering.features.orders.api.route.cleanup.authority.not.found": "Cleanup authority is unavailable.",

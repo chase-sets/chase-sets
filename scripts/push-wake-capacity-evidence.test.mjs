@@ -98,7 +98,7 @@ describe("push wake capacity evidence", () => {
       headroom: 292,
       upgradeTriggerHeadroom: 213,
       allowance: null,
-      additionalDirectListenerContextsBeforeUpgradeTrigger: 102,
+      additionalDirectListenerContextsBeforeUpgradeTrigger: 101,
     });
     expect(evidence.terraformDefaults.doksStagingWorkerDatabasePoolMax).toBe(12);
     expect(evidence.environments.doksStaging).toMatchObject({
@@ -125,7 +125,7 @@ describe("push wake capacity evidence", () => {
         limit: 394,
         headroom: 292,
         allowance: null,
-        additionalDirectListenerContextsBeforeUpgradeTrigger: 102,
+        additionalDirectListenerContextsBeforeUpgradeTrigger: 101,
       },
     });
     // #4655 converged production query traffic onto managed transaction pools:
@@ -134,7 +134,7 @@ describe("push wake capacity evidence", () => {
     // apiPoolDemand/workerPoolDemand are client-side only. What still grows with
     // instances is direct: per API process 6 waiters, 2 work-signal listeners and
     // 2 Auth locks, and per worker 1 work-signal listener. The listener room also
-    // leaves the native host its 8 sessions, so none fits before the trigger.
+    // leaves the native host its 10 sessions, so none fits before the trigger.
     expect(evidence.environments.production).toMatchObject({
       apiPoolDemand: 6,
       workerPoolDemand: 8,
@@ -153,7 +153,7 @@ describe("push wake capacity evidence", () => {
         headroom: 25,
         upgradeTriggerHeadroom: 6,
         allowance: null,
-        additionalDirectListenerContextsAtCurrentTier: 8,
+        additionalDirectListenerContextsAtCurrentTier: 7,
         additionalDirectListenerContextsBeforeUpgradeTrigger: 0,
       },
     });
@@ -274,14 +274,14 @@ describe("push wake capacity evidence", () => {
       "commercial-terms",
       "fulfillment",
     ]);
-    // With the native host's 8 sessions, three more contexts fit the 94 limit but take a
+    // With the native host's 10 sessions, three more contexts fit the 94 limit but take a
     // production rollout past its 75 trigger.
     expect(evidence.expansionDecision.nativeHostPassSessions).toBe(NATIVE_HOST_PASS_SESSIONS);
     expect(evidence.expansionDecision.posture).toBe("hold-wave-2-direct-listeners-until-tier-or-overlap-decision");
     expect(evidence.expansionDecision.wave2DirectListenerExpansion).toMatchObject({
       additionalListenerContextCount: 3,
       additionalOverlapDemand: 6,
-      expandedOverlapDemand: 83,
+      expandedOverlapDemand: 85,
       fitsCurrentTier: true,
       upgradeTrigger: 75,
       fitsUpgradeTrigger: false,
@@ -303,7 +303,7 @@ describe("push wake capacity evidence", () => {
       "Direct work-signal backends: 8 steady, 16 rolling (API 2 × 2, worker 1 × 2, KEDA scaler 2; two generations while rolling)",
     );
     expect(markdown).toContain(
-      "Wave-2 rolling-deploy overlap: 83/94 (above the 75 tier-upgrade trigger; counts 8 native host sessions the totals above leave out)",
+      "Wave-2 rolling-deploy overlap: 85/94 (above the 75 tier-upgrade trigger; counts 10 native host sessions the totals above leave out)",
     );
     expect(markdown).toContain("Tier-upgrade trigger: 315/394 (80%; headroom 213, no allowance)");
     expect(markdown).toContain("Worker pool: 8 -> 12; wake max 3; standard lane 2");
