@@ -78,7 +78,9 @@ describe("product asset normalization", () => {
     ).rejects.toThrow("does not match");
   });
   describe("storing a picture", () => {
-    const store = async (putObject: (input: CatalogAssetStoragePutInput) => Promise<{ key: string; publicUrl: string }>) =>
+    const store = async (
+      putObject: (input: CatalogAssetStoragePutInput) => Promise<{ key: string; publicUrl: string }>,
+    ) =>
       normalizeProductAssetSet({
         sourceBody: await flatPicture(630, 880, "#f4c700"),
         shape: "pokemon-card",
