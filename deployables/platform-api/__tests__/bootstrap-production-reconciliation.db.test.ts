@@ -302,22 +302,31 @@ async function ensureRepresentativeProductContentsTestMeasureProfile(
   runtime: ReturnType<typeof createPlatformApiHost>,
 ): Promise<void> {
   const catalogServices = runtime.services.catalog as ReturnType<typeof catalogModule.createServices>;
-  await catalogServices.productMeasures.upsertProfile({
-    profileId: "pmp_representative_commerce_resume_test_card",
-    // The key is written into every Product's measureVersion. The 85-Product publication case needs that length to
-    // stay larger than one event.
-    key: "representative-commerce-resume-test-card-profile",
-    name: "Representative commerce resume test card",
-    matchBlueprintId: catalogSeedIds.blueprints.pokemonCardSingle,
-    precedence: 5,
-    unitLengthInches: 3.5,
-    unitWidthInches: 2.5,
-    unitHeightInches: 0.012,
-    unitWeightOunces: 0.064,
-    physicalFlags: ["bendable"],
-    stackBehavior: "stackable-thickness",
-    confidence: "conservative-estimate",
-  });
+  await catalogServices.productMeasureProfiles.seedProfiles(
+    [
+      {
+        profileId: "pmp_representative_commerce_resume_test_card",
+        // The key is written into every Product's measureVersion. The 85-Product publication case needs that length to
+        // stay larger than one event.
+        key: "representative-commerce-resume-test-card-profile",
+        name: "Representative commerce resume test card",
+        matchBlueprintId: catalogSeedIds.blueprints.pokemonCardSingle,
+        precedence: 5,
+        unitLengthInches: 3.5,
+        unitWidthInches: 2.5,
+        unitHeightInches: 0.012,
+        unitWeightOunces: 0.064,
+        physicalFlags: ["bendable"],
+        stackBehavior: "stackable-thickness",
+        confidence: "conservative-estimate",
+      },
+    ],
+    {
+      tenantId: "tnt_catalog",
+      audit: { performedByUserId: "usr_catalog_bootstrap", forAccountId: "acc_catalog_bootstrap" },
+      trace: {},
+    } as never,
+  );
 }
 
 async function appendRepresentativeAccountCreatedEvent(
@@ -1654,20 +1663,25 @@ describe("platform api bootstrap production reconciliation", () => {
       context,
     });
     await projectCatalog();
-    await catalogServices.productMeasures.upsertProfile({
-      profileId: "pmp_measure_reaction",
-      key: "measure-reaction",
-      name: "Measure reaction",
-      matchBlueprintId: blueprintId,
-      precedence: 5,
-      unitLengthInches: 3.5,
-      unitWidthInches: 2.5,
-      unitHeightInches: 0.012,
-      unitWeightOunces: 0.064,
-      physicalFlags: ["bendable"],
-      stackBehavior: "stackable-thickness",
-      confidence: "conservative-estimate",
-    });
+    await catalogServices.productMeasureProfiles.seedProfiles(
+      [
+        {
+          profileId: "pmp_measure_reaction",
+          key: "measure-reaction",
+          name: "Measure reaction",
+          matchBlueprintId: blueprintId,
+          precedence: 5,
+          unitLengthInches: 3.5,
+          unitWidthInches: 2.5,
+          unitHeightInches: 0.012,
+          unitWeightOunces: 0.064,
+          physicalFlags: ["bendable"],
+          stackBehavior: "stackable-thickness",
+          confidence: "conservative-estimate",
+        },
+      ],
+      context,
+    );
 
     const publishCatalogItem = async (catalogItemId: string) => {
       const streamId = `catalog.item-${catalogItemId}`;
