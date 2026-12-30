@@ -5,7 +5,8 @@ use crate::{
     NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, items, jobs, mappings, publishing,
+    components, contents, dimensions, discoveries, fields, items, jobs, mappings, observations,
+    publishing,
     references::{self, ReferenceRecord, ReferenceType},
     reviews, scopes, sent,
     table::Table,
@@ -13,7 +14,7 @@ use crate::{
 };
 use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Context, Failed, Mount, Projection, Refusals,
-    Rule, Subscription, Waits,
+    Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool};
 use http::{Method, StatusCode};
@@ -67,6 +68,14 @@ const fn read_after(path: &'static str, waits: Waits) -> Rule {
         access: Access::Permission("catalog.view"),
         refusals: REFUSALS,
         waits,
+    }
+}
+
+const fn relayed(path: &'static str) -> Relayed {
+    Relayed {
+        method: Method::GET,
+        path,
+        asked: None,
     }
 }
 
@@ -233,8 +242,24 @@ pub static CONTEXT: Context = Context {
             post(acceptance::ACCEPT),
             read(jobs::ACTIVE),
             read(jobs::ONE),
+            read(observations::ALL),
+            read(observations::CANDIDATES),
+            read(observations::FAILED_JOBS),
+            read(observations::JOBS),
+            read(observations::OUTCOME),
+            // Before the evidence: a job can be called that, an observation cannot be called `bulk-jobs`.
+            read(observations::JOB),
+            read(observations::ONE),
+            read(observations::EVIDENCE),
         ],
-        relayed: &[],
+        // An observation's id could stand there.
+        relayed: &[
+            relayed(observations::SCOPES),
+            relayed(observations::OPTIONS),
+            relayed(observations::PROFILES),
+            relayed(observations::IMPORT),
+            relayed(observations::SURFACE),
+        ],
         projections: projections! {
             "catalog-dimension-projection" "v1"
             "catalog-display-template-projection" "v1"
@@ -289,6 +314,12 @@ impl Routes {
         let rule = (rule.method.as_str(), rule.path);
         if rule.0 == "GET"
             && let Some(answer) = contents::read(db, rule.1, &call.params, &call.query).await?
+        {
+            return Ok(answer);
+        }
+        if rule.0 == "GET"
+            && let Some(answer) =
+                observations::read(db, rule.1, &call.params, &call.query, call.signed_in()?).await?
         {
             return Ok(answer);
         }
@@ -466,7 +497,7 @@ mod tests {
                 permissions: vec!["catalog.view", "catalog.manage"],
             }),
             params: rule.params(path),
-            query: Query::default(),
+            query: Query::parse(Some("scopeRecordId=csr_1")),
             headers: HeaderMap::new(),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
@@ -476,7 +507,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 15] = [
+    const KINDS: [(&str, &str, &str); 16] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -492,6 +523,7 @@ mod tests {
         (mappings::ALL, "", ""),
         ("/api/catalog/provider-scope-discovery", "", ""),
         ("/api/catalog/bulk-authoring-jobs", "", ""),
+        (observations::ALL, "obs_1", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.

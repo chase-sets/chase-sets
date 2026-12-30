@@ -1,8 +1,9 @@
 # Catalog API
 
-The 122 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
-display templates, reference data and what a sealed product holds with, read what waits for them in,
-and decide about other names, mappings and proposed sets with, under `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
+The 130 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+display templates, reference data and what a sealed product holds with, read what waits for them and
+what providers said in, and decide about other names, mappings and proposed sets with, under
+`/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
 
@@ -65,12 +66,17 @@ so requests may be split between them.
 | `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
 | `POST /provider-scope-discovery/canonical-scope-record-proposals/{proposalId}/accept` | `acceptance.rs`, `repointing.rs` |
 | `GET /bulk-authoring-jobs/active` and `/bulk-authoring-jobs/{jobId}` | `jobs.rs` |
+| `GET /source-observations`, `/source-observations/{id}` and `/source-observations/{id}/evidence` | `observations.rs` |
+| `GET /source-observations/merge-candidates` | `observations.rs` |
+| `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
+| `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
 
 The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
 job for the workers, the events of such a job, and of an item its Categories and
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
-how a set is covered, when providers are read, the attention queue, source observations and the
-synchronization of sets.
+how a set is covered, when providers are read, the attention queue and the synchronization of sets.
+Of source observations it includes every change, the imports, the events of jobs, the profiles and
+options of providers, and the pages of the workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -116,6 +122,11 @@ is proposed for the record before the old one is retired. Asking again answers t
 what an earlier request did not. When someone else writes to one of the streams meanwhile, all of it is
 looked at once more before the answer is 409 `conflict`.
 
+What providers said is read with two crates that have the statements and the shapes of the answers:
+[one for observations and what they were joined to](../../../features/source-observations/read-model/source-observation-list-native/src/lib.rs),
+and [one for the jobs about many of them](../../../features/source-observations/read-model/bulk-review-status-native/src/lib.rs).
+`observations.rs` gives them a connection, the caller and the English texts.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
@@ -133,7 +144,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
    `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
-   `catalog_authoring_bulk_jobs`, `event_projection_blocked_streams`,
+   `catalog_authoring_bulk_jobs`, `catalog_source_observation_bulk_review_jobs`,
+   `catalog_source_observation_bulk_review_job_events`, `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
@@ -300,6 +312,29 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     that were decided about before and stay where they are. When several sets of a provider were seen for
     one proposal, the one with its name counts. A mapping that cannot be carried over is 400, and the
     acceptance stays.
+43. A list of observations has 1 to 500 rows, 50 unless asked, and starts at row 10,000 at most, the
+    newest first. `source` stands for `provider`, and `setId` for `expansionId`, where that one is
+    left out. A set is found by its id or its name, for `tcgdex` in small or capital letters alike.
+    `status=eligible` is what was observed or has changed. A search looks for whole words.
+44. What a provider sent is told without what is secret or a price, by the names of its members
+    (`<redacted>`). `picture_url` is the first picture at an address known for the provider, or null.
+45. The evidence of an observation says whether the caller can promote it. That needs `catalog.manage`.
+    What was promoted or rejected cannot be, nor what is linked to an item already. Kinds of contents
+    have their English name, or that of their default language, or else their key. When the names cannot
+    be read, their ids are told.
+46. What sayings were joined to is listed like 43, but `limit` and `offset` are read as far as they are
+    digits, and a search looks for a part of a text, in small or capital letters.
+47. A job about many of these is told as in 30. `active` looks through the 50 oldest that have not
+    ended. With a `scopeRecordId`, a `kind`, a `status` or a `cursor` it lists the caller's jobs
+    about joined sayings instead, 50 at a time. `status` can only be `completed`, and only that list has
+    a `cursor`. Anything else is 400 `invalid_filter` or `invalid_cursor`. The list of failed ones needs
+    a `scopeRecordId`.
+48. A job that an operator cancelled has the status `cancelled`, and `cancellation` says how many were
+    `done` and how many were `left`. A job whose result does not add up is 500.
+49. The outcome of a promotion is read from the last event of its job. Until that says how the job ended,
+    the answer is 202 with a null `outcome`.
+50. The evidence of an observation without a `kind` or a `name` is 500, and so is a job whose payload is no
+    object. The TypeScript API answers some of these without what is missing.
 
 ## Proof
 
