@@ -1137,6 +1137,11 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "settlement-support-hold-projection",
     sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
   }),
+  "hold-release": Object.freeze({
+    targetContextName: "settlement",
+    projectionName: "settlement-support-hold-release-projection",
+    sourceContextNames: Object.freeze(["payments", "settlement", "platform-operations"] as const),
+  }),
   // Reads the worker's marketplace indexing decision, which the host attests.
   market: Object.freeze({
     targetContextName: "discovery",
