@@ -538,6 +538,7 @@ components:
         value: "true"
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
       enabled: true
@@ -978,6 +979,9 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
+      - name: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
       - name: "WORKER_NATIVE_JOBS"
         value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer"
       - name: "WORKER_NATIVE_IDLE_CHECK"

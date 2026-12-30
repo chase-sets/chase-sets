@@ -771,6 +771,7 @@ export const NATIVE_JOBS = Object.freeze({
       " AND attempt_count < max_attempts)" +
       " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
     asksOutside: true,
+    delivers: true,
   }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
@@ -956,7 +957,7 @@ export function nativeJobKeepsContextsOpen(name: NativeJobName) {
 /**
  * Whether a pass of this job can take from seconds to a minute, because it is long or
  * waits on a server outside our databases. It then runs beside the host's other passes,
- * under an admission it shares only with the others that do, so it holds back no
+ * under an admission it shares only with others that do, so it holds back no
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
@@ -967,6 +968,15 @@ export function nativeJobRunsApart(name: NativeJobName) {
     nativeJobAsksVoyage(name) ||
     nativeJobAsksOutside(name)
   );
+}
+
+/**
+ * Whether a pass of this job, which runs apart, delivers what somebody waits for: mail, such
+ * as a sign-in link, or an agent's order update. These share an admission of their own, so
+ * that no import or closer that works for a minute holds a delivery back.
+ */
+export function nativeJobDelivers(name: NativeJobName) {
+  return nativeJobSends(name) || "delivers" in NATIVE_JOBS[name];
 }
 
 /**
@@ -1006,16 +1016,16 @@ export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], comp
 
 /**
  * Gives each job the host took over the place of its TypeScript runner, whichever group that
- * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
- * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
- * Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * was composed in. One that delivers stays where its incumbent did, in the dispatch group, where
+ * no other native job goes: a pass can wait a minute on the mail provider or on an agent, which
+ * must not hold back those, nor they a delivery. Any other leaves its group for `native`, as it can wait more than a minute for the host's
  * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not
  * run, unless it stands alone.
  */
 export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
   const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
   const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
-  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobDelivers(name);
   const dispatch = composed.dispatch.flatMap((incumbent) => {
     const runner = native(incumbent) ?? incumbent;
     return runner === incumbent || stays(runner) ? [runner] : [];

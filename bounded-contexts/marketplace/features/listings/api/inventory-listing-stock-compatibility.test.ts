@@ -10,6 +10,7 @@ import { createMarketplaceListingRuntime } from "./runtime";
 import { initialMarketplaceListingState } from "../domain/domain";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { module as marketplaceModule } from "../../../index";
+import { recordedInventoryItem } from "../tests/recorded-inventory-item-test-support";
 
 const context = {
   tenantId: "tnt_snapshot" as never,
@@ -151,7 +152,13 @@ describe("Inventory Listing stock compatibility", () => {
         commercialTermsResolver: {} as never,
         // Inventory holds the ensured raw item for the account.
         inventoryItemGradedCardAuthority: {
-          resolve: async () => ({ gradedCard: null, selectedOptions: snapshot.selectedOptions }),
+          resolve: async () =>
+            recordedInventoryItem({
+              selectedOptions: snapshot.selectedOptions,
+              acquisitionCostAmount: "12.34",
+              acquisitionCostCurrencyCode: "CAD",
+              streamVersion: 3,
+            }),
         },
         // The direct create writes Inventory's own record, which holds the same values the draft path is sent.
         inventoryCurrentItemAuthority: {
@@ -195,7 +202,7 @@ describe("Inventory Listing stock compatibility", () => {
       const item = writes.find((write) => write.sql.includes("INSERT INTO marketplace_supply_items"))!;
       expect(JSON.parse(String(location.values[4]))).toEqual(shipFromAddress);
       expect(item.sql).toContain("acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code");
-      expect(item.values.slice(8)).toEqual(["12.34", "CAD"]);
+      expect(item.values.slice(8)).toEqual(["12.34", "CAD", 3]);
     }
   });
 
