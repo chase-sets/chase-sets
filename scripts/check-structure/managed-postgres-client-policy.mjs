@@ -402,7 +402,7 @@ const categoryHost = {
     // Runs that cleanup against the parity test's databases.
     "examples/realtime_outbox_cleanup_runner_parity.rs":
       "2bcbb74d7bd9e04eed66fecfcdba952861b1a36ec5f810fc5510708ac6515bcc",
-    "src/projections/tests.rs": "69df8771405623e2bcc55eead5770e92a229a5914fa7dbb5a825bc09c5d0af49",
+    "src/projections/tests.rs": "67613bf7835a67e3206afca48838f65f34df6daa20dc6057c36cbc11d7def1e3",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
   },
