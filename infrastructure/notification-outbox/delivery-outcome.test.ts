@@ -95,7 +95,11 @@ describe("notification delivery policy outcomes", () => {
       await dispatcher.runOnce();
       expect(report).toHaveBeenCalledWith(expect.objectContaining({ outcome: expected, attemptCount }));
       expect(store.markNotificationDeliveryFailed).toHaveBeenCalledWith(
-        expect.objectContaining({ retryAt: expected === "failed" ? expect.any(String) : null }),
+        expect.objectContaining({
+          claimOwnerId: "worker-1",
+          attemptCount,
+          retryAt: expected === "failed" ? expect.any(String) : null,
+        }),
       );
     }
   });
