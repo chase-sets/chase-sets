@@ -108,7 +108,7 @@ Emergency release behavior:
 
 Review the exact PR head and use `PR Required` for merge admission. There are no standalone `Risk Review Advisory` or `PR Scope Advisory` workflows, and their old comments do not provide approval.
 
-`Change Scope` still uses `scripts/lib/risk-policy-v1.mjs` to select the required DB/E2E coverage. Scheduled delivery health still uses `scripts/lib/pr-scope-policy-v1.mjs` to report normalized PR scope. Release qualification continues to use its own production-marker comparison and evidence.
+`Change Scope` still uses `scripts/lib/risk-policy-v1.mjs` to select the required DB/E2E coverage. Scheduled delivery health still uses `scripts/lib/pr-scope-policy-v1.mjs` to report normalized PR scope.
 
 ## Release Locks
 

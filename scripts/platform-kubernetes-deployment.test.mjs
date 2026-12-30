@@ -1450,7 +1450,6 @@ describe("platform Kubernetes deployment", () => {
 
   it.each([
     ["platform-pr.yml", "Reset preview namespace", "Deploy preview Kubernetes release"],
-    ["platform-merge-gate-verification.yml", "Create gate namespace", "Deploy gate Kubernetes release"],
     ["platform-ephemeral-verification.yml", "Reset verification namespace", "Deploy verification Kubernetes release"],
   ])("pins %s to a fresh preview install without deploy retry", (file, resetName, deployName) => {
     const workflow = parseYaml(readFileSync(`.github/workflows/${file}`, "utf8"));
@@ -1459,21 +1458,14 @@ describe("platform Kubernetes deployment", () => {
     const deploy = job.steps.findIndex((step) => step.name === deployName);
     expect(reset).toBeGreaterThanOrEqual(0);
     expect(reset).toBeLessThan(deploy);
-    if (file === "platform-merge-gate-verification.yml") {
+    expect(job.steps[reset].run).toContain(
+      'kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true',
+    );
+    expect(job.steps[reset].run).toContain('kubectl create namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+    if (file === "platform-ephemeral-verification.yml") {
       expect(job.env.CHASE_SETS_KUBERNETES_NAMESPACE).toBe(
-        "chase-sets-gate-${{ github.run_id }}-${{ github.run_attempt }}",
+        "chase-sets-verify-${{ github.run_id }}-${{ github.run_attempt }}",
       );
-      expect(job.steps[reset].run).toContain("kubectl create -f -");
-    } else {
-      expect(job.steps[reset].run).toContain(
-        'kubectl delete namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" --ignore-not-found --wait=true',
-      );
-      expect(job.steps[reset].run).toContain('kubectl create namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
-      if (file === "platform-ephemeral-verification.yml") {
-        expect(job.env.CHASE_SETS_KUBERNETES_NAMESPACE).toBe(
-          "chase-sets-verify-${{ github.run_id }}-${{ github.run_attempt }}",
-        );
-      }
     }
     const run = job.steps[deploy].run;
     expect(run.match(/pnpm run platform:kubernetes-deployment -- deploy/g)).toHaveLength(1);
