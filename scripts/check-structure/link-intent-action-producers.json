@@ -456,7 +456,7 @@
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
     "messageTypes": ["`payments.payment-dispute.${notice}`"],
-    "sourceDigest": "07149ef1308a5d3ca5a477dff386baea2d19e79875308f7dd1ad1dea4cdc2f58",
+    "sourceDigest": "1ec60a2132265c12bbe3040f871064efef90c78633bc78547c8c5110ea345315",
     "fields": [
       {
         "field": "actionHref",

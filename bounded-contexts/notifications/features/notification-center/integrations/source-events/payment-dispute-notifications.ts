@@ -66,6 +66,7 @@ export function mapPaymentDisputeToNotification(
     locale: "en",
     templateData: { orderId, orderHref: actionHref },
     channels: [{ channel: "web", recipient: { accountId: recipientAccountId }, actionHref }],
+    // Once per dispute is enough: Stripe's `won` and `lost` are final, and an appeal comes before them.
     idempotencyKey: `notifications:payments:dispute_${notice}:${disputeId}:${orderId}`,
     correlationId,
     actor: { userId: null, accountId: recipientAccountId },
