@@ -37,8 +37,6 @@ const valueKeys = new Set([
   "ebayGrader",
   "ebayCertificate",
 ]);
-/** Read from a stored row, but not written yet: a release before this one refuses a row that has them. */
-const certificateKeys = new Set(["ebayGrader", "ebayCertificate"]);
 const liveEvidenceKeys = new Set([
   "tcgplayerSku",
   "tcgplayerProductId",
@@ -228,14 +226,29 @@ function safeRow(row: NormalizedInventoryImportRow): NormalizedInventoryImportRo
   const live =
     row.values.pendingQuantityDelta !== undefined &&
     (row.externalReference?.providerKey === "tcgplayer" || row.values.importSkipReason !== undefined);
+  const {
+    namesOneCard: _claimed,
+    ebayGrader: _grader,
+    ebayCertificate: _certificate,
+    ...given
+  } = {
+    ...row.rawRow,
+    ...row.values,
+  };
   const values = Object.fromEntries(
-    Object.entries({ ...row.rawRow, ...row.values })
-      .filter(([key]) => isValueKey(key, live) && !certificateKeys.has(key))
+    Object.entries(given)
+      .filter(([key]) => isValueKey(key, live))
       .map(([key, text]) => [key, safeText(text)]),
   );
-  // The grader and certificate number are not kept, only that this row had both. A file can't say so itself.
-  if (rowSlab(row.values)) values.namesOneCard = "true";
-  else delete values.namesOneCard;
+  // Kept only together, as the card they name. A file can't say itself that a row names one card.
+  const slab = rowSlab(row.values);
+  if (slab) {
+    values.namesOneCard = "true";
+    if (isSafeStoredText(slab.gradingCompany) && isSafeStoredText(slab.certificationNumber)) {
+      values.ebayGrader = slab.gradingCompany;
+      values.ebayCertificate = slab.certificationNumber;
+    }
+  }
   const externalReferences = row.externalReferences.map((reference) => ({
     providerKey: safeText(reference.providerKey),
     externalKey: safeText(reference.externalKey),

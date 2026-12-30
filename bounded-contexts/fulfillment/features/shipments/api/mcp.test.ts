@@ -203,7 +203,7 @@ describe("fulfillment shipment MCP handlers", () => {
       handlers.toolHandlers["fulfillment.cancel-shipment"]?.(
         mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1", reason: "forged" }),
       ),
-    ).rejects.toThrow("order cancellation conflict");
+    ).rejects.toThrow("This shipment can't be cancelled because its order hasn't been cancelled.");
     expect(fakeServices.cancelShipment).toHaveBeenCalledTimes(1);
   });
 
@@ -343,7 +343,7 @@ describe("fulfillment shipment MCP handlers", () => {
       handlers.toolHandlers["fulfillment.dispatch-shipment"]?.(
         mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" }),
       ),
-    ).rejects.toThrow("Cannot dispatch a shipment that is awaiting-package.");
+    ).rejects.toThrow("This shipment can't be marked shipped because packing hasn't started.");
     expect(fakeServices.dispatchShipment).not.toHaveBeenCalled();
   });
 
