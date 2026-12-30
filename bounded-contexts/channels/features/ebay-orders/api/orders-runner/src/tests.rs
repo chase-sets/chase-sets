@@ -1760,6 +1760,8 @@ mod job {
                 STORE,
                 &TOTALS.replace("$2::text::jsonb", "$2::jsonb"),
                 UNRECORDED,
+                UNTOLD,
+                TOLD,
                 &MOVE.replace("$6::text::jsonb", "$6::jsonb"),
                 SOON,
             ],
@@ -1769,6 +1771,14 @@ mod job {
             &[
                 "planEbayOrderLine(line, managed.get(line.listingId)!, prior?.line ?? null, prior?.givenUp);",
                 "plan.detail, plan.cancelled, plan.checked, ],",
+            ],
+        );
+        // A cancellation is told of after the sales, and settled once Inventory has it.
+        found(
+            &flat(RUNTIME_TS),
+            &[
+                "await record(job, sale).catch((error: unknown) => failures.push(error)); for (const line of await readUntoldEbayCancellations(deps.db, job.connectionId)) await cancel(job, line).catch((error: unknown) => failures.push(error));",
+                "await deps.channelSaleCanceller({ accountId: job.accountId, saleKey: ebayOrderSaleKey(job.environment, job.bindingId, line), }); await withPgTransaction(deps.db, (db) => settleCancelledEbaySale(db, job, line));",
             ],
         );
         found(&flat(TARGET_TS), &[TARGET]);

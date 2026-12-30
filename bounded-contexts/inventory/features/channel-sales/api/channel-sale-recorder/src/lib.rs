@@ -1,7 +1,8 @@
 //! Records a sale a seller made on another channel, as Inventory's
 //! `createInventoryExternalChannelSaleRuntime` does: once for each sale key, out
 //! of what the active holds leave, with the rest written down as a shortfall.
-//! The jobs that read a channel's orders call it. It has no lease or checkpoint
+//! Records also that the channel cancelled such a sale, as its
+//! `cancelExternalChannelSale` does. The jobs that read a channel's orders call it. It has no lease or checkpoint
 //! of its own. See the README for where it differs.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_inventory_order_reservation_runner::stock::Held;
@@ -18,6 +19,7 @@ pub mod postgres;
 mod tests;
 
 const RECORDED: &str = "inventory.external-channel-sale.recorded";
+const CANCELLED: &str = "inventory.external-channel-sale.cancelled";
 const ADJUSTED: &str = "inventory.item.adjusted";
 const CLAIMED: &str = "inventory.item.stock-authority-claimed";
 const COLLIDED: &str = "inventory.hold-collision-recorded";
@@ -121,24 +123,7 @@ impl Command {
 
     /// `externalChannelSaleStreamId`.
     pub fn stream(&self) -> String {
-        let digest = digest(&self.key());
-        format!("inventory.external-channel-sale-v1-{digest}")
-    }
-
-    /// `externalChannelSaleCanonicalKeyBytes`.
-    fn key(&self) -> Vec<u8> {
-        let mut bytes = b"ExternalChannelSaleKey/v1".to_vec();
-        for part in [
-            "providerKey",
-            "sellerEnvironmentLineage",
-            "orderLineIdentity",
-        ] {
-            let part = self.given["saleKey"][part].as_str().unwrap_or_default();
-            // At most 256 bytes.
-            bytes.extend((part.len() as u32).to_be_bytes());
-            bytes.extend(part.as_bytes());
-        }
-        bytes
+        sale_stream(&self.given["saleKey"])
     }
 
     /// `externalChannelSaleCommandFingerprint`: the digest of a text whose
@@ -176,7 +161,7 @@ impl Command {
     /// `externalChannelSaleShortfallKey`.
     fn shortfall(&self) -> String {
         let mut bytes = b"ExternalChannelSaleShortfall/v1".to_vec();
-        bytes.extend(self.key());
+        bytes.extend(key_bytes(&self.given["saleKey"]));
         bytes.extend(POLICY_REVISION.to_be_bytes());
         bytes.extend(self.fingerprint().into_bytes());
         format!("inventory.sale-shortfall-v1-{}", digest(&bytes))
@@ -291,14 +276,8 @@ impl Command {
         payload.into()
     }
 
-    /// `rehydrateExternalChannelSale` of a stream that holds something: the sale
-    /// it committed for `account`, if that is this command's. None is a stream
-    /// that says anything else, which is not told apart from another command's.
-    fn committed(&self, history: &[Fact], account: &str) -> Option<Value> {
-        let [event] = history else {
-            return None;
-        };
-        let sale = event.payload.get("result")?;
+    /// The command a stored sale was recorded with.
+    fn stored(event: &Fact) -> Option<Self> {
         let mut stored = event.payload.as_object()?.clone();
         for name in [
             "eventVersion",
@@ -311,7 +290,18 @@ impl Command {
         ] {
             stored.remove(name);
         }
-        let stored = Self::read(&stored.into())?;
+        Self::read(&stored.into())
+    }
+
+    /// `rehydrateExternalChannelSale` of a stream that holds something: the sale
+    /// it committed for `account`, if that is this command's. None is a stream
+    /// that says anything else, which is not told apart from another command's.
+    fn committed(&self, history: &[Fact], account: &str) -> Option<Value> {
+        let [event] = history else {
+            return None;
+        };
+        let sale = event.payload.get("result")?;
+        let stored = Self::stored(event)?;
         let applied = sale.get("appliedQuantity")?.as_i64()?;
         let adjustment = sale.get("inventoryAdjustmentEventId")?.as_str();
         let orders = sale.get("protectedOrderIds")?.as_array()?.iter();
@@ -333,6 +323,84 @@ impl Command {
         (sound && js::identity(&event.payload) == js::identity(&stored.event(&again)))
             .then(|| sale.clone())
     }
+}
+
+/// A sale its channel cancelled: `CancelExternalChannelSaleCommand`. It may be one
+/// Inventory never recorded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cancellation {
+    account: String,
+    key: Value,
+}
+
+impl Cancellation {
+    /// The sale `account` was to have recorded under this key. None is a key the
+    /// incumbent refuses.
+    pub fn read(account: &str, key: Value) -> Option<Self> {
+        (reference(account) && sale_key(&key)).then(|| Self {
+            account: account.into(),
+            key,
+        })
+    }
+
+    /// The stream of the sale itself.
+    fn sale(&self) -> String {
+        sale_stream(&self.key)
+    }
+
+    /// `externalChannelSaleCancellationStreamId`.
+    pub fn stream(&self) -> String {
+        let digest = digest(&key_bytes(&self.key));
+        format!("inventory.external-channel-sale-cancellation-v1-{digest}")
+    }
+
+    /// The item the sale is of and the event that took it out of stock, or None
+    /// when nothing was taken. An error is a history that is no sale of the account.
+    fn taken(&self, history: &[Fact]) -> Result<Option<(String, String)>, ()> {
+        let Some(event) = history.first() else {
+            return Ok(None);
+        };
+        let command = Command::stored(event).ok_or(())?;
+        let sale = command.committed(&history[..1], &self.account).ok_or(())?;
+        if event.stream != self.sale() || command.stream() != event.stream {
+            return Err(());
+        }
+        let change = sale["inventoryAdjustmentEventId"].as_str();
+        Ok(change.map(|change| (command.item().into(), change.into())))
+    }
+
+    /// What Marketplace gives the units back from. `change` is the stock change with
+    /// its position, and `listing` the one it names.
+    fn event(&self, item: &str, listing: &str, change: (&str, &str)) -> Decision {
+        let payload = json!({
+            "eventVersion": 1, "saleId": self.sale(), "accountId": self.account,
+            "inventoryItemId": item, "listingId": listing,
+            "stockChange": { "eventId": change.0, "globalPosition": change.1 },
+        });
+        (CANCELLED, payload)
+    }
+}
+
+/// `externalChannelSaleStreamId`.
+fn sale_stream(key: &Value) -> String {
+    let digest = digest(&key_bytes(key));
+    format!("inventory.external-channel-sale-v1-{digest}")
+}
+
+/// `externalChannelSaleCanonicalKeyBytes`.
+fn key_bytes(key: &Value) -> Vec<u8> {
+    let mut bytes = b"ExternalChannelSaleKey/v1".to_vec();
+    for part in [
+        "providerKey",
+        "sellerEnvironmentLineage",
+        "orderLineIdentity",
+    ] {
+        let part = key[part].as_str().unwrap_or_default();
+        // At most 256 bytes.
+        bytes.extend((part.len() as u32).to_be_bytes());
+        bytes.extend(part.as_bytes());
+    }
+    bytes
 }
 
 /// What a sale takes of an item's stock.

@@ -291,16 +291,19 @@ async function kept(side: Side, since: number, { uncounted = [], unordered }: Co
   const found: Record<string, unknown> = {};
   for (const database of stores) {
     // A position is the store's own, and a rolled back append spends some. A sale is recorded a
-    // moment after the time it is committed for.
+    // moment after the time it is committed for. A cancellation names the position of its own store's stock change.
     const events = plain(
       await all(
         side[database],
-        `SELECT to_jsonb(e)-'global_position' AS event,CASE WHEN event_type='inventory.external-channel-sale.recorded'
+        `SELECT (to_jsonb(e)-'global_position') #- '{payload,stockChange,globalPosition}' AS event,NOT payload ? 'stockChange' OR EXISTS (
+              SELECT FROM event_store_events change WHERE change.event_id=e.payload->'stockChange'->>'eventId'
+                AND change.global_position::text=e.payload->'stockChange'->>'globalPosition') AS placed,CASE WHEN event_type='inventory.external-channel-sale.recorded'
             THEN occurred_at<=recorded_at AND payload->'result'->>'committedAt'=to_char(occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
             ELSE occurred_at=recorded_at END AS timed FROM event_store_events e ORDER BY e.global_position`,
       ),
     );
-    for (const { event, timed } of events) expect(timed, JSON.stringify(event)).toBe(true);
+    for (const { event, ...right } of events)
+      expect(right, JSON.stringify(event)).toEqual({ placed: true, timed: true });
     found[database + " events"] = unordered ? events.map((event) => JSON.stringify(event)).sort() : events;
   }
   for (const [database, tables] of Object.entries(written) as [keyof typeof written, readonly string[]][]) {
@@ -751,6 +754,8 @@ it.skipIf(!config)(
               const { appliedQuantity } = said.result as { appliedQuantity: number };
               return `${orderNumber} sold ${appliedQuantity} of ${said.requestedQuantity} ${sku}`;
             }
+            case "inventory.external-channel-sale.cancelled":
+              return `${said.inventoryItemId} given back`;
             default:
               return String(type);
           }
@@ -1518,7 +1523,10 @@ it.skipIf(!config)(
           ["channels", "channel_order_lines", "NEW.connection_id='o'"],
           ["stock", "event_store_events", "NEW.event_type='inventory.external-channel-sale.recorded'"],
         ] as const;
-        const halted = async ([database, table, when]: typeof after | typeof before, work: () => Promise<unknown>) => {
+        const halted = async (
+          [database, table, when]: readonly ["channels" | "stock", string, string],
+          work: () => Promise<unknown>,
+        ) => {
           const undo = [await refusing(native[database], table, when), await refusing(inc[database], table, when)];
           await work();
           for (const allow of undo) await allow();
@@ -1638,6 +1646,94 @@ it.skipIf(!config)(
         await retired("p-plan");
         console.info("p: orders that fail");
 
+        // Inventory is told once of each sale of a cancelled order, so that the listing gets its units back: with the
+        // first read that says so, or right after a sale that such a read overtook. What took no stock or named no
+        // listing is not told of.
+        await connected("w");
+        await item("item-w", { total: 50 });
+        await item("item-w-none", { total: 1 });
+        await held("w", "item-w-none", 1);
+        await linked("w", "101", "item-w");
+        await linked("w", "102", "item-w");
+        await linked("w", "103", "item-w-none");
+        const cancels = (orderNumber: string, lines = [line("101")], pullId = "pull-cancelled") =>
+          order(orderNumber, lines, { pullId, cancelled: true });
+        await admit(
+          "w",
+          order("w-two", [line("101"), line("102", 2)]),
+          order("w-none", [line("103")]),
+          order("w-unnamed"),
+          order("w-part", [line("101"), line("109")]),
+          order("w-stays"),
+        );
+        await again("w-sold");
+        const saleOf = (orderNumber: string) =>
+          `(SELECT stream_id FROM event_store_events WHERE event_type='inventory.external-channel-sale.recorded'
+              AND payload->'saleKey'->>'orderLineIdentity' LIKE '%"${orderNumber}"%')`;
+        await inStock(
+          `UPDATE event_store_events SET payload=payload-'channelSale' WHERE event_type='inventory.item.adjusted'
+            AND payload->'channelSale'->>'saleId'=${saleOf("w-unnamed")}`,
+        );
+        await admit(
+          "w",
+          cancels("w-two", []),
+          cancels("w-none", [line("103")]),
+          cancels("w-unnamed"),
+          cancels("w-part", [line("101"), line("109")]),
+        );
+        await again("w-cancelled");
+        note("w-reads", await said("w"), await issues("w"));
+        // The same cancellation read again says nothing new, and the line that waited is sold and given back.
+        await admit("w", cancels("w-two", [line("101"), line("102", 2)], "pull-again"));
+        await linked("w", "109", "item-w");
+        await again("w-again");
+        // A stop between Inventory and Channels only tells it again.
+        await admit("w", order("w-overtaken"), cancels("w-overtaken"));
+        await halted(["channels", "channel_order_lines", "NEW.connection_id='w'"], () => again("w-overtaken"));
+        await again("w-overtaken-mended");
+        await admit("w", order("w-refused"));
+        await again("w-refused-sold");
+        await admit("w", cancels("w-refused"));
+        const telling = "NEW.event_type='inventory.external-channel-sale.cancelled'";
+        await halted(["stock", "event_store_events", telling], () => again("w-refused"));
+        note(
+          "w-refused-reads",
+          (await said("w"))
+            .split("; ")
+            .filter((read) => read.startsWith("w-refused"))
+            .join("; "),
+        );
+        await again("w-refused-mended");
+        // Another try that was first ends it for this one.
+        await admit("w", order("w-raced"));
+        await again("w-raced-sold");
+        await admit("w", cancels("w-raced"));
+        await comeDue();
+        const first = (side: Side) => async (rival: PgQueryable) => {
+          const [sale] = await all(rival, `SELECT ${saleOf("w-raced")} AS id`);
+          await createPostgresEventStore({ pool: side.stock }).appendToStreamInTransaction(rival, {
+            streamId: String(sale!.id).replace("-sale-v1-", "-sale-cancellation-v1-"),
+            expectedVersion: "no_stream",
+            context: {
+              tenantId: sellerInventoryTenantId,
+              audit: { performedByUserId: "usr_channels_worker", forAccountId: "account-1" },
+            } as EventStoreContext,
+            events: [
+              { eventType: "inventory.external-channel-sale.cancelled", payload: { inventoryItemId: "item-w" } },
+            ],
+          });
+        };
+        const nothing = () => Promise.resolve();
+        note(
+          "w-raced",
+          await against(native, first(native), () => probe(), nothing),
+          await against(inc, first(inc), () => ts(), nothing),
+          await moved(),
+        );
+        await parity();
+        await retired("w");
+        console.info("w: cancelled orders");
+
         // A host given its wake context names each commit. Inventory's are the incumbent's, which
         // notifies nobody of Channels' because the wake registry has not enabled it.
         const queued = (from: number, to: number) =>
@@ -1664,6 +1760,13 @@ it.skipIf(!config)(
         const of = (context: string) => (wake: (typeof woke)[number]) => wake.payload.sourceContextName === context;
         expect(woke.filter(of("inventory"))).toEqual(theirs.filter(of("inventory")));
         expect(theirs.filter(of("channels"))).toEqual([]);
+        await parity();
+        await admit("q", cancels("q-woke"));
+        await comeDue();
+        const told = await probe({ wakes: true });
+        const wokeAgain = (await drainWakes()) as typeof woke;
+        note("q-cancelled", told, named(wokeAgain), await ts(), await moved());
+        expect(wokeAgain).toEqual(await drainWakes());
         await parity();
         await retired("q");
         console.info("q: commit wakes");
@@ -1837,14 +1940,14 @@ const RECEIPTS: readonly string[] = [
   "e-moved=ran 1 1 2 | processed 2 | ",
   "e-tampered=ran 1 1 3 | processed 3 | ",
   "e-refused=e-lost completed: 101 sale; e-moved gap: 101 gap tcgplayer-order-recording-refused; e-price completed: 101 sale; e-price gap: 101 gap tcgplayer-order-recording-refused; e-tampered gap: 101 gap tcgplayer-order-recording-refused | e-moved tcgplayer-order-recording-refused open; e-price tcgplayer-order-recording-refused open; e-tampered tcgplayer-order-recording-refused open",
-  "e2-numbers=ran 1 1 4 | processed 4 | item-e3 -2, e2-changed sold 2 of 2 101, item-e3 -1, e2-cancelled sold 1 of 1 101",
+  "e2-numbers=ran 1 1 4 | processed 4 | item-e3 -2, e2-changed sold 2 of 2 101, item-e3 -1, e2-cancelled sold 1 of 1 101, item-e3 given back",
   "e2-reads=e2-cancelled completed: 101 sale; e2-cancelled completed: order sale tcgplayer-order-cancelled, 101 sale; e2-changed completed: 101 sale; e2-changed gap: 101 gap tcgplayer-order-recording-refused | e2-cancelled tcgplayer-order-cancelled open; e2-changed tcgplayer-order-recording-refused open",
   "e3-many=ran 1 1 1 | processed 1 | ",
   "e3-reads=e3-many completed to e3-many completed, 1001 reads | ",
   "f-first=ran 1 1 13 | processed 13 | item-f -1, f-both sold 1 of 1 101, item-f -1, f-sale sold 1 of 1 101, item-f -1, f-off sold 1 of 1 101, item-f -2, f-twice sold 2 of 2 101, item-f -1, f-two sold 1 of 1 101, item-f -1, f-two sold 1 of 1 102, item-f -1, f-more sold 1 of 1 101, item-f -1, f-cancelled sold 1 of 1 101, item-f -3, f-repeated sold 3 of 3 101",
   "f-reads=f-both completed: 101 sale; f-both completed: 101 sale; f-cancelled completed: 101 sale; f-gone completed; f-gone completed; f-interval completed: order sale tcgplayer-order-in-snapshot-interval; f-more completed: 101 sale; f-off completed: 101 sale; f-repeated gap: 101 sale, 102 gap tcgplayer-order-identity-ambiguous, 102 gap tcgplayer-order-identity-ambiguous; f-sale completed: 101 sale; f-twice completed; f-twice completed: 101 sale; f-two completed: 101 sale, 102 sale",
   "f-issues=f-interval tcgplayer-order-in-snapshot-interval open; f-repeated tcgplayer-order-identity-ambiguous open",
-  "f-reread=ran 1 1 5 | processed 5 | ",
+  "f-reread=ran 1 1 5 | processed 5 | item-f given back",
   "f-later=f-both completed: 101 sale; f-both completed: 101 sale; f-cancelled completed: 101 sale; f-cancelled completed: order sale tcgplayer-order-cancelled, 101 sale; f-gone completed; f-gone completed; f-interval completed: order sale tcgplayer-order-in-snapshot-interval; f-more completed: 101 sale; f-more gap: order gap tcgplayer-order-recording-refused, 101 sale, 102 gap tcgplayer-order-recording-refused; f-off completed: 101 sale; f-repeated gap: 101 sale, 102 gap tcgplayer-order-identity-ambiguous, 102 gap tcgplayer-order-identity-ambiguous; f-sale completed: 101 sale; f-sale gap: order gap tcgplayer-order-recording-refused, 101 gap tcgplayer-order-recording-refused; f-twice completed; f-twice completed: 101 sale; f-two completed: 101 sale, 102 sale; f-two gap: order gap tcgplayer-order-recording-refused, 101 sale",
   "f-later-issues=f-cancelled tcgplayer-order-cancelled open; f-interval tcgplayer-order-in-snapshot-interval open; f-more tcgplayer-order-recording-refused open; f-repeated tcgplayer-order-identity-ambiguous open; f-sale tcgplayer-order-recording-refused open; f-two tcgplayer-order-recording-refused open",
   "f-off=ran 1 1 5 | processed 5 | ",
@@ -1856,13 +1959,13 @@ const RECEIPTS: readonly string[] = [
   "g-issues=g-asked tcgplayer-order-in-snapshot-interval open; g-late tcgplayer-order-unmapped open; g-left tcgplayer-order-in-snapshot-interval open; g-unmapped tcgplayer-order-unmapped open",
   "g-answered=ran 1 1 3 | processed 3 | item-g -1, g-late sold 1 of 1 302, item-g -1, g-asked sold 1 of 1 101",
   "g-reads=g-asked completed: 101 sale; g-late completed: 302 sale backdated-sale; g-left completed: order sale tcgplayer-order-in-snapshot-interval; g-unmapped completed | g-asked tcgplayer-order-in-snapshot-interval resolved record; g-late backdated-sale open; g-late tcgplayer-order-unmapped resolved; g-left tcgplayer-order-in-snapshot-interval resolved handled; g-unmapped tcgplayer-order-unmapped resolved handled",
-  "g-reread=ran 1 1 3 | processed 3 | ",
+  "g-reread=ran 1 1 3 | processed 3 | item-g given back",
   "g-later=g-asked completed: 101 sale; g-asked completed: order sale tcgplayer-order-cancelled, 101 sale; g-late completed: 302 sale backdated-sale; g-late completed: 302 sale backdated-sale; g-left completed: order sale tcgplayer-order-in-snapshot-interval; g-left completed: order sale tcgplayer-order-cancelled; g-unmapped completed | g-asked tcgplayer-order-cancelled open; g-asked tcgplayer-order-in-snapshot-interval resolved record; g-late backdated-sale resolved handled; g-late tcgplayer-order-unmapped resolved; g-left tcgplayer-order-cancelled open; g-left tcgplayer-order-in-snapshot-interval resolved handled; g-unmapped tcgplayer-order-unmapped resolved handled",
   "h-first=ran 1 1 7 | processed 7 | item-h5 -1, h-added sold 1 of 1 105, item-h5 -2, h-part sold 2 of 2 105",
   "h-reads=h-added completed: 105 sale; h-corrected completed: order sale tcgplayer-order-in-snapshot-interval; h-counted completed; h-part completed: 105 sale; h-replaced completed; h-unseen gap: 102 gap; h-unsure completed: order sale tcgplayer-order-in-snapshot-interval | h-corrected tcgplayer-order-in-snapshot-interval open; h-unsure tcgplayer-order-in-snapshot-interval open",
   "h-later=ran 1 1 2 | processed 2 | item-h1 -1, h-unsure sold 1 of 1 101, item-h2 -1, h-unseen sold 1 of 1 102",
   "h-settled=h-added completed: 105 sale; h-corrected completed: order sale tcgplayer-order-in-snapshot-interval; h-counted completed; h-part completed: 105 sale; h-replaced completed; h-unseen completed: 102 sale; h-unsure completed: 101 sale | h-corrected tcgplayer-order-in-snapshot-interval resolved handled; h-unsure tcgplayer-order-in-snapshot-interval resolved record",
-  "i-first=ran 1 1 24 | processed 24 | item-i -1, i-complete-1 sold 1 of 1 101, item-i -1, i-missing-1 sold 1 of 1 101, item-i -1, i-drift-1 sold 1 of 1 101, item-i -1, i-drift-2 sold 1 of 1 101, item-i -1, i-no-page-1 sold 1 of 1 101, item-i -1, i-short-page-1 sold 1 of 1 101, item-i -1, i-failed-1 sold 1 of 1 101, item-i -1, i-conflict-1 sold 1 of 1 101, item-i -1, i-repeated-1 sold 1 of 1 101, item-i -1, i-alone-1 sold 1 of 1 101",
+  "i-first=ran 1 1 24 | processed 24 | item-i -1, i-complete-1 sold 1 of 1 101, item-i -1, i-missing-1 sold 1 of 1 101, item-i -1, i-drift-1 sold 1 of 1 101, item-i -1, i-drift-2 sold 1 of 1 101, item-i -1, i-no-page-1 sold 1 of 1 101, item-i -1, i-short-page-1 sold 1 of 1 101, item-i -1, i-failed-1 sold 1 of 1 101, item-i -1, i-conflict-1 sold 1 of 1 101, item-i -1, i-repeated-1 sold 1 of 1 101, item-i given back, item-i -1, i-alone-1 sold 1 of 1 101",
   "i-pulls=i-alone unknown summary-missing 1/1/1/0; i-complete complete 1/1/1/0; i-conflict unknown summary-conflict 1/1/1/0; i-drift unknown pagination-drift 2/2/2/0; i-empty complete 0/0/0/0; i-failed unknown request-failed 1/1/1/0; i-later unknown detail-missing 0/0/0/0; i-missing unknown detail-missing 1/1/1/0; i-no-page unknown missing-page 1/1/1/0; i-repeated unknown order-repeated 1/2/2/0; i-short-page unknown missing-page 1/1/1/0; i-waits unknown interpretation-pending 1/1/0/1",
   "i-more=ran 1 1 4 | processed 4 | item-i -1, i-later-1 sold 1 of 1 101, item-i -1, i-complete-2 sold 1 of 1 101, item-i -1, i-missing-2 sold 1 of 1 101, item-i -1, i-waits-1 sold 1 of 1 109",
   "i-more-pulls=i-alone unknown summary-missing 1/1/1/0; i-complete complete 1/1/1/0; i-conflict unknown summary-conflict 1/1/1/0; i-drift unknown pagination-drift 2/2/2/0; i-empty complete 0/0/0/0; i-failed unknown request-failed 1/1/1/0; i-later complete 1/1/1/0; i-missing complete 2/2/2/0; i-no-page unknown missing-page 1/1/1/0; i-repeated unknown order-repeated 1/2/2/0; i-short-page unknown missing-page 1/1/1/0; i-waits complete 1/1/1/0",
@@ -1916,7 +2019,7 @@ const RECEIPTS: readonly string[] = [
   "p-reads=p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending",
   "p-again=ran 2 1 1, p-stuck=record-refused | failed: Inventory stock history is unavailable; reconciliation is required. | item-p-good -1, p-next sold 1 of 1 102",
   "p-waits=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck processing began 1; p-stuck pending; p-stuck pending",
-  "p-mended=ran 2 2 3 | processed 3 | item-p -1, p-stuck sold 1 of 1 101",
+  "p-mended=ran 2 2 3 | processed 3 | item-p -1, p-stuck sold 1 of 1 101, item-p given back",
   "p-later=p-next completed: 102 sale; p-sold completed: 102 sale; p-stuck completed: 101 sale; p-stuck completed: order sale tcgplayer-order-cancelled, 101 sale; p-stuck completed: order sale tcgplayer-order-cancelled, 101 sale | p-stuck tcgplayer-order-cancelled open",
   "p-five=ran 1 0 0, p-five-1=record-refused and 4 more | failed: Inventory stock history is unavailable; reconciliation is required. | ",
   "p-five-reads=p-five-1 processing began 1; p-five-2 processing began 1; p-five-3 processing began 1; p-five-4 processing began 1; p-five-5 processing began 1; p-five-6 pending; p-last pending",

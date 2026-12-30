@@ -26,9 +26,11 @@ open while eBay is asked.
 3. Orders: one seller after another. A seller is claimed for three minutes and a stretch of up
    to two days of orders is read. Each sale of stock managed here is recorded by
    `chase-sets-inventory-channel-sale-recorder`, with the listing it was sold from where that
-   is still known. Once every sale up to now is known, the
-   orders eBay still waits for are read, and those that can be prepared here are handed to
-   Fulfillment.
+   is still known. After them, the same crate tells Inventory of up to 500 recorded sales
+   that eBay cancelled since, so the listing gets its units back. A line that is cancelled
+   when it is first read was never recorded, and is not told of. Once every sale up to now is
+   known, the orders eBay still waits for are read, and those that can be prepared here are
+   handed to Fulfillment.
 
 The result counts the sellers, shipments and listings taken up (`due`), those that did not
 fail (`ran`) and those that came to something (`acted`). A pass in which one failed is not
@@ -38,6 +40,8 @@ recorded as completed. The others still have their turn.
 
 - That a sale is about to be recorded is stored before Inventory is asked, and Inventory keeps
   one sale per key. The next pass asks again and gets the sale Inventory has.
+- Inventory is told of a cancelled sale before the line says so, and keeps one cancellation for
+  a sale. The next pass tells it again and nothing changes.
 - eBay may have taken a shipment whose answer was lost. The next claim finds its tracking
   number there and does not tell eBay again.
 - Sending a listing again and letting its lane go are two transactions. After the first, the
@@ -49,8 +53,8 @@ recorded as completed. The others still have their turn.
 ## What it decides
 
 - A pass ends by 60 seconds. New work begins until 25 seconds, the list of open orders until
-  35, what eBay is asked ends by 45 and sales are begun until 50. A seller whose sales were
-  cut off by time is due again at once.
+  35, what eBay is asked ends by 45 and sales are begun, or told of as cancelled, until 50. A
+  seller whose sales were cut off by time is due again at once.
 - So a stretch of a seller's orders has between 20 and 45 seconds to be read, where the
   incumbent allows 90. One that takes longer is `unavailable`, and is read again after a
   longer wait each time.

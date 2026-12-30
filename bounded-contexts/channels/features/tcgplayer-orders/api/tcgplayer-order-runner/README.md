@@ -31,6 +31,11 @@ summaries are interpreted one at a time:
   with the same sale, and Inventory returns the one it has.
 - `chase-sets-inventory-channel-sale-recorder` takes the units out of stock, and the
   sale is remembered here.
+- The first read that says TCGplayer cancelled the order has the same crate tell Inventory
+  of every sale any read of it began, before the read is settled. A sale that is finished
+  after such a read arrived is told of right after it is made, before it is remembered here.
+  Inventory keeps one cancellation for a sale, so a stop in between only repeats it. The
+  listing gets its units back from that event. Stock does not.
 - What the order says in the end, the seller's open questions about it and the
   state of its pull commit together.
 
@@ -77,7 +82,8 @@ and Marketplace's. The parity spec grants exactly these:
 
 ## Differences from the incumbent
 
-- A pass starts no connection or order after 20 seconds and no sale after 40, and
+- A pass starts no connection or order after 20 seconds and no sale after 40, tells
+  Inventory of no sale that was cancelled before after 40 either, and
   is stopped at 60. An order it had no time for stays `processing`, and the next
   pass goes on with it. A statement ends after five seconds. The incumbent has no
   such limits.

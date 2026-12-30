@@ -12,6 +12,20 @@ pub fn identity(line: &Line<'_>) -> String {
     js::stringify(&json!([line.product, line.sku]))
 }
 
+/// `tcgplayerSaleKey`: what Inventory records the line's sale under, once.
+pub fn key(account: &str, connection: &str, order: &str, product: &str, sku: &str) -> Value {
+    let mut line = observation::Line {
+        product,
+        sku,
+        identity: "",
+        quantity: &Value::Null,
+        unit_price: "",
+    };
+    let identity = observation::line_identity(order, &line);
+    line.identity = &identity;
+    observation::sale_key(account, connection, &line)
+}
+
 /// A sale as its line describes it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sale<'v> {
@@ -19,7 +33,6 @@ pub struct Sale<'v> {
     pub sku: &'v str,
     /// When it was made, in milliseconds.
     pub sold: i64,
-    /// `tcgplayerSaleKey`: what Inventory records it under, once.
     pub key: Value,
     /// `channelSaleFingerprint` of the key.
     pub fingerprint: String,
@@ -39,16 +52,14 @@ impl<'v> Sale<'v> {
     ) -> Option<Self> {
         let (product, sku) = (line.product?, line.sku?);
         let quantity = Value::from(line.quantity);
-        let mut read = observation::Line {
+        let read = observation::Line {
             product,
             sku,
             identity: "",
             quantity: &quantity,
             unit_price: line.unit_price,
         };
-        let identity = observation::line_identity(order.number, &read);
-        read.identity = &identity;
-        let key = observation::sale_key(account, connection, &read);
+        let key = key(account, connection, order.number, product, sku);
         Some(Self {
             line,
             sku,

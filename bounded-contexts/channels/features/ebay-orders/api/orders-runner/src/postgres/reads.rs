@@ -11,7 +11,7 @@ use crate::{
 use chase_sets_channels_ebay::Environment;
 use chase_sets_channels_observation_retry_runner::postgres::{Scope, reconcile_attention};
 use chase_sets_inventory_channel_sale_recorder::{
-    Command,
+    Cancellation, Command,
     postgres::{Outcome, Stop},
 };
 use chase_sets_projection_runner::{
@@ -55,7 +55,9 @@ pub(crate) const STORE: &str = "INSERT INTO channels_ebay_order_lines
           state,detail,cancelled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          ON CONFLICT(connection_id,order_id,line_item_id) DO UPDATE SET variation=EXCLUDED.variation,
          quantity=EXCLUDED.quantity,unit_price_amount=EXCLUDED.unit_price_amount,state=EXCLUDED.state,detail=EXCLUDED.detail,
-         cancelled=EXCLUDED.cancelled,checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END";
+         cancelled=EXCLUDED.cancelled,
+         cancellation_untold=channels_ebay_order_lines.cancellation_untold OR (EXCLUDED.cancelled AND NOT channels_ebay_order_lines.cancelled),
+         checked_at=CASE WHEN $13 THEN channels_ebay_order_lines.checked_at END";
 pub(crate) const TOTALS: &str = "UPDATE channels_ebay_order_lines line SET order_totals=read.value
      FROM jsonb_each($2::text::jsonb) read WHERE line.connection_id=$1 AND line.order_id=read.key
        AND line.order_totals IS DISTINCT FROM read.value";
@@ -73,6 +75,12 @@ pub(crate) const UNRECORDED: &str = r#"SELECT line.order_id AS "orderId",line.li
      ORDER BY line.state='unmapped' AND (connection.bindings @>
          jsonb_build_array(jsonb_build_object('storageLocationId',item.storage_location_id))) IS NOT TRUE,
        line.sold_at,line.order_id,line.line_item_id LIMIT 500"#;
+/// Recorded sales eBay cancelled that Inventory has not heard of. A line cancelled while its
+/// sale is still to be recorded waits for it.
+pub(crate) const UNTOLD: &str = r#"SELECT order_id AS "orderId",line_item_id AS "lineItemId" FROM channels_ebay_order_lines
+     WHERE connection_id=$1 AND cancellation_untold AND state='recorded' ORDER BY sold_at,order_id,line_item_id LIMIT 500"#;
+pub(crate) const TOLD: &str = "UPDATE channels_ebay_order_lines SET cancellation_untold=false
+     WHERE connection_id=$1 AND order_id=$2 AND line_item_id=$3";
 pub(crate) const TARGET: &str = "SELECT connection.account_id AS connection_account_id,connection.bindings,item.account_id AS item_account_id,
             item.storage_location_id
      FROM channel_connections AS connection
@@ -438,7 +446,7 @@ struct Sale {
     listing: Option<String>,
 }
 
-/// What came of the sales Inventory still had to record.
+/// What came of the sales Inventory still had to record or to hear were cancelled.
 struct Sales {
     /// Why the first that failed did.
     failed: Option<Stop>,
@@ -446,8 +454,22 @@ struct Sales {
     cut: bool,
 }
 
-/// Records what is outstanding, the oldest first. One sale that fails never holds back the
-/// others, but one that finds its claim or the pass at an end does.
+impl Sales {
+    /// Keeps how one sale went. One that fails never holds back the others, but one that finds
+    /// its claim or the pass at an end does.
+    fn came(&mut self, pass: &Pass<'_, '_>, result: Result<(), Stop>) -> Result<(), Stop> {
+        match result {
+            Err(stop) if pass.ended() || stop == LOST => return Err(stop),
+            Err(stop) => {
+                self.failed.get_or_insert(stop);
+            }
+            Ok(()) => {}
+        }
+        Ok(())
+    }
+}
+
+/// Records what is outstanding, then tells of what was cancelled since, each the oldest first.
 async fn record_sales(pass: &Pass<'_, '_>, job: &Job) -> Result<Sales, Stop> {
     let outstanding = pass
         .on(async |handler: &mut Handler<'_>| unrecorded(handler, &job.connection).await)
@@ -459,16 +481,42 @@ async fn record_sales(pass: &Pass<'_, '_>, job: &Job) -> Result<Sales, Stop> {
     for sale in &outstanding {
         if !pass.within(RECORDED) {
             sales.cut = true;
+            return Ok(sales);
+        }
+        sales.came(pass, record(pass, job, sale).await)?;
+    }
+    let cancelled = pass
+        .on(async |handler: &mut Handler<'_>| untold(handler, &job.connection).await)
+        .await?;
+    for line in &cancelled {
+        if !pass.within(RECORDED) {
+            sales.cut = true;
             break;
         }
-        if let Err(stop) = record(pass, job, sale).await {
-            if pass.ended() || stop == LOST {
-                return Err(stop);
-            }
-            sales.failed.get_or_insert(stop);
-        }
+        sales.came(pass, cancel(pass, job, line).await)?;
     }
     Ok(sales)
+}
+
+/// The order and the line of each sale that was cancelled.
+async fn untold(handler: &Handler<'_>, connection: &str) -> Result<Vec<[String; 2]>, Stop> {
+    let rows = handler.rows(UNTOLD, &[&connection]).await?;
+    let line = |row| Ok([column(row, 0)?, column(row, 1)?]);
+    rows.iter().map(line).collect()
+}
+
+/// Tells Inventory of one cancelled sale, under the key it was recorded with. Inventory keeps
+/// one cancellation for a sale, so a stop before the line is settled only repeats it.
+async fn cancel(pass: &Pass<'_, '_>, job: &Job, [order, item]: &[String; 2]) -> Result<(), Stop> {
+    let key = sale_key(pass.ebay.environment(), &job.binding, order, item);
+    let cancellation = Cancellation::read(&job.account, key).ok_or(UNSOUND)?;
+    pass.cancel(&cancellation).await?;
+    pass.on(async |handler: &mut Handler<'_>| {
+        hold(handler, job).await?;
+        handler.run(TOLD, &[&job.connection, order, item]).await?;
+        Ok(())
+    })
+    .await
 }
 
 async fn unrecorded(handler: &Handler<'_>, connection: &str) -> Result<Vec<Sale>, Stop> {

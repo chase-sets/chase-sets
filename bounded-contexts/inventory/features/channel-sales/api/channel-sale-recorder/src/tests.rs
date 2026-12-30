@@ -277,7 +277,7 @@ fn a_sale_takes_what_the_holds_leave_and_names_the_orders_they_protect() {
 #[cfg(feature = "native-postgres")]
 #[test]
 fn a_sale_is_written_for_the_sellers_account_in_the_tenant_of_their_stock() {
-    let context = crate::postgres::acting(&command(json!({ "accountId": "acc_7" })));
+    let context = crate::postgres::acting("acc_7");
     let audit = &context.audit;
     let said = [
         &audit.tenant_id,
@@ -437,6 +437,69 @@ fn a_stored_sale_is_only_its_own_commands() {
     }
 }
 
+/// The stream's name is the incumbent's own for the same key, and the payload is the
+/// one it stores.
+#[test]
+fn a_cancellation_names_the_sale_its_stock_change_and_its_listing() {
+    let sold = command(json!({ "listingId": "lst_1" }));
+    let key = sold.given["saleKey"].clone();
+    let cancelled = Cancellation::read("acc_1", key.clone()).unwrap();
+    assert_eq!(cancelled.sale(), sold.stream());
+    assert_eq!(
+        cancelled.stream(),
+        "inventory.external-channel-sale-cancellation-v1-HkTU-8NT0WxrngOrUlsxVZBBPm3_FxcSaQA7vgDa2Wo"
+    );
+    assert_eq!(
+        cancelled.event("itm_1", "lst_1", ("evt_1", "9007199254740993")),
+        (
+            CANCELLED,
+            json!({
+                "eventVersion": 1, "saleId": sold.stream(), "accountId": "acc_1",
+                "inventoryItemId": "itm_1", "listingId": "lst_1",
+                "stockChange": { "eventId": "evt_1", "globalPosition": "9007199254740993" },
+            })
+        )
+    );
+    let mut other = key.clone();
+    other["version"] = "v2".into();
+    assert!(Cancellation::read("acc_1", other).is_none());
+    assert!(Cancellation::read(" acc_1", key).is_none());
+}
+
+#[test]
+fn a_cancellation_gives_back_only_what_its_own_accounts_sale_took() {
+    let sold = command(json!({}));
+    let key = sold.given["saleKey"].clone();
+    let stored = |sale: &Value| Fact {
+        id: "evt_2".into(),
+        stream: sold.stream(),
+        version: 1,
+        position: 1,
+        kind: RECORDED.into(),
+        payload: sold.event(sale),
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
+    };
+    let of = |account: &str| Cancellation::read(account, key.clone()).unwrap();
+    let whole = stored(&sold.sale("evt_2", AT, 3, Some("evt_1"), &[]));
+    let taken = Ok(Some(("itm_1".to_owned(), "evt_1".to_owned())));
+    assert_eq!(of("acc_1").taken(std::slice::from_ref(&whole)), taken);
+    // As the incumbent, it reads the first event and no other.
+    assert_eq!(of("acc_1").taken(&[whole.clone(), whole.clone()]), taken);
+    let none = stored(&sold.sale("evt_2", AT, 0, None, &[]));
+    assert_eq!(of("acc_1").taken(&[none]), Ok(None));
+    assert_eq!(of("acc_1").taken(&[]), Ok(None));
+    assert_eq!(of("acc_2").taken(std::slice::from_ref(&whole)), Err(()));
+    let mut odd = whole.clone();
+    odd.payload["eventVersion"] = json!(2);
+    assert_eq!(of("acc_1").taken(&[odd]), Err(()));
+    let mut elsewhere = whole;
+    elsewhere.stream = "inventory.external-channel-sale-v1-other".into();
+    assert_eq!(of("acc_1").taken(&[elsewhere]), Err(()));
+}
+
+const CANCELLATION: &str = include_str!("../../cancellation.ts");
 const OWNER_STREAMS: &str = include_str!(
     "../../../../../../../infrastructure/event-core-postgres/owner-stream-reservation.ts"
 );
@@ -447,8 +510,9 @@ const STOCK_COUNT: &str = include_str!("../../../read-model/stock-count.ts");
 #[cfg(feature = "native-postgres")]
 #[test]
 fn the_statements_are_the_incumbents() {
-    use crate::postgres::{APPLIED, COUNT, RESOURCE_LOCK};
+    use crate::postgres::{APPLIED, CHANGE, COUNT, RESOURCE_LOCK};
     let plain = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(plain(CANCELLATION).contains(&plain(CHANGE)));
     for sql in [RESOURCE_LOCK, APPLIED] {
         assert!(plain(OWNER_STREAMS).contains(&plain(sql)), "{sql}");
     }
@@ -492,6 +556,11 @@ fn the_decisions_are_the_incumbents() {
             "runtime.ts",
             runtime,
             "aca3aa990c8d098526b88609bd126ba5ce4cc672cb42c606e7dfece78e543556",
+        ),
+        (
+            "cancellation.ts",
+            CANCELLATION,
+            "90fe958220f3b4a35b9abf6907385e40e1108ea2e64dee2395414c8998660f83",
         ),
         (
             "validation.ts",

@@ -7,7 +7,7 @@ use chase_sets_channels_ebay::{
     postgres::{CHANNELS, grant},
 };
 use chase_sets_inventory_channel_sale_recorder::{
-    Command,
+    Cancellation, Command,
     postgres::{self as inventory, Outcome, Stop},
 };
 use chase_sets_projection_runner::postgres::{
@@ -178,12 +178,25 @@ impl Pass<'_, '_> {
 
     /// Has Inventory record a sale, in its own database.
     async fn record(&self, command: &Command) -> Result<Outcome, Stop> {
+        self.told(async |steps: &mut Steps<'_>| inventory::record(steps, command).await)
+            .await
+    }
+
+    /// Tells Inventory that eBay cancelled a sale.
+    async fn cancel(&self, cancellation: &Cancellation) -> Result<(), Stop> {
+        self.told(async |steps: &mut Steps<'_>| inventory::cancel(steps, cancellation).await)
+            .await
+    }
+
+    async fn told<T>(
+        &self,
+        work: impl AsyncFnOnce(&mut Steps<'_>) -> Result<T, Stop>,
+    ) -> Result<T, Stop> {
         let mut steps = self.steps.lock().await;
         if let Some(error) = self.ended.get() {
             return Err(error.into());
         }
-        let recorded = inventory::record(&mut steps, command).await;
-        recorded.map_err(|stop| match stop {
+        work(&mut steps).await.map_err(|stop| match stop {
             Stop::Failed(error) => self.end(error),
             refused => refused,
         })

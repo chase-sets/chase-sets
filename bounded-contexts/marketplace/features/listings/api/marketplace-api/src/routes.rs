@@ -259,7 +259,7 @@ pub static CONTEXT: Context = Context {
             "marketplace-listing-stock-reaction": "inventory" "v1", "marketplace" "v1";
             "marketplace-seller-metrics-shipment-source-projection": "fulfillment" "v1";
             "marketplace-seller-metrics-support-source-projection": "platform-operations" "v2";
-            "marketplace-channel-sale-quantity-reaction": "inventory" "v1";
+            "marketplace-channel-sale-quantity-reaction": "inventory" "v2";
             "marketplace.buyer-payment-instrument-projection": "payments" "v1";
             "marketplace.offer-payment-authorization-projection": "marketplace" "v1";
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";

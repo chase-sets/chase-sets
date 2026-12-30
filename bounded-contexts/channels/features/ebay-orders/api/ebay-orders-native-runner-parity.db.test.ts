@@ -446,7 +446,9 @@ async function kept(side: Side) {
       const left = (decided[String(name)] ?? []).map((column) => "'" + column + "'").join();
       // The incumbent claims a sale's journal row before it knows that the sale commits.
       const only = name === "inventory_item_adjustment_idempotency" ? " WHERE status='completed'" : "";
-      return `SELECT '${String(name)}' AS name,(to_jsonb(t)-ARRAY[${left}]::text[])::text AS row FROM "${String(name)}" t${only}`;
+      // A cancellation names the position of its own store's stock change, which is looked at on its own.
+      const own = name === "event_store_events" ? " #- '{payload,stockChange,globalPosition}'" : "";
+      return `SELECT '${String(name)}' AS name,((to_jsonb(t)-ARRAY[${left}]::text[])${own})::text AS row FROM "${String(name)}" t${only}`;
     });
     for (const { name, row } of await all(db, each.join(" UNION ALL ")))
       found.push([database, String(name), plain(String(row))].join(" "));
@@ -456,6 +458,14 @@ async function kept(side: Side) {
   rows.sort(([a], [b]) =>
     a.plain === b.plain ? (String(a.times) < String(b.times) ? -1 : 1) : a.plain < b.plain ? -1 : 1,
   );
+  expect(
+    await all(
+      side.stock,
+      `SELECT told.stream_id FROM event_store_events told WHERE told.payload ? 'stockChange' AND NOT EXISTS (
+          SELECT FROM event_store_events change WHERE change.event_id=told.payload->'stockChange'->>'eventId'
+            AND change.global_position::text=told.payload->'stockChange'->>'globalPosition')`,
+    ),
+  ).toEqual([]);
   // One seller's sales reach Inventory one after another.
   const sales = await all(
     side.stock,
@@ -919,6 +929,8 @@ it.skipIf(!config)(
                     order + " sold " + appliedQuantity + " of " + says.requestedQuantity + " at " + says.unitPriceAmount
                   );
                 }
+                case "inventory.external-channel-sale.cancelled":
+                  return says.inventoryItemId + " given back";
                 case "channels.order-fulfillment-observation.accepted": {
                   const { externalOrderReference: order, productAmount, shippingAmount, shippingOption, label } = says;
                   return "accepted " + [order, productAmount + "+" + shippingAmount, shippingOption, label].join(" ");
@@ -2054,9 +2066,9 @@ it.skipIf(!config)(
         );
         await rest();
         // A write that its database refuses is made by a later pass, and nothing before it is done twice.
-        const refusing = async (db: PgQueryable, table: string, when: string) => {
+        const refusing = async (db: PgQueryable, table: string, when: string, event = "INSERT OR UPDATE") => {
           await db.query(`CREATE FUNCTION refuse_${table}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused by the fixture'; END $$;
-            CREATE TRIGGER refuse BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION refuse_${table}()`);
+            CREATE TRIGGER refuse BEFORE ${event} ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION refuse_${table}()`);
           return () => db.query(`DROP TRIGGER refuse ON ${table}; DROP FUNCTION refuse_${table}()`);
         };
         await connected("j-refused");
@@ -2077,12 +2089,51 @@ it.skipIf(!config)(
             await refusing(db, "channel_fulfillment_orders", "NEW.order_reference='j-kept'"),
           );
         await pass("j-refused", ["j-refused", "j-unkept"]);
-        for (const drop of allow) await drop();
+        for (const drop of allow.splice(0)) await drop();
         await later("j-refused", "j-unkept");
         await retold();
         await pass("j-allowed", ["j-refused", "j-unkept"]);
         await rest();
         console.info("j: changes in the middle");
+
+        // Inventory is told once of a recorded sale that eBay cancelled, so that the listing gets its units back. One
+        // whose sale still waits is told of after it, and one that cannot be told of holds back no other.
+        await connected("o");
+        await sells("o", { total: 20 });
+        await copy();
+        const cancelling = ["o-told", "o-late", "o-refused", "o-unsettled"];
+        const standing = [...cancelling, "o-stays"].map((order, n) => sold(order, 50 - n));
+        ebay.sells("o", ...standing);
+        for (const { stock } of sides)
+          allow.push(await refusing(stock, "event_store_events", "position('o-late' in NEW.payload::text)>0"));
+        await pass("o-sold", "o");
+        for (const drop of allow.splice(0)) await drop();
+        const taken = { cancelStatus: { cancelState: "CANCELED" } };
+        ebay.sells("o", ...changed(standing, ...cancelling.map((order, n) => sold(order, 50 - n, taken))));
+        const [refusedSale] = await all(
+          native.stock,
+          `SELECT stream_id AS id FROM event_store_events WHERE event_type='inventory.external-channel-sale.recorded'
+            AND payload->'saleKey'->>'orderLineIdentity' LIKE '%"o-refused"%'`,
+        );
+        for (const { stock, channels: db } of sides)
+          allow.push(
+            await refusing(stock, "event_store_events", `NEW.payload->>'saleId'='${String(refusedSale!.id)}'`),
+            await refusing(
+              db,
+              "channels_ebay_order_lines",
+              "NEW.order_id='o-unsettled' AND OLD.cancellation_untold AND NOT NEW.cancellation_untold",
+              "UPDATE",
+            ),
+          );
+        await later("o");
+        await pass("o-cancelled", "o");
+        for (const drop of allow.splice(0)) await drop();
+        await later("o");
+        await pass("o-mended", "o");
+        await later("o");
+        await pass("o-again", "o");
+        await rest();
+        console.info("o: cancelled sales");
 
         // A worker that dies, or loses its lease or a session, leaves nothing half done: the next one sells each piece of
         // stock once and tells eBay of each shipment once.
@@ -2356,7 +2407,7 @@ const RECEIPTS: readonly string[] = [
   "a-lapsed=ran 1 1 1 | interval completed | early created 0.1..0.0, early open | processed 1 | due in 5 min | early-1 recorded | early-1 ready accepted",
   "b-sold=ran 1 1 1 | interval completed | b created 0.1..0.0, b open | processed 1 | due in 5 min | b-asked in-check, b-asked-in-vain in-check, b-asked-too in-check, b-both b-both-1 recorded, b-both b-both-2 in-check, b-discount recorded, b-euros refused amount-unreadable, b-once recorded, b-short recorded, b-unnamed unmapped sku-missing | b-asked check-sale, b-asked-in-vain check-sale, b-asked-too check-sale, b-both check-sale, b-discount ready accepted, b-euros check-sale, b-once ready accepted, b-short ready accepted, b-unnamed check-sale | asks: b-asked ebay-order-in-check-interval, b-asked-in-vain ebay-order-in-check-interval, b-asked-too ebay-order-in-check-interval, b-both ebay-order-in-check-interval, b-euros ebay-order-recording-refused, b-unnamed channel-order-unmapped | item-b -1, b-once sold 1 of 1 at 15.00, item-b -1, b-both sold 1 of 1 at 4.00, item-b -1, b-discount sold 1 of 1 at 12.50, item-b2 -1, 2 short, b-short sold 1 of 3 at 3.33 | accepted b-discount 12.50+0.00 standard tracked, accepted b-once 15.00+0.00 standard tracked, accepted b-short 9.99+0.00 standard tracked",
   "b-answered=ran 1 1 1 | interval completed | processed 1 | due in 5 min | b-asked recorded, b-asked-in-vain refused amount-unreadable, b-asked-too in-check answered, b-both b-both-1 recorded, b-both b-both-2 in-check, b-discount recorded, b-euros refused amount-unreadable answered, b-once recorded, b-short recorded, b-unnamed unmapped sku-missing | b-asked check-sale, b-asked-in-vain check-sale, b-asked-too check-sale, b-both check-sale, b-discount ready accepted, b-euros check-sale, b-once ready accepted, b-short ready accepted, b-unnamed check-sale | asks: b-asked-in-vain ebay-order-recording-refused, b-both ebay-order-in-check-interval, b-unnamed channel-order-unmapped | item-b -1, b-asked sold 1 of 1 at 15.00",
-  "b-changed=ran 1 1 1 | interval completed | b created 0.1..0.0, b open | processed 1 | due in 5 min | b-asked recorded, b-asked-in-vain refused amount-unreadable, b-asked-too in-check answered, b-both b-both-1 recorded, b-both b-both-2 in-check, b-discount recorded refunded 500, b-euros refused amount-unreadable answered, b-once recorded quantity-changed, b-short recorded cancelled, b-unnamed recorded | b-asked ready accepted, b-asked-in-vain check-sale, b-asked-too on-ebay, b-both check-sale, b-discount ready accepted, b-euros on-ebay, b-once check-sale accepted, b-short closed cancelled accepted, b-unnamed ready accepted | asks: b-asked-in-vain ebay-order-recording-refused, b-both ebay-order-in-check-interval, b-once ebay-order-recording-refused, b-short ebay-order-cancelled | item-b -1, b-unnamed sold 1 of 1 at 15.00 | accepted b-asked 15.00+0.00 standard tracked, accepted b-unnamed 15.00+0.00 standard tracked, b-short cancelled",
+  "b-changed=ran 1 1 1 | interval completed | b created 0.1..0.0, b open | processed 1 | due in 5 min | b-asked recorded, b-asked-in-vain refused amount-unreadable, b-asked-too in-check answered, b-both b-both-1 recorded, b-both b-both-2 in-check, b-discount recorded refunded 500, b-euros refused amount-unreadable answered, b-once recorded quantity-changed, b-short recorded cancelled, b-unnamed recorded | b-asked ready accepted, b-asked-in-vain check-sale, b-asked-too on-ebay, b-both check-sale, b-discount ready accepted, b-euros on-ebay, b-once check-sale accepted, b-short closed cancelled accepted, b-unnamed ready accepted | asks: b-asked-in-vain ebay-order-recording-refused, b-both ebay-order-in-check-interval, b-once ebay-order-recording-refused, b-short ebay-order-cancelled | item-b -1, b-unnamed sold 1 of 1 at 15.00, item-b2 given back | accepted b-asked 15.00+0.00 standard tracked, accepted b-unnamed 15.00+0.00 standard tracked, b-short cancelled",
   "b-settled=ran 1 1 1 | interval completed | b created 0.1..0.0, b open | processed 1 | due in 5 min | b-asked recorded, b-asked-in-vain refused amount-unreadable, b-asked-too in-check answered, b-both b-both-1 recorded, b-both b-both-2 in-check, b-discount recorded refunded 500, b-euros refused amount-unreadable answered, b-once recorded quantity-changed answered, b-short recorded cancelled answered, b-unnamed recorded | b-asked ready accepted, b-asked-in-vain check-sale, b-asked-too on-ebay, b-both check-sale, b-discount ready accepted, b-euros on-ebay, b-once on-ebay accepted, b-short closed cancelled accepted, b-unnamed ready accepted | asks: b-asked-in-vain ebay-order-recording-refused, b-both ebay-order-in-check-interval",
   "b-listings=item-b from listing 123, item-b2 from listing 124",
   "b-unlinked=ran 1 1 0 | interval completed | stray created 0.1..0.0 | processed 1 | unread due in 1 min after 1 unavailable | b-unlinked unmapped link-not-found | asks: b-unlinked channel-order-unmapped",
@@ -2390,7 +2441,7 @@ const RECEIPTS: readonly string[] = [
   "e-keyless=ran 1 1 0 | interval completed | due in 1 min after 1 unavailable | e-1 recorded | e-1 ready accepted",
   "f-orders=ran 1 1 1 | interval completed | f created 0.1..0.0, f open | processed 1 | due in 5 min | f-abroad recorded, f-asked in-check, f-begun recorded, f-cancelling recorded, f-envelope recorded, f-fast recorded, f-mixed f-mixed-1 recorded, f-pair f-pair-1 recorded, f-pair f-pair-2 recorded, f-part recorded, f-pickup recorded, f-program recorded, f-refunded recorded refunded, f-supported recorded, f-two-places recorded, f-unpaid recorded, f-unplaced unmapped storage-location-not-bound, f-untitled recorded | f-abroad ready accepted, f-asked check-sale, f-begun on-ebay, f-cancelling cancel-requested, f-envelope ready accepted, f-fast ready accepted, f-mixed on-ebay, f-pair ready accepted, f-part ready accepted, f-pickup on-ebay, f-program ready accepted, f-refunded closed refunded, f-supported ready accepted, f-two-places on-ebay, f-unpaid waiting, f-unplaced check-sale, f-untitled waiting | asks: f-asked ebay-order-in-check-interval, f-refunded ebay-order-refunded, f-unplaced channel-order-unmapped | 32 events | accepted f-abroad 15.00+0.00 standard channel, accepted f-envelope 15.00+0.00 standard channel, accepted f-fast 15.00+0.00 expedited tracked, accepted f-pair 17.00+3.50 standard tracked, accepted f-part 15.00+0.00 standard tracked, accepted f-program 15.00+0.00 standard channel, accepted f-supported 15.00+0.00 standard channel",
   "f-again=ran 1 1 1 | interval completed | f created 0.1..0.0, f open | processed 1 | due in 5 min | f-abroad recorded, f-asked in-check, f-begun recorded, f-cancelling recorded, f-envelope recorded, f-fast recorded, f-mixed f-mixed-1 recorded, f-pair f-pair-1 recorded, f-pair f-pair-2 recorded, f-part recorded, f-pickup recorded, f-program recorded, f-refunded recorded refunded, f-supported recorded, f-two-places recorded, f-unpaid recorded, f-unplaced unmapped storage-location-not-bound, f-untitled recorded | f-abroad ready accepted, f-asked check-sale, f-begun on-ebay, f-cancelling cancel-requested, f-envelope ready accepted, f-fast ready accepted, f-mixed on-ebay, f-pair ready accepted, f-part ready accepted, f-pickup on-ebay, f-program ready accepted, f-refunded closed refunded, f-supported ready accepted, f-two-places on-ebay, f-unpaid waiting, f-unplaced check-sale, f-untitled waiting | asks: f-asked ebay-order-in-check-interval, f-refunded ebay-order-refunded, f-unplaced channel-order-unmapped",
-  "f-moved=ran 1 1 1 | interval completed | f created 0.1..0.0, f open | processed 1 | due in 5 min | f-abroad recorded cancelled, f-asked recorded, f-begun recorded, f-cancelling recorded, f-envelope recorded refunded, f-fast recorded cancelled, f-mixed f-mixed-1 recorded, f-pair f-pair-1 recorded, f-pair f-pair-2 recorded, f-pair recorded, f-part recorded, f-pickup recorded, f-program recorded, f-refunded recorded refunded, f-supported recorded, f-two-places recorded, f-unpaid recorded, f-unplaced recorded, f-untitled recorded | f-abroad closed cancelled accepted, f-asked ready accepted, f-begun on-ebay, f-cancelling ready accepted, f-envelope closed refunded accepted, f-fast closed cancelled accepted, f-mixed on-ebay, f-pair closed accepted, f-part ready accepted, f-pickup on-ebay, f-program ready accepted, f-refunded closed refunded, f-supported ready accepted, f-two-places on-ebay, f-unpaid ready accepted, f-unplaced ready accepted, f-untitled ready accepted | asks: f-abroad ebay-order-cancelled, f-envelope ebay-order-refunded, f-fast ebay-order-cancelled, f-refunded ebay-order-refunded | item-f -1, f-asked sold 1 of 1 at 15.00, item-f -1, f-pair sold 1 of 1 at 15.00, item-unplaced -1, f-unplaced sold 1 of 1 at 15.00 | accepted f-asked 15.00+0.00 standard tracked, accepted f-cancelling 15.00+0.00 standard tracked, accepted f-unpaid 15.00+0.00 standard tracked, accepted f-unplaced 15.00+0.00 standard tracked, accepted f-untitled 15.00+0.00 standard tracked, f-abroad cancelled, f-envelope refunded, f-fast cancelled",
+  "f-moved=ran 1 1 1 | interval completed | f created 0.1..0.0, f open | processed 1 | due in 5 min | f-abroad recorded cancelled, f-asked recorded, f-begun recorded, f-cancelling recorded, f-envelope recorded refunded, f-fast recorded cancelled, f-mixed f-mixed-1 recorded, f-pair f-pair-1 recorded, f-pair f-pair-2 recorded, f-pair recorded, f-part recorded, f-pickup recorded, f-program recorded, f-refunded recorded refunded, f-supported recorded, f-two-places recorded, f-unpaid recorded, f-unplaced recorded, f-untitled recorded | f-abroad closed cancelled accepted, f-asked ready accepted, f-begun on-ebay, f-cancelling ready accepted, f-envelope closed refunded accepted, f-fast closed cancelled accepted, f-mixed on-ebay, f-pair closed accepted, f-part ready accepted, f-pickup on-ebay, f-program ready accepted, f-refunded closed refunded, f-supported ready accepted, f-two-places on-ebay, f-unpaid ready accepted, f-unplaced ready accepted, f-untitled ready accepted | asks: f-abroad ebay-order-cancelled, f-envelope ebay-order-refunded, f-fast ebay-order-cancelled, f-refunded ebay-order-refunded | item-f -1, f-asked sold 1 of 1 at 15.00, item-f -1, f-pair sold 1 of 1 at 15.00, item-unplaced -1, f-unplaced sold 1 of 1 at 15.00, item-f given back, item-f given back | accepted f-asked 15.00+0.00 standard tracked, accepted f-cancelling 15.00+0.00 standard tracked, accepted f-unpaid 15.00+0.00 standard tracked, accepted f-unplaced 15.00+0.00 standard tracked, accepted f-untitled 15.00+0.00 standard tracked, f-abroad cancelled, f-envelope refunded, f-fast cancelled",
   "f-back=ran 1 1 1 | interval completed | f created 0.1..0.0, f open | processed 1 | due in 5 min | f-abroad recorded cancelled, f-asked recorded, f-begun recorded, f-cancelling recorded, f-envelope recorded quantity-changed, f-fast recorded cancelled, f-mixed f-mixed-1 recorded, f-pair f-pair-1 recorded, f-pair f-pair-2 recorded, f-pair recorded, f-part recorded, f-pickup recorded, f-program recorded, f-refunded recorded refunded, f-supported recorded, f-two-places recorded, f-unpaid recorded, f-unplaced recorded, f-untitled recorded | f-abroad closed cancelled accepted, f-asked ready accepted, f-begun on-ebay, f-cancelling ready accepted, f-envelope closed refunded accepted, f-fast closed cancelled accepted, f-mixed on-ebay, f-pair ready accepted, f-part ready accepted, f-pickup on-ebay, f-program ready accepted, f-refunded closed refunded, f-supported ready accepted, f-two-places on-ebay, f-unpaid ready accepted, f-unplaced ready accepted, f-untitled ready accepted | asks: f-abroad ebay-order-cancelled, f-envelope ebay-order-recording-refused, f-fast ebay-order-cancelled, f-refunded ebay-order-refunded",
   "f-paid=ran 3 3 3 | interval completed | r created 3.0..1.0, r created 2.0..0.0, r created 3.0..1.0, r changed 3.0..1.0 | processed 3 | due in 5 min | r-both recorded, r-card recorded, r-done recorded, r-left recorded, r-midway recorded, r-older recorded, r-pair r-pair-2 recorded, r-pair recorded, r-slow recorded, r-unsaid recorded, r-whole recorded | item-r -1, r-older sold 1 of 1 at 15.00, item-r -1, r-card sold 1 of 1 at 15.00, item-r -1, r-done sold 1 of 1 at 15.00, item-r -1, r-whole sold 1 of 1 at 15.00, item-r -1, r-left sold 1 of 1 at 15.00, item-r -1, r-pair sold 1 of 1 at 5.00, item-r -1, r-pair sold 1 of 1 at 15.00, item-r -1, r-both sold 1 of 1 at 15.00, item-r -1, r-unsaid sold 1 of 1 at 15.00, item-r -1, r-slow sold 1 of 1 at 15.00, item-r -1, r-midway sold 1 of 1 at 15.00",
   "f-refunds=ran 1 1 1 | interval completed | r created 1.0..0.0, r open | processed 1 | due in 5 min | r-both recorded refunded refunded 1500, r-card recorded refunded refunded 1500, r-done recorded refunded refunded 1500, r-first recorded refunded, r-left recorded refunded, r-midway recorded refunded refunded 1500, r-older recorded, r-pair r-pair-2 recorded refunded refunded 500, r-pair recorded refunded 500, r-slow recorded refunded 1500, r-unsaid recorded refunded refunded 1500, r-whole recorded refunded | r-both check-sale, r-card check-sale, r-done check-sale, r-first closed refunded, r-midway check-sale, r-older closed refunded, r-pair check-sale, r-slow ready accepted, r-unsaid check-sale, r-whole closed refunded | asks: r-both ebay-order-refunded, r-card ebay-order-refunded, r-done ebay-order-refunded, r-first ebay-order-refunded, r-left ebay-order-refunded, r-midway ebay-order-refunded, r-pair ebay-order-refunded, r-unsaid ebay-order-refunded, r-whole ebay-order-refunded | item-r -1, r-first sold 1 of 1 at 15.00 | accepted r-slow 15.00+0.00 standard tracked",
