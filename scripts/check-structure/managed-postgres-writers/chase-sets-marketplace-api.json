@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/marketplace/features/listings/api/marketplace-api",
   "holds": "The native Marketplace routes read a seller's listings, their terms, evidence and batches, the stock behind them, what a product is offered for, the offers of buyers with what each lets be done and pays with, the reviews of accounts, how reliably a seller ships, the stock not listed yet and the policies of evidence and of the listing gate. They store reviews with their updates, replies and reveals, and reports of reviews, each under the name its caller gave it.",
-  "manifest": "e94911870f81de1abdc26593d549095e1e26324f57767c62996d10d04130f292",
+  "manifest": "a8784713e62988062b652086f1c7d20effead58be339b8a1a4b56c4b1ac8ce16",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",

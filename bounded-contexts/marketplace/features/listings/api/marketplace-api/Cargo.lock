@@ -187,7 +187,6 @@ dependencies = [
  "chase-sets-marketplace-seller-metrics-runner",
  "chase-sets-projection-runner",
  "http",
- "serde",
  "serde_json",
  "sha2",
  "tokio",
