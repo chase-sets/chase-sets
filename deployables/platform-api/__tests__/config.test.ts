@@ -249,6 +249,7 @@ function resetConfigEnv() {
   delete process.env.CHASE_SETS_LIVE_CHANNEL_LABELS_ENABLED;
   delete process.env.EBAY_LISTING_LABELS_ENABLED;
   delete process.env.EBAY_LISTING_STOCK_ENABLED;
+  delete process.env.EBAY_LISTING_PHOTOS_ENABLED;
 }
 
 beforeEach(resetConfigEnv);
@@ -425,6 +426,12 @@ describe("platform api config", () => {
     expect(loadConfig().ebayListingStockEnabled).toBe(false);
     process.env.EBAY_LISTING_STOCK_ENABLED = "true";
     expect(loadConfig().ebayListingStockEnabled).toBe(true);
+  });
+  it("brings no photos from eBay listings unless that is turned on", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().ebayListingPhotosEnabled).toBe(false);
+    process.env.EBAY_LISTING_PHOTOS_ENABLED = "true";
+    expect(loadConfig().ebayListingPhotosEnabled).toBe(true);
   });
   it("loads the shared database url", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";

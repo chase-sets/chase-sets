@@ -16,7 +16,7 @@ use crate::{
         mapping::{Ids, Table},
         pictures::{Made, Order},
         profile::{Choice, Pinned, Row, Version, small},
-        reference::{RECORDS, Records},
+        reference::{Hierarchy, Pause, RECORDS, Records},
         session::Write,
     },
 };
@@ -43,6 +43,7 @@ use tokio::time::{sleep, timeout};
 use tokio_postgres::types::ToSql;
 
 mod alone;
+pub use alone::keep_aliases;
 #[cfg(test)]
 mod tests;
 
@@ -319,6 +320,38 @@ impl apply::Fault for Fault {
 pub struct Catalog<'a, 'h> {
     pub handler: &'a mut Handler<'h>,
     pub context: &'a Context,
+}
+
+/// What became of the reference data of an observation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Provided {
+    /// All of it is in use.
+    Found,
+    /// Some of it was written, and the next transaction finds that and goes on from there.
+    Wrote,
+    /// Someone else creates sets now.
+    Busy,
+    Refused(String),
+}
+
+/// `resolvePokemonReferenceHierarchy`: finds the records an observation belongs to and writes those
+/// that are missing, in the transaction of `handler`.
+pub async fn provide(
+    handler: &mut Handler<'_>,
+    context: &Context,
+    profile: &Value,
+    normalized: &Value,
+) -> Result<Provided, Error> {
+    let mut catalog = Catalog { handler, context };
+    let mut hierarchy = Hierarchy::new(&mut catalog, true);
+    let found = hierarchy.resolve(profile, normalized, "").await;
+    match (hierarchy.pause, found) {
+        (_, Err(Fault::Store(error))) => Err(error),
+        (Some(Pause::Wrote), _) => Ok(Provided::Wrote),
+        (Some(Pause::Busy), _) => Ok(Provided::Busy),
+        (None, Err(Fault::Refused(refusal))) => Ok(Provided::Refused(refusal.words)),
+        (None, Ok(_)) => Ok(Provided::Found),
+    }
 }
 
 fn count(of: usize) -> Result<i64, Error> {
