@@ -187,18 +187,18 @@ it("exits 0 from the command line, with a warning when it could not look", async
   }
 }, 30_000);
 
-it("runs between the guard and the dispatch and can never stop the dispatch", () => {
+it("runs between the admission and the dispatch and can never stop the dispatch", () => {
   const release = workflow("platform-release-candidate.yml").jobs["dispatch-release-candidate"];
   const names = release.steps.map((step) => step.name);
   const index = names.indexOf("Let a waiting operator run start first");
   expect(names.slice(index - 1)).toEqual([
-    "Known Failure Guard",
+    "Admit current main push",
     "Let a waiting operator run start first",
     "Dispatch automatic release",
   ]);
   const step = release.steps[index];
   expect(step).toMatchObject({
-    if: "steps.guard.outcome == 'success'",
+    if: "steps.candidate.outputs.admitted == 'true'",
     "continue-on-error": true,
     env: { GH_TOKEN: "${{ github.token }}" },
     run: "node ./scripts/wait-for-operator-release.mjs",
