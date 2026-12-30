@@ -2015,6 +2015,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released"
       ],
@@ -2081,6 +2082,8 @@
       ],
       "streamPrefixes": null
     },
+    "ordering-listing-quantity-reaction:marketplace:v1": null,
+    "ordering-listing-quantity-reaction:ordering:v1": null,
     "ordering-marketplace-offer-acceptance:marketplace:v4": null,
     "ordering-marketplace-supply-input-projection:catalog:v1": {
       "projectionRevision": 1,
@@ -2125,7 +2128,8 @@
         "support.support-request.cancelled",
         "support.support-request.closed",
         "support.support-request.opened",
-        "support.support-request.resolved"
+        "support.support-request.resolved",
+        "support.support-request.return-decided"
       ],
       "streamPrefixes": null
     },
@@ -2301,6 +2305,7 @@
         "support.support-request.refund-released.v1",
         "support.support-request.resolved",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released"
       ],
@@ -2507,6 +2512,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released",
         "support.support-request.review-reminder-emitted"
@@ -2930,6 +2936,29 @@
     "settlement-support-hold-projection:settlement:v1": {
       "projectionRevision": 1,
       "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["support.support-request.refund-released.v1", "support.support-request.resolved"],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:settlement:v2": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "settlement.protection-coverage.settled.v1",
+        "settlement.support-hold-operator-release.recorded",
+        "settlement.wallet.ledger-entry-posted"
+      ],
       "streamPrefixes": null
     },
     "settlement-wallet-funding-source-projection:payments:v1": {

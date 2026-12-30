@@ -21,7 +21,7 @@ function mountedCapability() {
       getPlatformApiContextsForRuntimeProfile("public").map((name) => [
         name,
         name === "ordering"
-          ? { query: orderingQuery, connect: unexpected }
+          ? { query: orderingQuery, connect: async () => ({ query: orderingQuery, release: () => undefined }) }
           : { query: unexpected, connect: unexpected },
       ]),
     ),
@@ -40,9 +40,9 @@ describe("marketplace-offer-order-admission-production-binding", () => {
     await expect(
       capability.port.admit({ attemptId: "attempt", sellerAccountId: "acc_seller", offers: [] }),
     ).resolves.toEqual({ status: "admitted" });
-    expect(orderingQuery).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("FROM ordering_seller_order_capacity_inputs"),
-      ["acc_seller"],
-    );
+    expect(orderingQuery).toHaveBeenCalledWith(expect.stringContaining("FROM ordering_seller_order_capacity_inputs"), [
+      "acc_seller",
+    ]);
+    expect(orderingQuery).toHaveBeenCalledWith(expect.stringContaining("FROM ordering_listing_quantities"), [[]]);
   });
 });

@@ -533,7 +533,10 @@ fn OrderView<'a>(
         (Side::Seller, Some(date)) => p.order_by_on(pilot::OrderByOn { date, buyer: name }).to_string(),
         (Side::Seller, None) => p.order_by(name).to_string(),
     };
-    let review = review_state(order);
+    // Ordering has no answer for a moment after every change to an order. Until something may have
+    // arrived there is nothing to review, so that is not worth a word.
+    let arriving = matches!(facts.state, State::Started | State::PartDelivered | State::Delivered);
+    let review = review_state(order).filter(|r| arriving || !matches!(r, ReviewState::Unavailable));
     let events = if facts.side == Side::Buyer { events(clock, t, order) } else { Vec::new() };
     let more = review.is_some() || !events.is_empty() || !facts.cases().is_empty();
     html! {

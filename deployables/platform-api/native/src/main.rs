@@ -1,5 +1,7 @@
 //! The platform API's native host, which the chart puts in front of the TypeScript API.
 
+#[cfg(unix)]
+use chase_sets_platform_api::caller::bound;
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
 use std::{env, io, process::ExitCode};
 
@@ -11,6 +13,10 @@ async fn run() -> Result<(), String> {
         .map_err(|refused| refused.to_string())?;
     let stopped = |error: io::Error| format!("the server stopped: {}", error.kind());
     let listeners = corten::listeners(DEFAULT_PORT).await.map_err(stopped)?;
+    #[cfg(unix)]
+    for listener in &listeners {
+        bound(listener).map_err(stopped)?;
+    }
     corten::serve_wrapped(listeners, caller, app(config))
         .await
         .map_err(stopped)

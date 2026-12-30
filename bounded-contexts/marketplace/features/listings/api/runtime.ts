@@ -109,6 +109,7 @@ import {
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { createDraftPhotoServices, type DraftPhotoServices } from "./draft-photos";
 import { createListingPhotoLines, type ListingPhotoImageWork } from "./listing-photo-line";
 import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
@@ -226,7 +227,7 @@ function createMarketplaceSystemContext(accountId: string): EventStoreContext {
 }
 
 /** A check made before any write that says why the command cannot go ahead. */
-class ListingPreconditionError extends Error {
+export class ListingPreconditionError extends Error {
   public constructor(message: string) {
     super(message);
     this.name = "ListingPreconditionError";
@@ -513,6 +514,7 @@ type MarketplaceListingCoreServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
+  draftPhotos: DraftPhotoServices;
   /** Classify an existing active evidence entry into a configured slot/view kind. */
   classifyListingPhoto: (
     params: Readonly<{
@@ -1633,6 +1635,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   async function quoteListingTerms(accountId: string, priceAmount: string) {
+    // Commercial Terms refuses a bad price and missing terms alike; only the price is the seller's to put right.
+    normalizePriceAmount(priceAmount);
     return quoteMarketplaceTerms(deps.commercialTermsResolver, {
       accountId,
       priceAmount,
@@ -1640,6 +1644,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   async function quotePublicStandardListingTerms(priceAmount: string) {
+    normalizePriceAmount(priceAmount);
     return quotePublicStandardMarketplaceTerms(deps.commercialTermsResolver, {
       priceAmount,
     });
@@ -1947,12 +1952,17 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       params.signal,
     );
 
-    assertEvidenceCountAndBytesWithinBudget({
-      existingEvidence,
-      additions: photos,
-      maxEvidenceCount: gatePolicy.maxListingEvidenceCount,
-      maxTotalStoredBytes: gatePolicy.maxListingEvidenceTotalBytes,
-    });
+    try {
+      assertEvidenceCountAndBytesWithinBudget({
+        existingEvidence,
+        additions: photos,
+        maxEvidenceCount: gatePolicy.maxListingEvidenceCount,
+        maxTotalStoredBytes: gatePolicy.maxListingEvidenceTotalBytes,
+      });
+    } catch (error) {
+      await removeStoredPhotos(photos);
+      throw error;
+    }
 
     return photos;
   }
@@ -2376,6 +2386,28 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return { listingId: params.listingId, version: result.version, state: result.state };
   }
 
+  const draftPhotos = createDraftPhotoServices({
+    load: (listingId) => repository.load(`marketplace.listing-${listingId}`),
+    commit: async (listingId, loaded, events, context) => {
+      const streamId = `marketplace.listing-${listingId}`;
+      const storedEvents = await deps.eventStore.appendToStream({
+        streamId,
+        expectedVersion: loaded.version,
+        context,
+        events: events.map(listingCodec.encode),
+      });
+      recordCommittedEvents(storedEvents);
+      const state = applyEvents(loaded.state, evolveMarketplaceListing, events);
+      repository.scheduleSnapshot?.({ streamId, loaded, storedEvents, state });
+    },
+    decidedAgainOnConflict,
+    readPolicy: resolveListingGatePolicy,
+    store: ({ body, contentType, ...listing }) =>
+      normalizePhotoUploads({ ...listing, listingPhotoUploads: [{ body, contentType, originalFilename: null }] }),
+    removeStored: removeStoredPhotos,
+    contentTypes: LISTING_PHOTO_UPLOAD_CONTENT_TYPES,
+  });
+
   type BulkPriceTarget = Readonly<{
     targetId: string;
     update: MarketplaceBulkListingPriceUpdateInput;
@@ -2746,6 +2778,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       );
     },
     addListingPhotos,
+    draftPhotos,
     getListingPhotoJpeg: async (params) => {
       let listing: MarketplaceListingState;
       try {
@@ -3008,6 +3041,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         async () => {
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
+          normalizePriceAmount(params.priceAmount);
           const feeLocks = listing.feeLocks.map((lock) => requoteMarketplaceListingFeeLock(lock, params.priceAmount));
           const result = await appendAttemptCommand(
             listingOwner,

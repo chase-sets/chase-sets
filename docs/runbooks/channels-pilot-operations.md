@@ -163,6 +163,18 @@ connection has a paired extension, and `dark` otherwise.
   downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
   as a manual inventory correction until the extension is paired again.
 
+Pausing covers every listing of the items in the file, also those the file does not
+name. It reads the listings' own history, not the listing pages, so it works while
+those pages are being rebuilt. If one listing's history can't be read, the others are
+paused, the file is not handed out, and the download can be tried again. Putting
+listings back needs the listing pages, so during a rebuild they stay paused until it
+is done.
+
+A listing that changed just before it could be paused is paused by the next try. A
+listing the seller put back on sale after the run paused it is not paused again, so
+that run can't be downloaded. It ends at its "Finish by" time; the seller can then put
+the other listings back and prepare a new file.
+
 Paused listings go back on sale when the run is released or its upload is
 cancelled, when the seller puts them back from the same section, or on their own
 within about a minute of the run ending while a paired extension is checking in.
@@ -621,6 +633,75 @@ With both switches off, sellers no longer see the page and nothing new is added.
 already added stay: a seller removes a wrong one like any other item. A warning named
 `a card from an eBay listing was not added to inventory` gives the connection, the eBay listing and
 the kind of error. That listing waits, and the seller can go on with it.
+
+### Photos from a seller's eBay listings
+
+`EBAY_LISTING_PHOTOS_ENABLED` lets sellers bring the photos of their own eBay listings into the drafts of the
+graded cards they added from eBay. It is off everywhere. The cards come from `EBAY_LISTING_STOCK_ENABLED`, so
+that one must be on too. The API and the worker each have their own:
+
+- The API's switch shows sellers the page and takes their requests.
+- The worker's switch lets the `channels.ebay-listing-photos` job read the listings and store the photos. With
+  it off, a request waits.
+
+Turn it on only once the release that brings it runs everywhere, on every API and worker. To stop, set the
+API's to `"false"` first, then the worker's. A switch takes effect when its process restarts.
+
+A graded card can be published with two photos since that release: the front and the back of the slab. This does
+not depend on the switch. A stored Listing Evidence Policy decides instead of the built-in one, and production
+had none on 2026-12-29. Until every process runs the release, and again after a rollback, an older process still
+asks for more photos of a graded card:
+
+- It refuses to publish a listing with two photos. The seller tries again once the release is everywhere.
+- It can pause such a listing when it judges it again, for example after a stock change. Nothing is lost: once
+  the release is everywhere again, the seller opens the listing and publishes it. After a rollback that stays,
+  the listing needs the photos the older rule asks for.
+
+A policy version made with the admin form holds only what was typed there. One for graded cards without the
+grading companies' certificate formats stops checking those numbers.
+
+Nothing here changes eBay and nothing publishes by itself. The seller ticks a box while adding cards, or asks
+later on **Photos from eBay** for one card or up to 25. The job reads those listings in one request, fetches each
+photo from eBay's own picture servers and stores it like an upload, with the same checks. Buyers never load a
+photo from eBay. The seller then says which photo shows the front and which the back.
+
+Limits:
+
+- Only cards added from an eBay listing in the last 90 days can get photos this way.
+- The listing must still be active on eBay. Photos eBay does not store itself are left out.
+- A photo that is gone, too large or damaged is named and left out; the others come in. So are photos that no
+  longer fit in the draft.
+- Asking again adds no photo twice. One the seller removed from the draft comes back when they ask again.
+- A draft that is not there yet, or eBay not answering, is tried again after 1, 5 and 20 minutes. Then the page
+  says why, and the seller can ask again.
+- A seller's listings are read for this at most 20 times in 24 hours. These reads do not use up the seller's own
+  listing checks, but count toward the daily limit for all sellers together. Fetching photos counts toward
+  neither.
+- eBay keeps each photo in several sizes and does not document their names. The job asks for the largest one it
+  knows, then for the address eBay gave.
+
+#### The trial on one card's photos
+
+It has never run against eBay. With one seller who agreed to it:
+
+1. Turn on both switches and open **Photos from eBay** from the page that adds graded cards.
+2. Press **Get photos from eBay** for one card. Within a few minutes the page must show the listing's photos in
+   the order eBay has them, up to what the draft can hold.
+3. Open a photo in full. It must be as large and sharp as on eBay. If it is small, the size names above changed:
+   stop and report the picture's width, not its address.
+4. Ask for the same card's photos again. No photo may be added twice.
+5. Choose the front and the back, tick the card and save. Open the draft: it must be ready to publish with two
+   photos, and must not have published itself.
+6. Compare the listing on eBay. Nothing may have changed.
+
+Write the result on
+[#14635 [channels] Bring a seller's own eBay photos into the drafts of their graded cards](https://github.com/chase-sets/chase-sets/issues/14635)
+without the seller's data or photos.
+
+Two warnings name the connection and the kind of error, never an address:
+`the photos of a seller's eBay listings could not be read` for the listings, and
+`the photos of an eBay listing were not brought in` for one card. With the switches off, photos already in a
+draft stay there. A seller removes a wrong one like any other photo.
 
 ### Changes sellers make on eBay itself
 

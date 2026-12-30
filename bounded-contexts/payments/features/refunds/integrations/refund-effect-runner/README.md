@@ -30,6 +30,17 @@ them and the job when `WORKER_NATIVE_JOBS` does. No environment does today.
   payment when it states none, and never more than what is left. That share includes the order's part
   of the checkout fee, so a refund can be more than the order's total. A partial refund without an
   amount, and an amount of zero, refund nothing.
+- When support decides a disputed return, `none` leaves the effect `declined`, and `part` refunds the
+  amount it names, which is what the buyer receives: the label's cost is not taken off it again, and it
+  is never more than a full release would refund. `full` changes nothing, because the release recorded
+  with it makes the refund. Any other outcome, and a part without an amount above zero, leaves the
+  effect for `manual-review`. A remedy released after `none` is still refunded.
+  One released after `part` is not: the request already has its refund.
+- A support request gets one refund, and a platform remedy brings its own amount and its own split
+  between the seller and the platform. So a remedy's refund is never taken for another one. When it
+  cannot be made, one row in `payments_reconciliation_runs` with `attention-required` tells an operator
+  why: no captured payment, another refund of the request, nothing left of the order, less left than the
+  remedy gives, or a request whose refund had already ended. A repeated release adds nothing.
 - **A decision waits when Payments has not read enough yet**: the order, its cancellation, or a capture
   that is recorded and not on the payment's page. The group tries again after 100, 200, 400 and 800
   ms. After one wait in vain neither group pauses again for 15 seconds. The event is then kept on the
@@ -67,7 +78,7 @@ and write the same rows. A waiting event that one kept is decided by the other.
 incumbent over copies of the deployed schemas of Payments and its sources, on PostgreSQL 16 and 18. It
 compares every row, every appended fact, the checkpoints and the schedule. It covers
 cancellations of whole, shared, wallet and mixed payments, late captures, returns with and without a
-label, remedies, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
+label, what support decided on a return, remedies and why one is not made, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
 blocked streams and handover in both directions. It leaves out the text of an error, the token of a
 lease, and the call to Stripe.
 
@@ -78,7 +89,7 @@ target. The job binds Payments. The Payments role needs:
   `payments_payment_creation_reservations`
 - SELECT, INSERT, UPDATE and DELETE on `payments_order_cancellation_refund_effects` and
   `payments_support_refund_effects`, and all but DELETE on `payments_return_label_sources`
-- SELECT and INSERT on `payments_provider_operations`
+- SELECT and INSERT on `payments_provider_operations` and `payments_reconciliation_runs`
 - SELECT and INSERT on `event_store_events`, with USAGE on its position sequence
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - what every group needs of the projection tables
