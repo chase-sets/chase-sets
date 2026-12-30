@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     Fact, Stamped,
-    event_store::{self, APPEND_LOCK, PAYLOAD_LIMIT, SHARE_APPEND, category, context_name},
+    event_store::{self, APPEND_LOCK, SHARE_APPEND, category, context_name, payload_limit},
     js, time,
 };
 use serde_json::Value;
@@ -57,7 +57,7 @@ const MOVE_HEADS: &str = "UPDATE event_store_streams AS head SET current_version
 /// Sends each `wake`, in the order given.
 const NOTIFY_ALL: &str = "SELECT pg_notify('platform_event_store_commits', given.wake)
     FROM unnest($1::text[]) WITH ORDINALITY AS given (wake, place) ORDER BY given.place";
-/// What one `INSERT` is given at most. An event's payload has up to `PAYLOAD_LIMIT` bytes.
+/// What one `INSERT` is given at most, except that a larger event has one of its own.
 const PART_EVENTS: usize = 500;
 const PART_BYTES: usize = 1024 * 1024;
 const STAMPED: &str = "SELECT event_type, for_account_id, metadata FROM event_store_events WHERE stream_id = $1 AND starts_with(event_id, $2) ORDER BY stream_version";
@@ -433,7 +433,8 @@ impl Handler<'_> {
         for (write, stamp) in appends.iter().filter(|(write, _)| !write.events.is_empty()) {
             let payloads = write.events.iter().map(|e| js::stringify(&e.payload));
             let payloads: Vec<String> = payloads.collect();
-            if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
+            let mut sized = write.events.iter().zip(&payloads);
+            if sized.any(|(event, payload)| payload.len() > payload_limit(event.kind)) {
                 return Err(Error::Handler);
             }
             rendered.push((write, *stamp, payloads));
@@ -727,6 +728,7 @@ fn wake(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event_store::PAYLOAD_LIMIT;
     use serde_json::json;
 
     /// The first ten characters are `ulid`'s own encoding of the time.
