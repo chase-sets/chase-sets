@@ -44,12 +44,13 @@ WHERE NOT index_row.indisvalid
   AND index_class.relkind = 'i'
   AND index_class.relnamespace = current_schema()::regnamespace
 ORDER BY index_class.relname`;
-// Another role's session hides its age and statement, so it is listed without them. Quoted values never reach the log.
+// Another role's session hides its age and statement, so it is listed without them. The log can be public, so a
+// statement ends at its first quoted value.
 const LOCK_HOLDERS_SQL = `SELECT activity.pid, activity.usename AS role, activity.state,
        activity.wait_event_type || ':' || activity.wait_event AS "waitingFor",
        round(extract(epoch FROM now() - activity.xact_start))::integer AS "openForSeconds",
        array_agg(DISTINCT lock.relation::regclass::text || ' ' || lock.mode) AS locks,
-       left(regexp_replace(regexp_replace(activity.query, '''[^'']*(''|$)', '''...''', 'g'), '\\s+', ' ', 'g'), 200) AS statement
+       left(regexp_replace(regexp_replace(activity.query, '(''|\\$[^0-9]).*', '...'), '\\s+', ' ', 'g'), 200) AS statement
 FROM pg_locks AS lock
 JOIN pg_stat_activity AS activity ON activity.pid = lock.pid
 JOIN pg_class AS relation ON relation.oid = lock.relation
@@ -214,6 +215,9 @@ const endAbandonedStatementsMigration = {
   statements: [
     `DO $$ BEGIN
   EXECUTE format('ALTER ROLE CURRENT_USER IN DATABASE %I SET client_connection_check_interval = ''5s''', current_database());
+EXCEPTION
+  -- A server that cannot detect a closed connection, or that keeps role settings to itself, works as before.
+  WHEN invalid_parameter_value OR insufficient_privilege THEN RAISE WARNING '%', SQLERRM;
 END $$;`,
   ],
 };

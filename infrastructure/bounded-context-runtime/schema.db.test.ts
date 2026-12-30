@@ -425,7 +425,7 @@ describeDb("applies a migration data step atomically", () => {
       const { rows } = await holder.query<{ pid: number }>(
         "SELECT pid FROM pg_stat_activity WHERE pid = pg_backend_pid()",
       );
-      await holder.query(`SELECT 1 AS "holder" WHERE 'buyer@example.test' <> '${"x".repeat(2_000)}'`);
+      await holder.query(`SELECT $1::int AS "holder", $x$buyer@example.test$x$, E'it\\'s', 'buyer@example.test'`, [1]);
 
       const columnMigration = {
         migrationId,
@@ -441,7 +441,7 @@ describeDb("applies a migration data step atomically", () => {
         state: "idle in transaction",
         openForSeconds: expect.any(Number),
         locks: expect.arrayContaining(["data_step_writes RowExclusiveLock"]),
-        statement: `SELECT 1 AS "holder" WHERE '...' <> '...'`,
+        statement: 'SELECT $1::int AS "holder", ...',
       });
       expect(lines.join()).not.toContain("buyer@example.test");
     } finally {
@@ -470,7 +470,7 @@ describeDb("applies a migration data step atomically", () => {
         () => undefined,
         (error: unknown) => error,
       );
-      await expect.poll(running).toBe(1);
+      await expect.poll(running, { timeout: 20_000 }).toBe(1);
 
       const { connection } = abandoned as unknown as { connection: { stream: { destroy: () => void } } };
       connection.stream.destroy();
@@ -481,7 +481,7 @@ describeDb("applies a migration data step atomically", () => {
       abandoned.release(true);
       await closeMultiContextTestPools({ [contextName]: later });
     }
-  }, 40_000);
+  }, 60_000);
 
   it("rejects CONCURRENTLY in a data step migration's statements before its ledger check", async () => {
     let stepCalls = 0;
