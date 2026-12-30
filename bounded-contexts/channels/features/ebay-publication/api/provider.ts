@@ -17,11 +17,27 @@ export type LiveEbayOffer = Readonly<{
   sold: number | null;
   price: ChannelPublicationPrice | null;
 }>;
+type EbayRefusedPart = Readonly<{
+  /** What the part was for, when one call asked for several. */
+  about: "item" | "offer" | null;
+  status: number;
+  errors: readonly Readonly<{
+    errorId: number | null;
+    message: string | null;
+    longMessage: string | null;
+    parameters: readonly Readonly<{ name: string | null; value: string | null }>[];
+  }>[];
+}>;
+/** eBay's own words for a call it refused, for the log. */
+export type EbayRefusedCall = Readonly<{ call: string; refused: readonly EbayRefusedPart[] }>;
+
 export class EbayPublicationRefusal extends Error {
   constructor(
     readonly code: ChannelPublicationRejectionCode,
     /** What eBay said, for the seller. */
     readonly detail: string | null = null,
+    /** Null when it wasn't eBay that refused. */
+    readonly answer: EbayRefusedCall | null = null,
   ) {
     super(code);
   }
@@ -54,6 +70,28 @@ function refusal(status: number, errors: unknown): ChannelPublicationRejectionCo
 function explanation(errors: unknown) {
   const [first] = Array.isArray(errors) ? errors.map(record) : [];
   return (text(first?.longMessage) ?? text(first?.message))?.slice(0, 500) ?? null;
+}
+
+/** The call without its identifiers, such as "POST offer/{id}/withdraw". */
+const callName = (method: string, path: string) =>
+  `${method} ${path.replace(/\?.*$/u, "").replace(/\/[^/]+/u, "/{id}")}`;
+
+/** Bounded, because eBay decides how much it says. */
+function refusedPart(status: number, errors: unknown, about: EbayRefusedPart["about"] = null): EbayRefusedPart {
+  const short = (value: unknown) =>
+    typeof value === "string" || typeof value === "number" ? String(value).slice(0, 300) : null;
+  return {
+    about,
+    status,
+    errors: (Array.isArray(errors) ? errors.slice(0, 5).map(record) : []).map((error) => ({
+      errorId: Number.isSafeInteger(error.errorId) ? Number(error.errorId) : null,
+      message: short(error.message),
+      longMessage: short(error.longMessage),
+      parameters: (Array.isArray(error.parameters) ? error.parameters.slice(0, 5).map(record) : []).map(
+        ({ name, value }) => ({ name: short(name), value: short(value) }),
+      ),
+    })),
+  };
 }
 
 async function call(
@@ -90,11 +128,17 @@ async function call(
     answer = await readEbayProviderJson(response, maximumBytes, true);
   } catch {
     // Without a readable answer the next attempt reads the listing again before it changes anything.
-    throw new EbayPublicationRefusal(response.ok ? "provider-unavailable" : refusal(response.status, null));
+    throw new EbayPublicationRefusal(response.ok ? "provider-unavailable" : refusal(response.status, null), null, {
+      call: callName(method, path),
+      refused: [refusedPart(response.status, null)],
+    });
   }
   if (!response.ok) {
     const { errors } = record(answer);
-    throw new EbayPublicationRefusal(refusal(response.status, errors), explanation(errors));
+    throw new EbayPublicationRefusal(refusal(response.status, errors), explanation(errors), {
+      call: callName(method, path),
+      refused: [refusedPart(response.status, errors)],
+    });
   }
   return record(answer);
 }
@@ -172,7 +216,8 @@ export async function changeEbayOffer(
   change: Readonly<{ quantity?: number; price?: ChannelPublicationPrice }>,
 ): Promise<void> {
   const { quantity, price } = change;
-  const answer = await call(transport, grant, "bulk_update_price_quantity", "POST", {
+  const path = "bulk_update_price_quantity";
+  const answer = await call(transport, grant, path, "POST", {
     requests: [
       {
         // eBay caps an offer at its item's stock, so both numbers move together.
@@ -189,17 +234,37 @@ export async function changeEbayOffer(
   });
   // eBay answers for each part, and a refused part does not make the whole answer an error.
   const parts = Array.isArray(answer.responses) ? answer.responses.map(record) : [];
+  const said = (refused: readonly EbayRefusedPart[]) => ({ call: callName("POST", path), refused });
   if (!parts.length)
-    throw new EbayPublicationRefusal(answer.errors ? refusal(400, answer.errors) : "provider-unavailable");
-  const refused = parts.find(({ statusCode }) => statusCode !== 200 && statusCode !== 204);
-  if (refused) throw new EbayPublicationRefusal(refusal(Number(refused.statusCode), refused.errors));
+    throw new EbayPublicationRefusal(
+      answer.errors ? refusal(400, answer.errors) : "provider-unavailable",
+      explanation(answer.errors),
+      said([refusedPart(200, answer.errors)]),
+    );
+  const refused = parts.filter(({ statusCode }) => statusCode !== 200 && statusCode !== 204);
+  const [first] = refused;
+  if (first)
+    throw new EbayPublicationRefusal(
+      refusal(Number(first.statusCode), first.errors),
+      explanation(first.errors),
+      said(
+        refused
+          .slice(0, 5)
+          .map((part) => refusedPart(Number(part.statusCode), part.errors, part.offerId ? "offer" : "item")),
+      ),
+    );
 }
 
 /** Ends the listing. eBay lists it again under a new number. */
 export async function endEbayOffer(transport: typeof fetch, grant: EbayGrant, offerId: string): Promise<void> {
-  const answer = await call(transport, grant, `offer/${encodeURIComponent(offerId)}/withdraw`, "POST");
+  const path = `offer/${encodeURIComponent(offerId)}/withdraw`;
+  const answer = await call(transport, grant, path, "POST");
   // eBay leaves the listing number out when the listing did not end.
-  if (!text(answer.listingId)) throw new EbayPublicationRefusal("provider-unavailable");
+  if (!text(answer.listingId))
+    throw new EbayPublicationRefusal("provider-unavailable", null, {
+      call: callName("POST", path),
+      refused: [refusedPart(200, answer.errors ?? answer.warnings)],
+    });
 }
 
 /** Every offer eBay has for a SKU, published or not. */

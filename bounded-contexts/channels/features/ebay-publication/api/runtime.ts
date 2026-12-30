@@ -4,7 +4,12 @@ import { ebaySetupDeclaration, type EbayGrant } from "../../ebay-connection/doma
 import type { EbayConnectionServices } from "../../ebay-connection/api/runtime";
 import type { ChannelListingCompositionServices } from "../../listing-composition/api/runtime";
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
-import type { ChannelProviderDescriptor, ChannelPublicationResult } from "../../publication-port/domain/contracts";
+import type {
+  ChannelProviderDescriptor,
+  ChannelPublicationResult,
+  DelistListingInput,
+  UpdatePriceQuantityInput,
+} from "../../publication-port/domain/contracts";
 import { readExpectedReconciliationListings } from "../../reconciliation/read-model/source";
 import { ebayQuantityToShow } from "../domain/stock";
 import {
@@ -19,6 +24,19 @@ import {
 import { changeEbayOffer, EbayPublicationRefusal, endEbayOffer, readEbayOffer, type LiveEbayOffer } from "./provider";
 
 type Target = Readonly<{ connectionId: string; channelListingId: string }>;
+
+/** eBay's reason for a refused change. The operation itself keeps only one of our own codes. */
+function logRefusal(
+  target: Pick<UpdatePriceQuantityInput | DelistListingInput, "operationId" | "connectionId" | "channelListingId">,
+  error: unknown,
+) {
+  if (!(error instanceof EbayPublicationRefusal && error.answer)) return;
+  const { operationId, connectionId, channelListingId } = target;
+  console.warn(
+    "[channels] eBay refused a change to a listing",
+    JSON.stringify({ operationId, connectionId, channelListingId, code: error.code, ...error.answer }),
+  );
+}
 
 /** How often one attempt sets a quantity while the listing keeps selling. */
 const maximumRounds = 3;
@@ -39,7 +57,7 @@ export function createEbayPublicationRuntime(deps: {
    * that did not clearly finish can be repeated.
    */
   async function change(
-    target: Target,
+    target: Target & Readonly<{ operationId: string }>,
     apply: (listing: ManagedEbayListing, grant: EbayGrant) => Promise<void>,
   ): Promise<ChannelPublicationResult> {
     try {
@@ -56,6 +74,7 @@ export function createEbayPublicationRuntime(deps: {
         externalOfferId: listing.externalOfferId,
       };
     } catch (error) {
+      logRefusal(target, error);
       return { kind: "rejected", code: error instanceof EbayPublicationRefusal ? error.code : "provider-unavailable" };
     }
   }
@@ -146,6 +165,7 @@ export function createEbayPublicationRuntime(deps: {
                   );
                 } catch (error) {
                   if (!(error instanceof EbayPublicationRefusal && error.code === "validation")) throw error;
+                  logRefusal(input, error);
                   await endEbayOffer(transport, grant, listing.externalOfferId).catch(gone);
                 }
               }),

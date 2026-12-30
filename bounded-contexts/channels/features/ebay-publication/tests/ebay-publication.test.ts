@@ -172,6 +172,127 @@ describe("eBay price and quantity", () => {
     expect(await update(4)).toEqual(rejected("provider-unavailable"));
   });
 
+  describe("eBay's own reason", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    beforeEach(() => void warn.mockClear());
+    const logged = () =>
+      warn.mock.calls
+        .filter(([what]) => what === "[channels] eBay refused a change to a listing")
+        .map(([, line]) => JSON.parse(String(line)));
+    const ids = { operationId: "operation", connectionId: "connection", channelListingId: "channel-listing" };
+    const condition = {
+      errorId: 25059,
+      domain: "API_INVENTORY",
+      message: "Synthetic short text",
+      longMessage: "Synthetic long text",
+      parameters: [
+        { name: "additionalInfo", value: "Synthetic value" },
+        { name: "0", value: 2750 },
+      ],
+    };
+    const conditionLogged = {
+      errorId: 25059,
+      message: "Synthetic short text",
+      longMessage: "Synthetic long text",
+      parameters: [
+        { name: "additionalInfo", value: "Synthetic value" },
+        { name: "0", value: "2750" },
+      ],
+    };
+
+    it("is logged for a call refused as a whole, with the call and never a token or an offer number", async () => {
+      const { ebay, update } = shop();
+      ebay.fail("change", { status: 400, body: { errors: [condition] } });
+      expect(await update(4)).toEqual(rejected("validation"));
+      expect(logged()).toEqual([
+        {
+          ...ids,
+          code: "validation",
+          call: "POST bulk_update_price_quantity",
+          refused: [{ about: null, status: 400, errors: [conditionLogged] }],
+        },
+      ]);
+      ebay.fail("read", { status: 403, body: { errors: [{ errorId: 1100, message: "Synthetic refusal" }] } });
+      expect(await update(4)).toEqual(rejected("authorization"));
+      expect(logged()[1]).toEqual({
+        ...ids,
+        code: "authorization",
+        call: "GET offer/{id}",
+        refused: [
+          {
+            about: null,
+            status: 403,
+            errors: [{ errorId: 1100, message: "Synthetic refusal", longMessage: null, parameters: [] }],
+          },
+        ],
+      });
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/synthetic-token|900/u);
+    });
+
+    it("is logged for each part eBay refused inside an answer that says success", async () => {
+      const { ebay, update } = shop();
+      ebay.fail("change", {
+        status: 207,
+        body: {
+          responses: [
+            { statusCode: 200, sku: "other" },
+            { statusCode: 400, sku: "test", errors: [condition] },
+            { statusCode: 400, sku: "test", offerId: "900", errors: [{ errorId: 25002 }] },
+          ],
+        },
+      });
+      expect(await update(4)).toEqual(rejected("validation"));
+      expect(logged()).toEqual([
+        {
+          ...ids,
+          code: "validation",
+          call: "POST bulk_update_price_quantity",
+          refused: [
+            { about: "item", status: 400, errors: [conditionLogged] },
+            {
+              about: "offer",
+              status: 400,
+              errors: [{ errorId: 25002, message: null, longMessage: null, parameters: [] }],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it("is logged for both calls when a listing can't be taken off sale", async () => {
+      const { ebay, delist } = shop();
+      ebay.fail("change", { status: 400, body: { errors: [condition] } });
+      ebay.fail("end", { status: 200, body: { warnings: [{ errorId: 25402 }] } });
+      expect(await delist()).toEqual(rejected("provider-unavailable"));
+      expect(logged().map(({ call, code, refused }) => [call, code, refused[0].errors[0].errorId])).toEqual([
+        ["POST bulk_update_price_quantity", "validation", 25059],
+        ["POST offer/{id}/withdraw", "provider-unavailable", 25402],
+      ]);
+    });
+
+    it("is bounded, survives an answer it can't read, and is not logged when nothing was refused", async () => {
+      const { ebay, update } = shop();
+      expect(await update(4)).toEqual(succeeded);
+      expect(await update(4)).toEqual(succeeded);
+      expect(logged()).toEqual([]);
+      const long = "x".repeat(5000);
+      const parameters = Array.from({ length: 40 }, () => ({ name: long, value: long }));
+      const errors = Array.from({ length: 40 }, () => ({
+        errorId: 25002,
+        message: long,
+        longMessage: long,
+        parameters,
+      }));
+      ebay.fail("change", { status: 400, body: { errors } });
+      expect(await update(5)).toEqual(rejected("validation"));
+      expect(String(warn.mock.calls[0]?.[1]).length).toBeLessThan(20_000);
+      ebay.fail("change", { status: 400, body: { errors: ["odd", null, { errorId: "25002", parameters: "odd" }] } });
+      expect(await update(5)).toEqual(rejected("validation"));
+      const nothing = { errorId: null, message: null, longMessage: null, parameters: [] };
+      expect(logged()[1].refused).toEqual([{ about: null, status: 400, errors: [nothing, nothing, nothing] }]);
+    });
+  });
+
   it("leaves a listing alone that is not the one the seller manages", async () => {
     for (const changes of [
       { listingId: "124" },
