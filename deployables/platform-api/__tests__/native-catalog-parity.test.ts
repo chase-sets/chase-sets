@@ -90,6 +90,9 @@ describeParity(
       (await profiles()).odd("scryfall", [undefined, "x"], 1),
     "a way of reading products that lacks something": async () =>
       (await profiles()).odd("tcgplayer", [undefined, [{}]], 5),
+    "a way of reading that an operator writes": async () => (await profiles()).edited,
+    "a way of reading that several write": async () => (await profiles()).editedAtOnce,
+    "a way of reading that is odd where an operator writes": async () => (await profiles()).editedOdd,
     "a way of reading for a unit nobody can read": async () => (await profiles()).unread,
     "ways of reading changed at once": async () => (await profiles()).atTheSameTime,
     "what each provider has of a set": async () => (await coverage()).covered,

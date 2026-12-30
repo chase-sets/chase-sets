@@ -265,6 +265,12 @@ const PROFILE_FIXTURES: &str = include_str!(
 const PROFILE_FORMS: &str = include_str!(
     "../../../../features/source-observations/api/providers/provider-profile-section-registry.ts"
 );
+const PROFILE_EDIT: &str = include_str!(
+    "../../../../features/source-observations/api/providers/provider-profile-section-edit.ts"
+);
+const NORMALIZER: &str = include_str!(
+    "../../../../features/source-observations/api/promotion/provider-source-observation-normalizer.ts"
+);
 const PROFILE_REVIEW: &str = include_str!(
     "../../../../features/source-observations/api/providers/provider-profile-review.ts"
 );
@@ -1963,6 +1969,55 @@ fn the_typescript_is_the_one_this_follows() {
             0x7568_3197_b785_1dea,
         ),
         (
+            PROFILE_ROUTES,
+            "  app.patch(\"/provider-profiles/:providerKey/:profileVersion/sections/:section\", ",
+            "\n  });\n",
+            0x2e5c_9ee6_d10b_3841,
+        ),
+        (
+            PROFILE_ROUTES,
+            "function sectionFingerprintFromIfMatch(",
+            "\n}\n",
+            0xbe66_e02c_0062_3703,
+        ),
+        (
+            PROFILE_EDIT,
+            "const defaultPromotionPlanKind = ",
+            "",
+            0xf604_92bc_f2fa_fd8d,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function patchedProfileVersion(",
+            "export async function rollbackCatalogProviderProfileVersionForReview(",
+            0x3256_3601_f80d_e67f,
+        ),
+        (
+            PROFILE_REVIEW,
+            "function isSourceObservationContract(",
+            "function promotionCommandNames(",
+            0xe1f1_f845_5632_563f,
+        ),
+        (
+            PROFILE_FORMS,
+            "export function getCatalogProviderProfileSectionDefinition(",
+            "",
+            0x32f5_9598_985b_35f2,
+        ),
+        (
+            PROFILE_REVISIONS,
+            "export function assertCatalogProviderProfileEditableSectionFingerprint(",
+            "",
+            0xc6eb_61f0_6db9_9a55,
+        ),
+        (NORMALIZER, "function hashJson(", "", 0x7e3e_399a_3916_99ac),
+        (
+            OBSERVATIONS,
+            "export const catalogNaturalKeyNormalizationContract = ",
+            "} as const",
+            0x0916_c579_a192_c9da,
+        ),
+        (
             PROFILE_TABLES,
             "export function projectCatalogProviderProfileVersionSections(",
             "export async function listCatalogProviderProfileVersionSectionProjections(",
@@ -2386,11 +2441,7 @@ const OBSERVATION_READS_LEFT: [&str; 10] = [
 ];
 
 /// What else of source observations is left: promotions, imports and what they are set up with.
-const OBSERVATION_CHANGES_LEFT: [(&str, &str); 18] = [
-    (
-        "PATCH",
-        "/provider-profiles/{providerKey}/{profileVersion}/sections/{section}",
-    ),
+const OBSERVATION_CHANGES_LEFT: [(&str, &str); 17] = [
     ("POST", "/{id}/promote"),
     ("POST", "/bulk-promote"),
     ("POST", "/bulk-promote/jobs"),
@@ -2793,6 +2844,11 @@ fn a_caller_reads_the_same_words() {
         ("source.observation.not.found", observations::NOT_FOUND),
         ("bulk.job.not.found", observations::JOB_NOT_FOUND),
         ("catalog.sync.run.not.found", imports::RUN_NOT_FOUND),
+        (
+            "profile.section.fingerprint.required",
+            crate::profiles::UNREAD,
+        ),
+        ("profile.section.changed", crate::profiles::CHANGED),
         ("integration.job.not.found", imports::NOT_FOUND),
         (
             "integration.job.lifecycle.unsupported",

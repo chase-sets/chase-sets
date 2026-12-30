@@ -88,7 +88,7 @@ fn listed(names: &[&str], between: &str) -> String {
 }
 
 /// The names of an object as JavaScript goes through them: whole numbers first, in their order.
-fn names(object: &Map<String, Value>) -> Vec<&str> {
+pub fn names(object: &Map<String, Value>) -> Vec<&str> {
     let index = |name: &str| {
         let is_one = name == "0" || !name.starts_with('0');
         let is_one = is_one && name.bytes().all(|byte| byte.is_ascii_digit());

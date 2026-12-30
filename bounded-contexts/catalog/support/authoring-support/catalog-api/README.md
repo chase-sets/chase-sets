@@ -1,6 +1,6 @@
 # Catalog API
 
-The 182 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 183 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -86,6 +86,7 @@ so requests may be split between them.
 | `PUT /product-measure-profiles/{id}` and `POST /product-measure-profiles/{id}/archive` | `measures.rs` |
 | `GET /source-observations/provider-profiles` | `profiles.rs` |
 | `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
+| `PATCH /source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}` | `profiles.rs`, `profile_edit.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 | `POST /attention-queue/commands` | `attention.rs` |
 | `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
@@ -96,8 +97,8 @@ how a set is covered, a provider that is read at once, the attention queue itsel
 ready each provider is, and whatever plans, starts or counts a batch of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
-options of providers and the pages of the workbench. Of a profile version it includes making one, editing it, trying it out, activating it
-and what a change of it would touch.
+options of providers and the pages of the workbench. Of a profile version it includes making one from
+nothing, the page it is edited on, trying it out, activating it and what a change of it would touch.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -537,6 +538,19 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     of one, the requests that rest on it are ended, and what is stored closes it to them in the same
     transaction. When nobody can say the end of such a request, the change is 409 `conflict` and nothing
     is stored but that no other request may rest on it until a change is made.
+87. A profile version is edited one part at a time, by the fields of that part's form. A field that is
+    left out or blank keeps what is stored, but for a box, which a form leaves out when it is not ticked,
+    and the repository and the commit of a source, which a blank takes away. A field of another part, one
+    that is no text and another value for one that is fixed are 400 `invalid_profile_section_command`, as
+    is a part that would write how records are read for a version that reads none.
+88. `If-Match` has to name the part as it was read, by its entry in `sectionFingerprints`. Without one it
+    is 428 `profile_section_fingerprint_required`. When the part has changed since, it is 409
+    `profile_section_changed`. Changes of other parts do not count and are kept: the version is read and
+    written while nobody else can change it. Jobs under way hold an edit up as in 65, and only a draft or
+    a version for tests can be edited, as in 66.
+89. Evidence for a change of how records are read is stamped with who gave it, when, and what tells apart
+    how the active version and this one read theirs. A field named as something every JavaScript object
+    has, such as `constructor`, is refused in other words than the TypeScript API's.
 
 ## Proof
 

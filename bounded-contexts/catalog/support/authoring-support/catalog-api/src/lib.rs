@@ -40,6 +40,7 @@ mod observation;
 mod observations;
 mod order;
 mod profile;
+mod profile_edit;
 mod profile_rules;
 mod profile_sections;
 mod profiles;

@@ -5,7 +5,11 @@ use crate::{
     Refused, Stop,
     keys::Open,
     must, observations,
-    profile::{COLUMNS, Selector, Version, given, inner, lowered, member, or_null, told},
+    profile::{
+        COLUMNS, Selector, Version, editable, given, inner, lowered, member, or_null, revision,
+        told,
+    },
+    profile_edit::Edit,
     profile_rules::faults,
     profile_sections::{is_editable, sections},
     sent,
@@ -32,6 +36,11 @@ pub const RETIRE: &str =
 pub const DEPRECATE: &str =
     "/api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/deprecate";
 
+pub const PART: &str = "/api/catalog/source-observations/provider-profiles/{providerKey}/{profileVersion}/sections/{section}";
+
+pub const UNREAD: &str = "Saving a profile section needs the section revision it was read at. Read the profile again and resend the change.";
+pub const CHANGED: &str =
+    "This section changed after the page read it. Read the profile again before saving.";
 pub const UNCONFIRMED: &str =
     "Confirm the lifecycle impact and audit evidence before running this profile lifecycle action.";
 
@@ -111,11 +120,20 @@ fn read<'a>(rows: impl IntoIterator<Item = &'a Row>) -> Result<Vec<Version>, Fai
     rows.into_iter().map(Version::read).collect()
 }
 
-/// Each of the four. None for a path that is none of them.
+/// The revision an `If-Match` names, with or without quotes. `*` names none.
+fn read_at(header: Option<&str>) -> Option<&str> {
+    let tag = js::trim(header?);
+    let tag = tag.strip_prefix("W/").unwrap_or(tag);
+    let bare = tag.strip_prefix('"').and_then(|tag| tag.strip_suffix('"'));
+    let tag = js::trim(bare.unwrap_or(tag));
+    Some(tag).filter(|tag| !tag.is_empty() && *tag != "*")
+}
+
+/// Each of the five. None for a path that is none of them.
 pub async fn command(
     (db, caller): (&Pool, &Caller),
     path: &str,
-    (params, query): (&Params, &Query),
+    (params, query, if_match): (&Params, &Query, Option<&str>),
     body: Body,
 ) -> Result<Option<Answer>, Stop> {
     let named = Named {
@@ -131,6 +149,20 @@ pub async fn command(
             changes_only_databases();
             let told = copy(db, caller, &named, &target).await?;
             return Ok(Some(Answer::new(StatusCode::CREATED, told)));
+        }
+        PART => {
+            let sent = sent::any(body).await?;
+            let sent = sent::object(sent.as_ref())?;
+            let read_at = read_at(if_match).ok_or_else(|| {
+                let code = "profile_section_fingerprint_required";
+                let status = StatusCode::PRECONDITION_REQUIRED;
+                Stop::Told(Answer::error(status, code, UNREAD))
+            })?;
+            let edit = Edit::read(params.get("section"), sent.get("fields"))?;
+            changes_only_databases();
+            unhindered(db, caller, &named).await?;
+            let told = change(db, caller, &named, &edit, read_at).await?;
+            return Ok(Some(Answer::ok(told)));
         }
         ROLLBACK => "rollback",
         RETIRE => "retire",
@@ -283,26 +315,69 @@ async fn copy(
     let there = rows.find(|row| {
         row["profile_key"] == copy.profile_key && row["profile_version"] == copy.version
     });
-    if let Some(lifecycle) = there.and_then(|row| row["lifecycle"].as_str())
-        && !is_editable(lifecycle)
-    {
-        let told = format!(
-            "Only draft or test Catalog provider profile versions can be edited; '{lifecycle}' is immutable."
-        );
-        let body = json!({
-            "error": {
-                "code": "profile_version_immutable",
-                "message": told,
-                "lifecycle": lifecycle,
-            },
-        });
-        return Err(Stop::Told(Answer::new(StatusCode::CONFLICT, body)));
+    if let Some(lifecycle) = there.and_then(|row| row["lifecycle"].as_str()) {
+        can_change(lifecycle)?;
     }
     let copy = save(&mut db, &copy).await?;
     ended(db, &copy).await
 }
 
-/// `assertProfileVersionIdentity`, of which a copy can only miss the provider and the profile.
+/// `assertMutableLifecycle`
+fn can_change(lifecycle: &str) -> Result<(), Stop> {
+    if is_editable(lifecycle) {
+        return Ok(());
+    }
+    let told = format!(
+        "Only draft or test Catalog provider profile versions can be edited; '{lifecycle}' is immutable."
+    );
+    let body = json!({
+        "error": {
+            "code": "profile_version_immutable",
+            "message": told,
+            "lifecycle": lifecycle,
+        },
+    });
+    Err(Stop::Told(Answer::new(StatusCode::CONFLICT, body)))
+}
+
+/// `updateCatalogProviderProfileSectionForReview`. The version is read while nobody else changes it, so
+/// a change of another part is kept, and one of this part is told.
+async fn change(
+    db: &Pool,
+    caller: &Caller,
+    named: &Named<'_>,
+    edit: &Edit<'_>,
+    read_at: &str,
+) -> Result<Value, Stop> {
+    let Open(mut db) = Open::begin(db).await?;
+    let rows = held(&mut db, named.provider).await?;
+    let version = named.of(&rows)?;
+    let now = now();
+    let all = if edit.is_evidence() {
+        read(&rows)?
+    } else {
+        vec![]
+    };
+    let is_active = |one: &&Version| one.active && one.lifecycle == "active";
+    let mut all = all.iter().filter(is_active);
+    let active = all.find(|one| one.competes_with(&version));
+    let mut changed = edit.applied(&version, active, (caller, &now))?;
+    can_change(&version.lifecycle)?;
+    is_of_its_provider(&changed)?;
+    let parts = editable(&version)?;
+    let state = parts.iter().find(|(name, _)| *name == edit.part);
+    let (_, state) = state.ok_or_else(unread)?;
+    if revision(state) != read_at {
+        let code = "profile_section_changed";
+        let refused = Answer::error(StatusCode::CONFLICT, code, CHANGED);
+        return Err(Stop::Told(refused));
+    }
+    changed.audit = audit(&version.audit, caller, &now);
+    let changed = save(&mut db, &changed).await?;
+    ended(db, &changed).await
+}
+
+/// `assertProfileVersionIdentity`
 fn is_of_its_provider(version: &Version) -> Result<(), Stop> {
     let provider = member(&version.profile, "providerKey")?;
     if provider != Some(&Value::from(version.provider.as_str())) {
@@ -315,7 +390,10 @@ fn is_of_its_provider(version: &Version) -> Result<(), Stop> {
     }
     let is_same = version.contract.as_ref().is_none_or(|contract| {
         let says = |name: &str, wanted: &str| contract.get(name).is_some_and(|one| one == wanted);
-        says("providerKey", &version.provider) && says("profileKey", &version.profile_key)
+        says("providerKey", &version.provider)
+            && says("profileKey", &version.profile_key)
+            && says("profileVersion", &version.version)
+            && says("lifecycle", &version.lifecycle)
     });
     must(
         is_same,
@@ -539,6 +617,24 @@ mod tests {
             read(json!({ "targetProfileVersion": { "toString": 1 } })),
             None
         );
+    }
+
+    #[test]
+    fn a_revision_is_named_with_or_without_quotes() {
+        for tag in ["a", "\"a\"", " W/\"a\" ", "W/a", "\" a \""] {
+            assert_eq!(read_at(Some(tag)), Some("a"), "{tag}");
+        }
+        for none in [
+            None,
+            Some(""),
+            Some("*"),
+            Some("\"*\""),
+            Some("W/"),
+            Some("\"\""),
+        ] {
+            assert_eq!(read_at(none), None, "{none:?}");
+        }
+        assert_eq!(read_at(Some("\"")), Some("\""));
     }
 
     #[test]

@@ -109,6 +109,10 @@ const fn put(path: &'static str) -> Rule {
     manage(Method::PUT, path)
 }
 
+const fn patch(path: &'static str) -> Rule {
+    manage(Method::PATCH, path)
+}
+
 const fn delete(path: &'static str) -> Rule {
     manage(Method::DELETE, path)
 }
@@ -298,6 +302,7 @@ pub static CONTEXT: Context = Context {
             post(profiles::ROLLBACK),
             post(profiles::RETIRE),
             post(profiles::DEPRECATE),
+            patch(profiles::PART),
             read(observations::ALL),
             read(observations::CANDIDATES),
             read(observations::FAILED_JOBS),
@@ -564,9 +569,10 @@ impl Routes {
             },
             commits: &call.commits,
         };
+        let if_match = call.header("if-match");
         let (params, body) = (&call.params, call.body);
         if rule.1.starts_with(profiles::ALL) {
-            let asked = (params, &call.query);
+            let asked = (params, &call.query, if_match.as_deref());
             let answer = profiles::command((commands.db, &caller), rule.1, asked, body).await?;
             return answer.ok_or_else(|| unhandled().into());
         }
@@ -690,7 +696,7 @@ mod tests {
             }),
             params: rule.params(path),
             query: Query::parse(Some("scopeRecordId=csr_1")),
-            headers: HeaderMap::new(),
+            headers: HeaderMap::from_iter([(http::header::IF_MATCH, "a".parse().unwrap())]),
             body: Body::new(async { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -742,6 +748,7 @@ mod tests {
             ("{proposalId}", "a"),
             ("{candidateId}", "a"),
             ("{profileVersion}", "v1"),
+            ("{section}", "fixtures"),
         ] {
             path = path.replace(name, id);
         }
@@ -776,7 +783,7 @@ mod tests {
         "mappingIds": ["a"], "itemIds": ["cat_1"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
         "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
         "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
-        "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
+        "fields": {}, "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
     }"#;
 
     /// A whole Product Measure Profile.
