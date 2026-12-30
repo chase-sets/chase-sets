@@ -2,7 +2,7 @@ import type { PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, type Bench } from "./bench";
 import { refusal, type CallerName } from "./callers";
 import type { Ask } from "./compare";
-import type { Side } from "./databases";
+import { sides, type Side } from "./databases";
 import { cut, noObject, refused } from "./fulfillment-choices";
 import type { Data } from "./fulfillment-histories";
 import * as parcels from "./fulfillment-parcels";
@@ -28,6 +28,12 @@ const asking = (bench: Bench, box: string, expectedVersion: unknown, more: Data 
     attemptKey: keyOf(1),
     ...more,
   });
+
+/** They differ in one header: the 500 of the native host is that of every route. */
+async function failed({ compare }: Bench, name: string, ask: Ask) {
+  const [typescript, native] = await Promise.all(sides.map((side) => compare.alone(name, side, ask, "front", 500)));
+  compare.note(name, typescript!.text === native!.text ? null : `${typescript!.text} is ${native!.text}`);
+}
 
 const short = "A package line is short and the package was not packed.";
 const changed = "A package line changed while it was being packed.";
@@ -223,7 +229,7 @@ export async function shipped(bench: Bench) {
     ["with a blank reference", "usual", "with a blank reference"],
     ["without a part", "without a part", "without a part 1"],
   ] as const)
-    await compare.same(`${name}, sent`, 500, sending(bench, [box], batch));
+    await failed(bench, `${name}, sent`, sending(bench, [box], batch));
   await send(bench, "somebody else's, sent", "changed", sending(bench, ["of somebody else"], "of somebody else"));
   await send(bench, "in parts, sent", null, sending(bench, ["in parts 1", "in parts 2"], "in parts"));
   await send(bench, "long ago, sent", null, sending(bench, ["long ago 1", "long ago 2", "long ago 3"], "of long ago"));

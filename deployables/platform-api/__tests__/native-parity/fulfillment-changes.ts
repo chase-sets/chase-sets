@@ -188,6 +188,8 @@ export async function relayed(bench: Bench) {
   await bench.restart();
 }
 
+const sentAtOnce = "'fulfillment.channel-package', 'fulfillment.channel-fulfillment-record'";
+
 /** Everything stored is the same on both sides, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
@@ -205,10 +207,15 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["fulfillment_return_shipment_operator_pages", "return_shipment_id"],
     ["fulfillment_unidentified_return_package_pages", "unidentified_package_id"],
     ["event_store_streams", "stream_id"],
-    ["event_store_events", "global_position"],
+    // Packages are sent several at once, so what is told of them and of their orders is in no order of its own.
+    [
+      "event_store_events",
+      `CASE WHEN stream_category IN (${sentAtOnce}) THEN stream_id END NULLS FIRST, global_position`,
+    ],
   ] as const) {
     const on = (side: Side) => databases.on(side, "fulfillment");
-    const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
+    const row = "(to_jsonb(row) - 'global_position')::text AS row";
+    const rows = await compare.rows(table, on, `SELECT ${row} FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   for (const [name, text, word] of [

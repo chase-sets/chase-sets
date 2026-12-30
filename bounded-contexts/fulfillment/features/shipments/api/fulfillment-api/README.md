@@ -233,8 +233,8 @@ For the changes it needs besides:
    setup before anybody turned shipping on or off for it gets shipping turned on by its first read. That
    stores an event, so this host sends such a request on to the TypeScript API, and answers the next one.
    Whether the account is active is what `fulfillment_account_pages` says.
-10. No answer about preferences or a setup may be kept. The 500 above is the host's own: it says nothing of
-    the account, and is `private, no-cache` like every other, where the TypeScript API says `no-store`.
+10. No answer about preferences, a setup, picking or packages may be kept. A 500 is the host's own: it says
+    nothing of the account, and is `private, no-cache` like every other, where the TypeScript API says `no-store`.
 11. A facility's queue and what a parcel is are asked for with `facilityId`, and the second with `identifier`
     too, without the spaces around them. Otherwise it is 400 `validation_failed`. An identifier is the id
     or the tracking number of a return. One nobody expects there is 404, and one that stands for two is
