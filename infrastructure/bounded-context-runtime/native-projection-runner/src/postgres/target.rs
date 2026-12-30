@@ -7,6 +7,7 @@ use super::{
     job::{Schedule, commit},
     member::Member,
     predicate,
+    recovery::may_have_lost_rows,
     source::Source,
     statements::{self, Statements},
     steps::Steps,
@@ -269,18 +270,31 @@ impl<'a> Target<'a> {
         let done = client.execute(&statement, p).await;
         done.map_err(|_| Error::Database)
     }
+    /// The subscription's checkpoint and marker, refused when a crash emptied
+    /// rows it applied before its checkpoint first moved. A pass reads this
+    /// before its first event and every transaction as it opens, so the zero
+    /// marker is always written before an event is applied.
     pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
         let key: [&(dyn ToSql + Sync); 1] = [&k];
         let client = self.session.db.client();
-        self.read(client.query_opt(s, &key), Error::Recovery)
+        let row = self
+            .read(client.query_opt(s, &key), Error::Recovery)
             .await?
             .map(|r| {
-                Ok(CheckpointRecoveryRow {
+                Ok::<_, Error>(CheckpointRecoveryRow {
                     last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
                     recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
                 })
             })
-            .transpose()
+            .transpose()?;
+        if may_have_lost_rows(row) {
+            let lost = client.query_one(recovery::ZERO_CHECKPOINT_LOST, &key);
+            let lost = self.read(lost, Error::Recovery).await?.try_get(0);
+            if lost.map_err(|_| Error::Recovery)? {
+                return Err(Error::Recovery);
+            }
+        }
+        Ok(row)
     }
     async fn start(&mut self) -> Result<(), Error> {
         self.guard()?;

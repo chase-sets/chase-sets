@@ -335,6 +335,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
       ebayListingStockEnabled: config.ebayListingStockEnabled,
+      ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       offerLifecycleAdmission: createOfferLifecycleAdmission({ open: config.offerLifecycleOpen, db: pools.control }),
       processorGateway: paymentProcessorGateway,
       paymentProcessorPublicConfiguration: paymentProcessorGateway.getPublicConfiguration(),

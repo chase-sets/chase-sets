@@ -11,6 +11,7 @@ import { bootstrapPlatformControlPlane } from "./control-plane";
 import {
   createPostgresRealtimeStreamLimiter,
   pruneExpiredRealtimePatchesWithAdvisoryLock,
+  readRealtimeContextHeads,
   readRealtimePatches,
   recordRealtimeProjectionPatch,
   realtimeOutboxSchemaSql,
@@ -67,7 +68,8 @@ describe("realtime outbox Postgres integration", () => {
          AND indexname IN (
            'realtime_projection_outbox_expires_idx',
            'realtime_projection_outbox_outbox_idx',
-           'realtime_projection_outbox_topics_outbox_idx'
+           'realtime_projection_outbox_topics_outbox_idx',
+           'realtime_projection_topic_heads_outbox_idx'
          )
        ORDER BY indexname`,
     );
@@ -75,6 +77,7 @@ describe("realtime outbox Postgres integration", () => {
       "realtime_projection_outbox_expires_idx",
       "realtime_projection_outbox_outbox_idx",
       "realtime_projection_outbox_topics_outbox_idx",
+      "realtime_projection_topic_heads_outbox_idx",
     ]);
   });
 
@@ -304,6 +307,33 @@ describe("realtime outbox Postgres integration", () => {
        FROM realtime_projection_topic_heads`,
     );
     expect(remainingHeads.rows[0]?.count).toBe("0");
+  });
+
+  it("asks a page to load again once when a later patch was pruned before the newest one kept", async () => {
+    const stores = [{ contextName: "discovery", db: pools.realtime }];
+    const read = (cursor: Readonly<Record<string, string>>) =>
+      readRealtimePatches(stores, ["listing:pruned"], cursor, 10, { pruneExpired: false });
+    const record = (position: string, listingId: string, recordedAt: string, retentionMs?: number) =>
+      recordRealtimeProjectionPatch(pools.realtime, {
+        ...patchInput({ sourceGlobalPosition: position, patchKey: `listing:${listingId}`, listingId, recordedAt }),
+        ...(retentionMs ? { retentionMs } : {}),
+      });
+    const recent = new Date(Date.now() - 60_000).toISOString();
+    await record("1", "first", recent);
+    await record("2", "kept", recent);
+    await record("3", "pruned", "2020-01-01T00:00:00.000Z", 1);
+    await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(pools.realtime, "433")).resolves.toBe(1);
+
+    const expired = await read({ discovery: "1" });
+    expect(expired).toMatchObject({ expiredContexts: ["discovery"], cursor: { discovery: "3" } });
+    await expect(read(expired.cursor)).resolves.toMatchObject({ expiredContexts: [], cursor: { discovery: "3" } });
+    // A page that connects for the first time starts there as well.
+    await expect(readRealtimeContextHeads(stores)).resolves.toEqual({ discovery: "3" });
+
+    await record("4", "pruned", recent);
+    const next = await read(expired.cursor);
+    expect(next.expiredContexts).toEqual([]);
+    expect(next.messages.map((message) => message.outboxId)).toEqual(["4"]);
   });
 
   it("holds the lock while it deletes", async () => {

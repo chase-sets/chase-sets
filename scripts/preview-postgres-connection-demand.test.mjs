@@ -292,7 +292,7 @@ describe("preview Postgres connection demand (#10022)", () => {
     );
     expect(() =>
       previewPostgresDemand({
-        readSource: withSource(".github/workflows/platform-merge-gate-verification.yml", (source) =>
+        readSource: withSource(".github/workflows/platform-ephemeral-verification.yml", (source) =>
           source.replace(
             "run representative-commerce-state:production",
             "run representative-commerce-state:production\n          kubectl exec pod -- pnpm --filter @chase-sets/app-platform-api run admin-qa-actor-fixtures:production",

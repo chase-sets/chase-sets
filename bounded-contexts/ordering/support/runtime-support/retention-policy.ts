@@ -25,9 +25,27 @@ export const orderingRetentionSweeps: readonly BcRetentionSweep[] = [
     intervalMs: 6 * 60 * 60 * 1_000,
     batchLimit: 500,
   },
+  {
+    name: "expired-listing-quantity-claims",
+    tableName: "ordering_listing_quantity_claims",
+    predicateSql: "candidate.expires_at < now() - interval '30 days'",
+    orderBySql: "candidate.expires_at ASC",
+    intervalMs: 6 * 60 * 60 * 1_000,
+    batchLimit: 500,
+  },
 ];
 
 export const orderingRetentionExemptions: readonly BcRetentionExemption[] = [
+  {
+    tableName: "ordering_listing_quantities",
+    owner: "ordering",
+    reason: "One row per Listing with the units it offers. Without it two buyers could pass a typed quantity.",
+  },
+  {
+    tableName: "ordering_listing_quantity_start",
+    owner: "ordering",
+    reason: "One row: since when typed quantities are checked. Without it old quantities would refuse new sales.",
+  },
   {
     tableName: "ordering_order_source_claims",
     owner: "ordering",
