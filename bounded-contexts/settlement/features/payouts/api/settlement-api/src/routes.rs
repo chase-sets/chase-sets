@@ -141,6 +141,7 @@ pub static CONTEXT: Context = Context {
             "platform-policy-document-projection": "settlement" "v1";
             "settlement-payment-input-projection": "payments" "v3";
             "settlement-support-hold-projection": "payments" "v1", "settlement" "v1", "platform-operations" "v1";
+            "settlement-support-hold-release-projection": "payments" "v1", "settlement" "v2", "platform-operations" "v1";
             "settlement-liability-allocation-reserve-projection": "platform-operations" "v1";
             "settlement-wallet-funding-source-projection": "payments" "v1";
             "settlement-account-risk-source-projection": "identity" "v1", "marketplace" "v3", "payments" "v1", "settlement" "v1";

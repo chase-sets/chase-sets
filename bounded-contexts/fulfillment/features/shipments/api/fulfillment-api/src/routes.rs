@@ -15,7 +15,7 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Call, Caller, Context, Failed, Hosted, Mount,
     Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Pool, room::changes_only_databases};
 use http::{Method, StatusCode};
 use std::sync::Arc;
 
@@ -280,6 +280,10 @@ impl Routes {
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
         let is_read = rule.method == Method::GET;
+        // Without room for its rows a change is the TypeScript API's to answer, and not told as refused.
+        if !is_read {
+            changes_only_databases();
+        }
         match rule.path {
             PICKS_READY | PICKS_SESSION | PICKS_PREVIEW => {
                 let answer = self.picks(rule, call, acting).await?;

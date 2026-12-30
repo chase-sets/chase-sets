@@ -157,13 +157,11 @@ pub async fn make(db: &Pool, call: Call, key: &str, step: Step) -> Result<Answer
         step,
         Step::Start | Step::Dispatch | Step::Deliver | Step::Cancel
     );
-    let body = if has_body {
-        match call.body.read().await {
-            Ok(bytes) => read(step, &bytes)?,
-            Err(refused) => return Ok(refused),
-        }
-    } else {
-        Some(Value::Null)
+    // Only a request whose body was read can be handed on, also where nothing in it counts.
+    let body = match call.body.read().await {
+        Ok(bytes) if has_body => read(step, &bytes)?,
+        Ok(_) => Some(Value::Null),
+        Err(refused) => return Ok(refused),
     };
     let line = call.params.get("lineId");
     let command = body.and_then(|body| command(step, line, &body));

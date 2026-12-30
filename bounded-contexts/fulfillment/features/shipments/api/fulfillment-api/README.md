@@ -265,7 +265,8 @@ Of a change of a shipment:
 1. Whatever a change is refused for, once its body is read, is 400 `validation_failed`. The words tell the
    caller why, or that it failed on our side. The log has the cause then.
 2. A body that is no JSON is 500 for `pack` and `exception`, as in the TypeScript. For a line and a
-   return it is an empty object. `null` is 500 for a line. The other four do not look at a body.
+   return it is an empty object. `null` is 500 for a line. The other four take any body and
+   do not look at it.
 3. JSON that holds half of a surrogate pair, or a number too large for a double, is 400 wherever a body is
    read, and nothing is stored. The TypeScript reads it, and makes the change where the odd part is not used.
    Taking it for an empty object would clear a line.
@@ -299,6 +300,9 @@ Of the others:
    The TypeScript answers 409 to those too, except when packages are sent.
 9. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
    come.
+
+Any request with a body that finds no room for its rows, or no connection, and has stored nothing is left to the
+TypeScript API or told to come again, as the host's README says.
 
 ## Proof
 

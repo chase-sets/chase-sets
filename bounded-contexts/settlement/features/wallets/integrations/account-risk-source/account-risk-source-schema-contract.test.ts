@@ -68,9 +68,10 @@ const migrationIds = [
 // liability sum. The shared durable job work units gain an index of each job's open units. The shared bootstrap runs
 // the event store's old table upgrades once from the ledger, drops its redundant indexes and repairs an interrupted
 // index build; no Settlement statement or its order changes.
+// An operator's release of a hold adds its tool handlers to index.ts and one unlogged table.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "1fc4bb2c0e4dc96e4e30f5e2d676d4ee5dfdc6241f0fc09e2f800e428e19d9ba",
+  "bounded-contexts/settlement/index.ts": "4af94ab968ae19417717efbe5b72fbedac6de472898536f572857dd803d85515",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
@@ -84,7 +85,7 @@ const composedSources = {
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
     "98c6672ec7b1a1449b4941a65a8005e3af207b265049d8b79f74ae763a4bd9ad",
   "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-schema.ts":
-    "c7f5fcccfc261efb1d802cd3a9921e3810e89c00d1d86b828b6bc813e96b62a3",
+    "c4f5e6babf5ea395b25ede0d23ba1d1857fcf1f0060ed4ca2642144522b52a68",
   "bounded-contexts/settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-schema.ts":
     "15f6b3b7c3aff46a42bb4459d1d2ae73f9d5a36152ba525d529253f260542c16",
   "bounded-contexts/settlement/features/payouts/read-model/schema.ts":

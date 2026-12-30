@@ -18,7 +18,7 @@ pub const HOW_MANY: &str = "Ask for the printings of 1 to 250 items.";
 const PRINTINGS: &str = r#"
 SELECT catalog_item_id, card_variant
 FROM (
-  SELECT printed.catalog_item_id, CASE WHEN printed.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END AS card_variant
+  SELECT printed.catalog_item_id, nullif(btrim(jsonb_path_query_first(printed.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') AS card_variant
   FROM discovery_search_items AS printed
   WHERE printed.catalog_item_id = ANY($1::text[]) AND printed.status = 'active'
 ) AS item

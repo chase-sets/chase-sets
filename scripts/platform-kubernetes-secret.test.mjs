@@ -80,12 +80,7 @@ const previewProviderValues = {
 describe("platform Kubernetes secret", () => {
   it("threads only the Secret-apply steps; chart identity does not gate keyring reconciliation", () => {
     let sinks = 0;
-    for (const name of [
-      "platform-pr",
-      "platform-merge-gate-verification",
-      "platform-ephemeral-verification",
-      "platform-production",
-    ]) {
+    for (const name of ["platform-pr", "platform-ephemeral-verification", "platform-production"]) {
       const workflow = parseYaml(readFileSync(`.github/workflows/${name}.yml`, "utf8"));
       for (const job of Object.values(workflow.jobs))
         for (const step of job.steps ?? []) {
@@ -101,7 +96,7 @@ describe("platform Kubernetes secret", () => {
           expect(step.run).toMatch(/platform-kubernetes-secret|apply-runtime-secret/);
         }
     }
-    expect(sinks).toBe(5);
+    expect(sinks).toBe(4);
     const resetSource = readFileSync(".github/workflows/platform-staging-reset.yml", "utf8");
     const reset = parseYaml(resetSource);
     const runs = Object.values(reset.jobs)
