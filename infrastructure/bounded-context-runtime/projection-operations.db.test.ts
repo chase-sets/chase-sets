@@ -620,6 +620,81 @@ describeDb("projection operations Postgres integration", () => {
       });
     });
 
+    it.each([
+      { run: "a caught-up group's next run", caughtUp: true },
+      { run: "a first replay that has saved once", caughtUp: false },
+    ])("saves nothing once a crash empties the rows in the middle of $run", async ({ caughtUp }) => {
+      const append = (itemId: string) =>
+        createPostgresEventStore({ pool: pools.source }).appendToStream({
+          streamId: `source.item-${itemId}`,
+          expectedVersion: "no_stream",
+          context: createEventStoreContext(),
+          events: [{ eventType: "source.item-recorded", payload: { itemId } }],
+        });
+      await append("before");
+      if (caughtUp) await syncProjectionGroup(mount().projectionGroups[0]);
+      await append("after");
+
+      const beforeProjectionWrite = vi.fn(async (itemId: string) => {
+        if (itemId !== "after") return;
+        const crash = createMultiContextTestPools({ target: databaseUrls.target });
+        try {
+          await crash.target.query("TRUNCATE projected_items, event_projection_recovery_markers");
+        } finally {
+          await closeMultiContextTestPools(crash);
+        }
+      });
+      targetPorts.beforeProjectionWrite = beforeProjectionWrite;
+      const [interrupted] = mount().projectionGroups[0].subscriptionRunners;
+      const { checkpointKey } = interrupted;
+      await expect(interrupted.runOnce()).rejects.toThrow(
+        `Subscription '${checkpointKey}' lost its recovery marker during the run.`,
+      );
+      expect(beforeProjectionWrite.mock.calls.map(([itemId]) => itemId)).toEqual(
+        caughtUp ? ["after"] : ["before", "after"],
+      );
+      targetPorts.beforeProjectionWrite = undefined;
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: "1",
+        recoveryMarker: null,
+      });
+
+      const worker = createProjectionGroupWorkerRunner(mount().projectionGroups[0]);
+      await worker.runOnce();
+      await expect(worker.runOnce()).resolves.toMatchObject({ state: "caught-up" });
+      await expect(readProjectedItems()).resolves.toEqual([
+        { item_id: "after", seen_count: 1 },
+        { item_id: "before", seen_count: 1 },
+      ]);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: "2",
+        recoveryMarker: "2",
+      });
+    });
+
+    it("saves no first checkpoint once a crash empties rows applied without one", async () => {
+      const { checkpointKey } = mount().projectionGroups[0].subscriptionRunners[0];
+      await pools.target.query(
+        `INSERT INTO event_subscription_applications
+           (projection_key, event_id, stream_id, stream_version, global_position, event_type, status, started_at, updated_at)
+         VALUES ($1, 'applied-inline', 'source.item-inline', 1, 1, 'source.item-recorded', 'applied', now(), now())`,
+        [checkpointKey],
+      );
+      await expect(
+        savePersistedSubscriptionCheckpoint(
+          pools.target,
+          createItemsSubscription(),
+          parseGlobalPosition("0"),
+          undefined,
+          { refuseLoss: true },
+        ),
+      ).rejects.toThrow(`Subscription '${checkpointKey}' lost its recovery marker during the run.`);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: null,
+        recoveryMarker: null,
+      });
+    });
+
     it("resets a markerless pre-revision group's surviving rows before replay", async () => {
       const group = mount().projectionGroups[0];
       const [{ checkpointKey }] = group.subscriptionRunners;
