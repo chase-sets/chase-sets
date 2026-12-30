@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/payments/features/refunds/integrations/refund-effect-runner",
-  "holds": "The Payments refund effect runner reserves the refunds of cancelled orders and support requests, keeps what a decision still waits for, records for an operator a remedy whose refund was not made, and appends the reservations to Payments' own streams.",
+  "holds": "The Payments refund effect runner reserves the refunds of cancelled orders and support requests, keeps what a decision still waits for, records for an operator a remedy whose refund was not made and a refund that a lost dispute ended, and appends the reservations to Payments' own streams.",
   "manifest": "b714eec1db9bb98eafb3541134e7a03adebd515da013b3a08f08e1c95d0268a1",
   "consumers": {
     "examples/payments_refund_effect_runner_parity.rs": "014a5d6289c77abdf432adc30a8ac9ea71e991e15df839c2cdb473d8448be646",
