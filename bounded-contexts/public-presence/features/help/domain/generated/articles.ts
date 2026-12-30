@@ -2211,7 +2211,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "A listing at the top raw conditions requires a condition photo, and a graded listing requires front, back, and slab photos, before it can go live.",
+          "A listing at the top raw conditions requires a condition photo, and a graded listing requires photos of the front and back of the slab, before it can go live.",
         issues: ["#4358"],
         tests: [
           "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.test.ts",
@@ -2599,15 +2599,7 @@ export const helpArticles = [
         content: [
           {
             type: "text",
-            value: "A graded listing requires three photos — the ",
-          },
-          {
-            type: "strong",
-            value: "slab",
-          },
-          {
-            type: "text",
-            value: ", the card ",
+            value: "A graded listing requires two photos — the ",
           },
           {
             type: "strong",
@@ -2615,7 +2607,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ", and the card ",
+            value: " and the ",
           },
           {
             type: "strong",
@@ -2624,7 +2616,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached.",
+              " of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached.",
           },
         ],
       },
@@ -4606,7 +4598,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number.",
+                "A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number.",
             },
           ],
           [
@@ -6996,7 +6988,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
+              "Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader.",
           },
         ],
       },

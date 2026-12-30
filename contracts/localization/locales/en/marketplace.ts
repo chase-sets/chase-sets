@@ -1155,6 +1155,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listingEvidencePolicy.ui.view.set": "Named evidence slots",
   "marketplace.features.listingEvidencePolicy.ui.view.none": "No named slots",
   "marketplace.features.listingEvidencePolicy.ui.view.condition": "Condition view",
+  "marketplace.features.listingEvidencePolicy.ui.view.front.back": "Front and back",
   "marketplace.features.listingEvidencePolicy.ui.view.slab.front.back": "Slab, front, and back",
   "marketplace.features.listingEvidencePolicy.ui.minimum.width": "Minimum width in pixels",
   "marketplace.features.listingEvidencePolicy.ui.minimum.height": "Minimum height in pixels",

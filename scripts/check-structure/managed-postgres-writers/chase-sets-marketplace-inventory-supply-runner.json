@@ -4,12 +4,12 @@
   "manifest": "9f4625788fa16910abb313eaea6ac5154b723e5e274c9c682ccf73ab957deb8c",
   "consumers": {
     "examples/marketplace_inventory_supply_runner_parity.rs": "3459be3c3f74065771b528796dbade5806d4b5935a8d9226343b2ce26c65aa07",
-    "src/launch.rs": "ac396a8391f04c5635e17632e03fddb746d759da292057c9870327a62a5aa162",
+    "src/launch.rs": "c75b56219fbb9b18f599803ebdffd0e6edd38b5c1ab1a36fb641cd42564924d7",
     "src/lib.rs": "b1214d73e26b174f37f36fd3eac61c6c19b33b162e6119113e4ed2496a4b2e7f",
     "src/listing.rs": "27654494413f2af87d83a0ab17482df97e8de201b13b8a592b0760ee9778758f",
     "src/policy.rs": "b671794b35b3cd9faa9501d07a4c7af66b927308e371bfc879366930816fb944",
     "src/postgres.rs": "f703b03bf6a52636ec54f12f69f444a850837a0d76c91eba27bfac642cbd9f57",
     "src/readiness.rs": "936c48226acdce317db73a5ea14f5e926dfe3b3b0f187b9746c132793df1b973",
-    "src/tests.rs": "923b0c58a89e2dafa075c14b29079db39f3aeeae0f5e8c5907a7254d6d0951f6"
+    "src/tests.rs": "96a7e7660647219900c5ca31f74758f01a9c9bc5d70a88b72d4175a524dc6a61"
   }
 }
