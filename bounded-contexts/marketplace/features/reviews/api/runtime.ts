@@ -15,6 +15,7 @@ import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-se
 import {
   addReviewWindowDays,
   assert,
+  normalizeId,
   normalizeRating,
   normalizeRequiredText,
   normalizeReviewRole,
@@ -214,6 +215,10 @@ function inferAuthorRoleFromEligibility(role: string): ReviewRole {
   return role === "seller" ? "seller" : "buyer";
 }
 
+const ORDER_ID_INVALID = "That order ID isn't valid. Open the order and try again.";
+const SUBJECT_ID_INVALID = "That account ID isn't valid. Open the order and try again.";
+const REVIEW_ID_INVALID = "That review ID isn't valid. Open the review and try again.";
+
 const ulidAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /**
@@ -234,7 +239,7 @@ function directionReviewId(
 }
 
 async function requireOwnedReview(db: PgQueryable, reviewId: string, authorAccountId: string) {
-  const review = await getAccountReview(db, reviewId, authorAccountId);
+  const review = await getAccountReview(db, normalizeId(reviewId, REVIEW_ID_INVALID), authorAccountId);
   if (!review || review.author_account_id !== authorAccountId) {
     throw new ReputationDomainError("Review not found.");
   }
@@ -397,11 +402,14 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
       await syncReviewEligibilityForOrder(deps.db, orderId, params.deliveredAt, { outbox: notificationOutbox });
     },
     async submitReview(params, context) {
-      const orderId = normalizeRequiredText(params.orderId, "Order is required.") as OrderId;
+      const orderId = normalizeId(
+        normalizeRequiredText(params.orderId, "Order is required."),
+        ORDER_ID_INVALID,
+      ) as OrderId;
       const authorAccountId = normalizeRequiredText(params.authorAccountId, "Author account is required.") as AccountId;
-      const subjectAccountId = normalizeRequiredText(
-        params.subjectAccountId,
-        "Review subject is required.",
+      const subjectAccountId = normalizeId(
+        normalizeRequiredText(params.subjectAccountId, "Review subject is required."),
+        SUBJECT_ID_INVALID,
       ) as AccountId;
 
       assert(authorAccountId !== subjectAccountId, "Accounts cannot review themselves.");
@@ -626,6 +634,7 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
       return { reviewId: params.reviewId, version: result.version };
     },
     async submitReviewReply(params, context) {
+      normalizeId(params.reviewId, REVIEW_ID_INVALID);
       assert(context.audit.forAccountId === params.subjectAccountId, "Review actor account mismatch.");
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
