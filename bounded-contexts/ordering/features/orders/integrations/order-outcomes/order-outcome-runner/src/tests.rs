@@ -282,6 +282,31 @@ fn a_started_payment_gets_ten_minutes_when_its_order_has_less() {
         );
 "#
     );
+    // An order its page does not name is asked itself.
+    assert_eq!(
+        between(
+            runtime,
+            "      const onPages = new Set(",
+            "      let recorded = 0;\n"
+        ),
+        r#"      const onPages = new Set(startedOrders.rows.map((order) => order.order_id));
+      for (const orderId of new Set(params.orderIds)) {
+        if (onPages.has(orderId)) continue;
+        const { state } = await repository.load(`ordering.order-${orderId}`);
+        if (state.pendingPaymentAt) {
+          startedOrders.rows.push({ order_id: orderId, pending_payment_at: state.pendingPaymentAt });
+        }
+      }
+"#
+    );
+    // The order tells the time it recorded, as this port writes it.
+    assert_eq!(
+        started_deadline("2026-12-01T00:00:00.123Z", Some(AT), None),
+        Ok(Deadline {
+            at: "2026-12-01T01:00:00.123Z".to_owned(),
+            policy: CARD.0
+        })
+    );
     // The page's time as PostgreSQL gives it, and the payment's as Payments does.
     let since = "2026-12-01 00:00:00.123456+00";
     for (started, category, at, policy) in [
@@ -867,6 +892,38 @@ fn only_an_order_that_awaits_payment_becomes_ready() {
             "{at:?}"
         );
     }
+}
+
+#[test]
+fn an_order_says_itself_since_when_it_awaits_payment() {
+    let waiting = |since: Value| {
+        let data = json!({"orderId": "ord_1", "pendingPaymentAt": since});
+        ("pending-payment-recorded", data)
+    };
+    assert_eq!(awaiting(&[]), Ok(None));
+    assert_eq!(awaiting(&after(vec![])), Ok(None));
+    let paid = (
+        "ready-for-fulfillment-recorded",
+        json!({"orderId": "ord_1", "readyForFulfillmentAt": AT}),
+    );
+    // Paid since, it still tells when it began to wait.
+    for history in [
+        vec![waiting(json!(AT))],
+        vec![
+            waiting(json!("2026-11-01T00:00:00.000Z")),
+            waiting(json!(AT)),
+        ],
+        vec![waiting(json!(AT)), paid],
+    ] {
+        assert_eq!(awaiting(&after(history)), Ok(Some(AT.to_owned())));
+    }
+    for none in [json!(""), Value::Null] {
+        assert_eq!(awaiting(&after(vec![waiting(none)])), Ok(None));
+    }
+    assert_eq!(awaiting(&after(vec![waiting(json!(7))])), Err(Stop::Shape));
+    // What the incumbent's fold throws on.
+    let unknown = ("unknown", json!({}));
+    assert_eq!(awaiting(&after(vec![unknown])), Err(Stop::Poison));
 }
 
 #[test]
