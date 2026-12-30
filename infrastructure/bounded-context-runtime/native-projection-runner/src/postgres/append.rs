@@ -473,9 +473,10 @@ impl Handler<'_> {
             write.loaded.checked_add(events)
         });
         let versions = versions.collect::<Option<Vec<_>>>().ok_or(Error::State)?;
-        let waking = COMMIT_WAKES
-            .get()
-            .is_some_and(|contexts| contexts.iter().any(|c| c == self.target));
+        let waking = self.wakes.unwrap_or_else(|| {
+            let contexts = COMMIT_WAKES.get();
+            contexts.is_some_and(|contexts| contexts.iter().any(|c| c == self.target))
+        });
         let insert = self.prepare(INSERT).await?;
         let move_heads = self.prepare(MOVE_HEADS).await?;
         let notify = match waking {
@@ -518,6 +519,8 @@ impl Handler<'_> {
                 self.query(&notify, &[&wakes]).await?;
             }
         }
+        let events = rows.into_iter().map(|row| row.id);
+        self.tell(events.zip(positions.iter().copied()));
         self.record_appended(positions);
         Ok(())
     }

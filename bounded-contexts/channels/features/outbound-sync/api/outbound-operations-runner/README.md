@@ -59,7 +59,8 @@ completed. The others still have their turn.
 - A host with a commit wake context is told of this lane's Channels events. The incumbent
   tells nobody.
 - Read-backs of a TCGplayer sync that are already stored are not checked for their shape again.
-- Of the settlement of a sync run's members, it has only what an expired claim can end as.
+- Of the settlement of a sync run's members, it has only what an expired claim and a seller's
+  word on a run of their own can end as.
 - Scheduling order pulls is left out, because no deployment has the authority it needs.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
   headers Node adds. They use no proxy.

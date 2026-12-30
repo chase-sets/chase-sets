@@ -1,4 +1,5 @@
 use crate::admission::{Admission, admission};
+use crate::bound;
 use crate::budget::{self, Budget, Disposition, EBAY, FALLBACK, Policy};
 use crate::holds::{self, KillSwitch, Source};
 use crate::{claim_owner, safe_integer, sql};
@@ -75,6 +76,9 @@ fn the_statements_are_the_incumbent_text() {
         (sql::RATE_LIMITED, 1),
         (sql::RATE_SUCCEEDED, 1),
         (sql::SETTLEMENT_RECEIPT, 1),
+        (sql::SETTLED, 1),
+        (sql::REPORTED_MEMBERS, 1),
+        (sql::RAISE_WAITS, 1),
     ];
     for (statement, count) in statements {
         let text = format!("`{}`", incumbent(statement));
@@ -227,6 +231,57 @@ fn the_bound_recovery_is_the_incumbent_text() {
             ),
             (
                 "    if (settlement.toState !== \"application-unknown\" || options.leaseExpired !== true) refuseSettlement();\n",
+                1,
+            ),
+        ],
+    );
+}
+
+/// How a person ends a run of theirs, and what is kept of a higher quantity that waits.
+#[test]
+fn a_reported_run_ends_as_the_incumbent_text_says() {
+    pinned(
+        include_str!("../../../domain/held-raise.ts"),
+        &[
+            (
+                &format!("export const heldRaiseReason = \"{}\";", bound::RAISE_HELD),
+                1,
+            ),
+            (
+                &format!("export const raiseRecheckReason = \"{}\";", bound::RECHECK),
+                1,
+            ),
+        ],
+    );
+    pinned(
+        RUNTIME,
+        &[
+            (
+                "    const recovered =\n      operation.lastRejectionCode === raiseRecheckReason ||\n",
+                1,
+            ),
+            (
+                "    report.outcome.kind === \"applied\" &&\n    raiseWaits &&\n    linkState === \"applied\" &&\n    (await keepWaitingRaise(db, operation, terminalAt))\n  )\n    return;\n",
+                1,
+            ),
+            (
+                "  const { context: _context, stagedReadback, liveReadback, ...identity } = settlement;\n",
+                1,
+            ),
+            (
+                "  return stagedReadback === null && liveReadback === undefined\n    ? identity\n",
+                1,
+            ),
+            (
+                "    canonicalJson(receipt.claimant) !== canonicalJson(claimant) ||\n    canonicalJson(receipt.outcomes) !== canonicalJson(outcomes) ||\n    canonicalJson(receipt.run_settlement) !== canonicalJson(settlementReceiptRunIdentity(runSettlement))\n",
+                1,
+            ),
+            (
+                "            boundRun.state !== input.runSettlement.fromState ||\n            boundRun.revision !== input.runSettlement.expectedRunRevision\n",
+                1,
+            ),
+            (
+                "        if (input.runSettlement && (pullMembers.length > 0 || liveMembers.length > 0)) membershipMismatch();\n",
                 1,
             ),
         ],
