@@ -93,6 +93,7 @@ export type Bench = Readonly<{
 
 export async function openBench(config: ParityConfig, subject: Subject): Promise<Bench> {
   const { context, control, prefix = context, others, grants, seed } = subject;
+  const controlled = control === undefined ? undefined : context;
   const opened: (() => Promise<void>)[] = [];
   const close = async () => {
     for (const end of opened.splice(0).reverse()) await end();
@@ -111,13 +112,13 @@ export async function openBench(config: ParityConfig, subject: Subject): Promise
     opened.push(databases.close);
     const { callers, secrets } = fixture!;
     const incumbent = (side: Side, only: boolean) =>
-      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), control && context);
+      startTypeScriptApi(databases.urls[side], only, contexts.includes("marketplace"), controlled);
     let alone = await incumbent("typescript", handledEvents);
     opened.push(() => alone.close());
     const behind = await incumbent("native", handledEvents);
     opened.push(behind.close);
     if (handledEvents) await runGroups(databases, alone, context);
-    const hosts = await nativeHosts(config, databases, behind.port, control ?? context, control && context);
+    const hosts = await nativeHosts(config, databases, behind.port, control ?? context, controlled);
     opened.push(hosts.close);
     let native = await hosts.start(setting(handledEvents));
     const restart = async (settings: Readonly<Record<string, string>> = {}) => {
