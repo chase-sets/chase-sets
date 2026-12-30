@@ -660,12 +660,12 @@ mod tests {
             }
             ("quantity-cap-updated", data)
         };
-        let made = Ok(Some((LIMITED, json!({ "purchaseLimits": one }))));
+        let made = || Ok(Some((LIMITED, json!({ "purchaseLimits": one }))));
         for (events, told) in [
-            (vec![], made.clone()),
+            (vec![], made()),
             (vec![limited.clone()], Ok(None)),
             (vec![limited.clone(), capped(Value::Null)], Ok(None)),
-            (vec![limited, capped(none)], made),
+            (vec![limited, capped(none)], made()),
         ] {
             assert_eq!(decided(&asked, &history(&[], &events), &[]), told);
         }
