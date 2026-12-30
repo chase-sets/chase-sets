@@ -49,9 +49,8 @@ The TypeScript API still answers the event stream of an operation, `GET /operati
    else what this process read at the last refresh, or else that nothing was read. Each process has its own
    memory of that, as with several TypeScript APIs. What is stuck is read at once.
 8. **One reading at a time.** A refresh reads the databases one after the other on one connection each. Who asks
-   while one is under way, or within a second of its end, is told the same. The TypeScript API reads anew for
-   each request, and the end of a source once for each subscription. Here every end is read once, after all
-   checkpoints. Reading an end waits for the saves under way in that database, at most five seconds.
+   while one is under way, or within a second of its end, is told the same, as with the TypeScript API. That
+   one reads the end of a source once for each subscription; here every end is read once, after all checkpoints. Reading an end waits for the saves under way in that database, at most five seconds.
 9. **A database that can't be read** fails the whole refresh with 500, and what was read before is kept.
 10. **A body** of more than 1 MiB is 413, as on every native route.
 
