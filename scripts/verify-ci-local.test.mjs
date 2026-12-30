@@ -175,7 +175,7 @@ if (identity === 'static' && ${fail}) {
   for (const [relative, source] of sources) writeFileSync(path.join(fixture, relative), source);
   writeFileSync(path.join(artifact, "fixture-manifest.json"), JSON.stringify(manifest));
   const plan = createCiGatePlan({ mode: "pull-request", provenance: "same-repository", scope: inertScope });
-  expect(plan.gates).toHaveLength(22);
+  expect(plan.gates).toHaveLength(21);
   expect(
     plan.gates
       .filter((gate) => gate.selection === "REQUIRED" && gate.executability === "REPOSITORY_LOCAL")
@@ -322,7 +322,7 @@ describe("verify-ci-local", () => {
     const receipt = validateCiLocalReceipt(JSON.parse(result.stdout));
     expect(receipt.disposition).toBe("FAIL");
     expect(receipt.errors).toEqual([]);
-    expect(receipt.gates).toHaveLength(22);
+    expect(receipt.gates).toHaveLength(21);
     expect(
       receipt.gates
         .filter(({ id }) => ["change-scope", "static", "typecheck"].includes(id))
@@ -458,7 +458,7 @@ describe("verify-ci-local", () => {
       }),
     );
     expect(captured.result.disposition).toBe("FAIL_CLOSED");
-    expect(captured.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(captured.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "PASSED",
       "INTERRUPTED",
       "NOT_RUN_ABORTED",
@@ -490,7 +490,7 @@ describe("verify-ci-local", () => {
     ]);
     const captured = captureDiagnostics(() => executeGateEntries({ entries: plan.gates, commandPlan: matrix }));
     expect(captured.result.errors[0].code).toBe("EXECUTOR_FAILURE");
-    expect(captured.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(captured.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "INTERRUPTED",
       "NOT_RUN_ABORTED",
       "NOT_RUN_ABORTED",
@@ -540,7 +540,7 @@ describe("verify-ci-local", () => {
       stdout: { text: "signal partial", retainedBytes: 14 },
       stderr: { text: null, retainedBytes: 0 },
     });
-    expect(captured.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(captured.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "INTERRUPTED",
       "NOT_RUN_ABORTED",
       "NOT_RUN_ABORTED",
@@ -736,7 +736,7 @@ describe("verify-ci-local", () => {
     );
     expect(dryCalls.map(({ gate }) => gate.id)).toEqual(["change-scope"]);
     expect(dry.result.disposition).toBe("PLAN_ONLY");
-    expect(dry.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(dry.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "NOT_RUN_DRY_RUN",
       "NOT_RUN_DRY_RUN",
       "NOT_RUN_DRY_RUN",
@@ -864,12 +864,7 @@ describe("verify-ci-local", () => {
         disposition: "PLAN_ONLY",
         hostedAuthorityOutstanding: true,
       });
-      expect(receipt.gates).toHaveLength(22);
-      expect(receipt.gates.find(({ id }) => id === "known-failure-guard")).toMatchObject(
-        options.mode === "merge-group"
-          ? { selection: "REQUIRED", evidence: "NOT_RUN_HOSTED_ONLY" }
-          : { selection: "NOT_REQUIRED", evidence: "NOT_RUN_NOT_REQUIRED" },
-      );
+      expect(receipt.gates).toHaveLength(21);
       expect(
         receipt.gates.filter(
           ({ selection, executability }) => selection === "REQUIRED" && executability === "HOSTED_ONLY",

@@ -120,13 +120,13 @@ function discoverLabelCharter() {
 }
 
 describe("canonical label registry schema and partition", () => {
-  it("records only the 50 canonical labels as one valid total partition", () => {
-    expect(LABEL_REGISTRY).toHaveLength(50);
-    expect(new Set(LABEL_REGISTRY.map((entry) => entry.name)).size).toBe(50);
+  it("records only the 49 canonical labels as one valid total partition", () => {
+    expect(LABEL_REGISTRY).toHaveLength(49);
+    expect(new Set(LABEL_REGISTRY.map((entry) => entry.name)).size).toBe(49);
     expect(validateLabelRegistry()).toEqual([]);
     expect(LABEL_STATUSES).toEqual(["canonical"]);
     expect(LABEL_REGISTRY.every((entry) => entry.status === "canonical")).toBe(true);
-    expect(LABEL_REGISTRY.filter((entry) => entry.status === "canonical")).toHaveLength(50);
+    expect(LABEL_REGISTRY.filter((entry) => entry.status === "canonical")).toHaveLength(49);
     expect(LABEL_REGISTRY.some((entry) => BANNED_LABEL_PREFIXES.some((prefix) => entry.name.startsWith(prefix)))).toBe(
       false,
     );
@@ -478,7 +478,7 @@ describe("scheduled enforcing audit boundary", () => {
     expect(logger.errors).toEqual([]);
     expect(logger.warnings).toEqual([]);
     expect(logger.logs).toContain(
-      "Label inventory scanned: 50/50 across 1 REST page(s); independent GraphQL total reconciled.",
+      "Label inventory scanned: 49/49 across 1 REST page(s); independent GraphQL total reconciled.",
     );
     expect(logger.logs).toContain("Label registry enforcement passed: every live label is partitioned.");
     expect(logger.logs).toContain(

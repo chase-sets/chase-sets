@@ -10,20 +10,18 @@ export const CI_GATE_SELECTIONS = Object.freeze(["REQUIRED", "NOT_REQUIRED", "UN
 export const CI_GATE_EXECUTABILITY = Object.freeze(["REPOSITORY_LOCAL", "HOSTED_ONLY"]);
 export const CI_GATE_CATEGORIES = Object.freeze([
   "always-required",
-  "merge-group-only",
   "scope-gated",
   "targeted-heavy",
   "full-battery-only",
   "pr-complement",
   "aggregation",
 ]);
-export const FULL_BATTERY_LABELS = Object.freeze(["ci-circuit-repair", "full-ci", "preview"]);
+export const FULL_BATTERY_LABELS = Object.freeze(["full-ci", "preview"]);
 
 const previewCleanupSweep = "scripts/digitalocean-preview-cleanup-sweep.mjs";
 const previewCleanupSweepTest = "scripts/digitalocean-preview-cleanup-sweep.test.mjs";
 
 const hostedOnlyReasons = Object.freeze({
-  "known-failure-guard": "Requires the hosted merge-group payload and live GitHub issue authority",
   "docker-image": "Requires hosted DigitalOcean registry authentication and credentials",
   "workflow-lint": "Uses GitHub Actions container steps and a hosted Docker daemon",
   "terraform-preview-plan": "Requires the Terraform toolchain provisioned by GitHub Actions",
@@ -36,7 +34,6 @@ const hostedOnlyReasons = Object.freeze({
 });
 
 export const CI_GATE_DEFINITIONS = Object.freeze([
-  gate("known-failure-guard", "Known Failure Guard", "merge-group-only", "HOSTED_ONLY"),
   gate("change-scope", "Change Scope", "always-required", "REPOSITORY_LOCAL"),
   // Both hosted static jobs share static_required, but the local runner only proves source checks.
   gate("static", "Static Source Checks", "scope-gated", "REPOSITORY_LOCAL", "localChecksRequired"),
@@ -200,10 +197,7 @@ function laneState(mode, labels, scope) {
   };
 }
 
-function standardSelection(definition, scope, lane, mode) {
-  if (definition.category === "merge-group-only") {
-    return { selection: mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED", reason: mode };
-  }
+function standardSelection(definition, scope, lane) {
   if (definition.category === "always-required" || definition.category === "aggregation") {
     return { selection: "REQUIRED", reason: "always" };
   }
@@ -270,7 +264,7 @@ export function createCiGatePlan({ mode, labels = [], provenance, scope, definit
             provenance: normalizedProvenance,
             scope,
           })
-        : standardSelection(definition, scope, lane, mode);
+        : standardSelection(definition, scope, lane);
     return {
       id: definition.id,
       name: definition.name,
@@ -353,12 +347,6 @@ export function validateCiGatePlan(plan) {
       throw new Error(`GATE_CATEGORY_MISMATCH: ${entry.id}`);
     }
     if (!CI_GATE_SELECTIONS.includes(entry.selection)) throw new Error(`UNKNOWN_GATE_SELECTION: ${entry.id}`);
-    if (
-      entry.category === "merge-group-only" &&
-      entry.selection !== (plan.mode === "merge-group" ? "REQUIRED" : "NOT_REQUIRED")
-    ) {
-      throw new Error(`GATE_MODE_MISMATCH: ${entry.id}`);
-    }
     if (!CI_GATE_EXECUTABILITY.includes(entry.executability) || entry.executability !== definition.executability) {
       throw new Error(`GATE_EXECUTABILITY_MISMATCH: ${entry.id}`);
     }

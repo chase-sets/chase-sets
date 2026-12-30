@@ -346,7 +346,7 @@ describe("marker-only source recovery", () => {
     ).toThrow("unverified production workflow source");
   });
 
-  it("binds lock and circuit checks to the retained source commit", async () => {
+  it("binds the lock check to the retained source commit", async () => {
     const sourceCommit = "c".repeat(40);
     const env = {
       PRODUCTION_RELEASE_LOCKED: "false",
@@ -354,9 +354,6 @@ describe("marker-only source recovery", () => {
       PRODUCTION_RELEASE_LOCK_DEADLINE: "2099-05-31T12:00:00Z",
       GITHUB_REPOSITORY: "synthetic/repo",
       GITHUB_TOKEN: "synthetic-token",
-      GITHUB_STEP_SUMMARY: "",
-      CIRCUIT_ISSUE_NUMBER: "",
-      CIRCUIT_REASON: "",
     };
     const checkLock = vi.fn(async (options) => {
       expect(options.releaseCommit).toBe(sourceCommit);
@@ -366,37 +363,21 @@ describe("marker-only source recovery", () => {
       expect(options.emergencyBypass).toBe("false");
       return { deploymentAllowed: true, errors: [] };
     });
-    const run = vi.fn(async (_program, args) => {
-      for (const [flag, value] of [
-        ["--base-sha", sourceCommit],
-        ["--candidate-sha", sourceCommit],
-        ["--automatic", "false"],
-        ["--enforcement", "false"],
-      ]) {
-        expect(args[args.indexOf(flag) + 1]).toBe(value);
-      }
-      expect(args[args.indexOf("--circuit-issue-number") + 1]).toBe("");
-      expect(args[args.indexOf("--circuit-reason") + 1]).toBe("");
-      return { stdout: "", stderr: "" };
-    });
-    await expect(admitMarkerOnlyPolicy({ commit: sourceCommit }, env, { checkLock, run })).resolves.toMatchObject({
+    await expect(admitMarkerOnlyPolicy({ commit: sourceCommit }, env, { checkLock })).resolves.toMatchObject({
       deploymentAllowed: true,
     });
     expect(checkLock).toHaveBeenCalledOnce();
-    expect(run).toHaveBeenCalledOnce();
   });
 
-  it("refuses a locked source before the circuit guard", async () => {
+  it("refuses a locked source", async () => {
     const env = { PRODUCTION_RELEASE_LOCKED: "true" };
     const checkLock = vi.fn(async (options) => {
       expect(options.releaseLocked).toBe(env.PRODUCTION_RELEASE_LOCKED);
       return { deploymentAllowed: false, errors: ["locked"] };
     });
-    const run = vi.fn();
-    await expect(admitMarkerOnlyPolicy({ commit }, env, { checkLock, run })).rejects.toThrow(
+    await expect(admitMarkerOnlyPolicy({ commit }, env, { checkLock })).rejects.toThrow(
       "production release lock refused source",
     );
-    expect(run).not.toHaveBeenCalled();
   });
 
   it("gives a locked marker-only recovery no emergency bypass and names the supported order", async () => {
@@ -420,11 +401,9 @@ describe("marker-only source recovery", () => {
       expect(options.emergencyReference).toBe("");
       return (lock = await runReleaseLockCheck(options));
     };
-    const run = vi.fn();
-    await expect(admitMarkerOnlyPolicy({ commit }, env, { checkLock, run })).rejects.toThrow(markerOnlyLockRefusal);
+    await expect(admitMarkerOnlyPolicy({ commit }, env, { checkLock })).rejects.toThrow(markerOnlyLockRefusal);
     expect(lock).toMatchObject({ lockState: "pending", deploymentAllowed: false, releaseMode: "normal" });
     expect(lock.errors ?? []).toEqual([]);
-    expect(run).not.toHaveBeenCalled();
     expect(markerOnlyLockRefusal).toMatch(/^production release lock refused source: /);
     expect(markerOnlyLockRefusal).toContain("have the incident owner lift the lock and dispatch this first");
     expect(markerOnlyLockRefusal).toContain("docs/runbooks/doks-platform-operations.md");
@@ -450,14 +429,11 @@ describe("marker-only source recovery", () => {
     };
     let lock;
     const checkLock = async (options) => (lock = await runReleaseLockCheck(options));
-    const run = vi.fn(async () => ({ stdout: "", stderr: "" }));
-    const admission = admitMarkerOnlyPolicy({ commit }, env, { checkLock, run });
+    const admission = admitMarkerOnlyPolicy({ commit }, env, { checkLock });
     if (state === "unlocked") {
       await expect(admission).resolves.toMatchObject({ deploymentAllowed: true });
-      expect(run).toHaveBeenCalledOnce();
     } else {
       await expect(admission).rejects.toThrow("production release lock refused source");
-      expect(run).not.toHaveBeenCalled();
     }
     expect(lock.lockState).toBe(state);
     if (state === "pending" || state === "overdue") {

@@ -83,16 +83,6 @@ on:
         required: false
         default: ""
         type: string
-      circuit_issue_number:
-        description: Active canonical delivery circuit issue required for manual recovery while a lane is held.
-        required: false
-        default: ""
-        type: string
-      circuit_reason:
-        description: Audited recovery reason required with circuit_issue_number.
-        required: false
-        default: ""
-        type: string
       reconcile_marker_only:
         description: Repair only the retained production marker from exact source authority. Never deploys.
         required: false
@@ -137,8 +127,6 @@ jobs:
       actions: read
       checks: read
       contents: read
-      issues: write
-      pull-requests: read
     outputs:
       release_commit: ${{ steps.release.outputs.release_commit }}
       recovery_platform_digest: ${{ steps.recovery_request.outputs.platform_digest }}
@@ -268,27 +256,6 @@ jobs:
             --out artifacts/release-health/production-recovery-mode.json \
             --github-output "$GITHUB_OUTPUT"
 
-      - name: Known Failure Guard
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-          DELIVERY_CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
-          DELIVERY_CIRCUIT_REASON: ${{ inputs.circuit_reason }}
-        run: |
-          node ./scripts/release-health-merge-group-failure-signatures.mjs \
-            --command guard \
-            --lane release-dispatch \
-            --lane staging \
-            --lane production \
-            --base-sha "${{ steps.release.outputs.release_commit }}" \
-            --candidate-sha "${{ steps.release.outputs.release_commit }}" \
-            --actor "${{ github.triggering_actor }}" \
-            --automatic "${{ inputs.dispatch_source == 'automatic' && 'true' || 'false' }}" \
-            --circuit-issue-number "$DELIVERY_CIRCUIT_ISSUE_NUMBER" \
-            --circuit-reason "$DELIVERY_CIRCUIT_REASON" \
-            --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
-
   reconcile-production-marker:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
@@ -317,9 +284,6 @@ jobs:
       PRODUCTION_RELEASE_LOCK_REFERENCE: ${{ vars.PRODUCTION_RELEASE_LOCK_REFERENCE || '' }}
       PRODUCTION_RELEASE_LOCK_EXIT_ROUTE: ${{ vars.PRODUCTION_RELEASE_LOCK_EXIT_ROUTE || '' }}
       PRODUCTION_RELEASE_LOCK_DEADLINE: ${{ vars.PRODUCTION_RELEASE_LOCK_DEADLINE || '' }}
-      DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-      CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
-      CIRCUIT_REASON: ${{ inputs.circuit_reason }}
     steps:
       - name: Validate marker-only admission
         env:
@@ -335,8 +299,6 @@ jobs:
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
           MARKER_RECOVERY_REASON: ${{ inputs.reason }}
-          CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
-          CIRCUIT_REASON: ${{ inputs.circuit_reason }}
         run: |
           set -euo pipefail
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "marker-only recovery requires refs/heads/main" >&2; exit 1; }
@@ -345,7 +307,6 @@ jobs:
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
           [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
           [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
-          [ -z "$CIRCUIT_ISSUE_NUMBER" ] && [ -z "$CIRCUIT_REASON" ] || { echo "marker-only recovery rejects circuit inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:

@@ -20,39 +20,10 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "120"
 
 jobs:
-  known-failure-guard:
-    name: Known Failure Guard
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Evaluate merge-group circuit hold
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_MERGE_GROUP_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-        run: |
-          node ./scripts/release-health-merge-group-failure-signatures.mjs \
-            --command guard \
-            --lane merge-group \
-            --base-sha "${{ github.event.merge_group.base_sha }}" \
-            --candidate-sha "${{ github.event.merge_group.head_sha }}" \
-            --actor "${{ github.triggering_actor }}" \
-            --automatic false \
-            --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
-
   change-scope:
     name: Change Scope
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Runs beside the Known Failure Guard. PR Required fails unless the guard passed, and
-    # every job with a secret, a write permission or an environment waits for the guard.
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
       build: ${{ steps.scope.outputs.build }}
@@ -76,7 +47,6 @@ jobs:
       full_battery_required: ${{ steps.gate-plan.outputs.full_battery_required }}
       targeted_heavy_required: ${{ steps.gate-plan.outputs.targeted_heavy_required }}
       targeted_heavy_reason: ${{ steps.gate-plan.outputs.targeted_heavy_reason }}
-      known_failure_guard_required: ${{ steps.gate-plan.outputs.known_failure_guard_required }}
       change_scope_required: ${{ steps.gate-plan.outputs.change_scope_required }}
       static_required: ${{ steps.gate-plan.outputs.static_required }}
       typecheck_required: ${{ steps.gate-plan.outputs.typecheck_required }}
@@ -1134,13 +1104,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # Merge groups push this image, so the Known Failure Guard must pass first. It is skipped on PRs.
-    needs:
-      - known-failure-guard
-      - change-scope
+    needs: change-scope
     if: >
       !cancelled() &&
-      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.docker_image_required == 'true'
     outputs:
@@ -1582,7 +1548,6 @@ jobs:
       queue: max
     if: >
       always() &&
-      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
@@ -1604,7 +1569,6 @@ jobs:
         needs['terraform-production-plan'].result == 'success'))
     environment: preview
     needs:
-      - known-failure-guard
       - change-scope
       - static-source
       - static
@@ -2039,7 +2003,6 @@ jobs:
     timeout-minutes: 5
     if: always()
     needs:
-      - known-failure-guard
       - change-scope
       - static-source
       - static
@@ -2096,7 +2059,6 @@ jobs:
             fi
           }
 
-          require_job "Known Failure Guard" "${{ needs['known-failure-guard'].result }}" "${{ needs['change-scope'].outputs.known_failure_guard_required }}"
           require_job "Change Scope" "${{ needs['change-scope'].result }}" "${{ needs['change-scope'].outputs.change_scope_required }}"
           require_job "Static Source Checks" "${{ needs['static-source'].result }}" "${{ needs['change-scope'].outputs.static_required }}"
           require_job "Static Checks" "${{ needs.static.result }}" "${{ needs['change-scope'].outputs.static_required }}"

@@ -449,7 +449,7 @@ describe("Playwright Chromium installer primitive", () => {
       const run = workflowJob("platform-pr.yml", "pr-required").steps.find(
         (step) => step.name === "Verify required jobs",
       ).run;
-      const boundary = run.indexOf('require_job "Known Failure Guard"');
+      const boundary = run.indexOf('require_job "Change Scope"');
       expect(boundary).toBeGreaterThan(0);
       const shell = `${run.slice(0, boundary)}\nrequire_job "E2E Tests" "${outcome}" "true"\n`;
       const result = spawnSync(bash, ["-e", "-o", "pipefail", "-c", shell], {
