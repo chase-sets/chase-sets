@@ -191,13 +191,6 @@ impl State {
             &line.title,
             "Cart lines must include an item title snapshot.",
         )?;
-        // `normalizeVersionSelection`, which keeps another order than the product's.
-        let mut options: Vec<_> = line.options.iter().collect();
-        options.sort_by(|left, right| collated(&left.0, &right.0));
-        let options: Vec<Value> = options
-            .into_iter()
-            .map(|(dimension, option)| json!({ "dimensionId": dimension, "optionId": option }))
-            .collect();
         let [url, sizes, loading, loading_words, loading_sizes] =
             line.picture.each_ref().map(|part| trimmed(part.as_deref()));
         Ok(event(
@@ -215,7 +208,7 @@ impl State {
                 "itemImageLoadingUrl": loading,
                 "itemImageLoadingAlt": loading_words,
                 "itemImageLoadingSrcSet": loading_sizes,
-                "selectedOptions": options,
+                "selectedOptions": listed(&line.options),
                 "productSummary": trimmed(line.summary.as_deref()),
                 "quantity": counted(line.quantity, SUBJECT)?,
                 "fulfillmentMode": mode(*is_locked || listing.is_some()),
@@ -316,7 +309,7 @@ fn quantity(data: &Map<String, Value>) -> f64 {
 }
 
 /// `normalizeOptionalText`
-fn trimmed(text: Option<&str>) -> Option<&str> {
+pub(crate) fn trimmed(text: Option<&str>) -> Option<&str> {
     text.map(js::trim).filter(|text| !text.is_empty())
 }
 
@@ -325,23 +318,43 @@ pub fn required<'a>(text: &'a str, refusal: &str) -> Result<&'a str, Refused> {
     trimmed(Some(text)).ok_or_else(|| refusal.into())
 }
 
+/// `normalizeVersionSelection`, which keeps another order than the product's.
+pub(crate) fn listed(options: &[(String, String)]) -> Value {
+    let mut options: Vec<_> = options.iter().collect();
+    options.sort_by(|left, right| collated(&left.0, &right.0));
+    let options = options.into_iter();
+    options
+        .map(|(dimension, option)| json!({ "dimensionId": dimension, "optionId": option }))
+        .collect()
+}
+
 const SUBJECT: &str = "Cart quantity";
 /// The most a page holds of one line: `MAX_LINE_QUANTITY`.
 pub(crate) const MOST: i64 = i32::MAX as i64;
 
+/// Whether a quantity is one that `ensurePositiveInteger` takes.
+fn is_whole(quantity: f64) -> bool {
+    quantity.fract() == 0.0 && quantity > 0.0
+}
+
+/// Whether a quantity is one that `ensureLineQuantity` takes.
+pub(crate) fn is_countable(quantity: f64) -> bool {
+    is_whole(quantity) && quantity <= MOST as f64
+}
+
 /// `ensureLineQuantity`, of what `subject` names.
 pub(crate) fn counted(quantity: f64, subject: &str) -> Result<Value, Refused> {
-    if quantity.fract() != 0.0 || quantity <= 0.0 {
+    if !is_whole(quantity) {
         return Err(format!("{subject} must be a positive whole number."));
     }
-    if quantity > MOST as f64 {
+    if !is_countable(quantity) {
         return Err(format!("{subject} must be at most {MOST}."));
     }
     Ok(number(quantity))
 }
 
 /// A number as `JSON.stringify` writes it, a whole one without a fraction.
-fn number(number: f64) -> Value {
+pub(crate) fn number(number: f64) -> Value {
     match number.fract() == 0.0 && number.abs() < i64::MAX as f64 {
         true => (number as i64).into(),
         false => number.into(),

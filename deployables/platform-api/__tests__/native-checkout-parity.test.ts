@@ -2,6 +2,7 @@ import { describeParity } from "./native-parity/spec";
 
 const reads = () => import("./native-parity/checkout-reads");
 const carts = () => import("./native-parity/checkout-carts");
+const sessions = () => import("./native-parity/checkout-sessions");
 const changes = () => import("./native-parity/checkout-changes");
 
 describeParity(
@@ -21,6 +22,8 @@ describeParity(
     "what a write has applied itself": async () => (await carts()).appliedInline,
     "how long a read waits": async () => (await changes()).ownLimits,
     "reads that wait for handled events alone": async () => (await changes()).handledEvents,
+    "a checkout session": async () => (await sessions()).read,
+    "what support looks up": async () => (await sessions()).support,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
   },

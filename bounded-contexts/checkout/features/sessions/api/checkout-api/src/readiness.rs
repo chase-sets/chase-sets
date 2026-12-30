@@ -301,6 +301,35 @@ impl Decisions {
         }
     }
 
+    /// `cartReadinessDecisionsFromSnapshot`: what was decided when a cart was judged before.
+    pub fn kept(snapshot: &Value) -> Result<Self, Failed> {
+        let said = |of: &Value, name: &str| of.get(name).and_then(Value::as_str).map(str::to_owned);
+        let outcomes = snapshot.get("lineOutcomes").and_then(Value::as_array);
+        let left_out = outcomes.ok_or_else(unread)?.iter().filter_map(|one| {
+            let outcome = said(one, "outcome")?;
+            let outcome = ["removed", "save-for-later"]
+                .into_iter()
+                .find(|word| outcome == *word);
+            Some((said(one, "lineId")?, outcome?))
+        });
+        let optimization = snapshot.get("optimization").ok_or_else(unread)?;
+        let named = |name: &str| said(optimization, name).filter(|id| !id.is_empty());
+        let optimization = || {
+            let decision = said(optimization, "decision")?;
+            Some(Optimization {
+                decision: [ACCEPTED, DECLINED]
+                    .into_iter()
+                    .find(|word| decision == *word)?,
+                line: named("proposedLineId")?,
+                listing: named("proposedListingId")?,
+            })
+        };
+        Ok(Self {
+            left_out: left_out.collect(),
+            optimization: optimization(),
+        })
+    }
+
     fn of(&self, line: &str) -> Option<&'static str> {
         let mut said = self.left_out.iter().rev();
         said.find(|(id, _)| id == line).map(|(_, outcome)| *outcome)

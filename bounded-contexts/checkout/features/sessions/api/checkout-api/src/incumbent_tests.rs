@@ -3,8 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, offer_match,
-    payments, readiness, routes, sell_list,
+    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
+    list_confirmation, list_lines, offer_match, payments, readiness, routes, sell_list,
+    session_change, session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -16,12 +17,26 @@ const COMMON: &str = include_str!("../../../../../support/runtime-support/common
 const GUARD: &str = include_str!("../../../../../support/request-support/checkout-route-guard.ts");
 const SESSION_ROUTES: &str = include_str!("../../route.ts");
 const SESSION_RUNTIME: &str = include_str!("../../runtime.ts");
+const SESSION_READ: &str = include_str!("../../session-read.ts");
+const SESSION_ENTRY: &str = include_str!("../../session-entry.ts");
+const SESSION_DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const SESSION_QUERIES: &str = include_str!("../../../read-model/queries.ts");
+const PREVIEW: &str = include_str!("../../../domain/fulfillment-preview.ts");
+const SESSION_SIGNALS: &str = include_str!("../../checkout-session-route-observability.ts");
+const FULFILLMENT: &str = include_str!("../../checkout-fulfillment-runtime.ts");
+const SUPPORT_ROUTES: &str = include_str!("../../../../support-lookup/api/route.ts");
+const SUPPORT_RUNTIME: &str = include_str!("../../../../support-lookup/api/runtime.ts");
+const REFERENCES: &str = include_str!("../../../../sell-list/read-model/support-reference.ts");
 const SUMMARIES: &str = include_str!("../../../integrations/payments/payment-summary-queries.ts");
 const CONFIRMATIONS: &str =
     include_str!("../../../integrations/payments/payment-confirmation-queries.ts");
 const AFFORDANCES: &str =
     include_str!("../../../integrations/payments/payment-affordance-queries.ts");
 const LIST_ROUTES: &str = include_str!("../../../../sell-list/api/route.ts");
+const LIST_RUNTIME: &str = include_str!("../../../../sell-list/api/runtime.ts");
+const LIST_DOMAIN: &str = include_str!("../../../../sell-list/domain/domain.ts");
+const LIST_SIGNALS: &str =
+    include_str!("../../../../sell-list/api/sell-list-confirmation-observability.ts");
 const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/queries.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
@@ -46,6 +61,11 @@ const HISTORY: &str = include_str!("../../../../command-attempts/api/attempt-his
 const CART_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/cart-attempt.ts");
 const LIST_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/sell-list-attempt.ts");
 const ENTRY_ATTEMPTS: &str = include_str!("../../../../command-attempts/api/entry-attempt.ts");
+const ENTRY_CONTRACTS: &str =
+    include_str!("../../../../command-attempts/api/entry-attempt-contracts.ts");
+const CHECKOUT_CLOSED: &str =
+    include_str!("../../../../../support/request-support/checkout-closed.ts");
+const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/checkout.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -566,6 +586,408 @@ fn the_typescript_is_the_one_this_follows() {
             "\n  }),\n",
             0x5363_4d65_1277_09ed,
         ),
+        (
+            SESSION_ROUTES,
+            "app.get(\"/checkout-sessions/:sessionId\", async",
+            "\n  });\n",
+            0x6194_5133_7362_80aa,
+        ),
+        (
+            SESSION_ROUTES,
+            "function errorBody(",
+            "\nconst savedCheckoutInstrumentUnavailableCode",
+            0xbbb7_299c_51bf_91f1,
+        ),
+        (
+            SESSION_ROUTES,
+            "app.post(\"/checkout-sessions/:sessionId/shipping-option\"",
+            "\n  });\n",
+            0xb790_154f_d49e_61ec,
+        ),
+        (
+            SESSION_ROUTES,
+            "app.post(\"/checkout-sessions/:sessionId/authenticity-check-opt-in\"",
+            "\n  });\n",
+            0xdeaf_5859_314f_65a6,
+        ),
+        (
+            SESSION_ROUTES,
+            "app.post(\"/checkout-sessions/:sessionId/optimization-goal\"",
+            "\n  });\n",
+            0xff30_d443_a672_54a8,
+        ),
+        (
+            SESSION_ROUTES,
+            "function errorCode(",
+            "\n}\n",
+            0x1591_5821_c4f4_eda7,
+        ),
+        (
+            SESSION_RUNTIME,
+            "const loadSessionStateForBuyer = async",
+            "\n  };\n",
+            0x3011_d403_758c_377b,
+        ),
+        (
+            SESSION_RUNTIME,
+            "const applySessionCommandForBuyer = async",
+            "\n  };\n",
+            0xdade_4236_f539_b49b,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    selectShippingOption: async (params, context) =>",
+            "\n    recordFulfillmentPreview:",
+            0xe1b4_b497_2287_40d2,
+        ),
+        (
+            SESSION_RUNTIME,
+            "    selectAuthenticityCheckOptIn: (params, context) =>",
+            "\n      ),\n",
+            0x14a5_6a7f_150a_5c79,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function sessionShippingOption(",
+            "\nfunction normalizeFulfillmentPreviewSnapshot(",
+            0xe2b9_eec7_eeb3_d229,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function assertSessionActive(",
+            "\n}\n",
+            0x0519_e6d4_30ec_525a,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SelectOptimizationGoal\":",
+            "\n      ];\n",
+            0x2198_e9bc_7844_65ef,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SelectShippingOption\":",
+            "\n      ];\n",
+            0x3954_2bf5_12fa_42b0,
+        ),
+        (
+            SESSION_DOMAIN,
+            "    case \"SelectAuthenticityCheckOptIn\":",
+            "\n      ];\n",
+            0x9ac1_14b4_46b4_9547,
+        ),
+        (
+            COMMON,
+            "export function normalizeShippingOption(",
+            "\n}\n",
+            0xe9be_8542_04d9_7fe9,
+        ),
+        (
+            ENTRY_CONTRACTS,
+            "export function parseCheckoutEntryOptimizationGoal(",
+            "\n}\n",
+            0x4f77_d926_daa4_4db8,
+        ),
+        (
+            CHECKOUT_CLOSED,
+            "const accountPrefix",
+            "",
+            0x0f92_242e_ace5_3531,
+        ),
+        (
+            SESSION_RUNTIME,
+            "const loadSessionStateForBuyerOrNull = async",
+            "\n  };\n",
+            0x7cf3_d4f3_d330_766b,
+        ),
+        (
+            SESSION_READ,
+            "export function stateToCheckoutSessionRow(",
+            "\nexport function assertBuyerDeliveryAddressServiceable(",
+            0x685f_cc36_8ca0_de5e,
+        ),
+        (
+            SESSION_READ,
+            "function normalizedFulfillmentGroups(",
+            "\nexport function assertOrderableSessionFulfillmentAssigned(",
+            0x4940_8a26_d417_4f1e,
+        ),
+        (
+            SESSION_READ,
+            "export async function assertCurrentCartReadinessForUncommittedSession(",
+            "\n}\n",
+            0x4179_6197_10ad_9a40,
+        ),
+        (
+            SESSION_READ,
+            "    getSession: async (sessionId, accountId) =>",
+            "\n    getLastRecordedQuote:",
+            0x1f81_e3a3_f16c_1908,
+        ),
+        (
+            SESSION_ENTRY,
+            "export async function acceptedPresentedAnonymousCartId(",
+            "\n}\n",
+            0x3c7c_4564_ab10_71cc,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export const initialCheckoutSessionState:",
+            "\n};\n",
+            0x5c94_4e4b_31ab_1ebb,
+        ),
+        (
+            SESSION_DOMAIN,
+            "function cleanupSourceOwnerKeys(",
+            "\nfunction orderCartCleanupPlan(",
+            0x3710_138f_58c3_295e,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export function retainedOrderCartCleanup(",
+            "\n}\n",
+            0xf723_4d0d_9eda_d221,
+        ),
+        (
+            SESSION_DOMAIN,
+            "export const evolveCheckoutSession:",
+            "\n};\n",
+            0x9e05_ac8f_51cf_ff99,
+        ),
+        (
+            SESSION_QUERIES,
+            "function mapCommitPositions(",
+            "\nexport async function getCheckoutSession(",
+            0x38a3_6cd9_72d5_90ba,
+        ),
+        (
+            PREVIEW,
+            "export function readCheckoutFulfillmentPreview(",
+            "",
+            0x41dd_8b31_2174_9a75,
+        ),
+        (
+            READINESS,
+            "export function validateCartReadinessSnapshot(",
+            "",
+            0x0f24_2b95_8d2d_a4d7,
+        ),
+        (
+            SESSION_SIGNALS,
+            "function checkoutActorMode(",
+            "\nexport function recordAddressServiceabilityFailure(",
+            0x0107_6c3a_cc03_aba2,
+        ),
+        (
+            PROFILES,
+            "state: \"guest-buy-checkout\"",
+            "\n  }),\n",
+            0xe780_7186_e52b_bf0a,
+        ),
+        (
+            PROFILES,
+            "state: \"signed-in-buy-checkout\"",
+            "\n  }),\n",
+            0xa0f5_8e5c_afff_12c7,
+        ),
+        (
+            PROFILES,
+            "state: \"split-group-summary\"",
+            "\n  }),\n",
+            0x057f_e753_7a3d_4384,
+        ),
+        (
+            PROFILES,
+            "state: \"active-session-stale-recovery\"",
+            "\n  }),\n",
+            0x518b_6f35_7c58_4d90,
+        ),
+        (
+            SUPPORT_ROUTES,
+            "function requireSupportLookupAccess(",
+            "",
+            0xb30f_b252_e6a0_0e48,
+        ),
+        (
+            SUPPORT_RUNTIME,
+            "export async function lookupCheckoutSupportReference(",
+            "",
+            0x25b0_5850_8d4e_b189,
+        ),
+        (
+            REFERENCES,
+            "const SELL_LIST_CONFIRMATION_SUPPORT_PREFIX",
+            "",
+            0x1e66_af3b_fbf2_34f4,
+        ),
+        (
+            LIST_ROUTES,
+            "function writeError(",
+            "\n}\n",
+            0xd3db_275d_d375_1891,
+        ),
+        (
+            LIST_ROUTES,
+            "function batchRoutes(",
+            "\n}\n",
+            0x0af7_5989_4c1b_c8fd,
+        ),
+        (
+            LIST_ROUTES,
+            "function parseVersionSelection(",
+            "\n}\n",
+            0x4003_6849_69ef_432a,
+        ),
+        (
+            LIST_ROUTES,
+            "function parseSellListLineBody(",
+            "\n}\n",
+            0x39d3_bbcc_234a_7d88,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x60be_f39c_013a_0726,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/:lineId/remove\", async (c) => {\n    const access",
+            "\n  });\n",
+            0x5f4d_9b1f_0294_7063,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0x384e_dc8b_0974_75fe,
+        ),
+        (
+            LIST_ROUTES,
+            "app.post(\"/sell-list/:lineId/remove\", async (c) => {\n    const ownerId",
+            "\n  });\n",
+            0x6657_d507_9bb6_87e7,
+        ),
+        (
+            LIST_RUNTIME,
+            "function commandReceiptFromStoredEvent(",
+            "\n}\n",
+            0x43c4_833a_9a5e_edb0,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function getCatalogItemSnapshot(",
+            "\n  }\n",
+            0xabf3_aa39_220e_04e0,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function selectedOfferTerms(",
+            "\n  }\n",
+            0xde55_d2db_d5d3_2e26,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function normalizeInput(",
+            "\n  }\n",
+            0x6810_f263_d780_c67a,
+        ),
+        (
+            LIST_RUNTIME,
+            "  function attemptLineResult(",
+            "\n  }\n",
+            0x12ab_1300_fbc8_48ac,
+        ),
+        (
+            LIST_RUNTIME,
+            "  const addLine: CheckoutSellListServices[\"addLine\"]",
+            "\n  };\n",
+            0x1d1c_1e66_837b_3fe8,
+        ),
+        (
+            LIST_RUNTIME,
+            "removeLine: async (params, context) => {",
+            "\n    },\n",
+            0xa16f_ffc0_7c8b_b201,
+        ),
+        (
+            LIST_ATTEMPTS,
+            "function sameSelectedOffer(",
+            "\n}\n",
+            0xe0dd_db20_cbab_fc2f,
+        ),
+        (
+            LIST_ATTEMPTS,
+            "  async function executeSellListAttempt(",
+            "",
+            0x4c9d_8fc5_4a0c_d59c,
+        ),
+        (
+            LIST_DOMAIN,
+            "function requireSellListLine(",
+            "\nfunction normalizeCompletedLineIds(",
+            0xddfc_bb03_1d37_0019,
+        ),
+        (
+            LIST_DOMAIN,
+            "case \"AddSellListLine\": {",
+            "\n    case \"ConfirmSellListCheckout\":",
+            0xcc14_ea41_e19c_4a70,
+        ),
+        (
+            LIST_DOMAIN,
+            "export const evolveCheckoutSellList:",
+            "\n};\n",
+            0x9bd2_f4b4_e216_573f,
+        ),
+        (
+            TYPED_IDS,
+            "export class TypedIdBoundaryDomainError",
+            "\nexport function parseOptionalTypedIdBoundary<",
+            0xf841_d33e_c084_a568,
+        ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/confirmations/:confirmationId\"",
+            "\n  });\n",
+            0xd807_f3b7_b72c_5eee,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function readConfirmation(",
+            "\n  }\n",
+            0x0a8b_37f8_1dd4_2ac7,
+        ),
+        (
+            LIST_RUNTIME,
+            "function assertSellerEvidenceReady(",
+            "\n}\n",
+            0x5be6_dfda_4cde_1f79,
+        ),
+        (
+            LIST_DOMAIN,
+            "function normalizeCompletedLineIds(",
+            "\nexport const decideCheckoutSellList:",
+            0x96f6_b00c_dc2a_889b,
+        ),
+        (
+            LIST_DOMAIN,
+            "case \"ConfirmSellListCheckout\":",
+            "\n    default:",
+            0xeb92_314f_8619_ec07,
+        ),
+        (
+            LIST_SIGNALS,
+            "function sellConfirmationActorMode(",
+            "",
+            0x35f1_e085_47ff_6e34,
+        ),
+        (
+            PROFILES,
+            "state: \"seller-confirmation-activity\"",
+            "\n  }),\n",
+            0xd4b2_267a_9222_9523,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -638,6 +1060,30 @@ fn a_read_asks_the_same_of_the_database() {
             "{function}"
         );
     }
+    for (source, function, sql) in [
+        (
+            SESSION_QUERIES,
+            "export async function getCheckoutSession(",
+            sessions::PAGE,
+        ),
+        (
+            SUPPORT_RUNTIME,
+            "async function lookupBuyCheckoutReference(\n",
+            support::SESSION,
+        ),
+        (
+            SUPPORT_RUNTIME,
+            "async function lookupSellListConfirmationReference(\n",
+            support::CONFIRMATION,
+        ),
+    ] {
+        let asked = part(source, function, "\n}\n");
+        assert_eq!(
+            squeezed(sql),
+            squeezed(asked.split('`').nth(1).unwrap()),
+            "{function}"
+        );
+    }
     let asked = part(
         CART_ATTEMPTS,
         "async function getCatalogItemSnapshot(",
@@ -645,6 +1091,15 @@ fn a_read_asks_the_same_of_the_database() {
     );
     let asked = squeezed(asked.split('`').nth(1).unwrap());
     assert_eq!(squeezed(cart_attempt::ITEM), asked);
+    let asked = part(
+        LIST_RUNTIME,
+        "async function pruneProjectedSellListLines(",
+        "\n  }\n",
+    );
+    assert_eq!(
+        squeezed(list_change::PRUNE),
+        squeezed(asked.split('`').nth(1).unwrap())
+    );
     let asked = squeezed(offer_match::MATCH);
     for from in [
         "const offerMatchSelectSql",
@@ -727,7 +1182,7 @@ fn an_attempt_is_named_in_the_same_words() {
 }
 
 #[test]
-fn a_cart_is_told_in_the_same_words() {
+fn a_cart_and_a_list_are_told_in_the_same_words() {
     for (source, line) in [
         (
             CART_QUERIES,
@@ -777,6 +1232,21 @@ fn a_cart_is_told_in_the_same_words() {
             CART_ROUTES,
             format!("forAccountId: \"{}\"", routes::GUEST_ACCOUNT),
         ),
+        (
+            LIST_ROUTES,
+            format!(
+                "const MAX_ANONYMOUS_SELL_LIST_LINES = {};",
+                list_change::MOST_GUEST_LINES
+            ),
+        ),
+        (
+            LIST_ROUTES,
+            format!("performedByUserId: \"{}\"", routes::GUEST_SELLER),
+        ),
+        (
+            LIST_ROUTES,
+            format!("forAccountId: \"{}\"", routes::GUEST_SELLER_ACCOUNT),
+        ),
         (GUARD, format!("tenantId: \"{}\"", routes::GUEST_TENANT)),
         (
             GUARD,
@@ -801,15 +1271,30 @@ fn a_cart_is_told_in_the_same_words() {
 
 const BASE: &str = "/api/marketplace";
 
-/// These still answer from the TypeScript: what a quote, a session or a review comes to is asked of
-/// more than Checkout's own tables.
-const NOT_HERE: [&str; 6] = [
+/// These still answer from the TypeScript: what a quote or a review comes to is asked of more than
+/// Checkout's own tables.
+const NOT_HERE: [&str; 4] = [
     "/api/marketplace/account/cart/delivered-quote",
-    "/api/marketplace/account/checkout-sessions/{sessionId}",
     "/api/marketplace/account/sell-list/composite-review",
-    "/api/marketplace/account/sell-list/confirmations/{confirmationId}",
     "/api/marketplace/guest/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/offer-reviews",
+];
+
+/// A review, a confirmation and taking a guest's list over are decided from more than the lines of a list.
+const NOT_CHANGED_HERE: [&str; 4] = [
+    "/api/marketplace/account/sell-list/confirm",
+    "/api/marketplace/account/sell-list/readiness",
+    "/api/marketplace/guest/sell-list/merge-to-account",
+    "/api/marketplace/guest/sell-list/readiness",
+];
+
+/// What asks another context, or a session that begins or ends.
+const NOT_CHOSEN_HERE: [&str; 5] = [
+    "/api/marketplace/account/checkout-sessions",
+    "/api/marketplace/account/checkout-sessions/{sessionId}/cancel",
+    "/api/marketplace/account/checkout-sessions/{sessionId}/confirm",
+    "/api/marketplace/account/checkout-sessions/{sessionId}/fulfillment-preview",
+    "/api/marketplace/account/checkout-sessions/{sessionId}/shipping-address",
 ];
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
@@ -861,9 +1346,13 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
         ("/guest", "createGuestCartRoutes", CART_ROUTES),
         ("/guest", "createGuestCommandAttemptRoutes", ATTEMPT_ROUTES),
         ("/guest", "createGuestSellListRoutes", LIST_ROUTES),
+        (
+            "/support",
+            "createCheckoutSupportLookupRoutes",
+            SUPPORT_ROUTES,
+        ),
     ];
-    let mut known: Vec<(&str, &str)> = sources.map(|(under, name, _)| (under, name)).into();
-    known.push(("/support", "createCheckoutSupportLookupRoutes"));
+    let known: Vec<(&str, &str)> = sources.map(|(under, name, _)| (under, name)).into();
     assert_eq!(mounted, known);
     let mut offered = Vec::new();
     for (under, name, source) in sources {
@@ -879,15 +1368,17 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
     here.sort_unstable();
     assert_eq!(here, offered);
     let mut offered = Vec::new();
-    for (under, name, source) in sources
-        .iter()
-        .filter(|(_, _, source)| *source == CART_ROUTES)
-    {
+    for (under, name, source) in &sources {
         let code = part(source, &format!("export function {name}("), "\n}\n");
         offered.extend(paths("post", under, &code));
+        if *source == LIST_ROUTES {
+            assert!(code.contains(".route(\"/\", batchRoutes("), "{name}");
+            offered.push(format!("{BASE}{under}/sell-list/commands"));
+        }
     }
     offered.sort_unstable();
-    let mut here: Vec<&str> = of(Method::POST).collect();
+    let left = NOT_CHANGED_HERE.into_iter().chain(NOT_CHOSEN_HERE);
+    let mut here: Vec<&str> = of(Method::POST).chain(left).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
     let count = of(Method::GET).count() + of(Method::POST).count();
@@ -988,7 +1479,7 @@ fn a_read_waits_for_what_the_context_names() {
         }
         assert_eq!(on, owners, "{path}");
     }
-    assert_eq!(named, 4);
+    assert_eq!(named, 6);
 }
 
 #[test]
@@ -1020,6 +1511,14 @@ fn a_caller_reads_the_same_words() {
         routes::NOT_A_SELLER,
     );
     said(
+        "sellList.api.route.sell.list.confirmation.not.found",
+        list_confirmation::NOT_FOUND,
+    );
+    said(
+        "sellList.api.route.anonymous.request.rate.limited",
+        routes::LISTED_TOO_OFTEN,
+    );
+    said(
         "sellList.api.route.offer.match.not.found",
         offer_match::NOT_FOUND,
     );
@@ -1027,4 +1526,47 @@ fn a_caller_reads_the_same_words() {
         "sessions.api.route.payment.summary.not.found",
         payments::NOT_FOUND,
     );
+    said(
+        "sessions.api.route.checkout.session.not.found",
+        session_state::NOT_FOUND,
+    );
+    let key = "checkout.support.request.checkout.closed.until.public.launch";
+    let line = format!("\"{key}\": \"{}\",", routes::NOT_OPEN);
+    assert_eq!(words.matches(&line).count(), 1);
+    for (source, word) in [
+        (SESSION_READ, sessions::STALE),
+        (SESSION_READ, sessions::REGROUPED),
+        (SESSION_READ, sessions::CHANGED),
+        (FULFILLMENT, sessions::UNRESOLVED),
+        (FULFILLMENT, sessions::UNAVAILABLE),
+        (LIST_ATTEMPTS, list_change::NO_ATTEMPT),
+        (LIST_ATTEMPTS, list_change::NOT_ITS_OWN),
+        (LIST_ATTEMPTS, list_change::FULL),
+        (LIST_RUNTIME, list_change::UNAPPLIED),
+        (LIST_RUNTIME, list_change::NO_ITEM),
+        (LIST_RUNTIME, list_change::INACTIVE),
+        (LIST_RUNTIME, list_change::ANOTHER_PRODUCT),
+        (LIST_RUNTIME, list_change::NO_OFFER),
+        (LIST_RUNTIME, list_change::OFFER_CHANGED),
+        (LIST_DOMAIN, list_lines::NOT_YOURS),
+        (LIST_DOMAIN, list_lines::NO_LINE),
+        (LIST_DOMAIN, list_lines::UNNAMED),
+        (LIST_DOMAIN, list_lines::INCOMPLETE),
+        (COMMON, session_change::NOT_OFFERED),
+        (SESSION_DOMAIN, session_change::STANDARD_ALONE),
+        (SESSION_DOMAIN, session_change::CANCELLED),
+        (SESSION_DOMAIN, session_change::SHIPPED_AS_ORDERED),
+        (SESSION_DOMAIN, session_change::SHIPPED_AS_OFFERED),
+        (SESSION_DOMAIN, session_change::CHECKED_AS_ORDERED),
+        (SESSION_DOMAIN, session_change::CHECKED_AS_OFFERED),
+        (SESSION_DOMAIN, session_change::UNCHECKED),
+        (SESSION_DOMAIN, session_change::UNQUOTED),
+        (SESSION_DOMAIN, session_change::OPTIMIZED_AS_ORDERED),
+        (SUPPORT_ROUTES, support::SIGNED_OUT),
+        (SUPPORT_ROUTES, support::FORBIDDEN),
+        (SUPPORT_ROUTES, support::UNNAMED),
+        (SUPPORT_ROUTES, support::NOT_FOUND),
+    ] {
+        assert_eq!(source.matches(&format!("\"{word}\"")).count(), 1, "{word}");
+    }
 }

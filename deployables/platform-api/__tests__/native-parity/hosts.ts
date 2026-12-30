@@ -120,6 +120,7 @@ export async function startTypeScriptApi(
   /** The context in whose database the control tables are, for a test that has them. */
   control?: PlatformApiContextName,
   projectionInlineApplyEnabled = false,
+  checkoutClosed = false,
   realtimeStreamLimiter?: RealtimeStreamLimiter,
 ) {
   const { pools, runtime, sync, close } = composeTypeScriptApi(urls);
@@ -146,6 +147,7 @@ export async function startTypeScriptApi(
           ],
         }
       : {}),
+    checkoutClosed,
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
@@ -262,6 +264,7 @@ export async function nativeHosts(
         GOOGLE_SOCIAL_LOGIN_CLIENT_ID: google.clientId,
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
+        CHASE_SETS_CHECKOUT_CLOSED: "false",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
         // It has to be told this. Others go by what the TypeScript API was told: nothing.
         ...(contexts.split(",").includes("realtime") ? { CHASE_SETS_TRUST_FORWARDED_HEADERS: "true" } : {}),
