@@ -12,6 +12,7 @@ import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceListingConsumer,
+  createMarketplaceDraftPhotoPort,
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
 } from "@chase-sets/marketplace/server";
@@ -448,7 +449,14 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
       ebayListingStockEnabled: config.ebayListingStockEnabled,
+      ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
+      // Photos from a seller's eBay listings go into their drafts here, stored where the API stores uploads. Support
+      // evidence shares that store, so its settings are the listing photo settings.
+      listingPhotoStorage: createCatalogAssetStorage(config.supportEvidenceStorage),
+      ...(pools.marketplace
+        ? { draftListingPhotos: createMarketplaceDraftPhotoPort(() => runtime?.services.marketplace) }
+        : {}),
       // Closing an account here ends its TCGplayer extension's grant in Auth.
       connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
