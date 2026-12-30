@@ -163,6 +163,41 @@ fn stale_upserts_cannot_replace_terms_or_claim_a_redirect() {
     }
 }
 
+#[test]
+fn a_fact_of_a_run_leaves_only_the_items_own_row_to_the_next() {
+    let seen = |kind: &str, turn| {
+        let mut tx = Fake::default();
+        let plan = oracle_plan(kind);
+        assert_eq!(
+            apply_in_run(&mut tx, &plan, false, turn),
+            Ok(Outcome::Complete)
+        );
+        tx.seen
+    };
+    let leaves = Turn {
+        leaves: true,
+        ..Turn::default()
+    };
+    assert_eq!(seen("catalog.catalog-item.tags-set", leaves), [sql::TAGS]);
+    // The lines of what contains the item keep the time of the fact that wrote them.
+    assert_eq!(
+        seen("catalog.catalog-item.published", leaves),
+        [sql::ITEM_STATUS, sql::ITEM, sql::UPDATE_LINES]
+    );
+    let settles = seen(
+        "catalog.catalog-item.tags-set",
+        Turn {
+            settles: true,
+            ..Turn::default()
+        },
+    );
+    let writes: Vec<_> = settles
+        .into_iter()
+        .filter(|sql| [sql::UPSERT, sql::TAGS].contains(sql))
+        .collect();
+    assert_eq!(writes, [sql::UPSERT, sql::TAGS, sql::UPSERT]);
+}
+
 fn oracle_plan(kind: &str) -> Plan {
     include_str!("../../handler-binds.ndjson")
         .lines()

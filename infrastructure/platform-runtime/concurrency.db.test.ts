@@ -113,6 +113,38 @@ function testGate() {
   };
 }
 
+type PlanNode = Readonly<{
+  Alias?: string;
+  "Actual Loops": number;
+  "Actual Rows": number;
+  "Rows Removed by Filter"?: number;
+  "Rows Removed by Index Recheck"?: number;
+  Plans?: readonly PlanNode[];
+}>;
+
+/** How often a plan looks into the table that has this name in the query, and how many of its rows it reads. */
+function reads(node: PlanNode, alias: string): Readonly<{ times: number; rows: number }> {
+  // PostgreSQL numbers a name that the query uses again.
+  const times = node.Alias?.replace(/_\d+$/u, "") === alias ? node["Actual Loops"] : 0;
+  const each =
+    node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0) + (node["Rows Removed by Index Recheck"] ?? 0);
+  return (node.Plans ?? [])
+    .map((child) => reads(child, alias))
+    .reduce((sum, child) => ({ times: sum.times + child.times, rows: sum.rows + child.rows }), {
+      times,
+      rows: times * each,
+    });
+}
+
+const importStores = (pool: PgTransactionalPool) => ({
+  jobStore: createPostgresDurableJobStore<JobPayload, JobProgress, JobResult>(pool, durableJobTables),
+  unitStore: createPostgresDurableJobWorkUnitStore<JobPayload, JobProgress, JobResult, UnitPayload, UnitResult>(
+    pool,
+    durableWorkUnitTables,
+    { workflowName: "catalog-import" },
+  ),
+});
+
 describe("platform runtime Postgres concurrency guards", () => {
   let pools: Readonly<Record<"platform", PgTransactionalPool>>;
 
@@ -560,6 +592,113 @@ describe("platform runtime Postgres concurrency guards", () => {
     } finally {
       await other.query("ROLLBACK");
       other.release();
+    }
+  });
+
+  it("claims nothing while other transactions hold all of a job's oldest units", async () => {
+    const { jobStore, unitStore } = importStores(pools.platform);
+    await jobStore.enqueue({
+      jobId: "job_all_held",
+      jobKind: "import",
+      payload: { task: "sync" },
+      progress: { completed: 0 },
+    });
+    const units = Array.from({ length: 33 }, (_, i) => `unit_${String(i).padStart(2, "0")}`);
+    await unitStore.enqueue({
+      jobId: "job_all_held",
+      units: units.map((unitId) => ({ unitId, payload: { item: unitId } })),
+    });
+    const claim = {
+      claimOwnerId: "worker_a",
+      claimTtlMs: 30_000,
+      workflowMaxActiveClaims: 10,
+      jobMaxActiveClaims: 10,
+    };
+    const other = await pools.platform.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query(
+        `SELECT unit_id FROM ${durableWorkUnitTables.workUnitsTable} WHERE unit_id < 'unit_32' FOR UPDATE`,
+      );
+      expect((await unitStore.claimNext(claim)).claim).toBeNull();
+    } finally {
+      await other.query("ROLLBACK");
+      other.release();
+    }
+    expect((await unitStore.claimNext(claim)).claim?.unit.unitId).toBe("unit_00");
+  });
+
+  it.each([
+    ["nothing", []],
+    ["the jobs", [durableWorkUnitTables.jobsTable]],
+    ["the units", [durableWorkUnitTables.workUnitsTable]],
+    ["both tables", [durableWorkUnitTables.jobsTable, durableWorkUnitTables.workUnitsTable]],
+    ["an earlier import", null],
+  ])("finds each job's oldest units once for a claim with %s analyzed", async (_, analyzed) => {
+    const count = 3_000;
+    const others = Array.from({ length: 50 }, (_, i) => `job_other_${i}`);
+    let claimSql = "";
+    let claimParams: readonly unknown[] = [];
+    const recording = {
+      query: (sql: string, params?: readonly unknown[]) => pools.platform.query(sql, params as unknown[]),
+      connect: async () => {
+        const client = await pools.platform.connect();
+        return {
+          release: (error?: Error | boolean) => client.release(error),
+          query: (sql: string, params?: readonly unknown[]) => {
+            if (sql.includes("WITH workflow_budget")) [claimSql, claimParams] = [sql, params ?? []];
+            return client.query(sql, params as unknown[]);
+          },
+        };
+      },
+    } as unknown as PgTransactionalPool;
+    const { jobStore, unitStore } = importStores(recording);
+    if (!analyzed) {
+      const { jobsTable, workUnitsTable } = durableWorkUnitTables;
+      await pools.platform.query(`INSERT INTO ${jobsTable} (job_id, job_kind, status, created_at, updated_at)
+        SELECT 'job_done_' || i, 'import', 'completed', now(), now() FROM generate_series(1, 300) AS i`);
+      await pools.platform
+        .query(`INSERT INTO ${workUnitsTable} (job_id, unit_id, unit_kind, state, created_at, updated_at)
+        SELECT 'job_done_1', 'unit_' || i, 'default', 'completed', now(), now() FROM generate_series(1, ${count}) AS i`);
+      for (const table of [jobsTable, workUnitsTable]) await pools.platform.query(`VACUUM ANALYZE ${table}`);
+    }
+    await jobStore.enqueue({
+      jobId: "job_long",
+      jobKind: "import",
+      payload: { task: "sync" },
+      progress: { completed: 0 },
+    });
+    await unitStore.enqueue({
+      jobId: "job_long",
+      units: Array.from({ length: count }, (_, i) => ({ unitId: `unit_${i}`, payload: { item: String(i) } })),
+    });
+    for (const jobId of others) {
+      await jobStore.enqueue({ jobId, jobKind: "import", payload: { task: "sync" }, progress: { completed: 0 } });
+      await unitStore.enqueue({ jobId, units: [{ unitId: "unit_0", payload: { item: "0" } }] });
+    }
+    for (const table of analyzed ?? []) await pools.platform.query(`ANALYZE ${table}`);
+    await unitStore.claimNext({
+      claimOwnerId: "worker_a",
+      claimTtlMs: 30_000,
+      workflowMaxActiveClaims: 10,
+      jobMaxActiveClaims: 10,
+    });
+    const client = await pools.platform.connect();
+    try {
+      await client.query("BEGIN");
+      const explained = await client.query<{ "QUERY PLAN": readonly [{ Plan: PlanNode }] }>(
+        `EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${claimSql}`,
+        [...claimParams],
+      );
+      const plan = explained.rows[0]!["QUERY PLAN"][0].Plan;
+      // A plan that starts from every open unit would look for its job's oldest ones, or for all open jobs, once for
+      // each: that takes minutes for an import.
+      expect(reads(plan, "open_unit").times).toBe(1 + others.length);
+      expect(reads(plan, "unit").rows).toBeLessThan(2 * count);
+      expect(reads(plan, "job").rows).toBeLessThan(2 * count);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
     }
   });
 

@@ -72,6 +72,11 @@ export const listingErrorContract = {
     code: "listing_shipping_measure_missing",
     copy: "marketplace.features.listings.api.route.error.shippingMeasureMissing",
   },
+  "ship-from-address-missing": {
+    status: 409,
+    code: "listing_ship_from_address_missing",
+    copy: "marketplace.features.listings.api.route.error.shipFromAddressMissing",
+  },
   "certification-number-required": {
     status: 409,
     code: "listing_certification_number_required",
