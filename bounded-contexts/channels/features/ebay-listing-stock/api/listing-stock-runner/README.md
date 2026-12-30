@@ -36,7 +36,8 @@ seller can now choose from. A pass in which one failed is not recorded as comple
 
 - A reading that was cut off goes on from the last page it kept, 20 seconds later at the soonest.
   It is tried four times without getting further, and for at most 15 minutes after the seller
-  asked. Then the run ends as `incomplete`, and the seller can ask again.
+  asked. Then the run ends as `incomplete`, and the seller can ask again. Kept progress that a pass
+  cannot read counts as such a try.
 - Where the seller's access, eBay's answer or the day's calls stop it, the run ends with that
   reason.
 - A worker that dies holds the run until its 180 seconds are over.
@@ -50,7 +51,6 @@ seller can now choose from. A pass in which one failed is not recorded as comple
 - What belongs to a connection that ended, and results older than 90 days, are forgotten by
   every pass. The incumbent does so every ten minutes. The worker's question also asks for a
   pass for that alone, in the first five seconds of every ten minutes.
-- Kept progress that is not what a pass stores counts as a try that did not work.
 - What the job logs are lines that begin with `[channels]`. They name the connection, and give
   eBay's status and error numbers, never its text.
 - Requests to eBay have the incumbent's method, address, credentials and body, without the
