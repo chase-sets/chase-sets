@@ -24,6 +24,7 @@ import {
   type SupportRequestPartyDetailRow,
   type SupportRequestPartyRow,
 } from "./party-request";
+import { sellerResponseDueSql, sellerResponseStartSql } from "./seller-response-clock";
 
 export type CustomerSupportRequestListRow = SupportRequestPartyRow & Readonly<{ nextDeadline: string | null }>;
 
@@ -51,7 +52,10 @@ export type SupportRequestListRow = Readonly<{
   opened_by_role: string;
   opened_at: string;
   updated_at: string;
+  /** Null while the clock stands still. `seller_response_paused` then says so. */
   seller_response_due_at: string | null;
+  /** The payment is disputed and the order has not shipped, so its seller can't act and has no due date. */
+  seller_response_paused?: boolean;
   support_review_due_at: string | null;
   seller_condition_attestation_due_at: string | null;
   order_return_context: unknown;
@@ -278,7 +282,8 @@ const listSelect = `
     opened_by_role,
     opened_at::text AS opened_at,
     updated_at::text AS updated_at,
-    seller_response_due_at::text AS seller_response_due_at,
+    NULLIF(${sellerResponseDueSql}, 'infinity')::text AS seller_response_due_at,
+    COALESCE(${sellerResponseDueSql} = 'infinity', false) AS seller_response_paused,
     support_review_due_at::text AS support_review_due_at,
     seller_condition_attestation_due_at::text AS seller_condition_attestation_due_at,
     order_return_context,
@@ -327,7 +332,8 @@ const detailSelect = `
     opened_by_role,
     opened_at::text AS opened_at,
     updated_at::text AS updated_at,
-    seller_response_due_at::text AS seller_response_due_at,
+    NULLIF(${sellerResponseDueSql}, 'infinity')::text AS seller_response_due_at,
+    COALESCE(${sellerResponseDueSql} = 'infinity', false) AS seller_response_paused,
     support_review_due_at::text AS support_review_due_at,
     seller_condition_attestation_due_at::text AS seller_condition_attestation_due_at,
     order_return_context,
@@ -582,7 +588,7 @@ export async function listSupportOperationsQueue(
   }
   if (params.overdue) {
     conditions.push(`(
-      seller_response_due_at <= $1::timestamptz
+      ${sellerResponseDueSql} <= $1::timestamptz
         OR support_review_due_at <= $1::timestamptz
         OR seller_condition_attestation_due_at <= $1::timestamptz
       )`);
@@ -599,7 +605,7 @@ export async function listSupportOperationsQueue(
     (status NOT IN ('resolved', 'closed', 'cancelled')
       AND (
         priority = 'urgent'
-        OR seller_response_due_at <= $1::timestamptz
+        OR ${sellerResponseDueSql} <= $1::timestamptz
         OR support_review_due_at <= $1::timestamptz
         OR seller_condition_attestation_due_at <= $1::timestamptz
         OR status = 'ready-for-support'
@@ -625,7 +631,7 @@ export async function listSupportOperationsQueue(
        ORDER BY
          CASE WHEN ${contestedCaseSql} THEN 0 ELSE 1 END,
          LEAST(
-           COALESCE(seller_response_due_at, 'infinity'::timestamptz),
+           COALESCE(${sellerResponseDueSql}, 'infinity'::timestamptz),
            COALESCE(support_review_due_at, 'infinity'::timestamptz),
            COALESCE(seller_condition_attestation_due_at, 'infinity'::timestamptz)
          ) ASC,
@@ -743,7 +749,9 @@ export type SupportRequestSweepCandidateRow = Readonly<{
    * halfway/window-elapsed timing from this stamped value rather than
    * re-reading the flow's compiled or policy-resolved hours, so a support
    * deadline policy revision never desyncs reminder timing from the deadline
-   * that was actually stamped on this request at open time.
+   * that was actually stamped on this request at open time. While a payment
+   * dispute held the order the clock stood still: these queries move both
+   * this and `opened_at` by that time (see `seller-response-clock.ts`).
    */
   seller_response_due_at?: string | null;
 }>;
@@ -768,13 +776,14 @@ export async function listSupportRequestsPastSellerResponseDeadline(
   params: Readonly<{ now: string; limit?: number }>,
 ): Promise<readonly (SupportRequestSweepCandidateRow & Readonly<{ order_id: string }>)[]> {
   const result = await db.query<SupportRequestSweepCandidateRow & Readonly<{ order_id: string }>>(
-    `SELECT support_request_id, order_id, flow_type, opened_at::text AS opened_at,
-            seller_response_due_at::text AS seller_response_due_at
+    `SELECT support_request_id, order_id, flow_type, ${sellerResponseStartSql}::text AS opened_at,
+            ${sellerResponseDueSql}::text AS seller_response_due_at
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
        AND seller_response_due_at IS NOT NULL
        AND seller_response_due_at <= $1::timestamptz
-     ORDER BY seller_response_due_at ASC, support_request_id ASC
+       AND ${sellerResponseDueSql} <= $1::timestamptz
+     ORDER BY support_request_pages.seller_response_due_at ASC, support_request_id ASC
      LIMIT $2`,
     [params.now, normalizeSweepLimit(params.limit)],
   );
@@ -794,14 +803,15 @@ export async function listSupportRequestsNeedingResponseReminder(
   params: Readonly<{ now: string; limit?: number }>,
 ): Promise<readonly SupportRequestSweepCandidateRow[]> {
   const result = await db.query<SupportRequestSweepCandidateRow>(
-    `SELECT support_request_id, flow_type, opened_at::text AS opened_at,
-            seller_response_due_at::text AS seller_response_due_at
+    `SELECT support_request_id, flow_type, ${sellerResponseStartSql}::text AS opened_at,
+            ${sellerResponseDueSql}::text AS seller_response_due_at
      FROM support_request_pages
      WHERE status = 'waiting-on-seller'
        AND seller_response_reminder_sent_at IS NULL
        AND seller_response_due_at IS NOT NULL
-       AND seller_response_due_at > $1::timestamptz
-     ORDER BY seller_response_due_at ASC, support_request_id ASC
+       AND ${sellerResponseDueSql} > $1::timestamptz
+       AND ${sellerResponseDueSql} < 'infinity'
+     ORDER BY support_request_pages.seller_response_due_at ASC, support_request_id ASC
      LIMIT $2`,
     [params.now, normalizeSweepLimit(params.limit)],
   );
@@ -848,12 +858,12 @@ export async function listSupportRequestsOverdueForEscalation(
      FROM support_request_pages
      WHERE status NOT IN ('waiting-on-seller', 'ready-for-support', 'resolved', 'closed', 'cancelled')
        AND (
-         seller_response_due_at <= $1::timestamptz
+         ${sellerResponseDueSql} <= $1::timestamptz
          OR support_review_due_at <= $1::timestamptz
        )
      ORDER BY
        LEAST(
-         COALESCE(seller_response_due_at, 'infinity'::timestamptz),
+         COALESCE(${sellerResponseDueSql}, 'infinity'::timestamptz),
          COALESCE(support_review_due_at, 'infinity'::timestamptz)
        ) ASC,
        support_request_id ASC

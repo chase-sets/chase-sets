@@ -11,6 +11,7 @@ import { riskAlertsSchemaSql } from "../../features/risk-alerts/read-model/schem
 import { sellerComplianceSalesSchemaSql } from "../../features/seller-compliance-sales/read-model/schema";
 import { sellerComplianceCohortSchemaSql } from "../../features/seller-compliance-cohorts/read-model/cohort-schema";
 import { sellerComplianceRuntimeSchemaSql } from "../../features/seller-compliance-cohorts/read-model/runtime-schema";
+import { supportPaymentDisputeSourceSchemaSql } from "../../features/support-requests/integrations/source/payment-dispute-source-projection";
 import { supportSourceProjectionSchemaSql } from "../../features/support-requests/integrations/source/source-schema";
 import { supportRequestSchemaSql } from "../../features/support-requests/read-model/schema";
 import { supportEvidenceCleanupLocatorSchemaSql } from "../../features/support-requests/read-model/cleanup-locator-schema";
@@ -30,6 +31,7 @@ export const platformOperationsSchemaSql = [
   sellerComplianceCohortSchemaSql,
   sellerComplianceRuntimeSchemaSql,
   supportSourceProjectionSchemaSql,
+  supportPaymentDisputeSourceSchemaSql,
   supportRequestSchemaSql,
   supportEvidenceCleanupLocatorSchemaSql,
   accountAppealSchemaSql,

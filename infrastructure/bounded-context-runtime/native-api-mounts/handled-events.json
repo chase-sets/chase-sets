@@ -1939,6 +1939,11 @@
       ],
       "streamPrefixes": null
     },
+    "marketplace-seller-metrics-payment-dispute-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": null
+    },
     "marketplace-seller-metrics-shipment-source-projection:fulfillment:v1": {
       "projectionRevision": 1,
       "eventTypes": ["fulfillment.shipment.created", "fulfillment.shipment.dispatched"],
@@ -2495,6 +2500,11 @@
         "ordering.order.created",
         "ordering.order.ready-for-fulfillment-recorded"
       ],
+      "streamPrefixes": null
+    },
+    "support-payment-dispute-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
       "streamPrefixes": null
     },
     "support-request-projection:platform-operations:v1": {

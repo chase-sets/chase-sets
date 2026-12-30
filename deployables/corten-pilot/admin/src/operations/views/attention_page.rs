@@ -82,6 +82,7 @@ fn source(t: Ops, id: &str) -> &str {
         "platform-feedback-unreviewed" => t.attention_source_platform_feedback_unreviewed(),
         "reported-content-response" => t.attention_source_reported_content_response(),
         "order-payment-overdue" => t.attention_source_order_payment_overdue(),
+        "order-dispute-lost" => t.attention_source_order_dispute_lost(),
         "payment-fraud-signal" => t.attention_source_payment_fraud_signal(),
         other => other,
     }

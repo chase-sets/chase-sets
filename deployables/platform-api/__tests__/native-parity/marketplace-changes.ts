@@ -277,7 +277,10 @@ const follows = {
   ],
   settlement: [["marketplace-settlement-negative-balance-projection", 1]],
   pricing: [["marketplace-managed-offer-reaction", 1]],
-  payments: [["marketplace.buyer-payment-instrument-projection", 1]],
+  payments: [
+    ["marketplace.buyer-payment-instrument-projection", 1],
+    ["marketplace-seller-metrics-payment-dispute-source-projection", 1],
+  ],
   marketplace: [
     ["marketplace-managed-offer-projection", 1],
     ["marketplace-offer-projection", 1],

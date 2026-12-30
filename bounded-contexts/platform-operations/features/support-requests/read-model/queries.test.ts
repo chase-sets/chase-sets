@@ -11,6 +11,7 @@ import {
   listSellerSupportRequests,
   projectSupportOperatorPolicy,
 } from "./queries";
+import { sellerResponseDueSql } from "./seller-response-clock";
 
 type QueryCall = Readonly<{ sql: string; params: readonly unknown[] }>;
 
@@ -277,9 +278,10 @@ describe("support operations queue read-model query", () => {
     await listSupportOperationsQueue(db, { now: "2026-06-01T00:00:00.000Z" });
 
     const itemQuery = calls[1]?.sql ?? "";
-    const contestedOrderIndex = itemQuery.indexOf("CASE WHEN (");
+    const order = itemQuery.slice(itemQuery.lastIndexOf("ORDER BY"));
+    const contestedOrderIndex = order.indexOf("CASE WHEN (");
     expect(contestedOrderIndex).toBeGreaterThan(-1);
-    expect(contestedOrderIndex).toBeLessThan(itemQuery.indexOf("LEAST("));
+    expect(contestedOrderIndex).toBeLessThan(order.indexOf("LEAST("));
     expect(itemQuery).toContain(`responses @> '[{"responseType":"challenge-with-evidence"}]'::jsonb`);
     expect(itemQuery).toContain(`offers @> '[{"status":"declined"}]'::jsonb`);
   });
@@ -310,7 +312,7 @@ describe("support operations queue read-model query", () => {
 
     await listSupportOperationsQueue(db, { now: "2026-06-01T00:00:00.000Z", overdue: true });
 
-    expect(calls[0]?.sql).toContain("seller_response_due_at <= $1::timestamptz");
+    expect(calls[0]?.sql).toContain(`${sellerResponseDueSql} <= $1::timestamptz`);
     expect(calls[0]?.sql).toContain("support_review_due_at <= $1::timestamptz");
     expect(calls[0]?.params).toEqual(["2026-06-01T00:00:00.000Z"]);
   });
@@ -682,6 +684,7 @@ describe("what each party reads of a support case", () => {
     "seller_account_id",
     "seller_condition_attestation_due_at",
     "seller_response_due_at",
+    "seller_response_paused",
     "status",
     "support_request_id",
     "support_review_due_at",

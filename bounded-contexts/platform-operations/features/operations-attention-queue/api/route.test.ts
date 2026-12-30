@@ -130,6 +130,34 @@ describe("operations attention API", () => {
     ]);
   });
 
+  it("lists unshipped orders whose payment was lost in a dispute to operators who may look one up", async () => {
+    const order = { order_id: "ord_1", display_reference: "ORD-A1", dispute_lost_at: "2026-07-14T10:00:00.000Z" };
+    const listOrdersHeldAfterLostDispute = vi.fn(async () => ({ items: [order], total: 1 as number | "unknown" }));
+    const services = createServices({ listOrdersHeldAfterLostDispute });
+    vi.useFakeTimers({ now: new Date("2026-07-14T12:00:00.000Z"), toFake: ["Date"] });
+    try {
+      const response = await buildApp(services, ["support.platform.manage"]).request("/operations-attention");
+      await expect(response.json()).resolves.toMatchObject({
+        items: [{ id: "order-dispute-lost:ord_1", severity: "warning" }],
+        sources: [
+          { id: "support-request-deadline" },
+          { id: "order-dispute-lost", status: "available", itemCount: 1, total: 1 },
+        ],
+        degraded: false,
+      });
+      // The job that cancels such orders gets an hour first.
+      expect(listOrdersHeldAfterLostDispute).toHaveBeenCalledExactlyOnceWith({
+        lostBefore: "2026-07-14T11:00:00.000Z",
+        limit: 100,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await buildApp(services, ["support.manage"]).request("/operations-attention");
+    expect(listOrdersHeldAfterLostDispute).toHaveBeenCalledTimes(1);
+  });
+
   it("lists orders held past their payment deadline to operators who may look one up", async () => {
     const order = {
       order_id: "ord_1",

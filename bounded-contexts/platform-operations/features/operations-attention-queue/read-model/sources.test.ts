@@ -3,6 +3,7 @@ import { aggregateOperationsAttentionQueue, type OperationsAttentionContext } fr
 import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
+  mapOrdersHeldAfterLostDisputeToItems,
   mapOrdersPastPaymentDeadlineToItems,
   mapPaymentFraudSignalsToItems,
   mapPlatformFeedbackToItems,
@@ -160,6 +161,29 @@ describe("mapOrdersPastPaymentDeadlineToItems", () => {
         deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup?reference=ord_1" },
       }),
       expect.objectContaining({ id: "order-payment-overdue:ord_2", severity: "critical" }),
+    ]);
+  });
+});
+
+describe("mapOrdersHeldAfterLostDisputeToItems", () => {
+  it("names each order with the time its payment was lost and becomes critical after a day", () => {
+    const items = mapOrdersHeldAfterLostDisputeToItems(
+      [
+        { order_id: "ord_1", display_reference: "ORD-A1", dispute_lost_at: "2026-07-13T12:00:00.001Z" },
+        { order_id: "ord_2", display_reference: "ORD-B2", dispute_lost_at: "2026-07-13T12:00:00.000Z" },
+      ],
+      CONTEXT,
+    );
+    expect(items).toEqual([
+      expect.objectContaining({
+        id: "order-dispute-lost:ord_1",
+        severity: "warning",
+        summary: { code: "orderDisputeLost", params: { reference: "ORD-A1" } },
+        dueAt: null,
+        observedAt: "2026-07-13T12:00:00.001Z",
+        deepLink: { surface: "support-reference-lookup", href: "/support/reference-lookup?reference=ord_1" },
+      }),
+      expect.objectContaining({ id: "order-dispute-lost:ord_2", severity: "critical" }),
     ]);
   });
 });

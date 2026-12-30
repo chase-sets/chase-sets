@@ -178,11 +178,19 @@ Manual repayment:
 
 ## Payment Disputes In Fulfillment
 
-Fulfillment keeps the disputes of payments in `fulfillment_payment_dispute_holds`, one row for each dispute. The projection group is `fulfillment-payment-dispute-source-projection`. No page shows the table and no shipment step reads it yet. An open or lost dispute does not stop packing, a label or a dispatch.
+Fulfillment keeps the disputes of payments in `fulfillment_payment_dispute_holds`, one row for each dispute. The projection group is `fulfillment-payment-dispute-source-projection`. While a dispute of its payment is open, or was lost and none is open, a shipment that has not left is held:
+
+- The seller can't pack it, buy a label for it, mark it shipped or record a delivery. Each step answers 409 `payment_disputed`. The shipment reads show the hold in `payment_hold` (`open` or `lost`).
+- Voiding a label, reporting a problem and cancelling stay possible. A carrier's scan is always recorded.
+- An inquiry holds nothing, and neither does a dispute of a parcel that has left.
+- The seller's time to answer a "never arrived" case stops, and goes on with what was left when the dispute is won.
+- The time to ship starts again when the dispute is won. A cancellation by the seller during the hold does not count against them.
+
+When this group has a blocked stream, new disputes hold nothing and a won one keeps its order held. The [Durable Stream Alert](./projection-operations.md#durable-stream-alert) covers the group. Until the stream is repaired, tell the sellers of newly disputed, unshipped orders not to ship.
 
 A rebuild replays the reports over the rows and does not empty the table first.
 
-Before a release starts to read the table, compare it with Payments. Both queries only read, and return totals and a fingerprint. Run each in a `READ ONLY` transaction while the group is caught up with no blocked stream. The two rows must be the same.
+To check the table, compare it with Payments. Both queries only read, and return totals and a fingerprint. Run each in a `READ ONLY` transaction while the group is caught up with no blocked stream. The two rows must be the same.
 
 In the Payments database, the disputes as last reported:
 
@@ -238,7 +246,7 @@ SELECT count(*)::int AS disputes,
 FROM fulfillment_payment_dispute_holds;
 ```
 
-In the Fulfillment database, the shipments that have not left while a dispute of their payment is open or lost. Staff decide on the lost ones, because no release cancels an order for a dispute that ended before it:
+In the Fulfillment database, the shipments that have not left while a dispute of their payment is open or lost. These are the orders the hold keeps here:
 
 ```sql
 SELECT count(DISTINCT shipment.shipment_id) FILTER (WHERE dispute.state = 'open')::int AS open,
@@ -249,3 +257,31 @@ WHERE dispute.state IN ('open', 'lost')
   AND shipment.dispatched_at IS NULL
   AND shipment.status IN ('awaiting-package', 'packing', 'awaiting-label', 'label-attached', 'exception');
 ```
+
+## Unshipped Orders With a Lost Dispute
+
+Such an order is never shipped, and its stock stays reserved until it is cancelled. The job `ordering.payment-dispute-lost` does that every five minutes when it is switched on:
+
+- It takes disputes that ended at or after its start time and at least five minutes ago, of paid orders whose shipment has not left.
+- It cancels an order only when the bank returned the whole payment, balance used included. No refund follows, because the buyer already has the money.
+- When packing had begun, the seller confirms what goes back on sale. Otherwise the stock is free at once.
+- It keeps every other order for staff: one whose payment was returned only in part, one with a reported problem, and one whose dispute ended before the start time.
+
+**What staff see.** Operations Attention lists each unshipped order whose dispute was lost more than an hour ago as "Lost dispute", also when the job is off. Look up in the processor's dashboard how much was returned. Then have the order cancelled. Before packing starts, the seller can do that on the sale. After that, a support case for the order has to end with the outcome "cancel order". That puts the stock back on sale at once, so check first that the seller still has the items. Payments decides what is still to be refunded.
+
+**Switching it on.** The job is off while `LOST_DISPUTE_CANCELLATION_FROM` is unset.
+
+1. Every worker and API in the environment runs a release that has the job. An older worker puts the stock of a packed order back on sale without asking the seller.
+2. An operator runs the comparison above in that environment and both rows are the same.
+3. Staff settle the orders that Operations Attention lists as "Lost dispute". The job never takes a dispute from before its start time.
+4. In `infrastructure/helm/platform/values.staging.yaml`, and later in `values.production.yaml`, add this to the environment of the `platform-worker`, with the time of the change:
+
+   ```yaml
+   - name: "LOST_DISPUTE_CANCELLATION_FROM"
+     value: "2027-01-15T00:00:00.000Z"
+   ```
+
+   This is its own pull request, because it needs a cluster preview. The value is a UTC time in exactly this form. With any other value the worker does not start.
+5. After the release, the worker logs "Orders lost in a payment dispute were checked." every five minutes, with how many orders it cancelled, kept for staff and left for the next pass.
+
+Later changes of the setting keep the first time, or disputes in between are left to staff. To switch the job off, remove the setting. Orders it cancelled stay cancelled.

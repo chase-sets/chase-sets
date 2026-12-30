@@ -10,6 +10,7 @@ import {
 import {
   canViewOperationsAttentionSource,
   mapBlockedStreamsToItems,
+  mapOrdersHeldAfterLostDisputeToItems,
   mapOrdersPastPaymentDeadlineToItems,
   mapPaymentFraudSignalsToItems,
   paymentFraudSignalsIncompleteItem,
@@ -35,12 +36,15 @@ type OperationsAttentionServices = Pick<
   | "reportedContent"
   | "operationsAttentionRuntimeReads"
   | "listOrdersPastPaymentDeadline"
+  | "listOrdersHeldAfterLostDispute"
   | "listPaymentFraudSignals"
 >;
 
 const QUEUE_READ_LIMIT = 100;
 // Ordering checks overdue orders every minute and settles most of them within a few passes.
 const ORDER_PAYMENT_SETTLING_MS = 15 * 60 * 1000;
+// Ordering cancels an order whose whole payment was lost within a few five-minute passes. What is left needs a person.
+const LOST_DISPUTE_SETTLING_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Nothing resolves a fraud warning or a closed review here, so each leaves the queue after two weeks. An open
 // review stays until it closes; one still open after ninety days most likely closed without a word.
@@ -198,6 +202,18 @@ function sourceFor(
           return loaded(mapOrdersPastPaymentDeadlineToItems(result.items, context), result.total);
         },
       };
+    case "order-dispute-lost":
+      return {
+        id,
+        load: async (context) => {
+          if (!services.listOrdersHeldAfterLostDispute) return notMounted();
+          const result = await services.listOrdersHeldAfterLostDispute({
+            lostBefore: new Date(Date.parse(context.now) - LOST_DISPUTE_SETTLING_MS).toISOString(),
+            limit: QUEUE_READ_LIMIT,
+          });
+          return loaded(mapOrdersHeldAfterLostDisputeToItems(result.items, context), result.total);
+        },
+      };
     case "payment-fraud-signal":
       return {
         id,
@@ -262,6 +278,7 @@ export function createOperationsAttentionRoutes(services: OperationsAttentionSer
         canViewOperationsAttentionSource(id, actor.permissions) &&
         // A host without Ordering has no orders to list, and one without Payments no fraud signals.
         (id !== "order-payment-overdue" || services.listOrdersPastPaymentDeadline !== undefined) &&
+        (id !== "order-dispute-lost" || services.listOrdersHeldAfterLostDispute !== undefined) &&
         (id !== "payment-fraud-signal" || services.listPaymentFraudSignals !== undefined),
     ).map(({ id }) => sourceFor(id, services, blockedProjections, wakeStatus));
     const queue = await aggregateOperationsAttentionQueue(sources, { now } satisfies OperationsAttentionContext);

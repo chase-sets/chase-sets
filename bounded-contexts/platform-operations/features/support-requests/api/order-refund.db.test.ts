@@ -218,6 +218,140 @@ describeDb("deciding a refund from what the order's buyer paid", () => {
     expect(await decided(waiting)).toEqual({ type: "full-refund", amount: "58.70" });
   });
 
+  describe("a seller who may not ship while the payment is disputed", () => {
+    const disputes = "support-payment-dispute-source-projection";
+    /** The case is opened on October 12 at 12:00, so the seller's 48 hours end on October 14. */
+    const at = (day: number, hour = 12) => new Date(Date.UTC(2026, 9, day, hour)).toISOString();
+    type Report = readonly [state: string, reportedAt: string, disputeId?: string, message?: string];
+    async function report([disputeLifecycleState, disputedAt, providerDisputeId = "du_1", message = ""]: Report) {
+      await append("payments", "payments.payment-pay_ord_1", "payments.payment-disputed", {
+        paymentId: "pay_ord_1",
+        orderIds: ["ord_1"],
+        providerDisputeId,
+        disputeLifecycleState,
+        disputeMessage: message || null,
+        amount: "58.70",
+        disputedAt,
+      });
+      await syncProjectionGroup(group(disputes));
+    }
+    const due = async (id: string) => {
+      const request = await operations(id);
+      return [
+        request.seller_response_due_at && new Date(request.seller_response_due_at).toISOString(),
+        request.seller_response_paused,
+      ];
+    };
+    const sweep = (time: string) => runtime().sweepSupportRequestDeadlines({ now: time }, actorContext(buyer));
+
+    it.each<[string, readonly Report[], string | null]>([
+      [
+        "goes on with the time that was left after a win",
+        [
+          ["created", at(13)],
+          ["won", at(20)],
+        ],
+        at(21),
+      ],
+      [
+        "keeps the whole time when the dispute came first",
+        [
+          ["created", at(10)],
+          ["won", at(20)],
+        ],
+        at(22),
+      ],
+      ["stands still while the dispute is open", [["created", at(13)]], null],
+      [
+        "stands still after a loss until the order ends",
+        [
+          ["created", at(13)],
+          ["lost", at(20)],
+        ],
+        null,
+      ],
+      [
+        "runs on when the dispute ended before the case",
+        [
+          ["created", at(1)],
+          ["won", at(5)],
+        ],
+        at(14),
+      ],
+      ["runs on while the bank only asks", [["created", at(13), "du_1", "warning_needs_response"]], at(14)],
+      [
+        "counts the time of two overlapping disputes once",
+        [
+          ["created", at(13)],
+          ["created", at(14), "du_2"],
+          ["won", at(16)],
+          ["won", at(18), "du_2"],
+        ],
+        at(19),
+      ],
+    ])("%s", async (_name, reports, expected) => {
+      await paidOrder("ord_1");
+      await sync();
+      const id = await open("ord_1", "product-not-received");
+      expect(await due(id)).toEqual([at(14), false]);
+      for (const next of reports) await report(next);
+      expect(await due(id)).toEqual([expected, expected === null]);
+
+      // Neither the case itself nor its reminder is decided early.
+      const passed = await sweep(expected ? new Date(Date.parse(expected) - 1000).toISOString() : at(30));
+      expect(passed).toMatchObject({ autoResolved: 0, fallbackEscalated: 0 });
+      if (expected === null) {
+        expect(passed.responseRemindersEmitted).toBe(0);
+        // Only the seller's date is asked about here.
+        await db().query("UPDATE support_request_pages SET support_review_due_at = NULL");
+        expect((await runtime().listSupportOperationsQueue({ now: at(14, 13), overdue: true })).total).toBe(0);
+        return;
+      }
+      await project();
+      expect(await sweep(expected)).toMatchObject({ autoResolved: 1 });
+    });
+
+    it("reminds the seller at half of their own time", async () => {
+      await paidOrder("ord_1");
+      await sync();
+      await open("ord_1", "product-not-received");
+      await report(["created", at(12, 18)]);
+      await report(["won", at(20, 18)]);
+      // 6 of 48 hours had passed, so half is over 18 hours after the win.
+      expect((await sweep(at(21, 11))).responseRemindersEmitted).toBe(0);
+      expect((await sweep(at(21, 12))).responseRemindersEmitted).toBe(1);
+    });
+
+    it("goes on when the parcel left or the order was cancelled during the dispute", async () => {
+      await paidOrder("ord_1");
+      await sync();
+      const id = await open("ord_1", "product-not-received");
+      await report(["created", at(13)]);
+      await db().query(
+        `INSERT INTO support_shipment_sources
+           (shipment_id, order_id, buyer_account_id, seller_account_id, status, created_at, updated_at, dispatched_at)
+         VALUES ('shp_1', 'ord_1', $1, 'acc_seller', 'dispatched', $2, $2, $2)`,
+        [buyer.accountId, at(15)],
+      );
+      expect(await due(id)).toEqual([at(16), false]);
+      // A parcel that had left before the dispute was never held.
+      await db().query("UPDATE support_shipment_sources SET dispatched_at = $1", [at(12)]);
+      expect(await due(id)).toEqual([at(14), false]);
+      await db().query("UPDATE support_shipment_sources SET dispatched_at = NULL");
+      await db().query("UPDATE support_order_sources SET cancelled_at = $1", [at(17)]);
+      expect(await due(id)).toEqual([at(18), false]);
+    });
+
+    it("leaves the time of other cases as it is", async () => {
+      await paidOrder("ord_1");
+      await sync();
+      const id = await open("ord_1", "product-not-as-described");
+      const before = await due(id);
+      await report(["created", at(13)]);
+      expect(await due(id)).toEqual(before);
+    });
+  });
+
   const db = () => pools["platform-operations"];
   const staff = staffEvidenceActor();
 

@@ -6507,6 +6507,7 @@ fn operations_attention(cookie: &str) -> Response {
             wake,
             { "id": "support-request-deadline", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "order-payment-overdue", "status": "available", "itemCount": 1, "total": 1 },
+            { "id": "order-dispute-lost", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "payment-fraud-signal", "status": "available", "itemCount": 3, "total": "unknown" },
             { "id": "platform-feedback-unreviewed", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "reported-content-response", "status": "available", "itemCount": 1, "total": 1 },
@@ -6559,6 +6560,16 @@ fn operations_attention(cookie: &str) -> Response {
                 "observedAt": "2026-10-26T13:00:00.000Z",
             },
             {
+                "id": "order-dispute-lost:ord_4",
+                "source": "order-dispute-lost",
+                "entity": "order",
+                "severity": "warning",
+                "summary": { "code": "orderDisputeLost", "params": { "reference": "ORD-E5F6A7B8" } },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup?reference=ord_4" },
+                "dueAt": null,
+                "observedAt": "2026-10-26T14:00:00.000Z",
+            },
+            {
                 "id": "payment-fraud-signal:ord_2:evt_2",
                 "source": "payment-fraud-signal",
                 "entity": "payment",
@@ -6609,11 +6620,12 @@ fn operations_attention(cookie: &str) -> Response {
             },
         ],
         "rollup": {
-            "total": 8,
-            "bySeverity": { "critical": 4, "warning": 3, "info": 1 },
+            "total": 9,
+            "bySeverity": { "critical": 4, "warning": 4, "info": 1 },
             "bySource": {
                 "projection-poison-event": 1, "support-request-deadline": 1, "platform-feedback-unreviewed": 1,
-                "reported-content-response": 1, "order-payment-overdue": 1, "payment-fraud-signal": 3,
+                "reported-content-response": 1, "order-payment-overdue": 1, "order-dispute-lost": 1,
+                "payment-fraud-signal": 3,
             },
         },
         "sources": sources(json!({ "id": "wake-stalled-job", "status": "unavailable", "itemCount": 0, "total": "unknown", "reason": "wake status unavailable" })),
@@ -6632,7 +6644,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
             && html.contains(r#"<h1 class="page-title__page-title">What needs you</h1>"#),
         "{html}"
     );
-    for (label, count) in [("Total", 8), ("Critical", 4), ("Warning", 3), ("Info", 1)] {
+    for (label, count) in [("Total", 9), ("Critical", 4), ("Warning", 4), ("Info", 1)] {
         assert!(html.contains(&format!("<dt>{label}</dt><dd class=\"stats__value\">{count}</dd>")), "{label}: {html}");
     }
     assert!(
@@ -6644,11 +6656,12 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         "Poison event OrderPlaced on ordering-orders (retried 3)",
         "Support case SR-1042 needs review",
         "Order ORD-A1B2C3D4 is unpaid past its payment deadline.",
+        "The payment of order ORD-E5F6A7B8 was lost in a dispute before it shipped.",
         "Fraud warning on payment pay_2, orders: ord_2, ord_3. Stop any shipment that has not left",
         "A fraud signal could not be read. Give engineering its event reference: evt_9.",
         "Only the newest fraud signals are listed.",
         "Reported Content: critical; accountable role: trust-and-safety",
-        r#"<td data-label="Needs you" id="attention-item-7" class="attention-page__words">Platform feedback</td>"#,
+        r#"<td data-label="Needs you" id="attention-item-8" class="attention-page__words">Platform feedback</td>"#,
     ];
     let at: Vec<usize> = rows.iter().map(|row| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the API's order: {at:?}");

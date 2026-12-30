@@ -482,6 +482,27 @@
       "order": 74
     },
     {
+      "subscriptionName": "support.payment-dispute-source-projection",
+      "handlerKind": "projection",
+      "projectionName": "support-payment-dispute-source-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "platform-operations",
+      "subscriptionVersion": 1,
+      "checkpointKey": "support-payment-dispute-source-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 75
+    },
+    {
       "subscriptionName": "platform-operations.support-evidence-cleanup-locator-projection",
       "handlerKind": "projection",
       "projectionName": "support-evidence-cleanup-locator-projection",
@@ -1161,6 +1182,27 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 74
+    },
+    {
+      "subscriptionName": "support.payment-dispute-source-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "sourceContextMount": "when-mounted",
+      "projectionName": "support-payment-dispute-source-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 75
     },
     {
       "subscriptionName": "platform-operations.support-inventory-hold-collision",

@@ -111,6 +111,7 @@ import {
   lookupOrderBySupportReference,
   createOrderingPolicyConsoleSource,
   createOfferOrderAdmission,
+  listOrdersHeldAfterLostDispute,
   listOrdersPastPaymentDeadline,
 } from "@chase-sets/ordering/server";
 import {
@@ -594,6 +595,8 @@ export function createPlatformApiHost(
         ? {
             listOrdersPastPaymentDeadline: (params: Parameters<typeof listOrdersPastPaymentDeadline>[1]) =>
               listOrdersPastPaymentDeadline(orderingPool, params),
+            listOrdersHeldAfterLostDispute: (params: Parameters<typeof listOrdersHeldAfterLostDispute>[1]) =>
+              listOrdersHeldAfterLostDispute(orderingPool, params),
           }
         : {}),
       ...(paymentsPool
