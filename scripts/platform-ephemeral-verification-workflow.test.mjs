@@ -104,11 +104,18 @@ describe("platform ephemeral verification workflow", () => {
   it("runs a selected release only when it is a commit on main", () => {
     const { steps } = parse(verification).jobs["verify-release"];
     const resolveStep = steps.find(({ id }) => id === "release");
-    const compare = resolveStep.run.indexOf(
-      'if ! git merge-base --is-ancestor "$release_commit" refs/remotes/origin/main; then\n',
+    const resolved = resolveStep.run.indexOf('\n  release_commit="$(git rev-parse HEAD)"\nfi\n');
+    const compared = resolveStep.run.indexOf(
+      [
+        '\nif ! git merge-base --is-ancestor "$release_commit" refs/remotes/origin/main; then',
+        '  echo "The selected release must be a commit on main." >&2',
+        "  exit 1",
+        "fi\n",
+      ].join("\n"),
     );
-    expect(compare).toBeGreaterThan(resolveStep.run.indexOf('release_commit="$(git rev-parse HEAD)"\nfi\n'));
-    expect(resolveStep.run.indexOf('git checkout --detach "$release_commit"')).toBeGreaterThan(compare);
+    expect(resolved).toBeGreaterThan(0);
+    expect(compared).toBeGreaterThan(resolved);
+    expect(resolveStep.run.indexOf('git checkout --detach "$release_commit"')).toBeGreaterThan(compared);
     const before = steps.slice(0, steps.indexOf(resolveStep));
     expect(before.filter(({ uses }) => uses?.startsWith("./"))).toEqual([]);
     expect(steps.find(({ name }) => name === "Capture verification deploy diagnostics").if).toBe(

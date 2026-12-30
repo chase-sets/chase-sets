@@ -1104,7 +1104,7 @@ describe("operator inputs before shell parsing (#8993)", () => {
       );
     } else if (block.step === "Check out applied staging release") {
       expect(result.trace).toBe(
-        `git <fetch> <origin> <main>\ngit <merge-base> <--is-ancestor> <${operatorSha}> <origin/main>\ngit <checkout> <--detach> <${operatorSha}>\n`,
+        `git <fetch> <origin> <+refs/heads/main:refs/remotes/origin/main>\ngit <merge-base> <--is-ancestor> <${operatorSha}> <refs/remotes/origin/main>\ngit <checkout> <--detach> <${operatorSha}>\n`,
       );
     } else if (block.file === "platform-rollback-readiness.yml") {
       const [, , tag] = block.bindings[1];
