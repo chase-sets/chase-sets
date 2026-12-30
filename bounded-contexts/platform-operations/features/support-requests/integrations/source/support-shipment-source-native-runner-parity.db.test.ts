@@ -1317,6 +1317,11 @@ it.skipIf(!config)(
           if ((await probe()) === "page refused") {
             stalled++;
             await source.query("DELETE FROM event_store_events WHERE stream_id=$1", [parcel("v" + i)]);
+            // With what the refusal left in the ledger: the incumbent never sees the fact.
+            await native.query(
+              "DELETE FROM event_subscription_applications WHERE stream_id=$1 AND status='transient'",
+              [parcel("v" + i)],
+            );
           }
           // Side by side, so both append at the same positions: one that is
           // rolled back spends its own.
@@ -1415,12 +1420,14 @@ it.skipIf(!config)(
         "q-retry-none=already resolved",
         "u=applied 157 100",
         "u-again=applied 207 50",
-        'u-appended={"remedy-effect-recorded":60,"refund-released.v1":32}',
-        "u-blocked=44",
-        "v=0",
+        'u-appended={"remedy-effect-recorded":65,"refund-released.v1":35}',
+        "u-blocked=45",
+        "v=1",
         "v-again=applied 357 0",
-        'v-appended={"remedy-effect-recorded":60,"refund-released.v1":29}',
-        "v-blocked=38",
+        'v-appended={"remedy-effect-recorded":77,"refund-released.v1":39}',
+        "v-blocked=39",
+        "p=applied 368 11",
+        "p-blocked=fulfillment.return-shipment-p10,fulfillment.return-shipment-p11",
       ]);
     } finally {
       listener.release();

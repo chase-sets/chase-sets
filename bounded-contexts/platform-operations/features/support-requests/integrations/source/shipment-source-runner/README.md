@@ -56,8 +56,8 @@ Each of these stalls the group without writing, so it needs a handback to pass:
   gives to `Date.parse`
 - a remedy id that is not text on an effect the case has not recorded, and a case
   opened under an id that is not text
-- a case whose stored remedy facts the page runner's rules refuse to sort or
-  count, as its README lists
+- a case whose stored remedy facts the page runner's rules refuse to sort,
+  count or date, as its README lists
 
 Fulfillment and the support commands write none of these.
 
@@ -91,8 +91,8 @@ heads, commit wakes, ledger, quarantine and the row count of every table through
 - a lost marker and an operator's rebuild, which append nothing again
 - a stream that moves under the command, and a failure after the append
 - the stalls above, and each refusal with its retry
-- 150 generated cases, and 150 more with one member of one event damaged; 51 of
-  the 300 release a refund and none stalls
+- 150 generated cases, and 150 more with one member of one event damaged; 74 of
+  the 300 release a refund and one stalls
 
 A carrier or delivery milestone reads the page as it is when the fact is applied, and
 the case itself where the page has no trigger for the remedy. The group is `requiredDuringBootstrap`, so

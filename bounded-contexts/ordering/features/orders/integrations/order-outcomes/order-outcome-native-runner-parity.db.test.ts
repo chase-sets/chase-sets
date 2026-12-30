@@ -1199,6 +1199,7 @@ it.skipIf(!config)(
         "d-late-reservation-incumbent=resolved",
         "d-late-payment=resolved",
         "d-late-payment-incumbent=resolved",
+        "o=applied 72 0; applied 72 2",
         "e-steps=reset,recovery stalled; reset,recovery stalled",
         "e-incumbent=Projection group 'ordering.ordering-inventory-reservation-outcomes' cannot complete rebuild with blocked streams.; Projection group 'ordering.ordering-payment-capture' cannot complete rebuild with blocked streams.",
         'e-generation=[{"state":"rebuilding","rebuilding":true,"projection_revision":1},{"state":"rebuilding","rebuilding":true,"projection_revision":1}]',
