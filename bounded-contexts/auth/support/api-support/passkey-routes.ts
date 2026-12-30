@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf, createExpiryTimestamp } from "../../features/sessions/domain/auth-flow";
 import {
@@ -11,6 +12,7 @@ import { resolvePublicRequestOrigin } from "@chase-sets/platform-runtime/http";
 import { endStartedSignIn } from "../../features/sign-in/api/other-sign-ins";
 import { listOwnPasskeys, removePasskey, type PasskeyRemovalRefusal } from "../../features/sign-in/api/passkey-removal";
 import { PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES } from "../../features/sign-in/api/password-change";
+import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import { enqueueSignInMethodChanged } from "../../features/sign-in/api/sign-in-method-notice";
 import { insertCreatedAuthIdentityAccountMirror } from "../auth-support/identity-projection";
 import {
@@ -51,6 +53,7 @@ import { requireRegistrationAdmission } from "./registration-gates";
 
 const CHALLENGE_PURPOSES: readonly unknown[] = ["passkey-register", "passkey-sign-in"];
 const MAX_EMAIL_LENGTH = 320;
+const challengeIpRateLimit = createAuthRateLimit("auth.passkey.challenge.ip", { max: 30, windowMs: 5 * 60 * 1000 });
 
 export function passkeyMatchesChallengeUser(challengeUserId: string | null, passkeyUserId: string) {
   return challengeUserId !== null && challengeUserId === passkeyUserId;
@@ -157,6 +160,8 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
   });
 
   app.post("/passkeys/challenge", async (c) => {
+    const limited = await challengeIpRateLimit.check(services.db, publicClientRequestKey(c.req.raw));
+    if (limited) return limited;
     const body = await c.req.json();
     if (
       !CHALLENGE_PURPOSES.includes(body.purpose) ||

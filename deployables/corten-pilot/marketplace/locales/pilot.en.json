@@ -2536,6 +2536,8 @@
     "guest": "Continue as a guest",
     "account_keeps": "Sign in to use your saved addresses and keep this order with your account.",
     "account_cart": "Items you saved to your account show up after you sign in.",
+    "guest_limit_title": "Try again in a few minutes",
+    "guest_limit": "Too many guest checkouts were started from your connection. You can also sign in and check out now. Nothing was ordered or charged.",
     "cart_too_large_title": "This cart is too large for one checkout",
     "cart_too_large": "Remove some items, check out, and then buy the rest. Nothing was ordered or charged.",
     "go": "Continue to checkout",

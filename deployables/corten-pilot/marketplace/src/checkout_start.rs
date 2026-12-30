@@ -258,6 +258,8 @@ pub enum Recovery {
     /// The cart does not fit in one checkout; it has to be split.
     CartTooLarge,
     Closed,
+    /// Too many guest checkouts were started from the visitor's address.
+    TooMany,
     Preparing,
     GuestExpired,
     Validation,
@@ -279,6 +281,7 @@ impl Recovery {
             },
             404 => Recovery::NotFound,
             409 if code == "checkout_attempt_conflict" => Recovery::AttemptChanged,
+            429 => Recovery::TooMany,
             503 if code == "checkout_closed" => Recovery::Closed,
             503 if code == "projection_freshness_timeout" => Recovery::Preparing,
             400 if code == "cart_empty" => Recovery::CartEmpty,
@@ -300,6 +303,7 @@ impl Recovery {
             Recovery::AccessRequired | Recovery::GuestExpired => StatusCode::UNAUTHORIZED,
             Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
             Recovery::Closed => StatusCode::SERVICE_UNAVAILABLE,
+            Recovery::TooMany => StatusCode::TOO_MANY_REQUESTS,
             Recovery::Preparing => StatusCode::ACCEPTED,
             Recovery::NotFound => StatusCode::NOT_FOUND,
             Recovery::AttemptChanged => StatusCode::CONFLICT,

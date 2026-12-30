@@ -66,6 +66,8 @@ Staging keeps rate limits active so deploy smoke exercises the same limiter beha
 | `auth.invitation.acceptance-link.identifier` | 3 attempts / 1 hour |
 | `auth.invitation.accept.ip` | 10 attempts / 1 hour |
 | `auth.invitation.accept.identifier` | 5 attempts / 1 hour |
+| `auth.passkey.challenge.ip` | 30 attempts / 5 minutes |
+| `auth.guest-checkout.start.ip` | 30 attempts / 5 minutes |
 | `auth.guest-checkout.claim.ip` | 20 attempts / 1 hour |
 | `auth.guest-checkout.claim.account` | 5 attempts / 1 hour |
 | `marketplace.offer.submit.account` | 50 attempts / 1 day |

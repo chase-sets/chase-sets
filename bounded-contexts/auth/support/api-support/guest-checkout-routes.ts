@@ -40,6 +40,11 @@ import {
   type AuthApiApp,
 } from "./support";
 
+// A visitor starts one guest checkout for each cart or Buy; people behind one address share the count.
+const guestCheckoutStartIpRateLimit = createAuthRateLimit("auth.guest-checkout.start.ip", {
+  max: 30,
+  windowMs: 5 * 60 * 1000,
+});
 const GUEST_CHECKOUT_CLAIM_LINK_NOTIFICATION_PROJECTION = "auth-guest-checkout-claim-link-notification-intent";
 const guestCheckoutClaimIpRateLimiter = createAuthRateLimit("auth.guest-checkout.claim.ip", {
   max: 20,
@@ -225,6 +230,8 @@ async function claimGuestAccountAndStartSession(
 
 export function registerGuestCheckoutRoutes(app: AuthApiApp, services: AuthServices) {
   app.post("/guest-checkout/start", async (c) => {
+    const limited = await guestCheckoutStartIpRateLimit.check(services.db, publicClientRequestKey(c.req.raw));
+    if (limited) return limited;
     const identityMutations = createIdentityMutations(c);
     let account: Awaited<ReturnType<typeof identityMutations.createGuestAccount>>;
     try {

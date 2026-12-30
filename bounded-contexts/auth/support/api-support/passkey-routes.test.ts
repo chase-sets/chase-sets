@@ -36,6 +36,9 @@ const {
   mockVerifyRegistrationResponse: vi.fn(),
 }));
 
+vi.mock("../../features/sign-in/read-model/attempt-counts", async () => ({
+  ...(await import("../auth-support/test-support")).attemptCountsFake,
+}));
 vi.mock("../auth-support/store", async (original) => ({
   ...(await original<typeof import("../auth-support/store")>()),
   ...(await import("../auth-support/test-support")).signInEvidenceFake,
@@ -849,6 +852,26 @@ describe("passkey route security", () => {
       expect(response.status).toBeLessThan(300);
       expect(stored).toHaveLength(1);
       expect(stored[0]?.[1]).toContain(purpose);
+    });
+
+    it("limits them by the visitor's address", async () => {
+      const services = createServices();
+      const from = (address: string) =>
+        buildApp(services).request("/passkeys/challenge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": address },
+          body: JSON.stringify({ purpose: "passkey-sign-in" }),
+        });
+      for (let asked = 0; asked < 30; asked += 1) expect((await from("203.0.113.40")).status).toBe(200);
+
+      const refused = await from("203.0.113.40");
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("Retry-After")).toBeTruthy();
+      const stored = vi
+        .mocked(services.db.query)
+        .mock.calls.filter(([sql]) => sql.includes("INSERT INTO identity_auth_challenges"));
+      expect(stored).toHaveLength(30);
+      expect((await from("198.51.100.40")).status).toBe(200);
     });
 
     it.each([
