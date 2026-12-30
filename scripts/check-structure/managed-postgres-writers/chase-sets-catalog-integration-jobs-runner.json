@@ -5,10 +5,10 @@
   "consumers": {
     "examples/catalog_integration_jobs_runner_parity.rs": "efd9913fda6a2f382022501b304c80002bdcfda1cde4cf5abf74273d6d1a3dac",
     "src/candidates.rs": "4dae227834e0be3f08d640930e77e98642a91c8546e4386a328b8c18bd910d67",
-    "src/candidates/matching.rs": "7fc6e888a0ab8997ab05be07b48288e12ce058e2f842eede6ec651b2126abf9a",
+    "src/candidates/matching.rs": "711c97775bc96dd4313cd87b9f5d381aa12e3097d3a4f33a8f96d8688190d4aa",
     "src/candidates/plan.rs": "59c7c149f5aa464950f06c9f47d3595836f1ffab60acd9ca53719e290fac2a03",
     "src/candidates/stored.rs": "f1ab8298c35e47149fd6ea6b1355b1d5846b91cd28aa42c88de7a4d99adcfb75",
-    "src/candidates/tests.rs": "e720a1c4980db3b9378e43340fc7ac36c49134ebf0cdabe1703a5670d1c60115",
+    "src/candidates/tests.rs": "d99b42724a7da9748aaea2be878ed7af46f1749387bd3bbf336c2c91cb194b4c",
     "src/job.rs": "c19dc36727d9d3209d7796c339caf583beaae9905249a9125171b86bd616e96f",
     "src/json.rs": "c6b0f2a9f7266fed7809b618fcbd6f0c0ea510e1ed9bc3c5b8171033f9e8be8c",
     "src/lib.rs": "28e8bccd31b79d7bfd42d9d0760f2a1a24d9537ea78c46bc9ac813b3d72674d9",
@@ -26,6 +26,6 @@
     "src/target.rs": "5c63640e3846b103ecd4949873938ce343817202b92c4005d410d9077cc70b35",
     "src/tests.rs": "3664dbd7deaca4a341228f3b5b70cff350eb70040956b8410003181c6cf582cf",
     "src/tests/jobs.rs": "8e6166ab124888e9f403f4f83e7aa2e97945ea478f5af1710d2aa87ba92d64fa",
-    "src/tests/text.rs": "7d2ed632fd304c51a8e16ed69712717d1f5d3200a607643e8ecdf73bb9f6e98a"
+    "src/tests/text.rs": "18ce483b121e86622fff43420cc654ca1da0f7976e36f231e509f4f7fdeb5249"
   }
 }
