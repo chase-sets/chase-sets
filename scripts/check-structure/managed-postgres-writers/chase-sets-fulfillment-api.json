@@ -17,7 +17,7 @@
     "src/lib.rs": "ade68ce378fe0d01f75158178f1af7615eac5c620d03927249de02e003ff7c5d",
     "src/operator.rs": "1a711bf9a18a77214c460ec18b0508924f24c9e16e77db48297676e42d901366",
     "src/package.rs": "b0f5852ea0e8d6ebc65b2c43672cab973ae5a7589424780805f8644b9fd23b2d",
-    "src/packages.rs": "f8487269f1595304ce1fcfbbd2a67a142d5411a1dffef935870a93039027c0c8",
+    "src/packages.rs": "7b5e2f32c48ffe5d3e557b2bbde43f509e5e187ed42809b6a1b1fee25428c717",
     "src/packing.rs": "5dc63b1ec78e7acd0de7e8ca3df83d1938e7226b355dcebb8ae49354bfb8140b",
     "src/pick_list.rs": "3dc0fc33283a94172d7a24acd411bba2f3d9505635af1a0aa01fdd51bc892209",
     "src/pick_queue.rs": "286158dc16a6d2e63f92f639640b3847bc50c329732563fe765b87ad4148b502",

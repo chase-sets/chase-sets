@@ -724,8 +724,8 @@ impl Work<'_> {
     }
 
     /// `lockShippableChannelLabel`. What replaces or voids a label takes the same lock first, so what was
-    /// committed before is seen, and nothing else is until this transaction ends. No row is kept: who
-    /// holds the label waits for no room.
+    /// committed before is seen, and nothing else is until this transaction ends. No row is kept, so
+    /// that who holds the label hardly ever waits for room.
     async fn is_shippable(&self, session: &mut Session, loaded: &Loaded) -> Result<bool, Stop> {
         fn bind(text: &String) -> Param<'_> {
             (text, Type::TEXT)
