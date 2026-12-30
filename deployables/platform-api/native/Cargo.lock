@@ -597,16 +597,21 @@ dependencies = [
 name = "chase-sets-fulfillment-api"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "chase-sets-api-mounts",
  "chase-sets-event-store",
  "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "futures-util",
+ "getrandom 0.4.4",
+ "hmac",
  "http",
  "icu_collator",
  "icu_locale_core",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
+ "tracing",
 ]
 
 [[package]]
