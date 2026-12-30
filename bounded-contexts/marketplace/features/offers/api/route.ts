@@ -661,11 +661,11 @@ export function createAccountOfferMatchRoutes(services: MarketplaceOfferServices
             body && typeof body === "object" && "sourceActionKey" in body ? String(body.sourceActionKey ?? "") : "",
           ...(body.requestHash === undefined ? {} : { requestHash: String(body.requestHash) }),
           acceptanceBatchId:
-            body && typeof body === "object" && "acceptanceBatchId" in body
-              ? String(body.acceptanceBatchId ?? "")
-              : null,
+            body && typeof body === "object" && body.acceptanceBatchId != null ? String(body.acceptanceBatchId) : null,
           acceptanceBatchSize:
-            body && typeof body === "object" && "acceptanceBatchSize" in body ? Number(body.acceptanceBatchSize) : null,
+            body && typeof body === "object" && body.acceptanceBatchSize != null
+              ? Number(body.acceptanceBatchSize)
+              : null,
           ...(Array.isArray(body.acceptanceBatchOffers)
             ? { acceptanceBatchOffers: parseAcceptanceBatchOffers(body.acceptanceBatchOffers) }
             : {}),

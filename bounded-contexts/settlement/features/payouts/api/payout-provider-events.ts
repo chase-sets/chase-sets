@@ -7,13 +7,19 @@ import type { PayoutId } from "@chase-sets/primitives/typed-ids";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import type { MoneyMovementWebhookEvent } from "@chase-sets/money-movement";
 import { providerWebhookErrorFromUnknown, type ProviderWebhookTelemetryEvent } from "@chase-sets/http/provider-errors";
-import { getPayoutByProviderOperationReference, getPayoutByProviderPayoutReference } from "../read-model/queries";
+import {
+  getPayoutByProviderOperationReference,
+  getPayoutByProviderPayoutReference,
+  listSettlementProviderOperationsForPayout,
+} from "../read-model/queries";
 import {
   PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
   payoutAmounts,
+  providerOperationByKind,
   requirePayoutSnapshot,
   type PayoutPrimitives,
 } from "./payout-primitives";
+import { payoutRecordsDiffer, PROVIDER_PAYOUT_DIFFERS, reportsThisPayout } from "./payout-reconciliation";
 import type { PayoutRuntimeDeps, PayoutServices } from "./runtime";
 
 function providerObjectReferenceFromEvent(event: MoneyMovementWebhookEvent) {
@@ -63,6 +69,18 @@ export function createPayoutProviderEvents(
     return loaded.state.payoutId ? requirePayoutSnapshot(loaded.state, loaded.version) : null;
   }
 
+  /** What is on record for a payout: the provider payout it has, and why its requests disagree when they do. */
+  async function loadPayoutRecords(payout: Parameters<typeof payoutRecordsDiffer>[1]) {
+    const committed = await getCommittedPayout(payout.payout_id as PayoutId);
+    const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+    return {
+      committedReference: committed?.provider_payout_reference ?? null,
+      requestedReference:
+        providerOperationByKind(operations, "connected-account-payout-create")?.provider_object_reference ?? null,
+      differ: payoutRecordsDiffer(operations, payout),
+    };
+  }
+
   async function recordProviderWebhookEvent(event: MoneyMovementWebhookEvent) {
     return recordProviderWebhookInboxEvent(deps.db, {
       tableName: "settlement_money_movement_webhook_events",
@@ -77,6 +95,23 @@ export function createPayoutProviderEvents(
     return hasProcessedProviderWebhookInboxEvent(deps.db, {
       tableName: "settlement_money_movement_webhook_events",
       providerEventId: event.providerEventId,
+    });
+  }
+
+  /** Asks staff to look at a payout. The event is answered as received, because sending it again changes nothing. */
+  async function requirePayoutReview(
+    event: Exclude<MoneyMovementWebhookEvent, { kind: "payout-readiness-updated" }>,
+    payout: Readonly<{ payout_id: string; account_id: string }>,
+    reason: string,
+  ) {
+    await recordOperation({
+      kind: "payout-review-required",
+      providerEventId: event.providerEventId,
+      accountId: payout.account_id,
+      payoutId: payout.payout_id,
+      providerPayoutReference: event.providerPayoutReference,
+      reason,
+      occurredAt: event.occurredAt,
     });
   }
 
@@ -97,16 +132,19 @@ export function createPayoutProviderEvents(
           throw new SettlementDomainError("Payout was not found for provider webhook.");
         }
         if (payout.status === "failed") {
-          await recordOperation({
-            kind: "payout-review-required",
-            providerEventId: event.providerEventId,
-            accountId: payout.account_id,
-            payoutId: payout.payout_id,
-            providerPayoutReference: event.providerPayoutReference,
-            reason: PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
-            occurredAt: event.occurredAt,
-          });
+          await requirePayoutReview(event, payout, PAID_FOR_A_LOCALLY_FAILED_PAYOUT);
           return { received: true, ignored: true };
+        }
+        // Another provider payout than the committed one is told apart where the payout is completed.
+        const records = await loadPayoutRecords(payout);
+        const reference =
+          (records.committedReference ? null : records.requestedReference) ?? event.providerPayoutReference;
+        if (!reportsThisPayout(event, payout, reference)) {
+          await requirePayoutReview(event, payout, PROVIDER_PAYOUT_DIFFERS);
+          return { received: true, ignored: true };
+        }
+        if (records.differ) {
+          await requirePayoutReview(event, payout, records.differ);
         }
         const completion = await completePayoutFromProvider(
           {
@@ -135,6 +173,16 @@ export function createPayoutProviderEvents(
             reason: "Payout not found for provider payout reference.",
           });
           throw new SettlementDomainError("Payout was not found for provider webhook.");
+        }
+        const records = await loadPayoutRecords(payout);
+        const reference = records.committedReference ?? records.requestedReference ?? event.providerPayoutReference;
+        if (!reportsThisPayout(event, payout, reference)) {
+          await requirePayoutReview(event, payout, PROVIDER_PAYOUT_DIFFERS);
+          return { received: true, ignored: true };
+        }
+        if (records.differ) {
+          await requirePayoutReview(event, payout, records.differ);
+          return { received: true, ignored: true };
         }
         if (!payout.provider_payout_reference && payout.status !== "failed") {
           await recordPayoutProviderReferences(
