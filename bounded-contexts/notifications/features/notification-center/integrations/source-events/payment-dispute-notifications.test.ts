@@ -33,7 +33,7 @@ async function sent(...events: readonly TransportEvent[]) {
     deliveryId: createNotificationDeliveryId(input.message.idempotencyKey, "web"),
   }));
   const handlers = buildNotificationsPaymentDisputeProjectionHandlers({ enqueueNotification } as never);
-  for (const event of events) await handlers["payments.payment-disputed"]!(event);
+  for (const event of events) await handlers["payments.payment-disputed"]!(event as never, {} as never);
   return enqueueNotification.mock.calls.map(([input]) => input.message);
 }
 

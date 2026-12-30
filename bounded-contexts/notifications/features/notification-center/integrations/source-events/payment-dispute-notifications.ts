@@ -1,6 +1,5 @@
 import { links as orderingLinks } from "@chase-sets/ordering/integration/link-intents";
-import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
-import type { TransportEvent } from "@chase-sets/event-core/transport";
+import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { NotificationMessage, NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { deriveDisplayReferenceOrRaw } from "@chase-sets/primitives/display-reference";
 import type { AccountId, OrderId } from "@chase-sets/primitives/typed-ids";
@@ -44,49 +43,44 @@ function disputeNotice(data: PaymentDisputedPayload): DisputeNotice {
   return data.disputeMessage?.startsWith("warning_") ? "inquiry" : "opened";
 }
 
-/** Tells the seller of each order that its payment is questioned or disputed, and how that ended. */
-export function mapPaymentDisputeToNotifications(
+/** Tells the seller of one order that its payment is questioned or disputed, and how that ended. */
+export function mapPaymentDisputeToNotification(
   data: PaymentDisputedPayload,
+  { orderId, sellerAccountId }: Readonly<{ orderId: string; sellerAccountId: string }>,
   correlationId: string,
-): readonly NotificationMessage[] {
+): NotificationMessage {
   const notice = disputeNotice(data);
   const disputeId = data.providerDisputeId ?? `${data.paymentId}-dispute`;
-  return (data.sellerPayouts ?? []).map(({ orderId, sellerAccountId }) => {
-    const recipientAccountId = sellerAccountId as AccountId;
-    const orderReference = deriveDisplayReferenceOrRaw(orderId as OrderId);
-    const actionHref = orderingLinks("account-sale", { path: { orderId } }).href;
-    return {
-      messageType: `payments.payment-dispute.${notice}`,
-      criticality: "commerce",
-      recipientAccountId,
-      title: t(titles[notice], { orderReference }),
-      body: t(bodies[notice]),
-      actionHref,
-      templateId: `seller_payment_dispute_${notice}`,
-      templateVersion: 1,
-      locale: "en",
-      templateData: { orderId, orderHref: actionHref },
-      channels: [{ channel: "web", recipient: { accountId: recipientAccountId }, actionHref }],
-      idempotencyKey: `notifications:payments:dispute_${notice}:${disputeId}:${orderId}`,
-      correlationId,
-      actor: { userId: null, accountId: recipientAccountId },
-    };
-  });
+  const recipientAccountId = sellerAccountId as AccountId;
+  const orderReference = deriveDisplayReferenceOrRaw(orderId as OrderId);
+  const actionHref = orderingLinks("account-sale", { path: { orderId } }).href;
+  return {
+    messageType: `payments.payment-dispute.${notice}`,
+    criticality: "commerce",
+    recipientAccountId,
+    title: t(titles[notice], { orderReference }),
+    body: t(bodies[notice]),
+    actionHref,
+    templateId: `seller_payment_dispute_${notice}`,
+    templateVersion: 1,
+    locale: "en",
+    templateData: { orderId, orderHref: actionHref },
+    channels: [{ channel: "web", recipient: { accountId: recipientAccountId }, actionHref }],
+    idempotencyKey: `notifications:payments:dispute_${notice}:${disputeId}:${orderId}`,
+    correlationId,
+    actor: { userId: null, accountId: recipientAccountId },
+  };
 }
 
 export function buildNotificationsPaymentDisputeProjectionHandlers(
   outbox: NotificationOutbox,
   projectionName: string = NOTIFICATIONS_PAYMENT_DISPUTE_OUTBOX_PROJECTION,
 ): ProjectorHandlerMap {
-  return {
-    "payments.payment-disputed": async (event: TransportEvent) => {
-      const messages = mapPaymentDisputeToNotifications(
-        event.data as PaymentDisputedPayload,
-        event.trace.traceId ?? event.id,
-      );
-      for (const message of messages) {
+  return defineProjectorHandlers<{ "payments.payment-disputed": PaymentDisputedPayload }>({
+    "payments.payment-disputed": async (event) => {
+      for (const payout of event.data.sellerPayouts ?? []) {
         await outbox.enqueueNotification({
-          message,
+          message: mapPaymentDisputeToNotification(event.data, payout, event.trace.traceId ?? event.id),
           source: {
             sourceEventId: event.id,
             sourceGlobalPosition: event.globalPosition,
@@ -96,5 +90,5 @@ export function buildNotificationsPaymentDisputeProjectionHandlers(
         });
       }
     },
-  };
+  });
 }
