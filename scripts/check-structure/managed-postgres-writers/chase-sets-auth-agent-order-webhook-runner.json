@@ -6,6 +6,6 @@
     "examples/auth_agent_order_webhook_runner_parity.rs": "3d6754daa4197beafc2665d1c11bd9d5d3abe9f3aa8d4c2f88d7e693d9757298",
     "src/lib.rs": "cbe8dad3d413f4120ccacef486bcb0c4faad27bb590251a618e9c823d925eeec",
     "src/postgres.rs": "2f71a0e9efe79c1c103a369e8c425e8a8b34e5901c6a52f85873c70d431dfa84",
-    "src/tests.rs": "2666670b95ffcb23f7641eadb12a23f5f3328f4e6cd919dbf6dc38a6c08157c5"
+    "src/tests.rs": "93d997710c10bc20aa4f5a8530e7538775c8ef949de451b0b31ae6b0747b0923"
   }
 }
