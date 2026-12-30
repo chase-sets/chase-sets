@@ -5,7 +5,8 @@ use crate::{
     changes::{Maker, limited},
     drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_changes,
     offer_lifecycle::{self, Admission},
-    offer_payment, offer_policies, offers, policy_changes, previews, public, reports, reviews,
+    offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
+    reports, reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
@@ -55,6 +56,7 @@ const POLICIES: &str = "/api/marketplace/account/offer-policies";
 const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
 const COMMAND: &str = "/api/marketplace/account/offer-policies/{id}/commands";
 const PAYMENT: &str = "/api/marketplace/account/offer-payment";
+const PAYMENT_COMMAND: &str = "/api/marketplace/account/offer-payment/commands";
 const SUMMARY: &str = "/api/marketplace/products/{productId}/market-summary";
 const OFFERED: &str = "/api/marketplace/products/{productId}/listings";
 const WRITTEN: &str = "/api/marketplace/reviews/written";
@@ -354,6 +356,7 @@ pub static CONTEXT: Context = Context {
             standing_read(POLICY),
             standing_change(COMMAND),
             standing_read(PAYMENT),
+            standing_change(PAYMENT_COMMAND),
             open(SUMMARY),
             open(OFFERED),
             review_read(WRITTEN, REVIEWED),
@@ -546,7 +549,7 @@ impl Routes {
         }
         match rule.path {
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
-            | COMMAND
+            | COMMAND | PAYMENT_COMMAND
                 if rule.method != Method::GET =>
             {
                 return self.offer(rule, call, acting).await;
@@ -678,6 +681,7 @@ impl Routes {
                 let market = &self.market;
                 return policy_changes::command(db, market, &maker, id, call.body).await;
             }
+            PAYMENT_COMMAND => return payment_changes::command(db, &maker, call.body).await,
             BULK => return offer_lifecycle::many(db, admission, &maker, call.body).await,
             PAUSE => offer_lifecycle::Step::Pause,
             RESUME => offer_lifecycle::Step::Resume,
@@ -888,7 +892,7 @@ mod tests {
                 GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
                 | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
                 | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
-                | COMMAND => {
+                | COMMAND | PAYMENT_COMMAND => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

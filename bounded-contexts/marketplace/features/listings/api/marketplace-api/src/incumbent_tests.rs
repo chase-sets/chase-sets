@@ -123,6 +123,8 @@ const PAYMENT_STANDING: &str =
     include_str!("../../../../offer-payment-authorization/read-model/projection.ts");
 const PAYMENT_START: &str =
     include_str!("../../../../offer-payment-authorization/domain/domain.ts");
+const PAYMENT_CONTRACTS: &str =
+    include_str!("../../../../offer-payment-authorization/domain/contracts.ts");
 const INSTRUMENTS: &str = include_str!(
     "../../../../offer-payment-authorization/integrations/payments/instrument-projection.ts"
 );
@@ -1911,6 +1913,37 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (OFFER_POLICY_RESULT, "", "", 0xc208_9357_0525_56cc),
         (
+            OFFER_PAYMENT_ROUTES,
+            "  app.post(",
+            "\n  });\n",
+            0x245f_4832_5ee2_c2c8,
+        ),
+        (
+            PAYMENT,
+            "function resultFrom(",
+            "\nexport function",
+            0x9799_6e4c_3c75_0711,
+        ),
+        (
+            PAYMENT,
+            "  async function load(",
+            "\n  async function system(",
+            0x35b2_4c0f_051e_ae5c,
+        ),
+        (PAYMENT_CONTRACTS, "", "", 0xe8fb_a44f_8983_6e06),
+        (
+            PAYMENT_START,
+            "export function decideAuthorization(",
+            "",
+            0x123e_1270_264a_a902,
+        ),
+        (
+            CONSENT,
+            "export function consentActivationGuardAppendInput(",
+            "\n}\n",
+            0x6f6a_732a_fa56_1205,
+        ),
+        (
             OFFER_POLICY,
             "export function validateBuyerOfferPolicyTerms(",
             "\n}\n",
@@ -2045,8 +2078,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 27] = [
-    "POST /account/offer-payment/commands",
+const LEFT_CHANGES: [&str; 26] = [
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",

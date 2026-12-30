@@ -22,14 +22,40 @@ const MOST_EVENTS: usize = 9_999;
 /// 2020 and 2200, between which every time must be.
 const YEARS: std::ops::Range<i64> = 1_577_836_800_000..7_258_118_400_000;
 
-/// The version a buyer can agree to. A history no command writes is a failure and not no version.
-pub async fn version(db: &Pool) -> Result<Option<&'static str>, Failed> {
-    let history = streams::whole(db, &format!("{STREAMS}{KEY}"), Some(MOST_EVENTS)).await?;
+/// What the authority of the text says.
+pub struct Authority {
+    /// The version in force, whether anybody published it or not.
+    pub active: Option<String>,
+    /// How many events say so. An append that names it is made only while they are all there are.
+    pub version: i64,
+}
+
+impl Authority {
+    /// The version a buyer can agree to.
+    pub fn published(&self) -> Option<&'static str> {
+        (self.active.as_deref() == Some(PUBLISHED)).then_some(PUBLISHED)
+    }
+}
+
+/// The stream of the authority.
+pub fn stream() -> String {
+    format!("{STREAMS}{KEY}")
+}
+
+/// A history no command writes is a failure and not no version.
+pub async fn authority(db: &Pool) -> Result<Authority, Failed> {
+    let history = streams::whole(db, &stream(), Some(MOST_EVENTS)).await?;
     let unread = || Failed("the consent's history could not be read".into());
     let active = active(&history.facts).ok_or_else(unread)?;
-    Ok(active
-        .filter(|version| *version == PUBLISHED)
-        .map(|_| PUBLISHED))
+    Ok(Authority {
+        active: active.map(str::to_owned),
+        version: history.facts.last().map_or(0, |fact| fact.version),
+    })
+}
+
+/// The version a buyer can agree to.
+pub async fn version(db: &Pool) -> Result<Option<&'static str>, Failed> {
+    Ok(authority(db).await?.published())
 }
 
 /// The version in force, or in it none.

@@ -1,9 +1,9 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, one of
-what a buyer lets be done with them, five of reviews, six of what a seller sets for the account, three of the review of a seller's stock that is not on
-sale, two of what a guest would sell and four of those policies, and three questions of what a listing would
+the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, two of
+what a buyer lets be done with them, five of reviews, six of what a seller sets for the account, three of the
+review of a seller's stock that is not on sale, two of what a guest would sell and four of those policies, and three questions of what a listing would
 come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
@@ -49,6 +49,7 @@ worth now from that of Pricing.
 | `GET /account/offer-policies/{id}` | `offer_policies.rs`, `offer.rs` |
 | `POST /account/offer-policies/{id}/commands` | `policy_changes.rs` |
 | `GET /account/offer-payment` | `offer_payment.rs`, `consent.rs` |
+| `POST /account/offer-payment/commands` | `payment_changes.rs`, `consent.rs` |
 | `GET /products/{productId}/market-summary` | `public.rs` |
 | `GET /products/{productId}/listings` | `public.rs` |
 | `GET /reviews/written` | `reviews.rs` |
@@ -143,7 +144,8 @@ A route the TypeScript gains fails that test until it is added here or there.
     and another account's offer cannot be told from one there is not when it is paused, resumed or withdrawn.
 19. A match is declined with `offers.manage` and `listings.view`, by a seller whose listing it is of.
 20. A policy is made and changed by whoever may change the price of an offer, for the session account's own offers
-    alone. Another account's policy is not found, and its offers are refused like one there is not.
+    alone. Another account's policy is not found, and its offers are refused like one there is not. The same
+    callers say how their account's offers are paid.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -159,7 +161,7 @@ in Commercial Terms.
 
 ## How a change is made
 
-1. A review, a reply, a report, an offer, its price, the decline of a match and a step of a policy carry the name their caller
+1. A review, a reply, a report, an offer, its price, the decline of a match, a step of a policy and one of how offers are paid carry the name their caller
    gave them, `attemptId`. It is stored in the
    append of the change, as an event of a stream named after the account, the kind, the target and that
    name (`attempts.rs`). The same request sent again, to either host, is answered from it and stores
@@ -200,7 +202,12 @@ in Commercial Terms.
     has another version or amount since is refused as `stale_preview`; that time has passed alone is not. The
     first consent binds each offer to the policy for good. What each offer would ask for is `managed-work-runner`'s to
     say, as it does when the worker brings the offers to their prices.
-13. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
+13. How offers are paid has one stream for each account. Every step but a preview stores two events there: what the
+    buyer allowed, and for others where it stands then. A preview and the consent to it name the version of the
+    consent text's authority in the append, so nobody agrees to a text that is no longer in force. An instrument is
+    looked up when it is shown and again when it is allowed. The same `operationId` under another name is told what
+    it came to the first time.
+14. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 
 ## Settings
@@ -347,6 +354,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     the same code for terms the policy or its offers do not allow, 409 `stale_preview` where the policy, an offer or
     a price is another than the caller saw, and 409 `operation_conflict` where its `operationId` was used for another
     step. A preview of so many offers that its event is too large to store is 400 `validation_failed`.
+28. A step of how offers are paid is refused with a code alone as well: 400 `invalid_authority` for a request that is
+    none, and 409 with `stale_preview`, `operation_conflict`, `invalid_payment_source`, `invalid_transition` or
+    `offer_payment_consent_not_approved`.
 
 ## Proof
 

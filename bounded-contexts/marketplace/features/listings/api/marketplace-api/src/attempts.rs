@@ -9,7 +9,7 @@ use crate::{
     NAME,
     batches::{is_hash, sha256},
     changes::{Maker, Stop, event},
-    offer_policies, reports,
+    offer_policies, payment_changes, reports,
 };
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::{
@@ -87,6 +87,14 @@ pub static OFFER_POLICY: Kind = Kind {
     invalid: NO_TARGET,
 };
 
+/// There is one for each account, and the account's id is what it is about.
+pub static OFFER_PAYMENT: Kind = Kind {
+    name: "offer-payment-authorization.command",
+    of: "offer-payment-authorization",
+    id: "authorizationId",
+    invalid: NO_TARGET,
+};
+
 /// Where an offer can stand: `offerPriceAttemptResultSchema`.
 const STATUSES: [&str; 5] = ["draft", "submitted", "paused", "withdrawn", "accepted"];
 
@@ -150,16 +158,16 @@ pub struct Done {
     pub reply: Option<String>,
     /// Where the offer stands, where its price was changed.
     pub status: Option<&'static str>,
-    /// The policy as the change left it, whole, where one was changed.
-    pub policy: Option<Value>,
+    /// All that is told of a policy, or of how a buyer pays, as the change left it.
+    pub whole: Option<Value>,
     /// The version of the stream that was changed.
     pub version: i64,
 }
 
 impl Done {
     fn result(&self, kind: &Kind) -> Value {
-        if let Some(policy) = &self.policy {
-            return policy.clone();
+        if let Some(whole) = &self.whole {
+            return whole.clone();
         }
         let mut result = json!({ kind.id: self.id, "version": self.version });
         if let Some(reply) = &self.reply {
@@ -182,16 +190,20 @@ impl Done {
             id: named(kind.id)?,
             reply: named("replyId"),
             status: status
-                .filter(|_| *kind != OFFER_POLICY)
+                .filter(|_| !kind.is_told_whole())
                 .and_then(|status| STATUSES.into_iter().find(|known| *known == status)),
-            policy: offer_policies::stored(result).filter(|_| *kind == OFFER_POLICY),
+            whole: match kind.id {
+                id if id == OFFER_POLICY.id => offer_policies::stored(result),
+                id if id == OFFER_PAYMENT.id => payment_changes::stored(result),
+                _ => None,
+            },
             version: result.get("version")?.as_i64()?,
         };
         // A price that stood already changed nothing of the offer.
-        let least = i64::from(![OFFER_SUBMIT.id, OFFER_POLICY.id].contains(&kind.id));
+        let least = i64::from(kind.id != OFFER_SUBMIT.id && !kind.is_told_whole());
         let is_whole = done.reply.is_some() == (*kind == REPLY)
             && done.status.is_some() == (*kind == OFFER_PRICE)
-            && done.policy.is_some() == (*kind == OFFER_POLICY)
+            && done.whole.is_some() == kind.is_told_whole()
             && done.version >= least
             && done.result(kind) == *result;
         is_whole.then_some(done)
@@ -264,6 +276,11 @@ pub fn is_id(id: &str) -> bool {
 }
 
 impl Kind {
+    /// Whether its result is all that is told of what it changed.
+    fn is_told_whole(&self) -> bool {
+        [OFFER_POLICY.id, OFFER_PAYMENT.id].contains(&self.id)
+    }
+
     /// Refuses an id nothing it is about can have.
     pub fn check(&self, target: &str) -> Result<(), Stop> {
         match is_id(target) {
@@ -396,10 +413,10 @@ impl Attempt {
         Ok(done)
     }
 
-    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer and of
-    /// a policy they are not asked.
+    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer, of
+    /// a policy and of how a buyer pays they are not asked.
     async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
-        if [OFFER_SUBMIT.id, OFFER_POLICY.id].contains(&self.kind.id) {
+        if self.kind.id == OFFER_SUBMIT.id || self.kind.is_told_whole() {
             return Ok(true);
         }
         if *self.kind == REPORT {

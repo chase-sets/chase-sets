@@ -31,6 +31,7 @@ mod offer_lifecycle;
 mod offer_payment;
 mod offer_policies;
 mod offers;
+mod payment_changes;
 mod photos;
 mod policy_changes;
 mod previews;

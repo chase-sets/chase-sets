@@ -115,11 +115,11 @@ impl Asked {
     }
 }
 
-fn told(status: StatusCode, code: &str) -> Stop {
+pub fn told(status: StatusCode, code: &str) -> Stop {
     Stop::Told(Box::new(refused(status, code)))
 }
 
-fn invalid() -> Answer {
+pub fn invalid() -> Answer {
     refused(StatusCode::BAD_REQUEST, "invalid_authority")
 }
 
@@ -129,7 +129,7 @@ fn unfit() -> Stop {
 }
 
 /// What the caller saw is no longer so.
-fn stale() -> Stop {
+pub fn stale() -> Stop {
     told(StatusCode::CONFLICT, "stale_preview")
 }
 
@@ -150,13 +150,13 @@ pub async fn command(
         return Ok(invalid());
     };
     match commanded(db, market, maker, id, &asked).await {
-        Ok(done) => Ok(Answer::ok(done.policy.unwrap_or_default())),
+        Ok(done) => Ok(Answer::ok(done.whole.unwrap_or_default())),
         Err(stop) => refusal(stop),
     }
 }
 
 /// `app.onError`: a code without a word.
-fn refusal(stop: Stop) -> Result<Answer, Failed> {
+pub fn refusal(stop: Stop) -> Result<Answer, Failed> {
     match stop {
         Stop::Told(answer) => Ok(*answer),
         Stop::Overtaken => refusal(stale()),
@@ -259,7 +259,7 @@ async fn commanded(
         .collect();
     let done = Done {
         id: id.to_owned(),
-        policy: Some(seen),
+        whole: Some(seen),
         version: after,
         ..Done::default()
     };
