@@ -1,4 +1,5 @@
 //! The rules of a batch, without a database.
+use catalog_source_observation_run_status::import_credits::is_refusal;
 use regex::Regex;
 use serde_json::Value;
 use std::{collections::HashMap, sync::LazyLock};
@@ -39,6 +40,28 @@ impl<'a> Budget<'a> {
     pub fn is_spent(&self, failed: i64) -> bool {
         (failed as f64) >= self.failures
     }
+}
+
+/// A scope that failed: its batch, its providers and why.
+pub type Failure = (String, Vec<String>, Option<String>);
+
+/// The most failures that each batch has of one provider. One that was not asked, for want of
+/// credits, did not fail.
+pub fn failures(failed: &[Failure]) -> HashMap<&str, i64> {
+    let mut of = HashMap::<(&str, &str), i64>::new();
+    let mut most = HashMap::new();
+    for (batch, providers, words) in failed {
+        if words.as_deref().is_some_and(is_refusal) {
+            continue;
+        }
+        for provider in providers {
+            let count = of.entry((batch, provider)).or_default();
+            *count += 1;
+            let most = most.entry(batch.as_str()).or_default();
+            *most = (*count).max(*most);
+        }
+    }
+    most
 }
 
 /// `scopeSyncBatchStatusFromUnits`, and whether the batch has ended with it.

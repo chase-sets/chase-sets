@@ -1,6 +1,8 @@
 //! The TypeScript this crate follows. Where one of these texts changes, so may what belongs here.
 const WORKER: &str = include_str!("../../../worker.ts");
 const STORE: &str = include_str!("../../../../read-model/store.ts");
+const CREDITS: &str = include_str!("../../../../domain/import-credits.ts");
+const IMPORTS: &str = include_str!("../../../../read-model/import-credits.ts");
 const BATCH: &str = include_str!("../../../../domain/batch.ts");
 const RUNS: &str = include_str!(
     "../../../../../source-observations/api/source-observation-catalog-sync-run-runtime.ts"
@@ -43,13 +45,13 @@ fn the_rules_are_the_incumbent_text() {
             WORKER,
             "  async function processClaim(",
             "\n  }\n",
-            0x331f_bdf4_6541_20c1,
+            0x5b1e_4070_1ccd_7656,
         ),
         (
             WORKER,
             "function scopeSyncRunFailureDiagnostic(",
             "\n}\n",
-            0xb095_a5d7_343f_b882,
+            0xbfd1_3b0e_32de_d192,
         ),
         (
             WORKER,
@@ -109,7 +111,7 @@ fn the_rules_are_the_incumbent_text() {
             STORE,
             "  async function claimNext(",
             "\n  }\n",
-            0xfc13_b426_1add_6df7,
+            0x3fa6_ff22_46d3_670d,
         ),
         (
             STORE,
@@ -175,19 +177,19 @@ fn the_rules_are_the_incumbent_text() {
             RUNS,
             "  async function enqueueCatalogSyncRun(",
             "\n  }\n",
-            0xaf4c_9265_7258_4a03,
+            0x16c9_3f17_2af1_1045,
         ),
         (
             RUNS,
             "  async function fanout(",
             "\n  }\n",
-            0xb3f0_eab0_53b1_bbaa,
+            0xa2c9_4bb0_0e05_8d15,
         ),
         (
             JOBS,
             "  async function enqueueIntegrationJob(",
             "\n  }\n",
-            0x6cb5_19f9_d03d_443d,
+            0x9c7e_699f_8c92_d1fd,
         ),
         (
             REQUESTS,
@@ -362,6 +364,37 @@ fn the_rules_are_the_incumbent_text() {
             "    listRecent: async (input = {}) => {",
             "\n    },\n",
             0x36e0_c10e_f1d4_814f,
+        ),
+        (
+            CREDITS,
+            "const costUnknown =",
+            "\n/** Whether a stored reason",
+            0x9aa5_f9a6_3d74_0280,
+        ),
+        (CREDITS, "const overLimit =", "\n}\n", 0x66a9_d0ab_7a00_038b),
+        (
+            STORE,
+            "function circuitOpenProviders(",
+            "\n}\n",
+            0xa5f5_cd52_337e_b0c0,
+        ),
+        (
+            IMPORTS,
+            "const importsSql = ",
+            "`;\n",
+            0xc4b0_0896_39cb_503d,
+        ),
+        (
+            IMPORTS,
+            "export function readBatchImportRefusal(",
+            "\n}\n",
+            0xfd39_e5a2_ac59_4931,
+        ),
+        (
+            RUNS,
+            "  async function start(",
+            "\n  }\n",
+            0x93ef_1699_7257_33b6,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

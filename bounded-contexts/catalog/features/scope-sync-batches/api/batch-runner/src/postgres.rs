@@ -1,5 +1,5 @@
 //! The job: its statements and transactions.
-use crate::batch::{Budget, has_another, safe, status};
+use crate::batch::{Budget, Failure, failures, has_another, safe, status};
 use catalog_source_observation_run_status::{
     RunStatus,
     linked_run::{
@@ -46,20 +46,18 @@ macro_rules! since {
     };
 }
 
-/// The queued scopes of `claimNext`, each with the most failures its batch has of one provider.
-const QUEUED: &str = "SELECT u.batch_id, u.scope_record_id, u.provider_keys, b.budget,
-            coalesce((
-                SELECT max(failed.count) FROM (
-                    SELECT count(*) FROM catalog_scope_sync_batch_units f
-                    CROSS JOIN LATERAL unnest(f.provider_keys) AS provider_key
-                    WHERE f.batch_id = u.batch_id AND f.state = 'failed'
-                    GROUP BY provider_key) AS failed), 0)
+/// The queued scopes of `claimNext`.
+const QUEUED: &str = "SELECT u.batch_id, u.scope_record_id, u.provider_keys, b.budget
      FROM catalog_scope_sync_batch_units u
      JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
      WHERE u.state = 'queued' AND b.status IN ('queued', 'running')
        AND (u.claimed_until IS NULL OR u.claimed_until < now())
      ORDER BY b.created_at ASC, u.ordinal ASC
      LIMIT 100";
+/// The scopes that failed of the batches in `$1`.
+const FAILED: &str = "SELECT batch_id, provider_keys, error_message
+     FROM catalog_scope_sync_batch_units
+     WHERE batch_id = ANY($1) AND state = 'failed'";
 const ACTIVE: &str = "SELECT provider_key, count(*)
      FROM catalog_scope_sync_batch_units u
      JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
@@ -335,16 +333,31 @@ async fn queued(handler: &Handler<'_>) -> Result<Option<Scope>, Error> {
     for row in handler.rows(ACTIVE, &[]).await? {
         active.insert(at(&row, 0)?, at(&row, 1)?);
     }
+    let mut batches = candidates
+        .iter()
+        .map(|row| at(row, 0))
+        .collect::<Result<Vec<String>, _>>()?;
+    batches.sort_unstable();
+    batches.dedup();
+    let failed = handler.rows(FAILED, &[&batches]).await?;
+    let failed = failed
+        .iter()
+        .map(|row| Ok((at(row, 0)?, at(row, 1)?, at(row, 2)?)))
+        .collect::<Result<Vec<Failure>, Error>>()?;
+    let failures = failures(&failed);
     for row in &candidates {
         let budget: Value = at(row, 3)?;
         let Some(budget) = Budget::read(&budget) else {
             continue;
         };
         let providers: Vec<String> = at(row, 2)?;
-        if !budget.has_room(&providers, &active) || budget.is_spent(at(row, 4)?) {
+        let (batch, id): (String, String) = (at(row, 0)?, at(row, 1)?);
+        let has_failed = failures.get(batch.as_str()).copied();
+        if !budget.has_room(&providers, &active)
+            || has_failed.is_some_and(|failed| budget.is_spent(failed))
+        {
             continue;
         }
-        let (batch, id): (String, String) = (at(row, 0)?, at(row, 1)?);
         if let Some(scope) = read(&handler.rows(TAKE, &[&batch, &id]).await?)? {
             return Ok(Some(scope));
         }

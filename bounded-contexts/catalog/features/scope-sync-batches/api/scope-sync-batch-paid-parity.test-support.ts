@@ -20,9 +20,7 @@ export const PAID = [
 
 type Tools = Readonly<{
   inc: PgTransactionalPool;
-  native: PgTransactionalPool;
   turned: (label: string) => Promise<void>;
-  alone: (label: string) => Promise<void>;
   gone: () => Promise<void>;
   placed: (record: string, unit: string, given?: JsonObject) => Promise<void>;
   batch: (
@@ -31,7 +29,6 @@ type Tools = Readonly<{
     more?: Readonly<{ budget?: JsonObject; age?: string; status?: string }>,
   ) => Promise<void>;
   scopeOf: (record: string, given?: JsonObject) => JsonObject;
-  copy: () => Promise<void>;
 }>;
 
 const HOUR = 3_600_000;
@@ -39,7 +36,7 @@ const environment = process.env.DEPLOYMENT_ENVIRONMENT?.trim() || process.env.NO
 const slot = countAccountSlot(environment, "runtime");
 
 /** The starts of a scope whose imports are paid for: what they are planned with, and which limit stops them. */
-export async function paidOf({ inc, native, turned, alone, gone, placed, batch, scopeOf, copy }: Tools) {
+export async function paidOf({ inc, turned, gone, placed, batch, scopeOf }: Tools) {
   const when = (ago: number) => new Date(Date.now() - ago).toISOString();
   const [profile] = (await all(
     inc,
@@ -94,7 +91,7 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   });
   /** An import of no batch, with what its sets say they asked. */
   const byHand = (status: "running" | "completed", ...asked: readonly (number | null)[]) =>
-    native.query(
+    inc.query(
       `INSERT INTO ${JOBS} (job_id,job_kind,status,payload,progress,result,event_context,attempt_count,started_at,completed_at,created_at,updated_at)
         VALUES ('job_by_hand','import',$1,$2,'{"phase":"processing"}',$3,'{}',1,now(),CASE $1 WHEN 'completed' THEN now() END,now()-interval '30 minutes',now())`,
       [
@@ -133,20 +130,17 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
   await anew();
   await used(1_000);
   await batch("small", [scope("scope_op", 2)], may(1));
-  await copy();
-  await alone("$-over-its-limit");
+  await turned("$-over-its-limit");
   await anew();
   await used(1_000);
   const two = [scope("scope_op", 2), scope("scope_oq", 2)];
   await batch("spent", two, may(3, { maxScopesPerTurn: 2, defaultProviderConcurrency: 2 }));
-  await copy();
-  await alone("$-spent");
+  await turned("$-spent");
   await anew();
   await used(1_000);
   await batch("larger", [scope("scope_op", 1)], may(1));
   await counted("OP01", 300);
-  await copy();
-  await alone("$-larger-than-confirmed");
+  await turned("$-larger-than-confirmed");
   // One that was not counted when the operator confirmed it, and is now, counts as that from then on.
   await anew();
   await used(1_000);
@@ -156,49 +150,56 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
     [scope("scope_op"), scope("scope_oq", 2)],
     may(3, { maxScopesPerTurn: 2, defaultProviderConcurrency: 2 }),
   );
-  await copy();
-  await alone("$-counted-since");
+  await turned("$-counted-since");
   await anew();
   await used(1_000);
   await batch("tried", [scope("scope_op", 2)], may(3));
-  await copy();
-  await alone("$-tried");
-  await native.query(`UPDATE ${JOBS} SET status='failed',attempt_count=1,started_at=created_at,completed_at=now(),
+  await turned("$-tried");
+  await inc.query(`UPDATE ${JOBS} SET status='failed',attempt_count=1,started_at=created_at,completed_at=now(),
       progress=progress||'{"phase":"failed"}' WHERE job_kind='import'`);
-  await native.query(`UPDATE ${UNITS} SET state='queued',sync_run_id=NULL,claimed_until=NULL`);
-  await alone("$-tried-again");
+  await inc.query(`UPDATE ${UNITS} SET state='queued',sync_run_id=NULL,claimed_until=NULL`);
+  await turned("$-tried-again");
+
+  // A provider that was not asked did not fail: the batch goes on until one does.
+  await anew();
+  await used(1_000);
+  await batch("guarded", [scope("scope_op", 2), scope("scope_oq", 1)], may(1, { providerFailureThreshold: 1 }));
+  await turned("$-refused");
+  await turned("$-refused-next");
+  await inc.query(
+    `UPDATE ${UNITS} SET state='failed',error_message='Provider failed.' WHERE scope_record_id='scope_oq'`,
+  );
+  await inc.query(
+    `UPDATE ${UNITS} SET state='queued',sync_run_id=NULL,error_message=NULL,completed_at=NULL WHERE scope_record_id='scope_op'`,
+  );
+  await turned("$-failed-stops");
 
   // The month's: what was used as of the last read, and what was asked for since.
   await anew();
   await used(49_999);
   await batch("month", [scope("scope_op", 2)], may(5));
-  await copy();
-  await alone("$-month-is-over");
+  await turned("$-month-is-over");
   await anew();
   // Its count took a credit too.
   await used(49_998);
   await counted("OP01", 300);
   await batch("month", [scope("scope_op", 1)], may(5));
-  await copy();
-  await alone("$-month-is-over-for-the-count");
+  await turned("$-month-is-over-for-the-count");
   await anew();
   await used(49_996);
   await batch("since", two, may(5, { maxScopesPerTurn: 2, defaultProviderConcurrency: 2 }));
-  await copy();
   await byHand("completed", 1);
-  await alone("$-month-ends-between");
+  await turned("$-month-ends-between");
   // Another batch may still ask for all its operator allowed.
   await anew();
   await used(49_000);
   await batch("other", [], { ...may(999), status: "running" });
   await batch("month", [scope("scope_op", 2)], may(5));
-  await copy();
-  await alone("$-month-is-promised");
+  await turned("$-month-is-promised");
   await anew();
   await used(50_000, { ends: -HOUR });
   await batch("month", [scope("scope_op", 2)], may(5));
-  await copy();
-  await alone("$-month-began-anew");
+  await turned("$-month-began-anew");
 
   // What is not known is not asked for.
   for (const [label, status, ...asked] of [
@@ -209,18 +210,15 @@ export async function paidOf({ inc, native, turned, alone, gone, placed, batch, 
     await anew();
     await used(1_000);
     await batch("month", [scope("scope_op", 2)], may(5));
-    await copy();
     await byHand(status, ...asked);
-    await alone("$-" + label);
+    await turned("$-" + label);
   }
   await anew();
   await batch("unread", [scope("scope_op", 2)], may(5));
-  await copy();
-  await alone("$-usage-unknown");
+  await turned("$-usage-unknown");
   await anew();
   await used(1_000);
   await batch("uncounted", [scope("scope_op")], may(5));
-  await copy();
-  await alone("$-cost-unknown");
+  await turned("$-cost-unknown");
   await gone();
 }

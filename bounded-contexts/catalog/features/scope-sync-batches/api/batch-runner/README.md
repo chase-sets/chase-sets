@@ -6,7 +6,7 @@ Sees to the scopes of a Scope Sync Batch natively, as `processNextScopeSyncBatch
 
 It is a job of its own, `catalog.scope-sync-batches`, beside the lane that does the imports. A request for the extension has its turn first (see below). Then:
 
-1. It takes the oldest queued scope whose batch may go on: each of its providers has room under the batch's concurrency, and none has failed as often as the batch allows. The rows a pass reads are at most 100, oldest batch first.
+1. It takes the oldest queued scope whose batch may go on: each of its providers has room under the batch's concurrency, and none has failed as often as the batch allows. A scope that ended because an import was refused for want of credits counts for no failure: its provider was not asked. The rows a pass reads are at most 100, oldest batch first.
 2. Without one, it takes the running scope nobody has seen to for the longest time. A scope is seen to once in two minutes at most.
 3. It goes on with the next scope while the batch it last saw to allows more in a turn, for 10 seconds at most. A scope that is left to somebody else takes nothing of the turn, so a batch of such scopes keeps no other batch waiting.
 
@@ -46,7 +46,7 @@ One request is open at a time. A pass closes the open one if it has expired, wit
 
 ### Ending a scope
 
-The run is read with its imports in one statement (`sync-run-status-native`). One still under way leaves the scope as it is. One that ended ends the scope, `completed` or `failed` with the reason, and the batch takes its status from all its scopes.
+The run is read with its imports in one statement (`sync-run-status-native`). One still under way leaves the scope as it is. One that ended ends the scope, `completed` or `failed` with the reason, and the batch takes its status from all its scopes. If nothing went wrong but that imports were refused for want of credits, the reason is the refusal of the first (`import_credits` in `sync-run-status-native`).
 
 A run that is gone, or that belongs to another account or user, fails its scope: "Scope Sync Run was not found while reconciling the batch unit." One whose record cannot be read fails it with "Scope Sync Run could not be read."
 
@@ -70,7 +70,7 @@ It reads the rollout settings of imports that the incumbent reads (`promotion::r
 4. A request for the extension has its turn in this job, at the start of each pass, and not in the import lane. A pass may close one and open the next.
 5. A request that expires writes no log line. Its job has the reason (`extensionFailure`).
 6. A stored scope that says nothing of its game or record fails in words for the operator, such as "Catalog sync scope productDomain is required."
-7. The limits of what is paid for are checked when an import is asked for, not only when an operator confirms the batch.
+7. The lock on what is paid for is held from the check until the start commits. The incumbent holds it for the check, and starts of one batch take turns under the lease `catalog-batch-credits:<batch>`.
 8. A run's stored plan does not say what is left of Scrydex's credits: `usageCheckState` is "unknown", and both diagnostics are null. Nothing refuses, warns or splits a run on the stored value:
    - An operator's batch preview and its confirmation, which are blocked unless the credits were checked, make a plan of their own (`createScopeSyncBatchPlanner`). So does the daily import preview (`daily-import-preview.ts`).
    - The admin overview reads the retained usage, and the import outcomes' own evidence (`jobUsageSummary`).
@@ -100,5 +100,5 @@ A native lane that imports from Scrydex has to keep to what was planned, say in 
 - Starts: first imports, skipped units and each reason not to skip one, joined runs and imports, importing again, refusals, rollout stops, room and failures of providers, claimed scopes, a dead worker's scope.
 - Requests: set names, sealed products beside imports, and cards; joined, opened and expired ones; each way a mapping does not name one set; a dead worker's run in each state; records that are not active.
 - Ends: runs of every end, several scopes in a turn, ended batches, and a batch whose two scopes are ended by one runtime each.
-- Scrydex: imports planned with a current count and without one, and a joined one. Native only: each limit by itself, what counts towards it, a new period, and what is not known.
+- Scrydex: imports planned with a current count and without one, and a joined one; each limit by itself, what counts towards it, a new period, and what is not known; a batch that goes on after a refusal, and stops after a failure.
 - Native only: a lease that somebody has, a batch whose scopes all have such a lease, a request that somebody else opens, a worker killed while it starts or ends a scope, a database that refuses once and five times, a batch cancelled while its scope starts.

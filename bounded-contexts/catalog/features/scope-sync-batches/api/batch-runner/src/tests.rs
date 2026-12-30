@@ -1,5 +1,6 @@
-use crate::batch::{Budget, has_another, safe, status};
+use crate::batch::{Budget, failures, has_another, safe, status};
 use crate::spend::Import;
+use catalog_source_observation_run_status::import_credits::is_refusal;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -43,6 +44,26 @@ fn a_scope_waits_for_room_at_each_of_its_providers() {
 }
 
 #[test]
+fn a_provider_that_was_not_asked_for_want_of_credits_has_not_failed() {
+    let refused = IMPORT_WITHOUT_LIMIT.refusal();
+    let failed = |batch: &str, providers: &[&str], words: Option<&str>| {
+        (
+            batch.to_owned(),
+            states(providers),
+            words.map(str::to_owned),
+        )
+    };
+    let rows = [
+        failed("one", &["scrydex"], refused.as_deref()),
+        failed("one", &["scrydex", "tcgdex"], Some("Provider failed.")),
+        failed("one", &["tcgdex"], None),
+        failed("two", &["scrydex"], refused.as_deref()),
+        failed("three", &[], Some("Provider failed.")),
+    ];
+    assert_eq!(failures(&rows), HashMap::from([("one", 2)]));
+}
+
+#[test]
 fn a_refusal_is_told_without_what_may_be_secret() {
     for (words, shown) in [
         ("It is not ready.", "It is not ready."),
@@ -63,6 +84,37 @@ const IMPORT: Import = Import {
     left: Some(5),
 };
 
+const IMPORT_WITHOUT_LIMIT: Import = Import {
+    limit: 0,
+    asked: Some(0),
+    ..IMPORT
+};
+
+#[test]
+fn every_refusal_of_an_import_is_known_as_one() {
+    let none = Import {
+        needs: None,
+        ..IMPORT
+    };
+    let unasked = Import {
+        asked: None,
+        ..IMPORT
+    };
+    let unread = Import {
+        left: None,
+        ..IMPORT
+    };
+    let over = Import {
+        left: Some(-1),
+        ..IMPORT
+    };
+    for import in [none, unasked, unread, over, IMPORT_WITHOUT_LIMIT] {
+        let words = import.refusal().unwrap();
+        assert!(is_refusal(&words), "{words}");
+        assert_eq!(safe(&words), words);
+    }
+}
+
 #[test]
 fn a_batch_asks_a_paid_provider_no_more_than_its_operator_allowed() {
     assert_eq!(IMPORT.refusal(), None);
@@ -74,12 +126,7 @@ fn a_batch_asks_a_paid_provider_no_more_than_its_operator_allowed() {
     let words = "How many Scrydex requests this batch has made is not known.";
     assert_eq!(asked(None).as_deref(), Some(words));
     // Without a limit it may ask for nothing.
-    let none = Import {
-        limit: 0,
-        asked: Some(0),
-        ..IMPORT
-    };
-    assert!(none.refusal().is_some());
+    assert!(IMPORT_WITHOUT_LIMIT.refusal().is_some());
 }
 
 #[test]

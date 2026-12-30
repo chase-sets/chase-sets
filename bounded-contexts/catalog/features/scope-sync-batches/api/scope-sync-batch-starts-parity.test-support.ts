@@ -510,7 +510,7 @@ export async function startsOf({ raw, native, control, inc, schemas, role, start
     note(label, `${receipt} | ${await runs(native)}`);
     for (const { batch_id: id } of batches) note(`${label}-${String(id)}`, name(await said(native, String(id))));
   };
-  await paidOf({ inc, native, turned, alone, gone, placed, batch, scopeOf, copy });
+  await paidOf({ inc, turned, gone, placed, batch, scopeOf });
 
   // A scope that says nothing is refused in words for the operator.
   await batch("empty", [{ of: {} }]);
