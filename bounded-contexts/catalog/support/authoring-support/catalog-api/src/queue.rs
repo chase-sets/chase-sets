@@ -17,16 +17,19 @@ pub struct Lane {
     event: &'static str,
     notify: &'static str,
     units: &'static str,
+    /// What the progress of a job that waits says beside its phase.
+    status: Option<&'static str>,
     told: fn(&Row, &Caller) -> Result<Option<Value>, Failed>,
 }
 
 macro_rules! lane {
-    ($jobs:literal, $events:literal, $units:literal, $channel:literal, $told:expr) => {
+    ($jobs:literal, $events:literal, $units:literal, $channel:literal, $status:expr, $told:expr) => {
         $crate::queue::Lane::new(
             concat!("INSERT INTO ", $jobs, " (job_id, job_kind, status, payload, progress, event_context, created_at, updated_at) VALUES ($1, $2, 'queued', $3::jsonb, $4::jsonb, $5::jsonb, now(), now()) RETURNING job_id, job_kind, status, payload, progress, result, event_context, error_message, created_at, started_at, completed_at, updated_at"),
             concat!("INSERT INTO ", $events, " (job_id, sequence, event_name, snapshot, created_at) SELECT $1, coalesce(max(sequence), 0) + 1, 'status', $2::jsonb, now() FROM ", $events, " WHERE job_id = $1 RETURNING sequence"),
             concat!("SELECT pg_notify('", $channel, "', $1)"),
             concat!("INSERT INTO ", $units, " (job_id, unit_id, unit_kind, state, payload, created_at, updated_at) SELECT $1, id, $2, 'queued', $4::jsonb || jsonb_build_object($5::text, id), now(), now() FROM unnest($3::text[]) AS id ON CONFLICT (job_id, unit_id) DO NOTHING"),
+            $status,
             $told,
         )
     };
@@ -38,6 +41,7 @@ const AUTHORING: Lane = lane!(
     "catalog_authoring_bulk_job_events",
     "catalog_authoring_bulk_work_units",
     "durable_job_events",
+    Some("queued"),
     jobs::told
 );
 
@@ -65,6 +69,7 @@ impl Lane {
         event: &'static str,
         notify: &'static str,
         units: &'static str,
+        status: Option<&'static str>,
         told: fn(&Row, &Caller) -> Result<Option<Value>, Failed>,
     ) -> Self {
         Self {
@@ -72,6 +77,7 @@ impl Lane {
             event,
             notify,
             units,
+            status,
             told,
         }
     }
@@ -90,7 +96,7 @@ impl Lane {
             "completed": 0,
             "total": queued.total,
             "currentName": null,
-            "status": "queued",
+            "status": self.status,
         });
         let kept = [
             js::stringify(&queued.payload),

@@ -40,6 +40,7 @@ const REVIEW: Lane = lane!(
     "catalog_source_observation_bulk_review_job_events",
     "catalog_source_observation_bulk_review_work_units",
     "catalog_source_observation_durable_job_events",
+    None,
     own
 );
 
