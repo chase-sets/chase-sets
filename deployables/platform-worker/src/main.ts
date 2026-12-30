@@ -140,9 +140,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 
 import {
   bootstrapPlatformControlPlane,
-  createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -221,10 +219,7 @@ const runtimeLifecycle = createRuntimeLifecycleRegistry();
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
 });
-const evidenceWindowCorrelation =
-  config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
-    ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))
-    : createNullEvidenceWindowCorrelation();
+const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
 let projectionWakeRunnerLoop: WorkerRunnerLoop | null = null;
 let projectionRunnerLoop: WorkerRunnerLoop | null = null;
 const projectionWakeKey = createProjectionGroupRunnerName;
@@ -455,6 +450,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayListingStockEnabled: config.ebayListingStockEnabled,
       ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
+      channelListingRecheckEnabled: config.channelListingRecheckEnabled,
       // Photos from a seller's eBay listings go into their drafts here, stored where the API stores uploads. Support
       // evidence shares that store, so its settings are the listing photo settings.
       listingPhotoStorage: createCatalogAssetStorage(config.supportEvidenceStorage),

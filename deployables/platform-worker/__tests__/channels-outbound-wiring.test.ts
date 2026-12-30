@@ -304,6 +304,10 @@ function validChannelsCandidate(
       enabled: false,
       compareListings: vi.fn(async () => 0),
     } satisfies ChannelsServices["ebayOutsideChanges"],
+    channelListingRecheck: {
+      enabled: false,
+      recheckNext: vi.fn(async () => null),
+    } satisfies ChannelsServices["channelListingRecheck"],
     providerRegistry: channelProviderRegistry,
     ebaySellerSetupReconciliation: {
       sweep: vi.fn<ChannelsServices["ebaySellerSetupReconciliation"]["sweep"]>(),

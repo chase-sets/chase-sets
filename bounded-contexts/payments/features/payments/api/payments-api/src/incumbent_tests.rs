@@ -264,7 +264,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "export const evolvePayment",
             "\n};\n",
-            0x0aaa_2ed6_4264_0277,
+            0x1944_e768_06c8_22d1,
         ),
         (
             ORDER_QUERIES,

@@ -777,12 +777,6 @@
           "secretKey": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
         },
         {
-          "name": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "secret": true,
-          "secretKey": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "optional": true
-        },
-        {
           "name": "DATABASE_URL_CHANNELS",
           "secret": true,
           "secretKey": "DATABASE_URL_CHANNELS"
@@ -1338,12 +1332,6 @@
           "name": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN",
           "secret": true,
           "secretKey": "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
-        },
-        {
-          "name": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "secret": true,
-          "secretKey": "EVIDENCE_WINDOW_ADMISSION_SECRET",
-          "optional": true
         },
         {
           "name": "DATABASE_URL_CHANNELS",
