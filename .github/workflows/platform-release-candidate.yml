@@ -64,7 +64,7 @@ jobs:
           set -euo pipefail
           git fetch origin refs/heads/main
           latest_main="$(git rev-parse FETCH_HEAD)"
-          # Never substitute a newer, unchecked tip for the commit that passed.
+          # Never substitute a newer tip for the admitted commit.
           git merge-base --is-ancestor "$RELEASE_COMMIT" "$latest_main"
 
           gh workflow run platform-production.yml \

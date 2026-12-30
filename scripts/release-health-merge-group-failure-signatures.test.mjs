@@ -78,7 +78,6 @@ function occurrence(overrides = {}) {
     runAttempt: 1,
     observedAt: "2026-07-17T12:00:00.000Z",
     url: "https://github.com/chase-sets/chase-sets/actions/runs/100",
-    baseSha: "a".repeat(40),
     candidateSha: "b".repeat(40),
     jobId: 200,
     ...overrides,
@@ -567,9 +566,6 @@ describe("GitHub event evaluation", () => {
           updated_at: "2026-07-17T12:00:00.000Z",
           html_url: "https://github.com/chase-sets/chase-sets/actions/runs/123",
         });
-      }
-      if (parsed.pathname.endsWith(`/commits/${"b".repeat(40)}`)) {
-        return response({ parents: [{ sha: "a".repeat(40) }] });
       }
       if (parsed.pathname.endsWith("/actions/runs/123/jobs")) {
         return response({
@@ -1306,9 +1302,6 @@ describe("GitHub event evaluation", () => {
           run_attempt: 1,
           updated_at: "2026-07-17T12:00:00.000Z",
         });
-      }
-      if (parsed.pathname.endsWith(`/commits/${"b".repeat(40)}`)) {
-        return response({ parents: [{ sha: "a".repeat(40) }] });
       }
       if (parsed.pathname.endsWith("/actions/runs/123/jobs")) {
         return response({

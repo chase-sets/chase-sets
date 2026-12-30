@@ -458,7 +458,7 @@ describe("verify-ci-local", () => {
       }),
     );
     expect(captured.result.disposition).toBe("FAIL_CLOSED");
-    expect(captured.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(captured.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "PASSED",
       "INTERRUPTED",
       "NOT_RUN_ABORTED",
@@ -490,7 +490,7 @@ describe("verify-ci-local", () => {
     ]);
     const captured = captureDiagnostics(() => executeGateEntries({ entries: plan.gates, commandPlan: matrix }));
     expect(captured.result.errors[0].code).toBe("EXECUTOR_FAILURE");
-    expect(captured.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(captured.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "INTERRUPTED",
       "NOT_RUN_ABORTED",
       "NOT_RUN_ABORTED",
@@ -540,7 +540,7 @@ describe("verify-ci-local", () => {
       stdout: { text: "signal partial", retainedBytes: 14 },
       stderr: { text: null, retainedBytes: 0 },
     });
-    expect(captured.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(captured.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "INTERRUPTED",
       "NOT_RUN_ABORTED",
       "NOT_RUN_ABORTED",
@@ -736,7 +736,7 @@ describe("verify-ci-local", () => {
     );
     expect(dryCalls.map(({ gate }) => gate.id)).toEqual(["change-scope"]);
     expect(dry.result.disposition).toBe("PLAN_ONLY");
-    expect(dry.result.gates.slice(1, 4).map(({ evidence }) => evidence)).toEqual([
+    expect(dry.result.gates.slice(0, 3).map(({ evidence }) => evidence)).toEqual([
       "NOT_RUN_DRY_RUN",
       "NOT_RUN_DRY_RUN",
       "NOT_RUN_DRY_RUN",

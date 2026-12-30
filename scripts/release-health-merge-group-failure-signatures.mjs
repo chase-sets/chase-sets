@@ -310,7 +310,6 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     errorFingerprint: signature.errorFingerprint,
     errorShape: signature.errorShape,
     blocking: signature.blocking !== false,
-    baseSha: last?.baseSha ?? previous.baseSha ?? null,
     candidateSha: last?.candidateSha ?? previous.candidateSha ?? null,
     runId: last?.runId ?? previous.runId ?? null,
     runAttempt: last?.runAttempt ?? previous.runAttempt ?? 1,
@@ -620,7 +619,6 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
     if (!jobLogs.has(job.id)) jobLogs.set(job.id, await fetchJobLog(options, job.id));
     return jobLogs.get(job.id);
   };
-  const baseSha = workflow === "Platform PR" ? await mergeGroupBaseSha(options, run.head_sha) : run.head_sha;
   let candidateSha = deployScope === "staging-only" ? null : (run.head_sha ?? null);
   let releasedNothing = false;
   if (workflow === "Platform Deploy" && scopedJobs.length > 0) {
@@ -658,7 +656,6 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
         runAttempt: run.run_attempt ?? 1,
         observedAt: (workflow === "Platform Deploy" && job.completed_at) || observedAt,
         url: runUrl,
-        baseSha,
         candidateSha,
         jobId: job.id,
       },
@@ -817,12 +814,6 @@ export function laneForJob(workflow, jobName) {
   if (/^(?:Deploy Staging|Record Staging Release Health)$/i.test(jobName ?? "")) return "staging";
   if (/^Deploy Production$/i.test(jobName ?? "")) return "production";
   return "release-dispatch";
-}
-
-async function mergeGroupBaseSha(options, headSha) {
-  if (!headSha) return null;
-  const commit = await githubJson(options, `/commits/${headSha}`);
-  return commit?.parents?.[0]?.sha ?? headSha;
 }
 
 async function fetchRunJobs(options, runId) {
