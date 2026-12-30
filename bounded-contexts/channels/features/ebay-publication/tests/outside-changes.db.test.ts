@@ -450,7 +450,8 @@ describe("a listing that ended on eBay", () => {
 
   it("is noticed when the seller relists one that Chase Sets ended", async () => {
     const s = await shop({ delisted: true });
-    await s.endFromHere();
+    await s.db.query("UPDATE channels_inventory_item_facts SET total_quantity=0");
+    expect(await s.endFromHere()).toMatchObject({ kind: "succeeded" });
     await s.lookTwice();
     s.ebay.set({ status: "PUBLISHED", listingStatus: "ACTIVE", listingId: "456", quantity: 1 });
     await s.lookTwice();
