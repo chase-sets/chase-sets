@@ -747,6 +747,31 @@ Two warnings name the connection and the kind of error, never an address:
 `the photos of an eBay listing were not brought in` for one card. With the switches off, photos already in a
 draft stay there. A seller removes a wrong one like any other photo.
 
+### The daily check of every listing
+
+`CHANNEL_LISTING_RECHECK_ENABLED` lets the worker compose each listing of each active connection again
+once a day and send what is not as Chase Sets wants it. It repairs a listing whose change was missed.
+It is off unless an environment sets it to `"true"` on the worker. The API has no such setting.
+
+Turn it on only once every worker runs a release in which the desired-state reaction waits for the
+publication facts. Before that, a check can compose a listing from facts that are not written yet. The first
+checks then start within a minute, so the setting also serves to repair what was missed before.
+
+The `channels.listing-recheck` job starts one connection a minute at most, the one checked longest
+ago first, and none while the last one's run is still under way. Each start logs `Channel listing check started.`
+with the connection and how many were due. A run that recorded nothing for an hour no longer holds back
+the next connection. Look at the `channel-listing-desired-state-reaction` group then.
+
+What it does not do:
+
+- A listing that is as it should be gets no event, and nothing is sent for it.
+- A listing its channel refused is not tried sooner than its own next try, unless what Chase Sets wants
+  for it is different now. That goes out as a seller's change does.
+- A connection that is paused, disconnected, still being set up or without publication settings is left out.
+- It does not ask the channel what it shows.
+
+Any run over a whole connection counts as its check, also one that a settings change asked for.
+At most 1,440 connections are checked a day. To stop, take the setting away. A run already under way still ends.
 ### Changes sellers make on eBay itself
 
 `EBAY_LISTING_COMPARISON_ENABLED` lets the worker read each eBay listing that Chase Sets manages

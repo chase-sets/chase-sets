@@ -2,7 +2,11 @@ import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore, EventStoreError } from "@chase-sets/event-core/event-store";
-import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
+import {
+  createProjectionHandlerSet,
+  createTransientProjectionError,
+  type ProjectionHandlerSet,
+} from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import { deriveChannelListingId, type ChannelListingIdDigest } from "../domain/canonical";
@@ -605,8 +609,13 @@ export function createChannelListingCompositionRuntime(
         limit: input.limit + 1,
       });
       const page = listingIds.slice(0, input.limit);
-      for (const listingId of page)
-        await services.recordChannelListingDesiredState({ connectionId: state.connectionId!, listingId }, context);
+      for (const listingId of page) {
+        const recorded = await services.recordChannelListingDesiredState(
+          { connectionId: state.connectionId!, listingId },
+          context,
+        );
+        requireChannelListingWrite(recorded);
+      }
       const remaining = listingIds.length > input.limit;
       if (!remaining) {
         const total = await countAffectedListings(deps.db, scopeInput);
@@ -695,7 +704,7 @@ function runStreamId(runId: string): string {
   if (!match) throw new Error("Reconciliation run ID is invalid.");
   return `channels.channel-listing-reconciliation-scope-${match[1]}`;
 }
-function reconciliationScopeStreamId(
+export function reconciliationScopeStreamId(
   input: Readonly<{
     connectionId: string;
     scope: ChannelListingReconciliationScope;
@@ -709,7 +718,12 @@ function reconciliationScopeStreamId(
 function reconciliationRunId(streamId: string, generationVersion: number): string {
   return `clr_${streamId.slice(-64)}_${generationVersion}`;
 }
-function isConcurrencyConflict(error: unknown): error is EventStoreError {
+/** A listing or run that another change got to first is decided again from what is there now. */
+export function requireChannelListingWrite(result: ChannelCommandResult<unknown>): void {
+  if (result.kind === "refused" && result.code === "stream-version-conflict")
+    throw createTransientProjectionError("Another change to the same listing or run was recorded first.");
+}
+export function isConcurrencyConflict(error: unknown): error is EventStoreError {
   return !!error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict";
 }
 function assertClosed(value: object, keys: readonly string[]): void {

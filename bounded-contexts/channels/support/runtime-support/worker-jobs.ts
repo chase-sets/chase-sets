@@ -193,6 +193,25 @@ export function createChannelsEbayListingComparisonRunners({
   ];
 }
 
+/** Looks once a day whether every managed listing is as Chase Sets wants it. Off, none is looked at. */
+export function createChannelsListingRecheckRunners({
+  services,
+  controlPlane,
+  logger,
+}: Pick<WorkerJobInput<Readonly<{}>>, "services" | "controlPlane" | "logger">): readonly WorkerRunner[] {
+  const channels = services.channels;
+  if (!isChannelsServices(channels) || !channels.channelListingRecheck.enabled) return [];
+  const { channelListingRecheck } = channels;
+  return [
+    createScheduledJobRunner("channels.listing-recheck", 60_000, controlPlane, async () => {
+      const started = await channelListingRecheck.recheckNext();
+      if (!started) return 0;
+      logger.info("Channel listing check started.", { type: "channels.listing-recheck.started", ...started });
+      return 1;
+    }),
+  ];
+}
+
 type CreateChannelsOutboundRunnersConfig = Readonly<{ channelsOutboundOperationLaneCount: number; workerId: string }>;
 export function createChannelsOutboundRunners({
   services,
