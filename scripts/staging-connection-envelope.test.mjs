@@ -579,10 +579,12 @@ describe("staging aggregate direct backend envelope", () => {
 
   it("counts the pass of a job that runs apart beside the host's own", () => {
     const input = inputs();
-    // Staging hands the host two long jobs and production one, and no environment one that waits on another service.
+    // Staging hands the host nine long jobs and production one, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment-deadline|payments\.reconciliation|wallet-funding/u,
     );
+    expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(9);
+    // They pass one at a time, and the widest is the lane that previews repricing policies.
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(4);
     // Production's works in Pricing alone.
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
@@ -633,8 +635,10 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-labels.lane-1", true)).toBe(3);
-    // The recovery shares the projections' admission.
+    // The recovery shares the projections' admission, and keeps fewer sessions there than the widest group.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
+    expect(nativeHostPassSessions("", true, "auth.agent-grant-revocation-recovery")).toBe(5);
+    expect(nativeHostPassSessions(input.nativeProjectionGroups, true, input.nativeJobs)).toBe(8);
     // These only queue work for Google, so they pass under the host's own admission.
     expect(
       nativeDispatchPassSessions("discovery.google-shopping-maintenance,discovery.google-shopping-diagnostics", true),
