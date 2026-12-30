@@ -601,7 +601,12 @@ describeDb("promotion target exclusion through real Catalog services", () => {
       }).sourceObservations.reconcilePromotedObservationForReplay({
         observationId: id,
         context,
-        productAssetSource: null,
+        productAssetSource: {
+          body: new Uint8Array(await (await fetch(stored.imageBaseUrl)).arrayBuffer()),
+          contentType: "image/webp",
+          sourceUrl: null,
+          sourceHash: "sha256:synthetic-seed-picture",
+        },
       });
       expect(promotionPlanFingerprints).toContain(recorded.rows[0]!.promotion_plan_fingerprint);
     }
