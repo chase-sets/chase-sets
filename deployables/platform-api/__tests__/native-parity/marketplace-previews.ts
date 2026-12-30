@@ -72,10 +72,11 @@ export async function previewCallers(bench: Bench) {
   ]);
 }
 
-/** What `String` makes of each, and whether that is a price. */
+/** What `String` makes of each, and whether that is a price that pays the fees. */
 const prices = [
-  ["0", true],
-  [" 0.01 ", true],
+  ["0", false],
+  ["0.05", false],
+  [" 0.06 ", true],
   ["12.5", true],
   [12.5, true],
   [["12.50"], true],
@@ -114,6 +115,10 @@ export async function quotes(bench: Bench) {
     await quote("a listing of a business", { ...by, account_type: "business" }, "100", "stranger");
     await quote("a listing up to the cap", { ...by, marketplace_sales_fee_unit_amount: "30.00" }, "5000");
     await quote("a listing of an agent's", by, "100", "agent that sells");
+
+    await held(bench, [schedule(1, { marketplaceSalesFeeFixedAmount: "0.00" })]);
+    await quote("a listing at the least price", { seller_net_unit_amount: "0.00" }, "0.01");
+    await quote("a listing for nothing", { marketplace_sales_fee_unit_amount: "0.00" }, "0");
 
     const own = { schedule_id: id("pol", 101), agreement_id: id("cag", 101), marketplace_sales_fee_cap_amount: null };
     for (const [name, value, right] of [
@@ -266,12 +271,14 @@ export async function evidenceNeeded(bench: Bench) {
   for (const [name, one] of [
     ["another's item", item(listings.ofStranger)],
     ["an item nobody has", item(9_999)],
+    ["an item kept nobody knows where", item(items.misplaced)],
     ["an item of odd letters", "inv_🐉' OR 1=1"],
   ] as const)
     await refused(bench, name, missing, of(one, "10.00"));
 
+  const { misplaced: _, ...placed } = items;
   const stock = {
-    ...items,
+    ...placed,
     full: listings.full,
     draft: listings.draft,
     graded: listings.graded,
