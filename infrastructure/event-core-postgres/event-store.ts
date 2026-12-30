@@ -89,7 +89,10 @@ export const POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES = 7_999;
 // Keep event reads bounded to match list and poison-event page hardening.
 export const EVENT_STORE_READ_PAGE_SIZE_DEFAULT = EVENT_STORE_READ_PAGE_SIZE_MAX;
 export const EVENT_STORE_READ_PAGE_SIZE_LIMIT = EVENT_STORE_READ_PAGE_SIZE_MAX;
-// Bounds the payload portion of a full 500-event catch-up page to about 32 MiB.
+// Bounds the payload portion of a full 500-event catch-up page to about 32 MiB, except for the
+// events in `LARGE_EVENT_TYPES`. Those are not bounded by the page yet: carts are still held back
+// by `checkout.session.started`, which has this limit. Before it may be larger, a page has to end
+// earlier when it holds such events.
 export const EVENT_STORE_MAX_PAYLOAD_BYTES = 64 * 1024;
 /** The limit of the events in `LARGE_EVENT_TYPES`. */
 export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;

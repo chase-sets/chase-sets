@@ -762,6 +762,39 @@ describe("ordering purchase routes", () => {
     expect(services.previewCheckoutFulfillment).not.toHaveBeenCalled();
   });
 
+  it.each(["purchases/checkout/preview", "purchases/checkout"])(
+    "refuses a body that is not a JSON object before anything is read: %s",
+    async (path) => {
+      const services = createServices();
+      const app = buildApp({
+        actor: {
+          sessionId: "ses_buyer",
+          tenantId: "tnt_identity",
+          userId: "usr_buyer",
+          accountId: "acc_buyer",
+          membershipId: "mbr_buyer",
+          roleKey: "owner",
+          permissions: ["orders.manage"],
+        },
+        services,
+      });
+
+      for (const body of ["", "not json", "null", "7", "[]"]) {
+        const response = await app.request(`/account/${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        });
+        expect(response.status, body).toBe(400);
+        await expect(response.json()).resolves.toEqual({
+          error: { code: "validation_failed", message: "Send the checkout as a JSON object." },
+        });
+      }
+      expect(services.previewCheckoutFulfillment).not.toHaveBeenCalled();
+      expect(services.createOrdersFromCheckout).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects unknown checkout sources at the Ordering creation boundary", async () => {
     const services = createServices();
     const app = buildApp({

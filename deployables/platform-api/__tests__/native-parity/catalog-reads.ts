@@ -75,6 +75,7 @@ export async function callers(bench: Bench) {
     ["POST", "/alias-review/commands", 400],
     ["POST", "/provider-scope-mappings/commands", 400],
     ["POST", "/provider-scope-mappings/propose", 400],
+    ["POST", "/provider-scope-discovery/canonical-scope-record-proposals/nothing/accept", 400],
     ["PUT", ofContainer, 400],
     ["DELETE", ofContainer, 400],
     ["POST", "/items", 400],
