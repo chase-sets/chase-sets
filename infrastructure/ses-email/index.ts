@@ -283,30 +283,25 @@ function assertSnsString(value: unknown, field: string) {
   return value;
 }
 
+const SNS_ORIGIN = String.raw`https://sns\.[a-z]{2}(?:-[a-z]+)+-\d{1,2}\.amazonaws\.com(?:\.cn)?`;
+const SNS_SIGNING_CERT_URL = new RegExp(`^${SNS_ORIGIN}/SimpleNotificationService-[0-9a-f]+\\.pem$`);
+const SNS_SUBSCRIBE_URL = new RegExp(`^${SNS_ORIGIN}/\\?[^#\\s\\\\]+$`);
+
 function assertTrustedSnsSigningCertUrl(value: string) {
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    !/^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.hostname) ||
-    !url.pathname.endsWith(".pem")
-  ) {
+  if (!SNS_SIGNING_CERT_URL.test(value)) {
     throw new Error("SNS notification signing certificate URL is not trusted.");
   }
 }
 
 function assertTrustedSnsSubscribeUrl(value: string) {
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    !/^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.hostname) ||
-    url.searchParams.get("Action") !== "ConfirmSubscription"
-  ) {
+  const actions = SNS_SUBSCRIBE_URL.test(value) ? new URL(value).searchParams.getAll("Action") : [];
+  if (actions.length !== 1 || actions[0] !== "ConfirmSubscription") {
     throw new Error("SNS subscription confirmation URL is not trusted.");
   }
 }
 
 async function fetchSnsSigningCertificate(url: string) {
-  const response = await fetch(url);
+  const response = await fetch(url, { redirect: "error" });
   if (!response.ok) {
     throw new Error(`SNS signing certificate fetch failed with status ${response.status}.`);
   }
@@ -315,7 +310,7 @@ async function fetchSnsSigningCertificate(url: string) {
 }
 
 async function confirmSnsSubscription(url: string) {
-  const response = await fetch(url);
+  const response = await fetch(url, { redirect: "error" });
   if (!response.ok) {
     throw new Error(`SNS subscription confirmation failed with status ${response.status}.`);
   }

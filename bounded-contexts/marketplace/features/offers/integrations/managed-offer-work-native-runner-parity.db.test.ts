@@ -440,8 +440,14 @@ it.skipIf(!config)(
           recordedAt: from(0),
           ...payload,
         });
-      type Terms = Readonly<{ product: string; offers: Readonly<Record<string, JsonObject>>; bps?: number }>;
-      const consent = ({ product, offers, bps = 0 }: Terms, revision: number): JsonObject => ({
+      type Terms = Readonly<{
+        product: string;
+        offers: Readonly<Record<string, JsonObject>>;
+        bps?: number;
+        /** What each offer came to when the buyer agreed, and until when that counts. */
+        agreed?: Readonly<Record<string, readonly [amount: string, until: string]>>;
+      }>;
+      const consent = ({ product, offers, bps = 0, agreed }: Terms, revision: number): JsonObject => ({
         previewId: "b".repeat(64),
         policyVersion: 1,
         terms: {
@@ -458,6 +464,13 @@ it.skipIf(!config)(
             ...selection,
           })),
         },
+        ...(agreed && {
+          outcomes: Object.entries(agreed).map(([offerId, [unitItemAmount, freshUntil]]) => ({
+            offerId,
+            currentUnitItemAmount: "10.00",
+            result: { status: "target", unitItemAmount, evidence: { marketPrice: { freshUntil } } },
+          })),
+        }),
         revision,
         consentedAt: from(0),
       });
@@ -539,8 +552,8 @@ it.skipIf(!config)(
         expect(await counts(native)).toEqual(await counts(inc));
         expect(await schedules(control)).toEqual(await schedules(otherControl));
       }
-      // What a pass wrote since the last look: each offer it repriced or held, and
-      // the work it asked for, claimed and progressed.
+      // What a pass wrote since the last look: each offer it repriced, confirmed at
+      // its price or held, and the work it asked for, claimed and progressed.
       let seen = 0;
       const news = async () => {
         const rows = await events(native);
@@ -558,7 +571,10 @@ it.skipIf(!config)(
               break;
             case "marketplace.offer.managed-evaluated":
               offers++;
-              told.push(`${String(fact.offerId)} ${String(fact.status === "applied" ? amount : fact.reason)}`);
+              told.push(
+                `${String(fact.offerId)} ${String(fact.status === "applied" ? (amount ?? "confirmed") : fact.reason)}`,
+              );
+              amount = undefined;
               break;
             case "marketplace.offer.work-requested":
               told.push(`${String(fact.kind)} for ${String(fact.catalogItemId)}`);
@@ -599,7 +615,7 @@ it.skipIf(!config)(
         console.info("a: claims");
 
         // Each offer of the work's Product goes to its policy's price. One that is
-        // there already, no longer open, not admitted as it stands, evaluated for
+        // confirmed there already, no longer open, not admitted as it stands, evaluated for
         // this work before or not on a page is left alone.
         await policy("bop_b", {
           product: "cat_b",
@@ -750,6 +766,70 @@ it.skipIf(!config)(
           await both("c-" + step, "work");
         }
         console.info("c: holds");
+
+        // An offer that stands at its policy's price without a current record of it
+        // gets the record and no new price: its buyer typed the price, agreed to
+        // another one, or to this one at a Market Price that has ended.
+        const following = { off_s1: "bop_s1", off_s2: "bop_s2", off_s3: "bop_s3", off_s4: "bop_s4" };
+        const terms = (id: string, agreed?: Terms["agreed"]): Terms => ({
+          product: "cat_s",
+          offers: { [id]: {} },
+          ...(agreed && { agreed }),
+        });
+        await policy("bop_s1", terms("off_s1"));
+        await policy("bop_s2", terms("off_s2", { off_s2: ["12.00", from(hour)] }));
+        await policy("bop_s3", terms("off_s3", { off_s3: ["12.00", from(-1000)] }));
+        await policy("bop_s4", terms("off_s4", { off_s4: ["11.00", from(hour)] }));
+        for (const [id, of] of Object.entries(following))
+          await offer("cat_s", {
+            id,
+            policy: of,
+            submitted: { priceAmount: id === "off_s1" ? "10.00" : "12.00" },
+          });
+        await changed("off_s1", "price-updated", { priceAmount: "12.00", priceCurrencyCode: "USD" });
+        /** An earlier record of an offer at its price. */
+        const recorded = (id: keyof typeof following, policyRevision: unknown, freshUntil: string) =>
+          changed(id, "managed-evaluated", {
+            policyId: following[id],
+            policyVersion: 2,
+            operationId: "op_recorded",
+            status: "applied",
+            reason: "market-price-target",
+            evidence: { policyRevision, marketPrice: { freshUntil } } as JsonObject,
+          });
+        const standing: Readonly<Record<string, () => Promise<unknown>>> = {
+          typed: () => price("cat_s", "12.00"),
+          again: async () => {},
+          held: () => pricing.query("DELETE FROM pricing_market_price_estimates WHERE catalog_catalog_item_id='cat_s'"),
+          // The price is back as it was.
+          back: () => price("cat_s", "12.00"),
+          resumed: async () => {
+            for (const id of ["off_s1", "off_s2"]) {
+              await changed(id, "paused");
+              await changed(id, "resumed");
+            }
+          },
+          // Only the second is a current record under this consent.
+          recorded: async () => {
+            await recorded("off_s1", 1, from(-1000));
+            await recorded("off_s2", 1, from(hour));
+            await recorded("off_s3", 1, "later");
+            await recorded("off_s4", "1", from(hour));
+          },
+          ended: () => price("cat_s", "12.00", { fresh_until: from(-1000) }),
+          // What the buyer agrees to counts until the first record under it.
+          "consented-again": async () => {
+            await price("cat_s", "12.00");
+            await policyFact("bop_s2", "authorized", consent(terms("off_s2", { off_s2: ["12.00", from(hour)] }), 2));
+          },
+          "consented-to-no-price": () => policyFact("bop_s2", "authorized", consent(terms("off_s2"), 3)),
+        };
+        for (const [step, take] of Object.entries(standing)) {
+          await take();
+          await work("wrk_s_" + step, "cat_s");
+          await both("s-" + step, "work");
+        }
+        console.info("s: offers that stand at their price");
 
         // Work takes a hundred offers at a time.
         const many = (count: number, prefix: string) =>
@@ -967,7 +1047,7 @@ const RECEIPTS: string[] = [
   "a-idle-recovery=ran 1 1 1 | processed 0 | ",
   "a-again=not due | processed 0",
   "a-shorter=not due",
-  "b-first=ran 19 19 7 | processed 17 | claimed; off_b01 12.00; off_b03 11.00; off_b05 12.00; off_b10 12.00; off_b18 9.00; off_b19 12.00; took 17 to off_b20, completed",
+  "b-first=ran 19 19 8 | processed 17 | claimed; off_b01 12.00; off_b02 confirmed; off_b03 11.00; off_b05 12.00; off_b10 12.00; off_b18 9.00; off_b19 12.00; took 17 to off_b20, completed",
   "b-nothing-left=ran 0 0 0 | processed 0 | ",
   "b-same-price=ran 19 19 2 | processed 17 | claimed; off_b13 12.00; took 17 to off_b20, completed",
   "b-new-price=ran 19 19 8 | processed 17 | claimed; off_b01 13.33; off_b02 13.33; off_b05 13.33; off_b10 13.33; off_b13 13.33; off_b18 9.99; off_b19 13.33; took 17 to off_b20, completed",
@@ -992,6 +1072,15 @@ const RECEIPTS: string[] = [
   "c-previewed=ran 4 4 1 | processed 2 | claimed; took 2 to off_c_low, completed",
   "c-consented-again=ran 4 4 2 | processed 2 | claimed; off_c market-price-unavailable; took 2 to off_c_low, completed",
   "c-paused-and-resumed=ran 4 4 2 | processed 2 | claimed; off_c market-price-unavailable; took 2 to off_c_low, completed",
+  "s-typed=ran 6 6 4 | processed 4 | claimed; off_s1 confirmed; off_s3 confirmed; off_s4 confirmed; took 4 to off_s4, completed",
+  "s-again=ran 6 6 1 | processed 4 | claimed; took 4 to off_s4, completed",
+  "s-held=ran 6 6 5 | processed 4 | claimed; off_s1 market-price-unavailable; off_s2 market-price-unavailable; off_s3 market-price-unavailable; off_s4 market-price-unavailable; took 4 to off_s4, completed",
+  "s-back=ran 6 6 5 | processed 4 | claimed; off_s1 confirmed; off_s2 confirmed; off_s3 confirmed; off_s4 confirmed; took 4 to off_s4, completed",
+  "s-resumed=ran 6 6 3 | processed 4 | claimed; off_s1 confirmed; off_s2 confirmed; took 4 to off_s4, completed",
+  "s-recorded=ran 6 6 4 | processed 4 | claimed; off_s1 confirmed; off_s3 confirmed; off_s4 confirmed; took 4 to off_s4, completed",
+  "s-ended=ran 6 6 5 | processed 4 | claimed; off_s1 market-price-stale; off_s2 market-price-stale; off_s3 market-price-stale; off_s4 market-price-stale; took 4 to off_s4, completed",
+  "s-consented-again=ran 6 6 4 | processed 4 | claimed; off_s1 confirmed; off_s3 confirmed; off_s4 confirmed; took 4 to off_s4, completed",
+  "s-consented-to-no-price=ran 6 6 2 | processed 4 | claimed; off_s2 confirmed; took 4 to off_s4, completed",
   "d-hundred=ran 102 102 101 | processed 100 | 100 offers, took 100 to off_d100, pending",
   "d-rest=ran 3 3 2 | processed 1 | claimed; off_d101 11.00; took 1 to off_d101, completed",
   "e-refused=item refused | failed | claimed; off_e1 11.00",

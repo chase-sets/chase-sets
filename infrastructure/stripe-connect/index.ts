@@ -1,7 +1,8 @@
-import type {
-  MoneyMovementGateway,
-  MoneyMovementWebhookEvent,
-  ProviderPayoutReadiness,
+import {
+  ProviderAccountOwnerError,
+  type MoneyMovementGateway,
+  type MoneyMovementWebhookEvent,
+  type ProviderPayoutReadiness,
 } from "@chase-sets/money-movement";
 import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
 import {
@@ -54,6 +55,7 @@ type StripeConnectAccountApiStrategy = Readonly<{
 
 type StripeAccountResponse = Readonly<{
   id?: string;
+  metadata?: Readonly<Record<string, string>> | null;
   dashboard?: string | null;
   email?: string | null;
   payouts_enabled?: boolean | null;
@@ -233,6 +235,9 @@ function toFormBody(entries: Record<string, string | readonly string[] | null | 
 function moneyFromMinorUnits(amount: number) {
   return (amount / 100).toFixed(2);
 }
+
+/** Written once, when the account is created, and never changed. Accounts v2 answers with metadata unasked. */
+const OWNER_METADATA_KEY = "chase_sets_account_id";
 
 function metadataValue(object: Record<string, unknown>, key: string) {
   const metadata = object.metadata;
@@ -464,6 +469,7 @@ function mapAccountReadiness(account: StripeAccountResponse): ProviderPayoutRead
 
   return {
     providerReference,
+    ownerAccountId: metadataValue(account, OWNER_METADATA_KEY),
     contactEmail: normalizeContactEmail(account.email),
     onboardingStatus: blockingRequirements.length === 0 ? "complete" : "pending",
     transferCapabilityStatus,
@@ -665,7 +671,7 @@ export function createStripeConnectMoneyMovementGateway(
             "controller[losses][payments]": "application",
             "controller[fees][payer]": "application",
             "controller[requirement_collection]": "application",
-            "metadata[chase_sets_account_id]": input.accountId,
+            [`metadata[${OWNER_METADATA_KEY}]`]: input.accountId,
             "metadata[funds_strategy]": "platform-held-on-demand-payout",
           }),
           idempotencyKey: input.idempotencyKey,
@@ -749,7 +755,7 @@ export function createStripeConnectMoneyMovementGateway(
               country: input.countryCode ?? "US",
             },
             metadata: {
-              chase_sets_account_id: input.accountId,
+              [OWNER_METADATA_KEY]: input.accountId,
             },
             configuration: {
               recipient: {
@@ -787,6 +793,15 @@ export function createStripeConnectMoneyMovementGateway(
   }
 
   const accountStrategy = accountsApi === "v1" ? createAccountsV1Strategy() : createAccountsV2Strategy();
+
+  /** Reads the account and refuses when Stripe names another owner. The caller has it on record, so no owner is fine. */
+  async function retrieveOwnReadiness(input: Readonly<{ accountId: string; providerReference: string }>) {
+    const readiness = mapAccountReadiness(await accountStrategy.retrieveAccount(input.providerReference));
+    if (readiness.ownerAccountId && readiness.ownerAccountId !== input.accountId) {
+      throw new ProviderAccountOwnerError();
+    }
+    return readiness;
+  }
 
   async function configureOnDemandPayouts(providerReference: string, idempotencyKey: string) {
     await stripeRequest<unknown>("/v1/balance_settings", {
@@ -919,7 +934,7 @@ export function createStripeConnectMoneyMovementGateway(
         input.contactEmail,
         `${key}:contact-email`,
       );
-      const readiness = mapAccountReadiness(await accountStrategy.retrieveAccount(input.providerReference));
+      const readiness = await retrieveOwnReadiness(input);
       const session = await createEmbeddedAccountSession(
         input.providerReference,
         "account_onboarding",
@@ -940,7 +955,7 @@ export function createStripeConnectMoneyMovementGateway(
       const window =
         input.evidenceWindow ?? (await options.evidenceWindowCorrelation?.currentOpenWindow()) ?? undefined;
       if (window && input.evidenceWindowSlot !== 2) throw new ProviderWriteRefused("invalid-identity");
-      const readiness = mapAccountReadiness(await accountStrategy.retrieveAccount(input.providerReference));
+      const readiness = await retrieveOwnReadiness(input);
       const session = await createEmbeddedAccountSession(
         input.providerReference,
         "account_management",
@@ -960,6 +975,7 @@ export function createStripeConnectMoneyMovementGateway(
       const window =
         input.evidenceWindow ?? (await options.evidenceWindowCorrelation?.currentOpenWindow()) ?? undefined;
       if (window && input.evidenceWindowSlot !== 3) throw new ProviderWriteRefused("invalid-identity");
+      await retrieveOwnReadiness(input);
       const session = await createEmbeddedAccountSession(
         input.providerReference,
         "notification_banner",
@@ -980,7 +996,7 @@ export function createStripeConnectMoneyMovementGateway(
         input.contactEmail,
         `${input.idempotencyKey}:contact-email`,
       );
-      const readiness = mapAccountReadiness(await accountStrategy.retrieveAccount(input.providerReference));
+      const readiness = await retrieveOwnReadiness(input);
       const accountLink = await stripeRequest<StripeAccountLinkResponse>("/v1/account_links", {
         method: "POST",
         headers: {
@@ -1198,7 +1214,7 @@ export function createStripeConnectMoneyMovementGateway(
       return { outcome: "found", providerPayoutReference, providerStatus: payout.status?.trim() || "pending" };
     },
     async retrieveConnectedAccountPayout(input, options = {}) {
-      const payout = await stripeRequest<StripePayoutResponse>(
+      const payout = await stripeRequest<StripePayoutResponse & StripeListedPayout>(
         `/v1/payouts/${encodeURIComponent(input.providerPayoutReference)}`,
         {
           method: "GET",
@@ -1214,6 +1230,8 @@ export function createStripeConnectMoneyMovementGateway(
       return {
         providerPayoutReference: payout.id,
         providerStatus: payout.status?.trim() || "pending",
+        ...reportedPayoutMoney(payout),
+        payoutId: metadataValue(payout, "payout_id"),
         failureCode: payout.failure_code?.trim() || null,
         failureMessage: payout.failure_message?.trim() || null,
       };
@@ -1270,6 +1288,7 @@ export function createStripeConnectMoneyMovementGateway(
           >["payoutId"],
           providerPayoutReference,
           providerStatus: String(object.status ?? "paid"),
+          ...reportedPayoutMoney(object),
           occurredAt,
         } satisfies MoneyMovementWebhookEvent;
       }
@@ -1288,6 +1307,7 @@ export function createStripeConnectMoneyMovementGateway(
           >["payoutId"],
           providerPayoutReference,
           providerStatus: String(object.status ?? "failed"),
+          ...reportedPayoutMoney(object),
           failureCode: typeof object.failure_code === "string" ? object.failure_code : null,
           failureMessage: typeof object.failure_message === "string" ? object.failure_message : null,
           occurredAt,
@@ -1328,6 +1348,14 @@ type StripeListedPayout = Readonly<{
   status?: string | null;
   metadata?: Readonly<Record<string, string>> | null;
 }>;
+
+/** The amount and currency of a payout as Stripe reports it. Null where it does not say. */
+function reportedPayoutMoney(payout: Readonly<{ amount?: unknown; currency?: unknown }>) {
+  return {
+    amount: Number.isSafeInteger(payout.amount) ? moneyFromMinorUnits(payout.amount as number) : null,
+    currencyCode: typeof payout.currency === "string" ? payout.currency.trim().toLowerCase() || null : null,
+  };
+}
 
 /** How many pages of an account's payouts a lookup reads before it gives up and reports the answer unclear. */
 const PAYOUT_LOOKUP_PAGE_LIMIT = 10;

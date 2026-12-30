@@ -7,7 +7,7 @@
     "src/lib.rs": "0dcfb0a20b5775de2aa51ee6ee8faff7cbd6c028eab833e90c80acdc5296337c",
     "src/postgres.rs": "bafd1557fa8773090ee22dc2aa63e7ee3ca1e6a4cab4f7bc322852780811cbd0",
     "src/tests.rs": "90b4d5ce8f5b0439ffe23638cb259f2c8e0e2b37ee58aa02e42f18806b6ea8fe",
-    "src/wallet.rs": "c3aea30e29662467f05883b0efc08435ff0c2b7f940fa63cf38afd8544c0c380",
+    "src/wallet.rs": "c9be352990bd44d21f748fcaeb38f6a3c047749e776f3b1d33d85566ffe352c8",
     "src/wallet/funding.rs": "adb70b53d31dc73d36cceb2c124339d4113d914f8d56b5755a922829b224a2c3",
     "src/wallet/funding/tests.rs": "f7c04d67dba47c4794252680908bc4f64fdc33966ebce2c1da74f4dd84a7eb8d",
     "src/wallet/prepaid.rs": "d752de8620b175568d7acb81d2e24b63f2384ebaea68c3f3e6dd03e41af2eb2d",

@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
 import type { AuthServices, AuthSessionMembership } from "../runtime-support/services";
 import type { AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
+import type * as attemptCounts from "../../features/sign-in/read-model/attempt-counts";
 
 /** Unit orchestration only; SQL closure and receipts are exercised by the DB proof. */
 export function createAuthSessionEpochsFake(db: AuthServices["db"]): AuthSessionEpochs {
@@ -30,6 +31,37 @@ export const signInEvidenceFake = {
   ) => write(pool),
   SignInEndedError: class extends Error {},
 };
+
+const attemptsMade = new Map<string, { attempts: number; resetsAt: number }>();
+const attemptId = ({ surface, key }: Readonly<{ surface: string; key: string }>) => `${surface}:${key}`;
+
+/**
+ * The shared attempt counts over fakes that answer no SQL. Counting them once
+ * for every process is the DB proof's (`features/sign-in/read-model/attempt-counts.db.test.ts`).
+ */
+export const attemptCountsFake: Pick<typeof attemptCounts, "countAttempts" | "uncountAttempts"> = {
+  countAttempts: async (_db, keys) =>
+    keys.map((key) => {
+      const now = Date.now();
+      const made = attemptsMade.get(attemptId(key));
+      const counted =
+        made && made.resetsAt > now
+          ? { ...made, attempts: made.attempts + 1 }
+          : { attempts: 1, resetsAt: now + key.windowMs };
+      attemptsMade.set(attemptId(key), counted);
+      return { attempts: counted.attempts, retryAfterSeconds: Math.max(Math.ceil((counted.resetsAt - now) / 1000), 1) };
+    }),
+  uncountAttempts: async (_db, keys) => {
+    for (const key of keys) {
+      const made = attemptsMade.get(attemptId(key));
+      if (made) made.attempts = Math.max(Math.min(made.attempts, key.max) - 1, 0);
+    }
+  },
+};
+
+export function forgetAttempts() {
+  attemptsMade.clear();
+}
 
 const DEFAULT_MEMBERSHIP: AuthSessionMembership = {
   membershipId: "mbr_test",

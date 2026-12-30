@@ -80,10 +80,19 @@ async fn probe(data: Value) -> Option<String> {
     }
     Some(
         match run_tcgplayer_orders(interval, target, control, OWNER).await {
-            Ok(Done { pass, .. }) => match pass {
+            Ok(Done { pass, failed, .. }) => match pass {
                 JobPass::Contended => "contended".into(),
                 JobPass::NotDue => "not due".into(),
-                JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}"),
+                JobPass::Ran { due, ran, acted } => {
+                    let mut receipt = format!("ran {due} {ran} {acted}");
+                    if let [Failed { item, code }, more @ ..] = &failed[..] {
+                        receipt += &format!(", {item}={}", code.as_deref()?);
+                        if !more.is_empty() {
+                            receipt += &format!(" and {} more", more.len());
+                        }
+                    }
+                    receipt
+                }
             },
             Err(Error::Identity) => "identity refused".into(),
             Err(Error::Lease) => "lease lost".into(),

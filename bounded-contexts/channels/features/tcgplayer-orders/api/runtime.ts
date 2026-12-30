@@ -57,7 +57,13 @@ type Observation = {
   sale_started: readonly string[];
   sale_targets: readonly SaleTarget[];
 };
-type SaleTarget = Readonly<{ identity: string; inventoryItemId: string; storageLocationId: string }>;
+type SaleTarget = Readonly<{
+  identity: string;
+  inventoryItemId: string;
+  storageLocationId: string;
+  /** Absent when an earlier release began recording the line. */
+  listingId?: string;
+}>;
 type LineOutcome = Readonly<{
   identity: string;
   state: "sale" | "gap";
@@ -80,6 +86,8 @@ type HistoryRule = Readonly<{
 // One order is read through at most this many other observations. Past it, an order-history read
 // records nothing new instead of guessing what the unread observations recorded.
 const orderObservationBound = 100;
+// A connection's pass ends after this many reads that failed, so that an unreachable Inventory is not asked for all.
+const failuresPerPass = 5;
 export type TcgplayerOrderServices = ReturnType<typeof createTcgplayerOrderRuntime>;
 
 export function createTcgplayerOrderRuntime(deps: Dependencies) {
@@ -207,17 +215,27 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
           [connectionId, owner, claimed.revision, page.nextCursor],
         );
       });
+      // A read that failed stays 'processing' and goes behind the others. The later reads of its order go with it,
+      // because an order's first read is its sale. Every fifth place is kept for these, so that a seller with new
+      // orders in every pass has them tried again too.
       // `sequence` alone would name the text the query returns, and text puts 100 before 99.
       const pending = await deps.db.query<Observation>(
         `SELECT provider_event_id,account_id,record,state,revision::text,received_at,sequence::text,line_outcomes,
           sale_started,sale_targets
-        FROM channel_order_observations WHERE connection_id=$1 AND state IN ('pending','processing','gap')
-        ORDER BY attempted_at,channel_order_observations.sequence LIMIT 100`,
+        FROM channel_order_observations
+        JOIN (SELECT turn_id,failed,row_number() OVER (PARTITION BY failed IS NULL ORDER BY failed,attempted_at,sequence)
+              *CASE WHEN failed IS NULL THEN 1 ELSE 5 END AS place
+          FROM (SELECT provider_event_id AS turn_id,attempted_at,sequence,
+              max(failed_at) FILTER (WHERE state='processing')
+                OVER (PARTITION BY COALESCE(order_reference,provider_event_id) ORDER BY sequence) AS failed
+            FROM channel_order_observations
+            WHERE connection_id=$1 AND state IN ('pending','processing','gap')) AS waiting
+          ORDER BY place,failed LIMIT 100) AS turns ON turn_id=provider_event_id
+        ORDER BY failed NULLS FIRST,attempted_at,channel_order_observations.sequence`,
         [connectionId],
       );
       const threshold = await deps.backdatingAttentionAfterMs();
-      for (const observation of pending.rows) {
-        if (!observation.record) continue;
+      const interpret = async (observation: Observation & { record: TcgplayerOrderRecord }) => {
         await fenced(async (db) => {
           await db.query(
             `UPDATE channel_order_observations SET state='processing',revision=revision+1
@@ -245,7 +263,7 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
                 history,
               );
         await fenced(async (db) => {
-          const record = observation.record!;
+          const { record } = observation;
           await db.query(
             `UPDATE channel_order_observations SET state=$2,line_outcomes=$3::jsonb,
             attempted_at=$4,revision=revision+1 WHERE provider_event_id=$1 AND revision=$5`,
@@ -262,7 +280,41 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
           if (canaryPageClaim(record.pullId) === null && !isHistoryAbsorptionPull(record.pullId))
             await reconcilePull(db, connectionId, record.pullId);
         });
+      };
+      const failures: unknown[] = [];
+      const failedOrders = new Set<string>();
+      for (const observation of pending.rows) {
+        const { record } = observation;
+        if (!record) continue;
+        const orderNumber = record.kind === "order" ? record.orderNumber : null;
+        if (orderNumber !== null && failedOrders.has(orderNumber)) continue;
+        try {
+          await interpret({ ...observation, record });
+        } catch (error) {
+          failures.push(error);
+          // Leaves out the message, which can name an order.
+          const code = (error as Readonly<{ code?: unknown }> | null)?.code;
+          console.warn("[channels] a TCGplayer order could not be interpreted", {
+            connectionId,
+            providerEventId: observation.provider_event_id,
+            errorName: error instanceof Error ? error.name : "unknown",
+            errorCode: typeof code === "string" && /^[\w-]{1,64}$/.test(code) ? code : null,
+          });
+          try {
+            await fenced((db) =>
+              db.query(`UPDATE channel_order_observations SET failed_at=clock_timestamp() WHERE provider_event_id=$1`, [
+                observation.provider_event_id,
+              ]),
+            );
+          } catch {
+            // Another worker has the connection, or Channels' own database does not answer.
+            break;
+          }
+          if (orderNumber !== null) failedOrders.add(orderNumber);
+          if (failures.length === failuresPerPass) break;
+        }
       }
+      if (failures.length) throw failures[0];
       return pending.rows.length;
     } finally {
       await deps.db.query(
@@ -273,14 +325,22 @@ export function createTcgplayerOrderRuntime(deps: Dependencies) {
     }
   }
   return {
+    /** An order that fails never keeps the others waiting; the pass still fails, so it is reported. */
     interpretConnection,
     async interpretDueConnections() {
+      const failures: unknown[] = [];
       const connections = await deps.db.query<{ connection_id: string }>(`SELECT connection.connection_id
         FROM channel_connections AS connection LEFT JOIN channel_order_consumer AS consumer USING (connection_id)
         WHERE connection.provider_key='tcgplayer'
         ORDER BY consumer.last_scanned_at NULLS FIRST,connection.connection_id LIMIT 20`);
       let count = 0;
-      for (const row of connections.rows) count += await interpretConnection(row.connection_id);
+      for (const row of connections.rows)
+        try {
+          count += await interpretConnection(row.connection_id);
+        } catch (error) {
+          failures.push(error);
+        }
+      if (failures.length) throw failures[0];
       return count;
     },
   };
@@ -451,7 +511,12 @@ async function interpretOrder(
             observation.provider_event_id,
             identity,
             JSON.stringify([
-              { identity, inventoryItemId: target.inventoryItemId, storageLocationId: target.storageLocationId },
+              {
+                identity,
+                inventoryItemId: target.inventoryItemId,
+                storageLocationId: target.storageLocationId,
+                listingId: target.listingId,
+              },
             ]),
           ],
         );
@@ -461,6 +526,7 @@ async function interpretOrder(
     const result = await recordMappedChannelSale(deps.channelSaleRecorder, {
       accountId,
       inventoryItemId: target.inventoryItemId,
+      ...(target.listingId === undefined ? {} : { listingId: target.listingId }),
       storageLocationId: target.storageLocationId,
       saleKey,
       requestedQuantity: line.quantity,

@@ -200,9 +200,27 @@ fn captured(data: Value) -> Result<Vec<String>, Stop> {
 }
 
 fn disputed(data: Value, row: Option<Value>) -> Result<Vec<String>, Stop> {
+    ended(data, row, [None, None])
+}
+
+/// The same, where the sellers' wallets say what each was debited and when.
+fn ended(
+    data: Value,
+    row: Option<Value>,
+    was: [Option<(i64, Value)>; 2],
+) -> Result<Vec<String>, Stop> {
     money(DISPUTED, with(disputed_fact(), data), |payment| {
         let source = Source::read(&payment, row.as_ref().and_then(Value::as_object))?;
-        let moves = payment.disputed(&source)?;
+        let Some(mut dispute) = payment.dispute(&source)? else {
+            return Ok(vec!["nothing".into()]);
+        };
+        if dispute.is_released {
+            let debits = was.map(|debit| debit.map(|(cents, at)| Moved { cents, at }));
+            let shares = dispute.shares.iter().zip(debits);
+            let back = shares.map(|(share, debit)| dispute.given_back(*share, debit));
+            dispute.shares = back.collect::<Result<_, _>>()?;
+        }
+        let moves = payment.disputed(&source.payouts, &dispute)?;
         Ok(moves.iter().map(said).collect())
     })
 }
@@ -290,7 +308,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x3e18_c66b_5a5a_8ee7,
+            0x046b_1792_b93b_0585,
         ),
         (
             RISK_TS,
@@ -795,7 +813,6 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (json!("won"), none(), none(), true),
         (json!("open"), json!("closed"), json!("won"), true),
         (none(), json!("Charge.Dispute.CLOSED"), json!("WON"), true),
-        (none(), json!("closed"), json!("warning_closed"), true),
         (json!("lost"), json!("closed"), json!("won"), false),
         (none(), json!("closed"), json!("lost"), false),
         (none(), none(), json!("won"), false),
@@ -824,6 +841,10 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (json!({ "currencyCode": "eur" }), Stop::Poison),
         (json!({ "providerDisputeId": 5 }), Stop::Poison),
         (json!({ "disputeMessage": 5 }), Stop::Poison),
+        (
+            json!({ "disputeMessage": 5, "disputeLifecycleState": "won" }),
+            Stop::Poison,
+        ),
         (json!({ "disputedAt": null }), Stop::Data),
     ] {
         assert_eq!(disputed(data.clone(), Some(stored())), Err(stop), "{data}");
@@ -836,6 +857,82 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
     assert_eq!(row.sql, sql::DISPUTED);
     let values = ["pay_1", "disputed", "needs_response", "fraudulent", AT, "7"];
     assert_eq!(row.values, values.map(s));
+}
+
+#[test]
+fn an_inquiry_takes_nothing_and_gives_back_only_what_was_taken() {
+    let told = |lifecycle: Value, status: &str, message: &str, was: [Option<i64>; 2]| {
+        let data = json!({
+            "disputeLifecycleState": lifecycle, "disputeStatus": status, "disputeMessage": message,
+        });
+        let was = was.map(|debit| debit.map(|cents| (cents, json!(AT))));
+        ended(data, Some(stored()), was)
+    };
+    let nothing = || Ok(vec!["nothing".to_owned()]);
+    let (created, updated, closed) = (
+        "charge.dispute.created",
+        "charge.dispute.updated",
+        "charge.dispute.closed",
+    );
+    for (lifecycle, status, message) in [
+        (json!(null), created, "warning_needs_response"),
+        (json!("open"), updated, " Warning_Under_Review"),
+        (json!("lost"), closed, "warning_closed"),
+        // It is read as it stands for its end, and without what surrounds it for its kind.
+        (json!(null), closed, " warning_closed"),
+    ] {
+        let told = told(lifecycle, status, message, [Some(620), Some(300)]);
+        assert_eq!(told, nothing(), "{message}");
+    }
+    // An open one is not worked out, so an amount nobody can read stops nothing.
+    let unread = json!({ "amount": null, "providerDisputeId": 5, "disputeMessage": "warning_" });
+    assert_eq!(disputed(unread, Some(stored())), nothing());
+    for (lifecycle, message) in [
+        (json!(null), "warning_closed"),
+        (json!("won"), "WARNING_x\n"),
+    ] {
+        let ended = |was| told(lifecycle.clone(), closed, message, was);
+        assert_eq!(ended([None, None]), Ok(vec![]));
+        let both = ended([Some(700), Some(301)]);
+        assert_eq!(both, Ok(taken([700, 301], true)));
+        let second = ended([None, Some(300)]);
+        assert_eq!(second, Ok(taken([0, 300], true)[2..].to_vec()));
+    }
+}
+
+#[test]
+fn a_release_gives_back_what_was_taken_and_not_its_share() {
+    let won = json!({ "disputeLifecycleState": "won" });
+    let told = |was| ended(won.clone(), Some(stored()), was);
+    // The time of a debit is not looked at for a real dispute.
+    for at in [json!(AT), json!("9999-12-31T00:00:00.000Z"), json!([])] {
+        let one = told([Some((100, at)), None]);
+        assert_eq!(one, Ok(taken([100, 300], true)));
+    }
+    let lost = json!({ "disputeLifecycleState": "lost" });
+    let kept = ended(lost, Some(stored()), [Some((100, json!(AT))), None]);
+    assert_eq!(kept, Ok(taken([620, 300], false)));
+}
+
+#[test]
+fn a_late_report_of_an_inquiry_does_not_end_its_dispute() {
+    let told = |debited: Value, reported: Value| {
+        let data = json!({
+            "disputeLifecycleState": "won", "disputeMessage": "warning_closed", "disputedAt": reported,
+        });
+        ended(data, Some(stored()), [Some((620, debited)), None])
+    };
+    let (before, at) = (json!("2026-11-30T23:59:59Z"), json!(AT));
+    let back = Ok(taken([620, 300], true)[..2].to_vec());
+    assert_eq!(told(before.clone(), at.clone()), back);
+    assert_eq!(told(at.clone(), at.clone()), back);
+    assert_eq!(told(json!("2026-12-01T02:00:00+02:00"), at.clone()), back);
+    assert_eq!(told(at.clone(), before.clone()), Ok(vec![]));
+    // Nothing is later than a time nobody can read. The posting then refuses to be without one.
+    assert_eq!(told(json!(null), at.clone()), back);
+    assert_eq!(told(at.clone(), json!(null)), Err(Stop::Data));
+    assert_eq!(told(json!("Dec 1, 2026"), at.clone()), Err(Stop::Time));
+    assert_eq!(told(at, json!(5)), Err(Stop::Time));
 }
 
 #[test]

@@ -324,11 +324,14 @@ describe("render platform Helm values", () => {
     }))
       expect(JSON.stringify(values), name).not.toContain(setting);
   });
-  it("lists who may give access to support photos on staging only, for that release", () => {
+  it.each([
+    ["staging", "production", buildPlatformHelmStagingValues],
+    ["production", "staging", buildPlatformHelmProductionValues],
+  ])("lists who may give access to support photos on %s, for that release only", (environment, another, build) => {
     const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
-    const raw = buildPlatformHelmStagingValues({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const raw = build({ repoRoot }).components["platform-api"].envOverrides[setting];
     const scope = {
-      environment: "staging",
+      environment,
       deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
       implementationSha: "a".repeat(40),
     };
@@ -338,13 +341,16 @@ describe("render platform Helm values", () => {
       adminUserIds: ["usr_platform_admin"],
     });
     const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
-    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: "production" })).toEqual(denied);
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: another })).toEqual(denied);
+  });
+
+  it("lists nobody who may give access to support photos by default or on a preview", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
     const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
     expect(componentEnvValue(values, setting)).toBe("");
-    for (const other of [buildPlatformHelmPreviewValues(), buildPlatformHelmProductionValues({ repoRoot })]) {
-      expect(other.global?.envOverrides?.[setting]).toBeUndefined();
-      expect(other.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
-    }
+    const preview = buildPlatformHelmPreviewValues();
+    expect(preview.global?.envOverrides?.[setting]).toBeUndefined();
+    expect(preview.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
   });
 
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
@@ -363,7 +369,10 @@ describe("render platform Helm values", () => {
     // Offer lifecycle producers are open on staging and production. Previews keep the closed default.
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_OFFER_LIFECYCLE_OPEN")).toBe("false");
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
-    expect(production.components["platform-api"].envOverrides).toEqual({ CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" });
+    expect(production.components["platform-api"].envOverrides).toEqual({
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: expect.any(String),
+    });
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
@@ -868,6 +877,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_APPLICATION_CLIENT_ID", secret: true, secretKey: "EBAY_SANDBOX_APP_ID" },
       { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
@@ -916,6 +926,8 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PRICING",
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        // For the notification dispatchers, `notice-facts` and `case-delivery`, which no worker lists yet.
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
@@ -977,6 +989,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
       { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
@@ -985,8 +998,9 @@ describe("render platform Helm values", () => {
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
       { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
-      // As in staging, caught-up groups rest on the host's idle check.
+      // As in staging, the host schedules its groups itself and lets caught-up ones rest.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
+      { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
       ...productionEbayEnv,
     ]);
     expect(productionApi.env).toEqual([
@@ -998,11 +1012,11 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_SCHEDULER")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
-    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
-    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
+    // Only staging tries the allocator setting on its worker.
     for (const env of [previewWorkerEnv, productionWorker.env])
-      expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
+      expect(env.some(({ name }) => name === "MALLOC_ARENA_MAX")).toBe(false);
     expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
@@ -1072,8 +1086,10 @@ describe("render platform Helm values", () => {
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
     const bound = env.filter(isBinding);
+    // Bound before any listed job or group uses it, so listing the dispatchers changes no binding.
+    const ahead = ["BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"];
     expect(bound.map(({ name }) => name).sort()).toEqual(
-      [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
+      [...new Set([...everywhere.map(({ name }) => name), ...required, ...ahead])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
@@ -1134,6 +1150,7 @@ describe("render platform Helm values", () => {
           ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
         })),
         { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+        { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
         { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",

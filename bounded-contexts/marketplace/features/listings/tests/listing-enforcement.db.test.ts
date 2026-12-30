@@ -22,7 +22,6 @@ import { createId } from "@chase-sets/primitives/typed-ids";
 import { createMarketplaceCommercialTermsResolver } from "../../../api";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceReportRuntime } from "../../reports/api/runtime";
-import { marketplaceReporterFingerprint } from "../../reports/api/reporter";
 import { getMutationResultCommandReceipt } from "@chase-sets/http/responses";
 import { createMarketplaceListingRuntime } from "../api/runtime";
 import {
@@ -530,22 +529,23 @@ async function seedActiveListing(listings: ListingRuntime, listingId: string, ac
   });
 }
 
-/** Submits distinct visitor reports until the production dispatcher removes the listing; returns the source report. */
+/** Submits distinct accounts' reports until the production dispatcher removes the listing; returns the source report. */
 async function reportToThreshold(reports: ReturnType<typeof createMarketplaceReportRuntime>, listingId: string) {
   for (let index = 1; ; index += 1) {
+    const reporterAccountId = `acc_reporter_${index}`;
     const result = await reports.reportListing(
       {
         attemptId: `enforcement_report_attempt_${index.toString().padStart(4, "0")}`,
         listingId,
-        reporterKind: "visitor",
-        reporterKey: `anon_${listingId}_${index}`,
-        reporterAccountId: null,
-        reporterUserId: null,
+        reporterKind: "account",
+        reporterKey: reporterAccountId,
+        reporterAccountId,
+        reporterUserId: `usr_reporter_${index}`,
         reason: "counterfeit-concern",
         details: null,
         sourceRoutePath: `/listings/${listingId}`,
       },
-      contextFor(marketplaceReporterFingerprint("visitor", `anon_${listingId}_${index}`)),
+      contextFor(reporterAccountId),
     );
     expect(getMutationResultCommandReceipt(result)?.commitEventIds).toHaveLength(1);
     if (result.autoUnlisted) {

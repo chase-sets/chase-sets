@@ -20,6 +20,11 @@ const MAX_COMMIT_ATTEMPTS = 4;
 
 export type AccountSupportHold = SettlementSupportHoldRow & Readonly<{ releasable: boolean }>;
 
+/** Identity's answer to which accounts a person belongs to, whichever one they are signed in to. */
+export type OperatorAccountsPort = Readonly<{
+  listAccountIdsForUser: (userId: string) => Promise<readonly string[]>;
+}>;
+
 export type ReleaseSupportHoldInput = Readonly<{
   accountId: string;
   supportRequestId: string;
@@ -29,7 +34,10 @@ export type ReleaseSupportHoldInput = Readonly<{
 
 export type ReleaseSupportHoldResult =
   | Readonly<{ outcome: "released" | "already-released"; support_request_id: string; hold_version: number }>
-  | Readonly<{ outcome: "refused"; reason: "not-found" | "own-sale" | "stale" | "not-held" | "in-progress" }>;
+  | Readonly<{
+      outcome: "refused";
+      reason: "not-found" | "own-sale" | "accounts-unread" | "stale" | "not-held" | "in-progress";
+    }>;
 
 function standing(hold: SettlementSupportHoldRow) {
   return { flowType: hold.flow_type, status: hold.status, active: hold.active };
@@ -40,7 +48,18 @@ function isConcurrencyConflict(error: unknown): boolean {
 }
 
 /** An operator's view of what holds an account's sales, and the audited release of one hold. */
-export function createSupportHoldOperatorReleaseRuntime(deps: Readonly<{ eventStore: EventStore; db: PgQueryable }>) {
+export function createSupportHoldOperatorReleaseRuntime(
+  deps: Readonly<{ eventStore: EventStore; db: PgQueryable; operatorAccounts?: OperatorAccountsPort }>,
+) {
+  /**
+   * The operator's accounts, or null when they cannot be told. The port throws while it can miss one of
+   * them. The account they are signed in to is always one, so an answer without it is not complete either.
+   */
+  async function accountsOf({ performedByUserId, forAccountId }: EventStoreContext["audit"]) {
+    const accounts = await deps.operatorAccounts?.listAccountIdsForUser(performedByUserId).catch(() => null);
+    return accounts?.includes(forAccountId) ? accounts : null;
+  }
+
   const { commandHandler } = createAggregateCommandHandler<
     SupportHoldOperatorReleaseState,
     ReleaseSupportHoldCommand,
@@ -69,7 +88,11 @@ export function createSupportHoldOperatorReleaseRuntime(deps: Readonly<{ eventSt
       const reason = normalizeSupportHoldReleaseReason(input.reason);
       const hold = await getSupportHold(deps.db, input.supportRequestId);
       if (!hold || hold.seller_account_id !== input.accountId) return { outcome: "refused", reason: "not-found" };
-      if ([hold.seller_account_id, hold.buyer_account_id].includes(context.audit.forAccountId))
+      const parties = [hold.seller_account_id, hold.buyer_account_id];
+      if (parties.includes(context.audit.forAccountId)) return { outcome: "refused", reason: "own-sale" };
+      const operatorAccounts = await accountsOf(context.audit);
+      if (!operatorAccounts) return { outcome: "refused", reason: "accounts-unread" };
+      if (operatorAccounts.some((account) => parties.includes(account)))
         return { outcome: "refused", reason: "own-sale" };
       if (hold.hold_version !== input.holdVersion) return { outcome: "refused", reason: "stale" };
       const refusal = operatorReleaseRefusal(standing(hold));

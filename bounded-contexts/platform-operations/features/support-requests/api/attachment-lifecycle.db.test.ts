@@ -403,6 +403,8 @@ describeDb("Support evidence cleanup claims on real PostgreSQL (AC-E1, AC-E2, AC
           streamId: attachmentOperationStreamId(streamOwner),
           supportRequestId: streamOwner.supportRequestId,
           operationId: streamOwner.operationId,
+          sweep_at: later(0).toISOString(),
+          sweep_id: streamOwner.operationId,
         },
       ],
     });
@@ -547,8 +549,16 @@ describeDb("Support evidence cleanup claims on real PostgreSQL (AC-E1, AC-E2, AC
           streamId: unreadableStream,
           supportRequestId: unreadable.supportRequestId,
           operationId: unreadable.operationId,
+          sweep_at: later(0).toISOString(),
+          sweep_id: unreadable.operationId,
         },
-        { streamId: operationStream, supportRequestId: owner.supportRequestId, operationId: owner.operationId },
+        {
+          streamId: operationStream,
+          supportRequestId: owner.supportRequestId,
+          operationId: owner.operationId,
+          sweep_at: later(0).toISOString(),
+          sweep_id: owner.operationId,
+        },
       ],
     });
 

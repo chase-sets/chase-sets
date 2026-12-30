@@ -74,7 +74,7 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "async function ensureCreateBatchHeader",
             "function assertMatchingCreateJob",
-            0x062c_bf7c_64aa_945d,
+            0x06ad_f0ee_53bc_05b4,
         ),
         (
             RUNTIME,
@@ -86,13 +86,13 @@ fn the_rules_are_the_incumbent_text() {
             RUNTIME,
             "processNextImportBatchJob: async (input) => {",
             "getImportBatchWorkUnitSummary",
-            0xf869_a4e8_1fdc_0b7f,
+            0xd275_2160_b632_4a75,
         ),
         (
             RUNTIME,
             "async function processNextCreateBatchWorkUnit",
             "class InventoryImportBatchClaimLostError",
-            0x4f18_b19b_5c28_78cd,
+            0xc08a_012a_f72c_3b0c,
         ),
         (
             RUNTIME,

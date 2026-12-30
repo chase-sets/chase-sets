@@ -132,27 +132,43 @@ describe("issue-7169 C5 draft handoff", () => {
     expect(update?.values[3]).toBe("inventory-draft-unavailable:consumer-unbound");
   });
 
-  it("fails closed at the eighth transient attempt", async () => {
-    const seven = dbForDelivery(7);
-    const transient = {
+  /** The outcome of the given attempt when Marketplace answers with this error, and the wait before the next one. */
+  async function refusedAt(attempts: number, error: unknown) {
+    const { db, calls } = dbForDelivery(attempts);
+    const result = await processNextInventoryDraftListingDelivery(db, {
       accept: vi.fn(async () => {
-        throw { code: "inventory-draft-unavailable", diagnostic: "consumer-unbound" };
+        throw error;
       }),
-    };
-    expect(await processNextInventoryDraftListingDelivery(seven.db, transient)).toMatchObject({
-      outcome: "requeued",
-      attempts: 7,
     });
-    const sevenUpdate = seven.calls.find((call) => call.sql.includes("SET state = CASE"));
-    expect(sevenUpdate?.values[2]).toBe(false);
+    const update = calls.find((call) => call.sql.includes("SET state = CASE"));
+    expect(update?.values[2]).toBe(result.outcome === "failed");
+    return { outcome: result.outcome, waitMs: Number(update?.values[4]) };
+  }
 
-    const eight = dbForDelivery(8);
-    expect(await processNextInventoryDraftListingDelivery(eight.db, transient)).toMatchObject({
-      outcome: "failed",
-      attempts: 8,
-      code: "inventory-draft-unavailable:consumer-unbound",
-    });
-    const eightUpdate = eight.calls.find((call) => call.sql.includes("SET state = CASE"));
-    expect(eightUpdate?.values[2]).toBe(true);
+  it.each([
+    ["is not running", { code: "inventory-draft-unavailable", diagnostic: "consumer-unbound" }],
+    ["is not ready", { code: "inventory-draft-unavailable", diagnostic: "receipt-ledger-not-ready" }],
+    ["fails", { code: "inventory-draft-unavailable", diagnostic: "unexpected-failure" }],
+    ["can't be reached", new Error("connection refused")],
+  ])("keeps trying for days while Marketplace %s", async (_name, error) => {
+    let waitedMs = 0;
+    for (let attempt = 1; attempt < 84; attempt += 1) {
+      const refused = await refusedAt(attempt, error);
+      expect(refused.outcome).toBe("requeued");
+      expect(refused.waitMs).toBeLessThanOrEqual(60 * 60 * 1_000);
+      waitedMs += refused.waitMs;
+    }
+    expect(waitedMs).toBeGreaterThan(3 * 24 * 60 * 60 * 1_000);
+    expect((await refusedAt(84, error)).outcome).toBe("failed");
+  });
+
+  it("stops at the eighth attempt when Marketplace rejects the listing", async () => {
+    const rejected = { code: "inventory-draft-unavailable", diagnostic: "listing-rejected" };
+    expect((await refusedAt(7, rejected)).outcome).toBe("requeued");
+    expect((await refusedAt(8, rejected)).outcome).toBe("failed");
+  });
+
+  it("stops at once when the message contradicts what Marketplace has", async () => {
+    expect((await refusedAt(1, { code: "inventory-draft-conflict" })).outcome).toBe("failed");
   });
 });

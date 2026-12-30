@@ -1,15 +1,17 @@
 //! Inventory's side of an import's draft listings: one committed row's message
 //! handed to Marketplace, and what came of it recorded. It is
 //! `processNextInventoryDraftListingDelivery`. See the README for what differs.
-use serde_json::Value;
+use serde_json::{Value, json};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-/// How often a message is delivered before it is given up.
-const ATTEMPTS: i32 = 8;
+/// How often a message is delivered that Marketplace read and will not list.
+const ATTEMPTS_WHEN_REJECTED: i32 = 8;
+/// How often any other is: for about three days, hourly after the first hour.
+const ATTEMPTS_WHEN_UNAVAILABLE: i32 = 84;
 const LONGEST_WAIT_MS: i64 = 60 * 60 * 1000;
 
 /// Why Marketplace did not accept a message.
@@ -76,7 +78,12 @@ impl Delivered {
 
 /// How a message that was refused at its `attempts`th delivery ends.
 fn refused(attempts: i32, refusal: Refusal) -> Outcome {
-    if refusal.permanent || attempts >= ATTEMPTS {
+    let most = match refusal.code.split_once(':') {
+        _ if refusal.permanent => 1,
+        Some((_, "listing-rejected")) => ATTEMPTS_WHEN_REJECTED,
+        _ => ATTEMPTS_WHEN_UNAVAILABLE,
+    };
+    if attempts >= most {
         Outcome::Failed(refusal.code)
     } else {
         Outcome::Requeued(refusal.code)
@@ -91,11 +98,46 @@ fn wait_ms(attempts: i32) -> i64 {
     (1000_i64 << doubled).min(LONGEST_WAIT_MS)
 }
 
-/// `resolveInventoryItemGradedCard`, from the first event of the item's stream:
-/// the card the item was recorded with, null for one without. `None` when that
-/// event is not the item's creation in this account.
-fn recorded(kind: &str, data: &Value, item: &str, account: &str) -> Option<Value> {
-    let is = |name: &str, id: &str| data.get(name).and_then(Value::as_str) == Some(id);
-    (kind == "inventory.item.created" && is("itemId", item) && is("accountId", account))
-        .then(|| data.get("gradedCard").cloned().unwrap_or_default())
+/// One event of an item's stream: its version, its type and its payload.
+type Event = (i64, String, Value);
+
+/// `resolveInventoryItemGradedCard`: what the item's whole stream says of it, under
+/// the incumbent's names, with the version it was read at. `None` for an item this
+/// account does not have, and for a history that has a gap or cannot be read.
+fn recorded(history: &[Event], item: &str, account: &str) -> Option<Value> {
+    let mut created: Option<&Value> = None;
+    let mut total = 0.0;
+    for ((version, kind, data), due) in history.iter().zip(1..) {
+        if *version != due {
+            return None;
+        }
+        match kind.as_str() {
+            "inventory.item.created" => {
+                created = Some(data);
+                total = data.get("totalQuantity")?.as_f64()?;
+            }
+            // Nothing comes before an item's creation.
+            _ if created.is_none() => return None,
+            "inventory.item.adjusted" => total += data.get("quantityDelta")?.as_f64()?,
+            "inventory.item.offline-sale-recorded" | "inventory.item.stock-authority-claimed" => {}
+            _ => return None,
+        }
+    }
+    let created = created?;
+    let text = |name: &str| created.get(name).and_then(Value::as_str);
+    if text("itemId") != Some(item) || text("accountId") != Some(account) {
+        return None;
+    }
+    let known = |name: &str| created.get(name).cloned().unwrap_or_default();
+    let whole = total.fract() == 0.0 && total.abs() <= f64::from(i32::MAX);
+    Some(json!({
+        "gradedCard": known("gradedCard"),
+        "catalogItemId": text("catalogItemId")?,
+        "productId": text("productId")?,
+        "storageLocationId": text("storageLocationId")?,
+        "totalQuantity": whole.then_some(total as i64)?,
+        "acquisitionCostAmount": known("acquisitionCostAmount"),
+        "acquisitionCostCurrencyCode": known("acquisitionCostCurrencyCode"),
+        "streamVersion": history.last()?.0,
+    }))
 }

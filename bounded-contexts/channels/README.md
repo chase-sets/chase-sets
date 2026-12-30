@@ -65,7 +65,28 @@ keeps it closed for ten seconds or longer. The connector's request budget spaces
 requests to each TCGplayer host either way. Every five minutes one order read
 lists only the orders waiting to ship, and their details are read before the
 rest, so a sale waits for neither a long first import nor the hourly pass. A
-connector that does not say `newOrders` keeps listing every order. TCGplayer lists
+connector that does not say `newOrders` keeps listing every order. While automatic
+sales are on, no upload raises a quantity while that list is due, an order on it is
+unread or its sale is being recorded, because an upload adds to what TCGplayer shows
+and would put a copy sold there back on sale. Meanwhile order reads take turns with
+lower quantities and prices, and delists never wait. An order read that TCGplayer
+refuses waits five minutes and a sale still unrecorded after ten minutes ends this
+wait. An upload claimed during it is refused when what it reads on TCGplayer would
+make it a raise.
+
+After it, raises can still be held. An automatic upload raises what TCGplayer
+shows only while automatic sales are on, the orders waiting to ship were read, and
+every sale found was recorded. A list counts as read for the connector that can list
+those orders itself, until it is due again, and until automatic sales are turned on
+anew. A sale that is not recorded holds the listings of its
+own SKUs, or every listing when one of its lines names no SKU. Until then a listing
+whose price changed too is sent its new price at the quantity TCGplayer shows, and
+its raise waits. No time limit ends this: the raise goes out at a later claim, once
+nothing holds it. The seller reads why on the sync page. A file the seller uploads
+themselves is not checked. The rules are in
+`tcgplayer-orders/read-model/raise-hold.ts` and `outbound-sync/api/held-raises.ts`.
+
+TCGplayer lists
 three months of orders. One that sold here, left that list and was not cancelled,
 delivered or completed is read by its number once a day, at most 25 in a pass,
 until 120 days after its sale. While automatic
@@ -373,7 +394,11 @@ work. Backdated sales and cancellations stay open until the seller answers them.
 The connection page lists each open order with its items and the reason. The seller
 answers per order: `handled` leaves its stock to them, and `record` records a sale
 made while stock was being read. An answered issue does not open again, and an
-order being interpreted takes no answer.
+order being interpreted takes no answer. An order whose interpretation fails, for
+example because its sale could not be recorded, goes behind the connection's other
+orders and is tried again on a later pass, with that order's later observations
+waiting behind it. One place in five of a pass is kept for these. The pass still fails, and a warning names the connection and the
+provider event. After five failures the rest wait for the next pass.
 
 Fulfillment observations use `channel-order-fulfillment-observation/v1` on the
 same connector owner-reader and 90-day payload sweep. The interpreter reuses

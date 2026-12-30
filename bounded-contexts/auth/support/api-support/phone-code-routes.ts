@@ -63,7 +63,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
     if (!phone) {
       return c.json(missingPhoneResponse(), 400);
     }
-    const rateLimitResponse = phoneCodeRequestRateLimits.check(c.req.raw, `phone:${phone}`);
+    const rateLimitResponse = await phoneCodeRequestRateLimits.check(services.db, c.req.raw, `phone:${phone}`);
     if (rateLimitResponse) {
       return rateLimitResponse;
     }
@@ -118,7 +118,7 @@ export function registerPhoneCodeRoutes(app: AuthApiApp, services: AuthServices)
       if (!phone) return c.json(missingPhoneResponse(), 400);
       return c.json({ error: t("auth.support.apiSupport.phoneCodeRoutes.phone.and.code.are.required") }, 400);
     }
-    const rateLimitResponse = phoneCodeConsumeRateLimits.check(c.req.raw, `phone:${phone}`);
+    const rateLimitResponse = await phoneCodeConsumeRateLimits.check(services.db, c.req.raw, `phone:${phone}`);
     if (rateLimitResponse) {
       return rateLimitResponse;
     }

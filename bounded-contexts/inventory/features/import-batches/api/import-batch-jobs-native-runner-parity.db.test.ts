@@ -871,6 +871,26 @@ async function cutover(jobs: Jobs) {
   await compared("o-refused-row", [live("5001", "2"), live("5999", "0")]);
   await compared("o-same-second", [live("5001", "2")], "2026-12-20T10:00:00.900Z");
   await compared("o-too-early", [live("5001", "2")], "2026-12-20T09:59:59.000Z");
+  // Its rows had ended, but nobody told the job.
+  for (const [tag, quantity] of [
+    ["o-untold", "2"],
+    ["o-untold-another-quantity", "3"],
+  ] as const) {
+    await awaits();
+    const untold = await ask([live("5001", quantity), live("5003", "0")]);
+    await both(tag);
+    await onBoth(
+      "UPDATE inventory_switch_cutover_baselines SET status='awaiting-shadow',shadow_batch_id=NULL,shadow_verified_at=NULL,drift=NULL",
+    );
+    await onBoth(
+      "UPDATE inventory_import_batch_jobs SET status='queued',completed_at=NULL,result=NULL,next_eligible_at=created_at WHERE job_id=$1",
+      [untold.job],
+    );
+    await onBoth("DELETE FROM inventory_import_batch_job_events WHERE job_id=$1", [untold.job]);
+    await both(`${tag}-again`);
+    note(`${tag}-says`, await state(native, untold), await batchState(native, untold), await baseline());
+    await gone();
+  }
   // A SKU of two names, and two SKUs of one item.
   await sku("map_o_2", "5002", "cat_card", near);
   await sku("map_o_3", "5003", "cat_sealed");
@@ -1075,6 +1095,12 @@ const RECEIPTS: string[] = [
   "o-same-second-says=completed completed 1/1 attempt 0 Import validation completed. | expired 1 1 0 0 | active no drift",
   "o-too-early=ran 1 1 1 0 | processed 1",
   "o-too-early-says=completed completed 1/1 attempt 0 Import validation completed. | expired 1 1 0 0 | awaiting-shadow no drift",
+  "o-untold=ran 2 2 2 0 | processed 2",
+  "o-untold-again=ran 1 1 1 0 | processed 1",
+  "o-untold-says=completed completed 2/2 attempt 1 Import validation completed. | expired 2 2 0 0 | active no drift",
+  "o-untold-another-quantity=ran 2 2 2 0 | processed 2",
+  "o-untold-another-quantity-again=ran 1 1 1 0 | processed 1",
+  "o-untold-another-quantity-says=completed completed 2/2 attempt 1 Import validation completed. | expired 2 2 0 0 | awaiting-shadow 1 quantity 5001 2 3",
   "o-ambiguous=ran 3 3 3 0 | processed 3",
   "o-ambiguous-says=completed completed 3/3 attempt 0 Import validation completed. | expired 3 3 0 0 | awaiting-shadow 1 ambiguous 5002, 1 ambiguous 5003",
   "o-ambiguous-none=ran 2 2 2 0 | processed 2",
