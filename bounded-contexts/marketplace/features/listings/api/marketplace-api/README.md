@@ -293,8 +293,8 @@ in Inventory.
     between. The seller has to have seen the fee. For an offer that follows a policy the fingerprint of the fee also
     names the versions of the offer and of the listing.
 25. An accepted offer is a binding sale, so its order takes its place and its units in Ordering first, and with it
-    those the rest of its batch would take. Where another change came before the acceptance they are given back.
-    Where nobody can say whether it was stored they run out after 15 minutes, or the order takes them.
+    those the rest of its batch would take. Where the acceptance is refused because another change came before it
+    they are given back. In any other case the order takes them, or they run out after 15 minutes.
 26. An offer this seller has accepted for this listing already is told as accepted, whatever name the request has.
 
 ## Settings
@@ -520,7 +520,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 38. An order without a place is 409 `listing_quantity_reached` or `seller_order_capacity_reached`, with the numbers.
     Where Ordering cannot be asked it is 503 `offer_order_admission_unavailable`. Nothing is stored for any of them.
 39. A batch is named by a text of 1 to 512 characters and has 1 to 100 offers. An acceptance under another one is
-    not stored and takes no place. A size that is no positive whole number is 400 `validation_failed`.
+    500, is not stored and takes no place. A size that is no positive whole number is 400 `validation_failed`.
 
 ## Proof
 
