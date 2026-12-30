@@ -1243,6 +1243,16 @@ mod sql {
     }
 
     #[test]
+    fn a_purchase_that_asks_the_carrier_waits_for_the_others() {
+        use crate::postgres::purchases::{asks, carrier_last};
+        let open = vec!["ambiguous", "reserved", "invoking", "provider-succeeded"];
+        assert_eq!(
+            carrier_last(open, |status| asks(status)),
+            ["reserved", "provider-succeeded", "ambiguous", "invoking"]
+        );
+    }
+
+    #[test]
     fn the_words_and_limits_are_the_incumbent_s() {
         let postage = include_str!("../../../../channel-fulfillment/api/postage.ts");
         assert!(postage.contains(&format!("closedReason: \"{REJECTED}\",")));

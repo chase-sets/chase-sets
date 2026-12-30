@@ -646,6 +646,8 @@ it.skipIf(!config)(
         since?: number;
         /** Whether its price is still held, which it is unless this says no. */
         held?: false;
+        /** What else the wallet has. */
+        more?: readonly WalletFact[];
       }>;
       const digest = (text: string) => createHash("sha256").update(text).digest("hex");
       /** A purchase no request finished, as its seller confirmed it. */
@@ -684,7 +686,7 @@ it.skipIf(!config)(
           claimed,
           made,
         );
-        await wallet(id, funds(id));
+        await wallet(id, funds(id), ...(of.more ?? []));
         for (const { db, wallets } of sides) {
           await db.query(
             `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions VALUES ($1,'tnt_test',$2,'resolved','fixture',now())`,
@@ -1049,6 +1051,14 @@ it.skipIf(!config)(
         await purchase("unheld", bought, { ...labelled("unheld"), minutes: 89, held: false });
         await purchase("priced", bought, { ...labelled("priced", { postageAmountCents: null }), minutes: 88 });
         await purchase("parts", bought, { ...labelled("parts"), minutes: 87, confirmed: "parts" });
+        // One was charged before its purchase could be closed, and one is held from money added by card too.
+        await purchase("charged", bought, {
+          ...labelled("charged"),
+          minutes: 87,
+          held: false,
+          more: [charge("charged")],
+        });
+        await purchase("added", bought, { ...labelled("added"), minutes: 86, more: [added("added", "3.00")] });
         const others = [{ recordId: "cfr_more", externalOrderReference: "#more", version: 1 }];
         await purchase("packed", bought, { ...labelled("packed"), minutes: 86, parcel: { others } });
         await purchase("returned2", bought, { ...labelled("returned2"), minutes: 85, returns: true });
@@ -1139,16 +1149,21 @@ it.skipIf(!config)(
         // Without the wallets nothing is charged or closed, and the next pass finishes it.
         await purchase("owing", bought, { ...labelled("owing"), minutes: 90 });
         await purchase("freed", "reserved", { row: gone, minutes: 89 });
+        // A label that is given back is asked back all the same.
+        await purchase("unsure", "ambiguous", { minutes: 91, request: { insuranceAmount: "50.00" } });
+        easypost.says({
+          "GET shp_unsure": [sold("unsure"), refund("unsure", null)],
+          "POST shp_unsure/refund": [refund("unsure", "submitted")],
+        });
         for (const { wallets } of sides) await wallets.query("ALTER TABLE event_store_events RENAME TO gone");
         await comeDue();
-        note(
-          "s-no-wallets",
-          await probe("production", intervalMs, true, "purchases"),
-          await incumbent("production", theirs, "purchases"),
-        );
+        const unpaidFor = await probe("production", intervalMs, true, "purchases");
+        const asked = easypost.asked().join(", ");
+        note("s-no-wallets", unpaidFor, await incumbent("production", theirs, "purchases"), asked);
+        expect(easypost.asked().join(", ")).toBe(asked);
         for (const { wallets } of sides) await wallets.query("ALTER TABLE gone RENAME TO event_store_events");
         await parity();
-        await rest(60, "owing", "freed");
+        await rest(60, "owing", "freed", "unsure");
         await finishes("s-paid");
 
         // A claim that lapsed while the carrier answered records nothing.

@@ -6,10 +6,10 @@
     "examples/fulfillment_postage_operation_runner_parity.rs": "e80b964ed00d470826967a5794f966bffab74b49bb9699349aa95431876d16a1",
     "src/lib.rs": "3cc165405a55f3c43bf9ae3ead5d5fcbfac7934dadc69e2a959bd1d9e3ff57fd",
     "src/postgres.rs": "3a4050dc855c5ecc0b65e1bec5b07d009f65856ee9226b00412c7f5e556ab658",
-    "src/postgres/purchases.rs": "72b01f639e35e65c7a171a5f7f92ce0ec04a7172f6cbe4ec6c914351ff0daa34",
+    "src/postgres/purchases.rs": "1db048577f77725b4872dbcf9bd40f013bdf05bda4c13597e375190933b96af0",
     "src/postgres/shipments.rs": "4e746dd951b298c63697d845a2b3936d0cbe5869e69fffcf6f97fb16df523e83",
     "src/purchase.rs": "69614e019b47d628a6cfe9d94508d9fce4a51ccf39d0cc8fc68e35aad55bf516",
     "src/shipment.rs": "8c14684f0689d13617850a666ca32530f2589436d2ba417224dc40e092149e22",
-    "src/tests.rs": "ce5160acc18ca4b5f6f1aa2c6f91e6d34900f4e3994450f998eaf903b08ffce2"
+    "src/tests.rs": "fb16797a37b40f91c32df87a652872ef55d6c414c92dfffc458b6c4a8077d04f"
   }
 }

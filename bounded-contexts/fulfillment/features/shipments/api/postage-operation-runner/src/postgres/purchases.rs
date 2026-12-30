@@ -166,7 +166,8 @@ pub async fn run_label_purchases(
         let mut done = Tally::of(labels.len() + returns.len());
         let mut told = Vec::new();
         let mut confirmations = HashMap::new();
-        for found in alternately(labels, returns) {
+        let open = carrier_last(alternately(labels, returns), |found| asks(&found.status));
+        for found in open {
             if steps.elapsed() >= STARTING {
                 break;
             }
@@ -205,6 +206,18 @@ pub(crate) fn alternately<T>(first: Vec<T>, second: Vec<T>) -> Vec<T> {
         }
         all.extend(one.into_iter().chain(other));
     }
+}
+
+/// The others first, so that a carrier that does not answer keeps none of them waiting.
+pub(crate) fn carrier_last<T>(all: Vec<T>, asks: impl Fn(&T) -> bool) -> Vec<T> {
+    let (asking, mut first): (Vec<T>, Vec<T>) = all.into_iter().partition(asks);
+    first.extend(asking);
+    first
+}
+
+/// Whether only the carrier knows what became of a purchase that stands so.
+pub(crate) fn asks(status: &str) -> bool {
+    matches!(status, INVOKING | AMBIGUOUS)
 }
 
 /// A purchase that is not finished.

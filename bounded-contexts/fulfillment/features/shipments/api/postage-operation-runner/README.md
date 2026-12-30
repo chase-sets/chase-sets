@@ -75,13 +75,19 @@ With a test key no wallet is read or written: its purchases never held anything.
 
 It differs from the incumbent:
 
-- Purchases are followed one at a time, an order's own and a return label in turn. The
-  incumbent follows four at once.
+- Purchases are followed one at a time, an order's own and a return label in turn. Those the
+  carrier has to be asked about come last, so one that does not answer keeps no charge or
+  return waiting. The incumbent follows four at once, in the order they were last touched.
 - A pass starts no purchase after its first ten seconds, and does not ask for the refund of a
   label it gave back later than that. The label void job asks then.
 - A stored request, confirmation or label that lacks something the incumbent always writes is
-  left before the wallet or the carrier is asked. The incumbent may fail later, with the same
-  result.
+  left before the wallet or the carrier is asked. The incumbent may fail later. It takes a
+  package that does not say what kind of mailpiece it is for a letter and finishes it; every
+  confirmation has said so since the first.
+- A commit in Fulfillment's database that is not confirmed ends the pass, and the purchases
+  after it wait for the next. The incumbent goes on with them.
+- The void of a label given back is always a new one. The incumbent would take one the
+  purchase already had; only a label that was charged gets one otherwise.
 
 A pass names each purchase it could not finish, by operation and a short code. Beside those of
 the label voids there are `confirmation-unreadable`, `confirmation-incomplete`,
