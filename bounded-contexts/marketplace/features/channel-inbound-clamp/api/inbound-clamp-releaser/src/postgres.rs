@@ -1,8 +1,8 @@
 //! One transaction for each listing the run still holds.
-use crate::{Act, DARK, Receipt, Run, last};
+use crate::{Act, DARK, Pause, Receipt, Run, last};
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
-    listing::{self, COMMITTED, Listing, REGISTERED, STREAM, Status},
+    listing::{self, COMMITTED, Listing, PAUSED, REGISTERED, SOLD, STREAM, Status},
     postgres::{CREATED, SUPPLY, evidence, published, refreshed},
 };
 use chase_sets_projection_runner::{
@@ -57,6 +57,19 @@ pub(crate) const RELEASED: &str = "UPDATE marketplace_channel_inbound_clamps
         SET state='released', paused_stream_version=NULL, updated_at=now()
       WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4
         AND state='engaged' AND paused_stream_version=$5";
+/// Whether any other run holds a sold-out listing.
+pub(crate) const OTHERS: &str = "SELECT 1 FROM marketplace_channel_inbound_clamps
+        WHERE account_id=$1 AND listing_id=$2 AND state IN ('pending','engaged')
+          AND NOT (connection_id=$3 AND run_id=$4)
+        LIMIT 1";
+pub(crate) const LET_GO: &str = "UPDATE marketplace_channel_inbound_clamps
+        SET state='released', paused_stream_version=NULL, updated_at=now()
+      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4 AND state IN ('pending','engaged')";
+/// `followPause`
+pub(crate) const FOLLOWED: &str = "UPDATE marketplace_channel_inbound_clamps
+        SET paused_stream_version=$4, updated_at=now()
+      WHERE account_id=$1 AND listing_id=$2 AND state='engaged'
+        AND paused_stream_version>=$3 AND paused_stream_version<$4";
 /// What the run still holds, one of the two counts the incumbent takes at the end.
 const HELD: &str = "SELECT count(*) FROM marketplace_channel_inbound_clamps
       WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND state IN ('pending','engaged')";
@@ -170,17 +183,33 @@ async fn put_back(
     let id = clamp.listing.as_str();
     let stream = format!("{STREAM}{id}");
     let history = handler.target_stream(&stream).await?;
-    let paused = match clamp.paused {
+    let pause = run.pause(&history, id);
+    // A history that cannot be read is settled at the version the run recorded.
+    let known = pause.as_ref().copied().unwrap_or_default();
+    if let Some(pause) = known.filter(|pause| pause.sold_out) {
+        return let_go(handler, context, run, id, &stream, pause).await;
+    }
+    let recorded = match clamp.paused {
         Some(paused) => paused,
         None => match settle_pending(handler, run, clamp, &stream, &history).await? {
             Some(paused) => paused,
             None => return Ok(()),
         },
     };
+    let mut paused = recorded;
+    if let Some((pause, since)) = known.and_then(|pause| pause.since.map(|since| (pause, since))) {
+        // Every run that holds the pause holds it at the listing's version.
+        let values: [&(dyn ToSql + Sync); 4] = [&run.account, &id, &since, &pause.version];
+        execute(handler, FOLLOWED, &values).await?;
+        if pause.stands_from(recorded) {
+            paused = pause.version;
+        }
+    }
     let values: [&(dyn ToSql + Sync); 4] = [&run.account, &id, &run.connection, &run.id];
     if !rows(handler, OWNER, &values).await?.is_empty() {
         // Another run holds it too, and puts it back when that one ends.
-        let held = run.holds(&history, id, paused).map_err(stopped)?;
+        let held = pause.map_err(stopped)?;
+        let held = held.is_some_and(|pause| pause.stands_from(paused));
         let left = if held { RELEASED } else { RECOVERY };
         return mark(handler, left, run, id, paused).await;
     }
@@ -249,8 +278,35 @@ async fn put_back(
     mark(handler, RELEASED, run, id, paused).await
 }
 
+/// `releaseSoldOut`: a sold-out listing has nothing to put back on sale, so the run lets
+/// it go. The last run also ends the pause, and the listing goes on sale when it has units
+/// again unless something else keeps it off.
+async fn let_go(
+    handler: &mut Handler<'_>,
+    context: &Context,
+    run: &Run<'_>,
+    listing: &str,
+    stream: &str,
+    pause: Pause,
+) -> Result<(), Error> {
+    if pause.since.is_some() {
+        let values: [&(dyn ToSql + Sync); 4] = [&run.account, &listing, &run.connection, &run.id];
+        if rows(handler, OTHERS, &values).await?.is_empty() {
+            let ended = Decided {
+                kind: PAUSED,
+                payload: json!({ "reason": SOLD }),
+            };
+            handler
+                .append(context, stream, pause.version, &[ended])
+                .await?;
+        }
+    }
+    let values: [&(dyn ToSql + Sync); 4] = [&run.account, &run.connection, &run.id, &listing];
+    execute(handler, LET_GO, &values).await.map(|_| ())
+}
+
 /// `settlePending`: the version a pause that was never confirmed took, when it
-/// landed as the run's own. Otherwise there is nothing to put back.
+/// landed as the run's own and still stands. Otherwise there is nothing to put back.
 async fn settle_pending(
     handler: &Handler<'_>,
     run: &Run<'_>,
@@ -264,7 +320,7 @@ async fn settle_pending(
         // Another writer's dark pause looks the same; only its receipt proves this one.
         let attempt = run.attempt(Act::Pause, id, observed);
         let stamped = handler.stamped(stream, history, &attempt.prefix).await?;
-        if attempt.is_last(history) && attempt.receipt(&stamped) == Receipt::Kept {
+        if attempt.made(history, paused) && attempt.receipt(&stamped) == Receipt::Kept {
             let values: [&(dyn ToSql + Sync); 6] = [
                 &run.account,
                 &run.connection,
