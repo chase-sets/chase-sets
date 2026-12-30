@@ -1,0 +1,16 @@
+[package]
+name = "chase-sets-product-selection"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../native-api-mounts" }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

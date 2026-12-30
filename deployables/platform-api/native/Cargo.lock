@@ -633,6 +633,7 @@ dependencies = [
  "chase-sets-event-store",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
+ "chase-sets-product-selection",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",
@@ -1118,6 +1119,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "chase-sets-product-selection"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "serde_json",
 ]
 
 [[package]]

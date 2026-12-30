@@ -1,0 +1,10 @@
+{
+  "dir": "infrastructure/bounded-context-runtime/native-product-selection",
+  "holds": "Tells which product a choice of options names, from a schema its caller loaded. It opens no session and has no statement.",
+  "manifest": "41a762271218d1f86e3f893b081e2eda3867d7fe7d8c11f44b91b68e2ccd271c",
+  "through": ["chase-sets-api-mounts"],
+  "consumers": {
+    "src/incumbent_tests.rs": "ea0ffea95f66f56e9ee0599549d7454f9ea6a80690ff608ce50553ba417afd41",
+    "src/lib.rs": "c446b92efab45cf7599621c99548f1a0183668190bee2f38a194112485175927"
+  }
+}

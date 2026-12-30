@@ -65,7 +65,6 @@ const TURNAROUND_QUERIES: &str = include_str!("../../../../turnaround/read-model
 const COMPOSE: &str = include_str!("../../../../turnaround/domain/compose.ts");
 const PUBLICATION: &str = include_str!("../../../../turnaround/domain/publication.ts");
 const ATTRIBUTION: &str = include_str!("../../../../turnaround/domain/attribution.ts");
-const SELECTION: &str = include_str!("../../../../../../../contracts/product-selection/index.ts");
 const ADDRESSES: &str =
     include_str!("../../../../../../../contracts/primitives/address-snapshot.ts");
 const EPOCHS: &str =
@@ -220,12 +219,6 @@ fn the_typescript_is_the_one_this_follows() {
             "export function inventoryGradedSelections(",
             "\n}\n",
             0xba63_befa_0c30_d207,
-        ),
-        (
-            SELECTION,
-            "export function getOrderedProductSelectionDimensions(",
-            "\nexport type ProductSelectionFieldOption",
-            0x3991_d49e_53bd_71c1,
         ),
         (
             ALLOCATION_ROUTES,
