@@ -287,7 +287,7 @@ export function createConnectorTransport(
       // Only the server knows the active lease. Do not reserve work beyond the presented token's lifetime.
       const maxLeaseExpiresAtMs = admission.accessExpiresAtMs - 30_000;
       const insufficient = () => maxLeaseExpiresAtMs <= now().getTime() + resolved.leaseMs;
-      const reads = dispatchWindows && !admission.paused;
+      const reads = dispatchWindows && !admission.paused && value.maxOperations !== 0 && !insufficient();
       const readsOrders = reads && value.history === "granted" && value.newOrders === true;
       const ordersDue = reads && (await salesReadBeforeChanges(deps.db, input.connectionId, now()));
       const salesFirst = readsOrders && ordersDue;
@@ -298,7 +298,7 @@ export function createConnectorTransport(
       // other. Taking a listing off sale never waits.
       const ordersTurn = salesFirst && !(await historyReadLast(deps.db, input.connectionId));
       const reserve = async (capabilities: readonly ConnectorClaimCapability[]) =>
-        !reads || value.maxOperations === 0 || insufficient()
+        !reads || insufficient()
           ? null
           : await deps.outboundSync.reserveConnectorClaimedOperations({
               connectionId: input.connectionId,

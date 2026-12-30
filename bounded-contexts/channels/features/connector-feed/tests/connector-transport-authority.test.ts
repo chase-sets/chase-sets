@@ -142,9 +142,9 @@ describe("connector authority and producer boundary", () => {
       rows: sql.includes("provider_key='tcgplayer'") ? [] : [{ revision: 2, pairing_id: "pair_test" }],
     }));
     expect(await other.services.claim(other.input, value, other.identify, true)).not.toHaveProperty("history");
-    expect(vi.mocked(other.db.query).mock.calls.some(([sql]) => sql.includes("channel_order_history_scans"))).toBe(
-      false,
-    );
+    // Whether new orders come first is asked for every connection. No history is claimed for this one.
+    const scans = vi.mocked(other.db.query).mock.calls.filter(([sql]) => sql.includes("channel_order_history_scans"));
+    expect(scans.map(([sql]) => sql.includes("FROM channel_order_absorption"))).toEqual([true]);
   });
   it("asks for buyer messaging on an idle claim only when the active connection has the default-enabled setting", async () => {
     const active = harness();
@@ -354,7 +354,8 @@ describe("connector authority and producer boundary", () => {
       pollWindowSeconds: 60,
       connectionState: "active",
     });
-    expect(h.calls).toEqual(["authority", "E2", "commit", "reserve"]);
+    // Between the two it only reads whether TCGplayer's new orders come first.
+    expect(h.calls).toEqual(["authority", "E2", "commit", "pairing-fence", "reserve"]);
     expect(h.reserve).toHaveBeenCalledTimes(1);
     expect(h.reserve).toHaveBeenCalledWith(
       expect.objectContaining({
