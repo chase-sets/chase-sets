@@ -107,7 +107,7 @@ The deploy helper renders the checked-in runtime contract, applies the environme
 
 ### Forced Deploys
 
-`force_deploy=true` deploys a release whose changes since the `production` marker would not select a deploy, for example to activate Agent Grant revocation on a commit that is already serving. It overrides only that decision. The release is still compared with the marker, so its real changed files choose the restore-point mode and the exposure categories, exactly as for an unforced release.
+`force_deploy=true` deploys a release whose changes since the `production` marker would not select a deploy, for example to activate Agent Grant revocation on a commit that is already serving. It overrides only that decision. The release is still compared with the marker, so its real changes choose the restore-point mode and the exposure categories, exactly as for an unforced release.
 
 A forced release that can reach production needs a readable `production` marker and a release commit that is the marker commit or descends from it. Otherwise `Resolve deployment scope` stops the run before staging or production is touched, with `Forced release <sha> does not contain the production marker <sha>`. The marker only moves forward: an older or diverged commit would be upgraded in production and then refused at marker publication, leaving Helm on a release that no later run can capture. To go back, revert on `main` and release the revert, or use [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback). That rollback leaves the marker where it is, and its documented target is the marker commit. While Helm serves any other commit, every later release, a revert included, refuses at `Check production rollback target`; restoring a release older than the marker is therefore a stopgap under the incident lock that ends by returning Helm to the marker commit's revision. Staging-only recovery never reaches production and is exempt from this rule.
 
@@ -356,6 +356,10 @@ kubectl --namespace chase-sets-platform scale deployments,rollouts \
   --selector app.kubernetes.io/instance=chase-sets-platform \
   --replicas=0
 ```
+
+A release takes a restore-point fork only when it can damage stored data. That is a change to the event store, an upcaster, the database's own Terraform or the restore-point helper; an added statement that drops a table, column, schema, type or sequence, truncates or renames, or changes a column's type or a table's logging; an added `dataStep`; or an `UPDATE` or `DELETE` added to a schema or migration file. It also takes one when its changes cannot be read. Every other release, money code included, relies on PITR. `production-recovery-mode.json` records the decision and the files behind it.
+
+The rules cannot see a backfill in ordinary code or an `INSERT` that overwrites rows. For such a change, dispatch **Platform Deploy** yourself with `force_restore_point=true` and a `recovery_reason`. Automatic releases have no such input, and one may ship the change first, so put the rewrite in a migration's `dataStep` instead whenever you can.
 
 Use exactly one source:
 
