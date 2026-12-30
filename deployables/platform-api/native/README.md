@@ -145,8 +145,7 @@ Per context:
    refuses a write that is neither left there nor among those it lists. Both servers read and append
    to the same tables under the same locks, so requests may be split between them during a rollout.
 4. Production follows with `nativeApiProductionContexts`, reads first: `nativeApiProductionExcept` keeps
-   the writes of each context with the TypeScript API. `READ_CONSISTENCY_HANDLED_EVENTS_ENABLED` is off
-   there, so a read that waits goes by checkpoints. The release's smoke signs in and reads from every
+   the writes of each context with the TypeScript API. The release's smoke signs in and reads from every
    context named, and a release that fails it is rolled back.
 5. When nothing has been handed back for long enough, the TypeScript routes are removed.
 
