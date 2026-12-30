@@ -4,7 +4,7 @@
 
 The workflow uses the preview Helm path and its containerized Postgres. It resets the namespace, registers test-mode Stripe account/Connect and EasyPost webhooks for the namespace host, applies namespace-local runtime secrets, deploys the promoted image, runs `representative-commerce-state`, platform smoke, and Stripe money smoke, uploads `ephemeral-verification/v1` evidence, deletes the provider registrations, and tears down the namespace. Persistent staging remains deployed and remains the release gate in phase 1.
 
-Teardown is mandatory. Both provider deletion and namespace teardown use `if: always()`, and a surviving namespace fails the run. The scheduled `Platform Preview Cleanup` sweep is the backstop: it selects only namespaces that both match `chase-sets-verify-<run>-<attempt>` and carry `chasesets.com/purpose=release-verification`, waits six hours, deletes exact-host provider registrations, and then performs the same verified Kubernetes teardown. Never make either namespace deletion step best-effort.
+Teardown is mandatory. Both provider deletion and namespace teardown use `if: always()`, and a surviving namespace fails the run. The scheduled `Platform Preview Cleanup` sweep is the backstop: once a day it selects the namespaces that start with `chase-sets-verify-` and are at least 24 hours old, whatever their labels, deletes exact-host provider registrations, and then performs the same verified Kubernetes teardown. Never make either namespace deletion step best-effort.
 
 ## Evidence and retirement decision
 

@@ -147,7 +147,7 @@ fn the_rules_are_the_incumbent_text() {
             "\nfunction uniqueTrimmedIds(",
             0xadb8_6b45_af56_44af,
         ),
-        (MATCHER, "", "the matcher", 0x6e2b_dab1_275c_5f56),
+        (MATCHER, "", "the matcher", 0x8bed_45aa_4211_f705),
         (
             CANDIDATE,
             "    case \"CreateCatalogMergeCandidate\": {",

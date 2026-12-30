@@ -143,7 +143,7 @@ fn a_record_that_two_scopes_have_is_left_out() {
 }
 
 #[test]
-fn a_set_goes_before_its_series_and_its_product_line() {
+fn only_its_set_places_a_card() {
     let (mut one, mut units) = (row("a", "1"), Units::default());
     units.add("scryfall", "cards", "1", "unit");
     let facts = Arc::make_mut(&mut one.normalized);
@@ -183,18 +183,28 @@ fn a_set_goes_before_its_series_and_its_product_line() {
     let set = mapping();
     assert_eq!(scope(&one, &[&series, &line, &set]), Ok("scope".into()));
     assert_eq!(scope(&one, &[&by_name, &series]), Ok("scope".into()));
-    assert_eq!(scope(&one, &[&series]), Ok("series".into()));
+    let nowhere = Err(Unplaced::Unmapped);
+    for broader in [&[&series][..], &[&line], &[&series, &line], &[]] {
+        assert_eq!(scope(&one, broader), nowhere);
+    }
     let twice = Err(Unplaced::Ambiguous);
-    assert_eq!(scope(&one, &[&series, &line]), twice);
     assert_eq!(scope(&one, &[&series, &set, &other]), twice);
-    assert_eq!(scope(&one, &[]), Err(Unplaced::Unmapped));
-    // A mapping whose set could not be compared has it by its series alone.
+    // A series or product line that differs rules its mapping out.
+    for (series, line) in [(Some("t"), None), (None, Some("4"))] {
+        let elsewhere = Mapping {
+            series: series.map(str::to_owned),
+            line: line.map(str::to_owned),
+            ..mapping()
+        };
+        assert_eq!(scope(&one, &[&elsewhere]), nowhere);
+    }
+    // Nor does a mapping place a card that says nothing of its set.
     Arc::make_mut(&mut one.normalized)["setCode"] = json!(null);
     let of_both = Mapping {
         series: Some("s".into()),
         ..mapping()
     };
-    assert_eq!(scope(&one, &[&series, &of_both]), twice);
+    assert_eq!(scope(&one, &[&series, &of_both]), nowhere);
 }
 
 #[test]

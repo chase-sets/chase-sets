@@ -1,4 +1,5 @@
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import type { SupportRequestReturnDecidedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type {
   SupportChecklistItem,
@@ -9,6 +10,7 @@ import type {
   SupportResponse,
 } from "../domain/common";
 import { normalizeSupportResolutionForReplay } from "../domain/responsibility";
+import { gateAfterReturnDecision } from "../domain/return-decision";
 import { withSupportRequestDisplayReference } from "./display-reference";
 import type { SupportRequestId } from "@chase-sets/primitives/typed-ids";
 import {
@@ -488,6 +490,16 @@ export function buildSupportRequestProjectionHandlers(db: PgQueryable): Projecto
          SET return_refund_gate_status = 'return-refund-released'
          WHERE support_request_id = $1`,
         [data.supportRequestId],
+      );
+    },
+    "support.support-request.return-decided": async (event) => {
+      const data = event.data as SupportRequestReturnDecidedPayload;
+
+      await db.query(
+        `UPDATE support_request_pages
+         SET return_refund_gate_status = $2
+         WHERE support_request_id = $1`,
+        [data.supportRequestId, gateAfterReturnDecision(data.outcome)],
       );
     },
     "support.support-request.remedy-proposed": async (event) => {

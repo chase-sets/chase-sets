@@ -57,7 +57,9 @@ In the Catalog it needs what
    Anything else is 400. An operation kept with an older command id is still read.
 3. A new line brings an id of its own: 409 if its list has a line with that id, and 400 if another
    list has one.
-4. A cursor is read only if one of the hosts could have written it.
+4. A cursor is read only if one of the hosts could have written it. The one of a list's lines names the
+   version the list had: if it has changed since, its next page is 409 `list_changed`, and a reader
+   starts again from the first.
 5. A database that fails and a row that cannot be read are 500, never a refusal. An append whose
    outcome is unknown is 500 too, and the same request again finds out.
 6. A refused guest's request writes nothing. The Catalog is asked once for each request.
