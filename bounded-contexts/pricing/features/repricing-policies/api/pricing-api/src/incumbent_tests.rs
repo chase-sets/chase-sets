@@ -955,7 +955,7 @@ fn the_typescript_is_the_one_this_follows() {
             RECOMMENDATION_RUNTIME,
             "    enqueueRecommendationJob: async (",
             "\n    },\n",
-            0x66cd_6013_001b_06b9,
+            0x5f86_5d51_6f44_6803,
         ),
         (
             RECOMMENDATION_RUNTIME,
