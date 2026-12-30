@@ -3532,7 +3532,7 @@
     "problem_missing": "We couldn't open that automatic price. Try again from the list below.",
     "problem_form": "That didn't work. Choose at least one offer, set each limit to at least the offer's price now, and use a percent from 0 to 25.",
     "problem_refused": "That change wasn't made. Check your automatic prices below and try again.",
-    "problem_too_many": "That's too many offers for one automatic price, so nothing was changed. Choose fewer and try again.",
+    "problem_offer_limit": "That's too many offers for one automatic price, so nothing was changed. Choose fewer and try again.",
     "problem_stale": "The offer or its Market Price changed while you were looking. Review it again before you turn it on.",
     "problem_unconfirmed": "We couldn't confirm your last change. Check whether it was made before you change anything else.",
     "check_again": "Check again"

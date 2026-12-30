@@ -262,7 +262,7 @@ fn Trouble(p: Pilot, problem: Problem, posted: bool, again: String) -> impl Rend
         Problem::Missing => (AlertVariant::Warning, p.automatic_prices_problem_missing()),
         Problem::Invalid if posted => (AlertVariant::Destructive, p.automatic_prices_problem_form()),
         Problem::Invalid => (AlertVariant::Destructive, p.automatic_prices_problem_refused()),
-        Problem::TooMany => (AlertVariant::Destructive, p.automatic_prices_problem_too_many()),
+        Problem::TooMany => (AlertVariant::Destructive, p.automatic_prices_problem_offer_limit()),
         Problem::Stale => (AlertVariant::Warning, p.automatic_prices_problem_stale()),
         Problem::Ambiguous => (AlertVariant::Warning, p.automatic_prices_problem_unconfirmed()),
     };
