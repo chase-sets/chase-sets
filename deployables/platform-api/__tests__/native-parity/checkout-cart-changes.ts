@@ -613,7 +613,24 @@ export async function merged(bench: Bench) {
     expected(bench, `the events of a cart that is ${name}`, await count(bench, ofCart(owner)), before);
   }
   await sync();
-  await compare.same("the cart that took them", 200, bench.at(cart, "owner"), { told });
+  // Lines taken together are of one time, and then in the order of ids that each side minted.
+  const places = new Map<string, number>();
+  for (const side of sides) {
+    const { rows } = await databases.on(side, "checkout").query<{ line: string }>(
+      `SELECT payload->>'lineId' AS line FROM event_store_events
+        WHERE ${ofCart(accounts.owner)} AND event_type = 'checkout.cart.line-added' ORDER BY global_position`,
+    );
+    for (const [place, { line }] of rows.entries()) places.set(line, place);
+  }
+  type Item = Readonly<{ line_id: string }>;
+  const place = ({ line_id }: Item) => places.get(line_id) ?? places.size;
+  const lines = (answer: Answer) =>
+    answer
+      .json<{ items: readonly Item[] }>()
+      .items.toSorted((left, right) => place(left) - place(right))
+      .map((item) => told({ ...answer, text: JSON.stringify(item) }))
+      .join("\n");
+  await compare.same("the cart that took them", 200, bench.at(cart, "owner"), { told: lines });
 }
 
 /** How much a guest may put in a cart, and how often. */

@@ -328,35 +328,41 @@ export async function appliedInline(bench: Bench) {
   await compare.same("a login that may look again", 200, after(two));
 
   for (const isInline of [true, false]) {
-    const cart = `anon_parity-inline-${isInline}`;
-    const path = at(guestCart, "nobody", {
-      ...owned(cart),
-      method: "POST",
-      body: { ...toAdd, attemptId: attemptId(`inline-${isInline}`) },
-    });
-    const added = await Promise.all(
-      sides.map(async (side) => {
-        const api = await startTypeScriptApi(databases.urls[side], false, isInline);
-        try {
-          return [side, await send(api.port, path)] as const;
-        } finally {
-          await api.close();
+    const cartAt = (n: number) => `anon_parity-inline-${isInline}-${n}`;
+    /** Adds an item to one cart after another, until the API has applied it within the time it gives itself. */
+    const add = async (side: Side) => {
+      const api = await startTypeScriptApi(databases.urls[side], false, isInline);
+      try {
+        for (let n = 0; ; n += 1) {
+          const { status, headers } = await send(
+            api.port,
+            at(guestCart, "nobody", {
+              ...owned(cartAt(n)),
+              method: "POST",
+              body: { ...toAdd, attemptId: attemptId(`inline-${isInline}-${n}`) },
+            }),
+          );
+          compare.note(`an item is added at ${side}`, status === 201 ? null : `answered ${status}`);
+          const receipt = decodeCommitReceipt(headers[CHASE_SETS_COMMIT_RECEIPT_HEADER.toLowerCase()]);
+          const { rowCount } = await databases.on(side, "checkout").query(
+            `SELECT FROM event_subscription_applications
+              WHERE projection_key = $1 AND status = 'applied' AND event_id = ANY ($2)`,
+            [key, receipt.flatMap(({ eventIds }) => eventIds)],
+          );
+          if (Boolean(rowCount) === isInline || n === 9) return { cart: cartAt(n), receipt };
         }
-      }),
-    );
-    const receipts = Object.fromEntries(
-      added.map(([side, { status, headers }]) => {
-        compare.note(`an item is added at ${side}`, status === 201 ? null : `answered ${status}`);
-        return [side, decodeCommitReceipt(headers[CHASE_SETS_COMMIT_RECEIPT_HEADER.toLowerCase()])];
-      }),
-    ) as Record<Side, ReturnType<typeof decodeCommitReceipt>>;
+      } finally {
+        await api.close();
+      }
+    };
+    const added = { typescript: await add("typescript"), native: await add("native") };
     const back = (names: boolean) => (side: Side) =>
       at(guestCart, "nobody", {
         headers: {
-          ...owned(cart).headers,
+          ...owned(added[side].cart).headers,
           [CHASE_SETS_READ_AFTER_WRITE_HEADER]: encodeFreshWriteReceipt({
             observedAtMs: Date.now(),
-            sources: receipts[side].map((source) => (names ? source : { ...source, eventIds: [] })),
+            sources: added[side].receipt.map((source) => (names ? source : { ...source, eventIds: [] })),
           }),
         },
       });
