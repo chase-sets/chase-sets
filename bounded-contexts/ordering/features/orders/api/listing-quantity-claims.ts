@@ -166,26 +166,23 @@ export async function claimCheckoutListingQuantities(
  * Turns the units claimed for accepted Offers into their Orders' own. An accepted Offer is a binding sale, so nothing
  * is checked and no Listing is locked: the reaction creating these Orders already holds other sellers' rows. The
  * Offers' claims stay as expired rows, which show that their batch has begun.
+ *
+ * Only the claims of `offerIds`, the Offers these Orders are for, end here. The batch's other Orders name the same
+ * source, seller and Listings: their claims, and those of Offers still to be ordered, stay as they are.
  */
 export async function moveOfferListingQuantitiesToOrders(
   db: PgTransactionalPool,
   orders: readonly PlannedOrder[],
+  offerIds: readonly string[],
 ): Promise<void> {
   const claims = claimsForOrders(orders);
   await withPgTransaction(db, async (client) => {
     await client.query(
-      `UPDATE ordering_listing_quantity_claims AS claim
+      `UPDATE ordering_listing_quantity_claims
        SET expires_at = now() - interval '1 minute'
-       FROM unnest($1::text[], $2::text[], $3::text[]) AS ordered(source_id, seller_account_id, listing_id)
-       WHERE claim.source_id = ordered.source_id
-         AND claim.seller_account_id = ordered.seller_account_id
-         AND claim.listing_id = ordered.listing_id
-         AND claim.expires_at > now()`,
-      [
-        claims.map((claim) => claim.sourceId),
-        claims.map((claim) => claim.sellerAccountId),
-        claims.map((claim) => claim.listingId),
-      ],
+       WHERE claim_id = ANY($1::text[])
+         AND expires_at > now()`,
+      [offerIds],
     );
     await storeListingQuantityClaims(client, null, claims);
   });
