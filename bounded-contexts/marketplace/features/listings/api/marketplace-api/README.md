@@ -1,14 +1,15 @@
 # Marketplace API
 
 Thirty-five reads of a seller's listings, of what a product is offered for, of the offers buyers make, of
-the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, five of
-reviews, six of what a seller sets for the account, three of the review of a seller's stock that is not on
+the reviews both write, of how a seller does and of the policies of listings, seven changes of offers, one of
+what a buyer lets be done with them, five of reviews, six of what a seller sets for the account, three of the review of a seller's stock that is not on
 sale, two of what a guest would sell and four of those policies, and three questions of what a listing would
 come to, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `marketplace`. Both read the same
 tables and store the same events, so requests may be split between them. Nothing here asks another service.
-What a seller is charged is read from the databases of Commercial Terms and Identity.
+What a seller is charged is read from the databases of Commercial Terms and Identity, and what a product is
+worth now from that of Pricing.
 
 | Route | Handler |
 | --- | --- |
@@ -46,6 +47,7 @@ What a seller is charged is read from the databases of Commercial Terms and Iden
 | `POST /account/offers/matches/{id}/decline` | `offer_changes.rs` |
 | `GET /account/offer-policies` | `offer_policies.rs`, `offer.rs` |
 | `GET /account/offer-policies/{id}` | `offer_policies.rs`, `offer.rs` |
+| `POST /account/offer-policies/{id}/commands` | `policy_changes.rs` |
 | `GET /account/offer-payment` | `offer_payment.rs`, `consent.rs` |
 | `GET /products/{productId}/market-summary` | `public.rs` |
 | `GET /products/{productId}/listings` | `public.rs` |
@@ -140,6 +142,8 @@ A route the TypeScript gains fails that test until it is added here or there.
     a role that has it once the caller's email is verified. Each is of the session account's own offers alone,
     and another account's offer cannot be told from one there is not when it is paused, resumed or withdrawn.
 19. A match is declined with `offers.manage` and `listings.view`, by a seller whose listing it is of.
+20. A policy is made and changed by whoever may change the price of an offer, for the session account's own offers
+    alone. Another account's policy is not found, and its offers are refused like one there is not.
 
 A rule is not written twice: what evidence a policy asks for and which photo fills a slot are
 `inventory-supply-runner`'s, an edit of photos is `listing-runner`'s, the fingerprint of an attempt is
@@ -155,7 +159,7 @@ in Commercial Terms.
 
 ## How a change is made
 
-1. A review, a reply, a report, an offer, its price and the decline of a match carry the name their caller
+1. A review, a reply, a report, an offer, its price, the decline of a match and a step of a policy carry the name their caller
    gave them, `attemptId`. It is stored in the
    append of the change, as an event of a stream named after the account, the kind, the target and that
    name (`attempts.rs`). The same request sent again, to either host, is answered from it and stores
@@ -191,7 +195,12 @@ in Commercial Terms.
     `unchanged`. Many at once are changed one after another, each by itself. All of them are open only while
     `CHASE_SETS_OFFER_LIFECYCLE_OPEN` is set and every worker that reads offers also reads these events, as
     the platform's own database says for each request (`Admission` in `offer_lifecycle.rs`).
-12. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
+12. A buyer allows a policy only what its last preview showed. Both the preview and the consent read the offers
+    and the prices anew, and the append names the version of the policy and of every offer in it. A price that
+    has another version or amount since is refused as `stale_preview`; that time has passed alone is not. The
+    first consent binds each offer to the policy for good. What each offer would ask for is `managed-work-runner`'s to
+    say, as it does when the worker brings the offers to their prices.
+13. A guest's draft is a row of its own and stores no event. The same draft sent again is the one there is, kept
    for as long as a new one. How many a guest may have, and for how many days, the policy of listings says.
 
 ## Settings
@@ -253,7 +262,8 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
    `event_subscription_applications` and `event_subscription_checkpoints`.
 
 It also reads `DATABASE_URL_COMMERCIAL_TERMS`, where its login needs `SELECT` on `commercial_terms_account_pages`
-and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`.
+and `platform_policy_documents`, `DATABASE_URL_IDENTITY`, where it needs `SELECT` on `event_store_events`, and
+`DATABASE_URL_PRICING`, where it needs `SELECT` on `pricing_market_price_estimates`.
 In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELECT` on `platform_control_leases`,
 `platform_worker_heartbeats` and `platform_worker_quiesces`.
 
@@ -333,6 +343,10 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     500 for all of them, and those before it are changed. A database that fails is 500.
 26. A price another change came before is 400 `validation_failed`, one within a policy 409
     `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
+27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 409 with
+    the same code for terms the policy or its offers do not allow, 409 `stale_preview` where the policy, an offer or
+    a price is another than the caller saw, and 409 `operation_conflict` where its `operationId` was used for another
+    step. A preview of so many offers that its event is too large to store is 400 `validation_failed`.
 
 ## Proof
 

@@ -25,7 +25,7 @@ use chase_sets_api_mounts::{
 use chase_sets_event_store::{Append, Expected, Pool, create_id, now};
 use chase_sets_marketplace_inventory_supply_runner::policy::cents;
 use chase_sets_marketplace_managed_offer_work_runner::offer::{
-    EVALUATED, PRICE_UPDATED, SUBMITTED,
+    self as managed, EVALUATED, PRICE_UPDATED, SUBMITTED,
 };
 use chase_sets_marketplace_seller_availability_sweeps_runner as availability;
 use chase_sets_product_selection::{Product, entry, product};
@@ -135,7 +135,7 @@ pub fn refused(stop: Stop) -> Result<Answer, Failed> {
 }
 
 /// Whatever keeps events from being read.
-fn incomplete() -> Stop {
+pub fn incomplete() -> Stop {
     Stop::Attempt(Trouble::HistoryIncomplete)
 }
 
@@ -152,7 +152,7 @@ pub async fn current(db: &Pool, id: &str) -> Result<Option<Standing>, Stop> {
 }
 
 /// What the change came to when it was sent before.
-async fn earlier(db: &Pool, maker: &Maker, attempt: &Attempt) -> Result<Option<Done>, Stop> {
+pub async fn earlier(db: &Pool, maker: &Maker, attempt: &Attempt) -> Result<Option<Done>, Stop> {
     let first = attempt.read(db, maker).await;
     first.map_err(|stop| match stop {
         Stop::Failed(_) => incomplete(),
@@ -686,6 +686,12 @@ fn admit(
     if policy.authority["currency"].as_str() != currency {
         return refuse("Offer currency must match policy currency.");
     }
+    suits(selected, offer, price)
+}
+
+/// Whether a policy names an offer as it is, and at a price it allows.
+pub fn suits(selected: &Value, offer: &managed::Offer, price: &str) -> Result<(), Stop> {
+    let refuse = |words| Err(Stop::Refused(words));
     if selected["catalogItemId"] != *offer.catalog_item
         || selected["productId"] != *offer.product
         || selected["quantity"].as_f64() != Some(offer.quantity as f64)

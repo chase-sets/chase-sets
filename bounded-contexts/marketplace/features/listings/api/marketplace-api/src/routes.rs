@@ -1,11 +1,11 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, NAME, TERMS, account, authoring, batches,
+    CONTROL, IDENTITY, NAME, PRICING, TERMS, account, authoring, batches,
     changes::{Maker, limited},
     drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_changes,
     offer_lifecycle::{self, Admission},
-    offer_payment, offer_policies, offers, previews, public, reports, reviews,
+    offer_payment, offer_policies, offers, policy_changes, previews, public, reports, reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
@@ -53,6 +53,7 @@ const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
 const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
 const POLICIES: &str = "/api/marketplace/account/offer-policies";
 const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
+const COMMAND: &str = "/api/marketplace/account/offer-policies/{id}/commands";
 const PAYMENT: &str = "/api/marketplace/account/offer-payment";
 const SUMMARY: &str = "/api/marketplace/products/{productId}/market-summary";
 const OFFERED: &str = "/api/marketplace/products/{productId}/listings";
@@ -249,6 +250,17 @@ const fn standing_read(path: &'static str) -> Rule {
     permitted(path, "offers.view", refusals, Waits::All)
 }
 
+/// A change of the same, which the handler lets some make who may not manage offers yet.
+const fn standing_change(path: &'static str) -> Rule {
+    Rule {
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: Some(FORBIDDEN),
+        },
+        ..offer_change(Method::POST, path)
+    }
+}
+
 const SILENT: Refusals = Refusals {
     signed_out: None,
     forbidden: None,
@@ -337,6 +349,7 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, DECLINE, OFFERS_MANAGE, WORDS),
             standing_read(POLICIES),
             standing_read(POLICY),
+            standing_change(COMMAND),
             standing_read(PAYMENT),
             open(SUMMARY),
             open(OFFERED),
@@ -408,7 +421,7 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY, CONTROL],
+    reads: &[TERMS, IDENTITY, PRICING, CONTROL],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -435,6 +448,8 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     db: Pool,
+    /// What products are worth.
+    market: Pool,
     terms: previews::Terms,
     photos: Option<Base>,
     /// What an account writes in reviews.
@@ -487,6 +502,7 @@ impl Routes {
                 control: hosted.database(CONTROL),
             },
             db: hosted.database(NAME),
+            market: hosted.database(PRICING),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
@@ -527,6 +543,7 @@ impl Routes {
         }
         match rule.path {
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
+            | COMMAND
                 if rule.method != Method::GET =>
             {
                 return self.offer(rule, call, acting).await;
@@ -654,6 +671,10 @@ impl Routes {
             SUBMITTED => return offer_changes::submit(db, &maker, call.body).await,
             OFFER_PRICE => return offer_changes::price(db, &maker, id, call.body).await,
             DECLINE => return offer_changes::decline(db, &maker, id, call.body).await,
+            COMMAND => {
+                let market = &self.market;
+                return policy_changes::command(db, market, &maker, id, call.body).await;
+            }
             BULK => return offer_lifecycle::many(db, admission, &maker, call.body).await,
             PAUSE => offer_lifecycle::Step::Pause,
             RESUME => offer_lifecycle::Step::Resume,

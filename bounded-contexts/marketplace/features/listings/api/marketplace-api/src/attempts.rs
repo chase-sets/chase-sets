@@ -9,7 +9,7 @@ use crate::{
     NAME,
     batches::{is_hash, sha256},
     changes::{Maker, Stop, event},
-    reports,
+    offer_policies, reports,
 };
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::{
@@ -79,6 +79,14 @@ pub static OFFER_DECLINE: Kind = Kind {
     invalid: NO_TARGET,
 };
 
+/// A policy whose id is none is refused before it is looked for.
+pub static OFFER_POLICY: Kind = Kind {
+    name: "offer-policy.command",
+    of: "offer-policy",
+    id: "policyId",
+    invalid: NO_TARGET,
+};
+
 /// Where an offer can stand: `offerPriceAttemptResultSchema`.
 const STATUSES: [&str; 5] = ["draft", "submitted", "paused", "withdrawn", "accepted"];
 
@@ -136,18 +144,23 @@ impl Trouble {
 /// What a change came to.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Done {
-    /// The review, the report or the offer.
+    /// The review, the report, the offer or the policy.
     pub id: String,
     /// The reply, where the change made one.
     pub reply: Option<String>,
     /// Where the offer stands, where its price was changed.
     pub status: Option<&'static str>,
+    /// The policy as the change left it, whole, where one was changed.
+    pub policy: Option<Value>,
     /// The version of the stream that was changed.
     pub version: i64,
 }
 
 impl Done {
     fn result(&self, kind: &Kind) -> Value {
+        if let Some(policy) = &self.policy {
+            return policy.clone();
+        }
         let mut result = json!({ kind.id: self.id, "version": self.version });
         if let Some(reply) = &self.reply {
             result["replyId"] = json!(reply);
@@ -168,13 +181,17 @@ impl Done {
         let done = Self {
             id: named(kind.id)?,
             reply: named("replyId"),
-            status: status.and_then(|status| STATUSES.into_iter().find(|known| *known == status)),
+            status: status
+                .filter(|_| *kind != OFFER_POLICY)
+                .and_then(|status| STATUSES.into_iter().find(|known| *known == status)),
+            policy: offer_policies::stored(result).filter(|_| *kind == OFFER_POLICY),
             version: result.get("version")?.as_i64()?,
         };
         // A price that stood already changed nothing of the offer.
-        let least = i64::from(kind.id != OFFER_SUBMIT.id);
+        let least = i64::from(![OFFER_SUBMIT.id, OFFER_POLICY.id].contains(&kind.id));
         let is_whole = done.reply.is_some() == (*kind == REPLY)
             && done.status.is_some() == (*kind == OFFER_PRICE)
+            && done.policy.is_some() == (*kind == OFFER_POLICY)
             && done.version >= least
             && done.result(kind) == *result;
         is_whole.then_some(done)
@@ -236,6 +253,11 @@ fn is_plain(text: &str, more: &[u8]) -> bool {
     text.bytes().all(is_known)
 }
 
+/// `marketplaceAttemptIdSchema`: whether a change can have this name.
+pub fn is_name(name: &str) -> bool {
+    (22..=128).contains(&name.len()) && is_plain(name, b"_-")
+}
+
 /// `normalizeId`: whether something can be stored under this id.
 pub fn is_id(id: &str) -> bool {
     (1..=1024).contains(&id.len()) && is_plain(id, b"_:.,=|%-")
@@ -272,7 +294,7 @@ impl Attempt {
         hash: Option<&str>,
         asked: &Value,
     ) -> Result<Self, Stop> {
-        if !(22..=128).contains(&id.len()) || !is_plain(id, b"_-") {
+        if !is_name(id) {
             return Err(Stop::Attempt(Trouble::Unnamed));
         }
         let request = hashed(&request(kind, asked));
@@ -374,10 +396,10 @@ impl Attempt {
         Ok(done)
     }
 
-    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer they
-    /// are not asked.
+    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer and of
+    /// a policy they are not asked.
     async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
-        if self.kind.id == OFFER_SUBMIT.id {
+        if [OFFER_SUBMIT.id, OFFER_POLICY.id].contains(&self.kind.id) {
             return Ok(true);
         }
         if *self.kind == REPORT {

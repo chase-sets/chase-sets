@@ -13,7 +13,8 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_offer_policy_runner::{
-    AUTHORIZED, CREATED, PAUSED, PREVIEWED, STOPPED, schema::decode,
+    AUTHORIZED, CREATED, PAUSED, PREVIEWED, STOPPED,
+    schema::{self, decode, safe_integer},
 };
 use chase_sets_projection_runner::{Fact, js};
 use http::StatusCode;
@@ -33,7 +34,7 @@ const PAGE: &str = "SELECT state->>'policyId' AS named FROM marketplace_buyer_of
     ORDER BY policy_id LIMIT $3";
 
 /// A policy as its events leave it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Policy {
     pub id: Option<String>,
     pub buyer: Option<String>,
@@ -42,7 +43,7 @@ pub struct Policy {
     /// Of the terms last allowed, and kept for good.
     pub currency: Value,
     pub authority: Value,
-    preview: Value,
+    pub preview: Value,
     pub version: i64,
 }
 
@@ -62,50 +63,47 @@ impl Policy {
     pub fn read(facts: &[Fact]) -> Option<Self> {
         let mut policy = Self::NONE;
         for fact in facts {
-            let told = decode(&fact.kind, fact.payload.as_object()?)?;
-            match fact.kind.as_str() {
-                CREATED => {
-                    policy = Self {
-                        id: Some(told.policy_id.to_owned()),
-                        buyer: Some(told.buyer_account_id.to_owned()),
-                        ..Self::NONE
-                    }
-                }
-                PREVIEWED => {
-                    let preview = told.preview?;
-                    policy.preview = json!({
-                        "previewId": preview.preview_id,
-                        "policyVersion": preview.policy_version,
-                        "terms": preview.terms,
-                    });
-                    if let Some(outcomes) = preview.outcomes {
-                        policy.preview["outcomes"] = outcomes;
-                    }
-                }
-                AUTHORIZED => {
-                    policy.status = "active";
-                    policy.revision = told.revision?;
-                    policy.authority = told.preview?.terms;
-                    policy.currency = policy.authority["currency"].clone();
-                    policy.preview = Value::Null;
-                }
-                PAUSED | STOPPED => {
-                    policy.status = if fact.kind == PAUSED {
-                        "paused"
-                    } else {
-                        "stopped"
-                    };
-                    policy.preview = Value::Null;
-                }
-                // What was once counted as spent changes nothing now.
-                _ => {}
-            }
+            policy = policy.after(&fact.kind, &fact.payload)?;
             policy.version = fact.version;
         }
         Some(policy)
     }
 
-    fn is_of(&self, buyer: &str) -> bool {
+    /// The policy after one event more, none for one that no command writes.
+    pub fn after(self, kind: &str, payload: &Value) -> Option<Self> {
+        let told = decode(kind, payload.as_object()?)?;
+        let mut policy = Self {
+            version: self.version + 1,
+            ..self
+        };
+        match kind {
+            CREATED => {
+                policy = Self {
+                    id: Some(told.policy_id.to_owned()),
+                    buyer: Some(told.buyer_account_id.to_owned()),
+                    version: policy.version,
+                    ..Self::NONE
+                }
+            }
+            PREVIEWED => policy.preview = shown(told.preview?),
+            AUTHORIZED => {
+                policy.status = "active";
+                policy.revision = told.revision?;
+                policy.authority = told.preview?.terms;
+                policy.currency = policy.authority["currency"].clone();
+                policy.preview = Value::Null;
+            }
+            PAUSED | STOPPED => {
+                policy.status = if kind == PAUSED { "paused" } else { "stopped" };
+                policy.preview = Value::Null;
+            }
+            // What was once counted as spent changes nothing now.
+            _ => {}
+        }
+        Some(policy)
+    }
+
+    pub fn is_of(&self, buyer: &str) -> bool {
         self.buyer.as_deref() == Some(buyer)
     }
 
@@ -138,6 +136,52 @@ impl Policy {
     }
 }
 
+/// `BuyerOfferPolicyPreview`
+fn shown(preview: schema::Preview<'_>) -> Value {
+    let mut shown = json!({
+        "previewId": preview.preview_id,
+        "policyVersion": preview.policy_version,
+        "terms": preview.terms,
+    });
+    if let Some(outcomes) = preview.outcomes {
+        shown["outcomes"] = outcomes;
+    }
+    shown
+}
+
+/// `offerPolicyAttemptResultSchema`: a policy as it was told before, in the order it is told in. What else is
+/// beside it is left out here.
+pub fn stored(result: &Value) -> Option<Value> {
+    const STATUSES: [&str; 4] = ["draft", "active", "paused", "stopped"];
+    let count = |name: &str| safe_integer(result.get(name)).filter(|count| *count >= 0);
+    let or_none = |name: &str, read: fn(&Value) -> Option<Value>| match result.get(name)? {
+        Value::Null => Some(Value::Null),
+        value => read(value),
+    };
+    let status = result.get("status")?.as_str()?;
+    let versions = result.get("offerVersions")?.as_object()?;
+    let is_whole = STATUSES.contains(&status)
+        && versions
+            .values()
+            .all(|version| safe_integer(Some(version)).is_some_and(|version| version >= 0));
+    let currency = |code: &Value| {
+        let code = code.as_str()?;
+        let is_code = code.len() == 3 && code.bytes().all(|one| one.is_ascii_uppercase());
+        is_code.then(|| code.into())
+    };
+    is_whole.then_some(())?;
+    Some(json!({
+        "policyId": result.get("policyId")?.as_str()?,
+        "status": status,
+        "version": count("version")?,
+        "revision": count("revision")?,
+        "currency": or_none("currency", currency)?,
+        "authority": or_none("authority", |terms| schema::terms(Some(terms)))?,
+        "preview": or_none("preview", |preview| schema::preview(preview.as_object()?).map(shown))?,
+        "offerVersions": versions,
+    }))
+}
+
 /// The version of each of these offers that is the buyer's.
 fn versions(offers: &Offers, ids: &[&str], buyer: &str) -> Value {
     let found = offers.of(ids, buyer).into_iter();
@@ -153,7 +197,7 @@ pub fn stream(id: &str) -> String {
 }
 
 /// `buyerOfferPolicyIdSchema`
-fn is_identity(id: &str) -> bool {
+pub fn is_identity(id: &str) -> bool {
     let is_known = |one: u8| one.is_ascii_alphanumeric() || matches!(one, b'_' | b'-');
     (1..=128).contains(&id.len()) && id.bytes().all(is_known)
 }
@@ -224,7 +268,8 @@ async fn readable(
     told(db, buyer, &found, offers).await
 }
 
-async fn told(
+/// What each of these policies is told as, with the versions its offers have now.
+pub async fn told(
     db: &Pool,
     buyer: &str,
     policies: &[Policy],

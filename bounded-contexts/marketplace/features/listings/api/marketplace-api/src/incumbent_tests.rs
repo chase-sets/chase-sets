@@ -112,6 +112,12 @@ const OFFER_FACTS: &str = include_str!("../../../../offers/domain/recovery-codec
 const OFFER_EVIDENCE: &str = include_str!("../../../../offers/domain/evidence-snapshot-schema.ts");
 const OFFER_POLICIES: &str = include_str!("../../../../offer-policy/api/runtime.ts");
 const OFFER_POLICY: &str = include_str!("../../../../offer-policy/domain/domain.ts");
+const OFFER_POLICY_CONTRACTS: &str = include_str!("../../../../offer-policy/domain/contracts.ts");
+const OFFER_POLICY_RESULT: &str = include_str!("../../../../offer-policy/api/attempt-result.ts");
+const MARKET_PRICES: &str =
+    include_str!("../../../../../../pricing/features/offer-targets/read-model/queries.ts");
+const MARKET_TARGETS: &str =
+    include_str!("../../../../../../pricing/features/offer-targets/domain/evaluate.ts");
 const PAYMENT: &str = include_str!("../../../../offer-payment-authorization/api/runtime.ts");
 const PAYMENT_STANDING: &str =
     include_str!("../../../../offer-payment-authorization/read-model/projection.ts");
@@ -1880,6 +1886,67 @@ fn the_typescript_is_the_one_this_follows() {
             0x9594_4e76_91f2_1c46,
         ),
         (
+            OFFER_POLICY_ROUTES,
+            "  app.post(",
+            "\n  });\n",
+            0x8093_b730_7021_a537,
+        ),
+        (
+            OFFER_POLICIES,
+            "function hash(",
+            "\nconst streamId",
+            0x8d2a_6d53_853b_60cb,
+        ),
+        (
+            OFFER_POLICIES,
+            "  async function execute(",
+            "\n  return {\n",
+            0x3640_7b40_f5b7_5b8c,
+        ),
+        (
+            OFFER_POLICY_CONTRACTS,
+            "",
+            "\nexport const buyerOfferPolicyAuditSchema",
+            0xe460_d1e1_6231_a3aa,
+        ),
+        (OFFER_POLICY_RESULT, "", "", 0xc208_9357_0525_56cc),
+        (
+            OFFER_POLICY,
+            "export function validateBuyerOfferPolicyTerms(",
+            "\n}\n",
+            0x92d6_3cd0_56a7_7c90,
+        ),
+        (
+            OFFER_POLICY,
+            "export function decideBuyerOfferPolicy(",
+            "\n}\n",
+            0x8935_a035_6afc_d8c2,
+        ),
+        (
+            OFFER_DOMAIN,
+            "    case \"BindOfferToBuyerPolicy\":",
+            "\n    case \"SubmitOffer\":",
+            0x676c_8b4f_d547_c2ed,
+        ),
+        (
+            MARKET_PRICES,
+            "export function createBuyerOfferPricing(",
+            "\n}\n",
+            0xedec_a4b0_8789_aefa,
+        ),
+        (
+            MARKET_PRICES,
+            "export async function loadBuyerOfferMarketPrices(",
+            "\n}\n",
+            0xb419_eb73_167b_457c,
+        ),
+        (
+            MARKET_TARGETS,
+            "function instant(",
+            "",
+            0x89ed_ce56_9581_e020,
+        ),
+        (
             OFFER_POLICY,
             "export function assertBuyerOfferPolicySelection(",
             "\n}\n",
@@ -1978,8 +2045,7 @@ const LEFT: [&str; 4] = [
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 28] = [
-    "POST /account/offer-policies/{id}/commands",
+const LEFT_CHANGES: [&str; 27] = [
     "POST /account/offer-payment/commands",
     "POST /account/offers/matches/{id}/accept",
     "POST /account/listings/{id}/target-price",
@@ -2339,6 +2405,18 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             assert_eq!(rule.access, access, "{path}");
             continue;
         }
+        if path == "/account/offer-policies/:id/commands" {
+            // One place asks for all of them, as for the reads, and says a code alone where nobody is signed in.
+            let asks = part(OFFER_POLICY_ROUTES, "  app.use(\"*\", ", "\n  });\n");
+            assert_eq!(asks.matches("refuseOfferAccess(c)").count(), 1);
+            let commands = "requireOfferLifecycleAccess(c)).response";
+            let asks = part(OFFER_ACCESS, "export function refuseOfferAccess(", "\n}\n");
+            assert_eq!(asks.matches(commands).count(), 1);
+            assert_eq!(rule.access, Access::SignedIn);
+            let read = reads().find(|read| read.path.ends_with("/offer-policies"));
+            assert_eq!(rule.refusals, read.unwrap().refusals);
+            continue;
+        }
         if let Some(own) = path.strip_prefix("/account") {
             let method = rule.method.as_str().to_lowercase();
             let handler = part(ROUTES, &format!("app.{method}(\"{own}\", "), "\n  });\n");
@@ -2364,7 +2442,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
         );
         assert_eq!(rule.refusals, words, "{path}");
     }
-    assert_eq!(count, 30);
+    assert_eq!(count, 31);
 }
 
 /// What a document of each policy says of its values, and what its changes are refused with.

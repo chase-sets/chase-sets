@@ -1,5 +1,6 @@
 //! The reads of a seller's listings, of what a product is offered for, of the offers buyers make, of the
-//! reviews both write, of how a seller does and of the policies of listings, what is written in reviews and
+//! reviews both write, of how a seller does and of the policies of listings, what buyers let be done with their
+//! offers, what is written in reviews and
 //! reported of them, what a seller sets for the account and does with stock that is not on sale, what a guest
 //! would sell, what a listing would come to, and what operators ask of listings, for the platform API's native
 //! host. README.md lists them, those left to the TypeScript, and the database access they need.
@@ -31,6 +32,7 @@ mod offer_payment;
 mod offer_policies;
 mod offers;
 mod photos;
+mod policy_changes;
 mod previews;
 mod public;
 mod reports;
@@ -56,6 +58,8 @@ const NAME: &str = "marketplace";
 const TERMS: &str = "commercial-terms";
 /// Who has the accounts that Commercial Terms does not have yet.
 const IDENTITY: &str = "identity";
+/// Who says what a product is worth now.
+const PRICING: &str = "pricing";
 /// Where the platform keeps which workers there are, and what each reads.
 const CONTROL: &str = "control";
 
