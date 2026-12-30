@@ -281,7 +281,11 @@ export async function ways(bench: Bench) {
     const uploadAttemptedAt = new Date().toISOString();
     const attempt = { expectedRevision: 1, uploadAttemptedAt, fileName: summary.fileName };
     await goesOn(name, run, "upload-attempt", 1, here, attempt);
-    const imported = [{ "Total Quantity": "5", "TCG Marketplace Price": "10.05" }, {}, {}];
+    const imported: Readonly<Record<string, string>>[] = [
+      { "Total Quantity": "5", "TCG Marketplace Price": "10.05" },
+      {},
+      {},
+    ];
     const seen = idsOf(await sends(bench, connection, imported));
     const recordedAt = new Date().toISOString();
     await goesOn(name, run, "verify", 2, there, (side) => ({
