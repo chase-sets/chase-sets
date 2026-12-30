@@ -377,7 +377,8 @@ impl Changes<'_> {
         Ok(recorded)
     }
 
-    /// Stores the first event of a stream that nobody else knows of.
+    /// Stores the first event of a stream that nobody else knows of. Whoever asked is not told of it: the
+    /// answer names no commit, as the TypeScript's does not.
     pub async fn first(&self, stream: &str, event: NewEvent) -> Result<(), Ended> {
         let write = Append {
             stream,
@@ -387,9 +388,7 @@ impl Changes<'_> {
         };
         let mut session = transaction::begin(self.db).await?;
         let done = append_all(&mut session, &[write]).await;
-        let stored = transaction::finish(session, done.map_err(Ended::from)).await?;
-        let stored: Vec<Stored> = stored.into_iter().flatten().collect();
-        self.commits.record(NAME, &stored);
+        transaction::finish(session, done.map_err(Ended::from)).await?;
         Ok(())
     }
 

@@ -8,6 +8,7 @@ const signingIn = () => import("./native-parity/auth-signing-in");
 const passkeys = () => import("./native-parity/auth-passkeys");
 const requests = () => import("./native-parity/auth-requests");
 const guests = () => import("./native-parity/auth-guests");
+const guards = () => import("./native-parity/auth-guards");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
   "where a user is signed in": async () => (await reads()).own,
@@ -45,6 +46,7 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "too many that are asked for": async () => (await requests()).askingOften,
   "who may register": async () => (await requests()).whoMayRegister,
   "links and codes that are lost": async () => (await requests()).lostRequests,
+  "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
   "links and codes stored": async () => (await requests()).storedRequests,

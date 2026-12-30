@@ -21,12 +21,18 @@ const full = {
   codeFrom: `"surface":"auth.phone-code.request.ip"`,
 } as const;
 
+/**
+ * Requests are counted in one place by the TypeScript API, whichever host they came through and for as long as the
+ * tests run. The native host forgets when it starts anew. So nobody is asked for more than three times but on purpose,
+ * and what is sent to the back counts twice there.
+ */
 /** The numbers of people Auth knows. Nobody is reached at any. */
 const phones = {
   plain: "+15550100140",
   several: "+15550100141",
   suspended: "+15550100143",
   "without a row": "+15550100144",
+  "set aside": "+15550100147",
   "tries often": "+15550100157",
   "crash event": "+15550100164",
   "crash commit": "+15550100165",
@@ -97,7 +103,7 @@ export async function askingForALink(bench: Bench) {
   const known = (name: Name, title: string, more: object = {}, door: Door = "front", headers = elsewhere()) =>
     compare.same(title, 200, toEmail(bench, person[name].email, more, headers), { door });
   await known("plain", "a link");
-  await known("plain", "a link, behind", {}, "back");
+  await known("proven since, ending nothing", "a link, behind", {}, "back");
   const written = `  ${person.plain.email.toUpperCase()}\u00a0`;
   await compare.same("an address written otherwise", 200, toEmail(bench, written));
   // Whether they may sign in is looked at when they do.
@@ -153,21 +159,19 @@ export async function askingForALink(bench: Bench) {
 
   for (const [name, body] of unread) await refused(bench, `a link for ${name}`, 500, failed, post(bench, link, body));
   await refused(bench, "a link for what no table holds", 500, failed, toEmail(bench, "a\u0000b"));
-  // Whoever gives no address is one and the same.
+  // Whoever gives no address is one and the same, and is asked for a third time where anybody may register.
   for (const [name, body] of [
-    ["nothing", {}],
     ["a list", []],
-    ["a blank address", { email: " " }],
+    ["a text", '"x"'],
   ] as const)
     await refused(bench, `a link for ${name}`, 403, uninvited, post(bench, link, body));
-  await refused(bench, "a link for a text", 429, full.link, post(bench, link, '"x"'));
 }
 
 export async function askingForACode(bench: Bench) {
   const { compare, fixture } = bench;
   for (const [phone, door] of [
     [phones.plain, "front"],
-    ["(555) 010-0140", "back"],
+    ["(555) 010-0147", "back"],
     [15550100140, "front"],
     [" 555.010.0141\u00a0", "front"],
     [phones.suspended, "front"],
@@ -226,12 +230,12 @@ export async function whoMayRegister(bench: Bench) {
   const { compare } = bench;
   const throwaway = "Throwaway.example";
   const more = { disposableEmailDomains: [throwaway] };
-  const known = person.plain.email;
+  const blank = " ";
   const asks = async (title: string, admission: Admission, wanted: readonly (readonly [string, string | null])[]) => {
     await bench.admit(admission);
     for (const [who, word] of wanted) {
       const name = `${title}, ${who}`;
-      const ask = who.includes("@") || who === "" ? toEmail(bench, who) : toPhone(bench, who);
+      const ask = who.includes("@") || who === blank ? toEmail(bench, who) : toPhone(bench, who);
       if (word) await refused(bench, name, 403, word, ask);
       else await compare.same(name, 200, ask);
     }
@@ -239,8 +243,8 @@ export async function whoMayRegister(bench: Bench) {
   await asks("open", { mode: "open" }, [
     ["anybody@example.test", null],
     ["anybody@yopmail.com", null],
-    ["", null],
-    [known, null],
+    [blank, null],
+    [person.plain.email, null],
     ["+15550103000", null],
     ["call me", null],
   ]);
@@ -251,15 +255,13 @@ export async function whoMayRegister(bench: Bench) {
     ["any@body@throwaway.example", disposable],
     ["anybody@mail.yopmail.com", null],
     ["anybody@", null],
-    ["", null],
     ["+15550103001", null],
   ]);
   await asks("invited, but for a while", { mode: "invitation", disposableEmailMode: "enforce", ...more }, [
     [invitedForAWhile, disposable],
     ["nobody@example.test", uninvited],
-    ["", uninvited],
     [invited, null],
-    [known, null],
+    [person["in a later generation"].email, null],
     ["+15550103002", uninvited],
     [phones.plain, null],
   ]);

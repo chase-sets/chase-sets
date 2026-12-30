@@ -249,6 +249,17 @@ describe("the platform API's native host in its pod", () => {
     ["staging", nativeApiStagingContexts, nativeApiStagingHost],
     ["production", nativeApiProductionContexts, nativeApiProductionHost],
     ["preview", nativeApiContexts, nativeApiPreviewHost],
+  ])("has the memory that what it answers takes in %s", (_environment, answered, { nativeHost }) => {
+    // Auth compares one password at a time, which takes 32 MiB beside everything else the host has room for.
+    const least = "auth" in answered ? 160 : 128;
+    const [, limit] = /^(\d+)Mi$/u.exec(nativeHost.resources.limits.memory);
+    expect(Number(limit)).toBeGreaterThanOrEqual(least);
+  });
+
+  it.each([
+    ["staging", nativeApiStagingContexts, nativeApiStagingHost],
+    ["production", nativeApiProductionContexts, nativeApiProductionHost],
+    ["preview", nativeApiContexts, nativeApiPreviewHost],
   ])("is given the database of every context it reads in %s", (_environment, answered, { nativeHost }) => {
     for (const [context, reads] of Object.entries(answered)) {
       const files = globSync(`${crates[context]}/src/**/*.rs`).filter((file) => !file.endsWith("tests.rs"));

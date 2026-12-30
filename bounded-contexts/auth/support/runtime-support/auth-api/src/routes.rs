@@ -16,8 +16,8 @@ use crate::{
     starting::{self, Lifetimes},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit, Mount,
-    Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, LARGEST_BODY,
+    Limit, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_auth_request_actor::Actors;
 use chase_sets_event_store::{Context as EventContext, Pool};
@@ -45,6 +45,8 @@ pub const CODE: &str = "/api/auth/phone-code/request";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 
 /// Where Auth looks for the grants of agents.
+/// More than any page sends to sign somebody in. What a passkey signed is a few kilobytes.
+const MOST_PROOF: usize = 64 * 1024;
 const IDENTITY: &str = "identity";
 /// What says who somebody is.
 const WHO: Waits = Waits::On(&[
@@ -373,7 +375,12 @@ impl Routes {
     }
 
     async fn prove(&self, path: &str, mut call: Call) -> Result<Answer, Ended> {
-        let body = match said(&mut call).await? {
+        let most = match path {
+            // A page to go to may be named at any length.
+            LINK | CODE => LARGEST_BODY,
+            _ => MOST_PROOF,
+        };
+        let body = match said(&mut call, most).await? {
             Ok(body) => body,
             Err(unread) => return Ok(unread),
         };
@@ -410,7 +417,7 @@ impl Routes {
             let changes = self.changes(&call, context);
             return changes.carry_out(id, Command::Revoke).await;
         }
-        let body = match said(&mut call).await? {
+        let body = match said(&mut call, LARGEST_BODY).await? {
             Ok(body) => body,
             Err(unread) => return Ok(unread),
         };
@@ -430,9 +437,9 @@ impl Routes {
 
 /// What a body says, or the answer to whoever sent one that could not be read. One that is no JSON, or null, is a
 /// failure, as it is to the TypeScript.
-async fn said(call: &mut Call) -> Result<Result<Value, Answer>, Failed> {
+async fn said(call: &mut Call, most: usize) -> Result<Result<Value, Answer>, Failed> {
     let body = std::mem::replace(&mut call.body, Body::empty());
-    let body = match body.read().await {
+    let body = match body.read_up_to(most).await {
         Ok(body) => body,
         Err(unread) => return Ok(Err(unread)),
     };

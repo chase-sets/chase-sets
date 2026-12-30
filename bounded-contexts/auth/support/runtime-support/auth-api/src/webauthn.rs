@@ -2,7 +2,8 @@
 //! `verifyPasskeyAuthentication` of `support/auth-support/webauthn.ts` calls it, check by check and in its order.
 //!
 //! This file alone decides it. The signature is checked by `ring`. Whatever is not written the one way WebAuthn
-//! writes it is refused, where the TypeScript reads some of it all the same.
+//! writes it is refused, where the TypeScript reads some of it all the same. Refused as well are an answer from a
+//! page within one of another site, and one that nobody was there for.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::coerce;
@@ -54,11 +55,13 @@ pub enum Unfit {
     Ceremony,
     Challenge,
     Origin,
+    Within,
     AuthenticatorData,
     Signature,
     UserHandle,
     TokenBinding,
     Host,
+    UserPresence,
     UserVerification,
     Counter,
     Backup,
@@ -68,7 +71,7 @@ pub enum Unfit {
 /// `parseWebAuthnResponse`: an object, or the JSON text of one.
 pub fn response(sent: Option<&Value>) -> Option<Value> {
     let response = match sent? {
-        Value::String(text) => coerce::parse(text.as_bytes())?,
+        Value::String(text) => serde_json::from_str(text).ok()?,
         response => response.clone(),
     };
     response.is_object().then_some(response)
@@ -88,6 +91,8 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Resul
     must(client["type"] == "webauthn.get", Unfit::Ceremony)?;
     must(client["challenge"] == asked.challenge, Unfit::Challenge)?;
     must(client["origin"] == asked.origin, Unfit::Origin)?;
+    let within = &client["crossOrigin"];
+    must(within.is_null() || *within == false, Unfit::Within)?;
 
     let authenticator_bytes = bytes(&said["authenticatorData"]).ok_or(Unfit::AuthenticatorData)?;
     let signature = bytes(&said["signature"]).ok_or(Unfit::Signature)?;
@@ -102,6 +107,7 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Resul
     let authenticator = authenticator.ok_or(Unfit::AuthenticatorData)?;
     let host = Sha256::digest(asked.host);
     must(authenticator.host == host.as_slice(), Unfit::Host)?;
+    must(authenticator.has(USER_PRESENT), Unfit::UserPresence)?;
     must(authenticator.has(USER_VERIFIED), Unfit::UserVerification)?;
 
     // Both stay at zero where the passkey does not count.
@@ -129,6 +135,7 @@ fn bytes(member: &Value) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(member.as_str()?).ok()
 }
 
+const USER_PRESENT: u8 = 1;
 const USER_VERIFIED: u8 = 1 << 2;
 const SYNCED: u8 = 1 << 3;
 const BACKED_UP: u8 = 1 << 4;
@@ -310,7 +317,7 @@ mod tests {
                     "origin": "https://market.test",
                 }),
                 host: "market.test",
-                flags: 1 | USER_VERIFIED,
+                flags: USER_PRESENT | USER_VERIFIED,
                 count: 8,
                 rest: vec![],
                 stored: 7,
@@ -372,6 +379,13 @@ mod tests {
         // As a form sends it.
         let text = Value::String(passkey.sent().to_string());
         assert_eq!(passkey.told(&text), Ok(used));
+        // The incumbent drops a byte order mark from what the browser said, and takes none before the whole.
+        let marked = Value::String(format!("\u{feff}{}", passkey.sent()));
+        assert_eq!(passkey.told(&marked), Err(Unfit::Response));
+        let client = URL_SAFE_NO_PAD.encode(format!("\u{feff}{}", passkey.client));
+        let mut marked = passkey.sent();
+        marked["response"]["clientDataJSON"] = client.into();
+        assert_eq!(passkey.told(&marked), Err(Unfit::Signed));
         let mut plain = passkey.sent();
         plain["response"]["userHandle"] = Value::Null;
         assert_eq!(passkey.told(&plain), Ok(used));
@@ -405,7 +419,7 @@ mod tests {
             is_backed_up: true,
         };
         assert_eq!(verify(Some(&sent(client)), ASKED, known), Ok(used));
-        let other = client.replace("false", "true");
+        let other = client.replace(",\"crossOrigin\":false", "");
         assert_eq!(
             verify(Some(&sent(&other)), ASKED, known),
             Err(Unfit::Signed)
@@ -468,6 +482,8 @@ mod tests {
                 Unfit::Origin,
             ),
             ("origin", json!("https://market.test/"), Unfit::Origin),
+            ("crossOrigin", json!(true), Unfit::Within),
+            ("crossOrigin", json!("false"), Unfit::Within),
             ("tokenBinding", json!("present"), Unfit::TokenBinding),
             (
                 "tokenBinding",
@@ -493,8 +509,14 @@ mod tests {
             flags,
             ..Passkey::new()
         };
-        assert_eq!(of(1).used(), Err(Unfit::UserVerification));
-        assert_eq!(of(1 | USER_VERIFIED | BACKED_UP).used(), Err(Unfit::Backup));
+        for (flags, unfit) in [
+            (0, Unfit::UserPresence),
+            (USER_VERIFIED, Unfit::UserPresence),
+            (USER_PRESENT, Unfit::UserVerification),
+            (USER_PRESENT | USER_VERIFIED | BACKED_UP, Unfit::Backup),
+        ] {
+            assert_eq!(of(flags).used(), Err(unfit), "{flags}");
+        }
         // Another key than the one Auth has.
         let (one, other) = (Passkey::new(), Passkey::new());
         assert_eq!(one.told(&other.sent()), Err(Unfit::Signed));
@@ -522,7 +544,7 @@ mod tests {
     fn what_follows_the_count_is_read_to_its_end() {
         let told = |flags: u8, rest: &[u8]| {
             let passkey = Passkey {
-                flags: 1 | USER_VERIFIED | flags,
+                flags: USER_PRESENT | USER_VERIFIED | flags,
                 rest: rest.to_vec(),
                 ..Passkey::new()
             };

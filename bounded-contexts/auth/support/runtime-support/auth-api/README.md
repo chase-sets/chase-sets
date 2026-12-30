@@ -111,10 +111,12 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 3. Five wrong passwords in five minutes are the last for an address, and for the place they come from. After
    that the answer is 429 `rate_limited` with `Retry-After`.
 4. One password is compared at a time, because each takes 32 MiB. The next waits up to 5 seconds for its turn,
-   and is 503 `unavailable` after that. When the turn comes, item 3 is looked at again.
+   and is 503 `unavailable` after that. So where many sign in at once, somebody with the right password may be told
+   to try again. When the turn comes, item 3 is looked at again.
 5. A password that was hashed in an older way is hashed anew once it was right, unless it was changed
    meanwhile. Each runtime reads what the other one made. One that would take more than 32 MiB to compare is a
-   failure (500). Nothing writes one.
+   failure (500). Nothing writes one. After a wrong one that takes less to compare, the host works on until it has
+   taken as long as any other.
 6. Somebody with one account is signed in for it, and somebody with several for the one the request names.
    Without a name they get a token to choose with, which lasts ten minutes and is used up by the first who
    sends it, whatever comes of it. To look at the choices uses nothing up.
@@ -126,7 +128,9 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 9. Where the sign-in was for a page of the admin site, only somebody whose role may see the page is let in, and
    only from Google. Everybody else is 403 without a reason. `destinations.rs` holds the pages as the TypeScript
    has them, and a test compares the two.
-10. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
+10. What is sent to sign in with a password or a passkey, to ask for something to sign, or to choose an account may be
+    64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
+11. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
     that lets nobody in.
 
 ## Signing in with a passkey
@@ -141,7 +145,7 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 4. `webauthn.rs` alone decides whether it is the passkey. It has the checks of SimpleWebAuthn 13.3.2, with which the
    TypeScript does it, in the same order, and a test fails when Auth asks for another version. In turn it looks at the id
    and the kind of the answer, what the browser says it was asked by which site, the site the passkey belongs to,
-   whether the person was verified, the count, whether it may be backed up, and the signature.
+   whether the person was there and was verified, the count, whether it may be backed up, and the signature.
 5. The count has to be higher than the last one, unless the passkey has never counted. It is stored before the
    sign-in begins. One over 2,147,483,647 does not fit its column and is 500, as in the TypeScript.
 6. The site is the one the request was sent to, or the page's own where the browser names it and it is the same one.
@@ -159,8 +163,13 @@ sends them:
    from the authenticator.
 3. A signature by ECDSA that is not in DER.
 4. A `userHandle` or a `tokenBinding` that is there and is neither null nor of its type.
-5. A key of another kind than ES256 on P-256, or RS256 from 2,048 bits. The pages that make a passkey ask the browser
-   for these two and for no others.
+5. A key of another kind than ES256 on P-256, or RS256 of 2,048 to 8,192 bits. The pages that make a passkey ask the
+   browser for these two and for no others.
+6. An answer that does not say that somebody was there. One that says that they were verified says that too.
+7. An answer to a page that is shown within one of another site, or whose `crossOrigin` is no truth value. None of our
+   pages signs anybody in there.
+8. Text of the browser that JavaScript reads as JSON and this host does not: half of a surrogate pair, a number no
+   double holds, or more than 128 levels.
 
 ## Asking for a link or a code
 
@@ -179,6 +188,7 @@ sends them:
 6. The link leads to the site the request was for, as in item 6 of the last section, and to a page of that site or
    to the usual one.
 7. A number is kept with its country, which is the United States for ten digits.
+8. Unlike a sign-in, a link names no commit in its answer, as in the TypeScript: nothing that is read shows it.
 
 ## Database access
 
@@ -250,7 +260,8 @@ limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and
 passwords, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
 `AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking.
 
-The process needs 32 MiB more memory than without these routes, for the password it compares.
+The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the
+context raises the host's limit from 128 to 160 MiB in the same change. A test of the rendered values asks for that.
 
 ## What it keeps
 

@@ -149,6 +149,13 @@ fn compare(password: &[u8], stored: Option<&str>) -> Result<Compared, Failed> {
     let derived = derive(password, &stored.salt, stored.hash.len(), stored.cost)?;
     let is_same = bool::from(derived.ct_eq(&stored.hash));
     if !(is_readable && is_same) {
+        // What is stored at a lower cost took less time. The rest of the time is spent here, so that the answer
+        // does not come sooner than for somebody nobody knows. The costs of these add up to the difference.
+        let mut n = stored.cost.n;
+        while n < COST.n {
+            derive(password, &stored.salt, KEY_BYTES, Cost { n, ..COST })?;
+            n *= 2;
+        }
         return Ok(Compared::Wrong);
     }
     let is_current = stored.cost == COST && stored.hash.len() == KEY_BYTES;

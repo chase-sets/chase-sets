@@ -129,6 +129,29 @@ async function letIn(bench: Bench, name: string, holder: Holder, said: Partial<S
   for (const door of doors) await refused(bench, `${name}, again at the ${door}`, 401, over, ask, door);
 }
 
+/**
+ * What the TypeScript lets in and the native host refuses. Either uses up what was signed for, and at the host that
+ * lets it in the passkey goes on as it does on the other side.
+ */
+async function letInByOneAlone(bench: Bench, name: string, holder: Holder, said: Partial<Said>) {
+  const { compare } = bench;
+  const asking = await asked(bench, name, holder);
+  const next = (count += 1);
+  const own = await compare.alone(
+    name,
+    "native",
+    signing(bench, holder, asking, { count: next, ...said })("native"),
+    "front",
+    401,
+  );
+  compare.note(name, own.text.includes(unfit) ? null : `is ${own.text.slice(0, 200)}`);
+  const unverified = signing(bench, holder, asking, { count: next, flags: usual - flag.verified });
+  await compare.alone(`${name}, used up on the other side`, "typescript", unverified("typescript"), "front", 401);
+  for (const door of doors) await refused(bench, `${name}, again at the ${door}`, 401, over, unverified, door);
+  await session(bench, `${name}, at the back`, await anew(bench, name, holder, said), accounts.owner, "back");
+  await kept(bench, name, holder);
+}
+
 export async function byPasskey(bench: Bench) {
   const { compare } = bench;
   const { owner, stranger, platform } = accounts;
@@ -149,11 +172,14 @@ export async function byPasskey(bench: Bench) {
   await letIn(bench, "one with more to say", one, { flags: usual | flag.extensions, rest: "a16161f5" });
   await letIn(bench, "a page that says its site", one, {}, { headers: { origin: "http://api.test" } });
   for (const [name, client] of [
-    ["one from a page within another", { crossOrigin: true, topOrigin: "https://elsewhere.example.test" }],
     ["one that says how it was reached", { tokenBinding: { status: "supported" } }],
+    ["one that says nothing of a page within another", { crossOrigin: undefined }],
   ] as const)
     await letIn(bench, name, one, { client });
-  await letIn(bench, "one that does not say whose it is", one, {}, { sent: within({ userHandle: null }) });
+  const within = { crossOrigin: true, topOrigin: "https://elsewhere.example.test" };
+  await letInByOneAlone(bench, "one from a page within another", one, { client: within });
+  await letInByOneAlone(bench, "one that nobody was there for", one, { flags: flag.verified });
+  await letIn(bench, "one that does not say whose it is", one, {}, { sent: changed({ userHandle: null }) });
 
   const plain = "with one that does not count";
   await letIn(bench, "one that does not count", plain, { count: 0 });
@@ -202,7 +228,7 @@ export async function byPasskey(bench: Bench) {
 }
 
 type Copy = readonly [name: string, said?: Partial<Said>, sent?: (sent: Sent) => unknown];
-const within = (change: Members) => (sent: Sent) => ({ ...sent, response: { ...sent.response, ...change } });
+const changed = (change: Members) => (sent: Sent) => ({ ...sent, response: { ...sent.response, ...change } });
 const text = (value: string) => Buffer.from(value).toString("base64url");
 /** For each check some that are wrong in what it looks at and in nothing else. */
 const copies: readonly Copy[] = [
@@ -220,10 +246,10 @@ const copies: readonly Copy[] = [
   ["no kind", {}, (sent) => ({ ...sent, type: undefined })],
   ["nothing signed", {}, (sent) => ({ ...sent, response: undefined })],
   ["null signed", {}, (sent) => ({ ...sent, response: null })],
-  ["no client", {}, within({ clientDataJSON: undefined })],
-  ["a client that is a number", {}, within({ clientDataJSON: 7 })],
-  ["a client that is no JSON", {}, within({ clientDataJSON: text("{") })],
-  ["a client that is null", {}, within({ clientDataJSON: text("null") })],
+  ["no client", {}, changed({ clientDataJSON: undefined })],
+  ["a client that is a number", {}, changed({ clientDataJSON: 7 })],
+  ["a client that is no JSON", {}, changed({ clientDataJSON: text("{") })],
+  ["a client that is null", {}, changed({ clientDataJSON: text("null") })],
   ["another ceremony", { client: { type: "webauthn.create" } }],
   ["no ceremony", { client: { type: undefined } }],
   ["another challenge", { client: { challenge: text("another") } }],
@@ -234,8 +260,8 @@ const copies: readonly Copy[] = [
   ["no site", { client: { origin: undefined } }],
   ["a binding that is a text", { client: { tokenBinding: "present" } }],
   ["a binding nobody knows", { client: { tokenBinding: { status: "any" } } }],
-  ["no authenticator", {}, within({ authenticatorData: undefined })],
-  ["an authenticator that says too little", {}, within({ authenticatorData: text("too little") })],
+  ["no authenticator", {}, changed({ authenticatorData: undefined })],
+  ["an authenticator that says too little", {}, changed({ authenticatorData: text("too little") })],
   ["more than it says it has", { rest: "a16161f5" }],
   ["less than it says it has", { flags: usual | flag.extensions }],
   ["half of what it says it has", { flags: usual | flag.extensions, rest: "a16161" }],
@@ -245,18 +271,18 @@ const copies: readonly Copy[] = [
   ["the count there is", { count: 9 }],
   ["a lower count", { count: 8 }],
   ["no count any more", { count: 0 }],
-  ["no signature", {}, within({ signature: undefined })],
-  ["a signature that is none", {}, within({ signature: text("none") })],
+  ["no signature", {}, changed({ signature: undefined })],
+  ["a signature that is none", {}, changed({ signature: text("none") })],
   ["the signature of another key", { by: "with a passkey, in several" }],
   ["the signature of another kind", { by: "with one that does not count" }],
-  ["a user that is a number", {}, within({ userHandle: 7 })],
+  ["a user that is a number", {}, changed({ userHandle: 7 })],
   // Signed as it was asked, and changed on its way.
   [
     "one that was changed",
     {},
     (sent) => {
       const client = Buffer.from(sent.response.clientDataJSON, "base64url").toString();
-      return within({ clientDataJSON: text(client.replace(`"crossOrigin":false`, `"crossOrigin":true`)) })(sent);
+      return changed({ clientDataJSON: text(client.replace(`"crossOrigin":false`, `"crossOrigin":true`)) })(sent);
     },
   ],
 ];
@@ -323,6 +349,13 @@ export async function refusedPasskeys(bench: Bench) {
     ["what no table holds", { challenge: "a\u0000" }],
   ] as const)
     await refused(bench, `${name} is sent`, 500, failed, post(bench, signIn, body));
+
+  // More than any page sends is not read here.
+  for (const path of [ask, signIn, "/password-sign-in", "/account-selection/resolve", "/account-selection/complete"]) {
+    const long = post(bench, path, { purpose, more: "x".repeat(65_536) });
+    const { text } = await compare.alone(`too much for ${path}`, "native", long, "front", 413);
+    compare.note(`too much for ${path}`, text.includes(`"code":"payload_too_large"`) ? null : "says otherwise");
+  }
 
   // Whoever does not name what was asked uses nothing up.
   const asking = await asked(bench, "one that waits", holder);

@@ -67,6 +67,9 @@ const WAITLIST: &str =
 const OUTBOX: &str = include_str!("../../../../../../infrastructure/notification-outbox/index.ts");
 const DELIVERIES: &str = include_str!("../../../../../../contracts/outbound-messaging/index.ts");
 const SUPPORT: &str = include_str!("../../../api-support/support.ts");
+const MIDDLEWARE: &str =
+    include_str!("../../../../../../deployables/platform-api/src/middleware/auth-context.ts");
+const APP: &str = include_str!("../../../../../../deployables/platform-api/src/app.ts");
 const SCHEMA: &str = include_str!("../../schema.ts");
 const ALLOWED: &str = include_str!("../../../../../../infrastructure/platform-runtime/auth.ts");
 const LISTS: &str =
@@ -873,6 +876,30 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xab37_b5f3_6801_9ffb,
         ),
+        (
+            MIDDLEWARE,
+            "function isAnonymousAllowed(",
+            "\n}\n",
+            0xe11e_3527_2d66_bab1,
+        ),
+        (
+            MIDDLEWARE,
+            "function isInternalIdentityAuthRoute(",
+            "\n}\n",
+            0xab1e_d682_a5eb_afd3,
+        ),
+        (
+            MIDDLEWARE,
+            "function isInternalGuestCheckoutCapabilityRoute(",
+            "\n}\n",
+            0x731d_6685_7dd2_f144,
+        ),
+        (
+            MIDDLEWARE,
+            "export function createIdentityAuthMiddleware(",
+            "\n}\n",
+            0xc91e_5d9e_ed90_465f,
+        ),
         (SECRETS, "import { createHash", "", 0xe0fa_2e0c_439a_9990),
         (
             PAGES,
@@ -1047,6 +1074,71 @@ fn every_route_is_here_or_left_on_purpose() {
         let mut here: Vec<&str> = here.chain(left.iter().copied()).collect();
         here.sort_unstable();
         assert_eq!(here, offered(verb));
+    }
+}
+
+/// A route may have a guard that its own file does not show, or one this crate has nothing for. Each of these is
+/// left to the TypeScript, whose guard then decides.
+#[test]
+fn what_another_guard_keeps_is_left_to_it() {
+    let internal = part(
+        MIDDLEWARE,
+        "function isInternalGuestCheckoutCapabilityRoute(",
+        "\n}\n",
+    );
+    let named = internal.split("pathname === ").skip(1);
+    let named: Vec<&str> = named.map(|it| it.split('"').nth(1).unwrap()).collect();
+    assert_eq!(
+        named,
+        [
+            "/api/auth/guest-checkout/contact",
+            "/api/auth/guest-checkout/claim-context",
+            "/api/auth/guest-checkout/claim-link/request",
+            "/api/auth/guest-checkout/claim-with-magic-link",
+            "/api/auth/guest-checkout/claim-with-continuation",
+            "/api/auth/guest-checkout/claim-with-passkey",
+        ]
+    );
+    // What the host itself has of Auth's, before the context's own routes.
+    let of_the_host: Vec<&str> = APP.split("\"/api/auth/").skip(1).collect();
+    let of_the_host = of_the_host.iter().map(|it| it.split('"').next().unwrap());
+    let of_the_host: Vec<&str> = of_the_host.collect();
+    assert_eq!(of_the_host, ["register"]);
+    // A change to how somebody signs in is taken from a page of ours alone.
+    let mut pages = vec![];
+    for (_, source) in PARTS {
+        for of in source.split("app.post(").skip(1) {
+            let of = of.split("\n  });").next().unwrap();
+            if of.contains("isFromOwnOrigin(") || of.contains("passkeyAdditionRefusal(") {
+                pages.push(
+                    format!("{BASE}{}", of.split('"').nth(1).unwrap()).replace(":id", "{id}"),
+                );
+            }
+        }
+    }
+    pages.sort_unstable();
+    assert_eq!(
+        pages,
+        [
+            "/api/auth/passkeys/register",
+            "/api/auth/passkeys/{id}/remove",
+            "/api/auth/password",
+            "/api/auth/password/confirm",
+        ]
+    );
+    let left = |path: &str| LEFT.contains(&path) || LEFT_WRITES.contains(&path);
+    let kept = named
+        .iter()
+        .copied()
+        .chain(pages.iter().map(String::as_str));
+    for path in kept.chain(["/api/auth/register"]) {
+        assert!(left(path), "{path}");
+        // Whether there is a password is told by another route at the same path.
+        let is_it = |rule: &chase_sets_api_mounts::Rule| {
+            rule.method == Method::POST || named.contains(&path)
+        };
+        let takes = |rule: &chase_sets_api_mounts::Rule| is_it(rule) && takes(rule.path, path);
+        assert!(!CONTEXT.mount.rules.iter().any(takes), "{path}");
     }
 }
 
