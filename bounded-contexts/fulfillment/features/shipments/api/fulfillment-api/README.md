@@ -301,8 +301,8 @@ Of the others:
 9. The packages that were left are told in the order they were asked for. The TypeScript tells them as they
    come.
 
-Any request with a body that finds no room for its rows, or no connection, and has stored nothing is left to the
-TypeScript API or told to come again, as the host's README says.
+A request with a body that finds no room for its rows and has stored nothing is left to the TypeScript API, as the
+host's README says. One that finds no connection is told what its handler makes of a database that fails.
 
 ## Proof
 
