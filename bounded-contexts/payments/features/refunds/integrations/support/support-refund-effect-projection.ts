@@ -19,7 +19,7 @@ import {
   type RefundEffectDecider,
   type RefundEffectDecisionEvent,
 } from "../refund-effect-waits";
-import { getOrderPaymentInput } from "../../../payments/read-model/queries";
+import { getOrderPaymentInput, recordPaymentReconciliationRun } from "../../../payments/read-model/queries";
 import {
   moneyToCents,
   centsToMoneyAmount,
@@ -314,6 +314,41 @@ async function markRemedyRefundManualReview(
        AND status NOT IN ('refund-requested', 'processing')`,
     [params.supportRequestId, params.failureMessage, params.now],
   );
+}
+
+/**
+ * Puts a remedy whose refund is not made in front of an operator. Payments makes one refund for a support request, and
+ * a remedy has its own amount and its own split between the seller and the platform, so it is never taken for another
+ * refund. The record is named after the remedy: a release delivered again adds nothing.
+ */
+async function recordRemedyRefundNotMade(
+  db: PgQueryable,
+  fact: ReturnType<typeof supportRefundReleasedFact>,
+  effect: Readonly<{ orderId: string | null; refundId: string | null; status: string | null }>,
+  reason: string,
+) {
+  await recordPaymentReconciliationRun(db, {
+    reconciliationRunId: `rec_remedy_${fact.remedyId.replace(/^rmd_/, "")}`,
+    kind: "support-remedy-refund-not-made",
+    checked: 1,
+    attention: 1,
+    status: "attention-required",
+    summary: {
+      support_request_id: fact.supportRequestId,
+      order_id: effect.orderId,
+      remedy_id: fact.remedyId,
+      coverage_id: fact.coverageId,
+      refund_amount: fact.refundAmount,
+      seller_funded_amount: fact.allocation.sellerFundedAmount,
+      platform_funded_amount: fact.allocation.platformFundedAmount,
+      currency_code: fact.currencyCode,
+      refund_id: effect.refundId,
+      effect_status: effect.status,
+      reason,
+    },
+    startedAt: fact.occurredAt,
+    completedAt: fact.occurredAt,
+  });
 }
 
 async function issueClaimedRefund(
@@ -747,22 +782,50 @@ function supportRefundDecisions(
       // release that lacks coverage before any provider work is attempted.
       const fact = supportRefundReleasedFact(event);
 
-      const existing = await db.query<{ order_id: string; payment_id: string | null; status: string }>(
-        `SELECT order_id, payment_id, status
+      const existing = await db.query<{
+        order_id: string;
+        payment_id: string | null;
+        status: string;
+        refund_id: string | null;
+      }>(
+        `SELECT order_id, payment_id, status, refund_id
          FROM payments_support_refund_effects
          WHERE support_request_id = $1`,
         [fact.supportRequestId],
       );
       const row = existing.rows[0];
+      const refundId = refundIdForRemedy(fact.remedyId) as RefundId;
+      const notMade = (reason: string) =>
+        recordRemedyRefundNotMade(
+          db,
+          fact,
+          {
+            orderId: row?.order_id ?? null,
+            refundId: row?.refund_id ?? null,
+            status: row?.status ?? null,
+          },
+          reason,
+        );
       if (!row || !row.payment_id) {
         // No captured-payment-backed effect is registered for this remedy; Payments
         // cannot resolve the original rail. Fail closed: leave the remedy's
         // refund-completion effect unsatisfied for Support to surface, never a
         // silently misdirected or duplicated refund.
+        await notMade("The remedy's refund was not made, because no captured payment is recorded for it.");
         return;
       }
-      if (row.status === "refund-requested" || row.status === "processing") {
-        // Already claimed/executed for this remedy; idempotent replay.
+      const underWay = row.status === "refund-requested" || row.status === "processing";
+      if (row.refund_id ? row.refund_id !== refundId : underWay) {
+        // Another refund took the only one this request gets. Its effect stays as it is, whatever became of it.
+        await notMade(
+          underWay
+            ? "The remedy's refund was not made, because its support request already has another refund."
+            : "The remedy's refund was not made, because its support request's refund had already ended.",
+        );
+        return;
+      }
+      if (row.refund_id && row.status !== "failed") {
+        // The remedy's own refund: told again, or already in front of an operator.
         return;
       }
 
@@ -776,6 +839,7 @@ function supportRefundDecisions(
            WHERE support_request_id = $1`,
           [fact.supportRequestId, "Captured payment was not found when the remedy refund released.", fact.occurredAt],
         );
+        await notMade("The remedy's refund was not made, because no captured payment is recorded for it.");
         return;
       }
       const { payment, orderInput } = order;
@@ -794,6 +858,7 @@ function supportRefundDecisions(
             fact.occurredAt,
           ],
         );
+        await notMade("The remedy's refund was not made, because its order has nothing left to refund.");
         return;
       }
       if (compareMoney(fact.refundAmount, remainingOrderAmount) > 0) {
@@ -806,15 +871,18 @@ function supportRefundDecisions(
           failureMessage: "Authorized remedy amount exceeds the order's remaining refundable balance.",
           now: fact.occurredAt,
         });
+        await notMade("The remedy's refund was not made, because it is more than its order has left to refund.");
         return;
       }
 
       const claimed = await claimRemedyRefundRelease(db, {
         supportRequestId: fact.supportRequestId,
-        refundId: refundIdForRemedy(fact.remedyId) as RefundId,
+        refundId,
         now: fact.occurredAt,
       });
       if (!claimed) {
+        // The effect was skipped or waits for an operator.
+        await notMade("The remedy's refund was not made, because its support request's refund had already ended.");
         return;
       }
 

@@ -6,7 +6,7 @@
     "examples/support_request_deadline_sweep_runner_parity.rs": "4210c02bd023bface095d557dfbc60a0155e265379aebc6907ce4776c97ee8fd",
     "examples/support_request_page_runner_parity.rs": "c6613e490aa9207fabf9d901ce8c93ee9049e8a754deb76dee2ee93994ef7618",
     "src/deadlines.rs": "52072b5e12b5cb0d23919a133e5b238492abbb0240563437f991d4144a0f2dd9",
-    "src/deadlines/tests.rs": "1540ad0bf4035390b4dfacd322c471786c06cf6432793dadea8042c9c2717338",
+    "src/deadlines/tests.rs": "015f9d5c76b8392c39f435b8ca88bd0f7aa04f6741af88a7dffc6f3725598c72",
     "src/lib.rs": "d3d80dce4948205fcf59f1bf97af0264142bb5c1a75307bfb6c450c1f3275d52",
     "src/postgres.rs": "dbceba3a3716e7f01a6e2b9a383519c76260c4dc1c64be11f539521e32f3b8d0",
     "src/postgres/deadlines.rs": "54f9d5a234e2c5638162f347805f9b711d7ee9930662b46110bfffa16b981cc2",

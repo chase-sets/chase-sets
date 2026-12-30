@@ -278,9 +278,14 @@ export type ShipmentActionResult = Readonly<{ shipmentId: string; version: numbe
 // so requesting them here is rejected with a clear pointer.
 export async function executeShipmentAction(
   dispatcher: ShipmentLifecycleDispatcher,
-  params: Readonly<{ action: ShipmentActionName; current: ShipmentActionLegalityInput }>,
+  params: Readonly<{
+    action: ShipmentActionName;
+    current: ShipmentActionLegalityInput;
+    /** The action was finished with this key before. Its command answers with that result, whatever `current` says. */
+    finished?: boolean;
+  }>,
 ): Promise<ShipmentActionResult> {
-  assertShipmentActionAllowed(params.action, params.current);
+  if (!params.finished) assertShipmentActionAllowed(params.action, params.current);
 
   switch (params.action) {
     case "start-packing":

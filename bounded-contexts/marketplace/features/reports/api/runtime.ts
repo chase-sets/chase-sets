@@ -36,6 +36,7 @@ import {
   decideMarketplaceReport,
   evolveMarketplaceReport,
   initialMarketplaceReportState,
+  reportDetailsFit,
   type MarketplaceReportCommand,
   type MarketplaceReportEvent,
   type MarketplaceReportState,
@@ -113,7 +114,7 @@ function createReportAttempt<T>(target: "listing" | "review", ...args: Parameter
       error instanceof ZodError &&
       error.issues.every(({ path }) => path.length === 2 && path[0] === "target" && path[1] === "id")
     ) {
-      throw reportValidationError(target, error.message);
+      throw reportValidationError(target, `That ${target} ID isn't valid. Open the ${target} and try again.`);
     }
     throw error;
   }
@@ -209,7 +210,7 @@ export function createMarketplaceReportRuntime(
     // Check caller text against the stored fact shape without classifying failures from the whole decider.
     assertReportInput(
       command.targetType,
-      reportAttemptFactSchema.shape.details.safeParse(command.details?.trim() ?? null).success,
+      reportDetailsFit(command.details),
       "Report details must be 1000 characters or fewer.",
     );
     assertReportInput(

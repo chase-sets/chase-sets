@@ -132,6 +132,12 @@ correlated-fact command boundary until their owning contexts publish the contrac
 #5224/#5229/#5230. Duplicate idempotency keys are no-ops, and facts received before authorization are retained and
 reconciled when the matching `remedyId` is authorized.
 
+Payments makes one refund for a case. While a case of a return has a remedy, or a proposal someone can still approve,
+the refund goes with the remedy: neither the inspection window nor support can release the return's own refund. A
+proposal sent back for correction, rejected by the reservation or past its reservation expiry cannot be approved any
+more, so it no longer holds the return refund back; after an expiry, support releases it by hand. Once the return refund
+is released, no remedy can be proposed or approved for the case.
+
 Legacy replay has one explicit compatibility default: a historical `support.support-request.resolved` event with no
 subsequent `remedy-authorized.v1` has `remedy = null` and retains its stamped adjudication-era auto-close deadline. This
 preserves existing seller-funded/no-return behavior without inventing financial facts during replay. The moment a new

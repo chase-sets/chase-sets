@@ -37,6 +37,7 @@ import {
   nativeJobWarning,
   nativeJobVariable,
   nativeJobRunsApart,
+  nativeJobStandsAlone,
   nativeVoyageEnvironment,
   validNativeEasyPostAccount,
   validNativeEbay,
@@ -1697,7 +1698,7 @@ export type DiscoveryCategoryNative =
       sharedDispatches: Readonly<Partial<Record<NativeSharedGroupName, ProjectionDispatch>>>;
       /**
        * Each selected scheduled job's runner, by job: absent when it refused at boot, in which
-       * case its TypeScript runner keeps the job.
+       * case its TypeScript runner, where it has one, keeps the job.
        */
       jobRunners: Readonly<Partial<Record<NativeJobName, WorkerRunner>>>;
       /** The host's idle check: absent when not selected, or when it refused at boot. */
@@ -2459,12 +2460,12 @@ export async function startDiscoveryCategoryNative(
     shared = shared.filter((name) => !sharedGroupCreatesZeroTaxOrders(name));
   }
   const refuseJob = (job: NativeJobName, stage: "host" | "dispatcher", reason: string) =>
-    input.logger.error("Native job refused at boot; the TypeScript runner keeps the job.", {
-      type: "native-job-host.boot_refused",
-      job,
-      stage,
-      reason,
-    });
+    input.logger.error(
+      nativeJobStandsAlone(job)
+        ? "Native job refused at boot; this worker does not run the job."
+        : "Native job refused at boot; the TypeScript runner keeps the job.",
+      { type: "native-job-host.boot_refused", job, stage, reason },
+    );
   // And every job, which appends too.
   if (!input.commitWakes) {
     for (const { name } of jobs) refuseJob(name, "host", "wakes");

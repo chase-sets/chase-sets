@@ -217,6 +217,12 @@ pub fn remedy_refund(remedy: &str) -> Result<String, Stop> {
     Ok(format!("rfd_{}", id.strip_prefix("rmd_").unwrap_or(id)))
 }
 
+/// The record of a remedy whose refund was not made (`recordRemedyRefundNotMade`).
+pub fn remedy_run(remedy: &str) -> String {
+    let id = remedy.strip_prefix("rmd_").unwrap_or(remedy);
+    format!("rec_remedy_{id}")
+}
+
 /// `createPaymentsSupportRefundEffectId`.
 pub fn support_effect(request: &str) -> String {
     format!("sre_{}", request.strip_prefix("sup_").unwrap_or(request))

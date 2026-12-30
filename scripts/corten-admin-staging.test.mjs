@@ -73,7 +73,8 @@ describe("Corten admin staging deployment", () => {
       // Then for its Smoke check using the tested live host script staging uses.
       // Then for applying its runtime Secret through one tested script shared with staging.
       // Then for reading the eBay consent address real seller accounts connect through (#9305).
-      "deploy-production": "28a9f4a3998362cf9fa422afe458c5e389a58d632b5f42ee957709428d95a017",
+      // Then for naming the production branch in full when it reads the restore point's marker.
+      "deploy-production": "31dcbcf5c54502b50d74de74c01bc02d8bb487847254e55852c7b54a43a534b9",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       // Then for skipping superseded releases instead of closing incidents nothing opens.
