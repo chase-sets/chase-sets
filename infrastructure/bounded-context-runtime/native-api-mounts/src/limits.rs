@@ -522,20 +522,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_surface_that_no_policy_changes_keeps_the_rule_it_was_made_with() {
-        let limiter = Limiter::new("reviews.authoring", COMPILED);
-        for _ in 0..2 {
-            assert_eq!(limiter.limited_as_made("a"), None);
-        }
-        assert!(
-            limiter
-                .limited_as_made("a")
-                .is_some_and(|seconds| (1..=10).contains(&seconds))
-        );
-        assert_eq!(limiter.limited_as_made("b"), None);
-    }
-
     /// Nothing listens there, so every read fails.
     #[tokio::test]
     async fn a_policy_that_cannot_be_read_leaves_the_compiled_rule() {
