@@ -1,9 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  createInventoryCertificateRecordRunners,
-  createInventoryCheckoutHoldExpiryRunners,
-  createInventoryJobRunners,
-} from "@chase-sets/inventory/server";
+import { createInventoryCheckoutHoldExpiryRunners, createInventoryJobRunners } from "@chase-sets/inventory/server";
 
 const config = {
   workerId: "worker_inventory_test",
@@ -142,45 +138,6 @@ describe("inventory checkout hold expiry worker runner", () => {
     expect(logger.warn).not.toHaveBeenCalled();
     expect(
       createInventoryCheckoutHoldExpiryRunners({ services: {}, controlPlane: {} as never, logger: logger }),
-    ).toEqual([]);
-  });
-});
-
-describe("inventory certificate record worker runner", () => {
-  const run = async (recorded: readonly unknown[], twice: readonly unknown[]) => {
-    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const controlPlane = {
-      claimScheduledRunner: vi.fn(async () => true),
-      recordScheduledRunnerCompleted: vi.fn(async () => undefined),
-    };
-    const db = { query: vi.fn().mockResolvedValueOnce({ rows: recorded }).mockResolvedValueOnce({ rows: twice }) };
-    const [runner] = createInventoryCertificateRecordRunners({
-      services: { inventory: { db } },
-      controlPlane: controlPlane as never,
-      logger,
-    });
-    const result = await runner!.runOnce();
-    expect(controlPlane.claimScheduledRunner).toHaveBeenCalledExactlyOnceWith({
-      runnerName: "inventory.certificate-records",
-      intervalMs: 3_600_000,
-    });
-    return { result, logger };
-  };
-
-  it("names the items that carry one certificate, each hour until somebody decided", async () => {
-    const item = { accountId: "acc_1", gradingCompany: "PSA", itemIds: ["inv_1", "inv_2"] };
-    const { result, logger } = await run([], [{ ...item, total: 1 }]);
-    expect(result).toMatchObject({ processed: 0 });
-    expect(logger.info).toHaveBeenCalledExactlyOnceWith("Certification numbers in stock were recorded.", {
-      type: "inventory.certificate-records",
-      result: { recorded: 0, heldTwice: 1, examples: [item] },
-    });
-  });
-
-  it("stays quiet when nothing is new or held twice, and is absent without Inventory", async () => {
-    expect((await run([], [])).logger.info).not.toHaveBeenCalled();
-    expect(
-      createInventoryCertificateRecordRunners({ services: {}, controlPlane: {} as never, logger: {} as never }),
     ).toEqual([]);
   });
 });
