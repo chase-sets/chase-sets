@@ -26,6 +26,27 @@ export async function readManagedEbayListing(
   return rows.length === 1 ? rows[0]! : null;
 }
 
+/**
+ * Whether anything of the item behind a listing is left to sell anywhere, also what the seller keeps off this channel.
+ * Unknown while its facts are missing, for example during a rebuild.
+ */
+export async function readEbayListingStock(
+  db: PgQueryable,
+  listing: Pick<ManagedEbayListing, "accountId" | "listingId">,
+): Promise<"gone" | "in-stock" | "unknown"> {
+  const { rows } = await db.query<{ gone: boolean }>(
+    `SELECT item.total_quantity<=(SELECT coalesce(sum(hold.quantity),0) FROM channels_inventory_hold_facts hold
+         WHERE hold.item_id=item.item_id AND hold.status='active') AS gone
+     FROM channels_listing_publication_facts listing
+     JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id
+       AND item.account_id=listing.account_id
+     WHERE listing.listing_id=$1 AND listing.account_id=$2`,
+    [listing.listingId, listing.accountId],
+  );
+  if (!rows[0]) return "unknown";
+  return rows[0].gone ? "gone" : "in-stock";
+}
+
 /** Compares eBay's sold count with the orders read so far and keeps what is still open. */
 export function recordEbaySoldCount(pool: PgTransactionalPool, listing: ManagedEbayListing, sold: number | null) {
   const identity = [listing.connectionId, listing.externalListingId, listing.variation];
@@ -115,21 +136,34 @@ const pendingOperation = (listing: string) =>
 /**
  * Listings whose last change failed and that may go again: at once when something newer is waiting,
  * otherwise after a while. One eBay no longer has waits for the next listing check instead.
+ *
+ * What the channel should show can be nothing while other copies are in stock, and then the last copy selling asks for
+ * nothing newer. A listing eBay kept up goes again at once when its stock runs out, because it can be ended now. The
+ * margin covers a stock change that was recorded before the refusal and read after it, and ends the repeats when eBay
+ * refuses to end the listing too.
  */
 export async function readStoppedEbayListings(db: PgQueryable, environment: ChannelEnvironment) {
   const { rows } = await db.query<Waiting & { revision: string; pending: boolean }>(
     `SELECT stopped.connection_id AS "connectionId",stopped.channel_listing_id AS "channelListingId",stopped.revision,
        stopped.pending
-     FROM (SELECT lane.*,link.publish_state,${pendingOperation("lane")} AS pending
+     FROM (SELECT lane.*,link.publish_state,link.listing_id,connection.account_id,${pendingOperation("lane")} AS pending
        FROM channel_outbound_lanes lane
        JOIN channels_channel_listing_links link ON link.connection_id=lane.connection_id
          AND link.channel_listing_id=lane.channel_listing_id ${activeConnection}
        WHERE lane.blocked_operation_id IS NOT NULL) stopped
      WHERE stopped.pending OR (stopped.publish_state<>'blocked' AND stopped.blocked_reason<>'not-found'
-       AND stopped.blocked_at<now()-CASE WHEN stopped.blocked_reason='outcome-unknown' THEN interval '5 minutes'
-         ELSE make_interval(secs=>$2) END)
+       AND (stopped.blocked_at<now()-CASE WHEN stopped.blocked_reason='outcome-unknown' THEN interval '5 minutes'
+           ELSE make_interval(secs=>$2) END
+         OR (stopped.blocked_reason='validation' AND EXISTS (SELECT 1 FROM channels_listing_publication_facts listing
+           JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id
+             AND item.account_id=listing.account_id
+           CROSS JOIN LATERAL (SELECT coalesce(sum(hold.quantity),0) AS quantity,max(hold.updated_at) AS changed_at
+             FROM channels_inventory_hold_facts hold WHERE hold.item_id=item.item_id AND hold.status='active') held
+           WHERE listing.listing_id=stopped.listing_id AND listing.account_id=stopped.account_id
+             AND item.total_quantity<=held.quantity
+             AND greatest(item.updated_at,held.changed_at)>stopped.blocked_at-make_interval(secs=>$3)))))
      ORDER BY stopped.blocked_at,stopped.connection_id,stopped.channel_listing_id LIMIT 200`,
-    [environment, ebayStockChecks.retryRefusedMs / 1000],
+    [environment, ebayStockChecks.retryRefusedMs / 1000, ebayStockChecks.stockGoneMarginMs / 1000],
   );
   return rows.map((row) => ({ ...row, revision: Number(row.revision) }));
 }

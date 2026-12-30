@@ -1,8 +1,8 @@
 name: Native Discovery Host Cache
 
 # Corten Marketplace Browser Tests (platform-pr.yml) builds the native Discovery host under this key.
-# A pull request's save stays in that pull request's cache scope, so main saves it here for every pull
-# request to restore. The key follows the runner's rustc and the host's Cargo.lock; the daily run
+# A pull request's or merge group's save stays in its own cache scope and pushes useful caches out of the
+# repository's space, so only main saves it, here, and they restore it. The key follows the runner's rustc and the host's Cargo.lock; the daily run
 # writes it again after a compiler update or an eviction. scripts/ci-gate-plan.test.mjs keeps the two
 # keys equal.
 on:
