@@ -3588,7 +3588,7 @@ export const helpArticles = [
       "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-12-25",
+    reviewedAt: "2026-12-29",
     citedPolicies: [],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -3607,6 +3607,12 @@ export const helpArticles = [
           "Committing an import can create inventory items and draft listings while preserving rejected rows for review, and publication stays a separate listing action.",
         issues: ["#4358"],
         tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"],
+      },
+      {
+        claim:
+          "A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships; added stock never raises it.",
+        issues: ["#14580"],
+        tests: ["bounded-contexts/marketplace/features/listings/tests/inventory-capacity-recovery.db.test.ts"],
       },
     ],
     href: "/help/selling/inventory-csv-import",
@@ -3635,6 +3641,11 @@ export const helpArticles = [
         level: 2,
         id: "import-and-review-the-result",
         text: "Import and review the result",
+      },
+      {
+        level: 2,
+        id: "how-a-listing-s-quantity-works",
+        text: "How a listing's quantity works",
       },
       {
         level: 2,
@@ -4290,6 +4301,77 @@ export const helpArticles = [
           {
             type: "text",
             value: ".",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "how-a-listing-s-quantity-works",
+        text: "How a listing's quantity works",
+        content: [
+          {
+            type: "text",
+            value: "How a listing's quantity works",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If you leave a listing's quantity empty, it offers everything you have in stock, including stock you add later.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "If you type a quantity, that is how many are for sale from then on:",
+          },
+        ],
+      },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [
+            {
+              type: "text",
+              value: "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "When the last one sells, the listing goes off sale, even if you have more in stock.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "If an order is cancelled before it ships, its units go back on sale.",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "Adding stock never raises the number. To sell more, open the listing and set a new quantity.",
+            },
+          ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.",
           },
         ],
       },
@@ -5630,7 +5712,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ", every graded card gets its own stock entry when its row has a grader and a certificate number. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+              ", every graded card gets its own stock entry when its row has a grader and a certificate number. If a card with that certificate number is already in your stock, its row is not imported, and the review names the certificate. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
           },
           {
             type: "code",
@@ -5749,7 +5831,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ", the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.",
+              ", the rows that were already imported are counted twice, except graded cards that are in your stock with their certificate number. With either choice, rows with a price can start a second draft listing.",
           },
         ],
       },
