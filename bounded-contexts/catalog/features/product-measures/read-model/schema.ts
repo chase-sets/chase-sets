@@ -17,6 +17,20 @@ export const catalogProductMeasureSchemaMigrations: readonly BcSchemaMigration[]
   ADD COLUMN IF NOT EXISTS match_field_values jsonb NOT NULL DEFAULT '[]'::jsonb`,
     ],
   },
+  {
+    migrationId: "20261229_catalog_product_measure_profiles_by_card_variant",
+    description:
+      "Remove the profiles that found a sealed product's form in its Card Variant. The seed no longer writes them, and it removes nothing.",
+    statements: [
+      `DELETE FROM catalog_product_measure_profiles
+WHERE profile_id IN (
+  'pmp_seed_pokemon_booster_pack_card_variant',
+  'pmp_seed_pokemon_booster_box_card_variant',
+  'pmp_seed_magic_booster_pack_card_variant',
+  'pmp_seed_magic_booster_box_card_variant'
+)`,
+    ],
+  },
 ];
 
 export const catalogProductMeasureSchemaSql = `
