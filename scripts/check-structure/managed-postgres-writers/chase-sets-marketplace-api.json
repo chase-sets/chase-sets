@@ -24,7 +24,7 @@
   ],
   "consumers": {
     "src/account.rs": "04433d2f430bed1c8e058a8ba162cfd6a02842e6d197531d79582982189bd870",
-    "src/attempts.rs": "1d27e8e6193ea8be7b811f5be1aae083f0610e959b95640ceb09390e8a64d58f",
+    "src/attempts.rs": "9c128b7c2ccbcfd32cf100b5fed3c234acddc8ff7744edee1518ca755b6f1a24",
     "src/authored_text.rs": "94ac8ffe72105f7f25a9882eb03371e50fc9ae042479d87dca03bfe57fac0da3",
     "src/authoring.rs": "305cd033faee8cabb634a11a60c4aecb44787e58e79c8c7f38f894dfa0dac66b",
     "src/batches.rs": "a39acd6955a74295f100dbf02e1d6bca9ced89effb387ecb8ceddfd24ed794a5",

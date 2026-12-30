@@ -490,8 +490,9 @@ impl Attempt {
         };
         match stored {
             Ok(stored) => {
-                // The name comes first in what the answer says was stored.
-                for stored in stored.iter().rev() {
+                // The name comes first in what the answer says was stored, and then the rest as it was.
+                let (change, own) = stored.split_at(change.len());
+                for stored in own.iter().chain(change) {
                     maker.commits.record(NAME, stored);
                 }
                 Ok(done)
