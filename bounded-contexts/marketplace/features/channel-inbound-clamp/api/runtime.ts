@@ -216,9 +216,9 @@ async function pausePending(
   let conflicted = false;
   const watched: MarketplaceChannelInboundClampListings = {
     ...listings,
-    pauseListing: async (...pauseParams) => {
+    pauseListing: async ({ idempotencyKey, ...params }, eventContext) => {
       try {
-        return await listings.pauseListing(...pauseParams);
+        return await listings.pauseListing({ ...params, idempotencyKey }, eventContext);
       } catch (error) {
         conflicted = (error as { code?: unknown } | null)?.code === "concurrency_conflict";
         throw error;

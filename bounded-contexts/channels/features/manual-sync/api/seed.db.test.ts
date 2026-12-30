@@ -539,7 +539,7 @@ describeDb("invocation-owned browser recovery with the real Marketplace clamp", 
     try {
       await expect(services.channels.outboundSync.recoverExpiredClaimedOperations()).resolves.toBe(1);
       await drainLocalProjectionHandlerSets("channels", pools.channels, services.channels.projectors);
-      const ended = await services.channels.manualSync.readPanel(panelInput);
+      const ended = (await services.channels.manualSync.readPanel(panelInput))!;
       expect(ended).toMatchObject({ run: { state: "abandoned" }, attentionReason: null, listingsPaused: true });
       expect(ended.actions).toEqual(expect.arrayContaining(["compose", "resume-listings"]));
 
