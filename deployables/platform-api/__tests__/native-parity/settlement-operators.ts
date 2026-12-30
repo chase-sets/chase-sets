@@ -2,12 +2,11 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
-import { trap, type Caught } from "./collections-failures";
+import { strike, trap, type Caught } from "./collections-failures";
 import type { Answer } from "./compare";
 import { sides, type Side } from "./databases";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
-import { strike } from "./pricing-writes";
 import { failed, held as seeded, payout } from "./settlement-fixtures";
 import { hold } from "./settlement-reads";
 import { ago, day, hour, minute } from "./times";
@@ -331,7 +330,7 @@ export async function runsThatFail(bench: Bench) {
     ["as it is committed", committed, true, [1, 1, 0]],
     ["before its work is written", before(units), false, [1, 1, 0]],
   ] as const) {
-    await adds(bench, name, right, () => strike(bench, name, ask, write, isStored, "settlement"), ["native"]);
+    await adds(bench, name, right, () => strike(bench, "settlement", name, ask, write, isStored), ["native"]);
     // The other side comes to the same where its database refuses the write behind it.
     const undo = await trap(databases.on("typescript", "settlement"), true, isStored ? before(units) : write);
     await adds(bench, name, right, () => compare.alone(name, "typescript", ask, "front", 500), ["typescript"]);
