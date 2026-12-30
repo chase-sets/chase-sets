@@ -2087,8 +2087,9 @@ it.skipIf(!config)(
         await retired("w", "w-ended");
         console.info("w: connections that end");
 
-        // Twenty connections that fail in every pass keep no other from its turn, neither at the links nor at the
-        // check, and are tried again after it. One whose turn cannot be kept fails by itself too.
+        // Connections that fail in every pass keep no other from its turn. At the links, xx waits behind twenty of
+        // them. That gives those their row, so at the check it comes first, and x19 waits behind the rest. The next
+        // pass begins with the one that waited. One whose turn cannot be kept fails by itself too.
         const failing = Array.from({ length: 20 }, (_, n) => "x" + String(n).padStart(2, "0"));
         for (const store of [...failing, "xx"]) {
           await connected(store);
@@ -2096,12 +2097,15 @@ it.skipIf(!config)(
         }
         const itsTurn = async () => [...(await reads("x00")), ...(await reads("x19")), ...(await reads("xx"))];
         await halted(["stock", "inventory_channel_sku_links", "INSERT", "NEW.connection_id<>'xx'"], () =>
-          halted(["stock", "inventory_import_connector_shadows", "INSERT", "NEW.connection_id<>'xx'"], async () => {
-            await again("x-twenty");
-            note("x-twenty-reads", ...(await itsTurn()));
-            await again("x-other");
-            note("x-other-reads", ...(await itsTurn()));
-          }),
+          halted(
+            ["stock", "inventory_import_connector_shadows", "INSERT", "NEW.connection_id NOT IN ('x19','xx')"],
+            async () => {
+              await again("x-twenty");
+              note("x-twenty-reads", ...(await itsTurn()));
+              await again("x-other");
+              note("x-other-reads", ...(await itsTurn()));
+            },
+          ),
         );
         await again("x-mended");
         note("x-mended-reads", ...(await itsTurn()));
@@ -2327,11 +2331,11 @@ const RECEIPTS: readonly string[] = [
   "w-ending-reads=2302 matching claim 0 | 200 queued 1 rows | 1:1 noted 202 read 200",
   "w-later=ran 1 1 0 | processed 0 | ",
   "w-later-reads=2302 matching claim 0 | 200 replaced failed 1 rows, 202 queued 1 rows | 1:1 noted 202 read 202",
-  "x-twenty=ran 60 20 0 sku-links.x00:record-refused sku-links.x01:record-refused sku-links.x02:record-refused sku-links.x03:record-refused sku-links.x04:record-refused sku-links.x05:record-refused sku-links.x06:record-refused sku-links.x07:record-refused sku-links.x08:record-refused sku-links.x09:record-refused sku-links.x10:record-refused sku-links.x11:record-refused sku-links.x12:record-refused sku-links.x13:record-refused sku-links.x14:record-refused sku-links.x15:record-refused sku-links.x16:record-refused sku-links.x17:record-refused sku-links.x18:record-refused sku-links.x19:record-refused snapshots.x00:record-refused snapshots.x01:record-refused snapshots.x02:record-refused snapshots.x03:record-refused snapshots.x04:record-refused snapshots.x05:record-refused snapshots.x06:record-refused snapshots.x07:record-refused snapshots.x08:record-refused snapshots.x09:record-refused snapshots.x10:record-refused snapshots.x11:record-refused snapshots.x12:record-refused snapshots.x13:record-refused snapshots.x14:record-refused snapshots.x15:record-refused snapshots.x16:record-refused snapshots.x17:record-refused snapshots.x18:record-refused snapshots.x19:record-refused | failed: refused by the fixture | ",
-  "x-twenty-reads=nothing | nothing | 1:1 noted 0 read | nothing | nothing | 1:1 noted 0 read | nothing | nothing | nothing",
+  "x-twenty=ran 60 21 1 sku-links.x00:record-refused sku-links.x01:record-refused sku-links.x02:record-refused sku-links.x03:record-refused sku-links.x04:record-refused sku-links.x05:record-refused sku-links.x06:record-refused sku-links.x07:record-refused sku-links.x08:record-refused sku-links.x09:record-refused sku-links.x10:record-refused sku-links.x11:record-refused sku-links.x12:record-refused sku-links.x13:record-refused sku-links.x14:record-refused sku-links.x15:record-refused sku-links.x16:record-refused sku-links.x17:record-refused sku-links.x18:record-refused sku-links.x19:record-refused snapshots.x00:record-refused snapshots.x01:record-refused snapshots.x02:record-refused snapshots.x03:record-refused snapshots.x04:record-refused snapshots.x05:record-refused snapshots.x06:record-refused snapshots.x07:record-refused snapshots.x08:record-refused snapshots.x09:record-refused snapshots.x10:record-refused snapshots.x11:record-refused snapshots.x12:record-refused snapshots.x13:record-refused snapshots.x14:record-refused snapshots.x15:record-refused snapshots.x16:record-refused snapshots.x17:record-refused snapshots.x18:record-refused | failed: refused by the fixture | ",
+  "x-twenty-reads=nothing | nothing | 1:1 noted 0 read | nothing | nothing | noted 0 read | nothing | 223 queued 1 rows | 1:1 noted 0 read 223",
   "x-other=ran 41 3 1 sku-links.x00:record-refused sku-links.x01:record-refused sku-links.x02:record-refused sku-links.x03:record-refused sku-links.x04:record-refused sku-links.x05:record-refused sku-links.x06:record-refused sku-links.x07:record-refused sku-links.x08:record-refused sku-links.x09:record-refused sku-links.x10:record-refused sku-links.x11:record-refused sku-links.x12:record-refused sku-links.x13:record-refused sku-links.x14:record-refused sku-links.x15:record-refused sku-links.x16:record-refused sku-links.x17:record-refused sku-links.x18:record-refused snapshots.x00:record-refused snapshots.x01:record-refused snapshots.x02:record-refused snapshots.x03:record-refused snapshots.x04:record-refused snapshots.x05:record-refused snapshots.x06:record-refused snapshots.x07:record-refused snapshots.x08:record-refused snapshots.x09:record-refused snapshots.x10:record-refused snapshots.x11:record-refused snapshots.x12:record-refused snapshots.x13:record-refused snapshots.x14:record-refused snapshots.x15:record-refused snapshots.x16:record-refused snapshots.x17:record-refused snapshots.x18:record-refused | failed: refused by the fixture | ",
-  "x-other-reads=nothing | nothing | 1:1 noted 0 read | nothing | nothing | 1:1 noted 0 read | 2401 matching claim 0 | 223 queued 1 rows | 1:1 noted 223 read 223",
-  "x-mended=ran 40 40 0 | processed 0 | ",
+  "x-other-reads=nothing | nothing | 1:1 noted 0 read | nothing | 222 queued 1 rows | 1:1 noted 0 read 222 | 2401 matching claim 0 | 223 queued 1 rows | 1:1 noted 223 read 223",
+  "x-mended=ran 39 39 0 | processed 0 | ",
   "x-mended-reads=2401 matching claim 0 | 203 queued 1 rows | 1:1 noted 203 read 203 | 2401 matching claim 0 | 222 queued 1 rows | 1:1 noted 222 read 222 | 2401 matching claim 0 | 223 queued 1 rows | 1:1 noted 223 read 223",
   "x-unkept=ran 4 2 1 sku-links.x00:record-refused snapshots.x00:record-refused | failed: refused by the fixture | ",
   "x-unkept-reads=2401 matching claim 0 | 203 queued 1 rows | 1:1 noted 203 read 203 | 2401 matching claim 0 | 222 queued 1 rows | 1:1 noted 222 read 222 | 2401 matching claim 0, 2402 matching claim 0 | 223 replaced failed 1 rows, 225 queued 1 rows | 1:1+2:1 noted 225 read 225",

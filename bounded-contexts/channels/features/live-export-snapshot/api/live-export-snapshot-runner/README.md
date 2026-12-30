@@ -125,7 +125,8 @@ covers:
 - a connection that ended before a pass, and one that ends while a pass stores its export
 - a claim held by another pass, a claim, lease and session lost while a step waits, a
   rival that moves a listing first, and a write refused in each step
-- twenty connections that fail in both parts of the first step beside one that does not
+- connections that fail in every pass, in both parts of the first step, beside ones that wait
+  behind them
 - more than a hundred exports, twenty connections, two hundred listings and twenty syncs,
   a slow database, an export that Inventory cannot check in time, the first three steps
   failing in the pass whose fourth does its work, and the first three steps run by both
