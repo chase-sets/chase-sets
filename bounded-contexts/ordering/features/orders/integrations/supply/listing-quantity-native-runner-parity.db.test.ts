@@ -700,7 +700,45 @@ it.skipIf(!config)(
       });
       console.info("receipts", JSON.stringify(receipts));
       // Each member's receipt is checkpoint:processed:blocked, Marketplace then Ordering.
-      expect(receipts).toEqual([]);
+      expect(receipts).toEqual([
+        "empty=applied 0:0:0 0:0:0",
+        "a=applied 12:11:0 0:0:0",
+        'a-offered=["lst_1 3 f 1","lst_2 0 t 3","lst_3 4 t 2","lst_late 1 f 1","marketplace.listings-lst_9 9 f 1"]',
+        "b=applied 13:1:0 0:0:0",
+        "c=applied 20:7:0 0:0:0",
+        'c-offered=["lst_1 3 f 10","lst_2 0 t 3","lst_3 0 t 4","lst_late 1 f 1","marketplace.listings-lst_9 9 f 1"]',
+        'c-claims=[" lst_1 att_1","ord_1 lst_2 att_1","ord_2 lst_1 att_1"]',
+        "d=applied 20:0:0 1003:3:0",
+        'd-claims=[" lst_1 att_1","ord_2 lst_1 att_1"]',
+        "v=applied 21:1:0 1003:0:0",
+        "h-incumbent=2",
+        "h-native=applied 23:1:0 1005:1:0",
+        "f-steps=reset,completed 23:22:0 1005:5:0",
+        "f-incumbent=completed",
+        'f-claims=[" lst_1 att_1","ord_8 lst_1 att_1"]',
+        'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
+        "f-current=current",
+        "f-after=applied 23:0:0 1005:0:0",
+        "g-steps=reset,completed 23:22:0 1005:5:0",
+        "g-after=applied 23:0:0 1005:0:0",
+        "j-refused=page refused",
+        "j-again=applied 24:1:0 1005:0:0",
+        "o-object=page refused",
+        "o-object-incumbent=1",
+        "o-resume=applied 25:0:0 1005:0:0",
+        "q=applied 32:7:5",
+        "q-resume=applied 32:0:5",
+        'q-blocked=[["marketplace.listing-lst_q1",1],["marketplace.listing-lst_q2",0],["marketplace.listing-lst_q3",0],["marketplace.listing-lst_q4",0],["marketplace.listing-lst_q5",0]]',
+        "r-retry=still blocked",
+        "r-retry-incumbent=still-blocked",
+        "r-retry-none=already resolved",
+        "r-retry-foreign=retry refused",
+        "r-late=resolved",
+        "r-late-incumbent=resolved",
+        "e-steps=reset,recovery stalled",
+        "e-incumbent=Projection group 'ordering.ordering-listing-quantity-reaction' cannot complete rebuild with blocked streams.",
+        'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
+      ]);
     } finally {
       await closeMultiContextTestPools(pools);
     }
