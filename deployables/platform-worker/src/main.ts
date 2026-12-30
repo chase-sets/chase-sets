@@ -451,6 +451,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayListingStockEnabled: config.ebayListingStockEnabled,
       ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
+      channelListingRecheckEnabled: config.channelListingRecheckEnabled,
       // Photos from a seller's eBay listings go into their drafts here, stored where the API stores uploads. Support
       // evidence shares that store, so its settings are the listing photo settings.
       listingPhotoStorage: createCatalogAssetStorage(config.supportEvidenceStorage),
