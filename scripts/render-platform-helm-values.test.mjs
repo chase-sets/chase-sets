@@ -343,11 +343,19 @@ describe("render platform Helm values", () => {
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
-    // Reads wait only for the events their projections handle on staging alone.
+    // Reads wait only for the events their projections handle, in every environment.
     expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
-      "false",
+      "true",
     );
-    expect(staging.components["platform-api"].envOverrides.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toBe("true");
+    for (const overlay of [staging, production, buildPlatformHelmPreviewValues()]) {
+      const overrides = { ...overlay.global?.envOverrides, ...overlay.components["platform-api"].envOverrides };
+      expect(overrides).not.toHaveProperty("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED");
+    }
+    for (const overlay of [staging, production]) {
+      expect(componentEnvValue(overlay.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+        "true",
+      );
+    }
     expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
       "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     );
@@ -1096,7 +1104,6 @@ describe("render platform Helm values", () => {
       envOverrides: {
         PROJECTION_INLINE_APPLY_ENABLED: "true",
         CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
       },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
