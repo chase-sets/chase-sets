@@ -622,7 +622,7 @@ describeDb("projection operations Postgres integration", () => {
 
     it.each([
       { run: "a caught-up group's next run", caughtUp: true },
-      { run: "a first replay", caughtUp: false },
+      { run: "a first replay that has saved once", caughtUp: false },
     ])("saves nothing once a crash empties the rows in the middle of $run", async ({ caughtUp }) => {
       const append = (itemId: string) =>
         createPostgresEventStore({ pool: pools.source }).appendToStream({
@@ -669,6 +669,29 @@ describeDb("projection operations Postgres integration", () => {
       await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
         checkpoint: "2",
         recoveryMarker: "2",
+      });
+    });
+
+    it("saves no first checkpoint once a crash empties rows applied without one", async () => {
+      const { checkpointKey } = mount().projectionGroups[0].subscriptionRunners[0];
+      await pools.target.query(
+        `INSERT INTO event_subscription_applications
+           (projection_key, event_id, stream_id, stream_version, global_position, event_type, status, started_at, updated_at)
+         VALUES ($1, 'applied-inline', 'source.item-inline', 1, 1, 'source.item-recorded', 'applied', now(), now())`,
+        [checkpointKey],
+      );
+      await expect(
+        savePersistedSubscriptionCheckpoint(
+          pools.target,
+          createItemsSubscription(),
+          parseGlobalPosition("0"),
+          undefined,
+          { refuseLoss: true },
+        ),
+      ).rejects.toThrow(`Subscription '${checkpointKey}' lost its recovery marker during the run.`);
+      await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
+        checkpoint: null,
+        recoveryMarker: null,
       });
     });
 
