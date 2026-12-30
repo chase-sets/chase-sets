@@ -8,13 +8,10 @@ import { discoverySuggestionReaderViewSql } from "./suggestion-reader-view";
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("\r\n", "\n");
 
 describe("the printing of a listed item", () => {
-  it("reads the Card Variant field of cards only, so a sealed product's form key is never returned", () => {
+  it("reads the Card Variant field and asks nothing of the item's Blueprint", () => {
     const value = cardVariantValueSql("printed");
-    const { blueprints, fields } = catalogSeedIds;
-    expect(value).toContain(`"${fields.cardVariant}"`);
-    for (const [name, id] of Object.entries(blueprints)) {
-      expect(value.includes(`'${id}'`), name).toBe(!name.endsWith("SealedProduct"));
-    }
+    expect(value).toContain(`"${catalogSeedIds.fields.cardVariant}"`);
+    expect(value).not.toContain("blueprint");
   });
 
   it("is the same SQL in the native readers", () => {
