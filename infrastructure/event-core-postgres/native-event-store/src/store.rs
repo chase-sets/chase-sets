@@ -2,7 +2,8 @@
 
 use crate::{
     create_id,
-    pool::{DbError, Session},
+    pool::{DbError, Param, Session},
+    room::Weight,
     wakes::announce,
 };
 use chase_sets_projection_runner::{
@@ -234,16 +235,12 @@ async fn pages<T>(
     let mut history: Vec<T> = Vec::new();
     loop {
         let next = history.last().map_or(1, |event| version(event) + 1);
-        let rows = session
-            .query(
-                sql,
-                &[
-                    (&stream, Type::TEXT),
-                    (&next, Type::INT8),
-                    (&PAGE, Type::INT8),
-                ],
-            )
-            .await?;
+        let params: [Param<'_>; 3] = [
+            (&stream, Type::TEXT),
+            (&next, Type::INT8),
+            (&PAGE, Type::INT8),
+        ];
+        let rows = session.query_weighing(sql, &params, Weight::EVENT).await?;
         for (row, expected) in rows.iter().zip(next..) {
             let event = read(row)
                 .filter(|event| version(event) == expected)
@@ -451,7 +448,7 @@ async fn write(
     let heads = lock_heads(session, appends, &now).await?;
     if appends.iter().any(|append| !append.events.is_empty()) {
         session
-            .query(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)])
+            .query_weighing(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)], Weight::NOTHING)
             .await?;
     }
     let mut stored = Vec::with_capacity(appends.len());
@@ -484,7 +481,9 @@ async fn lock_heads(
         session
             .execute(ENSURE_HEAD, &[(&stream, Type::TEXT), (&now, Type::TEXT)])
             .await?;
-        let rows = session.query(LOCK_HEAD, &[(&stream, Type::TEXT)]).await?;
+        let rows = session
+            .query_weighing(LOCK_HEAD, &[(&stream, Type::TEXT)], Weight::NOTHING)
+            .await?;
         let head = rows
             .first()
             .and_then(|row| row.try_get(0).ok())
@@ -518,7 +517,7 @@ async fn insert(
         .collect();
     let kinds: Vec<_> = events.iter().map(|event| event.given.kind).collect();
     let rows = session
-        .query(
+        .query_weighing(
             INSERT,
             &[
                 (stream, Type::TEXT),
@@ -545,6 +544,7 @@ async fn insert(
                 (&metadata, Type::TEXT_ARRAY),
                 (&occurred, Type::TEXT),
             ],
+            Weight::NOTHING,
         )
         .await?;
     let mut stored = Vec::with_capacity(events.len());

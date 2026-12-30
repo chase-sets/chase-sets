@@ -791,6 +791,8 @@ async function inTypeScript(url: string, given: Given): Promise<Outcome> {
 async function natively(input: Given & Readonly<{ url: string }>, ca: string): Promise<Outcome> {
   const running = promisify(execFile)(binary!, [], {
     env: { PATH: process.env.PATH, DEPLOYMENT_ENVIRONMENT: "test", CHASE_SETS_DEV_POSTGRES_CA: ca },
+    // An event that may be large is said back whole.
+    maxBuffer: 8 * EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
     timeout: 30_000,
   });
   running.child.stdin?.end(JSON.stringify(input));
