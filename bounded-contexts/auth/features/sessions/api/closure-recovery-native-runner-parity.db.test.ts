@@ -471,7 +471,7 @@ it.skipIf(!config)(
           const source = await epochsOf(side).epochs.source();
           for (const id of ["a-closing", "a-closed-there", "a-receipt", "a-blocked"])
             expect(await source.status(keyOf(id))).toMatchObject({ status: "OPEN", epoch: 1 });
-          expect(await source.status(keyOf("a-active"))).toMatchObject({ status: "CLOSING", epoch: 0 });
+          expect(await source.status(keyOf("a-active"))).toMatchObject({ status: "PENDING", epoch: 0 });
         }
         await forget("a");
         console.info("a: schedule and stages");
