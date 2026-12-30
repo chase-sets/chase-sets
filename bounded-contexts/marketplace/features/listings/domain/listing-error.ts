@@ -1,3 +1,5 @@
+import { t } from "@chase-sets/localization";
+
 export type MarketplaceListingDomainErrorCode =
   | "listing-not-found"
   | "inventory-item-not-found"
@@ -15,6 +17,14 @@ export class ListingShipFromAddressError extends Error {
   public constructor(message: string) {
     super(message);
     this.name = "ListingShipFromAddressError";
+  }
+}
+
+/** A stored photo rule cannot be judged before the item's Catalog facts arrive. Nothing was stored; the same request can be sent again. */
+export class ListingItemDetailsLoadingError extends Error {
+  public constructor() {
+    super(t("marketplace.features.listings.api.route.error.itemDetailsLoading"));
+    this.name = "ListingItemDetailsLoadingError";
   }
 }
 
