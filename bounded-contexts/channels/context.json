@@ -100,6 +100,15 @@
       "lockScope": "job:job:channels.ebay-listing-stock.lane-{lane}"
     },
     {
+      "id": "channels.ebay-listing-photos",
+      "schedule": { "kind": "durable", "laneCount": 1 },
+      "runnerExport": "createChannelsEbayListingPhotoRunners",
+      "group": "jobs",
+      "order": 69,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:job:channels.ebay-listing-photos.lane-{lane}"
+    },
+    {
       "id": "channels.ebay-listing-comparison",
       "schedule": { "kind": "interval", "intervalMs": 60000 },
       "runnerExport": "createChannelsEbayListingComparisonRunners",
@@ -212,6 +221,7 @@
     "ebay-publication",
     "ebay-listing-labels",
     "ebay-listing-stock",
+    "ebay-listing-photos",
     "ebay-account-deletion",
     "connector-feed",
     "connections",
@@ -310,6 +320,16 @@
       "portName": "listedSlabs",
       "providedBy": "inventory",
       "purpose": "Add one inventory item with its draft listing for each eBay listing a seller confirms; absent, sellers are offered nothing to add."
+    },
+    {
+      "portName": "ebayListingPhotosEnabled",
+      "providedBy": "platform-api, platform-worker",
+      "purpose": "Let sellers bring the photos of their own eBay listings into the draft listings of the same cards; absent or false, no photo is read."
+    },
+    {
+      "portName": "draftListingPhotos",
+      "providedBy": "marketplace",
+      "purpose": "Read a seller's draft listings, store a photo in one as an upload is stored and save which photo shows which side; absent, sellers see nothing of it."
     },
     {
       "portName": "ebayListingComparisonEnabled",
@@ -1104,6 +1124,22 @@
       }
     },
     {
+      "id": "channels.ebay-listing-photos",
+      "owner": "channels",
+      "risk": "important",
+      "strategy": "snapshot-return",
+      "surfaces": ["api-route:bounded-contexts/channels/features/ebay-connection/api/route.ts:POST /connections/:id/listing-photos"],
+      "visibleDestination": { "description": "The page presents each card with the photos its draft listing has, what became of the ones on eBay, and which photo the seller named as the front and the back." },
+      "proof": {
+        "authoritativeResponse": "The response reads the drafts from Marketplace's own records after the change, not from a projection. Asking for photos keeps one row for each card, and a photo a draft already has is never added again. Naming the sides is one change of the draft, and cards whose draft changed meanwhile are named as not saved. Nothing is published.",
+        "tests": [
+          "bounded-contexts/channels/features/ebay-listing-photos/tests/listing-photos.test.ts",
+          "bounded-contexts/channels/features/ebay-listing-photos/tests/listing-photos.db.test.ts",
+          "bounded-contexts/marketplace/features/listings/api/draft-photos.test.ts"
+        ]
+      }
+    },
+    {
       "id": "channels.ebay-order-checked",
       "owner": "channels",
       "risk": "important",
@@ -1478,6 +1514,11 @@
     "ebay-listing-stock": {
       "classification": "slice",
       "purpose": "The ebay-listing-stock slice turns the graded cards in a seller's existing eBay listings into inventory, one item and draft listing for each listing the seller confirms.",
+      "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
+    },
+    "ebay-listing-photos": {
+      "classification": "slice",
+      "purpose": "The ebay-listing-photos slice brings the photos of a seller's own eBay listings into the draft listings of the same cards, and takes the seller's word on which photo is the front and which the back.",
       "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
     },
     "ebay-account-deletion": {

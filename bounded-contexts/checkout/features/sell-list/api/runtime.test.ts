@@ -2130,6 +2130,28 @@ describe("durable API-owned review plans", () => {
         "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.",
     });
   });
+  it("says a Sell List is too long when its review does not fit in one event", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    await seedSellListAggregate(f.services, [fixtureLine], f.memory.allEvents);
+    const services = createCheckoutSellListRuntime({
+      ...f.deps,
+      eventStore: {
+        ...f.deps.eventStore,
+        appendToStream: async () => {
+          throw createEventStoreError("payload_too_large", "Event payload is 70000 bytes.");
+        },
+      },
+    });
+    const refusal = await services
+      .createReviewReadiness({ sellerAccountId: "acc_seller", selections }, context)
+      .catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(CheckoutDomainError);
+    expect(refusal).toMatchObject({
+      code: "validation_failed",
+      message:
+        "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.",
+    });
+  });
   it("prepares, confirms and retries a line stored with 7 units of an Offer for 3", async () => {
     const f = checkoutOwnerRuntimeFixture();
     const stored = { ...fixtureLine, quantity: 7 };

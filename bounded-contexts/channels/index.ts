@@ -7,6 +7,7 @@ import {
   createChannelsEbayListingCheckRunners,
   createChannelsEbayListingLabelRunners,
   createChannelsEbayListingStockRunners,
+  createChannelsEbayListingPhotoRunners,
   createChannelsEbayListingComparisonRunners,
   createChannelsOutboundRunners,
   createChannelsScheduledReconciliationRunners,
@@ -196,6 +197,9 @@ import { ebayListingLabelMigrations } from "./features/ebay-listing-labels/read-
 import { createEbayListingStock, type ListedSlabPort } from "./features/ebay-listing-stock/api/runtime";
 import { ebayListingStockRetention } from "./features/ebay-listing-stock/read-model/retention-policy";
 import { ebayListingStockMigrations } from "./features/ebay-listing-stock/read-model/store";
+import { createEbayListingPhotos, type DraftPhotoPort } from "./features/ebay-listing-photos/api/runtime";
+import { ebayListingPhotoRetention } from "./features/ebay-listing-photos/read-model/retention-policy";
+import { ebayListingPhotoMigrations, requestPhotosWithCards } from "./features/ebay-listing-photos/read-model/store";
 import { createEbayOutsideChanges } from "./features/ebay-publication/api/outside-changes";
 import {
   ebayListingLookMigrations,
@@ -350,6 +354,10 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     ebayListingStockEnabled?: boolean;
     /** Inventory's one item and draft listing per confirmed eBay listing; absent, sellers see nothing of it. */
     listedSlabs?: ListedSlabPort;
+    /** Lets sellers bring the photos of those listings into the new drafts; absent or false, no photo is read. */
+    ebayListingPhotosEnabled?: boolean;
+    /** Marketplace's draft listings and their photos; absent, sellers see nothing of it. */
+    draftListingPhotos?: DraftPhotoPort;
     /** Compares managed eBay listings with Chase Sets; absent or false, none is looked at. */
     ebayListingComparisonEnabled?: boolean;
     /** Inventory's check of each automatic TCGplayer Live export; absent, exports persist as snapshots only. */
@@ -380,6 +388,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayNewListingMigrations,
     ...ebayListingLabelMigrations,
     ...ebayListingStockMigrations,
+    ...ebayListingPhotoMigrations,
     ...ebayListingLookMigrations,
     ...ebayDeletionConsumerSchemaMigrations,
     ...channelListingCompositionSchemaMigrations,
@@ -414,6 +423,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
     ...ebayListingCheckRetention,
     ...ebayListingLabelRetention,
     ...ebayListingStockRetention,
+    ...ebayListingPhotoRetention,
     ...ebayOrderRetentionExemptions,
     ...ebayListingLookRetentionExemptions,
   ],
@@ -647,6 +657,12 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       enabled: ports.ebayListingComparisonEnabled ?? false,
       context: accountScopedWorkerContext,
     });
+    const ebayListingPhotos = createEbayListingPhotos({
+      db: pool,
+      ebayConnection,
+      enabled: ports.ebayListingPhotosEnabled ?? false,
+      drafts: ports.draftListingPhotos,
+    });
     return {
       connections,
       connectionAuthority: createVersionedConnectionAuthority(pool, eventStore, connectionEpochs),
@@ -682,7 +698,9 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         ebayConnection,
         enabled: ports.ebayListingStockEnabled ?? false,
         slabs: ports.listedSlabs,
+        requestPhotos: ebayListingPhotos.enabled ? requestPhotosWithCards : null,
       }),
+      ebayListingPhotos,
       ebayOutsideChanges,
       providerRegistry: channelProviderRegistryWith(ebayPublication.descriptors),
       ebaySellerSetupReconciliation: createEbaySellerSetupReconciliation({
@@ -860,6 +878,7 @@ export const module = {
     createChannelsEbayListingCheckRunners,
     createChannelsEbayListingLabelRunners,
     createChannelsEbayListingStockRunners,
+    createChannelsEbayListingPhotoRunners,
     createChannelsEbayListingComparisonRunners,
     createChannelsOutboundRunners,
     createChannelsScheduledReconciliationRunners,
