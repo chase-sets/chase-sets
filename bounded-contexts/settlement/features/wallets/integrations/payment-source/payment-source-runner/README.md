@@ -31,6 +31,11 @@ countable reviews. Some facts move money:
   were posted. One whose evidence disagrees with its authorization, or whose sellers'
   part no refunded order can take, moves nothing and is kept as `quarantined` with its
   reason, for an operator.
+- The reservation is read from the reserve's own events, and from the coverage's row only
+  when those neither reserve nor refuse it. A refund whose coverage has neither yet waits
+  for up to 15 minutes from when the refund was recorded, and the group's later facts wait
+  behind it. Each pass rolls the refund back and asks again, so a restart does not begin
+  the 15 minutes anew. After them the refund is decided without a reservation.
 - A refund that names a part of it as wallet balance credits that part to the buyer,
   once for each refund, and gives each lot of added funds back what the capture took.
   The sellers' part is still worked out from the whole refund.
@@ -134,6 +139,8 @@ through:
 - a capture after its hold ended and its balance was spent, and refunds that return
   applied balance
 - refunds paid as they were authorized, and each reason one is quarantined
+- a refund that waits for its coverage until that is reserved, is refused or the 15
+  minutes are over
 - handback in both directions with increasing fencing tokens, and the commit wakes
 - a replay with the rows kept and with the rows lost, and an operator's rebuild
 - a wallet that moves under its posting, and a failure after the appends
@@ -145,4 +152,5 @@ census of stored payment and refund facts and of wallet and reserve events for t
 stalling shapes above, and a check that no stream is blocked and that the group's
 generation is `active`. The census has no protection coverage rows unless the
 projection that owns them is named before this group, so without it a refund the
-platform pays for is kept there as `quarantined`.
+platform pays for is kept there as `quarantined`, or stops the census when it is less
+than 15 minutes old.

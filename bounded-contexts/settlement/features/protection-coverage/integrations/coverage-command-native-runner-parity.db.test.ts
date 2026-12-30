@@ -155,7 +155,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // event. The reset clears the subscription's ledger, checkpoint and marker.
   await native.query(`GRANT SELECT,INSERT ON event_store_events TO settlement_coverage_command_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO settlement_coverage_command_target_writer;
-        GRANT SELECT ON settlement_protection_reserve_facts,settlement_protection_coverage TO settlement_coverage_command_target_writer;
+        GRANT SELECT ON settlement_protection_reserve_facts,settlement_protection_coverage,settlement_protection_coverage_rejections TO settlement_coverage_command_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO settlement_coverage_command_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON event_subscription_applications,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_cascade_progress TO settlement_coverage_command_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_projection_poison_events,event_projection_blocked_streams TO settlement_coverage_command_target_writer;
@@ -507,6 +507,13 @@ it.skipIf(!config)(
             [coverageId, "rmd_" + id, status, reservedAt],
           );
       };
+      // As if these streams' events had been recorded longer ago than one waits for
+      // what it needs of another projection.
+      const aged = (...streams: string[]) =>
+        source.query(
+          "UPDATE event_store_events SET recorded_at=recorded_at-interval '16 minutes' WHERE stream_id=ANY($1::text[])",
+          [streams],
+        );
       // The same stored fact on a currency's reserve stream of both targets.
       const reserve = (currency: string) => "settlement.protection-reserve-" + currency;
       const stored = async (type: string, payload: object, currency = "usd") => {
@@ -544,6 +551,12 @@ it.skipIf(!config)(
           await leased(c, group, "settlement-coverage-command-setup", (ctx) =>
             rebuildProjectionGroup(incumbent(db, source, group).group, ctx),
           );
+      // What ends the incumbent's pass when an event has to wait.
+      const waits = () =>
+        ts().then(
+          () => "applied",
+          (error: unknown) => (error instanceof Error ? error.message : "rejected"),
+        );
       async function parity() {
         const appended = await events(native);
         expect(appended).toEqual(await events(inc));
@@ -994,6 +1007,8 @@ it.skipIf(!config)(
         await reported("p2", "p2");
         await reported("p3", "a1", { recoveryId: "rec_v2", costAmount: "5.01" });
         await reported("p4", "a1", { evidenceReferences: [" "] });
+        // Neither of these waits any more for its coverage.
+        await aged(item("p1"), item("p2"));
         await reported("k2", "a1", { grossAmount: "0.50", costAmount: "0", recordedAt: "3 December 2026" });
         note("d", await pass());
         await ts();
@@ -1050,6 +1065,62 @@ it.skipIf(!config)(
         await retry("n-funded", "reserve", request("n1"));
         expect((await outcomes()).slice(-1)).toEqual(["cov_n1 reserved 1.00"]);
         console.info("n: an overdrawn pool");
+
+        // A value told before its coverage has settled waits for that, with whatever
+        // comes after it, and is not quarantined.
+        const waiting = async (label: string, refused = 0) => {
+          const blocked = (await quarantineDetail(native, "recover")).blocked.length;
+          const at = (await events(native)).length;
+          note(label, await pass());
+          note(label + "-incumbent", await waits());
+          for (const db of [native, inc]) await reposition(db);
+          await parity();
+          expect((await quarantineDetail(native, "recover")).blocked).toHaveLength(blocked + refused);
+          return outcomes(at);
+        };
+        const passed = async (label: string) => {
+          const at = (await events(native)).length;
+          note(label, await pass());
+          await ts();
+          for (const db of [native, inc]) await reposition(db);
+          await parity();
+          return outcomes(at);
+        };
+        const worth = (grossAmount: string) => ({ grossAmount, costAmount: "0" });
+        await reported("c0", "a1", worth("0.60"));
+        await reported("c1", "c1", worth("0.70"));
+        await reported("c2", "a1", worth("0.80"));
+        expect(await waiting("c-missing")).toEqual(["rec_c0 recovery-posted 0.60"]);
+        await held("c1", "1.00");
+        await row("c1", "reserved");
+        expect(await waiting("c-reserved")).toEqual([]);
+        await settle("c1", "1.00");
+        expect(await passed("c-settled")).toEqual(["rec_c1 recovery-posted 0.70", "rec_c2 recovery-posted 0.80"]);
+        // A refused coverage and one that ended otherwise are quarantined at once.
+        for (const db of [native, inc])
+          await db.query(
+            `INSERT INTO settlement_protection_coverage_rejections (coverage_id,remedy_id,support_request_id,requested_amount,currency_code,reason_code,idempotency_key,rejected_at)
+              VALUES ('cov_c3','rmd_c3','sup',1,'usd','insufficient-reserve','key_c3',$1)`,
+            [day(2)],
+          );
+        await row("c4", "released");
+        await reported("c3", "c3");
+        await reported("c4", "c4");
+        expect(await passed("c-refused")).toEqual([]);
+        // One that nobody answers waits until 15 minutes after it was recorded.
+        await reported("c5", "c5");
+        await row("c6", "reserved");
+        await reported("c6", "c6");
+        expect(await waiting("c-unanswered")).toEqual([]);
+        await aged(item("c5"));
+        expect(await waiting("c-unsettled", 1)).toEqual([]);
+        await aged(item("c6"));
+        expect(await passed("c-late")).toEqual([]);
+        note(
+          "c-blocked",
+          JSON.stringify((await quarantineDetail(native, "recover")).blocked.map((b) => b.stream_id).slice(-9)),
+        );
+        console.info("c: a value waits for its coverage to settle, for 15 minutes at most");
 
         // Lost recovery markers with blocked streams: both replay and complete
         // no rebuild.

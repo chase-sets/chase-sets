@@ -646,21 +646,30 @@ it.skipIf(!config)(
             VALUES ($1,$2,'sup_1','usd',$3,$4,$5,'coverage-1',$6,$6)`,
           ["cov_" + id, "rmd_" + id, amount, status, refundId, at(3)],
         );
-      const reserved = async (id: string, amount: string) => {
-        await coverage(id, amount);
-        await stored("settlement.protection-reserve-usd", "settlement.protection-coverage.reserved.v1", {
+      const answered = (id: string, name: string, data: object) =>
+        stored("settlement.protection-reserve-usd", "settlement.protection-coverage." + name + ".v1", {
           factSchemaVersion: 1,
           coverageId: "cov_" + id,
           remedyId: "rmd_" + id,
           supportRequestId: "sup_1",
-          reservedAmount: amount,
           currencyCode: "usd",
           policyVersion: "coverage-1",
           idempotencyKey: "reserve_" + id,
           causationId: null,
           occurredAt: at(3),
+          ...data,
         });
+      const reserved = async (id: string, amount: string) => {
+        await coverage(id, amount);
+        await answered(id, "reserved", { reservedAmount: amount });
       };
+      // As if these streams' events had been recorded longer ago than one waits for
+      // what it needs of another projection.
+      const aged = (...streams: string[]) =>
+        source.query(
+          "UPDATE event_store_events SET recorded_at=recorded_at-interval '16 minutes' WHERE stream_id=ANY($1::text[])",
+          [streams],
+        );
       const review = (id: string, order: string, seller: string, rating: number, status = "active") =>
         insert(
           `INSERT INTO settlement_account_review_sources (review_id,order_id,subject_account_id,author_role,rating,status,updated_at,revealed_at)
@@ -675,6 +684,12 @@ it.skipIf(!config)(
       ] as const)
         await leased(c, "settlement-payment-source-setup", (ctx) =>
           rebuildProjectionGroup(incumbent(db, source).group, ctx),
+        );
+      // What ends the incumbent's pass when an event has to wait.
+      const waits = () =>
+        ts().then(
+          () => "applied",
+          (error: unknown) => (error instanceof Error ? error.message : "rejected"),
         );
       async function parity() {
         const appended = await events(native);
@@ -898,6 +913,8 @@ it.skipIf(!config)(
         await completed("l14", "l12", 500, attributed("l12_1", 500, 6000, 5500));
         await authorized("l15", "l12", 500, 0);
         await completed("l15", "l12", 500, attributed("l12_3", 500, 500, 5500));
+        // None of them waits any more for a coverage nobody reserved.
+        await aged(payment("m"), payment("n"), payment("l12"));
         note("l", await probe());
         await ts();
         await parity();
@@ -1356,6 +1373,7 @@ it.skipIf(!config)(
           [at(2)],
         );
         await paid("q12", one("q12", { allowance: 100 }));
+        await aged(payment("q6"));
         note("d", await probe());
         await ts();
         for (const db of [native, inc]) await reposition(db);
@@ -1396,6 +1414,71 @@ it.skipIf(!config)(
         await parity();
         expect(await moved(late)).toEqual(["q ledger-entry-posted credit 10.00 pending"]);
         console.info("d: the throws quarantine the same payments; a retry records and credits");
+
+        // A refund that comes before its coverage was reserved or refused waits for
+        // that, with whatever comes after it. Nothing of it is kept or quarantined.
+        const waiting = async (label: string) => {
+          const blocked = (await quarantineDetail(native)).blocked.length;
+          const at = await size();
+          note(label, await probe());
+          note(label + "-incumbent", await waits());
+          for (const db of [native, inc]) await reposition(db);
+          await parity();
+          expect((await quarantineDetail(native)).blocked).toHaveLength(blocked);
+          return moved(at);
+        };
+        const passed = async (label: string) => {
+          const at = await size();
+          note(label, await probe());
+          await ts();
+          for (const db of [native, inc]) await reposition(db);
+          await parity();
+          return moved(at);
+        };
+        const split = async (id: string) => {
+          await created(id, [payout(id, "c", 4000)]);
+          await authorized(id, id, 500, 1000);
+          await completed(id, id, 1500);
+        };
+        await paid("c0", [payout("c0", "c", 1000)]);
+        await split("c1");
+        await paid("c2", [payout("c2", "c", 2000)]);
+        expect(await waiting("c-waits")).toEqual(["c opened", "c ledger-entry-posted credit 10.00 pending"]);
+        expect(await waiting("c-waits-again")).toEqual([]);
+        // The reserve's own event is enough: its row comes later.
+        await answered("c1", "reserved", { reservedAmount: "10.00" });
+        expect(await passed("c-reserved")).toEqual([
+          "c ledger-entry-posted debit 4.00",
+          "reserve-usd settled",
+          "c ledger-entry-posted credit 20.00 pending",
+        ]);
+        // The refund told again consumes nothing more of the reserve.
+        await completed("c1", "c1", 1500);
+        expect(await passed("c-again")).toEqual(["c ledger-entry-posted debit 4.00"]);
+        // A refusal is an answer, and so is an end without a refund.
+        await answered("c3", "rejected", { requestedAmount: "10.00", reasonCode: "insufficient-reserve" });
+        await split("c3");
+        await answered("c4", "reserved", { reservedAmount: "10.00" });
+        await answered("c4", "released", { releasedAmount: "10.00", reasonCode: "case-cancelled" });
+        await split("c4");
+        expect(await passed("c-refused")).toEqual([]);
+        // One that nobody answers waits until 15 minutes after it was recorded.
+        await split("c5");
+        expect(await waiting("c-unanswered")).toEqual([]);
+        await aged(payment("c5"));
+        expect(await passed("c-late")).toEqual([]);
+        expect(
+          await told(
+            `SELECT concat_ws(' ',substr(refund_id,5),reconciliation_status,quarantine_reason,seller_posted_amount,platform_settled_amount) AS told
+              FROM settlement_refund_liability_allocations WHERE refund_id LIKE 'rfd_c%' ORDER BY refund_id`,
+          ),
+        ).toEqual([
+          "c1 reconciled 4.00 10.00",
+          "c3 quarantined coverage-not-reserved",
+          "c4 quarantined coverage-not-reserved",
+          "c5 quarantined coverage-not-reserved",
+        ]);
+        console.info("c: a refund waits for its coverage, for 15 minutes at most");
 
         // A lost recovery marker with blocked streams: both replay and
         // complete no rebuild.

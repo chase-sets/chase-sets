@@ -4,8 +4,8 @@
   "manifest": "6655450acf89486d6c4a4ff8ddb71fc3aaaf2e689823d89dbb462d33ee285e2f",
   "consumers": {
     "examples/settlement_coverage_command_runner_parity.rs": "16b111811b70baccbcdab98c57c1b123b628ae62cfaab8ac9364ff703aca29e7",
-    "src/lib.rs": "1b456c750f28779defe61b272eb076b4108aa5924d2447a416d186d610a5e7f7",
-    "src/postgres.rs": "78ba24a1c23fc6d844714af83316dff513ed5b2b66ca9a0b4c89b6ac1905533c",
-    "src/tests.rs": "8503cb77d04da562b613aced45c8df56513a201a4869301254522e33c9fbfa62"
+    "src/lib.rs": "c4540cd04b1fb5d0fe1a78e2ce5493176e4e3e2c2c110a784843313788545fad",
+    "src/postgres.rs": "1c93f44026c082c1fc2ca419c9dd422d419680b78025024e5e75c6bd611df123",
+    "src/tests.rs": "9fc2d4e6b992023051150db177c48625debf8e9f23e54fa39eefa54d9790f12a"
   }
 }

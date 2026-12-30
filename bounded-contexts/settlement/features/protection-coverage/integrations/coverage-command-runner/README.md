@@ -27,13 +27,18 @@ Both are commands on a currency's protection reserve
 - A recovered item's reported value is posted to the coverage of its remedy, as
   `settlement_protection_coverage` names it, once that coverage has settled. A
   value already posted on the same terms appends nothing.
+- A value reported while its coverage has no row and no refusal, or is still
+  reserved, waits for up to 15 minutes from when Inventory recorded it, and the
+  group's later values wait behind it. Each pass rolls the value back and asks
+  again, so a restart does not begin the 15 minutes anew.
 - The fact is appended at the version that was read, with the applied fact's
   tenant, audit and trace, on the group's own target transaction. The fact, the
   stream head, the ledger row and the checkpoint commit together or not at all.
 - What the handler or the command throws quarantines the source stream on both
-  sides. That includes a value reported before its coverage has settled, which
-  an operator retries afterwards, and any request while more was taken back from
-  the pool than was ever put in.
+  sides. That includes a value whose coverage was refused, ended without a
+  refund or had not settled after those 15 minutes, which an operator retries
+  once it has, and any request while more was taken back from the pool than was
+  ever put in.
 
 The incumbent registers both as projections whose handler appends, not as
 reactions. The groups therefore signal (`Projection::SIGNALS`) and apply up to
@@ -80,6 +85,8 @@ checkpoints and the quarantine through:
 - a coverage reserved, asked for again on the same and on other terms, and
   refused for want of funds or for its currency, beside ones released and expired
 - a recovered value and a cost posted, reported again, and reserved against
+- a value that waits for its coverage until that settles, is refused or the 15
+  minutes are over
 - a traced and an untraced fact, and the commit notifications each sends
 - handback in both directions
 - a lost recovery marker and an operator's rebuild
@@ -103,5 +110,6 @@ group has a blocked stream.
 
 The target role needs SELECT and INSERT on `event_store_events`, SELECT, INSERT
 and UPDATE on `event_store_streams`, USAGE on the events' position sequence, and
-SELECT on `settlement_protection_reserve_facts` and
-`settlement_protection_coverage`, beside the grants every group needs.
+SELECT on `settlement_protection_reserve_facts`, `settlement_protection_coverage`
+and `settlement_protection_coverage_rejections`, beside the grants every group
+needs.

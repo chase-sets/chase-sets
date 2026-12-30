@@ -277,7 +277,22 @@ pub const QUARANTINED: &str = r#"INSERT INTO settlement_refund_liability_allocat
          updated_at = EXCLUDED.updated_at,
          last_stream_version = EXCLUDED.last_stream_version
      WHERE settlement_refund_liability_allocations.reconciliation_status <> 'reconciled'"#;
-/// The reservation a refund draws on (`getProtectionCoverage`).
+/// The reserve's events about one coverage (`readCoverageReservationFromStream`).
+pub const COVERAGE_EVENTS: &str = r#"SELECT event_type, payload
+     FROM event_store_events
+     WHERE stream_id = $1
+       AND payload->>'coverageId' = $2
+       AND event_type IN (
+         'settlement.protection-coverage.reserved.v1',
+         'settlement.protection-coverage.rejected.v1',
+         'settlement.protection-coverage.settled.v1',
+         'settlement.protection-coverage.released.v1',
+         'settlement.protection-coverage.expired.v1',
+         'settlement.protection-coverage.recovery-posted.v1'
+       )
+     ORDER BY stream_version"#;
+/// The row of the reservation a refund draws on (`getProtectionCoverage`), for one the
+/// reserve's events do not tell of.
 pub const COVERAGE: &str = r#"SELECT coverage_id, remedy_id, support_request_id, currency_code,
             reserved_amount::text AS reserved_amount,
             consumed_amount::text AS consumed_amount,
