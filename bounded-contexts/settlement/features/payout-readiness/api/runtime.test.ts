@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type { ProviderPayoutReadiness } from "@chase-sets/money-movement";
-import { createPayoutReadinessRuntime, PayoutAccountManagementError } from "./runtime";
+import type { PayoutReadinessCommit } from "./readiness-commit";
+import { createPayoutReadinessRuntime, PayoutAccountManagementError, type PayoutReadinessServices } from "./runtime";
 
 /**
  * A session-authentication moment inside the default 15-minute
@@ -52,6 +53,36 @@ function createEventStore() {
     readStream: vi.fn(async (input: { streamId: string }) => streams.get(input.streamId) ?? []),
     readAll: vi.fn(async () => [...streams.values()].flat()),
   };
+}
+
+/** The store and what commits to it; the notices it is given are kept in `notices`. */
+function storedIn(eventStore: ReturnType<typeof createEventStore>, notices: unknown[] = []) {
+  return {
+    eventStore: eventStore as never,
+    commit: (async (append, notice) => {
+      const stored = await eventStore.appendToStream(append);
+      if (notice) notices.push(notice);
+      return stored;
+    }) as (...args: Parameters<PayoutReadinessCommit>) => Promise<never>,
+  };
+}
+
+/** Puts a provider account on the seller's record, as an earlier answer of the provider would have. */
+function recordEarlier(
+  services: PayoutReadinessServices,
+  recorded: Readonly<{ providerReference: string; contactEmail?: string; payoutDestinationFingerprint?: string }>,
+) {
+  return services.commandHandler({
+    streamId: "settlement.payout-readiness-acc_seller",
+    command: {
+      type: "RecordPayoutReadiness",
+      accountId: "acc_seller" as never,
+      status: "pending",
+      recordedAt: "2026-06-01T17:00:00.000Z",
+      ...recorded,
+    },
+    context,
+  });
 }
 
 describe("payout readiness runtime", () => {
@@ -115,7 +146,7 @@ describe("payout readiness runtime", () => {
     };
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -232,7 +263,7 @@ describe("payout readiness runtime", () => {
       parseMoneyMovementWebhook: vi.fn(),
     };
     const services = createPayoutReadinessRuntime({
-      eventStore: createEventStore() as never,
+      ...storedIn(createEventStore()),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -312,7 +343,7 @@ describe("payout readiness runtime", () => {
       parseMoneyMovementWebhook: vi.fn(),
     };
     const services = createPayoutReadinessRuntime({
-      eventStore: createEventStore() as never,
+      ...storedIn(createEventStore()),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -411,7 +442,7 @@ describe("payout readiness runtime", () => {
             ];
       const db = { query: vi.fn(async () => ({ rows })) };
       const services = createPayoutReadinessRuntime({
-        eventStore: createEventStore() as never,
+        ...storedIn(createEventStore()),
         checkpointStore: {
           loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
           saveCheckpoint: vi.fn(async () => {}),
@@ -540,7 +571,7 @@ describe("payout readiness runtime", () => {
 
     it("honors a Settlement-owned window wider than the default", async () => {
       const services = createPayoutReadinessRuntime({
-        eventStore: createEventStore() as never,
+        ...storedIn(createEventStore()),
         checkpointStore: {
           loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
           saveCheckpoint: vi.fn(async () => {}),
@@ -645,7 +676,7 @@ describe("payout readiness runtime", () => {
     Object.assign(error, { statusCode: 429 });
     moneyMovementGateway.ensurePayoutAccount.mockRejectedValueOnce(error);
     const services = createPayoutReadinessRuntime({
-      eventStore: createEventStore() as never,
+      ...storedIn(createEventStore()),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -681,7 +712,7 @@ describe("payout readiness runtime", () => {
       throw new ProviderAdapterError("configuration", "No such account: 'acct_existing'; tax id 123", 400);
     });
     const services = createPayoutReadinessRuntime({
-      eventStore: createEventStore() as never,
+      ...storedIn(createEventStore()),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -748,7 +779,7 @@ describe("payout readiness runtime", () => {
   ])("names a setup failure the provider categories do not cover: %s", async (failure, safeCategory) => {
     const operationEvents: Record<string, unknown>[] = [];
     const services = createPayoutReadinessRuntime({
-      eventStore: createEventStore() as never,
+      ...storedIn(createEventStore()),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -834,7 +865,7 @@ describe("payout readiness runtime", () => {
     };
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -847,8 +878,7 @@ describe("payout readiness runtime", () => {
     await services.recordProviderReadinessFromWebhook(
       {
         providerReference: "acct_123",
-        readiness,
-        recordedAt: "2026-06-01T17:00:00.000Z",
+        ownerAccountId: "acc_seller",
       },
       context,
     );
@@ -904,7 +934,7 @@ describe("payout readiness runtime", () => {
     };
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -913,27 +943,7 @@ describe("payout readiness runtime", () => {
       moneyMovementGateway: {
         providerName: "stripe",
         ensurePayoutAccount: vi.fn(),
-        refreshPayoutReadiness: vi.fn(),
-        createPayoutSetupSession: vi.fn(),
-        createPayoutAccountManagementSession: vi.fn(),
-        retrievePlatformBalance: vi.fn(),
-        transferPlatformBalanceToConnectedAccount: vi.fn(),
-        reversePlatformTransfer: vi.fn(),
-        createConnectedAccountPayout: vi.fn(),
-        retrieveConnectedAccountPayout: vi.fn(),
-        parseMoneyMovementWebhook: vi.fn(),
-      } as never,
-      operationsRecorder: {
-        record: (event) => {
-          operationEvents.push(event);
-        },
-      },
-    });
-
-    await services.recordProviderReadinessFromWebhook(
-      {
-        providerReference: "acct_v1",
-        readiness: {
+        refreshPayoutReadiness: vi.fn(async () => ({
           providerReference: "acct_v1",
           ownerAccountId: "acc_seller",
           onboardingStatus: "pending",
@@ -954,8 +964,27 @@ describe("payout readiness runtime", () => {
           advisoryRequirements: [],
           disabledReason: null,
           requirementsDeadline: null,
+        })),
+        createPayoutSetupSession: vi.fn(),
+        createPayoutAccountManagementSession: vi.fn(),
+        retrievePlatformBalance: vi.fn(),
+        transferPlatformBalanceToConnectedAccount: vi.fn(),
+        reversePlatformTransfer: vi.fn(),
+        createConnectedAccountPayout: vi.fn(),
+        retrieveConnectedAccountPayout: vi.fn(),
+        parseMoneyMovementWebhook: vi.fn(),
+      } as never,
+      operationsRecorder: {
+        record: (event) => {
+          operationEvents.push(event);
         },
-        recordedAt: "2026-06-01T18:00:00.000Z",
+      },
+    });
+
+    await services.recordProviderReadinessFromWebhook(
+      {
+        providerReference: "acct_v1",
+        ownerAccountId: "acc_seller",
       },
       context,
     );
@@ -982,7 +1011,6 @@ describe("payout readiness runtime", () => {
         "provider_loss_liability_posture",
         "provider_requirement_collection_posture",
       ],
-      recordedAt: "2026-06-01T18:00:00.000Z",
     });
     expect(operationEvents).toContainEqual(
       expect.objectContaining({
@@ -996,7 +1024,7 @@ describe("payout readiness runtime", () => {
   });
 
   it("emits email and web notifications when a webhook changes the payout destination fingerprint", async () => {
-    const notifications: Record<string, unknown>[] = [];
+    const notifications: unknown[] = [];
     const db = {
       query: vi.fn(async () => ({
         rows: [
@@ -1023,7 +1051,7 @@ describe("payout readiness runtime", () => {
     };
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore, notifications),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -1032,27 +1060,7 @@ describe("payout readiness runtime", () => {
       moneyMovementGateway: {
         providerName: "stripe",
         ensurePayoutAccount: vi.fn(),
-        refreshPayoutReadiness: vi.fn(),
-        createPayoutSetupSession: vi.fn(),
-        createPayoutAccountManagementSession: vi.fn(),
-        retrievePlatformBalance: vi.fn(),
-        transferPlatformBalanceToConnectedAccount: vi.fn(),
-        reversePlatformTransfer: vi.fn(),
-        createConnectedAccountPayout: vi.fn(),
-        retrieveConnectedAccountPayout: vi.fn(),
-        parseMoneyMovementWebhook: vi.fn(),
-      } as never,
-      notificationOutbox: {
-        enqueueNotification: vi.fn(async (input) => {
-          notifications.push(input as never);
-        }),
-      },
-    });
-
-    await services.recordProviderReadinessFromWebhook(
-      {
-        providerReference: "acct_v1",
-        readiness: {
+        refreshPayoutReadiness: vi.fn(async () => ({
           providerReference: "acct_v1",
           ownerAccountId: "acc_seller",
           contactEmail: "seller@example.test",
@@ -1069,18 +1077,37 @@ describe("payout readiness runtime", () => {
           advisoryRequirements: [],
           disabledReason: null,
           requirementsDeadline: null,
-        },
-        recordedAt: "2026-06-01T18:00:00.000Z",
+        })),
+        createPayoutSetupSession: vi.fn(),
+        createPayoutAccountManagementSession: vi.fn(),
+        retrievePlatformBalance: vi.fn(),
+        transferPlatformBalanceToConnectedAccount: vi.fn(),
+        reversePlatformTransfer: vi.fn(),
+        createConnectedAccountPayout: vi.fn(),
+        retrieveConnectedAccountPayout: vi.fn(),
+        parseMoneyMovementWebhook: vi.fn(),
+      } as never,
+    });
+
+    await recordEarlier(services, {
+      providerReference: "acct_v1",
+      contactEmail: "seller@example.test",
+      payoutDestinationFingerprint: "ba_old:bank_account:US:usd:4242:verified",
+    });
+    await services.recordProviderReadinessFromWebhook(
+      {
+        providerReference: "acct_v1",
+        ownerAccountId: "acc_seller",
       },
       context,
     );
 
-    const recordedPayload = eventStore.appendToStream.mock.calls[0]?.[0].events[0]?.payload as {
+    const recordedPayload = eventStore.appendToStream.mock.calls.at(-1)?.[0].events[0]?.payload as {
       data?: Record<string, unknown>;
     } & Record<string, unknown>;
     expect(recordedPayload.data ?? recordedPayload).toMatchObject({
       payoutDestinationFingerprint: "ba_new:bank_account:US:usd:6789:verified",
-      payoutDestinationChangedAt: "2026-06-01T18:00:00.000Z",
+      payoutDestinationChangedAt: expect.any(String),
     });
     expect(notifications).toHaveLength(1);
     expect(notifications[0]).toMatchObject({
@@ -1099,7 +1126,7 @@ describe("payout readiness runtime", () => {
     const operationEvents: Record<string, unknown>[] = [];
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -1110,7 +1137,22 @@ describe("payout readiness runtime", () => {
       moneyMovementGateway: {
         providerName: "stripe",
         ensurePayoutAccount: vi.fn(),
-        refreshPayoutReadiness: vi.fn(),
+        refreshPayoutReadiness: vi.fn(async () => ({
+          providerReference: "acct_unknown",
+          ownerAccountId: "acc_seller",
+          onboardingStatus: "complete",
+          transferCapabilityStatus: "active",
+          payoutCapabilityStatus: "active",
+          payoutDestinationStatus: "ready",
+          payoutAccountDashboard: "none",
+          lossesCollector: "application",
+          feesCollector: "application",
+          requirementsCollector: "application",
+          blockingRequirements: [],
+          advisoryRequirements: [],
+          disabledReason: null,
+          requirementsDeadline: null,
+        })),
         createPayoutSetupSession: vi.fn(),
         createPayoutAccountManagementSession: vi.fn(),
         retrievePlatformBalance: vi.fn(),
@@ -1131,23 +1173,7 @@ describe("payout readiness runtime", () => {
       services.recordProviderReadinessFromWebhook(
         {
           providerReference: "acct_unknown",
-          readiness: {
-            providerReference: "acct_unknown",
-            ownerAccountId: "acc_seller",
-            onboardingStatus: "complete",
-            transferCapabilityStatus: "active",
-            payoutCapabilityStatus: "active",
-            payoutDestinationStatus: "ready",
-            payoutAccountDashboard: "none",
-            lossesCollector: "application",
-            feesCollector: "application",
-            requirementsCollector: "application",
-            blockingRequirements: [],
-            advisoryRequirements: [],
-            disabledReason: null,
-            requirementsDeadline: null,
-          },
-          recordedAt: "2026-06-01T18:00:00.000Z",
+          ownerAccountId: "acc_seller",
         },
         context,
       ),
@@ -1166,7 +1192,7 @@ describe("payout readiness runtime", () => {
   it("records account webhooks from committed readiness before its projection catches up", async () => {
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -1174,42 +1200,33 @@ describe("payout readiness runtime", () => {
       db: { query: vi.fn(async () => ({ rows: [], rowCount: 0 })) } as never,
       moneyMovementGateway: {
         providerName: "stripe",
+        refreshPayoutReadiness: vi.fn(async () => ({
+          providerReference: "acct_before_projection",
+          ownerAccountId: "acc_seller",
+          contactEmail: "seller@example.test",
+          onboardingStatus: "complete",
+          transferCapabilityStatus: "active",
+          payoutCapabilityStatus: "active",
+          payoutDestinationStatus: "ready",
+          payoutAccountDashboard: "none",
+          lossesCollector: "application",
+          feesCollector: "application",
+          requirementsCollector: "application",
+          blockingRequirements: [],
+          advisoryRequirements: ["individual.verification.document"],
+          disabledReason: null,
+          requirementsDeadline: "2026-08-01T00:00:00.000Z",
+        })),
       } as never,
     });
 
-    await services.recordProviderReadiness(
-      {
-        accountId: "acc_seller" as never,
-        status: "pending",
-        providerReference: "acct_before_projection",
-        contactEmail: "seller@example.test",
-        recordedAt: "2026-06-01T17:00:00.000Z",
-      },
-      context,
-    );
+    await recordEarlier(services, { providerReference: "acct_before_projection", contactEmail: "seller@example.test" });
 
     await expect(
       services.recordProviderReadinessFromWebhook(
         {
           providerReference: "acct_before_projection",
-          readiness: {
-            providerReference: "acct_before_projection",
-            ownerAccountId: "acc_seller",
-            contactEmail: "seller@example.test",
-            onboardingStatus: "complete",
-            transferCapabilityStatus: "active",
-            payoutCapabilityStatus: "active",
-            payoutDestinationStatus: "ready",
-            payoutAccountDashboard: "none",
-            lossesCollector: "application",
-            feesCollector: "application",
-            requirementsCollector: "application",
-            blockingRequirements: [],
-            advisoryRequirements: ["individual.verification.document"],
-            disabledReason: null,
-            requirementsDeadline: "2026-08-01T00:00:00.000Z",
-          },
-          recordedAt: "2026-06-01T17:01:00.000Z",
+          ownerAccountId: "acc_seller",
         },
         context,
       ),
@@ -1237,7 +1254,7 @@ describe("payout readiness runtime", () => {
   it("fails safe when a webhook omits provider requirement arrays", async () => {
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -1257,6 +1274,20 @@ describe("payout readiness runtime", () => {
       } as never,
       moneyMovementGateway: {
         providerName: "stripe",
+        refreshPayoutReadiness: vi.fn(async () => ({
+          providerReference: "acct_missing_requirements",
+          ownerAccountId: "acc_seller",
+          onboardingStatus: "complete",
+          transferCapabilityStatus: "active",
+          payoutCapabilityStatus: "active",
+          payoutDestinationStatus: "ready",
+          payoutAccountDashboard: "none",
+          lossesCollector: "application",
+          feesCollector: "application",
+          requirementsCollector: "application",
+          disabledReason: null,
+          requirementsDeadline: null,
+        })),
       } as never,
     });
 
@@ -1264,21 +1295,7 @@ describe("payout readiness runtime", () => {
       services.recordProviderReadinessFromWebhook(
         {
           providerReference: "acct_missing_requirements",
-          readiness: {
-            providerReference: "acct_missing_requirements",
-            ownerAccountId: "acc_seller",
-            onboardingStatus: "complete",
-            transferCapabilityStatus: "active",
-            payoutCapabilityStatus: "active",
-            payoutDestinationStatus: "ready",
-            payoutAccountDashboard: "none",
-            lossesCollector: "application",
-            feesCollector: "application",
-            requirementsCollector: "application",
-            disabledReason: null,
-            requirementsDeadline: null,
-          } as never,
-          recordedAt: "2026-06-01T17:01:00.000Z",
+          ownerAccountId: "acc_seller",
         },
         context,
       ),
@@ -1336,7 +1353,7 @@ describe("payout readiness runtime", () => {
     };
     const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -1351,10 +1368,7 @@ describe("payout readiness runtime", () => {
     });
 
     // The account created its provider account a moment ago, and its page does not show it yet.
-    await services.recordProviderReadiness(
-      { accountId: "acc_seller" as never, status: "pending", providerReference: "acct_embedded_smoke" },
-      context,
-    );
+    await recordEarlier(services, { providerReference: "acct_embedded_smoke" });
     await expect(
       services.refreshProviderReadiness(
         {
@@ -1449,7 +1463,7 @@ describe("payout readiness runtime", () => {
       parseMoneyMovementWebhook: vi.fn(),
     };
     const services = createPayoutReadinessRuntime({
-      eventStore: eventStore as never,
+      ...storedIn(eventStore),
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),

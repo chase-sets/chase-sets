@@ -889,11 +889,11 @@
     ]
   },
   {
-    "id": "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts::createPayoutReadinessRuntime/notifyPayoutDestinationChanged",
+    "id": "bounded-contexts/settlement/features/payout-readiness/api/runtime.ts::createPayoutReadinessRuntime/payoutDestinationNotice",
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
     "messageTypes": ["\"settlement.payout-destination-changed\""],
-    "sourceDigest": "21f384fdd49d5a8dbb6e5817757f20a9ba26d338e37ffb6a5837eeb5c8847c8a",
+    "sourceDigest": "b046716a8d745f2003a2ff2eec110bdd48a2711e24e527f7abe53959b7884fde",
     "fields": [
       {
         "field": "actionHref",

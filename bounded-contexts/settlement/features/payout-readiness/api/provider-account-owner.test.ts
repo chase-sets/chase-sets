@@ -85,6 +85,7 @@ function setup(
   };
   const services = createPayoutReadinessRuntime({
     eventStore: eventStore as never,
+    commit: (append) => eventStore.appendToStream(append as never) as never,
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
     db: {
       query: async (sql: string, [value]: [string]) => ({
@@ -111,7 +112,7 @@ function setup(
     );
   const webhook = (providerReference: string) =>
     services.recordProviderReadinessFromWebhook(
-      { providerReference, readiness: readiness(providerReference) },
+      { providerReference, ownerAccountId: readiness(providerReference).ownerAccountId },
       context,
     );
   return { services, gateway, eventStore, operations, recorded, webhook };

@@ -436,6 +436,7 @@ Stripe Dashboard checks:
 - Confirm Connect is enabled for the selected Accounts API posture and embedded recipient onboarding. For v1 launch proof, capture the dashboard-none controller-property evidence; for v2 migration proof, capture the recipient configuration evidence.
 - Configure payment webhook delivery for the events in `STRIPE_PAYMENT_WEBHOOK_EVENTS` from `infrastructure/stripe-config`.
 - Configure Connect webhook delivery for `payout.paid`, `payout.failed`, and the account-readiness event names selected by `STRIPE_CONNECT_ACCOUNTS_API`: `account.updated` for Accounts v1; `v2.core.account[requirements].updated` and `v2.core.account.updated` for Accounts v2.
+- An account-readiness event only says that an account changed. Settlement then asks Stripe for the account's state, so the events may arrive in any order. A changed payout destination is stored together with the notice to the seller, and the 24-hour wait counts from when Settlement saw the change.
 - Create a test checkout and confirm the internal payment id appears in Stripe Checkout Session and PaymentIntent metadata.
 - Request a payout and confirm Stripe shows a transfer with transfer group `payout:<internal payout id>` followed by a connected-account payout.
 - Replay the same webhook event from the Stripe Dashboard and confirm the API reports it as ignored without duplicate ledger entries.
