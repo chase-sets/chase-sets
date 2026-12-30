@@ -216,7 +216,7 @@ fn the_rules_are_the_incumbent_text() {
             DOMAIN,
             "export const evolveSupportRequest:",
             "",
-            0x9a4b_0f0c_79d4_f9c8,
+            0xb2b0_26c4_5afa_c71e,
         ),
         (
             REMEDY,
