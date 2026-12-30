@@ -7,7 +7,7 @@ import { sides } from "./databases";
 import { items, policyKey } from "./marketplace-fixtures";
 import { contextOf } from "./marketplace-histories";
 import { inForce } from "./marketplace-offer-changes";
-import { refused, says, storing } from "./marketplace-review-told";
+import { refused, says, storing, whyNot } from "./marketplace-review-told";
 import { item, listings, type Row } from "./marketplace-words";
 import { ago, day, hour } from "./times";
 
@@ -114,7 +114,7 @@ export async function quotes(bench: Bench) {
       else await refused(bench, name, noPrice, question);
     }
     for (const [n, body] of silent.entries())
-      await refused(bench, `a listing at nothing ${n}`, noPrice, ask(bench, listing, body));
+      await refused(bench, `a listing at nothing ${n}`, whyNot(body, noPrice), ask(bench, listing, body));
     const by = { schedule_id: id("pol", 101), agreement_id: null };
     await quote("a listing by the schedule", { ...by, account_type: "personal", seller_net_unit_amount: "95.45" });
     await quote("a listing of a business", { ...by, account_type: "business" }, "100", "stranger");
@@ -244,7 +244,7 @@ export async function standardTerms(bench: Bench) {
     else await refused(bench, name, noPrice, question);
   }
   for (const [n, body] of silent.entries())
-    await refused(bench, `the standard terms at nothing ${n}`, noPrice, anyone(bench, body));
+    await refused(bench, `the standard terms at nothing ${n}`, whyNot(body, noPrice), anyone(bench, body));
   // Whoever asks, no agreement is looked at.
   const { headers, ...rest } = ask(bench, standard, priced("100"), "owner");
   const own = { ...rest, headers: { ...headers, "x-forwarded-for": elsewhere() } };
@@ -272,7 +272,7 @@ export async function evidenceNeeded(bench: Bench) {
     ask(bench, readiness, { inventoryItemId, ...(priceAmount === undefined ? {} : { priceAmount }) }, caller);
   const unnamed = "listing_request_id_invalid";
   for (const [n, body] of [undefined, "{", "null", "[]", '"text"', "7", {}, { inventory_item_id: item(1) }].entries())
-    await refused(bench, `evidence of nothing ${n}`, unnamed, ask(bench, readiness, body));
+    await refused(bench, `evidence of nothing ${n}`, whyNot(body, unnamed), ask(bench, readiness, body));
   for (const given of ["", " ", "lst_1", "INV_1", 7, null, [item(1)], {}])
     await refused(bench, `evidence of ${JSON.stringify(given)}`, unnamed, of(given));
   const { misplaced, ...placed } = items;

@@ -15,6 +15,7 @@ import {
   storing,
   taken,
   tell,
+  whyNot,
 } from "./marketplace-review-told";
 import { review, reviews } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
@@ -92,7 +93,7 @@ export async function reported(bench: Bench) {
   await storing(bench, "reports that are refused", 0, async () => {
     const invalid = "Review report reason is invalid.";
     for (const body of [undefined, "", "{", "[]", '"other"', "7", "null"])
-      await refused(bench, `a report that is ${JSON.stringify(body)}`, invalid, report(bench, one, body));
+      await refused(bench, `a report that is ${JSON.stringify(body)}`, whyNot(body, invalid), report(bench, one, body));
     for (const reason of [undefined, null, "", "Other", "counterfeit-concern", ["other", "other"], { other: 1 }, 7])
       await refused(
         bench,
