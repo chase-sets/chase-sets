@@ -1014,9 +1014,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             REVIEW_ROUTES,
-            "function errorMessage(",
+            "/** A refusal says why.",
             "\nexport function createPublicReputationRoutes(",
-            0x5bf2_6516_02ab_1627,
+            0xa3e7_db14_796a_1ce9,
         ),
         (
             REVIEW_ROUTES,
@@ -1028,31 +1028,37 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0xc896_e7c4_700f_5c72,
+            0x4026_cda6_c507_a805,
         ),
         (
             REVIEW_ROUTES,
             "app.post(\"/:id/update\", async (c) => {",
             "\n  });\n",
-            0x4a7c_355f_6939_0990,
+            0x4bf1_577d_5deb_5d37,
         ),
         (
             REVIEW_ROUTES,
             "app.post(\"/:id/withdraw\", async (c) => {",
             "\n  });\n",
-            0x65da_5419_7765_4964,
+            0xa04a_85df_0d5b_fbfb,
         ),
         (
             REVIEW_ROUTES,
             "app.post(\"/:id/reply\", async (c) => {",
             "\n  });\n",
-            0xe440_fff4_fdb3_086f,
+            0x94e8_b805_7f2b_44c6,
         ),
         (
             REVIEW_RUNTIME,
             "function inferAuthorRoleFromEligibility(",
             "\nexport function createReviewRuntime(",
-            0x2aff_19ec_190b_ea0d,
+            0x1ac5_b19c_5226_4a47,
+        ),
+        (
+            REVIEW_RUNTIME,
+            "  /** The id the next Review of this order and direction takes",
+            "\n  function heldError(",
+            0x734d_23a9_676e_9b24,
         ),
         (
             REVIEW_RUNTIME,
@@ -1064,7 +1070,7 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_RUNTIME,
             "    async submitReview(",
             "\n    },\n",
-            0xd54b_b4c7_f71d_63af,
+            0x5141_0e76_7651_16ec,
         ),
         (
             REVIEW_RUNTIME,
@@ -1184,7 +1190,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT,
             "export function marketplaceAttemptBinding(",
             "",
-            0xf9b7_75e3_e1bd_c89c,
+            0x4aed_4c6d_b470_5218,
         ),
         (
             ATTEMPT_CONTRACTS,
@@ -1202,7 +1208,7 @@ fn the_typescript_is_the_one_this_follows() {
             OUTCOMES,
             "export async function validateReviewReportOutcome(",
             "",
-            0x700e_128e_9d50_07cf,
+            0xf7b0_f13b_cc8b_a16c,
         ),
         (
             RECEIPT,
@@ -1238,7 +1244,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORTS,
             "  async function readReport(",
             "\n  /**\n   * The Listing Report Auto-Unlist Policy",
-            0xd95f_2f24_21e7_6706,
+            0x2f2d_a360_37d1_f81c,
         ),
         (
             REPORTS,
@@ -1250,7 +1256,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT,
             "export const decideMarketplaceReport:",
             "",
-            0xad61_9116_4a27_f386,
+            0xb8c9_c6a6_22c8_53c5,
         ),
         (
             REPORT_FACT,
