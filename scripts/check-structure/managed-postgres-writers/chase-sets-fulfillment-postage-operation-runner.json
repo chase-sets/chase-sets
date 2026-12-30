@@ -1,13 +1,15 @@
 {
   "dir": "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
-  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, holds those that read, claim and move a shipment's postage operation, reserve the void of a label the shipment no longer takes or that came without the insurance asked for and set its tenant binding aside, appends a bought or voided label's facts to the shipment's stream, and binds both jobs to the shared runner.",
+  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, holds those that list, read, move and close a channel label's or a return label's unfinished purchase and reserve the void of one that came without its insurance, appends the purchase's charge or its returned hold to the seller's wallet stream, holds those that read, claim and move a shipment's postage operation, reserve the void of a label the shipment no longer takes or that came without the insurance asked for and set its tenant binding aside, appends a bought or voided label's facts to the shipment's stream, and binds the three jobs to the shared runner.",
   "manifest": "146472845f2d07b51e03c1f777444ef4e438ccc4b682f47a5586eab0b53c3484",
   "consumers": {
-    "examples/fulfillment_postage_operation_runner_parity.rs": "fe38fd9c0a9e08912d070ca646bc1072d8e5cd35c5d3e6f997f22799c8504e03",
-    "src/lib.rs": "11b1d5f308ace54dc7a2030f6c0540aa96b0c0fc8cf69abf80db7e87ce57f06c",
-    "src/postgres.rs": "cffbe48c1edc4904319e5aa571697488e3b553818e2a38c980f6c6a2a5e9e056",
-    "src/postgres/shipments.rs": "22c85437b8868889ffd485de09666fd2ff57715d55c7e01d4867812e86349adf",
+    "examples/fulfillment_postage_operation_runner_parity.rs": "e80b964ed00d470826967a5794f966bffab74b49bb9699349aa95431876d16a1",
+    "src/lib.rs": "3cc165405a55f3c43bf9ae3ead5d5fcbfac7934dadc69e2a959bd1d9e3ff57fd",
+    "src/postgres.rs": "3a4050dc855c5ecc0b65e1bec5b07d009f65856ee9226b00412c7f5e556ab658",
+    "src/postgres/purchases.rs": "c8d514116cccb680ffcd529fdc8a34694b39517a52f4e44baf8296d97e236758",
+    "src/postgres/shipments.rs": "4e746dd951b298c63697d845a2b3936d0cbe5869e69fffcf6f97fb16df523e83",
+    "src/purchase.rs": "69614e019b47d628a6cfe9d94508d9fce4a51ccf39d0cc8fc68e35aad55bf516",
     "src/shipment.rs": "8c14684f0689d13617850a666ca32530f2589436d2ba417224dc40e092149e22",
-    "src/tests.rs": "87cc01507763ad262738068314aa6fdb00afc9c3cadedcd27ab30ada57b99032"
+    "src/tests.rs": "ce5160acc18ca4b5f6f1aa2c6f91e6d34900f4e3994450f998eaf903b08ffce2"
   }
 }
