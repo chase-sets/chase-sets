@@ -2,8 +2,7 @@
 //! `verifyPasskeyAuthentication` of `support/auth-support/webauthn.ts` calls it, check by check and in its order.
 //!
 //! This file alone decides it. The signature is checked by `ring`. Whatever is not written the one way WebAuthn
-//! writes it is refused, where the TypeScript reads some of it all the same. Refused as well are an answer from a
-//! page within one of another site, and one that nobody was there for.
+//! writes it is refused, where the TypeScript reads some of it all the same.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chase_sets_api_mounts::coerce;
@@ -17,6 +16,9 @@ use std::collections::BTreeSet;
 
 /// More than any authenticator says of itself.
 const MOST_BYTES: usize = 1 << 16;
+
+/// What a text may begin with to say how it is written. No JSON begins with it.
+const MARK: &[u8] = "\u{feff}".as_bytes();
 
 /// What was asked for, and of which site.
 #[derive(Clone, Copy, Debug)]
@@ -87,12 +89,14 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Resul
 
     let said = &sent["response"];
     let client_bytes = bytes(&said["clientDataJSON"]).ok_or(Unfit::ClientData)?;
+    must(!client_bytes.starts_with(MARK), Unfit::ClientData)?;
     let client = coerce::parse(&client_bytes).ok_or(Unfit::ClientData)?;
     must(client["type"] == "webauthn.get", Unfit::Ceremony)?;
     must(client["challenge"] == asked.challenge, Unfit::Challenge)?;
     must(client["origin"] == asked.origin, Unfit::Origin)?;
-    let within = &client["crossOrigin"];
-    must(within.is_null() || *within == false, Unfit::Within)?;
+    // `isFromAnotherSitesFrame`
+    let within = client.get("crossOrigin").is_some_and(|it| *it != false);
+    must(!within && client.get("topOrigin").is_none(), Unfit::Within)?;
 
     let authenticator_bytes = bytes(&said["authenticatorData"]).ok_or(Unfit::AuthenticatorData)?;
     let signature = bytes(&said["signature"]).ok_or(Unfit::Signature)?;
@@ -385,7 +389,7 @@ mod tests {
         let client = URL_SAFE_NO_PAD.encode(format!("\u{feff}{}", passkey.client));
         let mut marked = passkey.sent();
         marked["response"]["clientDataJSON"] = client.into();
-        assert_eq!(passkey.told(&marked), Err(Unfit::Signed));
+        assert_eq!(passkey.told(&marked), Err(Unfit::ClientData));
         let mut plain = passkey.sent();
         plain["response"]["userHandle"] = Value::Null;
         assert_eq!(passkey.told(&plain), Ok(used));
@@ -484,6 +488,9 @@ mod tests {
             ("origin", json!("https://market.test/"), Unfit::Origin),
             ("crossOrigin", json!(true), Unfit::Within),
             ("crossOrigin", json!("false"), Unfit::Within),
+            ("crossOrigin", Value::Null, Unfit::Within),
+            ("topOrigin", json!("https://market.test"), Unfit::Within),
+            ("topOrigin", Value::Null, Unfit::Within),
             ("tokenBinding", json!("present"), Unfit::TokenBinding),
             (
                 "tokenBinding",
