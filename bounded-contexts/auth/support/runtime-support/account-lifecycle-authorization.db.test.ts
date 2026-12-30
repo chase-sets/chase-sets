@@ -782,7 +782,7 @@ describeDb("Account lifecycle at Auth authorization boundaries", () => {
             id: "synthetic-credential",
             rawId: "synthetic-credential",
             type: "public-key",
-            response: { clientDataJSON: "synthetic", attestationObject: "synthetic" },
+            response: { clientDataJSON: "e30", attestationObject: "synthetic" },
             clientExtensionResults: {},
           },
         }),

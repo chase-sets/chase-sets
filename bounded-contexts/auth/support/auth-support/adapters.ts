@@ -110,6 +110,21 @@ async function deriveScrypt(
   return scrypt(password, salt, keyLength, { ...cost, maxmem: scryptMaxmem(cost) });
 }
 
+/** What a derivation costs, in units of the smallest one with the current `r` and `p`. */
+function scryptWork(cost: Readonly<{ N: number; r: number; p: number }>): number {
+  return (cost.N * cost.r * cost.p) / (PASSWORD_SCRYPT_COST.r * PASSWORD_SCRYPT_COST.p);
+}
+
+/** Brings a refusal that used a cheaper stored cost up to the work of the current one, so its time does not tell. */
+async function payRemainingCost(password: string, paid: Readonly<{ N: number; r: number; p: number }>) {
+  let remaining = scryptWork(PASSWORD_SCRYPT_COST) - scryptWork(paid);
+  while (remaining >= 2) {
+    const N = 2 ** Math.floor(Math.log2(remaining));
+    await deriveScrypt(password, DUMMY_PASSWORD_PHC.salt, PASSWORD_KEY_LENGTH, { ...PASSWORD_SCRYPT_COST, N });
+    remaining -= N;
+  }
+}
+
 /**
  * Result of {@link AuthSecretAdapters.verifyPassword}. When `valid` is true and
  * `upgradedHash` is present, the stored credential was produced with a weaker
@@ -154,6 +169,7 @@ export function createAuthSecretAdapters(): AuthSecretAdapters {
     const phc = parsed ?? DUMMY_PASSWORD_PHC;
     const candidate = await deriveScrypt(password, phc.salt, phc.hash.length, phc);
     if (!parsed || !timingSafeEqual(candidate, parsed.hash)) {
+      await payRemainingCost(password, phc);
       return { valid: false };
     }
 

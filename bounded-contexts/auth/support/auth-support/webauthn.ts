@@ -43,6 +43,17 @@ export function readWebAuthnCredentialId(value: unknown) {
   return typeof response?.id === "string" && response.id ? response.id : null;
 }
 
+/** The browser says in the data it signs that the page was inside another site's frame. */
+function isFromAnotherSitesFrame(response: Readonly<Record<string, unknown>>) {
+  const signed = isRecord(response.response) ? response.response.clientDataJSON : null;
+  if (typeof signed !== "string") return false;
+  const { crossOrigin, topOrigin } = JSON.parse(Buffer.from(signed, "base64url").toString("utf8")) as Record<
+    string,
+    unknown
+  >;
+  return (crossOrigin !== undefined && crossOrigin !== false) || topOrigin !== undefined;
+}
+
 function bufferToBase64Url(value: Uint8Array) {
   return Buffer.from(value).toString("base64url");
 }
@@ -98,6 +109,7 @@ export async function verifyPasskeyRegistration(
   }
 
   try {
+    if (isFromAnotherSitesFrame(response)) return null;
     const verification = await verifyRegistrationResponse({
       response: response as unknown as RegistrationResponseJSON,
       expectedChallenge: params.expectedChallenge,
@@ -141,14 +153,15 @@ export async function verifyPasskeyAuthentication(
   }
 
   try {
+    if (isFromAnotherSitesFrame(response)) return null;
     const verification = await verifyAuthenticationResponse({
       response: response as unknown as AuthenticationResponseJSON,
       expectedChallenge: params.expectedChallenge,
       expectedOrigin: relyingParty.origin,
       expectedRPID: relyingParty.rpId,
       expectedType: "webauthn.get",
+      // With `advancedFIDOConfig` the library would no longer check that somebody was present.
       requireUserVerification: true,
-      advancedFIDOConfig: { userVerification: "required" },
       credential: {
         id: params.externalCredentialId,
         publicKey,

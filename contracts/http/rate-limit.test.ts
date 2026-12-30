@@ -95,6 +95,44 @@ describe("in-memory rate limiter", () => {
     expect(limiter.peek("client_1")).toMatchObject({ limited: false, count: 1 });
   });
 
+  it("keeps a long key at a fixed size and still tells two of them apart", () => {
+    const limiter = createInMemoryRateLimiter({ keyPrefix: "long", max: 1, windowMs: 60_000 });
+    const long = "a".repeat(100_000);
+
+    const first = limiter.check(`${long}1`);
+    expect(first.key.length).toBeLessThan(100);
+    expect(limiter.check(`${long}1`)).toMatchObject({ limited: true, count: 2, key: first.key });
+    expect(limiter.check(`${long}2`)).toMatchObject({ limited: false, count: 1 });
+    limiter.uncount(`${long}2`);
+    expect(limiter.peek(`${long}2`)).toMatchObject({ count: 0 });
+    expect(limiter.check("a".repeat(128)).key).toBe(`long:${"a".repeat(128)}`);
+  });
+
+  it("drops windows that ended, and makes room by dropping those that end first", () => {
+    let now = 0;
+    const deleted = vi.spyOn(Map.prototype, "delete");
+    try {
+      const limiter = createInMemoryRateLimiter({ max: 5, windowMs: 100, maxBuckets: 2, now: () => now });
+      limiter.check("a");
+      now = 50;
+      limiter.check("b");
+      now = 100;
+      deleted.mockClear();
+      limiter.check("a");
+      // A new window for "a" ends after the one of "b", so "b" makes room.
+      limiter.check("c");
+      expect(limiter.peek("a")).toMatchObject({ count: 1 });
+      expect(limiter.peek("b")).toMatchObject({ count: 0 });
+
+      now = 500;
+      deleted.mockClear();
+      limiter.check("d");
+      expect(deleted.mock.calls.flat()).toEqual(expect.arrayContaining(["a", "c"]));
+    } finally {
+      deleted.mockRestore();
+    }
+  });
+
   it("resolves env overrides and kill switches per surface", () => {
     const env = {
       CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_MAX: "7",

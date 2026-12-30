@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export type RateLimitDecision = Readonly<{
   limited: boolean;
   key: string;
@@ -43,22 +45,25 @@ export function publicClientRequestKey(request: Request) {
   );
 }
 
-function normalizedBucketKey(keyPrefix: string, requestOrKey: Request | string) {
-  const key = typeof requestOrKey === "string" ? requestOrKey.trim() : publicClientRequestKey(requestOrKey);
-  return `${keyPrefix}${keyPrefix ? ":" : ""}${key || "local"}`;
+const MAX_KEPT_KEY_LENGTH = 128;
+
+/** A caller chooses some keys, so a long one is kept as its digest. */
+function keptKey(key: string) {
+  return key.length > MAX_KEPT_KEY_LENGTH ? `sha256:${createHash("sha256").update(key).digest("hex")}` : key;
 }
 
-function evictIfFull(buckets: Map<string, Bucket>, maxBuckets: number, checkedAt: number) {
-  if (buckets.size < maxBuckets) {
-    return;
-  }
+function normalizedBucketKey(keyPrefix: string, requestOrKey: Request | string) {
+  const key = typeof requestOrKey === "string" ? requestOrKey.trim() : publicClientRequestKey(requestOrKey);
+  return `${keyPrefix}${keyPrefix ? ":" : ""}${keptKey(key) || "local"}`;
+}
+
+/** Drops the buckets whose window ended, then the oldest ones until another fits. A new window goes last, so the first ends first. */
+function makeRoom(buckets: Map<string, Bucket>, maxBuckets: number, checkedAt: number) {
   for (const [bucketKey, bucket] of buckets) {
-    if (bucket.resetAt <= checkedAt || buckets.size >= maxBuckets) {
-      buckets.delete(bucketKey);
-    }
-    if (buckets.size < maxBuckets) {
+    if (bucket.resetAt > checkedAt && buckets.size < maxBuckets) {
       break;
     }
+    buckets.delete(bucketKey);
   }
 }
 
@@ -89,16 +94,17 @@ function decideBucket(
     };
   }
 
-  const current = buckets.get(key);
-  if (increment && !current) {
-    evictIfFull(buckets, maxBuckets, checkedAt);
-  }
-
-  const bucket = !current || current.resetAt <= checkedAt ? { count: 0, resetAt: checkedAt + rule.windowMs } : current;
+  const kept = buckets.get(key);
+  const current = kept && kept.resetAt > checkedAt ? kept : null;
+  const bucket = current ?? { count: 0, resetAt: checkedAt + rule.windowMs };
 
   if (increment) {
+    if (!current) {
+      buckets.delete(key);
+      makeRoom(buckets, maxBuckets, checkedAt);
+      buckets.set(key, bucket);
+    }
     bucket.count += 1;
-    buckets.set(key, bucket);
   }
 
   const limited = increment ? bucket.count > rule.max : bucket.count >= rule.max;

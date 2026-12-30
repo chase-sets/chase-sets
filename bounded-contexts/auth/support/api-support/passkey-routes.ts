@@ -49,6 +49,9 @@ import {
 } from "./support";
 import { requireRegistrationAdmission } from "./registration-gates";
 
+const CHALLENGE_PURPOSES: readonly unknown[] = ["passkey-register", "passkey-sign-in"];
+const MAX_EMAIL_LENGTH = 320;
+
 export function passkeyMatchesChallengeUser(challengeUserId: string | null, passkeyUserId: string) {
   return challengeUserId !== null && challengeUserId === passkeyUserId;
 }
@@ -155,6 +158,13 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
 
   app.post("/passkeys/challenge", async (c) => {
     const body = await c.req.json();
+    if (
+      !CHALLENGE_PURPOSES.includes(body.purpose) ||
+      (typeof body.email === "string" && body.email.length > MAX_EMAIL_LENGTH)
+    ) {
+      const message = t("auth.support.apiSupport.passkeyRoutes.challenge.invalid");
+      return c.json({ error: { code: "validation_failed", message } }, 400);
+    }
     const challengeId = createId("cmd");
     const challengeValue = services.auth.issueChallenge();
     const email = typeof body.email === "string" ? services.identity.normalizeEmail(body.email) : null;
@@ -162,7 +172,7 @@ export function registerPasskeyRoutes(app: AuthApiApp, services: AuthServices) {
 
     await insertChallenge(services.db, {
       challengeId,
-      purpose: String(body.purpose ?? ""),
+      purpose: body.purpose,
       email,
       userId: user?.user_id ?? null,
       challengeValue,

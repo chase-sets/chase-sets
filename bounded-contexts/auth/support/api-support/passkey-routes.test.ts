@@ -148,7 +148,7 @@ const registrationResponse = JSON.stringify({
   rawId: "external_credential",
   type: "public-key",
   response: {
-    clientDataJSON: "client_data",
+    clientDataJSON: "e30",
     attestationObject: "attestation",
     transports: ["internal"],
   },
@@ -160,7 +160,7 @@ const authenticationResponse = JSON.stringify({
   rawId: "external_credential",
   type: "public-key",
   response: {
-    clientDataJSON: "client_data",
+    clientDataJSON: "e30",
     authenticatorData: "authenticator_data",
     signature: "signature",
   },
@@ -830,6 +830,40 @@ describe("passkey route security", () => {
     expect(services.sessions.commandHandler).not.toHaveBeenCalled();
   });
 
+  describe("asking for a challenge", () => {
+    async function ask(body: unknown) {
+      const services = createServices();
+      const response = await buildApp(services).request("/passkeys/challenge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const stored = vi
+        .mocked(services.db.query)
+        .mock.calls.filter(([sql]) => sql.includes("INSERT INTO identity_auth_challenges"));
+      return { response, stored };
+    }
+
+    it.each(["passkey-register", "passkey-sign-in"])("stores one for %s", async (purpose) => {
+      const { response, stored } = await ask({ purpose, email: "owner@example.com" });
+      expect(response.status).toBeLessThan(300);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]?.[1]).toContain(purpose);
+    });
+
+    it.each([
+      ["no purpose", { email: "owner@example.com" }],
+      ["another purpose", { purpose: "something-else", email: "owner@example.com" }],
+      ["a very long purpose", { purpose: "p".repeat(100_000), email: "owner@example.com" }],
+      ["an email over 320 characters", { purpose: "passkey-sign-in", email: `${"a".repeat(320)}@example.com` }],
+    ])("refuses %s and stores nothing", async (_name, body) => {
+      const { response, stored } = await ask(body);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({ error: { code: "validation_failed" } });
+      expect(stored).toHaveLength(0);
+    });
+  });
+
   it("rejects anonymous sign-in challenges instead of matching any passkey credential", async () => {
     const services = createServices();
     const dbQuery = vi.mocked(services.db.query);
@@ -1033,7 +1067,6 @@ describe("passkey route security", () => {
         expectedRPID: "app.test",
         expectedType: "webauthn.get",
         requireUserVerification: true,
-        advancedFIDOConfig: { userVerification: "required" },
         credential: {
           id: "external_credential",
           publicKey: new Uint8Array([1, 2, 3]),

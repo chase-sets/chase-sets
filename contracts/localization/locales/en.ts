@@ -419,6 +419,7 @@ export const englishTranslations = {
   "auth.support.apiSupport.passkeyRoutes.add.crossSite": "This request didn't come from Chase Sets.",
   "auth.support.apiSupport.passkeyRoutes.add.recentRequired": "Sign in again, then add your passkey right after.",
   "auth.support.apiSupport.passkeyRoutes.add.sessionRequired": "Only the person signed in can add a passkey.",
+  "auth.support.apiSupport.passkeyRoutes.challenge.invalid": "We couldn't start with that passkey. Check your email address and try again.",
   "auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired": "Passkey challenge is invalid or expired.",
   "auth.support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2": "Passkey challenge is invalid or expired.",
   "auth.support.apiSupport.passkeyRoutes.passkey.does.not.match.the.requested": "Passkey does not match the requested account.",

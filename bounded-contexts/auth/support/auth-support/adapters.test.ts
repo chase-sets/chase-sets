@@ -123,6 +123,23 @@ describe("password KDF adapters", () => {
     }
   });
 
+  it.each([
+    { N: 2 ** 12, r: 8, p: 1 },
+    { N: 2 ** 14, r: 8, p: 1 },
+    { N: 2 ** 13, r: 8, p: 2 },
+  ])("does the work of the current cost when it refuses a hash stored at $N/$r/$p", async (cost) => {
+    const stored = scryptPhc("different-password", cost);
+    vi.mocked(scrypt).mockClear();
+
+    await expect(adapters.verifyPassword("guessed-password", stored)).resolves.toEqual({ valid: false });
+
+    const work = vi.mocked(scrypt).mock.calls.map((call) => {
+      const { N = 0, r = 0, p = 0 } = call[3] as { N?: number; r?: number; p?: number };
+      return N * r * p;
+    });
+    expect(work.reduce((sum, one) => sum + one, 0)).toBe(32768 * 8);
+  });
+
   describe("legacy SHA-256 migration", () => {
     it("verifies a legacy bare SHA-256 hash AND returns an upgraded scrypt hash to persist", async () => {
       const legacy = legacySha256("legacy-user-password");
