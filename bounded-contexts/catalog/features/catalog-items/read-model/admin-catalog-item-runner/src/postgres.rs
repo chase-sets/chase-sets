@@ -5,7 +5,7 @@ use crate::sql::*;
 use crate::{
     ALIAS_RESOLVED, Action, CHUNK, Collation, Dependents, ITEM_CHANGED, MAX_REFERENCE_DEPTH,
     OWNED_TABLES, PROJECTION, REPLAY, STREAM_PREFIXES, Stop, TEMPLATE_CHANGED, TRUNCATE,
-    invalidation, plan, unique,
+    invalidation, plan, repeats, unique,
 };
 use bytes::BytesMut;
 use chase_sets_catalog_reference_data_runner::catalog_topic;
@@ -282,6 +282,9 @@ impl Projection for AdminItems {
         )
         .await
     }
+    fn leaves(&self, row: &Fact, next: &Fact) -> bool {
+        repeats(row, next)
+    }
     async fn reset(&self, handler: &mut Handler<'_>) -> Result<(), Error> {
         postgres::truncate_owned_tables(handler, TRUNCATE, OWNED_TABLES).await
     }
@@ -297,6 +300,10 @@ async fn run(handler: &Handler<'_>, row: &Fact, action: Action) -> Result<(), Er
         Action::Item { id, enqueue } => {
             if enqueue {
                 queue(handler, row, std::slice::from_ref(&id), ITEM_CHANGED).await?;
+            }
+            // The item's next fact, in this same transaction, refreshes them again.
+            if handler.may_leave() {
+                return Ok(());
             }
             from_history(handler, row, &id).await
         }
@@ -605,15 +612,63 @@ async fn from_history(handler: &Handler<'_>, row: &Fact, id: &str) -> Result<(),
             })
         })
         .collect::<Result<_, Error>>()?;
-    let (item, references) = history::item(
-        &events,
-        id,
-        &row.id,
-        row.version,
-        &row.recorded_at,
-        Collation::new().map_err(stopped)?,
-    )
-    .map_err(stopped)?;
+    let collation = Collation::new().map_err(stopped)?;
+    let at = |fact: &Fact| {
+        let version = usize::try_from(fact.version).unwrap_or(usize::MAX);
+        let events = events.get(..version).unwrap_or(&events);
+        history::item(
+            events,
+            id,
+            &fact.id,
+            fact.version,
+            &fact.recorded_at,
+            collation,
+        )
+        .map_err(stopped)
+    };
+    let last = at(row)?;
+    let left = handler.left().iter().map(at).collect::<Result<Vec<_>, _>>();
+    let mut versions = left.map_err(alone)?.into_iter().chain([last]).peekable();
+    while let Some((item, references)) = versions.next() {
+        let later = versions.peek().map(|(later, _)| later);
+        // Only a record that an item names can refuse one version of it and not the
+        // next. So a version is passed over while the next still names its records.
+        if later.is_some_and(|later| named(&item).is_subset(&named(later))) {
+            continue;
+        }
+        let refreshed = refresh_item(handler, item, references).await;
+        match later {
+            Some(_) => refreshed.map_err(alone)?,
+            None => refreshed?,
+        }
+    }
+    Ok(())
+}
+
+/// Rejects the page, not this fact, for a fact that left its refresh to this one:
+/// each then runs in a transaction of its own and answers for itself.
+fn alone(error: Error) -> Error {
+    match error {
+        Error::Handler => Error::State,
+        error => error,
+    }
+}
+
+/// Every record an item's field values name, for its identity or its pages.
+fn named(item: &Item) -> HashSet<&str> {
+    let values = || item.fields.iter().map(|entry| entry.value.as_ref());
+    let pages = values().filter_map(pages::reference_id);
+    values()
+        .filter_map(identity::reference_id)
+        .chain(pages)
+        .collect()
+}
+
+async fn refresh_item(
+    handler: &Handler<'_>,
+    item: Item,
+    references: References,
+) -> Result<(), Error> {
     let shared = Shared::load(handler, &direct_references(&item.fields)).await?;
     let references = HashMap::from([(item.id.clone(), references)]);
     write(handler, &shared, &[item], &references).await
