@@ -414,13 +414,9 @@ const crowded = 12;
 export async function rush(bench: Bench) {
   const { compare, databases } = bench;
   const count = async (streams: readonly string[], type: string) => {
-    const { rows } = await databases
-      .on("native", "identity")
-      .query<{ count: string }>(
-        "SELECT count(*) FROM event_store_events WHERE stream_id = ANY($1) AND event_type = $2",
-        [streams.map((one) => `identity.membership-${one}`), type],
-      );
-    return Number(rows[0]!.count);
+    const sql = "SELECT event_id FROM event_store_events WHERE stream_id = ANY($1) AND event_type = $2";
+    const names = streams.map((one) => `identity.membership-${one}`);
+    return (await databases.on("native", "identity").query(sql, [names, type])).rows.length;
   };
   const [one, other] = [await joined(bench, 90, "viewer"), await joined(bench, 91, "viewer")];
   const key = randomUUID();
