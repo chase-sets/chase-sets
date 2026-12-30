@@ -780,6 +780,14 @@ mod tests {
                 NOTHING
             );
         }
+        // A change that asks for itself asks about the source it names alone.
+        let db = hosted.database("lists");
+        let [lists, pricing] = MOUNT.projections[0].subscriptions else {
+            unreachable!("one of each source");
+        };
+        assert!(has_caught_up(db, &HeaderMap::new(), lists).await);
+        assert!(has_caught_up(db, &headers, pricing).await);
+        assert!(!has_caught_up(db, &headers, lists).await);
         let waited = wait(&MOUNT, &read, &headers, &hosted, patience).await;
         assert!(matches!(waited.outcome, Err(Unfresh::Failed(_))));
         assert_eq!((waited.has_looked, waited.handled), (true, None));
