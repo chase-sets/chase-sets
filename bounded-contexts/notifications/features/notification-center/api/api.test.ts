@@ -1,4 +1,6 @@
 import { createHmac } from "node:crypto";
+import { ProviderWebhookError } from "@chase-sets/http/provider-errors";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { createTwilioMessagingWebhookGateway } from "@chase-sets/twilio-messaging";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -406,6 +408,74 @@ describe("what a request must say", () => {
   );
 });
 
+describe("a provider notice that cannot be recorded", () => {
+  const privateText = "connect ECONNREFUSED database.internal:5432";
+  const email = {
+    path: "email",
+    gateway: "emailWebhookGateway",
+    process: "processEmailWebhook",
+    store: "emailMessages",
+  };
+  const mobile = {
+    path: "mobile-messaging",
+    gateway: "mobileMessageWebhookGateway",
+    process: "processMobileMessageWebhook",
+    store: "mobileMessages",
+  };
+
+  async function send(
+    provider: typeof email,
+    processWebhook: () => Promise<unknown>,
+    recordProviderEvent: () => Promise<unknown> = async () => ({ recorded: true }),
+  ) {
+    const app = new Hono();
+    app.onError(errorHandler);
+    app.route(
+      "/provider",
+      buildNotificationsProviderWebhookApi({
+        [provider.gateway]: { [provider.process]: processWebhook },
+        [provider.store]: { recordProviderEvent },
+      } as unknown as NotificationsServices),
+    );
+    const response = await app.request(`/provider/${provider.path}/webhooks`, { method: "POST", body: "{}" });
+    return { status: response.status, body: await response.text() };
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([email, mobile])("asks for the $path notice again when it could not be stored", async (provider) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await send(
+      provider,
+      async () => ({ eventKind: "bounce", providerMessageId: "message_1" }),
+      async () => {
+        throw new Error(privateText);
+      },
+    );
+    expect(answer.status).toBe(500);
+    expect(answer.body).not.toContain("ECONNREFUSED");
+  });
+
+  it("asks for the email notice again when it could not be checked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const answer = await send(email, async () => {
+      throw new Error(privateText);
+    });
+    expect(answer.status).toBe(500);
+    expect(answer.body).not.toContain("ECONNREFUSED");
+  });
+
+  it.each([
+    { ...email, message: "Email webhook failed." },
+    { ...mobile, message: "Mobile message webhook failed." },
+  ])("refuses an unusable $path notice in fixed words", async ({ message, ...provider }) => {
+    const answer = await send(provider, async () => {
+      throw new ProviderWebhookError("schema-mismatch", privateText, null, null, false);
+    });
+    expect(answer.status).toBe(400);
+    expect(JSON.parse(answer.body)).toEqual({ error: { code: "validation_failed", message } });
+  });
+});
 describe("the address a mobile message callback was signed for", () => {
   const path = "/api/notifications/provider/mobile-messaging/webhooks?deliveryId=delivery_1";
   const authToken = "fixture-token";

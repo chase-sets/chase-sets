@@ -71,6 +71,25 @@ export async function resolveAdminActorFromRequest(services: AuthServices, reque
   return sessionId ? resolveAdminActorFromSessionId(services, sessionId) : null;
 }
 
+/**
+ * The live Session a request's own token names, whether or not its person can still act in the Account: whoever holds
+ * the token may always end that Session.
+ */
+export async function resolveOwnSessionToEnd(services: AuthServices, request: Request) {
+  if (readBearerToken(request)?.startsWith("cc_")) return null;
+  const sessionToken = readAuthSessionToken(request);
+  const sessionId = sessionToken ? await resolveSessionTokenId(services, sessionToken) : null;
+  const session = sessionId ? (await services.sessions.readAuthenticatedSession(sessionId))?.state : null;
+  if (!sessionId || session?.status !== "active" || !session.userId || !session.accountId) return null;
+  if (!session.expiresAt || new Date(session.expiresAt).getTime() <= Date.now()) return null;
+  const context: EventStoreContext = {
+    tenantId: services.identity.bootstrapTenantId as EventStoreContext["tenantId"],
+    audit: { performedByUserId: session.userId, forAccountId: session.accountId },
+    trace: {},
+  };
+  return { sessionId, context };
+}
+
 async function resolveSessionTokenId(services: AuthSessionTokenServices, sessionToken: string) {
   const tokenRecord = await getSessionByTokenHash(services.db, services.auth.hashSecret(sessionToken));
 

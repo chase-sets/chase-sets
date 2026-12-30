@@ -164,7 +164,7 @@ const movedStepDigests = [
   "8cb009aa651f1c171e7b62b299b14eddbb54ca04d50b2da369ec8a9330133297",
   "61efddf3e27bb67abd7d4ffcaec081beb94427d67b87fcddf5783ff8324a740d",
   "d60a543648e19b29291831b72b2b8f4bc5767e27fcb192199d551414a8041560",
-  "47bf2cfb241245263e3f593740dd46213fc3f66ea3b880f6a66c89f3037b44e7",
+  "5d376a2d61a4fcbf52657d04bf68cb87bb76d4e08d6cc67af7563f95e799e731",
   "b070316712e6c36b39175f064f7c78f4b6b2f0a3c9ac15d088919808b227ec9d",
   "b70b5c91979e7a2a0cf20418b9e3a9dd50225d6ba8236bbb52a8e8ff037c70b5",
   "73efa45c685443c83de6bca09f427903ac6374f9ddfe246a873de7125a01c505",
@@ -403,8 +403,8 @@ describe("exact-target extraction and trigger/caller structure", () => {
         uses: "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
         with: {
           path: "${{ runner.temp }}/native-hosts",
-          key: "native-hosts-v1-${{ github.sha }}",
-          "restore-keys": "native-hosts-v1-",
+          key: "native-hosts-checks-v1-${{ github.sha }}",
+          "restore-keys": "native-hosts-checks-v1-",
         },
       },
     ]);
