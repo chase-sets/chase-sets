@@ -1,12 +1,14 @@
 // Rust opens PostgreSQL connections only through the connector in CONNECTOR_DIR, which verifies TLS. This rule
 // reads every tracked Rust source but the connector's own, and every tracked Cargo manifest and lockfile. It
 // refuses the driver's items outside DRIVER_ITEMS, outside crates that use the driver, the client crates it
-// knows by name, and any of these files it cannot read. It runs beside the hashes in
-// managed-postgres-client-policy.mjs, which stay and also pin the connector.
+// knows by name, and any of these files it cannot read. The connector itself is pinned in REVIEWED_CONNECTOR.
+// managed-postgres-client-policy.mjs runs this rule.
 //
 // It does not find a crate with a driver of its own under a name CLIENT_CRATE does not match, code that links
-// libpq by hand, or code that hides a call on purpose, such as a macro that glues a name together or a
-// hand-written wire protocol. Review does that.
+// libpq by hand, a program started from Rust that connects by itself (other than the CLI_NAMES), or code that
+// hides a call on purpose, such as a macro that glues a name together or a hand-written wire protocol. Review
+// does that.
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { parseCargoToml } from "./cargo-toml.mjs";
 
@@ -17,6 +19,12 @@ const CONNECTOR_DIR = "infrastructure/event-core-postgres/native";
 const CONNECTOR_SOURCE = CONNECTOR_DIR + "/src/lib.rs";
 const CONNECTOR_MANIFEST = CONNECTOR_DIR + "/Cargo.toml";
 const USE_CONNECTOR = "Open connections through " + CONNECTOR + ".";
+// The connector may open connections, so no rule here can judge it. Any change to it must be reviewed for TLS
+// verification, and then its SHA-256, with LF line ends, is replaced here.
+const REVIEWED_CONNECTOR = new Map([
+  [CONNECTOR_SOURCE, "67d9bc3d28f6759a811d291ff48376be1bf665135846520c0ef26d1c27aab8f7"],
+  [CONNECTOR_MANIFEST, "000f38ba93fac24d6516de3fed8935618f136bb51910a245089d24fc315df824"],
+]);
 
 const DRIVER = "tokio-postgres";
 const DRIVER_TLS = "tokio-postgres-rustls";
@@ -304,9 +312,19 @@ function cargoConfigViolations() {
 
 // ---------------------------------------------------------------------------
 
+function reviewedConnectorViolations(file, text) {
+  const reviewed = REVIEWED_CONNECTOR.get(file);
+  if (reviewed === undefined) return [];
+  const digest = createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex");
+  if (digest === reviewed) return [];
+  const message =
+    "the connector changed. After a review of its TLS verification, set its digest in this rule to: " + digest;
+  return [{ line: 1, message }];
+}
+
 function checkFor(file) {
-  if (/(?:^|\/)\.cargo\/config\.toml$/u.test(file)) return cargoConfigViolations;
-  if (file.endsWith(".rs")) return file === CONNECTOR_SOURCE ? undefined : rustSourceViolations;
+  if (/(?:^|\/)\.cargo\/config(?:\.toml)?$/u.test(file)) return cargoConfigViolations;
+  if (/\.rs$/iu.test(file)) return file === CONNECTOR_SOURCE ? () => [] : rustSourceViolations;
   const name = path.posix.basename(file);
   if (name === "Cargo.toml") return manifestViolations;
   return name === "Cargo.lock" ? lockfileViolations : undefined;
@@ -333,7 +351,8 @@ export function scanRustPostgresClients({ entries, readBytes }) {
       continue;
     }
     read += 1;
-    for (const violation of check(entry.path, text, trackedRust)) violations.push({ path: entry.path, ...violation });
+    for (const violation of [...reviewedConnectorViolations(entry.path, text), ...check(entry.path, text, trackedRust)])
+      violations.push({ path: entry.path, ...violation });
   }
   return { read, violations };
 }

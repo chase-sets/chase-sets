@@ -78,8 +78,6 @@ describe("Discovery suggestion parity scope", () => {
     "infrastructure/platform-policy/cache.ts",
     "infrastructure/platform-policy/resolver.ts",
     "infrastructure/platform-policy/schema.ts",
-    "scripts/check-structure/managed-postgres-client-policy.mjs",
-    "scripts/check-structure/managed-postgres-client-policy.test.mjs",
     "deployables/corten-pilot/discovery-api/src/lib.rs",
     "deployables/corten-pilot/discovery-api/src/main.rs",
     "deployables/corten-pilot/discovery-api/examples/corten_suggestion_parity.rs",
@@ -110,7 +108,7 @@ describe("Discovery suggestion parity scope", () => {
     "infrastructure/event-core-postgres/native/README.md",
     "infrastructure/event-core-postgres/native-copy/src/lib.rs",
     "infrastructure/observability/index.ts",
-    "scripts/check-structure/managed-postgres-client-policy.mjs.bak",
+    "scripts/check-structure/managed-postgres-client-policy.mjs",
   ])("does not add the Rust step for %s", (file) => {
     expect(shouldRunDiscoverySuggestionParity(JSON.stringify([file]))).toBe(false);
   });

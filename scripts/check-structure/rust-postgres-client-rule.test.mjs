@@ -10,9 +10,11 @@ import {
   scanRustPostgresClients,
 } from "./rust-postgres-client-rule.mjs";
 
+const repo = new URL("../../", import.meta.url);
 const source = "crates/reader/src/lib.rs";
 const manifest = "crates/reader/Cargo.toml";
 const connectorManifest = "infrastructure/event-core-postgres/native/Cargo.toml";
+const connectorSource = "infrastructure/event-core-postgres/native/src/lib.rs";
 const connectorPath = "../../infrastructure/event-core-postgres/native";
 const tracked = new Set(["crates/reader/src/lib.rs", "crates/reader/src/tables.rs", "crates/reader/build.rs"]);
 
@@ -499,12 +501,11 @@ describe("the tracked files", () => {
   const read = (files) => (path) => Buffer.from(files[path]);
   const entry = (path, mode = "100644") => ({ mode, path });
 
-  it("reads every Rust source, manifest and lockfile but the pinned connector source", () => {
-    const connector = "infrastructure/event-core-postgres/native/src/lib.rs";
+  it("reads every Rust source, manifest and lockfile", () => {
     const files = {
-      [connector]: "use tokio_postgres::Config;",
       "infrastructure/event-core-postgres/native/examples/raw.rs": "use tokio_postgres::Config;",
       "a/src/lib.rs": "use sqlx;",
+      "a/src/old.RS": "use sqlx;",
       "a/Cargo.toml": '[dependencies]\nsqlx = "0.8"',
       "a/Cargo.lock": "",
       "a/README.md": "use sqlx;",
@@ -514,10 +515,11 @@ describe("the tracked files", () => {
       entries: Object.keys(files).map((path) => entry(path)),
       readBytes: read(files),
     });
-    expect(count).toBe(4);
+    expect(count).toBe(5);
     expect(violations.map(({ path, line }) => [path, line])).toEqual([
       ["infrastructure/event-core-postgres/native/examples/raw.rs", 1],
       ["a/src/lib.rs", 1],
+      ["a/src/old.RS", 1],
       ["a/Cargo.toml", 2],
       ["a/Cargo.lock", 1],
     ]);
@@ -537,13 +539,19 @@ describe("the tracked files", () => {
   });
 
   it("refuses a Cargo config in any directory, but no other config.toml", () => {
-    const paths = [".cargo/config.toml", "a/.cargo/config.toml", "a/config.toml", "a.cargo/config.toml"];
+    const paths = [
+      ".cargo/config.toml",
+      "a/.cargo/config.toml",
+      "a/.cargo/config",
+      "a/config.toml",
+      "a.cargo/config.toml",
+    ];
     const { violations } = scanRustPostgresClients({
       entries: paths.map((path) => entry(path)),
       readBytes: () => Buffer.from(""),
     });
     expect(violations).toEqual(
-      paths.slice(0, 2).map((path) => ({ path, line: 1, message: expect.stringMatching(/^a Cargo config/) })),
+      paths.slice(0, 3).map((path) => ({ path, line: 1, message: expect.stringMatching(/^a Cargo config/) })),
     );
   });
 
@@ -556,8 +564,17 @@ describe("the tracked files", () => {
     expect(violations.map(({ path }) => path)).toEqual(["a.rs", "b.rs"]);
   });
 
+  it.each([connectorSource, connectorManifest])("refuses any change to %s but its line ends", (path) => {
+    const reviewed = readFileSync(new URL(path, repo), "utf8").replaceAll("\r\n", "\n");
+    const scan = (text) => scanRustPostgresClients({ entries: [entry(path)], readBytes: () => Buffer.from(text) });
+    expect(scan(reviewed).violations).toEqual([]);
+    expect(scan(reviewed.replaceAll("\n", "\r\n")).violations).toEqual([]);
+    expect(scan(reviewed + "\n").violations).toEqual([
+      { path, line: 1, message: expect.stringMatching(/^the connector changed\. .* to: [0-9a-f]{64}$/) },
+    ]);
+  });
+
   it("finds nothing to refuse in this repository", () => {
-    const repo = new URL("../../", import.meta.url);
     const entries = listTrackedEntries(fileURLToPath(repo));
     const { read: count, violations } = scanRustPostgresClients({
       entries,
@@ -565,7 +582,7 @@ describe("the tracked files", () => {
     });
     expect(violations).toEqual([]);
     const expected = entries.filter(({ path }) => /\.rs$|(?:^|\/)Cargo\.(?:toml|lock)$/u.test(path));
-    expect(count).toBe(expected.length - 1);
+    expect(count).toBe(expected.length);
     expect(count).toBeGreaterThan(0);
   });
 });
