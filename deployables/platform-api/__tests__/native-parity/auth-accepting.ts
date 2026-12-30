@@ -171,7 +171,8 @@ export async function accepting(bench: Bench) {
     compare.note(name, native.text.includes(`"firstProof"`) ? "tells of a first proof" : null);
     await made(bench, name, one.email, 3);
     await founders(bench, name, one.email, 0);
-    for (const at of doors) await is(bench, `${name}, again, ${at}`, "accepted-reauth-required", accept(bench, attempt), at);
+    for (const at of doors)
+      await is(bench, `${name}, again, ${at}`, "accepted-reauth-required", accept(bench, attempt), at);
     await is(bench, `${name}, asked`, "accepted-reauth-required", send(bench, asksWhat, attempt));
     await refused(bench, `${name}, a sixth`, 429, ofInvitation, accept(bench, attempt));
 
@@ -286,7 +287,11 @@ export async function refusedAccepting(bench: Bench) {
     for (const door of doors) await refused(bench, `${name}, ${door}`, 400, invalid, accept(bench, one), door);
     await is(bench, `${name}, asked`, "ambiguous", send(bench, asksWhat, one));
   }
-  const raw = (body: string, headers: Headers): Attempt => ({ attemptId, body: () => body as unknown as object, headers });
+  const raw = (body: string, headers: Headers): Attempt => ({
+    attemptId,
+    body: () => body as unknown as object,
+    headers,
+  });
   for (const [name, body] of [
     ["a list", "[]"],
     ["a text", '"x"'],
@@ -320,7 +325,10 @@ export async function refusedAccepting(bench: Bench) {
     ["one that was declined", { then: [["declined", {}]] }],
     ["one that was accepted", { then: [["accepted", { userId: id("usr", 1), acceptedAt: until }]] }],
     ["one that is over", { then: [["resent", { expiresAt: inEvents(minute) }]] }],
-    ["one with another link since", { then: [["acceptance-token-issued", { tokenHash: digest("x"), expiresAt: until }]] }],
+    [
+      "one with another link since",
+      { then: [["acceptance-token-issued", { tokenHash: digest("x"), expiresAt: until }]] },
+    ],
     ["one to an account that is suspended", { accountThen: [["suspended", {}]] }],
     ["one to an account that is closed", { accountThen: [["closed", {}]] }],
   ];
@@ -467,7 +475,13 @@ export async function lostAccepting(bench: Bench) {
   const [none, begun, done] = ["ambiguous", "confirming", "accepted-reauth-required"] as const;
 
   const user = (type: string) => identityEvent(`user.${type}`);
-  const before = (what: string, context: "auth" | "identity", at: Caught): Loss => [`before ${what}`, context, at, false, at];
+  const before = (what: string, context: "auth" | "identity", at: Caught): Loss => [
+    `before ${what}`,
+    context,
+    at,
+    false,
+    at,
+  ];
   const all: (readonly [Loss, number, Outcome, boolean?])[] = [
     [before("an attempt begins", "auth", starting), 0, none],
     [["once an attempt has begun", "auth", committing(starting), true, keeping(attempts)], 1, begun],
