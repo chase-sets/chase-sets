@@ -11,7 +11,7 @@
 // it, and Checkout confirms the payment as it starts it.
 // Loading has one deadline over the whole chain, since Stripe sets none.
 import { keep } from "corten";
-import { WALLETS, loadStripe } from "./stripe.js";
+import { loadStripe, wallets } from "./stripe.js";
 
 /** As marketplace's card entry: Stripe's fields have this long to be ready. */
 const DEADLINE_MS = 15_000;
@@ -159,7 +159,7 @@ export async function mount(target, parts, scope, card, couldNotLoad, couldNotCo
     });
     const element = elements.create("payment", {
       ...(card.defaults ? { defaultValues: card.defaults } : {}),
-      wallets: WALLETS,
+      wallets: wallets(),
     });
     state.stripe = stripe;
     state.elements = elements;
