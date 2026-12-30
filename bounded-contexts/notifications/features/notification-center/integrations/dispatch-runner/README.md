@@ -7,8 +7,8 @@ came of it. Email goes out through Amazon SES, or nowhere on a worker without a
 provider. Web notifications are rows of Notifications' feed. SMS and RCS are recorded
 as sent and go nowhere, as they do on a worker without Twilio.
 
-The worker's native host runs the jobs `WORKER_NATIVE_JOBS` names, and none is named in
-any environment (see [Projection operations](../../../../../../docs/runbooks/projection-operations.md)).
+The worker's native host runs the jobs `WORKER_NATIVE_JOBS` names. Staging names all ten,
+production none (see [Projection operations](../../../../../../docs/runbooks/projection-operations.md)).
 A worker that sends through Twilio or captures email locally keeps them on TypeScript.
 
 The message, its channel and preferences are in `src/lib.rs`, the emails in
