@@ -2065,7 +2065,7 @@ const RECEIPTS: readonly string[] = [
   "s-events=103 published",
   "s-twice=ran 1 1 3 | processed 3 | item-s -1, s-sold sold 1 of 1 101",
   "s-twice-events=105 published",
-  "s-refused=ran 1 1 1, evidence-withdrawals=record-refused | failed: refused by the fixture | item-s -1, s-beside sold 1 of 1 101",
+  "s-refused=ran 1 1 1, evidence-withdrawals=record-refused | failed: Failed to append events in a caller-owned Postgres transaction. | item-s -1, s-beside sold 1 of 1 101",
   "s-cursor=ran 1 0 1, s=record-refused | failed: invalid-input | ",
   "s-cursor-events=106 published | s-beside completed: 101 sale; s-sold completed: 101 sale",
   "s-mended=ran 1 1 1 | processed 1 | item-s -1, s-waits sold 1 of 1 101",
