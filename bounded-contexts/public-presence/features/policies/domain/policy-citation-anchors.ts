@@ -1,6 +1,7 @@
 import type { PrivacyPilotEvidence } from "./privacy-policy-product-truth";
 
-// Named evidence for the Seller Agreement and the Founders Offer Terms. A reference reads
+// Named evidence for the Seller Agreement and the Founders Offer Terms; other policies may cite
+// the same names. A reference reads
 // `file#name`, so moving cited code never changes a document. The token must occur exactly once in
 // the file; `before` and `after` add its neighbouring lines. A renamed token fails instead of
 // pointing at other code.

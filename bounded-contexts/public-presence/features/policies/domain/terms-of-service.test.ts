@@ -325,11 +325,12 @@ describe("Terms reconciliation with ratified decisions and shipped controls", ()
     const [checkoutFee] = citedRanges(checkoutFeeRef);
     expect(section.reviewManifest.productTruthRefs).toContain(checkoutFeeRef);
     expect(checkoutFee!.text).toContain("buyer-side payment-level marketplace fee");
-    const sellerFeesRef = "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts:154";
+    const sellerFeesRef =
+      "bounded-contexts/public-presence/features/policies/domain/seller-agreement.ts#fees-and-deductions";
     expect(section.reviewManifest.productTruthRefs).toContain(sellerFeesRef);
-    const [sellerFees] = citedRanges(sellerFeesRef);
-    expect(sellerFees!.text).toContain("are never deducted from your proceeds");
-    expect(sellerFees!.text).toContain("payout fee published in the current Payout Fee policy document");
+    const sellerFees = readCitedSourceSlice(repositoryRoot, sellerFeesRef);
+    expect(sellerFees.text).toContain("are never deducted from your proceeds");
+    expect(sellerFees.text).toContain("payout fee published in the current Payout Fee policy document");
 
     const reverted = section.draftText.replace(
       "and the payout fee described in the Payout Fee policy document",
