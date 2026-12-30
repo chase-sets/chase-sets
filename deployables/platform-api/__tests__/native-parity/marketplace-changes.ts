@@ -403,7 +403,7 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["a listing that is added", 401, at(all, "nobody", post)],
+    ["photos that are added", 401, at(`${single(listings.full)}/photos`, "nobody", post)],
     ["listings that are changed at once", 401, at(`${all}/batch`, "nobody", post)],
     ["photos in another order", 401, at(`${single(listings.full)}/photos/reorder`, "nobody", post)],
     ["a photo as a JPEG", 401, at(`${single(listings.full)}/photos/${photoId(1)}/jpeg`, "nobody")],
