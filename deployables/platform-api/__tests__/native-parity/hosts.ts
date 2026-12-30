@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
@@ -12,6 +13,7 @@ import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
+import { publicUcpBusinessSigningKeys, type UcpBusinessSigningKeySet } from "@chase-sets/platform-runtime/ucp";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
@@ -29,6 +31,19 @@ const photos = "https://photos.example.test";
 
 /** The one company whose logins both hosts take. Nobody is sent to it. */
 const google = { clientId: "parity-client", clientSecret: "offline" };
+
+/** What the business signs with, made for each run: the TypeScript API has the key, the native host its public half. */
+const signingKeys: UcpBusinessSigningKeySet = {
+  current: {
+    kid: "merchant-now",
+    alg: "ES256",
+    privateJwk: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }),
+  },
+  previousPublicJwks: [
+    { ...generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey.export({ format: "jwk" }), kid: "merchant-before" },
+  ],
+};
+export const publicSigningKeys = publicUcpBusinessSigningKeys(signingKeys);
 
 export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
 
@@ -84,6 +99,7 @@ export async function startTypeScriptApi(
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
     controlPlane,
+    ucp: { businessSigningKeys: signingKeys },
     workSignalStore: controlPool && createPostgresWorkSignalStore(controlPool),
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
@@ -197,6 +213,7 @@ export async function nativeHosts(
         // What the stand-in for the payment provider calls its own.
         STRIPE_PUBLISHABLE_KEY: "pk_seed_offline",
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
+        UCP_BUSINESS_SIGNING_PUBLIC_JWKS: JSON.stringify(publicSigningKeys),
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
         ...addresses,

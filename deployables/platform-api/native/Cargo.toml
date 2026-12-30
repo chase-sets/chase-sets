@@ -6,6 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+chase-sets-agent-documents-api = { path = "../../../infrastructure/platform-runtime/native-agent-documents" }
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }

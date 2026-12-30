@@ -137,6 +137,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-agent-documents-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "http",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-api-mounts"
 version = "0.1.0"
 dependencies = [
@@ -923,6 +932,7 @@ dependencies = [
 name = "chase-sets-platform-api"
 version = "0.1.0"
 dependencies = [
+ "chase-sets-agent-documents-api",
  "chase-sets-api-mounts",
  "chase-sets-auth-api",
  "chase-sets-auth-request-actor",

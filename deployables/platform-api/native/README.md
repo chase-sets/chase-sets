@@ -179,7 +179,11 @@ misspelled hand-back cannot pass for one.
    (`infrastructure/platform-runtime/source-context-wake-registry/`).
 7. `DISCOVERY_SUGGESTION_READER_ORIGIN`: the TypeScript API's setting of the same name. Where it is set,
    `GET /api/marketplace/items/suggest` stays with the TypeScript API, which asks that service.
-8. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
+8. `UCP_BUSINESS_SIGNING_PUBLIC_JWKS` and `CHASE_SETS_TRUST_FORWARDED_HEADERS`: for the mount `agent-documents`, which
+   is no context and has no database. Its
+   [README](../../../infrastructure/platform-runtime/native-agent-documents/README.md) says what they hold. The host
+   does not start with a key that is not public.
+9. `PORT`: 6182 by default. `HOST`: the address to listen on, `0.0.0.0` in a pod. Without it the host
    listens on loopback only.
 
 At its start the host raises its limit on open files to what the container allows, since each relayed

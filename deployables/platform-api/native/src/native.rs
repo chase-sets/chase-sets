@@ -408,7 +408,19 @@ impl Answer for Answered {
     type Kind = AnyAnswer;
 }
 
-async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Request) -> Answered {
+async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, request: Request) -> Answered {
+    matched(signal, request).await
+}
+
+async fn answer_well_known(
+    _: Params<well_known::Rest<'_>>,
+    signal: Signal,
+    request: Request,
+) -> Answered {
+    matched(signal, request).await
+}
+
+async fn matched(signal: Signal, mut request: Request) -> Answered {
     let Some(Matched { native, owned }) = request.extensions_mut().remove() else {
         tracing::error!(
             r#type = "platform-api.native.unmatched",
@@ -419,7 +431,7 @@ async fn answer(_: Params<routes::Rest<'_>>, signal: Signal, mut request: Reques
     Answered(native.answer(owned, signal, request).await)
 }
 
-/// One route for all of them: Corten's are types, one for each address, while these are data a
+/// One route for all of them, and below one for those under `/.well-known`: Corten's are types, one for each address, while these are data a
 /// context's crate lists and configuration turns on. The relay has matched the rule.
 #[corten::routes(api = ApiRoot)]
 pub mod routes {
@@ -427,6 +439,17 @@ pub mod routes {
     pub struct ApiRoot;
 
     #[route("/api/{*rest}", any = answer)]
+    pub struct Rest<'a> {
+        pub rest: &'a str,
+    }
+}
+
+#[corten::routes(api = WellKnownRoot)]
+pub mod well_known {
+    #[route("/.well-known")]
+    pub struct WellKnownRoot;
+
+    #[route("/.well-known/{*rest}", any = answer_well_known)]
     pub struct Rest<'a> {
         pub rest: &'a str,
     }

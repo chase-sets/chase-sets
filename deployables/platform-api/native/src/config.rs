@@ -6,6 +6,7 @@ use crate::{
     relay::{Upstream, UpstreamRefused},
     wakes::Wakes,
 };
+use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
 use corten::http::Method;
@@ -81,6 +82,8 @@ pub enum ConfigRefused {
     MissingDatabase(String),
     /// A setting that an enabled context needs.
     MissingSetting(&'static str),
+    /// A setting that an enabled context cannot use, and why. The reason holds nothing of the value.
+    UnusableSetting(&'static str, &'static str),
     NotPositive(&'static str),
     NotBoolean(&'static str),
 }
@@ -97,6 +100,7 @@ impl fmt::Display for ConfigRefused {
             ),
             Self::MissingDatabase(name) => write!(f, "neither {name} nor DATABASE_URL is set"),
             Self::MissingSetting(name) => write!(f, "{name} is not set"),
+            Self::UnusableSetting(name, why) => write!(f, "{name} {why}"),
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
             Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
         }
@@ -166,7 +170,9 @@ impl Config {
             let read = ownership
                 .contexts()
                 .iter()
-                .flat_map(|context| context.reads.iter().chain([&context.mount.name]));
+                .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
+                // Its documents are made of nothing stored.
+                .filter(|name| **name != AGENT_DOCUMENTS);
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = if *context == chase_sets_platform_control_api::NAME {
                     CONTROL_DATABASE.to_owned()
@@ -196,6 +202,10 @@ impl Config {
                 }
                 None => {}
             }
+        }
+        if let Some(keys) = settings.get(SIGNING_KEYS) {
+            PublicKeys::read(keys)
+                .map_err(|why| ConfigRefused::UnusableSetting(SIGNING_KEYS, why))?;
         }
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
@@ -362,6 +372,46 @@ mod tests {
             started(&without).unwrap_err(),
             ConfigRefused::MissingDatabase(CONTROL_DATABASE.into())
         );
+    }
+
+    #[test]
+    fn agent_documents_need_no_database_and_only_public_keys() {
+        let started = |keys: Option<&str>| {
+            let var = |name: &str| {
+                let value = match name {
+                    UPSTREAM => RELAYED.1,
+                    CONTEXTS => AGENT_DOCUMENTS,
+                    HOSTS => "chasesets.test",
+                    "DATABASE_URL_AUTH"
+                    | "DATABASE_URL_IDENTITY"
+                    | "DATABASE_URL_PLATFORM_OPERATIONS" => NATIVE[3].1,
+                    SIGNING_KEYS => return keys.map(str::to_owned),
+                    _ => return None,
+                };
+                Some(value.to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let public = format!(
+            r#""kty":"EC","crv":"P-256","kid":"merchant-1","x":"{0}","y":"{0}""#,
+            "a".repeat(43)
+        );
+        let with_keys = started(Some(&format!("[{{{public}}}]"))).unwrap();
+        assert!(with_keys.settings.contains_key(SIGNING_KEYS));
+        assert!(!format!("{:?}", with_keys.databases).contains(AGENT_DOCUMENTS));
+        assert!(started(None).unwrap().settings.is_empty());
+
+        // A key pair, which holds everything a public key does.
+        for member in ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] {
+            let refused = started(Some(&format!(r#"[{{{public},"{member}":"sealed"}}]"#)));
+            let refused = refused.unwrap_err();
+            assert!(
+                matches!(refused, ConfigRefused::UnusableSetting(SIGNING_KEYS, _)),
+                "{member}"
+            );
+            let said = format!("{refused} {refused:?}");
+            assert!(!said.contains("sealed") && !said.contains("merchant-1"));
+        }
     }
 
     #[test]
