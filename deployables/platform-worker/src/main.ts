@@ -136,9 +136,7 @@ import { attributeProjectionHotLag } from "@chase-sets/platform-runtime/projecti
 
 import {
   bootstrapPlatformControlPlane,
-  createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -217,10 +215,7 @@ const runtimeLifecycle = createRuntimeLifecycleRegistry();
 const controlPlane = createPostgresPlatformControlPlane(pools.control, {
   lifecycle: runtimeLifecycle,
 });
-const evidenceWindowCorrelation =
-  config.evidenceWindowAdmissionSecret && config.stripeEffectiveMode === "test"
-    ? createEvidenceWindowCorrelation(createPostgresEvidenceWindowRegistration(pools.control))
-    : createNullEvidenceWindowCorrelation();
+const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
 let projectionWakeRunnerLoop: WorkerRunnerLoop | null = null;
 let projectionRunnerLoop: WorkerRunnerLoop | null = null;
 const projectionWakeKey = createProjectionGroupRunnerName;

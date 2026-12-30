@@ -76,7 +76,6 @@ export type PlatformWorkerConfig = Readonly<{
   supportEvidenceStorage: PlatformCatalogAssetStorageConfig;
   supportEvidenceCleanupBinding: SupportEvidenceCleanupBinding;
   port: number;
-  evidenceWindowAdmissionSecret?: string;
   stripeEffectiveMode: PlatformStripeEffectiveMode;
   workerId: string;
   maxConcurrentRunners: number;
@@ -420,7 +419,6 @@ export function loadConfig(): PlatformWorkerConfig {
       },
     ),
     port,
-    evidenceWindowAdmissionSecret: getOptionalEnv("EVIDENCE_WINDOW_ADMISSION_SECRET") ?? undefined,
     workerId: getOptionalEnv("WORKER_ID") ?? `platform-worker-${process.pid}-${Date.now().toString(36)}`,
     maxConcurrentRunners,
     projectionMaxConcurrentRunners: getPositiveNumberEnv(

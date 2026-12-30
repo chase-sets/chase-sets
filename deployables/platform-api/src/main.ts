@@ -55,10 +55,7 @@ import {
 } from "@chase-sets/platform-runtime/agent-guardrails";
 import {
   bootstrapPlatformControlPlane,
-  createEvidenceWindowCorrelation,
   createNullEvidenceWindowCorrelation,
-  createPostgresEvidenceWindowRegistration,
-  createPostgresEvidenceWindowById,
   createPostgresEvidenceWindowProviderWrite,
   createPostgresPlatformControlPlane,
 } from "@chase-sets/platform-runtime/control-plane";
@@ -147,16 +144,7 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
         }
       : {}),
   });
-  const evidenceWindowRegistration = config.evidenceWindowAdmissionSecret
-    ? createPostgresEvidenceWindowRegistration(pools.control)
-    : undefined;
-  const evidenceWindowById = config.evidenceWindowAdmissionSecret
-    ? createPostgresEvidenceWindowById(pools.control)
-    : undefined;
-  const evidenceWindowCorrelation =
-    evidenceWindowRegistration && config.stripeEffectiveMode === "test"
-      ? createEvidenceWindowCorrelation(evidenceWindowRegistration)
-      : createNullEvidenceWindowCorrelation();
+  const evidenceWindowCorrelation = createNullEvidenceWindowCorrelation();
   const evidenceWindowProviderWrite = createPostgresEvidenceWindowProviderWrite(pools.control);
   const paymentProcessorGateway = createPaymentProcessorGateway(config.paymentProcessor, {
     evidenceWindowCorrelation,
@@ -653,32 +641,6 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     adminRegistrationEnabled: config.adminRegistrationEnabled,
     checkoutClosed: config.checkoutClosed,
     controlPlane,
-    ...(evidenceWindowRegistration && evidenceWindowById && config.evidenceWindowAdmissionSecret
-      ? {
-          evidenceWindowRegistration: {
-            admissionSecret: config.evidenceWindowAdmissionSecret,
-            authority: {
-              effectiveMode: config.stripeEffectiveMode,
-              gatewayKinds: {
-                paymentProcessor: config.paymentProcessor.kind,
-                moneyMovement: config.moneyMovement.kind,
-              },
-            },
-            registration: evidenceWindowRegistration,
-          },
-          evidenceWindowSourceRecovery: {
-            admissionSecret: config.evidenceWindowAdmissionSecret,
-            authority: {
-              effectiveMode: config.stripeEffectiveMode,
-              gatewayKinds: {
-                paymentProcessor: config.paymentProcessor.kind,
-                moneyMovement: config.moneyMovement.kind,
-              },
-            },
-            registrationById: evidenceWindowById,
-          },
-        }
-      : {}),
     workSignalStore,
     getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
     readConsistencyAuditLogger: logger,

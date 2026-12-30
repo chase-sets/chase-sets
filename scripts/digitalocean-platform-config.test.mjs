@@ -363,7 +363,6 @@ async function executeAdvisoryPostWindow({
     "platform-staging-admin-qa-actor-fixtures.yml",
     "platform-staging-bootstrap-hook-drill.yml",
     "platform-staging-cluster-addons.yml",
-    "platform-staging-evidence-window.yml",
     "platform-staging-helm-recovery.yml",
     "platform-staging-representative-commerce-state.yml",
     "platform-staging-reset.yml",
@@ -904,7 +903,7 @@ async function executeAdvisoryWait({
         return send({
           total_count: 101,
           workflow_runs: Array.from({ length: 101 }, (_, index) =>
-            activeRun(3000 + index, "platform-staging-evidence-window.yml", "Synthetic member", "completed"),
+            activeRun(3000 + index, "platform-staging-helm-recovery.yml", "Synthetic member", "completed"),
           ),
         });
       }
@@ -917,8 +916,8 @@ async function executeAdvisoryWait({
         workflow_runs: [
           activeRun(
             2001,
-            "platform-staging-evidence-window.yml",
-            "Staging Evidence Window",
+            "platform-staging-reset.yml",
+            "Platform Staging Reset",
             "in_progress",
             new Date(createdAt).toISOString(),
           ),
