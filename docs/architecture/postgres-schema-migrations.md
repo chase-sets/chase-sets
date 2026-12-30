@@ -22,7 +22,7 @@ A `CREATE INDEX CONCURRENTLY` that is interrupted, for example by `lock_timeout`
 
 When a statement hits `lock_timeout`, the bootstrap logs up to five sessions that hold table locks in that database, oldest transaction first: their state, how long the transaction has been open, their locks and their statement up to its first quoted value.
 
-`20261230_end_abandoned_statements` sets `client_connection_check_interval` to five seconds for the context's own role in its own database. PostgreSQL otherwise runs a statement to its end after the process that sent it is gone, so a stopped worker could hold table locks for minutes and fail the next bootstrap. It applies to sessions that start later. A server that refuses the setting only warns and works as before; `pg_db_role_setting` shows whether it is in place. To undo it, `RESET` the setting in a new migration.
+`20261230_end_abandoned_statements` sets `client_connection_check_interval` to five seconds for the context's own role in its own database. PostgreSQL otherwise runs a statement to its end after the process that sent it is gone, so a stopped worker could hold table locks for minutes and fail the next bootstrap. It applies to sessions that start later. A server that refuses the setting works as before and writes a warning to its own log, not to the bootstrap's, and the migration still counts as done; `pg_db_role_setting` shows whether the setting is in place. To undo it, `RESET` the setting in a new migration.
 
 ## Event-Store Migrations
 
