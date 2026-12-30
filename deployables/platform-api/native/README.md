@@ -100,6 +100,10 @@ only a write that has to wait may take some of those. A small answer therefore d
 8. What is made after the head was sent, such as the next chunk of a file, can neither be run again nor
    left to the TypeScript API. It takes room of a fixed size before it begins (`Room::part`), counts
    nothing, and keeps what its chunk needs. Nothing uses that yet.
+9. What a caller has not taken yet is kept by the system and by the relay, and counts towards the container's
+   memory but not here. The host bounds it for each connection (`src/caller.rs`, `AHEAD` in `src/relay.rs`),
+   for relayed answers and its own. A caller who takes nothing for 60 seconds is cut, which is Corten's
+   `send_timeout`; until then a native answer keeps its room.
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 

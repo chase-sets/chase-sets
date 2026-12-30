@@ -5,6 +5,7 @@
 //! stream runs for as long as that API keeps it open.
 
 use crate::{
+    caller::{TO_READ, TO_TAKE},
     errors,
     native::{HandedOver, Matched, Native},
     ownership::Ownership,
@@ -32,6 +33,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Node closes a connection that has been idle for five seconds. Letting go of it first keeps a
 /// request from being written to one that is about to close.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
+/// How far an answer is read ahead of its caller, and the longest head one may have. Left alone it is
+/// 400 KB.
+const AHEAD: usize = 32 * 1024;
 /// For the head of an answer in turn. Its caller may be gone, so something else has to end it.
 const IN_TURN_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a caller who is slow to take the answer keeps its turn from others after that.
@@ -102,11 +106,14 @@ impl Relay {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
         connector.set_nodelay(true);
+        connector.set_recv_buffer_size(Some(TO_READ));
+        connector.set_send_buffer_size(Some(TO_TAKE));
         // The client asks again only for a request it never began to write, so nothing the upstream
         // may have seen is sent twice.
         let client = Client::builder(TokioExecutor::new())
             .pool_idle_timeout(IDLE_TIMEOUT)
             .pool_timer(TokioTimer::new())
+            .http1_max_buf_size(AHEAD)
             .build(connector);
         Self(Arc::new(Shared {
             upstream,

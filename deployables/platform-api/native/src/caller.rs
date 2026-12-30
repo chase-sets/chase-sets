@@ -13,6 +13,22 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// How many bytes the system keeps of an answer until its caller takes them. Linux doubles both sizes for
+/// its own use. Left alone it keeps up to some MiB for each connection, and they are of the container's
+/// memory.
+pub const TO_TAKE: usize = 32 * 1024;
+/// How many bytes the system keeps of what was sent until this process reads them.
+pub const TO_READ: usize = 64 * 1024;
+
+/// Bounds what the system keeps for each connection of a listener, which inherits it.
+#[cfg(unix)]
+pub fn bound(listener: &impl std::os::fd::AsFd) -> io::Result<()> {
+    use rustix::net::sockopt::{set_socket_recv_buffer_size, set_socket_send_buffer_size};
+    set_socket_send_buffer_size(listener, TO_TAKE)?;
+    set_socket_recv_buffer_size(listener, TO_READ)?;
+    Ok(())
+}
+
 pub struct Caller<Io>(Io);
 
 /// The step [`corten::serve_wrapped`] takes on each connection.
