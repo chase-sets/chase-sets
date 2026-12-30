@@ -1531,10 +1531,7 @@ describe("API builds the existing Sell List review allocation", () => {
     });
     const line = plan.lines[0]!;
     // 99 offers pay more than the tied two, so one of those is left out: the newer one.
-    expect(line.productOfferTargets.map(({ offerId }) => offerId)).toEqual([
-      ...ids.slice(21).reverse(),
-      "off_020",
-    ]);
+    expect(line.productOfferTargets.map(({ offerId }) => offerId)).toEqual([...ids.slice(21).reverse(), "off_020"]);
     // Only the unit no offer covers is listed: the 40 units of the 20 offers left out stay for the next sale.
     expect(line.fallbackListing?.quantityCap).toBe(1);
     expect(line.skippedReasons).toEqual([]);

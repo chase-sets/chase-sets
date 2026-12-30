@@ -533,6 +533,15 @@ fn Summary<'a>(
                                 {p.sale_review_sells_now(crate::text::pilot::SaleReviewSellsNow { sold, total: line.quantity }).to_string()}
                             </p>
                         }
+                        if let Some(left) = estimate.map(|e| line.quantity.saturating_sub(e.sale_quantity + e.listing.as_ref().map_or(0, |l| l.quantity))).filter(|left| *left > 0) {
+                            <p class={Hint}>
+                                {if left == 1 {
+                                    p.sale_review_left_one(crate::text::pilot::SaleReviewLeftOne { count: left }).to_string()
+                                } else {
+                                    p.sale_review_left_many(crate::text::pilot::SaleReviewLeftMany { count: left }).to_string()
+                                }}
+                            </p>
+                        }
                         if let Some(listing) = estimate.and_then(|e| e.listing.as_ref()) {
                             if let Some(price) = platform::money::cents(&listing.price_amount) {
                                 <p class={Hint}>
