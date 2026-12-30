@@ -141,6 +141,7 @@ impl<'a, W> FounderWorker<'a, W> {
     /// On shutdown neither loop starts new work, and submitted IO drains.
     /// Bind the runner-status writer to the existing control plane with a
     /// finite operation deadline. It returns PostgreSQL's affected row count.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run<S, D, L, R, E, SE, Timer>(
         &self,
         target: &mut D,

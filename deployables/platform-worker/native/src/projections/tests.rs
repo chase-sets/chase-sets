@@ -2209,7 +2209,7 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
     for job in jobs::JOBS {
         let binding = bound(job.contexts().chain(["control"]).collect());
         let line = job_fingerprint(&build, &job.schedule, i32::MAX, &binding);
-        line.expect(job.name());
+        assert!(line.is_some(), "{}", job.name());
     }
     // The idle check names every context a hosted group reads or writes, and its pool.
     let members = shared::MULTI_GROUPS.iter().flat_map(|group| group.members);
@@ -2249,8 +2249,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         ]
     );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
-    assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
-    assert!(<runner::postgres::MarketPrices as Projection>::REACTION);
+    const { assert!(<runner::postgres::CompetingAsks as Projection>::REACTION) };
+    const { assert!(<runner::postgres::MarketPrices as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2308,8 +2308,8 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .iter()
         .find(|g| g.name == "observe-retry")
         .unwrap();
-    assert!(<retry::postgres::Sales as Projection>::REACTION);
-    assert!(<retry::postgres::Listings as Projection>::REACTION);
+    const { assert!(<retry::postgres::Sales as Projection>::REACTION) };
+    const { assert!(<retry::postgres::Listings as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2342,10 +2342,10 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .iter()
         .find(|g| g.name == "desired-state")
         .unwrap();
-    assert!(<desired::postgres::Marketplace as Projection>::REACTION);
-    assert!(<desired::postgres::Catalog as Projection>::REACTION);
-    assert!(<desired::postgres::Inventory as Projection>::REACTION);
-    assert!(<desired::postgres::Channels as Projection>::REACTION);
+    const { assert!(<desired::postgres::Marketplace as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Catalog as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Inventory as Projection>::REACTION) };
+    const { assert!(<desired::postgres::Channels as Projection>::REACTION) };
     assert!(group.appends() && !group.signals && !group.indexing);
     assert_eq!(
         group
@@ -2407,8 +2407,8 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
             ("seller-evidence", &["channels"][..])
         ]
     );
-    assert!(<stock::postgres::Stock as Projection>::REACTION);
-    assert!(<stock::postgres::Listings as Projection>::REACTION);
+    const { assert!(<stock::postgres::Stock as Projection>::REACTION) };
+    const { assert!(<stock::postgres::Listings as Projection>::REACTION) };
     assert_eq!(
         <stock::postgres::Stock as Projection>::READS,
         <stock::postgres::Listings as Projection>::READS
