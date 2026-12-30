@@ -473,10 +473,19 @@ export async function normalizeTcgdexImageAsset(input: {
   });
 }
 
+const PICTURE_TIMEOUT_MS = 15_000;
+
 /** The cause of a failure says whether TCGdex has no picture there or could not answer just now. */
 async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch) {
+  // One limit for the whole picture, its redirects and its body included.
+  const signal = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
   try {
-    const response = await fetchKnownPicture({ provider: "tcgdex", providerKey: "tcgdex", url, fetcher });
+    const response = await fetchKnownPicture({
+      provider: "tcgdex",
+      providerKey: "tcgdex",
+      url,
+      fetcher: (address, init) => fetcher(address, { ...init, signal }),
+    });
     if (response.ok) return { response, body: new Uint8Array(await response.arrayBuffer()) };
     const { status } = response;
     await response.body?.cancel();
@@ -488,8 +497,8 @@ async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch)
           : undefined,
     });
   } catch (error) {
-    // This is how fetch reports a refused, dropped or timed-out connection.
-    if (!(error instanceof TypeError)) throw error;
+    // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
+    if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
     throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
   }
 }

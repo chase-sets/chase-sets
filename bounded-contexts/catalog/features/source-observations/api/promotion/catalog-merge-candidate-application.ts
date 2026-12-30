@@ -1547,6 +1547,8 @@ function needsCandidatePicture(item: CatalogItemState, history: readonly { event
   return (
     acceptsBackfill(item) &&
     item.productAssetSets.length === 0 &&
+    // An operator can give the Item a picture by its address alone.
+    item.imageUrls.length === 0 &&
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")
   );

@@ -1903,6 +1903,23 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.fetcher).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["YGOPRODeck", yugiohCard],
+      ["Scryfall", () => member("scryfall", "magic-card-print", "")],
+    ])("does not replace a picture an operator gave the Item (%s)", async (_provider, cardOf) => {
+      const card = cardOf();
+      const fixture = await arrangeWithoutPicture(card);
+      const imageUrls = ["https://assets.example/operator.webp"];
+      fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_operator_picture")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.item()).toMatchObject({ imageUrls, productAssetSets: [] });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
     it("is not taken from a record its provider has since given to another product", async () => {
       const card = member("scryfall", "magic-card-print", "");
       const fixture = await arrangeWithoutPicture(card);
@@ -1981,6 +1998,21 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       await answerWithPicture(fixture);
       await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
       expect(fixture.item().productAssetSets).toHaveLength(1);
+    });
+
+    it("does not replace a picture an operator gave the Item", async () => {
+      const fixture = await arrange([pokemonCard(null)]);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const imageUrls = ["https://assets.example/operator.webp"];
+      fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      fixture.recordObservation(later("synthetic-later"));
+      await answerWithPicture(fixture);
+
+      await expect(fixture.apply("job_synthetic_operator_picture")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.item()).toMatchObject({ imageUrls, productAssetSets: [] });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
     });
 
     it.each<[string, () => Promise<Response>, boolean]>([

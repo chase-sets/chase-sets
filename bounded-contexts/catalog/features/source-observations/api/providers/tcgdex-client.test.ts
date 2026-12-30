@@ -1058,6 +1058,36 @@ describe("TCGdex client", () => {
     },
   );
 
+  it.each(["its answer", "the rest of the picture"])("stops waiting for %s after 15 seconds", async (part) => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    // Like fetch, the synthetic host gives up only when its signal tells it to.
+    const fetcher: typeof globalThis.fetch = (_url, init) => {
+      const aborted = new Promise<never>((_resolve, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+      );
+      setTimeout(() => limit.abort(new DOMException("Synthetic limit.", "TimeoutError")));
+      return part === "its answer"
+        ? aborted
+        : Promise.resolve(new Response(new ReadableStream({ pull: () => aborted })));
+    };
+    try {
+      await expect(
+        normalizeTcgdexImageAsset({
+          profile: tcgdexPokemonTcgProviderProfile,
+          imageBaseUrl: "https://assets.tcgdex.net/en/swsh/swsh3/136",
+          storageBaseKey: "catalog/items/cat_test/product-image",
+          observedAt: "2026-05-19T00:00:00.000Z",
+          fetcher,
+          assetStorage: { putObject: vi.fn() },
+        }),
+      ).rejects.toMatchObject({ cause: { name: "BoundedHttpObjectError", code: "transport-failed" } });
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("fails promotion asset normalization when a declared high quality asset cannot be mirrored", async () => {
     const fetcher: typeof globalThis.fetch = async (input) =>
       String(input) === "https://assets.tcgdex.net/en/swsh/swsh3/136/high.webp"
