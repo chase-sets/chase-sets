@@ -18,8 +18,9 @@ async function openAsSeller(page: Page, path: string) {
  * whatever was read first stays, and a save that is missing there fails the test.
  */
 async function save(page: Page, submit: Locator, path: string, subject: Locator) {
+  const before = page.url();
   await submit.click();
-  await page.waitForURL((url) => url.pathname === path && url.searchParams.has("afterWrite"));
+  await page.waitForURL((url) => url.href !== before && url.pathname === path && url.searchParams.has("after_write"));
   await expect(subject).toBeVisible({ timeout: 35_000 });
 }
 
@@ -117,7 +118,7 @@ export function registerFirstPageAfterSaveTests() {
         .evaluateAll((all) => all.map((input) => [input.getAttribute("name")!, (input as HTMLInputElement).value]));
       const answer = await page.request.post(`${offerMatches}/${declined}`, {
         form: Object.fromEntries(fields) as Record<string, string>,
-        headers: { Origin: new URL(page.url()).origin },
+        headers: { "Sec-Fetch-Site": "same-origin" },
         maxRedirects: 0,
       });
       const receipt = new URL(answer.headers().location ?? "", page.url()).searchParams.get("afterWrite");
