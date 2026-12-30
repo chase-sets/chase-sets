@@ -132,6 +132,8 @@ Sellers, channels and cases:
 - `channel-fulfillment-observation-retry` interprets every unsettled read again and moves each connection's sweep on by a page for each past fact. An accepted order is not appended twice.
 - `pricing-repricing-evaluation-reaction` queues the evaluation again for each moved price whose job was swept since. It reads current prices, so it costs work but does not act on an old price.
 
+`channel-listing-desired-state-reaction` waits for the four groups that write what it reads: `channel-marketplace-publication-facts`, `channel-catalog-publication-facts`, `channel-inventory-publication-facts` and `channel-owned-publication-state`. While one of them is behind or being rebuilt, the reaction stays on the first change that group has not applied. If one of them has blocked a stream, the reaction blocks that stream too and goes on with the others. Retry the stream in the facts group first, then in the reaction; until both are done, the channel keeps showing what it was last sent for the listings of that stream.
+
 A replay of these groups can block a stream, and the rebuild cannot complete until it is resolved:
 
 - `inventory-fulfillment-recovered-item-workflow` quarantines the intake of an item whose source was corrected since. Count the stored `inventory.recovered-item.source-corrected.v1` facts first.
