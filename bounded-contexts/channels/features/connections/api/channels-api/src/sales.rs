@@ -68,7 +68,7 @@ pub const NAMES: &str = "SELECT sku.id AS sku_id,exported.reference_columns,link
 pub const PULL: &str = "history-absorption.v1";
 
 /// `tcgplayerSellerPortalUrl`: only ever followed by the seller's own browser.
-const PORTAL: &str = "https://store.tcgplayer.com/";
+pub(crate) const PORTAL: &str = "https://store.tcgplayer.com/";
 
 /// `shownOrders`, `shownItems` and `namedSnapshots`
 const ORDERS: i64 = 20;

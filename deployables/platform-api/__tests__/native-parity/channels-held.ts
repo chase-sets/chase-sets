@@ -17,7 +17,7 @@ const market = "marketplace";
 const { align, stored, dies } = writesIn(market);
 const services = (bench: Bench, side: Side): MarketplaceServices =>
   marketplaceModule.createServices(createProjectionAwarePool(bench.databases.on(side, market)), {});
-const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
+export const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, market).query(sql, [...values]);
 };
 
@@ -172,21 +172,25 @@ async function onSale(bench: Bench, n: number, stock: number) {
 
 type Run = Awaited<ReturnType<typeof begun>>;
 /** What the run says it holds paused. */
-async function says(bench: Bench, of: Run) {
+export async function says(
+  bench: Bench,
+  of: Readonly<{ runId: string; connection: number; listings: readonly number[] }>,
+  state = "engaged",
+) {
   for (const side of sides)
     await insert(bench.databases.on(side, context), "channels_manual_sync_clamp_status", {
       run_id: of.runId,
       connection_id: named(of.connection),
       account_id: accounts.owner,
       run_revision: 1,
-      state: "engaged",
+      state,
       requested_listing_count: of.listings.length,
       affected_listing_count: of.listings.length,
       updated_at: ago(day),
     });
 }
 /** A run whose listings are on sale here, and are paused while it goes on. */
-async function pausing(bench: Bench, stock = 3) {
+export async function pausing(bench: Bench, stock = 3) {
   const of = await begun(bench);
   for (const n of of.listings) await onSale(bench, n, stock);
   await says(bench, of);
@@ -213,7 +217,7 @@ const sold = [
   ["event_store_streams", "to_jsonb(row)", "stream_id"],
   ["event_store_events", "to_jsonb(row) - 'global_position'", "stream_id, stream_version"],
 ] as const;
-async function alike(bench: Bench, when: string) {
+export async function alike(bench: Bench, when: string) {
   const { compare, databases } = bench;
   for (const [table, told, key] of sold)
     await compare.rows(
@@ -228,7 +232,7 @@ async function alike(bench: Bench, when: string) {
   );
   await runsAlike(bench, when);
 }
-async function holds(bench: Bench, name: string, of: Run, state: string, paused: number) {
+export async function holds(bench: Bench, name: string, of: Run, state: string, paused: number) {
   const { rows } = await bench.databases
     .on("native", context)
     .query<{ state: string }>("SELECT state FROM channels_manual_sync_clamp_status WHERE run_id = $1", [of.runId]);
@@ -238,7 +242,7 @@ async function holds(bench: Bench, name: string, of: Run, state: string, paused:
   }>("SELECT count(*) FROM marketplace_channel_inbound_clamps WHERE run_id = $1 AND state <> 'released'", [of.runId]);
   bench.compare.note(name, Number(clamps[0]!.count) === paused ? null : `holds ${clamps[0]!.count}`);
 }
-const settle = async (bench: Bench) => {
+export const settle = async (bench: Bench) => {
   await align(bench);
   await alignChannels(bench);
 };

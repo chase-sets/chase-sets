@@ -158,6 +158,7 @@ dependencies = [
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
  "chase-sets-channels-drift-runner",
+ "chase-sets-channels-ebay",
  "chase-sets-channels-outbound-operations-runner",
  "chase-sets-channels-sync-run-runner",
  "chase-sets-event-store",
@@ -224,6 +225,20 @@ dependencies = [
  "chase-sets-projection-runner",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "chase-sets-channels-ebay"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chase-sets-channels-connection-runner",
+ "chase-sets-projection-runner",
+ "ring",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -2023,6 +2038,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

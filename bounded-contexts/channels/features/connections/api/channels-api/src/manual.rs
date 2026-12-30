@@ -6,6 +6,7 @@ mod bind;
 mod end;
 mod ingest;
 mod listings;
+mod panel;
 mod run;
 mod sheet;
 mod snapshot;
@@ -17,14 +18,15 @@ pub use end::Theirs;
 pub use ingest::{LARGEST, ingest};
 #[cfg(test)]
 pub use listings::{PAUSED, STATUS};
+pub use panel::Shown;
+#[cfg(test)]
+pub use panel::{ANY, CANDIDATE, ENDS, HOLDING, LATEST, PAUSE};
 #[cfg(test)]
 pub use run::RUN;
 #[cfg(test)]
 pub use sheet::{LIVE, STAGED};
 #[cfg(test)]
 pub use snapshot::{ENDED, HELD, LOCK, NEXT, PIN, PINNED, ROWS, SNAPSHOT};
-#[cfg(test)]
-pub use verify::{MISSED, SHOWN};
 
 use crate::{configuration::Which, connections, refused, safe};
 use chase_sets_api_mounts::{Answer, Failed};

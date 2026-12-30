@@ -19,6 +19,7 @@ use chase_sets_event_store::{
 };
 use chase_sets_projection_runner::postgres::{Audit, Handler, append::Context as Acting};
 use serde_json::Value;
+use std::time::Instant;
 
 /// What one row of a run comes to while the run ends, at most.
 const MEMBER: usize = 12 * 1024;
@@ -67,9 +68,7 @@ impl Theirs<'_> {
             Ok(body) => body,
             Err(refused) => return Ok(refused),
         };
-        // A text is read without the mark that may stand at its start.
-        let is_empty = matches!(&body[..], b"" | b"\xef\xbb\xbf");
-        let stop = match is_empty.then(|| self.fence(query)) {
+        let stop = match is_empty(&body).then(|| self.fence(query)) {
             Some(Ok(revision)) => match self.given_up(revision, to).await {
                 Ok(told) => return Ok(Answer::ok(told)),
                 Err(stop) => stop,
@@ -99,7 +98,7 @@ impl Theirs<'_> {
         let paused = listings::Ended::of(&run)?;
         let told = run.told()?;
         // The run has ended, so what keeps its listings from sale is not the answer's.
-        listings::offer_back(self, paused).await;
+        listings::offer_back(self, paused, Instant::now()).await;
         Ok(told)
     }
 
@@ -163,6 +162,11 @@ impl Theirs<'_> {
         session.commit().await?;
         Ok(run)
     }
+}
+
+/// `hasEmptyBody`. A text is read without the mark that may stand at its start.
+pub fn is_empty(body: &[u8]) -> bool {
+    matches!(body, b"" | b"\xef\xbb\xbf")
 }
 
 /// An end that the work which makes it keeps for itself.

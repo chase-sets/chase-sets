@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, answers, attention, closing, configuration, connections, coverage, differences, drift,
-    earnings, ebay, history, holds, manual, operations, publication, sale_changes, sales,
+    earnings, ebay, history, holds, inbound, manual, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -133,7 +133,12 @@ const MANUAL_ROUTES: &str = include_str!("../../../../manual-sync/api/route.ts")
 const MANUAL: &str = include_str!("../../../../manual-sync/api/runtime.ts");
 const MANUAL_FILE: &str = include_str!("../../../../manual-sync/domain/ingest.ts");
 const MANUAL_CONTRACTS: &str = include_str!("../../../../manual-sync/domain/contracts.ts");
+const STAGED_STATUS: &str = include_str!("../../../../manual-sync/domain/staged-status.ts");
+const INBOUND: &str = include_str!("../../../../manual-sync/domain/inbound-coverage.ts");
+const FEED: &str = include_str!("../../../../connector-feed/api/runtime.ts");
+const GRANTS: &str = include_str!("../../../../../../auth/support/ucp-support/connector-oauth.ts");
 const RUNS: &str = include_str!("../../../../tcgplayer-csv/api/runtime.ts");
+const RUN_CONTRACTS: &str = include_str!("../../../../tcgplayer-csv/domain/contracts.ts");
 const RUN_QUERIES: &str = include_str!("../../../../tcgplayer-csv/read-model/queries.ts");
 const RUN_LIFECYCLE: &str = include_str!("../../../../tcgplayer-csv/domain/lifecycle.ts");
 const RUN_VALIDATION: &str = include_str!("../../../../tcgplayer-csv/domain/validation.ts");
@@ -1433,6 +1438,108 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x862e_850b_cdfe_e8d9,
         ),
+        (
+            MANUAL_ROUTES,
+            "app.get(\"/:connectionId/manual-sync\"",
+            "\n  });\n",
+            0x355f_64cb_364d_a4c7,
+        ),
+        (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/resume-listings\"",
+            "\n  );\n",
+            0x8bc5_6b6d_356d_a64c,
+        ),
+        (
+            MANUAL,
+            "async function readPanel(",
+            "\n  }\n",
+            0xc14b_39c2_3585_3156,
+        ),
+        (
+            MANUAL,
+            "resumeListings: async (input, context) => {",
+            "\n    },\n",
+            0x37d7_bc0d_3172_3de8,
+        ),
+        (
+            MANUAL,
+            "async function buildPanel(",
+            "\n}\n",
+            0x5c22_378e_7326_9cfa,
+        ),
+        (
+            MANUAL,
+            "async function readInboundCoverage(",
+            "\n}\n",
+            0x8737_0db1_a7b5_28d8,
+        ),
+        (
+            MANUAL,
+            "async function readVerificationCandidate(",
+            "\n}\n",
+            0xd0d4_66d0_9d78_2e5c,
+        ),
+        (
+            MANUAL,
+            "async function readAttentionReason(",
+            "\n}\n",
+            0xca5d_f4ae_6747_b294,
+        ),
+        (
+            MANUAL_CONTRACTS,
+            "export function resolveManualSyncActions(",
+            "\n}\n",
+            0x907f_8222_57e6_0270,
+        ),
+        (
+            STAGED_STATUS,
+            "export function deriveSellerStagedStatus(",
+            "",
+            0xfcf2_219b_6741_a5b1,
+        ),
+        (
+            INBOUND,
+            "export function resolveChannelInboundCoverage(",
+            "\n}\n",
+            0x17e8_c3d1_bda8_ffea,
+        ),
+        (
+            FEED,
+            "async function transact<",
+            "\n  }\n",
+            0x0593_c710_3cec_9632,
+        ),
+        (
+            FEED,
+            "async function close(",
+            "\n  }\n",
+            0x49ae_1bab_34ef_c4a6,
+        ),
+        (
+            FEED,
+            "async function readAuthorityLocked(",
+            "\n  }\n",
+            0x61a8_33aa_f795_6205,
+        ),
+        (
+            FEED,
+            "async function readAuthority(input: ConnectionQuery)",
+            "\n  }\n",
+            0xff13_5f23_52fe_4acd,
+        ),
+        (
+            GRANTS,
+            "  function grant(row: GrantRow)",
+            "\n  }\n",
+            0x4cff_5ae4_db03_2fa7,
+        ),
+        (
+            GRANTS,
+            "async function readGrant(",
+            "\n  }\n",
+            0xba55_1c07_170f_7d03,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1755,7 +1862,10 @@ fn a_change_is_the_typescript_ones() {
         (attention::HELD, HEALTH_STORE),
         (attention::STANDS, ATTENTION_RUNTIME),
     ];
-    let of_ends = [(manual::PAUSED, MANUAL), (manual::STATUS, MANUAL)];
+    let of_ends = {
+        use manual::{LATEST, PAUSE, PAUSED, STATUS};
+        [LATEST, PAUSE, PAUSED, STATUS].map(|sql| (sql, MANUAL))
+    };
     let of_runs = {
         use manual::{ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT};
         [ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT].map(|sql| (sql, RUNS))
@@ -1786,6 +1896,44 @@ fn what_is_queued_is_the_typescript_ones() {
     }
 }
 
+/// The two that ask for runs that hold listings paused share what they read them from.
+#[test]
+fn the_runs_that_hold_listings_are_the_typescript_ones() {
+    let from = template(MANUAL, "const endedRunsHoldingListingsSql =");
+    let [from] = from.as_slice() else {
+        panic!("it fills nothing in")
+    };
+    let holding = format!("SELECT held.run_id {from} ORDER BY held.run_id");
+    assert_eq!(holding, manual::HOLDING);
+    assert_eq!(format!("SELECT 1 {from} LIMIT 1"), manual::ANY);
+    // This one gives the server a time's type.
+    assert!(
+        MANUAL
+            .replace('\r', "")
+            .contains(&format!("`{}`", manual::CANDIDATE))
+    );
+    for told in [
+        "`SELECT held.run_id ${endedRunsHoldingListingsSql} ORDER BY held.run_id`",
+        "`SELECT 1 ${endedRunsHoldingListingsSql} LIMIT 1`",
+    ] {
+        assert!(MANUAL.contains(told), "{told}");
+    }
+}
+
+/// Who only looks at a pairing and its grant locks neither, and asks for no secret of them.
+#[test]
+fn a_pairing_is_read_as_the_typescript_reads_it() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (sql, source, after) in [
+        (inbound::LAST, FEED, " FOR UPDATE`"),
+        (inbound::GRANT, GRANTS, "\""),
+    ] {
+        let (_, from) = sql.split_once(" FROM ").unwrap();
+        let told = format!("SELECT * FROM {}{after}", flat(from));
+        assert!(flat(source).contains(&told), "{told}");
+    }
+}
+
 /// The one before a change locks it, and is otherwise the one before a look.
 #[test]
 fn what_a_file_has_to_look_like_is_read_as_the_typescript_reads_it() {
@@ -1807,6 +1955,13 @@ fn members<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
 fn a_list_of_words_is_the_typescript_ones() {
     let states = members(HEALTH_CONTRACTS, "channelHealthStates");
     assert_eq!(states, attention::STATES);
+    let (_, states) = RUN_CONTRACTS
+        .split_once("export const channelSyncRunStates = [")
+        .unwrap();
+    let states = states.split_once(']').unwrap().0.split('"');
+    let states: Vec<&str> = states.skip(1).step_by(2).collect();
+    assert!(RUN_CONTRACTS.contains("channelSyncRunStates.slice(4)"));
+    assert_eq!(states[4..], manual::ENDS);
     let export = members(LIVE_EXPORT, "liveExportUnknownReasons");
     assert_eq!(export, attention::EXPORT);
     let pull = members(ORDER_PULL, "orderPullUnknownReasons");
@@ -1845,6 +2000,8 @@ fn a_constant_is_the_typescript_ones() {
     assert_eq!(pull, sales::PULL);
     let shipped = constant(SHIPPED, "export const defaultShippedMessageTemplate");
     assert_eq!(shipped, publication::SHIPPED);
+    let portal = constant(HOLD, "export const tcgplayerSellerPortalUrl");
+    assert_eq!(portal, sales::PORTAL);
     let most = configuration::history::MOST_INCREASE;
     assert!(INCREASE.contains(&format!("MAX_PRICE_INCREASE_PERCENT = {most};")));
     let longest = configuration::history::LONGEST_MESSAGE;
@@ -1919,9 +2076,8 @@ const BASE: &str = "/api/channels";
 
 /// What tells how the TypeScript API is configured, uses a credential, takes part in signing in, or
 /// writes. README.md says which is which.
-const LEFT: [&str; 12] = [
+const LEFT: [&str; 11] = [
     "/api/channels/connections/providers",
-    "/api/channels/connections/{connectionId}/manual-sync",
     "/api/channels/connections/{id}/connector-pairing",
     "/api/channels/ebay/connections/{id}",
     "/api/channels/ebay/connections/{id}/listing-labels",
@@ -2141,5 +2297,5 @@ fn a_read_waits_for_what_the_context_names() {
         }
         named += usize::from(!owners.is_empty());
     }
-    assert_eq!(named, 2);
+    assert_eq!(named, 3);
 }

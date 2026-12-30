@@ -12,10 +12,10 @@ use crate::{
     history, holds, made_by, manual, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
-    Refusals, Relayed, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Commits, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
-use chase_sets_event_store::Pool;
+use chase_sets_event_store::{Context as By, Pool};
 use http::Method;
 use std::sync::Arc;
 
@@ -34,6 +34,8 @@ const OPERATIONS: &str = "/api/channels/connections/{connectionId}/outbound-oper
 const COVERAGE: &str = "/api/channels/connections/{id}/market-coverage";
 const SALES: &str = "/api/channels/connections/{connectionId}/automatic-sales";
 const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check";
+const PANEL: &str = "/api/channels/connections/{connectionId}/manual-sync";
+const LISTINGS: &str = "/api/channels/connections/{connectionId}/manual-sync/resume-listings";
 const INGEST: &str = "/api/channels/connections/{connectionId}/manual-sync/ingest";
 const ATTEMPT: &str =
     "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt";
@@ -51,6 +53,8 @@ const MAPPING: &str =
 const EARNINGS: &str = "/api/channels/sale-earnings";
 const STAMP: &str = "/api/channels/sale-earnings/stamp-cost";
 
+/// Who gives a seller's extension its access.
+const AUTH: &str = "auth";
 /// Whose data a sale's earnings are made of, besides its own.
 const FULFILLMENT: &str = "fulfillment";
 const INVENTORY: &str = "inventory";
@@ -127,6 +131,10 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            read(
+                PANEL,
+                Waits::On(&["channel-connection-projection", "tcgplayer-csv-projection"]),
+            ),
             change(Method::POST, CONNECTIONS),
             change(Method::POST, PAUSE),
             change(Method::POST, RESUME),
@@ -146,6 +154,7 @@ pub static CONTEXT: Context = Context {
             change(Method::POST, RELEASE),
             change(Method::POST, CANCEL),
             change(Method::POST, VERIFY),
+            change(Method::POST, LISTINGS),
         ],
         // `/connections/{id}` would take it for a connection.
         relayed: &[
@@ -179,13 +188,21 @@ pub static CONTEXT: Context = Context {
             "channel-account-closure": "identity" "v1";
         },
     },
-    reads: &[FULFILLMENT, INVENTORY, MARKETPLACE, ORDERING, SETTLEMENT],
+    reads: &[
+        AUTH,
+        FULFILLMENT,
+        INVENTORY,
+        MARKETPLACE,
+        ORDERING,
+        SETTLEMENT,
+    ],
     settings: &[setting(DEPLOYMENT), setting(NODE)],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    auth: Pool,
     /// Who holds the grants that rest on a connection.
     marketplace: Pool,
     environment: Option<&'static str>,
@@ -196,6 +213,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            auth: hosted.database(AUTH),
             marketplace: hosted.database(MARKETPLACE),
             environment: connections::environment(hosted.setting(DEPLOYMENT), hosted.setting(NODE)),
             books: Books {
@@ -216,6 +234,23 @@ impl Answers for Routes {
 }
 
 impl Routes {
+    /// The syncs by hand of a connection, for who asks.
+    fn shown<'a>(
+        &'a self,
+        which: Which<'a>,
+        context: &'a By,
+        commits: &'a Commits,
+    ) -> manual::Shown<'a> {
+        manual::Shown {
+            db: &self.db,
+            auth: &self.auth,
+            marketplace: &self.marketplace,
+            which,
+            context,
+            commits,
+        }
+    }
+
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, caller, body) = (&self.db, call.signed_in()?.clone(), call.body);
         // As in the TypeScript, only a paused connection tells a caller what to wait for.
@@ -260,6 +295,10 @@ impl Routes {
             STAMP => earnings::stamp::save(db, &caller, body, context).await,
             INGEST => manual::ingest(db, which, &call.query, &call.headers, body).await,
             ATTEMPT => manual::attempted(db, which, call.params.get("runId"), body, context).await,
+            LISTINGS => {
+                let shown = self.shown(which, context, &call.commits);
+                shown.resume(body).await
+            }
             RELEASE | CANCEL | VERIFY => {
                 let theirs = manual::Theirs {
                     db,
@@ -300,6 +339,12 @@ impl Routes {
             PUBLICATIONS => publication::list(db, account).await,
             PUBLICATION => publication::single(db, account, named("connectionId"), query).await,
             EARNINGS => earnings::told_of(&self.books, caller, query).await,
+            PANEL => {
+                let id = named("connectionId");
+                let context = made_by(caller, None);
+                let shown = self.shown(Which { account, id }, &context, &call.commits);
+                shown.read().await
+            }
             _ => Err(unhandled()),
         }
     }
@@ -338,7 +383,9 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
-            PAUSE | RESUME => return asked(rule, id, query, permissions, String::new()).await,
+            PAUSE | RESUME | LISTINGS => {
+                return asked(rule, id, query, permissions, String::new()).await;
+            }
             CONNECTIONS => json!({ "providerKey": "tcgplayer" }),
             RESOLVE => json!({
                 "reasonCode": "drift",
@@ -417,6 +464,7 @@ mod tests {
             HashMap::from(
                 [
                     NAME,
+                    AUTH,
                     FULFILLMENT,
                     INVENTORY,
                     MARKETPLACE,
@@ -532,7 +580,7 @@ mod tests {
         let mut changes = 0;
         for rule in CONTEXT.mount.rules {
             // These are what says nothing.
-            if rule.method == Method::GET || matches!(rule.path, PAUSE | RESUME) {
+            if rule.method == Method::GET || matches!(rule.path, PAUSE | RESUME | LISTINGS) {
                 continue;
             }
             changes += 1;
@@ -575,6 +623,10 @@ mod tests {
                 let told = asked(rule(path), id, "", &ALL, body.into()).await.unwrap();
                 assert_eq!(told.status, status, "{path} {id} {body:?}");
             }
+        }
+        for body in [" ", "{}", "\u{feff}\u{feff}"] {
+            let told = asked(rule(LISTINGS), "chn_1", "", &ALL, body.into()).await;
+            assert_eq!(told.unwrap().status, StatusCode::BAD_REQUEST, "{body:?}");
         }
     }
 

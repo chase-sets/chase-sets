@@ -14,6 +14,7 @@ mod earnings;
 mod ebay;
 mod history;
 mod holds;
+mod inbound;
 #[cfg(test)]
 mod incumbent_tests;
 mod manual;

@@ -101,13 +101,13 @@ impl Job {
     }
 }
 
-pub async fn offer_back(of: Theirs<'_>, ended: Ended) {
-    let _ = put_listings_back(of, ended).await;
+/// `offerListingsBack`, for a request that has been at it since `began`.
+pub async fn offer_back(of: Theirs<'_>, ended: Ended, began: Instant) {
+    let _ = put_listings_back(of, ended, began).await;
 }
 
 /// `putListingsBack`
-async fn put_listings_back(of: Theirs<'_>, ended: Ended) -> Result<(), Stop> {
-    let began = Instant::now();
+async fn put_listings_back(of: Theirs<'_>, ended: Ended, began: Instant) -> Result<(), Stop> {
     let ids = [of.run, of.which.id, of.which.account];
     let mut session = of.db.session().await?;
     let paused = read_on(&mut session, PAUSED, &Said::all(&ids.map(Said::from))).await?;

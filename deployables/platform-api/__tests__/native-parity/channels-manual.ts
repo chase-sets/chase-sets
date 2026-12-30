@@ -134,15 +134,17 @@ export const append = (bench: Bench, side: Side, streamId: string, events: reado
     events: events.map(([eventType, payload]) => ({ eventType, payload })),
   });
 
-/** Tells both sides of an active connection to TCGplayer. */
-async function connect(bench: Bench, n: number, isEnded = false) {
+/** Tells both sides of a connection to TCGplayer that these events followed its first, whatever its page says. */
+export async function connect(bench: Bench, n: number, then: readonly string[] = ["activated"]) {
   const createdAt = "2026-06-01T12:00:00.000Z";
   const connectionId = named(n);
   const base = { providerKey: "tcgplayer", environment: "production", createdAt } as const;
   const events: readonly Event[] = [
     ["channels.connection.connected", { ...base, connectionId, accountId: accounts.owner }],
-    ["channels.connection.activated", { connectionId, credentialReference: null, bindings: [] }],
-    ...(isEnded ? [["channels.connection.disconnected", { connectionId }] as const] : []),
+    ...then.map((kind) => {
+      const more = kind === "activated" ? { credentialReference: null, bindings: [] } : {};
+      return [`channels.connection.${kind}`, { connectionId, ...more }] as const;
+    }),
   ];
   const page = {
     connection_id: connectionId,
@@ -167,7 +169,8 @@ const made = new WeakSet<Bench>();
 export async function seeded(bench: Bench) {
   if (made.has(bench)) return;
   made.add(bench);
-  for (const n of Object.values(own)) await connect(bench, n, n === own.ended);
+  for (const n of Object.values(own))
+    await connect(bench, n, n === own.ended ? ["activated", "disconnected"] : ["activated"]);
   await align(bench);
 }
 

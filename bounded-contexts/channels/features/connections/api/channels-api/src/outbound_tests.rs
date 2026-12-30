@@ -35,6 +35,8 @@ fn nothing_it_is_built_from_speaks_http() {
             "chase-sets-channels-connection-runner",
             "chase-sets-channels-desired-state-runner",
             "chase-sets-channels-drift-runner",
+            // How a connector's pairing ends, without its client, which its `provider` leaves out.
+            "chase-sets-channels-ebay",
             // Without what asks eBay, which its `runs` leaves out.
             "chase-sets-channels-outbound-operations-runner",
             "chase-sets-channels-sync-run-runner",

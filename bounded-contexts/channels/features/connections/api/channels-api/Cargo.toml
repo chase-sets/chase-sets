@@ -12,6 +12,8 @@ chase-sets-channels-connection-health-runner = { path = "../../../connection-hea
 chase-sets-channels-connection-runner = { path = "../../read-model/connection-runner" }
 chase-sets-channels-desired-state-runner = { path = "../../../listing-composition/integrations/desired-state-runner" }
 chase-sets-channels-drift-runner = { path = "../../../reconciliation/api/drift-reconciliation-runner" }
+# Ends the pairing of a seller's extension. Without its default it holds no client that asks eBay.
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client", default-features = false, features = ["native-postgres"] }
 # Ends a run as the worker's lane does. Without its default it holds the client that asks eBay no more.
 chase-sets-channels-outbound-operations-runner = { path = "../../../outbound-sync/api/outbound-operations-runner", default-features = false, features = ["runs"] }
 chase-sets-channels-sync-run-runner = { path = "../../../tcgplayer-csv/read-model/sync-run-runner" }

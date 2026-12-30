@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and nineteen changes of a seller's sales channels under `/api/channels`, for the
+Fourteen reads and twenty changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -17,6 +17,7 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /connections/{connectionId}/outbound-operations` | `operations.rs` |
 | `GET /connections/{connectionId}/automatic-sales` | `sales.rs` |
 | `GET /connections/{id}/market-coverage` | `coverage.rs` |
+| `GET /connections/{connectionId}/manual-sync` | `manual/panel.rs` and `inbound.rs` |
 | `GET /order-history` | `history.rs` |
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
@@ -28,6 +29,7 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
+| `POST /connections/{connectionId}/manual-sync/resume-listings` | `manual/panel.rs` and `manual/listings.rs` |
 | `POST /connections/{connectionId}/manual-sync/ingest` | `manual/ingest.rs`, `manual/sheet.rs` and `manual/snapshot.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/run.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/release` | `manual/end.rs` and `manual/listings.rs` |
@@ -47,8 +49,7 @@ context's reads among them, and these are the reasons:
 1. The providers there are, and one connection to eBay, tell how the TypeScript API is configured.
 2. The setup, listing labels, listing matches, listing stock and new listings of an eBay connection use its
    credential, and `/ebay/consent` is part of signing in.
-3. A read of how a connector is paired is written to the connector's audit, and a sync by hand is read
-   through the connector's authority, which may end a pairing.
+3. A read of how a connector is paired is written to the connector's audit.
 4. The count for staff reads the table that keeps the credentials.
 
 Every other change stays there too: choosing where a new connection sells from, ending one, pairing a connector,
@@ -159,12 +160,21 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 19. What a run held paused goes back on sale once it has ended, by `inbound-clamp-releaser`, each listing in a
     transaction on Marketplace. What Marketplace cannot do then stays on record in
     `channels_manual_sync_clamp_status`, and the seller can ask for it again. It never changes the answer.
-20. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+20. What a seller asks to put back on sale is every listing that an ended run of the connection still holds. The
+    answer is the panel as it is after that, whether or not all of them could be put back.
+21. A sync by hand tells whether sales on TCGplayer reach Chase Sets by themselves. They do while the seller's
+    extension is paired and the grant it was given in Auth is good. Asking is not only a read: a pairing whose
+    code ran out, whose grant ended or whose connection does ends then, by the code that ends one with its
+    connection, `ebay-client`. The grant is revoked in Auth first, and then one transaction under the lock of the
+    connection's stream closes the pairing, stores its event and moves its liveness on. A host that stops
+    between the two leaves a pairing without a grant, and who asks next closes it. `channels:writes` does not
+    leave this to the TypeScript API, because the panel is a `GET`.
+22. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
 
-The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
+The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_AUTH`, `DATABASE_URL_FULFILLMENT`, `DATABASE_URL_INVENTORY`,
 `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_ORDERING` and `DATABASE_URL_SETTLEMENT`, besides what every context needs. Its login needs
 `SELECT` in Channels on:
 
@@ -193,6 +203,14 @@ The host reads `DATABASE_URL_CHANNELS`, `DATABASE_URL_FULFILLMENT`, `DATABASE_UR
    `event_subscription_checkpoints`. The events of a connection name where its credential is kept, never
    the credential, and no answer tells it.
 
+The panel of a sync by hand needs these too:
+
+1. `SELECT` on the columns `account_id`, `code_expires_at`, `created_sequence`, `grant_id`, `revision` and
+   `user_id` of `channel_connector_pairings`, `SELECT` on `channel_sync_run_rows`, and `UPDATE` on
+   `channel_connections`, whose row it only locks.
+2. `UPDATE` on `channel_connector_pairings`, and `INSERT` and `UPDATE` on
+   `channel_connector_liveness_authority`, to end a pairing, with what an event needs, below.
+
 The changes need these too:
 
 1. `INSERT` and `UPDATE` on `channel_order_absorption`, `channel_drift_decisions`, `channel_outbound_lanes`,
@@ -220,11 +238,12 @@ The changes need these too:
 
 In the other contexts it needs `SELECT` on:
 
-1. Fulfillment: `fulfillment_postage_label_operations` and
+1. Auth: `auth_connector_grants` but for its hashes, and `UPDATE` to end a grant.
+2. Fulfillment: `fulfillment_postage_label_operations` and
    `fulfillment_channel_fulfillment_record_tenant_resolutions`.
-2. Inventory: `event_store_events` and `inventory_holds`.
-3. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
-4. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
+3. Inventory: `event_store_events` and `inventory_holds`.
+4. Ordering: `ordering_order_pages` and `ordering_order_line_pages`.
+5. Settlement: `settlement_ledger_entry_pages`, `settlement_marketplace_label_postage` and
    `settlement_order_fulfillment_sources`.
 
 In Marketplace it also needs what
@@ -280,6 +299,10 @@ names.
 16. The listings of an ended run are put back one after another, and none is begun after 12 seconds, so that the
     caller has their answer in time. The rest stays on record as paused. What puts one listing back is one
     transaction, where the TypeScript commits each part by itself.
+
+17. The panel of a sync by hand is 503 `manual-sync-unavailable` where the pairing or its grant cannot be read or
+    ended, and `resume-listings` is 400 with the same code, as in the TypeScript API. Whether the person who gave the
+    grant is still a member is not asked here, because no answer tells it.
 
 ## Proof
 

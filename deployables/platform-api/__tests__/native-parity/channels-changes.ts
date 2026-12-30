@@ -418,9 +418,10 @@ const follows = {
 } as const satisfies Readonly<Record<keyof typeof noted, readonly Subscribed[]>>;
 
 /** The reads that wait for one projection alone. Every other one waits for all of them. */
-const some: Readonly<Record<string, string>> = {
-  [one(selling)]: "channel-connection-projection",
-  [publication(selling)]: "channel-owned-publication-state",
+const some: Readonly<Record<string, readonly string[]>> = {
+  [one(selling)]: ["channel-connection-projection"],
+  [`${one(quiet)}/manual-sync`]: ["channel-connection-projection", "tcgplayer-csv-projection"],
+  [publication(selling)]: ["channel-owned-publication-state"],
 };
 
 /** A read that names what was just stored waits for the projections it is made of. */
@@ -445,7 +446,7 @@ export async function readAfterWrite(bench: Bench) {
   for (const [source, projections] of Object.entries(follows) as [keyof typeof noted, readonly Subscribed[]][]) {
     const step = async (when: string, behind: readonly Subscribed[]) => {
       for (const path of [all, ...Object.keys(some)]) {
-        const waits = behind.some(([projection]) => (some[path] ?? projection) === projection);
+        const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
         await compare.same(`${path} ${when}`, waits ? 503 : 200, after(path, { [source]: noted[source] }));
       }
     };
@@ -516,11 +517,17 @@ export async function stored(bench: Bench) {
   }
   const { rows } = await databases.on("native", "channels").query<{ kept: boolean }>(
     `SELECT NOT (has_column_privilege($1, 'channel_connections', 'credential_reference', 'SELECT')
-        OR has_column_privilege($1, 'channel_connector_pairings', 'code_hash', 'SELECT')
-        OR has_column_privilege($1, 'channel_connector_pairings', 'grant_id', 'SELECT')) AS kept`,
+        OR has_column_privilege($1, 'channel_connector_pairings', 'code_hash', 'SELECT')) AS kept`,
     ["platform_api_native"],
   );
   compare.note("the native host's role", rows[0]!.kept ? null : "may read a credential's place or a pairing's code");
+  const { rows: columns } = await databases.on("native", "auth").query<{ name: string }>(
+    `SELECT column_name AS name FROM information_schema.columns
+      WHERE table_name = 'auth_connector_grants' AND column_name LIKE '%hash'
+        AND has_column_privilege($1, 'auth_connector_grants', column_name, 'SELECT')`,
+    ["platform_api_native"],
+  );
+  compare.note("the native host's role", columns.length === 0 ? null : "may read what the extension signs in with");
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/channels/connections/{connectionId}/outbound-operations"],

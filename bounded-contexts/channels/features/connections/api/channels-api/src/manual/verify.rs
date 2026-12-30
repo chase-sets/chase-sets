@@ -12,12 +12,12 @@ use serde_json::{Map, Value};
 const UNPROVEN: Stop = Stop::Refused(StatusCode::CONFLICT, "staged-basis-unavailable");
 
 /// The Staged inventory of a connection, when every row of its file is stored.
-pub const SHOWN: &str = "SELECT snapshot_generation FROM channel_inventory_snapshots AS snapshot \
+const SHOWN: &str = "SELECT snapshot_generation FROM channel_inventory_snapshots AS snapshot \
     WHERE snapshot_id=$1 AND connection_id=$2 AND surface='staged' AND parsed_row_count=(\
     SELECT count(*) FROM channel_inventory_snapshot_rows AS stored WHERE stored.snapshot_id=snapshot.snapshot_id)";
 /// The first row a run changed that the inventory does not have as the run left it. An inventory has a card in a
 /// condition once.
-pub const MISSED: &str = "SELECT 1 FROM channel_sync_run_rows AS member \
+const MISSED: &str = "SELECT 1 FROM channel_sync_run_rows AS member \
     WHERE member.run_id=$1 AND member.member_kind='composed' AND NOT EXISTS (\
     SELECT 1 FROM channel_inventory_snapshot_rows AS stored WHERE stored.snapshot_id=$2 \
     AND stored.external_key=member.external_key AND stored.condition_identity=coalesce(member.condition_text,'') \
