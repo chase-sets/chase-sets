@@ -90,9 +90,15 @@ async function shown(bench: Bench, source: Row = card): Promise<string> {
 const agreed = (previewId: string) => ({ previewId, consent: true });
 const allow = async (bench: Bench, source: Row = card) => ask(bench, "authorize", agreed(await shown(bench, source)));
 
-let turn = 0;
-/** A source that is not the last one, so that it can be allowed. */
-const another = () => by("pm_1", (turn += 1) % 2 === 0);
+/** A source that is not the one in force, so that it can be allowed. */
+async function another({ databases }: Bench) {
+  const { rows } = await databases.on("native", context).query<{ is_balance: boolean | null }>(
+    `SELECT (payload #>> '{snapshot,source,useBalance}')::boolean AS is_balance FROM event_store_events
+      WHERE stream_id = $1 AND event_type <> $2 ORDER BY stream_version DESC LIMIT 1`,
+    [stream, `${kinds}.changed`],
+  );
+  return by("pm_1", !rows[0]?.is_balance);
+}
 
 /** Says where it stands, as the workers do. */
 async function stands(bench: Bench, kind: "held" | "payment-method-unavailable" | "marked-required", more: Row = {}) {
@@ -300,7 +306,7 @@ export async function paymentsOvertaken(bench: Bench) {
     for (const door of ["front", "back"] as const)
       await storing(bench, name, 0, () => refused(bench, `${name}, ${door}`, code, change, { ...conflict, door }));
   };
-  const source = another();
+  const source = await another(bench);
   const consent = async (previewId: string) => ask(bench, "authorize", agreed(previewId));
 
   // The text a buyer consents to is no longer in force, or another one is.
@@ -348,7 +354,7 @@ export async function paymentsOvertaken(bench: Bench) {
 /** Authorizations and attempts changed so that no command wrote them. */
 export async function paymentsDamaged(bench: Bench) {
   const { compare } = bench;
-  const first = await allow(bench, another());
+  const first = await allow(bench, await another(bench));
   await compare.same("a consent before the damage", 200, first);
   for (const [what, set, reason = incomplete] of [
     ["says more", "payload = payload || '{\"more\": 1}'"],
@@ -451,11 +457,11 @@ export async function paymentsHeldUp(bench: Bench) {
     ]);
   };
 
-  await compare.same("what is in force before", 200, await allow(bench, another()));
+  await compare.same("what is in force before", 200, await allow(bench, await another(bench)));
   const end = await ask(bench, "revoke");
   await behind("an end beside a payment that is held", await holds(), end, true);
   await compare.same("what was held goes on", 200, await ask(bench, "resume", card));
-  const consent = await allow(bench, another());
+  const consent = await allow(bench, await another(bench));
   await behind("a consent beside the end of its text", await ends(), consent, true);
   await say(bench, activated(text));
   const preview = await ask(bench, "preview", card);
@@ -463,7 +469,7 @@ export async function paymentsHeldUp(bench: Bench) {
   await say(bench, activated(text));
 
   await behind("a preview that waits for its text", row(consentStream), await ask(bench, "preview", card));
-  await behind("a consent that waits for its text", row(consentStream), await allow(bench, another()));
+  await behind("a consent that waits for its text", row(consentStream), await allow(bench, await another(bench)));
   await behind("an end that waits for its stream", row(stream), await ask(bench, "revoke"));
   await align(bench);
 }
@@ -477,12 +483,12 @@ export async function paymentsBroken(bench: Bench) {
       await align(bench);
     });
   const ends = async () => {
-    await compare.same("what is to end", 200, await allow(bench, another()));
+    await compare.same("what is to end", 200, await allow(bench, await another(bench)));
     return ask(bench, "revoke");
   };
   for (const [name, kind, count, make] of [
     ["a preview", "previewed", 2, () => ask(bench, "preview", card)],
-    ["a consent", "authorized", 3, () => allow(bench, another())],
+    ["a consent", "authorized", 3, () => allow(bench, await another(bench))],
     // All of a change is stored, or nothing of it: here it is what others are told that is not.
     ["an end", "changed", 3, ends],
   ] as const satisfies readonly (readonly [string, string, number, () => Promise<Ask>])[])
@@ -528,10 +534,10 @@ export async function paymentRaces(bench: Bench) {
   const crowd = (name: string, change: () => Ask, count: (done: number) => number = () => 3) =>
     strikes.crowd(bench, name, [200, 409], strikes.times(change), count, context);
   for (let round = 0; round < 3; round += 1) {
-    const last = await version(bench);
+    const [last, source] = [await version(bench), await another(bench)];
     const answers = await crowd(
       "many previews",
-      () => send(bench, wants("preview", last, another())),
+      () => send(bench, wants("preview", last, source)),
       () => 2,
     );
     const told = answers.find(({ status }) => status === 200)!;
