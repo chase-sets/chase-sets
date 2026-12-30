@@ -1,15 +1,16 @@
 {
   "dir": "bounded-contexts/auth/support/runtime-support/auth-api",
-  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number. They read no token, no hash and no key.",
-  "manifest": "a9885fa41f3abab258e9c811608fade7bf9778b2f246eb55a7a9f17067e1c400",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store"],
+  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number, end a sign-in or move it to another account, and close the grants that rest on it. They read no token, no hash and no key.",
+  "manifest": "d21d1c63bdda70dfa27b1163c9c15bed770d47edde9aac72ead6044f35942dcc",
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-owner-writes"],
   "consumers": {
-    "src/incumbent_tests.rs": "d0ff135fca47db06087deb7bec8c8f074cdd8f154d735a7f20dfc700a8c9edbf",
-    "src/lib.rs": "2eadfcd714a1f979f18adf96f26845d5cad7519ea424c0bc500abe455f6d3b1f",
+    "src/changes.rs": "005b6c89e242e00c766f7833246b1e3f0a8e0f9b908f6b96f4be475521b24710",
+    "src/incumbent_tests.rs": "dead8b6ab8d76863c8ece74f2b071da23ebabe0106a4b22372d83506cd734a10",
+    "src/lib.rs": "487a40aad0e25a2bf8cc42a0b2c04d9b0b1edc295fae1eb9c3d61f07ee885664",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
     "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
-    "src/routes.rs": "b1a3a1dcbf1a35340bb41b2e33ad9e70b2860d253c46730da74f273ca643f303",
-    "src/sessions.rs": "e93600aad90e7676a17d9db58c281f58a0084873ab277b62cd366b2fd24caf99"
+    "src/routes.rs": "2478d551fd1d995f023c777d3ef1527acc4d1727c0cbfa274de76931edda0169",
+    "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3"
   }
 }

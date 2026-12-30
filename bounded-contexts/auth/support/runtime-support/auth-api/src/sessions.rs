@@ -68,23 +68,30 @@ pub async fn all(db: &Pool, whose: Option<&str>, query: &Query) -> Result<Answer
     ))
 }
 
-/// `GET /sessions/{id}`. One that is somebody else's is refused, and one nobody has is not there.
+/// `GET /sessions/{id}`
 pub async fn one(db: &Pool, whose: Option<&str>, id: &str) -> Result<Answer, Failed> {
-    let sql = format!("SELECT {COLUMNS} FROM {FROM} WHERE sessions.session_id = $1");
-    let Some(row) = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop() else {
-        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
-    };
-    Ok(told(whose, row))
+    let found = found(db, whose, id).await?;
+    Ok(found.map_or_else(|refused| refused, |row| Answer::ok(Value::Object(row))))
 }
 
-fn told(whose: Option<&str>, row: Map<String, Value>) -> Answer {
+/// The sign-in a request names, or what is said instead: one that is somebody else's is refused, and one nobody
+/// has is not there.
+pub async fn found(
+    db: &Pool,
+    whose: Option<&str>,
+    id: &str,
+) -> Result<Result<Map<String, Value>, Answer>, Failed> {
+    let sql = format!("SELECT {COLUMNS} FROM {FROM} WHERE sessions.session_id = $1");
+    let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
+    let missing = || Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND);
+    Ok(row.ok_or_else(missing).and_then(|row| theirs(whose, row)))
+}
+
+fn theirs(whose: Option<&str>, row: Map<String, Value>) -> Result<Map<String, Value>, Answer> {
     let of = row.get("user_id").and_then(Value::as_str);
-    match whose {
-        Some(user) if of != Some(user) => {
-            Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN)
-        }
-        _ => Answer::ok(Value::Object(row)),
-    }
+    let is_theirs = whose.is_none_or(|user| of == Some(user));
+    let refused = || Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN);
+    is_theirs.then_some(row).ok_or_else(refused)
 }
 
 /// What holds a list to its rows, and the texts it binds. An empty text asks for nothing.
@@ -202,9 +209,10 @@ mod tests {
             let row = json!({ "session_id": "ses_2", "user_id": "usr_2" });
             row.as_object().cloned().unwrap()
         };
-        assert_eq!(told(None, row()).status, StatusCode::OK);
-        assert_eq!(told(Some("usr_2"), row()).status, StatusCode::OK);
-        for refused in [told(Some("usr_1"), row()), told(Some(""), Map::new())] {
+        assert_eq!(theirs(None, row()), Ok(row()));
+        assert_eq!(theirs(Some("usr_2"), row()), Ok(row()));
+        for refused in [theirs(Some("usr_1"), row()), theirs(Some(""), Map::new())] {
+            let refused = refused.unwrap_err();
             assert_eq!(refused.status, StatusCode::FORBIDDEN);
             assert_eq!(
                 refused.body.to_string(),

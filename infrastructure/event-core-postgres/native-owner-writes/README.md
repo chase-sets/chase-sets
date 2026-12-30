@@ -26,7 +26,8 @@ with the way to each store that may hold grants.
 Several sources can take part in one transaction. `Creation` tells when a key was created that is older
 than its journal, and `FromJournal` is for keys that never are.
 
-`identity` says who the store of a database is, and names it the first time. `lock` takes the lock of a
+`identity` says who the store of a database is, and names it the first time. It refuses a store of
+another name. `resident` takes it, for an owner that may live in the database of another. `lock` takes the lock of a
 key for a caller that writes something else under it first.
 
 ## Closing a predicate or a stock

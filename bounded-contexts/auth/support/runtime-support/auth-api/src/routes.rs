@@ -1,15 +1,17 @@
-//! The routes themselves: who may call each, and the read behind it.
+//! The routes themselves: who may call each, and what is behind it.
 //! `session-routes.ts`, `passkey-routes.ts`, `password-routes.ts` and `social-login-routes.ts` in
 //! `support/api-support`.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, passkeys, passwords,
+    FORBIDDEN, NAME, SIGNED_OUT,
+    changes::{self, Changes, Command, Ended},
+    passkeys, passwords,
     providers::{self, Providers},
     sessions,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection,
-    Refusals, Rule, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount,
+    Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::Pool;
 use http::{HeaderValue, Method, StatusCode, header};
@@ -18,6 +20,9 @@ use std::sync::Arc;
 
 const SESSIONS: &str = "/api/auth/sessions";
 const SESSION: &str = "/api/auth/sessions/{id}";
+const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
+const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
+const SIGN_OUT: &str = "/api/auth/sign-out";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
@@ -27,8 +32,16 @@ pub const PROVIDERS: &str = "/api/auth/social/providers";
 pub const NEEDED: &str = "security.manage";
 
 const fn read(path: &'static str, waits: Waits) -> Rule {
+    signed_in(Method::GET, path, waits)
+}
+
+const fn write(path: &'static str) -> Rule {
+    signed_in(Method::POST, path, Waits::None)
+}
+
+const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
     Rule {
-        method: Method::GET,
+        method,
         path,
         access: Access::SignedIn,
         refusals: Refusals {
@@ -124,6 +137,9 @@ pub static CONTEXT: Context = Context {
         rules: &[
             read(SESSIONS, Waits::All),
             read(SESSION, Waits::On(&["auth-session-projection"])),
+            write(REVOKE),
+            write(SWITCH),
+            write(SIGN_OUT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
             Rule {
@@ -140,13 +156,14 @@ pub static CONTEXT: Context = Context {
         relayed: &[],
         projections: PROJECTIONS,
     },
-    reads: &[],
+    reads: &[changes::MARKETPLACE],
     settings: providers::SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    marketplace: Pool,
     providers: Providers,
 }
 
@@ -154,6 +171,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            marketplace: hosted.database(changes::MARKETPLACE),
             providers: Providers::of(hosted),
         }
     }
@@ -193,6 +211,12 @@ impl Routes {
             PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
             PASSWORD if !is_own => return Ok(not_theirs(passwords::OWN_SESSION)),
             PASSWORD => return Ok(theirs(passwords::stands(db, user).await?)),
+            SIGN_OUT => {
+                let own = acting.session_id.as_deref();
+                let own = own.ok_or_else(|| Failed("a caller without a sign-in".into()))?;
+                let ended = self.changes(&call)?.carry_out(own, Command::Revoke).await;
+                return answered(ended);
+            }
             _ => {}
         }
         if !caller.may(NEEDED) {
@@ -203,9 +227,46 @@ impl Routes {
         match rule.path {
             SESSIONS => sessions::all(&self.db, whose, &call.query).await,
             SESSION => sessions::one(&self.db, whose, call.params.get("id")).await,
+            REVOKE | SWITCH => {
+                let id = call.params.get("id").to_owned();
+                if let Err(refused) = sessions::found(&self.db, whose, &id).await? {
+                    return Ok(refused);
+                }
+                answered(self.change(rule.path, &id, call).await)
+            }
             _ => Err(unhandled()),
         }
     }
+
+    /// The body is read after whose sign-in it is.
+    async fn change(&self, path: &str, id: &str, mut call: Call) -> Result<Answer, Ended> {
+        let body = std::mem::replace(&mut call.body, Body::empty());
+        let changes = self.changes(&call)?;
+        if path == REVOKE {
+            return changes.carry_out(id, Command::Revoke).await;
+        }
+        let body = match body.read().await {
+            Ok(body) => coerce::parse(&body).filter(|body| !body.is_null()),
+            Err(unread) => return Ok(unread),
+        };
+        let body = body.ok_or_else(|| Failed("a body that says nothing".into()))?;
+        changes
+            .carry_out(id, Command::Switch(&body["accountId"]))
+            .await
+    }
+
+    fn changes<'a>(&'a self, call: &'a Call) -> Result<Changes<'a>, Failed> {
+        Ok(Changes {
+            db: &self.db,
+            marketplace: &self.marketplace,
+            context: changes::context(call.signed_in()?, call.trace.clone()),
+            commits: &call.commits,
+        })
+    }
+}
+
+fn answered(ended: Result<Answer, Ended>) -> Result<Answer, Failed> {
+    ended.or_else(Ended::answer)
 }
 
 /// What is told to a person's own session alone. No cache keeps it.
@@ -235,7 +296,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Caller, Commits, Limits, Query};
     use http::HeaderMap;
     use std::{collections::HashMap, time::Duration};
 
@@ -252,7 +313,8 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = HashMap::from([(NAME, pool.clone())]);
+        let databases = [NAME, changes::MARKETPLACE].map(|name| (name, pool.clone()));
+        let databases = HashMap::from(databases);
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let call = Call {
             caller: Some(Caller {
@@ -295,7 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_without_the_permission_is_refused_before_anything_is_read() {
-        for path in [SESSIONS, SESSION] {
+        for path in [SESSIONS, SESSION, REVOKE, SWITCH] {
             let mut rules = CONTEXT.mount.rules.iter();
             let rule = rules.find(|rule| rule.path == path).unwrap();
             for permissions in [&[][..], &["accounts.manage"]] {
@@ -305,6 +367,21 @@ mod tests {
             }
             assert!(answered(rule, &[NEEDED], None).await.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn anybody_who_signed_in_may_sign_out() {
+        let mut rules = CONTEXT.mount.rules.iter();
+        let rule = rules.find(|rule| rule.path == SIGN_OUT).unwrap();
+        let without = owner().map(|acting| Acting {
+            session_id: None,
+            ..acting
+        });
+        let none = answered(rule, &[], without).await;
+        assert_eq!(none, Err(Failed("a caller without a sign-in".into())));
+        // It got as far as the database, which is not there.
+        assert!(answered(rule, &[], owner()).await.is_err());
+        assert_ne!(answered(rule, &[], owner()).await, none);
     }
 
     #[tokio::test]

@@ -5,12 +5,12 @@
   "through": ["chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "examples/owner_writes_parity.rs": "004643a797f571c063c6935d6e751473a6d4e32a3e4f8107ae466ab131840203",
-    "src/epochs.rs": "db1df8f67bc1f25bff78eff2a290e7731b0bacd2e1f9409939ab8cdb981a8422",
+    "src/epochs.rs": "9bbbe2cf38883cfda4e53e9ab79ecf3f0ebc6b2b7ffebb7410068de75f101360",
     "src/failure.rs": "a361f85b17d8209c95fe7644f029c542e637edfd1d4d9c5cc0b3a3684ce3c311",
     "src/incumbent_tests.rs": "a626561816303b3ec436319fe30130295a6502c48fd1a13aa758bab966304e06",
     "src/journal.rs": "e017f90db29fba54b074a25d74a8d922a9ab317ae65969101df096797858da25",
     "src/journal_tests.rs": "795e9b85e9752f6023ba6e47d403ebc3c19a1a124156d94c1a03b3d5803ddfab",
-    "src/lib.rs": "7a43b5f867461a7792d6bbfd89ae52dcae2b54a477ada3a0ccaeca09f188386a",
+    "src/lib.rs": "9500dcb072b8d3c2e494fa669ed6430da9be055a92d50f1256ba27882f82f009",
     "src/streams.rs": "3ce7c09658c417e148e9807af2666a08fbfa29959f7ac3087923b04b884bf5ec",
     "src/transaction.rs": "1bb3df60dbfa7a1125925092ec0949159dfd408944505fae6cfd802b4e47ddb7",
     "src/writes.rs": "99647df46f9a5efd15388d27ba24253dd17f662b9eea4fea29e81c197de8d09c"

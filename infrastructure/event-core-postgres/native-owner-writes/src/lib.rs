@@ -15,6 +15,7 @@ mod writes;
 pub use chase_sets_projection_runner::postgres::predicate::named as predicate;
 pub use epochs::{
     Closure, Created, Creation, Epochs, FromJournal, Route, Status, identify, identity, lock,
+    resident,
 };
 pub use failure::{Failure, Step};
 pub use journal::Consumer;

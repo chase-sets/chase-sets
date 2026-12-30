@@ -1,0 +1,486 @@
+//! How a sign-in ends or goes over to another account: `decideSession` of `features/sessions/domain/domain.ts`, and
+//! the transaction of `features/sessions/api/owner-epochs.ts` that stores it.
+//!
+//! Marketplace puts a listing on sale by a grant that rests on the sign-in of whoever asked for it. So before a
+//! sign-in changes, every store that holds one says that it takes none any more. While one has not, only that the
+//! grants are closing is kept, and nothing else has changed.
+
+use crate::NAME;
+use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
+use chase_sets_event_store::{
+    Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Trace, Type,
+    append_all, column, read_stream,
+};
+use chase_sets_owner_writes::{
+    Consumer, Created, Creation, Epochs, Failure, Route, Status, lock, resident, transaction,
+};
+use http::StatusCode;
+use serde_json::{Value, json};
+
+/// The only other store that is given grants of a sign-in.
+pub const MARKETPLACE: &str = "marketplace";
+
+/// What is written after it can be taken back while the key stays locked.
+const KEEP: &str = "SAVEPOINT session_work";
+const TAKE_BACK: &str = "ROLLBACK TO SAVEPOINT session_work";
+const FIRST: &str = "SELECT event_type, stream_version FROM event_store_events \
+    WHERE stream_id = $1 ORDER BY stream_version LIMIT 1";
+const UNMADE: Failure = Failure::Epoch(std::borrow::Cow::Borrowed(
+    "Auth canonical Session creation unavailable",
+));
+
+const STARTED: &str = "auth.session.started";
+const SWITCHED: &str = "auth.session.account-switched";
+const REVOKED: &str = "auth.session.revoked";
+const EXPIRED: &str = "auth.session.expired";
+
+pub const NOT_ACTIVE: &str = "This session is no longer active.";
+pub const ACCOUNT_REQUIRED: &str = "Choose an account to switch to.";
+pub const ACCOUNT_UNAVAILABLE: &str = "This session cannot switch to that account.";
+pub const ACCOUNT_CURRENT: &str = "This session is already using that account.";
+/// What the store says of a version that is not the last any more.
+pub const OVERTAKEN: &str = "Expected stream version does not match current version.";
+
+/// `SessionRefusalCode`
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Refused {
+    NotActive,
+    AccountRequired,
+    AccountUnavailable,
+    AccountCurrent,
+}
+
+/// Why nothing was changed, or why nobody knows whether it was.
+#[derive(Debug, PartialEq)]
+pub enum Ended {
+    /// The sign-in is not one this can be done to.
+    Refused(Refused),
+    /// Somebody else was first, or others still hold grants that rest on it.
+    Conflict(String),
+    Failed(Failed),
+}
+
+impl Ended {
+    pub fn answer(self) -> Result<Answer, Failed> {
+        let (status, code, message) = match self {
+            Self::Refused(Refused::NotActive) => {
+                (StatusCode::CONFLICT, "session_not_active", NOT_ACTIVE)
+            }
+            Self::Refused(Refused::AccountRequired) => (
+                StatusCode::BAD_REQUEST,
+                "validation_failed",
+                ACCOUNT_REQUIRED,
+            ),
+            Self::Refused(Refused::AccountUnavailable) => (
+                StatusCode::BAD_REQUEST,
+                "session_account_unavailable",
+                ACCOUNT_UNAVAILABLE,
+            ),
+            Self::Refused(Refused::AccountCurrent) => (
+                StatusCode::CONFLICT,
+                "session_account_current",
+                ACCOUNT_CURRENT,
+            ),
+            Self::Conflict(why) => {
+                return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why));
+            }
+            Self::Failed(failed) => return Err(failed),
+        };
+        Ok(Answer::error(status, code, message))
+    }
+}
+
+impl From<Failed> for Ended {
+    fn from(failed: Failed) -> Self {
+        Self::Failed(failed)
+    }
+}
+
+impl From<DbError> for Ended {
+    fn from(error: DbError) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<StoreError> for Ended {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Conflict => Self::Conflict(OVERTAKEN.into()),
+            error => Self::Failed(error.into()),
+        }
+    }
+}
+
+/// Every error of an epoch is a conflict to the error handler: `ConfigurationEpochError`.
+impl From<Failure> for Ended {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Db(error) => error.into(),
+            failure => Self::Conflict(failure.to_string()),
+        }
+    }
+}
+
+/// What is asked of a sign-in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command<'a> {
+    Revoke,
+    /// The account as the request names it, whatever that is.
+    Switch(&'a Value),
+}
+
+/// `SessionState`, as far as a change looks at it.
+#[derive(Clone, Debug, PartialEq)]
+struct State {
+    is_started: bool,
+    status: &'static str,
+    account: Value,
+    accounts: Value,
+}
+
+/// A history no writer of Auth leaves.
+fn unread() -> Failed {
+    Failed("the stream of a sign-in cannot be read".into())
+}
+
+impl State {
+    /// `evolveSession` over the whole stream.
+    fn of(history: &[Stored]) -> Result<Self, Failed> {
+        let mut state = Self {
+            is_started: false,
+            status: "active",
+            account: Value::Null,
+            accounts: json!([]),
+        };
+        for event in history {
+            state.take(&event.kind, &event.payload)?;
+        }
+        Ok(state)
+    }
+
+    fn take(&mut self, kind: &str, payload: &Value) -> Result<(), Failed> {
+        match kind {
+            STARTED => {
+                *self = Self {
+                    is_started: true,
+                    status: "active",
+                    account: payload["accountId"].clone(),
+                    accounts: payload["availableAccountIds"].clone(),
+                }
+            }
+            SWITCHED => self.account = payload["accountId"].clone(),
+            REVOKED => self.status = "revoked",
+            EXPIRED => self.status = "expired",
+            _ => return Err(unread()),
+        }
+        Ok(())
+    }
+
+    /// `decideSession`. None when it is as asked already.
+    fn decide(&self, command: Command<'_>) -> Result<Option<NewEvent>, Ended> {
+        if !self.is_started {
+            return Err(Failed("a sign-in that never began".into()).into());
+        }
+        if command == Command::Revoke && self.status == "revoked" {
+            return Ok(None);
+        }
+        if self.status != "active" {
+            return Err(Ended::Refused(Refused::NotActive));
+        }
+        let (kind, payload) = match command {
+            Command::Revoke => (REVOKED, json!({})),
+            Command::Switch(account) => {
+                if account.as_str().is_none_or(str::is_empty) {
+                    return Err(Ended::Refused(Refused::AccountRequired));
+                }
+                if !self
+                    .accounts
+                    .as_array()
+                    .ok_or_else(unread)?
+                    .contains(account)
+                {
+                    return Err(Ended::Refused(Refused::AccountUnavailable));
+                }
+                if self.account == *account {
+                    return Err(Ended::Refused(Refused::AccountCurrent));
+                }
+                (SWITCHED, json!({ "accountId": account }))
+            }
+        };
+        Ok(Some(NewEvent {
+            kind,
+            payload,
+            metadata: Value::Null,
+        }))
+    }
+}
+
+/// Changes the sign-in of one request.
+pub struct Changes<'a> {
+    pub db: &'a Pool,
+    pub marketplace: &'a Pool,
+    pub context: Context,
+    pub commits: &'a Commits,
+}
+
+/// Whose events those of a request are.
+pub fn context(caller: &Caller, trace: Option<Trace>) -> Context {
+    Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace,
+    }
+}
+
+impl Changes<'_> {
+    /// Reads the sign-in, decides, and stores one event at the version it decided on. Who was first wins, and the
+    /// other is told so.
+    pub async fn carry_out(&self, id: &str, command: Command<'_>) -> Result<Answer, Ended> {
+        let stream = stream(id);
+        let history = read_stream(&mut self.db.session().await?, &stream, usize::MAX).await?;
+        let mut state = State::of(&history)?;
+        let mut version = history.len() as i64;
+        if let Some(event) = state.decide(command)? {
+            state.take(event.kind, &event.payload)?;
+            let write = Append {
+                stream: &stream,
+                expected: Expected::Version(version),
+                context: &self.context,
+                events: &[event],
+            };
+            let stored = self.store(&key(id), write).await?;
+            self.commits.record(NAME, &stored);
+            version += stored.len() as i64;
+        }
+        let told = json!({ "id": id, "version": version, "status": state.status });
+        Ok(Answer::ok(told))
+    }
+
+    /// `transaction`: once, and once more after those who hold grants were asked.
+    async fn store(&self, key: &str, write: Append<'_>) -> Result<Vec<Stored>, Ended> {
+        if let Some(stored) = self.try_once(key, write).await? {
+            return Ok(stored);
+        }
+        self.drive(key).await?;
+        let again = self.try_once(key, write).await?;
+        again.ok_or_else(|| waiting("PENDING during retry"))
+    }
+
+    /// One transaction. None when others have to be asked first: then it leaves only that.
+    async fn try_once(&self, key: &str, write: Append<'_>) -> Result<Option<Vec<Stored>>, Ended> {
+        let mut session = transaction::begin(self.db).await?;
+        let done = self.work(&mut session, key, write).await;
+        transaction::finish(session, done).await
+    }
+
+    async fn work(
+        &self,
+        session: &mut Session,
+        key: &str,
+        write: Append<'_>,
+    ) -> Result<Option<Vec<Stored>>, Ended> {
+        session.batch(KEEP).await?;
+        let epochs = self.epochs(resident(session, NAME).await?, Vec::new())?;
+        lock(session, key).await?;
+        if epochs.begin_closure(session, key).await?.pending.is_empty() {
+            epochs.install_closure(session, key).await?;
+            let stored = append_all(session, &[write]).await?;
+            return Ok(Some(stored.into_iter().flatten().collect()));
+        }
+        session.batch(TAKE_BACK).await?;
+        let epochs = self.epochs(resident(session, NAME).await?, Vec::new())?;
+        epochs.begin_closure(session, key).await?;
+        Ok(None)
+    }
+
+    /// Asks those who hold grants to close them. Nothing is held meanwhile.
+    async fn drive(&self, key: &str) -> Result<(), Ended> {
+        let own = named(self.db, NAME).await?;
+        // Without a way to it the closing says that it could not be asked.
+        let consumer = named(self.marketplace, MARKETPLACE).await.ok();
+        let route = consumer.map(|consumer| Route {
+            consumer,
+            pool: self.marketplace.clone(),
+        });
+        let epochs = self.epochs(own, route.into_iter().collect())?;
+        let closure = epochs.drive_closure(key).await?;
+        if closure.pending.is_empty() {
+            return Ok(());
+        }
+        let status = match closure.status {
+            Status::Open => "OPEN",
+            Status::Pending => "PENDING",
+            Status::Blocked => "BLOCKED",
+        };
+        Err(waiting(&format!("{status}: {key}; retry after closure")))
+    }
+
+    fn epochs(&self, own: Consumer, routes: Vec<Route>) -> Result<Epochs<FromStream>, Failure> {
+        let incarnation = own.incarnation.clone();
+        Epochs::new(self.db.clone(), incarnation, routes, FromStream(own))
+    }
+}
+
+fn waiting(why: &str) -> Ended {
+    Ended::Conflict(format!("Configuration epoch: Auth Session writer {why}"))
+}
+
+/// Who the store of a database is. Auth takes the name it has, because a seeded database may hold several owners.
+async fn named(db: &Pool, name: &str) -> Result<Consumer, Failure> {
+    let mut session = transaction::begin(db).await?;
+    let store = resident(&mut session, name).await;
+    transaction::finish(session, store).await
+}
+
+/// `toSessionStreamId`
+fn stream(id: &str) -> String {
+    format!("auth.session-{id}")
+}
+
+/// What a grant names when it rests on a sign-in: `sessionOwnerKey`.
+fn key(id: &str) -> String {
+    format!("session/{id}")
+}
+
+/// `readCanonicalCreation`: a sign-in is as old as its first event, and so is its first epoch.
+struct FromStream(Consumer);
+
+impl Creation for FromStream {
+    async fn read(&self, session: &mut Session, key: &str) -> Result<Option<Created>, Failure> {
+        let id = key.strip_prefix("session/").ok_or(UNMADE)?;
+        let rows = session.query(FIRST, &[(&stream(id), Type::TEXT)]).await?;
+        let row = rows.first().ok_or(UNMADE)?;
+        let (first, version): (&str, i64) = (column(row, 0)?, column(row, 1)?);
+        if (first, version) != (STARTED, 1) {
+            return Err(UNMADE);
+        }
+        Ok(Some(Created {
+            source_incarnation: self.0.incarnation.clone(),
+            key_creation_epoch: 0,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored(kind: &str, payload: Value) -> Stored {
+        Stored {
+            id: "evt_1".into(),
+            version: 1,
+            position: 1,
+            kind: kind.into(),
+            payload,
+            metadata: json!({}),
+            performed_by_user_id: "usr_1".into(),
+            for_account_id: "acc_1".into(),
+        }
+    }
+
+    fn started() -> Stored {
+        let payload = json!({ "sessionId": "ses_1", "userId": "usr_1", "accountId": "acc_1",
+            "availableAccountIds": ["acc_1", "acc_2"] });
+        stored(STARTED, payload)
+    }
+
+    fn decided(rest: &[Stored], command: Command<'_>) -> Result<Option<Value>, Ended> {
+        let history: Vec<Stored> = [started()].into_iter().chain(rest.to_vec()).collect();
+        let event = State::of(&history)?.decide(command)?;
+        Ok(event.map(|event| json!([event.kind, event.payload])))
+    }
+
+    #[test]
+    fn a_sign_in_ends_once() {
+        let revoked = Ok(Some(json!([REVOKED, {}])));
+        assert_eq!(decided(&[], Command::Revoke), revoked);
+        let switched = stored(SWITCHED, json!({ "accountId": "acc_2" }));
+        assert_eq!(decided(&[switched], Command::Revoke), revoked);
+        let over = stored(REVOKED, json!({}));
+        assert_eq!(decided(&[over], Command::Revoke), Ok(None));
+        let expired = stored(EXPIRED, json!({}));
+        assert_eq!(
+            decided(&[expired], Command::Revoke),
+            Err(Ended::Refused(Refused::NotActive))
+        );
+    }
+
+    #[test]
+    fn a_sign_in_goes_over_to_an_account_it_has() {
+        let to = |account: Value, rest: &[Stored]| decided(rest, Command::Switch(&account));
+        assert_eq!(
+            to(json!("acc_2"), &[]),
+            Ok(Some(json!([SWITCHED, { "accountId": "acc_2" }])))
+        );
+        let switched = [stored(SWITCHED, json!({ "accountId": "acc_2" }))];
+        assert!(to(json!("acc_1"), &switched).is_ok());
+        for (account, rest, refused) in [
+            (json!("acc_1"), &[][..], Refused::AccountCurrent),
+            (json!("acc_2"), &switched[..], Refused::AccountCurrent),
+            (json!("acc_3"), &[], Refused::AccountUnavailable),
+            (json!(""), &[], Refused::AccountRequired),
+            (Value::Null, &[], Refused::AccountRequired),
+            (json!(["acc_2"]), &[], Refused::AccountRequired),
+        ] {
+            assert_eq!(to(account, rest), Err(Ended::Refused(refused)));
+        }
+        // Whether it is still there comes before what is asked of it.
+        for kind in [REVOKED, EXPIRED] {
+            let over = [stored(kind, json!({}))];
+            assert_eq!(
+                to(Value::Null, &over),
+                Err(Ended::Refused(Refused::NotActive))
+            );
+        }
+    }
+
+    #[test]
+    fn a_history_that_is_none_of_a_sign_in_fails() {
+        assert!(State::of(&[stored("auth.session.moved", json!({}))]).is_err());
+        let none = State::of(&[]).unwrap();
+        for command in [Command::Revoke, Command::Switch(&Value::Null)] {
+            assert!(matches!(none.decide(command), Err(Ended::Failed(_))));
+        }
+    }
+
+    #[test]
+    fn what_each_end_is_answered() {
+        for (ended, status, code) in [
+            (
+                Ended::Refused(Refused::NotActive),
+                409,
+                "session_not_active",
+            ),
+            (
+                Ended::Refused(Refused::AccountRequired),
+                400,
+                "validation_failed",
+            ),
+            (
+                Ended::Refused(Refused::AccountUnavailable),
+                400,
+                "session_account_unavailable",
+            ),
+            (
+                Ended::Refused(Refused::AccountCurrent),
+                409,
+                "session_account_current",
+            ),
+            (StoreError::Conflict.into(), 409, "conflict"),
+            (Failure::NotClosing.into(), 409, "conflict"),
+            (waiting("PENDING during retry"), 409, "conflict"),
+        ] {
+            let told = ended.answer().unwrap();
+            assert_eq!(told.status.as_u16(), status);
+            assert_eq!(told.body["error"]["code"], code);
+        }
+        for ended in [
+            Ended::from(DbError::Lost),
+            StoreError::History.into(),
+            Failure::Db(DbError::Lost).into(),
+        ] {
+            assert!(ended.answer().is_err());
+        }
+    }
+}

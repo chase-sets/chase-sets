@@ -156,6 +156,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-owner-writes",
  "http",
  "serde_json",
 ]
