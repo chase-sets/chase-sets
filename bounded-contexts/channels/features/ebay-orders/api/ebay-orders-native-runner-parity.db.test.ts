@@ -178,7 +178,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The lock on a binding needs UPDATE. None is written.
   await native.channels
     .query(`GRANT SELECT ON channel_connections,channels_connection_credentials,channels_ebay_disconnect_records,channels_channel_listing_links,
-          channels_listing_publication_facts,channels_inventory_item_facts,channel_fulfillment_item_facts,channel_order_observations,
+          channels_listing_publication_facts,channels_inventory_item_facts,channels_inventory_hold_facts,channel_fulfillment_item_facts,
+          channel_order_observations,
           channel_fulfillment_observations TO ebay_orders_target_writer;
         GRANT SELECT,UPDATE ON channels_ebay_seller_bindings,channels_ebay_sale_links,channels_ebay_order_reads,channels_ebay_shipments TO ebay_orders_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON channels_ebay_order_lines TO ebay_orders_target_writer;
@@ -1801,6 +1802,47 @@ it.skipIf(!config)(
         await rest();
         await pass("h-looked-since");
         await lanesOf("h-looked-since", "h");
+        await settled();
+        // A listing whose change eBay refused goes at once when nothing of its item is left. Each row says why it was
+        // stopped and when, how much the item has, how much of that is held, and when the stock last changed.
+        const [refusal, unsure] = ["validation", "outcome-unknown"];
+        const left = {
+          "h-out-sold": [refusal, 60, 0, 0, 3],
+          "h-out-held": [refusal, 60, 4, 4, 3],
+          "h-out-part-held": [refusal, 60, 4, 3, 3],
+          "h-out-released": [refusal, 60, 4, 4, 3],
+          "h-out-sold-before": [refusal, 5, 0, 0, 12],
+          "h-out-sold-long-before": [refusal, 5, 0, 0, 20],
+          "h-out-elsewhere": [refusal, 60, 0, 0, 3],
+          "h-out-unsure": [unsure, 2, 0, 0, 1],
+          "h-out-hidden": [refusal, 60, 0, 0, 3],
+        } as const;
+        await managing("h-out", Object.keys(left));
+        for (const [name, [reason, since, total, held, changed]] of Object.entries(left)) {
+          await stopped([name], lately(since), reason);
+          await inc.channels.query(
+            "UPDATE channels_inventory_item_facts SET total_quantity=$2,updated_at=$3 WHERE item_id=$1",
+            [name, total, lately(held ? 200 : changed)],
+          );
+          for (const part of held ? [1, held - 1] : [])
+            await inc.channels.query("INSERT INTO channels_inventory_hold_facts VALUES ($1,$2,$3,$4,$5,1)", [
+              name + "-" + part,
+              name,
+              part,
+              name === "h-out-released" && part > 1 ? "released" : "active",
+              lately(changed + (part > 1 ? 30 : 0)),
+            ]);
+        }
+        await inc.channels.query(
+          "UPDATE channels_inventory_item_facts SET account_id='acc_h' WHERE item_id='h-out-elsewhere'",
+        );
+        await linked("publish_state='failed'", ...Object.keys(left));
+        await linked("publish_state='blocked'", "h-out-hidden");
+        await copy();
+        await rest();
+        await pass("h-out");
+        await lanesOf("h-out", "h-out");
+        await pass("h-out-nothing");
         await settled();
         // What a listing sold long ago is kept as a count, before its orders are deleted.
         await connected("h-old");
