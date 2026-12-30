@@ -105,9 +105,8 @@ const full: Then = () => resolved("full-refund");
 /** A request that support decided to refund, which its page has by now. */
 const decided = (bench: Bench, ...events: readonly Then[]) => begun(bench, {}, full, ...events);
 
-/** Proposes a remedy at both sides, and finds what each of them calls it. */
-async function proposed(bench: Bench, name: string, one: string, body: Line, door: Door = "front"): Promise<Of> {
-  await bench.compare.same(name, 200, proposes(bench, one, body), { door });
+/** What each side calls the remedy of a request. */
+async function found(bench: Bench, one: string): Promise<Of> {
   const find = async (side: Side) => {
     const { rows } = await bench.databases.on(side, context).query<{ remedy: string; coverage: string | null }>(
       `SELECT payload #>> '{workflow,terms,remedyId}' AS remedy, payload #>> '{workflow,terms,coverageId}' AS coverage
@@ -123,6 +122,11 @@ async function proposed(bench: Bench, name: string, one: string, body: Line, doo
     remedy: { typescript: typescript.remedy, native: native.remedy },
     coverage: { typescript: typescript.coverage, native: native.coverage },
   };
+}
+/** Proposes a remedy at both sides. */
+async function proposed(bench: Bench, name: string, one: string, body: Line, door: Door = "front"): Promise<Of> {
+  await bench.compare.same(name, 200, proposes(bench, one, body), { door });
+  return found(bench, one);
 }
 
 type Fact = Readonly<{ effect: string; outcome?: string; source?: string; when?: string }>;
@@ -355,7 +359,8 @@ export async function refusals(bench: Bench) {
         await compare.same(`${step} no JSON: ${body}`, 500, ask(bench, one, body));
       const none = "Cannot read properties of null (reading 'remedy')";
       await refused(bench, `${step} null`, 400, none, ask(bench, one, "null"));
-      await refused(bench, `${step} a list`, 400, noReason, ask(bench, one, []));
+      const first = ask === proposes ? "The idempotency key is required." : noReason;
+      await refused(bench, `${step} a list`, 400, first, ask(bench, one, []));
       await each(bench, `${step} one without a text`, 400, 400, ask(bench, one, terms("split", { reasonCode: odd })));
       await compare.same(`${step} one for a zero`, 400, ask(bench, "sup%00", terms()), { relayed: true });
     }
@@ -430,7 +435,12 @@ export async function everyRule(bench: Bench) {
   await add("what needs a stronger yes", terms("seller-funded", {}, 250.01), 1, "250.01");
   const oddly = {
     remedy: { kind: ["partial-refund"], amount: 40, currencyCode: " usd " },
-    allocation: { sellerFundedAmount: " 40 ", platformFundedAmount: 0, currencyCode: "usd" },
+    allocation: {
+      ...(terms().allocation as Line),
+      sellerFundedAmount: " 40 ",
+      platformFundedAmount: 0,
+      currencyCode: "usd",
+    },
     rationale: ` ${caseWords}\n`,
     evidenceReferences: [7, null, " 7 ", ["a", "b"]],
     idempotencyKey: " an odd key ",
@@ -1004,7 +1014,19 @@ export async function failures(bench: Bench) {
 /** Many at once, half of them at either host: whatever comes first, money moves once. */
 export async function races(bench: Bench) {
   const { compare } = bench;
-  const same = await begin(bench, "one yes many times", terms());
+  // Those who lose a race use up positions, so from the first race on an answer names another one at either side.
+  const says200 = async (name: string, ask: Ask) => {
+    for (const side of sides) await compare.alone(name, side, ask, "front", 200);
+  };
+  const ready = async (body: Line, ...given: readonly Fact[]) => {
+    const one = await decided(bench);
+    await says200("a proposal before a race", proposes(bench, one, body));
+    const of = await found(bench, one);
+    if (given.length > 0) await told(bench, of, ...given);
+    await bench.sync();
+    return of;
+  };
+  const same = await ready(terms());
   const yes = approves(bench, same.one);
   await crowd(
     bench,
@@ -1040,7 +1062,7 @@ export async function races(bench: Bench) {
   };
   for (let round = 0; round < 4; round += 1) {
     // Two have to say yes, and each says it many times.
-    const dual = await begin(bench, `one of two at once ${round}`, terms("split"), reserved);
+    const dual = await ready(terms("split"), reserved);
     const both = ([0, 1] as const).map((colleague) => approves(bench, dual.one, {}, colleague));
     await alone(
       "the yes of two",
@@ -1053,7 +1075,7 @@ export async function races(bench: Bench) {
     await refunds(bench, "the yes of two", dual, 1);
 
     // A correction stops what nobody has started, and nothing else.
-    const wrong = await begin(bench, `one that is wrong at once ${round}`, terms());
+    const wrong = await ready(terms());
     const [good, bad] = [approves(bench, wrong.one), corrects(bench, wrong.one)];
     await alone(
       "a yes and a correction",
@@ -1063,7 +1085,9 @@ export async function races(bench: Bench) {
     compare.note("a yes and a correction", starts <= 1 && refunded === starts ? null : "refund twice or for nothing");
 
     // Either lets the refund go, and it goes once.
-    const open = await started(bench, `one that is let go at once ${round}`, { refundTrigger: letGo });
+    const open = await ready(terms("seller-funded", { refundTrigger: letGo }));
+    await says200("a yes before a race", approves(bench, open.one));
+    await bench.sync();
     const ways = [releases(bench, open), waives(bench, open, letGo)].map(native);
     await alone(
       "a release and a waiver",
