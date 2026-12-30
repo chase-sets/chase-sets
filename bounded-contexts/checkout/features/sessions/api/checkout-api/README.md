@@ -1,7 +1,7 @@
 # Checkout API
 
 What is in a cart, how it is changed and whether it can be bought, what goes into a Sell List and out of it,
-and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
+three choices a buyer makes for a checkout, and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. Nothing here asks the payment provider.
@@ -23,6 +23,9 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/sell-list/confirmations/{confirmationId}` | `list_confirmation.rs` |
 | `GET /account/checkout-payment-summaries/{paymentId}` | `payments.rs` |
 | `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
+| `POST /account/checkout-sessions/{sessionId}/shipping-option` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/authenticity-check-opt-in` | `session_change.rs` |
+| `POST /account/checkout-sessions/{sessionId}/optimization-goal` | `session_change.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
 | `GET /account/checkout-payment-affordances` | `payments.rs` |
 | `GET /account/command-attempts/{attemptId}` | `attempts.rs` |
@@ -33,7 +36,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-every other write, what a cart costs delivered, and the review of a Sell List with its terms, how it
+how a checkout begins, where it is sent, what it comes to, its confirmation and its end, what a cart costs delivered, and the review of a Sell List with its terms, how it
 is confirmed and how a guest's becomes that of an account.
 
 ## Who may read what
@@ -93,10 +96,20 @@ is confirmed and how a guest's becomes that of an account.
 10. Taking out a line its list does not have is no failure. A page that still shows it is cleared of it, and
     that is the one row this host deletes.
 
+11. A choice for a checkout is one event of `checkout.session-{sessionId}`, a guest's as well. It is stored even
+    where it changes nothing, and what the checkout comes to has to be asked anew. It names no attempt: where
+    something else was stored meanwhile it is 400 `concurrency_conflict`, and nobody decides again for the buyer.
+    A checkout that was ordered or cancelled takes no choice, and one of an accepted Offer neither another
+    shipping option than `standard` nor the authenticity check.
+
 ## Settings
 
 `STRIPE_PUBLISHABLE_KEY`: the key a browser confirms a payment with. Required. It is public. The secret
 key and the webhook secrets stay with the TypeScript API.
+
+`CHASE_SETS_CHECKOUT_CLOSED`: whether nobody may check out yet, as the TypeScript API reads it. Required, and
+whatever is not `0`, `false`, `no` or `off` closes. Then the three choices are 503 `checkout_closed` for whoever
+is signed in, before their body is read, and the refusal is logged with its route and the caller's role.
 
 ## Database access
 
@@ -160,10 +173,14 @@ To make changes it needs besides:
 13. A Sell List whose events cannot be read is not changed, and its sender is told 500.
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
     allowed at that point, and has the hash it was stored with, if it has one.
+15. A choice for a checkout whose events cannot be read, or that the database does not take, is 500. The
+    TypeScript route says 400 of it.
 
 ## Proof
 
-`native-checkout-parity.test.ts` and, for what changes a cart or a Sell List, `native-checkout-cart-parity.test.ts` in
+`native-checkout-parity.test.ts` and, for what changes a cart, a Sell List or a checkout,
+`native-checkout-cart-parity.test.ts`, `native-checkout-sell-list-parity.test.ts` and
+`native-checkout-session-parity.test.ts` in
 `deployables/platform-api/__tests__` send the same requests to the TypeScript API and to this host in
 front of a second one, on two copies of the same databases. They compare the status, headers and body of
 each answer, and what is stored. They are run like the one for

@@ -141,6 +141,7 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test".into()),
+        "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),
         _ => None,
     };
     Config::from(var, known).unwrap()

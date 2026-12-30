@@ -19,6 +19,7 @@ mod payments;
 mod readiness;
 mod routes;
 mod sell_list;
+mod session_change;
 mod session_state;
 mod sessions;
 mod signals;

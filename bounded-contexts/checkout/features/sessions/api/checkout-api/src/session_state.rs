@@ -76,7 +76,7 @@ impl State {
         Ok(state)
     }
 
-    fn take(&mut self, kind: &str, data: &Row) -> Result<(), Stop> {
+    pub fn take(&mut self, kind: &str, data: &Row) -> Result<(), Stop> {
         match kind.strip_prefix("checkout.session.").unwrap_or_default() {
             "started" => self.begin(data),
             "optimization-goal-selected" => {
@@ -238,6 +238,10 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        self.0.get(name)
     }
 
     fn list(&self, name: &str) -> Result<&Vec<Value>, Stop> {

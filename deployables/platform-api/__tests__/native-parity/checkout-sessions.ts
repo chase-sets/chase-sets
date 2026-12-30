@@ -37,8 +37,8 @@ const position = (n: number) => ({
   eventIds: [id("evt", n)],
 });
 
-const fact = (kind: string, data: Row): Fact => [`checkout.session.${kind}`, data];
-const started = (n: number, change: Row = {}) =>
+export const fact = (kind: string, data: Row): Fact => [`checkout.session.${kind}`, data];
+export const started = (n: number, change: Row = {}) =>
   fact("started", {
     sessionId: sessionId(n),
     buyerAccountId: guest,
@@ -55,14 +55,14 @@ const started = (n: number, change: Row = {}) =>
     createdAt: at,
     ...change,
   });
-const ordered = (change: Row = {}) =>
+export const ordered = (change: Row = {}) =>
   fact("orders-created", {
     orderIds: [id("ord", 1), id("ord", 2)],
     orderWriteCommitPositions: [position(1), position(2)],
     recordedAt: later,
     ...change,
   });
-const cancelled = (change: Row = {}) =>
+export const cancelled = (change: Row = {}) =>
   fact("cancelled", { cancelledAt: later, releasedReservationIds: [], ...change });
 const paid = fact("payment-started", { paymentId: id("pay", 101), recordedAt: later });
 const page = (n: number, change: Row = {}): Row => ({
