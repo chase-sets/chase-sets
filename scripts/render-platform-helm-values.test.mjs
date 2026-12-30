@@ -965,8 +965,8 @@ describe("render platform Helm values", () => {
     expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
-    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything
-    // itself; one queues review reminders for the notification dispatcher.
+    // Staging and production hand the host scheduled jobs. Production's ask no provider and send nothing
+    // themselves; one queues review reminders for the notification dispatcher, which staging hands over too.
     expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
@@ -1002,8 +1002,18 @@ describe("render platform Helm values", () => {
       "pricing.evaluated-decision-recovery",
       "durable-jobs.retention",
       "work-signals.cleanup",
+      "auth.notification-dispatcher",
+      "discovery.notification-dispatcher",
+      "fulfillment.notification-dispatcher",
+      "marketplace.notification-dispatcher",
+      "notifications.notification-dispatcher",
+      "ordering.notification-dispatcher",
+      "payments.notification-dispatcher",
+      "platform-operations.notification-dispatcher",
+      "public-presence.notification-dispatcher",
+      "settlement.notification-dispatcher",
     ]);
-    expect(new Set(doksStagingNativeJobs).size).toBe(31);
+    expect(new Set(doksStagingNativeJobs).size).toBe(41);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1025,8 +1035,12 @@ describe("render platform Helm values", () => {
     const required = ["catalog", "discovery", ...hostContexts(picker, groups, jobs)].map(
       (context) => `BOOTSTRAP_DATABASE_URL_${contextEnvironmentToken(context)}`,
     );
-    // The jobs add no binding of their own, so handing them back leaves the groups' host as it was.
-    expect(hostContexts(picker, groups, jobs)).toEqual(hostContexts(picker, groups));
+    // Only the dispatchers open a database no group does, Notifications', so handing back any other job leaves the
+    // groups' host as it was.
+    const others = jobs.filter((name) => !name.endsWith(".notification-dispatcher"));
+    expect(hostContexts(picker, groups, others)).toEqual(hostContexts(picker, groups));
+    const added = hostContexts(picker, groups, jobs).filter((name) => !hostContexts(picker, groups).includes(name));
+    expect(added).toEqual(others.length < jobs.length ? ["notifications"] : []);
     const isBinding = ({ name }) => name.startsWith("BOOTSTRAP_DATABASE_URL_");
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);

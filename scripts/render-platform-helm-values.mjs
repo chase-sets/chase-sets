@@ -508,8 +508,8 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
-// work on the databases alone.
+// Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
+// the databases alone, and the dispatchers that send each context's email.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "job:pricing.repricing-dry-run-jobs.lane-1",
@@ -533,6 +533,16 @@ export const doksStagingNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+  "auth.notification-dispatcher",
+  "discovery.notification-dispatcher",
+  "fulfillment.notification-dispatcher",
+  "marketplace.notification-dispatcher",
+  "notifications.notification-dispatcher",
+  "ordering.notification-dispatcher",
+  "payments.notification-dispatcher",
+  "platform-operations.notification-dispatcher",
+  "public-presence.notification-dispatcher",
+  "settlement.notification-dispatcher",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
