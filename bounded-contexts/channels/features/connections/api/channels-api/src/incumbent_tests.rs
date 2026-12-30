@@ -27,6 +27,8 @@ const SYNC_ROUTES: &str = include_str!("../../../../outbound-sync/api/route.ts")
 const SYNC: &str = include_str!("../../../../outbound-sync/api/runtime.ts");
 const HOLDS: &str = include_str!("../../../../outbound-sync/api/staged-holds.ts");
 const HOLD: &str = include_str!("../../../../outbound-sync/domain/staged-hold.ts");
+const HELD: &str = include_str!("../../../../outbound-sync/domain/held-raise.ts");
+const RAISE: &str = include_str!("../../../../tcgplayer-orders/read-model/raise-hold.ts");
 const SYNC_CONTRACTS: &str = include_str!("../../../../outbound-sync/domain/contracts.ts");
 const UNCONFIRMED: &str =
     include_str!("../../../../outbound-sync/read-model/unconfirmed-listings.ts");
@@ -293,9 +295,10 @@ fn the_typescript_is_the_one_this_follows() {
             HOLDS,
             "export async function readStagedHolds(",
             "",
-            0x3f57_5466_5703_2f30,
+            0x6b04_cb2c_5f6d_b01a,
         ),
-        (HOLD, "const holds = {", "", 0x55c2_3577_72ea_9d68),
+        (HOLD, "const holds = {", "", 0xe19a_3b10_0ecb_9606),
+        (RAISE, "const overdueMs =", "", 0x3599_cc30_db07_ce04),
         (
             SYNC_CONTRACTS,
             "export const stagedHoldReasons = [",
@@ -699,6 +702,17 @@ fn a_statement_is_the_typescript_ones() {
             "const result = await db.query<{ reason: string;",
         ),
         (
+            holds::RAISES,
+            HOLDS,
+            "const waiting = await db.query<{ connection_id: string;",
+        ),
+        (holds::READING, RAISE, "await db.query<{ enabled: boolean;"),
+        (
+            holds::UNRECORDED,
+            RAISE,
+            "await db.query<{ sku: string | null }>(",
+        ),
+        (
             holds::UNCONFIRMED,
             UNCONFIRMED,
             "const { rows } = await db.query<UnconfirmedHold>(",
@@ -838,7 +852,9 @@ fn a_statement_is_the_typescript_ones() {
         // node-postgres gives the server a parameter without its type, this host as text.
         let told = match from.contains("SummaryRow") {
             true => statement.replace("::timestamptz", ""),
-            false => statement.replace("days => $2::int)", "days => $2)"),
+            false => statement
+                .replace("days => $2::int)", "days => $2)")
+                .replace("due_at>$2::timestamptz", "due_at>$2"),
         };
         // The seller's page asks for the listings that ended, whichever they are.
         let told = match from.contains("endedAt: Date") {
@@ -913,6 +929,10 @@ fn a_constant_is_the_typescript_ones() {
         "} as const",
     );
     assert!(tries.contains(&format!("\n  tries: {},\n", holds::TRIES)));
+    let held = constant(HELD, "export const heldRaiseReason");
+    assert_eq!(held, holds::RAISE_HELD);
+    assert!(RAISE.contains("\nconst overdueMs = 900_000;\n"));
+    assert_eq!(holds::OVERDUE, 900_000);
     let minute = part(LOOK, "const minute = ", ";");
     assert_eq!(minute, "const minute = 60_000");
     assert!(LOOK.contains("\n  staleMs: 720 * minute,\n"));

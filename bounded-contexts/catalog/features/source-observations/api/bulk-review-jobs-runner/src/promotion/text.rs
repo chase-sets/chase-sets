@@ -38,8 +38,9 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "promotion/",
             "catalog-merge-candidate-application.ts",
-            0x4d98_9aca_ec41_ef4d
+            0xe889_1eb9_6b60_dd83
         ),
+        whole!("promotion/", "operator-picture.ts", 0xb408_1734_a3fb_dd5f),
         whole!(
             "promotion/",
             "catalog-merge-candidate-promotion-diagnostics.ts",
@@ -131,7 +132,7 @@ fn the_files_are_the_incumbent_text() {
         whole!(
             "seeding/",
             "product-asset-normalization.ts",
-            0x9380_7b82_1b47_ddac
+            0xbb85_fd5e_51e3_8903
         ),
         whole!(
             "../../../support/runtime-support/",
@@ -202,7 +203,7 @@ fn the_rules_are_the_incumbent_text() {
             EXECUTION,
             "function createCatalogDraftFromObservation(",
             "export function requireSourceObservationMappingContract(",
-            0x30a3_ff13_0d8c_4609,
+            0xab80_11ed_8916_6c37,
         ),
         (
             DOMAIN,
