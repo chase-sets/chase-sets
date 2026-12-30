@@ -726,7 +726,7 @@ it.skipIf(!config)(
           if (kind === "paused")
             now.standing = [data.reason, data.reasonBeforeSold, data.inventoryCapacityRecoveryBlock]
               .filter(Boolean)
-              .join("/");
+              .join(" over ");
           else if (locks && kind !== event.event_type) now.units = locks.join("+");
           stood.set(event.stream_id, now);
         }
@@ -896,8 +896,8 @@ it.skipIf(!config)(
         await both("c-out");
         expect(await shows(...kept)).toEqual([
           "1@1 quantity-sold",
-          "1@1 quantity-sold/seller",
-          "1@1 quantity-sold/seller",
+          "1@1 quantity-sold over seller",
+          "1@1 quantity-sold over seller",
           "1@1 quantity-sold",
           "1@1 quantity-sold",
           "1@1 quantity-sold",
@@ -910,8 +910,8 @@ it.skipIf(!config)(
           "1@1 seller",
           "1@1 seller",
           "1@1 on",
-          "1@1 inventory-capacity/seller-away",
-          "1@1 inventory-capacity/shipping-measure-missing",
+          "1@1 inventory-capacity over seller-away",
+          "1@1 inventory-capacity over shipping-measure-missing",
           "1@1 quantity-sold",
         ]);
         console.info("c: what a sold-out listing goes on with");
