@@ -2333,10 +2333,11 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
             payment["processor_status"] = json!("succeeded");
             payment["processor_client_secret"] = json!(null);
             payment["captured_at"] = json!("2026-10-28T17:05:00.000Z");
-            payment["provider_events"] = json!([{
-                "provider_event_id": "evt_1", "provider_name": "stripe", "event_kind": "payment-captured",
+            // Stripe reports the capture for the charge and again for its Checkout Session.
+            payment["provider_events"] = json!(["evt_1", "evt_2"].map(|event| json!({
+                "provider_event_id": event, "provider_name": "stripe", "event_kind": "payment-captured",
                 "provider_object_reference": "pi_1", "received_at": "2026-10-28T17:05:00.000Z",
-            }]);
+            })));
         }
         // Paid, then the money went back or the buyer's bank opened a dispute.
         "pay_refunded" | "pay_part_refunded" | "pay_disputed" => {
@@ -7365,21 +7366,20 @@ fn discovery_item(stand: &Stand, id: &str) -> Response {
             Json(item).into_response()
         }
         // The same card as two printings, one whose subtitle already says it, and a sealed product,
-        // which keeps a key of its form in the same field.
+        // which has a form instead.
         "standard-set" | "master-ball" | "said" | "sealed" => {
             let mut item = item();
-            let (blueprint, printing) = match id {
-                "standard-set" => ("bpr_seed_pokemon_card_single", "Standard Set"),
-                "sealed" => ("bpr_seed_pokemon_sealed_product", "booster-box"),
-                _ => ("bpr_seed_pokemon_card_single", "Premium Parallel Set - Master Ball"),
+            let (field, name, value) = match id {
+                "standard-set" => ("fld_seed_card_variant", "Card Variant", "Standard Set"),
+                "sealed" => ("fld_seed_sealed_product_form", "Sealed Product Form", "booster-box"),
+                _ => ("fld_seed_card_variant", "Card Variant", "Premium Parallel Set - Master Ball"),
             };
             item["slug"] = json!(id);
-            item["blueprint_id"] = json!(blueprint);
             if id == "said" {
                 item["subtitle"] = json!("Base Set Premium Parallel Set - Master Ball Rare");
             }
             item["field_values"].as_array_mut().unwrap().push(json!({
-                "fieldId": "fld_seed_card_variant", "fieldName": "Card Variant", "value": printing, "reference": null,
+                "fieldId": field, "fieldName": name, "value": value, "reference": null,
             }));
             Json(item).into_response()
         }
@@ -12511,7 +12511,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             "ord_part" => (None, "allowed"),
             _ => (None, "expired"),
         };
-        detail["reviewOutcome"] = if rest == "ord_paid" {
+        detail["reviewOutcome"] = if matches!(rest, "ord_paid" | "ord_free") {
             json!({ "status": "unavailable", "opportunity": null })
         } else {
             json!({ "status": "ready", "opportunity": {
@@ -13226,7 +13226,6 @@ async fn a_paid_sale_can_be_cancelled_until_packing_starts() {
 async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
     let pilot = Pilot::new().await;
     for (id, said) in [
-        ("ord_paid", "Review Review status is temporarily unavailable Refresh this page to try again."),
         ("ord_packed", "Review Review paused You can write it once the problem with this order is resolved."),
         ("ord_new", "Review You reviewed this order. Not public yet Open your review"),
         ("ord_part", "Review How was the buyer? Review this sale to help others. Leave a review"),
@@ -13240,6 +13239,12 @@ async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
         assert_eq!(hrefs(&html, "Leave a review"), new, "{id}: {html}");
         let written = if id == "ord_new" { vec!["/account/reviews/rev_2"] } else { vec![] };
         assert_eq!(hrefs(&html, "Open your review"), written, "{id}: {html}");
+    }
+    // Reviews that cannot be read are worth a word only once the order may have arrived.
+    let unread = "Review status is temporarily unavailable";
+    for (id, told) in [("ord_paid", false), ("ord_free", true)] {
+        let (_, _, html) = pilot.send(get(&format!("/account/sales/{id}"), Some("merchant"))).await;
+        assert_eq!(html.contains(unread), told, "{id}: {html}");
     }
 }
 
@@ -17493,15 +17498,15 @@ fn listing_create(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
             Json(json!({ "catalog_item_id": "cat_retired", "title": "Withdrawn Promo", "subtitle": null, "status": "archived", "product_schema": null }))
                 .into_response(),
         ),
-        // A card's printing, and a sealed product, which keeps a key of its form in the same field.
+        // A card with its printing, and a sealed product, which has none.
         ("GET", "/api/inventory/catalog-items/cat_2") => Some(
             Json(json!({ "catalog_item_id": "cat_2", "title": "Acidic Slime", "subtitle": "Magic 2011 #161", "status": "active",
-                "blueprint_id": "bpr_seed_magic_card_print", "card_variant": "Foil", "product_schema": null }))
+                "card_variant": "Foil", "product_schema": null }))
             .into_response(),
         ),
         ("GET", "/api/inventory/catalog-items/cat_5") => Some(
             Json(json!({ "catalog_item_id": "cat_5", "title": "Slime Box", "subtitle": "Magic 2011", "status": "active",
-                "blueprint_id": "bpr_seed_magic_sealed_product", "card_variant": "booster-box", "product_schema": null }))
+                "card_variant": null, "product_schema": null }))
             .into_response(),
         ),
         ("GET", "/api/inventory/catalog-items/cat_card") => {
@@ -31634,7 +31639,7 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
     let path = uri.path().strip_prefix(BASE)?.strip_prefix('/')?;
     let line = |id: &str, title: &str, amount: &str| json!({ "lineId": id, "itemTitle": title, "productSummary": "Near Mint", "quantity": 1, "amount": amount, "currencyCode": "USD" });
     let order = |id: &str, lines: Value, existing: Value| {
-        Json(json!({ "orderId": id, "openedByRole": "buyer", "status": "delivered", "totalAmount": "40.00", "lines": lines,
+        Json(json!({ "orderId": id, "openedByRole": "buyer", "status": "ready-for-fulfillment", "totalAmount": "40.00", "lines": lines,
             "existingOpenRequest": existing }))
         .into_response()
     };
@@ -32175,6 +32180,8 @@ async fn report_a_problem_walks_its_steps_in_the_address() {
     assert!(html.contains(r#"value="product-damaged" checked required"#) && html.contains("Product not received"), "{html}");
     assert!(!html.contains(r#"value="seller-cannot-fulfill""#), "only the buyer's flows: {html}");
     let (_, _, html) = page(SUPPORT_REVIEW).await;
+    // Ordering keeps this status until long after the order has arrived.
+    assert!(!html.contains("Ready for fulfillment"), "{html}");
     assert!(
         html.contains(r#"action="/account/support?orderId=ord_two&amp;flow=product-damaged&amp;step=review&amp;line=ln_1" enctype="multipart/form-data""#),
         "{html}"

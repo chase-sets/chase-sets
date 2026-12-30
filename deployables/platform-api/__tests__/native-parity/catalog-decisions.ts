@@ -8,13 +8,13 @@ import { item, referenceRecord, words } from "./catalog-fixtures";
 import { scope } from "./catalog-queues";
 import { sides } from "./databases";
 
-const context = {
+export const context = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
 } as unknown as EventStoreContext;
 
 /** Histories that the TypeScript wrote, on both sides alike. */
-async function told(
+export async function told(
   { databases }: Bench,
   streamId: string,
   events: readonly (readonly [eventType: string, payload: JsonObject])[],

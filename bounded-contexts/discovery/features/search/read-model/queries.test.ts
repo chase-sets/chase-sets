@@ -770,7 +770,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(sql).not.toMatch(/\[\[:|\\w|\\p\{|unaccent/);
     // The fenced derived table computes rank, base match, and the normalized title once per
     // qualifying row; the tier compares that text, and the outer query orders and pages it.
-    expect(sql).toMatch(/^SELECT \*, \(SELECT CASE .+ AS card_variant FROM \(\s*SELECT \*, CASE /);
+    expect(sql).toMatch(/^SELECT \*, \(SELECT nullif.+ AS card_variant FROM \(\s*SELECT \*, CASE /);
     expect(sql).toContain(" AS search_rank, ");
     expect(sql).toContain(" AS search_base_match, ");
     expect(sql.match(/AS search_exact_tier/g)).toHaveLength(1);

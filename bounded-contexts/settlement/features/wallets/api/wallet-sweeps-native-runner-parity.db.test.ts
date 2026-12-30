@@ -162,7 +162,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // Neither writes a projected row, and neither reads or writes a work claim. The
   // funds release asks where the support hold projection stands. The linkage
   // closer keeps its clusters and its cursor besides.
-  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,settlement_support_hold_releases,settlement_support_hold_operator_releases,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
         GRANT SELECT ON event_projection_group_revisions,event_subscription_checkpoints,event_projection_recovery_markers,event_projection_blocked_streams TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
@@ -656,7 +656,7 @@ it.skipIf(!config)(
       });
       const gone = () =>
         onBoth(
-          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,platform_policy_documents",
+          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_payment_sources,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,settlement_support_hold_releases,settlement_support_hold_operator_releases,platform_policy_documents",
         );
 
       const ts = async (job: Job, db = inc, c = otherControl) => {
@@ -857,6 +857,31 @@ it.skipIf(!config)(
         await entry("acc_t", "e_untrusted_order", { signal: false });
         await entry("acc_t", "e_case_closed", { posted: 3.2 });
         await supportHold("e_case_closed", "acc_t", false);
+        // A hold whose release is recorded beside it no longer holds the sale.
+        await entry("acc_t", "e_case_released", { posted: 3.15 });
+        await supportHold("e_case_released", "acc_t", true);
+        await insert("settlement_support_hold_releases", {
+          support_request_id: "sup_e_case_released",
+          release_reason: "support-refund-posted",
+          released_at: at(0),
+        });
+        // An operator's release ends the version of the hold they saw, and no later one.
+        for (const [name, holdVersion] of [
+          ["e_case_released_by_operator", 3],
+          ["e_case_changed_since", 4],
+        ] as const) {
+          await entry("acc_t", name, { posted: 3.12 });
+          await supportHold(name, "acc_t", true);
+          await onBoth(
+            `UPDATE settlement_support_holds SET last_stream_version = ${holdVersion} WHERE support_request_id = 'sup_${name}'`,
+          );
+          await insert("settlement_support_hold_operator_releases", {
+            support_request_id: "sup_" + name,
+            hold_stream_version: 3,
+            release_reason: "The buyer confirmed the purchase.",
+            released_at: at(0),
+          });
+        }
         await wallet("acc_unknown");
         await entry("acc_unknown", "e_no_risk_row");
         for (const [account, risk] of [
@@ -1481,9 +1506,9 @@ const RECEIPTS = [
   "d-mended=ran 1 1 1 | processed 1 | d_last expired 2.00",
   "u-holds=ran 2 2 2 | processed 2 | u_first expired 4.00; u_last expired 2.00; led_wallet_funding_clawback_dp_two 0.00; led_wallet_funding_dispute_fee_dp_two 15.00; acc_u at -15.00",
   "u-funds=ran 1 1 1 | processed 1 | u_sale 40.00; acc_u at 25.00; led_wallet_funding_clawback_dp_one 2.00; led_wallet_funding_clawback_dp_one_available 2.00",
-  "e-three-days=ran 5 5 5 | processed 5 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_read_review 40.00",
-  "e-eight-days=ran 17 17 12 | processed 17 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
-  "e-stale-rows=ran 17 17 0 | processed 17 | ",
+  "e-three-days=ran 7 7 7 | processed 7 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_case_released 40.00; e_case_released_by_operator 40.00; e_read_review 40.00",
+  "e-eight-days=ran 19 19 12 | processed 19 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
+  "e-stale-rows=ran 19 19 0 | processed 19 | ",
   "f-overdrawn=ran 3 3 3 | processed 3 | f_not_enough 10.00; f_enough 30.00; acc_f at 25.00; f_more 1.00",
   "t-refunded=ran 3 3 3 | processed 3 | t_full 47.00; t_shipping 3.00; t_rest 30.00",
   "t-stale-rows=ran 3 3 0 | processed 3 | ",

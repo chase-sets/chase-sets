@@ -1,11 +1,12 @@
 import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres/schema";
 import { parseGlobalPosition } from "@chase-sets/event-core/storage";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   areSubscribedReceiptEventsApplied,
   createCheckpointKey,
   hasProjectionAppliedEvent,
   loadSubscriptionCheckpointRecoveryState,
+  loadSubscriptionRecoveryState,
   saveSubscriptionCheckpoint,
 } from "./subscription-store";
 
@@ -83,6 +84,36 @@ describe("loadSubscriptionCheckpointRecoveryState", () => {
       recoveryRequired,
       missingZeroMarker: false,
     });
+  });
+});
+
+describe("loadSubscriptionRecoveryState", () => {
+  const load = async (checkpoint: "0" | null, marker: "0" | null, applied: boolean) => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce({
+        rows: checkpoint === null ? [] : [{ last_global_position: checkpoint, recovery_global_position: marker }],
+      })
+      .mockResolvedValueOnce({ rows: [{ recovery_global_position: marker, applied }] });
+    const state = await loadSubscriptionRecoveryState({ query } as never, "synthetic.items:source:v1");
+    return { state, reads: query.mock.calls.length };
+  };
+
+  it.each([null, "0"] as const)("recovers applied events whose marker is lost (checkpoint=%s)", async (checkpoint) => {
+    await expect(load(checkpoint, null, true)).resolves.toEqual({
+      state: { checkpoint, recoveryRequired: true, missingZeroMarker: false },
+      reads: 2,
+    });
+    await expect(load(checkpoint, null, false)).resolves.toEqual({
+      state: { checkpoint, recoveryRequired: false, missingZeroMarker: true },
+      reads: 2,
+    });
+  });
+
+  it("keeps applied events whose marker survived, and reads the ledger only when the first read cannot decide", async () => {
+    const kept = { recoveryRequired: false, missingZeroMarker: false };
+    await expect(load(null, "0", true)).resolves.toEqual({ state: { checkpoint: null, ...kept }, reads: 2 });
+    await expect(load("0", "0", true)).resolves.toEqual({ state: { checkpoint: "0", ...kept }, reads: 1 });
   });
 });
 

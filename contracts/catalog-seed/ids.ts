@@ -271,12 +271,3 @@ export const catalogSeedIds = {
     lorcanaTheFirstChapterBoosterBox: "cat_seed_lorcana_the_first_chapter_booster_box" as SeedCatalogItemId,
   },
 } as const;
-
-/** The Blueprints for one card, whose Card Variant says which printing it is. A sealed product's says something else. */
-export const singleCardBlueprintIds: readonly SeedBlueprintId[] = [
-  catalogSeedIds.blueprints.pokemonCardSingle,
-  catalogSeedIds.blueprints.magicCardPrint,
-  catalogSeedIds.blueprints.onePieceCardPrint,
-  catalogSeedIds.blueprints.lorcanaCardPrint,
-  catalogSeedIds.blueprints.yugiohCardPrint,
-];

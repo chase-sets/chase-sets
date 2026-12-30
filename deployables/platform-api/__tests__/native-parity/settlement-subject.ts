@@ -8,7 +8,8 @@ export const settlement: Subject = {
   grants: {
     settlement: [
       `SELECT ON settlement_wallet_pages, settlement_ledger_entry_pages, settlement_wallet_adjustment_pages,
-        settlement_wallet_spend_holds, settlement_support_holds`,
+        settlement_wallet_spend_holds, settlement_support_holds, settlement_support_hold_releases,
+        settlement_support_hold_operator_releases`,
       `SELECT ON settlement_payout_pages, settlement_payout_readiness_pages, settlement_provider_idempotency_keys,
         settlement_provider_operations, settlement_reconciliation_runs, settlement_payout_reconciliation_jobs`,
       "SELECT ON platform_policy_documents, event_store_events",
