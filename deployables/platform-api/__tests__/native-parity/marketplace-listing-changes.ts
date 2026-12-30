@@ -113,6 +113,7 @@ export async function listingCallers(bench: Bench) {
 /** Nothing is stored for what cannot be, and what is wrong first is told first. */
 export async function listingRefusals(bench: Bench) {
   const { compare, at } = bench;
+  await catalogTold(bench);
   const one = await listed(bench, [onSale]);
   const gone = await listed(bench, [withdrawn]);
   const draft = await listed(bench);
@@ -326,7 +327,7 @@ export async function numbersGiven(bench: Bench) {
   ] as const)
     await refused(bench, `the number of ${name}`, no, give(await listed(bench, told, change), "12345678"));
   // A rule for some cards alone, while nobody knows whether this is one of them.
-  const only = { ...(rule.selector as Row), options: [], categoryIds: [id("ctg", 1)] };
+  const only = { ...(rule.selector as Row), categoryIds: [id("ctg", 1)] };
   await catalogTold(bench);
   await inForce(
     bench,

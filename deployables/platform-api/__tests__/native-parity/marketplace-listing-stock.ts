@@ -417,6 +417,7 @@ export async function stockUntold(bench: Bench) {
       const by = (name: string) => `${name}, ${why[0]}, ${here}`;
       const one = await stocked(bench, 5);
       const [many, ask] = [await sold(), go(one)];
+      await bench.sync();
       await whileUntold(bench, why, async () => {
         await storing(bench, by("one that goes on sale"), 0, async () => {
           for (const door of [here, there])
