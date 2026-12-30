@@ -37,7 +37,7 @@
     "src/public.rs": "93646d522c785b7944f7cbc940a50f8701ee772a43032bb63dcbe66979d18793",
     "src/reviews.rs": "5459969c3102dc514ccf0d8b04d89e82c2ab4f03cdb302739ab0d9041f05b1af",
     "src/routes.rs": "08a1de739ee331022b15e0ca2482556019437a58274da2c64f8469c1ec11b87f",
-    "src/streams.rs": "36aff93b85b9f76efedc41881cf869344e3d78f35d77051acf6fb66e6fc22ac1",
+    "src/streams.rs": "65660310e3bec99cee0a76b890dc3e85a0269dcc72c357683994a022fef8c934",
     "src/supply.rs": "477c3012fc5df53204cf6da5699752931b2561bff9cb9fcd02435c0149a93e78",
     "src/targets.rs": "6fd506066d574ad5f5229f9b99be7c25449bc2b3c7c9fdf5598be4958d13d5c0",
     "src/unlisted.rs": "e6a800f9fcbe2f07b0fce5ee1517141eedf61d3b22df036b77fb105d8415cfb6"
