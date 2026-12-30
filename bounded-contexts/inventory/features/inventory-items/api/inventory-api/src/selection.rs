@@ -4,7 +4,7 @@
 use chase_sets_product_selection::{
     Chosen, Part, allowed, applies, clauses, entry, label, list, ordered, part, said,
 };
-pub use chase_sets_product_selection::{Misshapen, Read, is_truthy, product};
+pub use chase_sets_product_selection::{Misshapen, Product, Read, is_truthy, product};
 use chase_sets_projection_runner::js;
 use serde_json::{Map, Value};
 
