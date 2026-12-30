@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Rewrites the test duration hints from one finished merge-group run that tested every workspace:
+// Rewrites the test duration hints of every script (test, test:unit, test:db) that one finished merge-group run
+// ran in all its workspaces:
 //   node scripts/refresh-workspace-test-duration-hints.mjs <Platform PR run id>
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -24,15 +25,28 @@ export function refreshDurationHints(registry, summaries) {
     }
     durations.set(key, task.actualDurationMs);
   }
+  // Each script is scheduled on its own, so refresh every script whose suites all ran and leave the others alone.
+  const missing = registry.entries.filter((entry) => !durations.has(`${entry.workspace} ${entry.script}`));
+  const kept = new Set(missing.map((entry) => entry.script));
+  const scripts = [...new Set(registry.entries.map((entry) => entry.script))];
+  if (scripts.every((script) => kept.has(script))) {
+    const [{ workspace, script }] = missing;
+    throw new Error(`The run has no result for ${workspace} ${script}. Use a run that tested every workspace.`);
+  }
+  const measured = [...durations].map(([key, durationMs]) => {
+    const [workspace, script] = key.split(" ");
+    return { workspace, script, estimatedDurationSeconds: Math.max(1, Math.ceil(durationMs / 1000)) };
+  });
   return {
     ...registry,
-    entries: registry.entries.map((entry) => {
-      const key = `${entry.workspace} ${entry.script}`;
-      if (!durations.has(key)) {
-        throw new Error(`The run has no result for ${key}. Use a run that tested every workspace.`);
-      }
-      return { ...entry, estimatedDurationSeconds: Math.max(1, Math.ceil(durations.get(key) / 1000)) };
-    }),
+    // Taking the entries from the run also gives a suite added since the last refresh its first hint.
+    entries: scripts.flatMap((script) =>
+      kept.has(script)
+        ? registry.entries.filter((entry) => entry.script === script)
+        : measured
+            .filter((entry) => entry.script === script)
+            .sort((left, right) => (left.workspace < right.workspace ? -1 : 1)),
+    ),
   };
 }
 
