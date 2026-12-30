@@ -262,6 +262,34 @@ impl Policy {
         hash(&self.hashed())
     }
 
+    /// `catalogFactsPending` of `evaluateListingEvidencePolicy`: whether a rule that does not match would under
+    /// another Blueprint and other Categories, for an item whose Catalog facts have not all arrived. `None` where
+    /// the incumbent throws: a rule reads options the listing never recorded.
+    pub fn awaits(&self, facts: &Facts<'_>) -> Option<bool> {
+        let price = cents(facts.price);
+        for Rule { selector, .. } in &self.rules {
+            if selector.names(facts) && facts.options.is_some() {
+                // What else keeps it from matching would still.
+                continue;
+            }
+            let open = Selector {
+                blueprint_ids: Vec::new(),
+                category_ids: Vec::new(),
+                ..selector.clone()
+            };
+            if !open.names(facts) {
+                continue;
+            }
+            if facts.options.is_none() && !open.options.is_empty() {
+                return None;
+            }
+            if !selector.names(facts) && price.is_some_and(|price| open.matches(facts, price)) {
+                return Some(true);
+            }
+        }
+        Some(false)
+    }
+
     /// `resolveListingEvidenceRequirements`: what the rules that match ask for
     /// together, at `now`. `None` where the incumbent throws: a rule reads
     /// options the listing never recorded.
