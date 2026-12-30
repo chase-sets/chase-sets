@@ -1,0 +1,267 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPolicyCache } from "@chase-sets/platform-policy/cache";
+import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
+import { module as marketplaceModule } from "../../../index";
+import { createListingEvidencePolicyRuntime, type ListingEvidencePolicyRuntime } from "../api/runtime";
+import { LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, marketplaceListingEvidencePolicy } from "../domain/policy";
+
+const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
+if (!adminDatabaseUrl && process.env.CI) {
+  throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
+}
+const describeDb = adminDatabaseUrl ? describe : describe.skip;
+
+const context = {
+  tenantId: "tnt_test" as never,
+  audit: { performedByUserId: "usr_admin" as never, forAccountId: "acc_admin" as never },
+};
+const nowIso = "2026-12-15T00:00:00.000Z";
+const startsAt = "2026-12-20T00:00:00.000Z";
+const rules = LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules.map((rule) => ({
+  ...rule,
+  selector: { ...rule.selector, options: [] },
+  outcome: { ...rule.outcome, certificateNumber: undefined },
+})) as never;
+
+type Row = Readonly<{
+  document_id: string;
+  name: string;
+  status: string;
+  lifecycle: string;
+  effective_from: Date;
+  effective_until: Date | null;
+}>;
+
+describeDb("Listing Evidence Policy drafts on a real database", () => {
+  let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
+  let policies: PolicyRuntime;
+  let runtime: ListingEvidencePolicyRuntime;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(adminDatabaseUrl!, ["marketplace"], "listing_evidence_activation");
+    await ensureMultiContextTestDatabases(adminDatabaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+    ({ policies, runtime } = staffMember());
+  });
+  afterAll(async () => {
+    if (pools) await closeMultiContextTestPools(pools);
+  });
+
+  const db = () => pools.marketplace;
+  const store = () => createPostgresEventStore({ pool: db() });
+  const events = () => store().readAll({ limit: 100 });
+
+  /** One API process: its own policy cache, which here never outlives a read. */
+  function staffMember() {
+    const now = () => new Date(nowIso);
+    let tick = 0;
+    const own = createPolicyRuntime({
+      eventStore: store(),
+      db: db(),
+      now,
+      cache: createPolicyCache({ now: () => (tick += 10_000) }),
+      commitSourceContextName: "marketplace",
+    });
+    return { policies: own, runtime: createListingEvidencePolicyRuntime({ db: db(), policies: own, now }) };
+  }
+
+  async function project() {
+    for (const event of await events())
+      await policies.projectors[0]!.handlers[event.eventType]?.(toTransportEvent(event));
+  }
+  async function rows() {
+    const result = await db().query<Row>(
+      `SELECT document_id, value->>'policyName' AS name, status, value->>'lifecycle' AS lifecycle,
+              effective_from, effective_until
+         FROM platform_policy_documents ORDER BY created_at, document_id`,
+    );
+    return new Map(result.rows.map((row) => [row.document_id, row]));
+  }
+  async function policyInForce(effectiveUntil: string | null = null) {
+    const { documentId } = await policies.createPolicyDocument(
+      marketplaceListingEvidencePolicy,
+      {
+        value: { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, policyName: "In force", lifecycle: "active" },
+        status: "active",
+        effectiveFrom: "2026-01-01T00:00:00.000Z",
+        effectiveUntil,
+        actorUserId: "usr_admin",
+      },
+      context,
+    );
+    await project();
+    return documentId;
+  }
+  async function validatedDraft(policyName: string) {
+    const { documentId } = await runtime.createDraft({ policyName, rules, actorUserId: "usr_admin" }, context);
+    await project();
+    const validation = await runtime.validateDraft(documentId, "usr_admin", context);
+    expect(validation.valid).toBe(true);
+    await project();
+    return { documentId, hash: validation.impactPreview.previewHash };
+  }
+  const activate = (
+    draft: Readonly<{ documentId: string; hash: string }>,
+    effectiveFrom = startsAt,
+    by: ListingEvidencePolicyRuntime = runtime,
+  ) =>
+    by.activateDraft(
+      draft.documentId,
+      { effectiveFrom, effectiveUntil: null, impactAcknowledgmentHash: draft.hash, actorUserId: "usr_admin" },
+      context,
+    );
+
+  it("validates and rejects a draft", async () => {
+    const draft = await validatedDraft("Checked");
+    expect((await rows()).get(draft.documentId)).toMatchObject({ status: "inactive", lifecycle: "validated" });
+
+    await runtime.rejectDraft(draft.documentId, "usr_admin", context);
+    await project();
+    expect((await rows()).get(draft.documentId)).toMatchObject({ status: "inactive", lifecycle: "rejected" });
+  });
+
+  it("replaces the policy in force in one write", async () => {
+    const old = await policyInForce();
+    const draft = await validatedDraft("New");
+    const before = (await events()).length;
+
+    const activated = await activate(draft);
+
+    expect(activated).toMatchObject({ version: 1, scheduled: true });
+    expect(await events()).toHaveLength(before + 3);
+    await project();
+    const stored = await rows();
+    expect(stored.get(old)).toMatchObject({ status: "active", effective_until: new Date(startsAt) });
+    expect(stored.get(activated.policyId)).toMatchObject({
+      name: "New",
+      status: "active",
+      lifecycle: "active",
+      effective_from: new Date(startsAt),
+      effective_until: null,
+    });
+    expect(stored.get(draft.documentId)).toMatchObject({ status: "inactive", lifecycle: "superseded" });
+    await expect(
+      policies.resolvePolicy(marketplaceListingEvidencePolicy, { at: "2026-12-19T23:59:59.999Z" }),
+    ).resolves.toMatchObject({ documentId: old });
+    await expect(policies.resolvePolicy(marketplaceListingEvidencePolicy, { at: startsAt })).resolves.toMatchObject({
+      documentId: activated.policyId,
+    });
+  });
+
+  it("puts a first policy in force when none is", async () => {
+    const draft = await validatedDraft("First");
+    const activated = await activate(draft, nowIso);
+    await project();
+    await expect(policies.resolvePolicy(marketplaceListingEvidencePolicy)).resolves.toMatchObject({
+      documentId: activated.policyId,
+    });
+  });
+
+  it("stores nothing when another policy covers the time, or the start is not after the policy in force's", async () => {
+    await policyInForce("2027-01-01T00:00:00.000Z");
+    const later = await validatedDraft("Later");
+    await policies.createPolicyDocument(
+      marketplaceListingEvidencePolicy,
+      {
+        value: { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" },
+        status: "active",
+        effectiveFrom: "2027-01-01T00:00:00.000Z",
+        effectiveUntil: null,
+        actorUserId: "usr_admin",
+      },
+      context,
+    );
+    await project();
+    const before = await events();
+
+    await expect(activate(later)).rejects.toThrow("already covers policy");
+    await expect(activate(later, "2025-12-31T00:00:00.000Z")).rejects.toThrow("must start after");
+    expect(await events()).toEqual(before);
+  });
+
+  it.each(["before", "after"])(
+    "refuses a repeated activation %s the first one is shown, and stores nothing",
+    async (when) => {
+      await policyInForce();
+      const draft = await validatedDraft("Once");
+      await activate(draft);
+      if (when === "after") await project();
+      const before = await events();
+
+      await expect(activate(draft)).rejects.toThrow("already been activated");
+      expect(await events()).toEqual(before);
+    },
+  );
+
+  it.each([
+    ["with a policy in force", true],
+    ["with none in force", false],
+  ])("lets one of two people activating at once through, %s", async (_label, inForce) => {
+    if (inForce) await policyInForce();
+    const drafts = [await validatedDraft("One"), await validatedDraft("Two")];
+    const before = (await events()).length;
+
+    const outcomes = await Promise.allSettled(drafts.map((draft) => activate(draft, startsAt, staffMember().runtime)));
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = outcomes.find((outcome) => outcome.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason.message).toContain("changed a moment ago");
+    expect(await events()).toHaveLength(before + (inForce ? 3 : 2));
+
+    // The read model has not moved yet: the other person's second try must not get past what it cannot see.
+    const other = drafts[outcomes.indexOf(refused)]!;
+    await expect(activate(other)).rejects.toThrow("changed a moment ago");
+    await project();
+    await expect(activate(other)).rejects.toThrow("already covers policy");
+    expect(await events()).toHaveLength(before + (inForce ? 3 : 2));
+  });
+
+  it("replaces a policy an earlier release ended without a successor", async () => {
+    const old = await policyInForce(startsAt);
+    const draft = await validatedDraft("Successor");
+
+    const activated = await activate(draft);
+    await project();
+
+    const stored = await rows();
+    expect(stored.get(old)).toMatchObject({ effective_until: new Date(startsAt) });
+    expect(stored.get(activated.policyId)).toMatchObject({ status: "active", effective_from: new Date(startsAt) });
+    expect(stored.get(draft.documentId)).toMatchObject({ lifecycle: "superseded" });
+  });
+
+  it("rejects a draft an earlier release activated without marking it", async () => {
+    await policyInForce(startsAt);
+    const draft = await validatedDraft("Unmarked");
+    await policies.createPolicyDocument(
+      marketplaceListingEvidencePolicy,
+      {
+        value: { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" },
+        status: "active",
+        effectiveFrom: startsAt,
+        effectiveUntil: null,
+        actorUserId: "usr_admin",
+      },
+      context,
+    );
+    await project();
+
+    await expect(activate(draft)).rejects.toThrow("already covers policy");
+    await runtime.rejectDraft(draft.documentId, "usr_admin", context);
+    await project();
+    expect((await rows()).get(draft.documentId)).toMatchObject({ lifecycle: "rejected" });
+  });
+});

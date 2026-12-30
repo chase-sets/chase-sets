@@ -1,10 +1,11 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
-import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   buildPackagePlan,
@@ -23,7 +24,12 @@ import {
   type PostagePolicyState,
 } from "../domain/domain";
 import { buildPostagePolicyProjectionHandlers } from "../read-model/projection";
-import { getActivePostagePolicy, getPostagePolicy, listPostagePolicies } from "../read-model/queries";
+import {
+  getActivePostagePolicy,
+  getPostagePolicy,
+  listPostagePolicies,
+  listUnretiredPostagePolicyIds,
+} from "../read-model/queries";
 import type { PostagePolicyPreviewRequest } from "./contracts";
 
 type PostagePolicyRuntimeDeps = Readonly<{
@@ -74,14 +80,77 @@ export async function getActivePolicy(db: PgQueryable, effectiveAt?: string) {
   return (await getActivePostagePolicy(db, effectiveAt))?.payload ?? defaultPostagePolicy;
 }
 
+function postagePolicyStreamId(policyId: string) {
+  return `ordering.postage-policy-${policyId}`;
+}
+
+function inForce(policy: PostagePolicyState, now: number) {
+  return (
+    policy.status === "active" &&
+    policy.effectiveFrom !== null &&
+    Date.parse(policy.effectiveFrom) <= now &&
+    (policy.effectiveUntil === null || Date.parse(policy.effectiveUntil) > now)
+  );
+}
+
+function isConcurrencyConflict(error: unknown) {
+  return !!error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict";
+}
+
 export function createPostagePolicyRuntime(deps: PostagePolicyRuntimeDeps): PostagePolicyServices {
-  const { commandHandler } = createAggregateCommandHandler({
+  const codec = createPassthroughDomainEventCodec<PostagePolicyEvent>();
+  const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<PostagePolicyEvent>(),
+    codec,
     initialState: () => initialPostagePolicyState,
     evolve: evolvePostagePolicy,
     decide: decidePostagePolicy,
   });
+
+  /**
+   * Activates a policy and retires the ones in force in one append. What is in force is read from the policies' own
+   * events, because the table can still lag behind an activation. Every other policy that is not retired must still
+   * be at the version read here, so of two activations at once the later one sees and retires the earlier.
+   */
+  async function activateOnce(
+    policyId: string,
+    params: Parameters<PostagePolicyServices["activatePolicy"]>[1],
+    context: EventStoreContext,
+  ) {
+    const appendToStreams = deps.eventStore.appendToStreams;
+    if (!appendToStreams) throw new Error("Atomic postage policy writes are unavailable.");
+    const now = Date.now();
+    const load = async (id: string) => ({ id, ...(await repository.load(postagePolicyStreamId(id))) });
+    const others = (await listUnretiredPostagePolicyIds(deps.db)).filter((id) => id !== policyId);
+    const [target, ...rest] = await Promise.all([policyId, ...others].map(load));
+    const input = (
+      policy: Awaited<ReturnType<typeof load>>,
+      command: PostagePolicyCommand | null,
+    ): AppendToStreamInput => ({
+      streamId: postagePolicyStreamId(policy.id),
+      expectedVersion: policy.version,
+      context,
+      events: command ? decidePostagePolicy(policy.state, command).map(codec.encode) : [],
+    });
+    const inputs = [
+      input(target!, { type: "ActivatePostagePolicy", ...params }),
+      ...rest.map((policy) =>
+        input(
+          policy,
+          inForce(policy.state, now)
+            ? {
+                type: "RetirePostagePolicy",
+                retiredByUserId: params.activatedByUserId,
+                retirementReason: `Replaced by postage policy ${policyId}.`,
+              }
+            : null,
+        ),
+      ),
+    ].sort((left, right) => (left.streamId < right.streamId ? -1 : 1));
+    const results = await appendToStreams(inputs);
+    recordCommittedEvents(results.flatMap((result) => result.storedEvents));
+    return { policyId, version: target!.version + 1 };
+  }
 
   return {
     commandHandler,
@@ -110,27 +179,13 @@ export function createPostagePolicyRuntime(deps: PostagePolicyRuntimeDeps): Post
       return { policyId, version: result.version };
     },
     async activatePolicy(policyId, params, context) {
-      const currentActive = await getActivePostagePolicy(deps.db);
-      const result = await commandHandler({
-        streamId: `ordering.postage-policy-${policyId}`,
-        command: {
-          type: "ActivatePostagePolicy",
-          ...params,
-        },
-        context,
-      });
-      if (currentActive && currentActive.policy_id !== policyId) {
-        await commandHandler({
-          streamId: `ordering.postage-policy-${currentActive.policy_id}`,
-          command: {
-            type: "RetirePostagePolicy",
-            retiredByUserId: params.activatedByUserId,
-            retirementReason: `Replaced by postage policy ${policyId}.`,
-          },
-          context,
-        });
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await activateOnce(policyId, params, context);
+        } catch (error) {
+          if (!isConcurrencyConflict(error) || attempt === 5) throw error;
+        }
       }
-      return { policyId, version: result.version };
     },
     async retirePolicy(policyId, params, context) {
       const result = await commandHandler({
