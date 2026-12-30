@@ -496,6 +496,8 @@ pub enum Command {
     SetField(String, Value),
     /// With the Fields that an item in use has to have a value for.
     ClearField(String, Option<Vec<String>>),
+    AddCategory(String),
+    TakeCategory(String),
     SetTags(Vec<String>),
     SetImages(Vec<String>),
     SetFallback(Fallback),
@@ -545,6 +547,20 @@ impl Command {
             Self::ClearField(id, required) => {
                 now.can_lose(&id, required.as_deref())?;
                 (FIELD_CLEARED, json!({ "fieldId": id }))
+            }
+            Self::AddCategory(id) => {
+                must(
+                    !now.category_ids.contains(&id),
+                    "Item already belongs to that category.",
+                )?;
+                (CATEGORY_ASSIGNED, json!({ "categoryId": id }))
+            }
+            Self::TakeCategory(id) => {
+                must(
+                    now.category_ids.contains(&id),
+                    "Item does not belong to that category.",
+                )?;
+                (CATEGORY_REMOVED, json!({ "categoryId": id }))
             }
             Self::SetTags(tags) => {
                 let tags = tags.iter().map(|tag| js::trim(tag).to_owned());
@@ -698,6 +714,8 @@ mod tests {
         vec![
             Command::SetField("fld_1".into(), json!(1)),
             Command::ClearField("fld_1".into(), None),
+            Command::AddCategory("ctg_1".into()),
+            Command::TakeCategory("ctg_1".into()),
             Command::SetTags(vec![]),
             Command::SetImages(vec![]),
             fallback(json!({})),
@@ -865,6 +883,28 @@ mod tests {
         assert_eq!(
             life.refuses(clear(None)),
             "The item does not contain that field value."
+        );
+    }
+
+    #[test]
+    fn an_item_is_put_in_a_category_once_and_taken_out_once() {
+        let (add, take) = (
+            |id: &str| Command::AddCategory(id.into()),
+            |id: &str| Command::TakeCategory(id.into()),
+        );
+        let mut life = drafted();
+        for id in ["ctg_b", "ctg_a"] {
+            assert_eq!(life.does(add(id)), json!({ "categoryId": id }));
+        }
+        assert_eq!(
+            life.refuses(add("ctg_a")),
+            "Item already belongs to that category."
+        );
+        life.does(take("ctg_b"));
+        assert_eq!(life.told()["categoryIds"], json!(["ctg_a"]));
+        assert_eq!(
+            life.refuses(take("ctg_b")),
+            "Item does not belong to that category."
         );
     }
 

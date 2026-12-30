@@ -3,6 +3,7 @@ use super::{
     reading::{STORE, STORED},
     *,
 };
+use crate::cadence::CADENCES;
 
 const JOBS: &str = include_str!("../../../../../../support/runtime-support/worker-jobs.ts");
 const CADENCE: &str = include_str!("../../../provider-refresh-cadence.ts");

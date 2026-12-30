@@ -620,6 +620,55 @@ export async function streams(bench: Bench) {
   await uncounted(bench, [watched]);
 }
 
+/** When providers are read, which an operator can stop for one of them. */
+export async function schedule(bench: Bench) {
+  const { compare, at, databases } = bench;
+  const all = "/provider-scope-discovery/refresh-schedule";
+  const table = "catalog_provider_refresh_schedule";
+  const listed = (name: string) => compare.same(`schedule: ${name}`, 200, at(all, admin));
+  const set = (name: string, status: number, path: string, body?: unknown, door: "front" | "back" = "front") =>
+    compare.same(`schedule: ${name}`, status, at(`${all}/${path}`, admin, { method: "POST", body }), { door });
+  await onBoth(bench, `DELETE FROM ${table}`);
+  await set("a provider that is paused before anyone looked", 200, "tcgdex/pause", { reason: "  Too many\n" });
+  await listed("one that is paused");
+  // What the code says comes back. What an operator or a run said stays, and so does what is known of others.
+  await onBoth(bench, `UPDATE ${table} SET schedule_enabled = false, manual_only = true, interval_ms = 5`);
+  await addTo(bench, table, [
+    { provider_key: "another", schedule_enabled: false, interval_ms: 9_000_000_000, next_run_at: ago(1) },
+  ]);
+  await onBoth(
+    bench,
+    `UPDATE ${table} SET last_run_started_at = $1, last_run_completed_at = $2, last_run_status = 'failed',
+      last_run_observation_count = 7, last_run_error = $3, last_run_triggered_by = 'schedule'
+      WHERE provider_key = 'mtgjson'`,
+    [ago(3), ago(2), words],
+  );
+  await listed("what a run left");
+  await set("paused again without a reason", 200, "%20TCGdex%20/pause", {}, "back");
+  for (const body of ["", "{", "null", "[]", '"a"', { reason: 7 }, { reason: null }, { reason: " " }, { more: 1 }])
+    await set(`the body ${JSON.stringify(body)}`, 200, "scryfall/pause", body);
+  await set("a reason of many words", 200, "another/pause", { reason: "long ".repeat(500), actor: "nobody" });
+  await set("one that goes on", 200, "tcgdex/resume");
+  await set("one that goes on with a body cut short", 200, "MTGJSON/resume", "{");
+  await set("one that goes on already", 200, "tcgdex/resume", { reason: "a" }, "back");
+  for (const name of ["nothing", "%20", "tcg%2Fdex", "%C3%89", "%25"])
+    for (const step of ["pause", "resume"]) await set(`${name}, ${step}`, 404, `${name}/${step}`);
+  await listed("in the end");
+  // One request holds no more than one connection.
+  await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });
+  await listed("with one connection");
+  await set("a pause with one connection", 200, "scryfall/pause", { reason: "a" });
+  await set("one that goes on with one connection", 200, "scryfall/resume");
+  await bench.restart();
+  const of = (side: (typeof sides)[number]) => databases.on(side, "catalog");
+  const rows = await compare.rows(
+    "schedules",
+    of,
+    `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY provider_key`,
+  );
+  compare.note("schedules", rows > 1 ? null : `are ${rows}`);
+}
+
 /** What an operator's own changes of many have come to. */
 export async function jobs(bench: Bench) {
   const { compare, at } = bench;

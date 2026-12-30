@@ -5,6 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
+catalog-observation-bulk-review-status = { path = "../../../features/source-observations/read-model/bulk-review-status-native" }
+catalog-source-observation-list = { path = "../../../features/source-observations/read-model/source-observation-list-native" }
 chase-sets-api-mounts = { path = "../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-catalog-admin-item-runner = { path = "../../../features/catalog-items/read-model/admin-catalog-item-runner" }
 chase-sets-catalog-authoring-jobs-runner = { path = "../bulk-authoring-jobs-runner", features = ["native-postgres"] }
@@ -13,6 +15,7 @@ chase-sets-catalog-product-selection = { path = "../../request-support/product-s
 chase-sets-catalog-provider-scope-refresh-runner = { path = "../../../features/provider-scope-discovery/api/provider-scope-refresh-runner" }
 chase-sets-catalog-set-keys = { path = "../../../features/reference-data/api/set-keys-native" }
 chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-platform-runtime = { path = "../../../../../infrastructure/platform-runtime/native" }
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 http = "1"
 # localeCompare in the API's default locale, as Identity's user runner pins it.

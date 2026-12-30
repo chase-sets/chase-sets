@@ -29,7 +29,7 @@ export async function told(
 }
 
 /** What native refuses with 400, and TypeScript fails over with 500. */
-async function unreadable({ compare, at }: Bench, name: string, path: string, body: unknown) {
+export async function unreadable({ compare, at }: Bench, name: string, path: string, body: unknown) {
   const ask = at(path, "platform admin", { method: "POST", body });
   await compare.alone(name, "typescript", ask, "front", 500);
   await compare.alone(name, "native", ask, "front", 400);

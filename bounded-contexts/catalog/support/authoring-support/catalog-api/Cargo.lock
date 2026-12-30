@@ -74,6 +74,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-observation-bulk-review-status"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "catalog-source-observation-list"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "cc"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -161,6 +176,8 @@ dependencies = [
 name = "chase-sets-catalog-api"
 version = "0.1.0"
 dependencies = [
+ "catalog-observation-bulk-review-status",
+ "catalog-source-observation-list",
  "chase-sets-api-mounts",
  "chase-sets-catalog-admin-item-runner",
  "chase-sets-catalog-authoring-jobs-runner",
@@ -169,6 +186,7 @@ dependencies = [
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",

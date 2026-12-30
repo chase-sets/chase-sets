@@ -3,11 +3,13 @@
 
 use crate::{
     Refused, Stop,
-    bulk::selected,
+    bulk::{distinct, selected},
     command::{Commands, conflict},
     item::Item,
     items::{TABLE, previewed},
-    must, sent,
+    must,
+    queue::{Done, Work},
+    sent,
     table::{Row, iso_utc},
 };
 use chase_sets_api_mounts::{
@@ -101,6 +103,21 @@ pub async fn preview(db: &Pool, sent: &Value) -> Result<Value, Stop> {
         publication::candidate(id, found.map(|found| (&found.row, &found.readiness)))
     });
     Ok(previewed(mode, &ids, candidates.collect()))
+}
+
+/// The publication of many items, which are named one by one.
+pub fn confirmed(sent: &Value) -> Result<Work, Refused> {
+    let ids = sent.get("itemIds").and_then(Value::as_array).into_iter();
+    let ids = ids.flatten().filter_map(Value::as_str).map(str::to_owned);
+    let ids: Vec<String> = ids.collect();
+    let ids: Vec<String> = distinct(&ids).into_iter().map(str::to_owned).collect();
+    must(!ids.is_empty(), PUBLISH_NONE)?;
+    Ok(Work {
+        kind: "catalog.authoring.items.publish".into(),
+        action: "publish".into(),
+        ids,
+        done: Done::Each,
+    })
 }
 
 fn unread(_: Error) -> Failed {
@@ -271,6 +288,24 @@ mod tests {
             ),
         ] {
             assert_eq!(wanted.is(3), Err(conflict(told)));
+        }
+    }
+
+    #[test]
+    fn items_are_named_to_be_published() {
+        let work = confirmed(&json!({ "itemIds": [" cat_1", 7, "", "cat_2", "cat_1"] })).unwrap();
+        assert_eq!(work.ids, ["cat_1", "cat_2"]);
+        for none in [
+            json!(null),
+            json!({}),
+            json!({ "itemIds": "cat_1" }),
+            json!({ "itemIds": [" "], "selection": { "ids": ["cat_1"] } }),
+        ] {
+            assert_eq!(
+                confirmed(&none),
+                Err(Refused(PUBLISH_NONE.into())),
+                "{none}"
+            );
         }
     }
 
