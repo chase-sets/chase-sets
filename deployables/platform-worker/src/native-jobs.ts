@@ -1036,7 +1036,7 @@ export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
   return "readsPrepaidSetting" in NATIVE_JOBS[name];
 }
 
-/** Whether this job works by whether sellers may ask for custom labels on their eBay listings. */
+/** Which setting for sellers' eBay listings this job works by: whether they may ask for labels, or for a stock list. */
 export function nativeJobEbayListingSetting(name: NativeJobName) {
   const job = NATIVE_JOBS[name];
   return "ebayListingSetting" in job ? job.ebayListingSetting : undefined;

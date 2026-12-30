@@ -85,6 +85,6 @@ The control plane role needs SELECT, INSERT, UPDATE and DELETE on `platform_cont
 `platform_scheduled_runners`.
 
 Before the cutover, confirm that the worker's pods reach eBay directly, and that the host has
-the application, keyring and environment the TypeScript worker has. Runs that are due for an
-active Connection of the other eBay environment make the worker start an empty pass every
-second, so look for such rows in `channels_ebay_stock_runs` first.
+the application, keyring and environment the TypeScript worker has. A run that is due makes the
+worker start an empty pass every second when its Connection is of the other eBay environment, or
+when the worker has no eBay application. Look for such rows in `channels_ebay_stock_runs` first.

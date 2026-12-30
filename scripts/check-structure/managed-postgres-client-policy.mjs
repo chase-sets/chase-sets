@@ -365,7 +365,7 @@ const categoryHost = {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "f0c7328b53ee2c171d388ecb3bf5de8b7a8272663f419a26b43eec933b00f56b",
     "src/bin/discovery-projections.rs": "434ebf19ff5e986a3071aa5da00b93d583224a8234becdcf88aea1d8eaf5bb45",
-    "src/projections/config.rs": "53e5e408657f007615bbf34bb91318b014385ae5808ccda8ce6304a502d344f5",
+    "src/projections/config.rs": "445c1cc5605e09260c25886b66b80798ab65132eb273655984d078b324059726",
     // Which groups and checkpoints the idle check reads in each context.
     "src/projections/idle.rs": "9bdcccb9cf34b4a9598cf40356795f0b2b3297eecfeba2e9ecc93aa51883271c",
     // The socket through which the worker hands the host its groups' schedule.

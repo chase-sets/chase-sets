@@ -191,7 +191,8 @@ pub struct Config {
     /// The eBay application and the keyring of the jobs that work with sellers' eBay
     /// accounts, as far as the worker has them: present exactly with one of them.
     pub ebay: Option<Custody>,
-    /// Whether sellers may ask for custom labels: present exactly with the job that sends them.
+    /// Whether sellers may ask for what each of these jobs does with their eBay listings, custom
+    /// labels or a list to choose stock from: each present exactly with its job.
     pub on_request: [Option<bool>; jobs::ON_REQUEST.len()],
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
