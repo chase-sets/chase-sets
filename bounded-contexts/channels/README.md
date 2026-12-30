@@ -552,9 +552,9 @@ lines, sale links with their listing looks, order attention and new-listing requ
 and queued outbound work fails as `connection-disconnected`. In the same transaction the closure
 deletes the seller's setup and listing checks and empties the seller identity,
 also for connections that were already disconnected. The custom labels a seller
-asked for and the lists of graded cards they could add go with the next clean-up of
-`channels.ebay-listing-labels` and `channels.ebay-listing-stock`, about ten minutes
-later. Workers write only against a current binding or a lease they still
+asked for, the lists of graded cards they could add and the requests for photos go with the next clean-up of
+`channels.ebay-listing-labels`, `channels.ebay-listing-stock` and
+`channels.ebay-listing-photos`, about ten minutes later. Workers write only against a current binding or a lease they still
 hold, so late work changes nothing.
 
 Any eBay disconnect, by the seller or by closure, also forgets orders that are not

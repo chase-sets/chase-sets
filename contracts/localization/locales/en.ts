@@ -8743,6 +8743,7 @@ export const englishTranslations = {
   "marketplace.features.listingEvidencePolicy.ui.validate": "Validate",
   "marketplace.features.listingEvidencePolicy.ui.version": "Version",
   "marketplace.features.listingEvidencePolicy.ui.view.condition": "Condition view",
+  "marketplace.features.listingEvidencePolicy.ui.view.front.back": "Front and back",
   "marketplace.features.listingEvidencePolicy.ui.view.none": "No named slots",
   "marketplace.features.listingEvidencePolicy.ui.view.set": "Named evidence slots",
   "marketplace.features.listingEvidencePolicy.ui.view.slab.front.back": "Slab, front, and back",

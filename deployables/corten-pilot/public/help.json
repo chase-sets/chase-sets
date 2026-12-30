@@ -2230,15 +2230,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A graded listing requires three photos — the "
-            },
-            {
-              "type": "strong",
-              "value": "slab"
-            },
-            {
-              "type": "text",
-              "value": ", the card "
+              "value": "A graded listing requires two photos — the "
             },
             {
               "type": "strong",
@@ -2246,7 +2238,7 @@
             },
             {
               "type": "text",
-              "value": ", and the card "
+              "value": " and the "
             },
             {
               "type": "strong",
@@ -2254,7 +2246,7 @@
             },
             {
               "type": "text",
-              "value": " — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached."
+              "value": " of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached."
             }
           ]
         },
@@ -4121,7 +4113,7 @@
             [
               {
                 "type": "text",
-                "value": "A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number."
+                "value": "A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number."
               }
             ],
             [
@@ -6267,7 +6259,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader."
+              "value": "Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader."
             }
           ]
         },
