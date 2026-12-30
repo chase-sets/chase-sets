@@ -359,6 +359,10 @@ Auth keeps of it.
    joined is one more event, after that transaction, and is not made up for where it is lost.
 14. The host reads the streams of an attempt as they are. The TypeScript also refuses one of another tenant, or one that is
    longer than any attempt can be. Nothing writes such a one.
+15. A guest at checkout has an account before they are anybody. `guests.rs` stores the account, the person and the membership as
+   its owner, each in a transaction of its own and under a new id every time it is asked. So what was stored before a
+   step that fails stays, and lets nobody in. That a guest has become somebody is one more event, once for the account and
+   the person, and is not made up for where it is lost. Whether somebody else has the address is Auth's to ask.
 
 ## Personal data
 

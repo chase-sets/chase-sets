@@ -4,7 +4,7 @@ Where a person is signed in and with what: the list of sign-ins, one of them, th
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
 code to sign in with, uses either and registers with it, chooses the account, sets or changes their password, and adds,
-registers with or removes a passkey. What an
+registers with or removes a passkey. How somebody checks out as a guest and makes that account theirs. What an
 invitation to an account is told as before it is accepted, how its link is sent, and how it is accepted. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -34,6 +34,14 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/invitations/acceptance-status` | `accepting.rs`, `acceptance.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
+| `POST /api/auth/guest-checkout/start` | `guests.rs` |
+| `GET /api/auth/guest-checkout/contact` | `guests.rs` |
+| `POST /api/auth/guest-checkout/contact` | `guests.rs` |
+| `POST /api/auth/guest-checkout/claim-context` | `guests.rs` |
+| `POST /api/auth/guest-checkout/claim-link/request` | `claiming.rs` |
+| `POST /api/auth/guest-checkout/claim-with-magic-link` | `claiming.rs` |
+| `POST /api/auth/guest-checkout/claim-with-passkey` | `claiming.rs`, `passkey_making.rs` |
+| `POST /api/auth/guest-checkout/claim-with-continuation` | `claiming.rs`, `reached.rs`, `first_proof.rs` |
 | `POST /api/auth/guest-checkout/exit` | `guests.rs` |
 | `GET /api/auth/session` | `current.rs` |
 | `GET /api/auth/admin/session` | `current.rs` |
@@ -46,10 +54,9 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, and the rest of a checkout as a guest.
+1. Every other write: signing in in another way.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
-3. `GET /api/auth/guest-checkout/contact`, which only our own services may ask for.
-4. `GET /api/auth/registration-consent` where the host has no key to sign with. See "Settings".
+3. `GET /api/auth/registration-consent` where the host has no key to sign with. See "Settings".
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -84,10 +91,14 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 12. An invitation is told to whoever sends what its link holds, and to nobody else more than what became of it.
     Its link can be asked for by anybody who names it, and goes to the address that was invited alone. Whoever sends
     what the link holds may accept it, and is told what became of that.
+13. Anybody may begin to check out as a guest. What a guest does after that is asked for by our own servers, which
+    send `x-chase-sets-internal-auth`. Without it the answer is 401 `authentication_required`, before anything is
+    counted or looked for. The guest's own token has to come along too, except where they follow the link that was
+    sent to them.
 
 ## Secrets and personal data
 
-1. The crate names twenty-one tables of Auth and two of Identity, and names each column. A test fails when its code
+1. The crate names twenty-two tables of Auth and two of Identity, and names each column. A test fails when its code
    names another one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
@@ -427,6 +438,34 @@ The host differs from the TypeScript in two things:
 2. The password is hashed or compared in its turn, as in item 4 of "Signing in". Where the turn does not come within 5
    seconds the answer is 503, and the attempt goes on when it is sent again.
 
+## Checking out as a guest
+
+1. Whoever begins gets an account of nobody, called `Guest`, and a token of it for a day. The token is made and kept as
+   item 2 of "Secrets and personal data" says. Thirty in five minutes are the last for the place they come from.
+2. A guest says once who they are, with an address and a name. The same again is the same answer, and anything else is
+   409 `guest_contact_locked`. Where Auth knows the address the answer is 409 `account_sign_in_required`.
+3. To make the account theirs, a guest asks for a link for one payment. That makes two tokens, for as long as a link
+   lasts: one for the page they are on, and one in the link that goes to their address by the outbox. They are of one
+   row, so using either is the end of both.
+4. With the token of the page, or with a new passkey, they are somebody new, and only while nobody has the address. It
+   does not count as shown to be theirs. The token of the page is used up before that is looked at a second time.
+5. The link shows that the address is theirs, so it also does for somebody who is there already. Items 5 to 7 of "Using a
+   code" then hold. Their browser does not have to know the guest.
+6. Identity stores whoever is new, then that the account is theirs, and Auth signs them in for that account after that.
+   The guest's token ends then, and after a link every token of the account.
+7. Twenty steps in an hour are the last for the place they come from, and five of each kind for one guest or one link.
+   Reading what the guest said has counts of its own, sixty in an hour for a guest and 300 for the place. The answer
+   after that is 429 `rate_limited`.
+8. Beginning names no commit in its answer. The three ways to become somebody name those of Identity first.
+
+The host differs from the TypeScript in three things:
+
+1. A body over 64 KiB is 413.
+2. A body that is `null` is 500 at each step before the guest is looked for. The TypeScript looks for the guest first,
+   so whoever is none is 401 there.
+3. Reading what a guest said waits, for a request that names the writes it must see, before the header of our own servers
+   is looked at. Whoever sends none may be told 503 where the wait takes too long.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -491,8 +530,9 @@ For the changes it needs:
    which every column but `external_credential_id` is enough, and `SELECT` on its `external_credential_id`. To remove one, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
    the `credential_id` and `user_id` of the latter.
 11. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
-12. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
-   `updated_at` are enough.
+12. To check out as a guest, `SELECT` and `INSERT` on `identity_guest_checkout_tokens`, and `UPDATE` of its `contact_email`,
+   `contact_name`, `revoked_at` and `updated_at`. To make the account theirs, `SELECT` and `INSERT` on
+   `identity_guest_checkout_claim_tokens`, and `UPDATE` of its `consumed_at`.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
 that it needs nothing in their databases.
@@ -507,9 +547,9 @@ answer and from `otherWays`, and a passkey is called the only way in, and stays,
 the context is named, both go to `nativeApiContextSettings` in `scripts/render-platform-helm-values.mjs`.
 Also see that the environment has both the id and the secret of a company, or neither.
 
-`AUTH_SESSION_TTL_MS`, `AUTH_ACCOUNT_SELECTION_TTL_MS`, `AUTH_CHALLENGE_TTL_MS` and `AUTH_MAGIC_LINK_TTL_MS` say
-how long a sign-in, a choice, a code or what a passkey is to sign, and a link last: 14 days, 10 minutes, 10 minutes
-and 15 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
+`AUTH_SESSION_TTL_MS`, `AUTH_ACCOUNT_SELECTION_TTL_MS`, `AUTH_CHALLENGE_TTL_MS`, `AUTH_MAGIC_LINK_TTL_MS` and
+`AUTH_GUEST_CHECKOUT_TTL_MS` say how long a sign-in, a choice, a code or what a passkey is to sign, a link, and the token
+of a guest last: 14 days, 10 minutes, 10 minutes, 15 minutes and a day where they are not set. The TypeScript API does not start with a time below or above what it allows.
 Here such a time counts as none.
 
 `CHASE_SETS_TRUST_FORWARDED_HEADERS` is the TypeScript API's too. Where the two differ, a passkey that signs somebody in
@@ -525,12 +565,15 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 `invitation` in every other.
 
 `REGISTRATION_CONSENT_SIGNING_SECRET` signs what somebody agrees to who registers, and what was signed with one of
-`REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS` still counts, with a comma between each. They are the only secrets the
-context has beside its databases, and neither is in a failure or a log. The TypeScript API makes a key of another secret
+`REGISTRATION_CONSENT_PREVIOUS_SIGNING_SECRETS` still counts, with a comma between each. Neither is in a failure or a log. The TypeScript API makes a key of another secret
 where the first is not set. This host is not given that one: without a key it leaves the list to that API, and
 `POST /api/auth/register` is 500 before anything is counted or stored. So before the context is named without
 `auth:writes` among what is left, both hosts get the same first key, and the one that was made until then is one of
 the previous ones for a day. A test of the rendered values asks for the first.
+
+`PLATFORM_INTERNAL_AUTH_SECRET` is what our own servers send for a guest, the TypeScript API's too. The host does not
+start with the context and without it. It is compared in the same time whatever is sent, and is in no failure and no log.
+Nothing renders it for this host yet, so before the context is named both hosts get the same one.
 
 `CHASE_SETS_RUNTIME_PROFILE` and `ADMIN_REGISTRATION_ENABLED` say whether a site before the launch registers anybody,
 as there.
@@ -545,7 +588,9 @@ change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
 `AUTH_MAGIC_LINK_CONSUME_TOKEN` and `AUTH_MAGIC_LINK_CONSUME_IP` for using a link, `AUTH_REGISTER_IP` for registering
 by a page, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation, and
-`AUTH_INVITATION_ACCEPT_IDENTIFIER` and `AUTH_INVITATION_ACCEPT_IP` for accepting one.
+`AUTH_INVITATION_ACCEPT_IDENTIFIER` and `AUTH_INVITATION_ACCEPT_IP` for accepting one, and
+`AUTH_GUEST_CHECKOUT_START_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_IP`, `AUTH_GUEST_CHECKOUT_CLAIM_ACCOUNT`,
+`AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for a guest.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the
 context raises the host's limit from 128 to 160 MiB in the same change. A test of the rendered values asks for that.
