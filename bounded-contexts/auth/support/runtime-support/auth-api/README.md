@@ -1,7 +1,8 @@
 # Auth API
 
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
-asks, whether they have a password, and which companies' logins are taken. And how a sign-in ends or goes
+asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
+pages ask before they draw anything. And how a sign-in ends or goes
 over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
@@ -14,6 +15,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/sessions/{id}/revoke` | `changes.rs` |
 | `POST /api/auth/sessions/{id}/switch-account` | `changes.rs` |
 | `POST /api/auth/sign-out` | `changes.rs` |
+| `GET /api/auth/session` | `current.rs` |
+| `GET /api/auth/admin/session` | `current.rs` |
 | `GET /api/auth/passkeys` | `passkeys.rs` |
 | `GET /api/auth/password` | `passwords.rs` |
 | `GET /api/auth/social/providers` | `providers.rs` |
@@ -25,7 +28,6 @@ The host relays the rest:
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and
    `GET /api/auth/guest-checkout/contact`, which is between services.
-4. The reads that have not been moved: `/session` and `/admin/session`.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -46,11 +48,16 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    user it acts for. The sign-in has to be in the list already, and its row says whose it is. Whether it can be
    done is decided on its stream.
 7. Everybody with a sign-in may sign out, without any permission.
+8. Who is signed in is told to whoever asks, about themselves alone. The admin site's own route knows no
+   guest and no agent, and of the sign-ins with a company's login only those by Google that were made for
+   that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
 
 ## Secrets and personal data
 
 1. The crate reads seven tables of Auth and names each column. A test fails when its code names another
-   one.
+   one. Who is signed in is looked up by the
+   [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
+   its hash.
 2. No token, hash or key is read. Of a passkey the crate reads Auth's own id, its user and its two
    times, and of a password only whether the user has one and whether it was set aside. A test fails when the
    code names another column of the two tables, or when one of them gains a column. The ids let nobody in.
@@ -93,6 +100,9 @@ also needs `SELECT` on:
 4. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
+To tell who is signed in it also needs `SELECT` on `auth_identity_account_capabilities`. What else that
+takes, every context's requests need already.
+
 For the changes it needs:
 
 1. `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
@@ -124,8 +134,8 @@ Also see that the environment has both the id and the secret of a company, or ne
    address and the way they signed in. `%` and `_` stand for themselves.
 4. A user or an account that Auth has no row of is told by its id, and its names are null.
 5. A read that names the writes it must see waits for them: one sign-in for the projection of sign-ins
-   and the passkeys for the one of users, as `context.json` names them, and the other routes for every
-   projection of the context.
+   and the passkeys for the one of users, as `context.json` names them, who is signed in for those of sign-ins,
+   users and memberships, and the other routes for every projection of the context.
 6. A sign-in with an infinite time cannot be told, and the answer is 500. Nothing writes one.
 7. Passkeys come newest first. `lastUsedAt` is null until a sign-in with the passkey, to the millisecond.
 8. `otherWays` is how they can sign in without any one of the passkeys: `password` for one that is in use,
@@ -137,6 +147,12 @@ Also see that the environment has both the id and the secret of a company, or ne
    was linked is read as a UTC time with milliseconds, as Identity writes it. The TypeScript takes a time
    in other forms too; here such a login counts as one from before.
 10. A password is `active`, `needs-confirmation` once it was set aside, or `none`.
+11. Who is signed in is looked up once, after the wait, and never told from before it. For an agent the
+    TypeScript tells what it found before the wait. So an agent whose grant ended in between is 401 here and was
+    still told there.
+12. An actor is told what the role grants, less what is withheld until the primary email is verified, and those
+    with the reason. What the account was granted beside its roles is told to a member with a verified email
+    alone. An agent is told its grant's scopes, each that Auth knows once, and what the member may do.
 
 ## Proof
 

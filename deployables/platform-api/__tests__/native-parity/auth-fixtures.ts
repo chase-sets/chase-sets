@@ -41,6 +41,12 @@ export const credential = {
 /** One of the platform admin's, with the same grant. */
 export const administers = { authorization: `Bearer ucp_at_${randomBytes(24).toString("base64url")}` } as const;
 
+/** Agents of the owner's whose grants hold more than Auth writes, and something else than a list. */
+const bearer = () => ({ authorization: `Bearer ucp_at_${randomBytes(24).toString("base64url")}` }) as const;
+export const oddly = bearer();
+export const unscoped = bearer();
+const oddScopes = ["offers:write", "operations:read", 7, "made:up", "account:read", "offers:write", null];
+
 /** Sign-ins by name. Those of the callers themselves are in their streams alone. */
 export const session = {
   current: id("ses", 101),
@@ -76,6 +82,10 @@ const spares = [
   "race of ends",
   "race of moves",
   "race of both",
+  "by Google",
+  "by Google for staff",
+  "by Facebook",
+  "changing",
 ] as const;
 export type Spare = (typeof spares)[number];
 
@@ -159,6 +169,37 @@ async function seedSessions(db: PgQueryable) {
     });
 }
 
+/** How those sign-ins were made that were not by passkey. */
+const made: Partial<
+  Record<Spare, Readonly<{ authenticationMethod: "google" | "facebook"; adminWorkspaceSso?: true }>>
+> = {
+  "by Google": { authenticationMethod: "google" },
+  "by Google for staff": { authenticationMethod: "google", adminWorkspaceSso: true },
+  "by Facebook": { authenticationMethod: "facebook" },
+};
+
+/** What accounts were granted beside their roles. The names are nobody's: whichever stands there is told. */
+export const capabilities = { first: "parity.first", second: "parity.second" } as const;
+async function seedCapabilities(db: PgQueryable) {
+  for (const [n, account_id, capability_key, change] of [
+    [1, accounts.owner, capabilities.second, {}],
+    [2, accounts.owner, capabilities.first, { version: 7 }],
+    [3, accounts.owner, "parity.revoked", { status: "revoked" }],
+    [4, accounts.owner, "parity.elsewhere", { tenant_id: "tnt_other" }],
+    [5, accounts.recovery, capabilities.first, {}],
+    [6, accounts.platform, capabilities.first, {}],
+  ] as const)
+    await insert(db, "auth_identity_account_capabilities", {
+      tenant_id: "tnt_identity",
+      account_id,
+      capability_key,
+      assignment_id: id("cap", n),
+      version: 1,
+      status: "granted",
+      ...change,
+    });
+}
+
 async function seedSpares(db: PgTransactionalPool) {
   await insert(db, "auth_identity_users", {
     user_id: id("usr", mover),
@@ -183,7 +224,7 @@ async function seedSpares(db: PgTransactionalPool) {
       status: "active",
     });
   const services = authModule.createServices(db, {});
-  for (const { sessionId, secret } of Object.values(spare)) {
+  for (const [name, { sessionId, secret }] of Object.entries(spare)) {
     await services.sessions.commandHandler({
       streamId: `auth.session-${sessionId}`,
       command: {
@@ -194,6 +235,7 @@ async function seedSpares(db: PgTransactionalPool) {
         availableAccountIds: [accounts.owner, accounts.stranger, accounts.recovery],
         authenticationMethod: "passkey",
         expiresAt: ago(-day),
+        ...made[name as Spare],
       },
       context: {
         tenantId: "tnt_identity",
@@ -216,7 +258,13 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
     for (const name of ["auth", "marketplace"] as const)
       await initializeConfigurationConsumer(api.pools[name], store(name));
     const { callers, tokens } = await seedCallers(db, api.pools.identity);
-    const agent = async (n: number, { authorization }: typeof manages, user: number, account_id: string) => {
+    const agent = async (
+      n: number,
+      { authorization }: typeof manages,
+      user: number,
+      account_id: string,
+      scopes: unknown = ["account:manage"],
+    ) => {
       const secret = authorization.slice("Bearer ".length);
       await insert(api.pools.identity, "identity_linked_platform_authorizations", {
         authorization_id: id("upa", n),
@@ -224,7 +272,7 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
         client_id: "parity-agent",
         user_id: id("usr", user),
         account_id,
-        scopes: ["account:manage"],
+        scopes,
         status: "active",
         access_token_hash: createHash("sha256").update(secret).digest("hex"),
         access_token_expires_at: ago(-hour),
@@ -232,10 +280,16 @@ export async function seedAuth(urls: ContextUrls): Promise<Fixture> {
       });
       return secret;
     };
-    const agents = [await agent(90, manages, 1, accounts.owner), await agent(91, administers, 9, accounts.platform)];
+    const agents = [
+      await agent(90, manages, 1, accounts.owner),
+      await agent(91, administers, 9, accounts.platform),
+      await agent(92, oddly, 1, accounts.owner, oddScopes),
+      await agent(93, unscoped, 1, accounts.owner, { 0: "account:read" }),
+    ];
     await seedPeople(db);
     await seedSessions(db);
     await seedSpares(db);
+    await seedCapabilities(db);
     const spared = Object.values(spare).map(({ secret }) => secret);
     const secrets = [...spared, ...tokens, ...agents, ...Object.values(invented), ...Object.values(credential)];
     return { callers, secrets };

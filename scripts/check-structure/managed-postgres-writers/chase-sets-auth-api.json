@@ -1,16 +1,22 @@
 {
   "dir": "bounded-contexts/auth/support/runtime-support/auth-api",
-  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number, end a sign-in or move it to another account, and close the grants that rest on it. They read no token, no hash and no key.",
-  "manifest": "d21d1c63bdda70dfa27b1163c9c15bed770d47edde9aac72ead6044f35942dcc",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-owner-writes"],
+  "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number, end a sign-in or move it to another account, and close the grants that rest on it. They read no token, no hash and no key. Who is signed in is looked up through the request actor.",
+  "manifest": "4a5cd4cd145de523e7cf27c9b0230caf23e1a40012da91285b3f4cc295c2c8aa",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-auth-request-actor",
+    "chase-sets-event-store",
+    "chase-sets-owner-writes"
+  ],
   "consumers": {
     "src/changes.rs": "005b6c89e242e00c766f7833246b1e3f0a8e0f9b908f6b96f4be475521b24710",
-    "src/incumbent_tests.rs": "dead8b6ab8d76863c8ece74f2b071da23ebabe0106a4b22372d83506cd734a10",
-    "src/lib.rs": "487a40aad0e25a2bf8cc42a0b2c04d9b0b1edc295fae1eb9c3d61f07ee885664",
+    "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
+    "src/incumbent_tests.rs": "96c70c12e706e3da62d60415c4beb6fbb7e65dac0cee52818758d428d623cee6",
+    "src/lib.rs": "5b6cf48506e3c9e1d1c4e4a701b695f7389d228e65f18f638a1e6b6b7e866767",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
     "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
-    "src/routes.rs": "2478d551fd1d995f023c777d3ef1527acc4d1727c0cbfa274de76931edda0169",
+    "src/routes.rs": "c47564337a94b5b79bda3d03aa181b2377346955add3476df6fad751e2171685",
     "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3"
   }
 }

@@ -13,7 +13,7 @@ export const auth: Subject = {
   others: ["fulfillment", "marketplace", "ordering", "payments"],
   grants: {
     auth: [
-      "SELECT ON identity_sessions, auth_identity_user_emails",
+      "SELECT ON identity_sessions, auth_identity_user_emails, auth_identity_account_capabilities",
       // Nothing else of a credential, and of a password only whose it is and whether it is in use.
       "SELECT (credential_id, user_id, created_at, updated_at) ON identity_passkey_credentials",
       "SELECT (user_id, set_aside_at) ON identity_password_credentials",

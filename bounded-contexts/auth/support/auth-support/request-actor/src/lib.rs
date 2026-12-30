@@ -32,7 +32,8 @@ const MEMBERSHIP: &str = "SELECT memberships.membership_id, memberships.role_key
 const USER: &str =
     "SELECT primary_email, contact_methods FROM auth_identity_users WHERE user_id = $1";
 const GUEST_TOKEN: &str = "SELECT token_id, account_id FROM identity_guest_checkout_tokens WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND expires_at > $2::text::timestamptz";
-const GRANT: &str = "SELECT authorization_id, user_id, account_id, scopes FROM identity_linked_platform_authorizations WHERE access_token_hash = $1 AND status = 'active' AND access_token_expires_at > now() LIMIT 1";
+const CAPABILITIES: &str = "SELECT capability_key, assignment_id, version FROM auth_identity_account_capabilities WHERE tenant_id = $1 AND account_id = $2 AND status = 'granted' ORDER BY capability_key";
+const GRANT: &str = "SELECT authorization_id, user_id, account_id, scopes, platform_profile_url FROM identity_linked_platform_authorizations WHERE access_token_hash = $1 AND status = 'active' AND access_token_expires_at > now() LIMIT 1";
 
 /// What an actor's `session_id` names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,6 +63,33 @@ impl Actor {
     pub fn may(&self, permission: &str) -> bool {
         self.permissions.contains(&permission)
     }
+}
+
+/// An actor, with what is told to whoever asks who they are. No rule needs it to let somebody in.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Described {
+    pub actor: Actor,
+    /// What the account was granted beside its roles. A member without a verified email has none of it.
+    pub capabilities: Vec<Capability>,
+    /// What the role grants and Auth withholds until the primary email is verified.
+    pub withheld: Vec<&'static str>,
+    pub agent: Option<Agent>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Capability {
+    pub key: String,
+    pub assignment_id: String,
+    pub version: i32,
+}
+
+/// Whom somebody linked, how far that goes, and what the member themselves may do.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Agent {
+    pub grant_id: String,
+    pub profile_url: String,
+    pub scopes: Vec<&'static str>,
+    pub role_permissions: Vec<&'static str>,
 }
 
 /// Why nobody could say who a request acts as. It is then refused as a failure of the server's,
@@ -103,6 +131,22 @@ struct Grant {
     user_id: String,
     account_id: String,
     scopes: Value,
+    profile_url: String,
+}
+
+/// An actor and what they were resolved from: a User who has a row, and the grant of an agent.
+struct Found {
+    actor: Actor,
+    user: Option<User>,
+    grant: Option<Grant>,
+}
+
+/// Which Sessions count.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Of {
+    Anybody,
+    /// `resolveAdminActorFromSessionId`: not those of a social sign-in that was not made for the admin site.
+    Staff,
 }
 
 struct Membership {
@@ -117,14 +161,90 @@ impl Actors {
 
     /// The actor, or None for a request that names none who may act now.
     pub async fn resolve(&self, credentials: &Credentials) -> Result<Option<Actor>, Unresolved> {
+        Ok(self.find(credentials).await?.map(|found| found.actor))
+    }
+
+    /// The same actor, with what `GET /session` tells of them.
+    pub async fn describe(
+        &self,
+        credentials: &Credentials,
+    ) -> Result<Option<Described>, Unresolved> {
+        let found = self.find(credentials).await?;
+        self.described(found).await
+    }
+
+    /// `resolveAdminActorFromRequest`: whoever may be asked about on the admin site. A guest or an
+    /// agent is nobody there.
+    pub async fn describe_staff(
+        &self,
+        credentials: &Credentials,
+    ) -> Result<Option<Described>, Unresolved> {
+        let bearer = credentials.bearer();
+        let is_connector = bearer.is_some_and(|token| token.starts_with(CONNECTOR));
+        let Some(token) = credentials.session_token().filter(|_| !is_connector) else {
+            return Ok(None);
+        };
+        let mut db = self.auth.session().await?;
+        let found = member(&mut db, &token, Of::Staff).await?;
+        drop(db);
+        self.described(found).await
+    }
+
+    async fn described(&self, found: Option<Found>) -> Result<Option<Described>, Unresolved> {
+        let Some(Found { actor, user, grant }) = found else {
+            return Ok(None);
+        };
+        let of_session = actor.provenance == Provenance::Session;
+        let is_verified = permissions::is_verified(user.as_ref());
+        let capabilities = if of_session && is_verified {
+            self.capabilities(&actor.account_id).await?
+        } else {
+            Vec::new()
+        };
+        let withheld = if of_session {
+            permissions::withheld(&actor.role_key, user.as_ref())
+        } else {
+            Vec::new()
+        };
+        let agent = grant.map(|grant| Agent {
+            scopes: permissions::scopes(&grant.scopes),
+            role_permissions: permissions::of_member(&actor.role_key, user.as_ref()),
+            grant_id: grant.id,
+            profile_url: grant.profile_url,
+        });
+        Ok(Some(Described {
+            actor,
+            capabilities,
+            withheld,
+            agent,
+        }))
+    }
+
+    /// `listGrantedAuthAccountCapabilities`
+    async fn capabilities(&self, account_id: &str) -> Result<Vec<Capability>, Unresolved> {
+        let mut db = self.auth.session().await?;
+        let asked = [(&TENANT as _, Type::TEXT), (&account_id as _, Type::TEXT)];
+        let rows = db.query(CAPABILITIES, &asked).await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Capability {
+                    key: column(row, 0)?,
+                    assignment_id: column(row, 1)?,
+                    version: column(row, 2)?,
+                })
+            })
+            .collect()
+    }
+
+    async fn find(&self, credentials: &Credentials) -> Result<Option<Found>, Unresolved> {
         let bearer = credentials.bearer();
         if bearer.is_some_and(|token| token.starts_with(CONNECTOR)) {
             return Ok(None);
         }
         if let Some(token) = bearer.filter(|token| token.starts_with(LINKED_PLATFORM))
-            && let Some(actor) = self.agent(token).await?
+            && let Some(agent) = self.agent(token).await?
         {
-            return Ok(Some(actor));
+            return Ok(Some(agent));
         }
         let (session, guest) = (credentials.session_token(), credentials.guest_token());
         if session.is_none() && guest.is_none() {
@@ -132,9 +252,9 @@ impl Actors {
         }
         let mut db = self.auth.session().await?;
         if let Some(token) = session
-            && let Some(actor) = member(&mut db, &token).await?
+            && let Some(member) = member(&mut db, &token, Of::Anybody).await?
         {
-            return Ok(Some(actor));
+            return Ok(Some(member));
         }
         match guest {
             Some(token) => checkout_guest(&mut db, &token).await,
@@ -144,7 +264,7 @@ impl Actors {
 
     /// The grant is read again after the membership and the User, so an actor it names was active and
     /// for the same User and account at the last look. That look is also `fenceAgentGrantActor`'s.
-    async fn agent(&self, token: &str) -> Result<Option<Actor>, Unresolved> {
+    async fn agent(&self, token: &str) -> Result<Option<Found>, Unresolved> {
         let hash = hashed(token);
         let Some(grant) = self.grant(&hash).await? else {
             return Ok(None);
@@ -165,17 +285,22 @@ impl Actors {
         if !self.grant(&hash).await?.is_some_and(|again| same(&again)) {
             return Ok(None);
         }
-        Ok(Some(Actor {
+        let actor = Actor {
             session_id: format!("ucp:{}", grant.id),
             provenance: Provenance::LinkedPlatform,
             tenant_id: TENANT.to_owned(),
             permissions: permissions::of_agent(&grant.scopes, &membership.role, user.as_ref()),
-            user_id: grant.user_id,
-            account_id: grant.account_id,
+            user_id: grant.user_id.clone(),
+            account_id: grant.account_id.clone(),
             membership_id: membership.id,
             role_key: membership.role,
-            agent_grant_id: Some(grant.id),
+            agent_grant_id: Some(grant.id.clone()),
             signed_in_at: None,
+        };
+        Ok(Some(Found {
+            actor,
+            user,
+            grant: Some(grant),
         }))
     }
 
@@ -189,6 +314,7 @@ impl Actors {
                     user_id: column(row, 1)?,
                     account_id: column(row, 2)?,
                     scopes: column(row, 3)?,
+                    profile_url: column(row, 4)?,
                 })
             })
             .transpose()
@@ -196,7 +322,7 @@ impl Actors {
 }
 
 /// `resolveActorFromSessionToken`
-async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolved> {
+async fn member(db: &mut Session, token: &str, of: Of) -> Result<Option<Found>, Unresolved> {
     let now = chase_sets_event_store::now();
     let rows = db
         .query(
@@ -218,6 +344,9 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
     let Some(started) = session::started(&events)? else {
         return Ok(None);
     };
+    if of == Of::Staff && !started.is_for_staff() {
+        return Ok(None);
+    }
     let stream = format!("auth.user-session-authority-{}", started.user_id);
     let history = read_stream(db, &stream, session::MOST_AUTHORITY_EVENTS).await?;
     let authority = session::authority(started.user_id, &history)?;
@@ -228,7 +357,7 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
         return Ok(None);
     };
     let user = user(db, started.user_id).await?;
-    Ok(Some(Actor {
+    let actor = Actor {
         session_id: id,
         provenance: Provenance::Session,
         tenant_id: TENANT.to_owned(),
@@ -239,6 +368,11 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
         role_key: membership.role,
         agent_grant_id: None,
         signed_in_at: session::signed_in_at(&events, times),
+    };
+    Ok(Some(Found {
+        actor,
+        user,
+        grant: None,
     }))
 }
 
@@ -277,7 +411,7 @@ async fn user(db: &mut Session, user_id: &str) -> Result<Option<User>, Unresolve
 }
 
 /// `resolveGuestCheckoutActor`
-async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolved> {
+async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Found>, Unresolved> {
     let now = chase_sets_event_store::now();
     let rows = db
         .query(
@@ -289,7 +423,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Actor>, 
         return Ok(None);
     };
     let id: String = column(row, 0)?;
-    Ok(Some(Actor {
+    let actor = Actor {
         session_id: format!("guest:{id}"),
         provenance: Provenance::GuestCheckout,
         tenant_id: TENANT.to_owned(),
@@ -300,6 +434,11 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Actor>, 
         permissions: vec!["guest-checkout.manage"],
         agent_grant_id: None,
         signed_in_at: None,
+    };
+    Ok(Some(Found {
+        actor,
+        user: None,
+        grant: None,
     }))
 }
 

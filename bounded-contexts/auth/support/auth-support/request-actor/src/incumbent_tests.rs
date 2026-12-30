@@ -196,6 +196,46 @@ fn the_typescript_is_the_one_this_follows() {
             part(GRANT_REVOCATION, "    isActiveGrant: async", "\n    },\n"),
             0xc2cb_3bc4_6ff4_14a7,
         ),
+        (
+            part(
+                RUNTIME,
+                "export async function resolveAdminActorFromRequest(",
+                "\n}\n",
+            ),
+            0x8dd6_0c85_56bd_2ee4,
+        ),
+        (
+            part(
+                SERVICES,
+                "export async function resolveAdminActorFromSessionId(",
+                "\n}\n",
+            ),
+            0xb3e3_b056_97cc_8158,
+        ),
+        (
+            part(
+                AUTH_CONTEXT,
+                "export function normalizeAgentOAuthScopes(",
+                "\n}\n",
+            ),
+            0x8f25_b413_a948_6949,
+        ),
+        (
+            part(
+                AUTH_CONTEXT,
+                "export const SOCIAL_LOGIN_PROVIDERS",
+                "\n\nexport type ResolvedActor",
+            ),
+            0xa261_0044_366a_8cd6,
+        ),
+        (
+            part(
+                IDENTITY_PROJECTION,
+                "export async function listGrantedAuthAccountCapabilities(",
+                "\n}\n",
+            ),
+            0x1358_d644_b3e4_22ee,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()

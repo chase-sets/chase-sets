@@ -127,6 +127,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             SESSION_API,
+            "  app.get(\"/session\", async (c) => {",
+            "\n  });\n",
+            0x17f4_1570_1194_41c2,
+        ),
+        (
+            SESSION_API,
+            "  app.get(\"/admin/session\", async (c) => {",
+            "\n  });\n",
+            0x5621_484f_380c_860c,
+        ),
+        (
+            SESSION_API,
             "  app.post(\"/sign-out\", async (c) => {",
             "\n  });\n",
             0xa5d7_316a_04bc_8615,
@@ -311,9 +323,6 @@ const LEFT: [&str; 6] = [
     "/api/auth/social/{provider}/start",
 ];
 
-/// A read that has not been moved yet.
-const LATER: [&str; 2] = ["/api/auth/admin/session", "/api/auth/session"];
-
 /// A write that has not been moved.
 const LEFT_WRITES: [&str; 27] = [
     "/api/auth/account-selection/complete",
@@ -442,9 +451,8 @@ fn rules(method: Method) -> impl Iterator<Item = &'static chase_sets_api_mounts:
 /// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
 fn every_route_is_here_or_left_on_purpose() {
-    let reads: Vec<&str> = LEFT.into_iter().chain(LATER).collect();
     for (method, verb, left) in [
-        (Method::GET, "get", &reads[..]),
+        (Method::GET, "get", &LEFT[..]),
         (Method::POST, "post", &LEFT_WRITES[..]),
     ] {
         for path in left {
@@ -759,6 +767,9 @@ fn nobody_reads_what_is_personal_without_being_known() {
             false => Access::SignedIn,
         };
         assert_eq!(rule.access, access, "{}", rule.path);
-        assert_eq!(is_open, rule.path == routes::PROVIDERS, "{}", rule.path);
+        // Who is signed in tells nobody of another, and nothing to somebody unknown.
+        let is_public =
+            [routes::PROVIDERS, routes::CURRENT, routes::CURRENT_STAFF].contains(&rule.path);
+        assert_eq!(is_open, is_public, "{}", rule.path);
     }
 }

@@ -153,7 +153,7 @@ impl Native {
         let actor = match rule.access {
             Access::Open => None,
             Access::Optional | Access::SignedIn | Access::Permission(_) | Access::AnyOf(_) => {
-                match actors.resolve(&credentials(&parts.headers)).await {
+                match actors.resolve(&Credentials::of(&parts.headers)).await {
                     Ok(actor) => actor,
                     Err(why) => return failed("caller", &why),
                 }
@@ -196,7 +196,7 @@ impl Native {
         let commits = Commits::default();
         let reader = || Reader {
             actors: actors.clone(),
-            credentials: credentials(&parts.headers),
+            credentials: Credentials::of(&parts.headers),
             rule,
             caller: caller.clone(),
         };
@@ -367,26 +367,6 @@ async fn read(body: Body, size: Option<usize>, most: usize) -> Result<Bytes, Unr
     }
 }
 
-/// The two headers as Node's server hands them on: repeats joined, each byte one character.
-fn credentials(headers: &HeaderMap) -> Credentials {
-    let joined = |name, by: &str| {
-        let mut values = headers.get_all(name).iter().peekable();
-        values.peek()?;
-        let latin1 = |value: &HeaderValue| -> String {
-            value
-                .as_bytes()
-                .iter()
-                .map(|byte| char::from(*byte))
-                .collect()
-        };
-        Some(values.map(latin1).collect::<Vec<_>>().join(by))
-    };
-    Credentials {
-        cookie: joined(header::COOKIE, "; "),
-        authorization: joined(header::AUTHORIZATION, ", "),
-    }
-}
-
 /// The trace of the request being answered, for the events it stores: `attachActiveTraceContext`.
 fn trace() -> Option<Trace> {
     let mut trace = Trace::default();
@@ -523,25 +503,5 @@ mod tests {
         let next = tokio::time::timeout(Duration::from_secs(5), db.batch(lock)).await;
         next.expect("the lock is still held").unwrap();
         assert!(stalled.commit().await.is_err());
-    }
-
-    #[test]
-    fn repeated_credentials_are_one_text_as_in_node() {
-        let mut headers = HeaderMap::new();
-        for (name, value) in [
-            ("cookie", "a=1"),
-            ("authorization", "Bearer one"),
-            ("cookie", "b=\u{e9}"),
-            ("authorization", "Bearer two"),
-        ] {
-            headers.append(name, HeaderValue::from_bytes(value.as_bytes()).unwrap());
-        }
-        let read = credentials(&headers);
-        assert_eq!(read.cookie.as_deref(), Some("a=1; b=\u{c3}\u{a9}"));
-        assert_eq!(
-            read.authorization.as_deref(),
-            Some("Bearer one, Bearer two")
-        );
-        assert!(credentials(&HeaderMap::new()).cookie.is_none());
     }
 }

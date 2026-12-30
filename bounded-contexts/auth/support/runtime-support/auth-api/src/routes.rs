@@ -5,7 +5,7 @@
 use crate::{
     FORBIDDEN, NAME, SIGNED_OUT,
     changes::{self, Changes, Command, Ended},
-    passkeys, passwords,
+    current, passkeys, passwords,
     providers::{self, Providers},
     sessions,
 };
@@ -13,11 +13,14 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount,
     Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
+use chase_sets_auth_request_actor::Actors;
 use chase_sets_event_store::Pool;
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub const CURRENT: &str = "/api/auth/session";
+pub const CURRENT_STAFF: &str = "/api/auth/admin/session";
 const SESSIONS: &str = "/api/auth/sessions";
 const SESSION: &str = "/api/auth/sessions/{id}";
 const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
@@ -26,6 +29,15 @@ const SIGN_OUT: &str = "/api/auth/sign-out";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
+
+/// Where Auth looks for the grants of agents.
+const IDENTITY: &str = "identity";
+/// What says who somebody is.
+const WHO: Waits = Waits::On(&[
+    "auth-session-projection",
+    "auth-identity-membership-projection",
+    "auth-identity-user-projection",
+]);
 
 /// What the sign-ins need. It is looked at behind the wait, and refused without a code, so no rule
 /// names it.
@@ -46,6 +58,20 @@ const fn signed_in(method: Method, path: &'static str, waits: Waits) -> Rule {
         access: Access::SignedIn,
         refusals: Refusals {
             signed_out: Some(SIGNED_OUT),
+            forbidden: None,
+        },
+        waits,
+    }
+}
+
+/// For anybody. The answer itself says who it is that asks.
+const fn open(path: &'static str, waits: Waits) -> Rule {
+    Rule {
+        method: Method::GET,
+        path,
+        access: Access::Open,
+        refusals: Refusals {
+            signed_out: None,
             forbidden: None,
         },
         waits,
@@ -142,27 +168,21 @@ pub static CONTEXT: Context = Context {
             write(SIGN_OUT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
-            Rule {
-                method: Method::GET,
-                path: PROVIDERS,
-                access: Access::Open,
-                refusals: Refusals {
-                    signed_out: None,
-                    forbidden: None,
-                },
-                waits: Waits::All,
-            },
+            open(CURRENT, WHO),
+            open(CURRENT_STAFF, WHO),
+            open(PROVIDERS, Waits::All),
         ],
         relayed: &[],
         projections: PROJECTIONS,
     },
-    reads: &[changes::MARKETPLACE],
+    reads: &[IDENTITY, changes::MARKETPLACE],
     settings: providers::SETTINGS,
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
 
 struct Routes {
     db: Pool,
+    actors: Actors,
     marketplace: Pool,
     providers: Providers,
 }
@@ -171,6 +191,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            actors: Actors::new(hosted.database(NAME), hosted.database(IDENTITY)),
             marketplace: hosted.database(changes::MARKETPLACE),
             providers: Providers::of(hosted),
         }
@@ -199,8 +220,14 @@ impl Routes {
         call: Call,
         acting: Option<Acting>,
     ) -> Result<Answer, Failed> {
-        if rule.path == PROVIDERS {
-            return Ok(self.providers.told());
+        match rule.path {
+            PROVIDERS => return Ok(self.providers.told()),
+            CURRENT => return current::anybody(&self.actors, &call.headers).await,
+            CURRENT_STAFF => {
+                let told = current::staff(&self.actors, &call.headers).await;
+                return told.map(unkept);
+            }
+            _ => {}
         }
         let caller = call.signed_in()?;
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
@@ -313,8 +340,9 @@ mod tests {
             idle_transaction: None,
         };
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
-        let databases = [NAME, changes::MARKETPLACE].map(|name| (name, pool.clone()));
+        let databases = [NAME, IDENTITY, changes::MARKETPLACE].map(|name| (name, pool.clone()));
         let databases = HashMap::from(databases);
+        let signed_in = HeaderValue::from_static("chase_sets_session=somebody");
         let hosted = Hosted::new(databases, HashMap::new(), Arc::new(Limits::new(pool)));
         let call = Call {
             caller: Some(Caller {
@@ -325,7 +353,7 @@ mod tests {
             }),
             params: rule.params(rule.path),
             query: Query::parse(None),
-            headers: HeaderMap::new(),
+            headers: HeaderMap::from_iter([(header::COOKIE, signed_in)]),
             body: Body::empty(),
             trace: None,
             commits: Commits::default(),

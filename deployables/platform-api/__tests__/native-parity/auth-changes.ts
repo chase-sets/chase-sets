@@ -1,5 +1,5 @@
 import { invented, noted, session, sources } from "./auth-fixtures";
-import { all, of, passkeys, password, providers } from "./auth-reads";
+import { all, current, currentStaff, of, passkeys, password, providers } from "./auth-reads";
 import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
 import type { Ask } from "./compare";
@@ -29,6 +29,8 @@ const follows: Readonly<Record<(typeof sources)[number], readonly Subscribed[]>>
 const waits: readonly (readonly [path: string, on?: readonly string[]])[] = [
   [all],
   [of(session.current), ["auth-session-projection"]],
+  [current, ["auth-session-projection", "auth-identity-user-projection", "auth-identity-membership-projection"]],
+  [currentStaff, ["auth-session-projection", "auth-identity-user-projection", "auth-identity-membership-projection"]],
   [passkeys, ["auth-identity-user-projection"]],
   [password],
   [providers],
@@ -45,7 +47,8 @@ export async function readAfterWrite(bench: Bench) {
   await compare.same("a guest behind", 503, fresh.after(bench, passkeys, everything, "checkout guest"));
   for (const path of [all, passkeys, password])
     await compare.same(`nobody behind ${path}`, 401, fresh.after(bench, path, everything, "nobody"));
-  await compare.same("nobody behind the providers", 503, fresh.after(bench, providers, everything, "nobody"));
+  for (const path of [current, currentStaff, providers])
+    await compare.same(`nobody behind ${path}`, 503, fresh.after(bench, path, everything, "nobody"));
   for (const source of sources) {
     const step = async (when: string, behind: readonly Subscribed[]) => {
       for (const [path, on] of waits) {
@@ -116,9 +119,6 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["who is signed in", 200, at("/session", "owner")],
-    ["who is signed in, to nobody", 401, at("/session", "nobody")],
-    ["who is signed in as staff, to nobody", 401, at("/admin/session", "nobody")],
     ["removing a passkey, by nobody", 401, at(`${passkeys}/${id("pky", 1)}/remove`, "nobody", post)],
     ["changing a password, by nobody", 401, at(password, "nobody", post)],
     ["confirming a password, by nobody", 401, at(`${password}/confirm`, "nobody", post)],

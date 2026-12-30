@@ -25,6 +25,10 @@ no such time, and a route that wants a recent sign-in refuses them.
 A failure to read any of this is an error, never "no actor". So is a Session of more than 10,000
 events. A cookie that cannot be decoded is ignored.
 
-Not here until a native route needs it: the account's capability grants, the permissions withheld with
-their reason, and the names a screen shows. Connector and staff receipt-lookup credentials are resolved
+A route that tells somebody who they are asks for more: the capabilities granted to the account, which
+only a member with a verified email has, the permissions withheld until then, and how far an agent's grant
+goes. For the admin site neither a guest nor an agent is anybody, and neither is a Session of a social sign-in,
+unless it was Google's and made for that site. These take one more read, so no other request pays for them.
+
+Not here until a native route needs it: the names a screen shows. Connector and staff receipt-lookup credentials are resolved
 elsewhere.

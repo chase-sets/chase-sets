@@ -100,6 +100,7 @@ dependencies = [
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
+ "http",
  "serde_json",
  "sha2",
 ]
@@ -356,6 +357,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest",
+]
+
+[[package]]
+name = "http"
+version = "1.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
+dependencies = [
+ "bytes",
+ "itoa",
 ]
 
 [[package]]

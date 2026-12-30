@@ -1,13 +1,13 @@
 {
   "dir": "bounded-contexts/auth/support/auth-support/request-actor",
   "holds": "The native platform API's caller reads sessions, grants, users and memberships.",
-  "manifest": "338d9221b53fe2bdc22f1da263d39aa7bf7b764f79f05f05e5b0d69fda8dcce1",
+  "manifest": "25980e244b84459783af69bc31e2e0a5634a09aece2bdf6cfcb29b9b1e23a19f",
   "through": ["chase-sets-auth-identity-membership-runner", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/credentials.rs": "781168294552497decb2d64dde5669115eb2d484421d677cf90f591bc1aae742",
-    "src/incumbent_tests.rs": "4db971e4a43a4f58a855bf83c7ab30935942672cf8508dc5e8fcb1af261f7c19",
-    "src/lib.rs": "625f87f77bf2aaa8004e813eab3ae2d4fe8144e1b87215eff459e36f86ef8154",
-    "src/permissions.rs": "4d12c3161033f2da2cbf24d61cc8fe5dabcbcb8098a739e3d53043e72a6834f7",
-    "src/session.rs": "2b824b1ad204033759d396051a15db6a6870406c110eba74ccfe7de87fafda08"
+    "src/credentials.rs": "96a04c4a28c4e47406cf220412119586db33bd46b259302c15b5b02a332f4ce3",
+    "src/incumbent_tests.rs": "47c9bba5ec78a66573886bc6ff290a2edb850ed8c30f413508637b23c9a9e9b1",
+    "src/lib.rs": "1d2bb83d73cc078ddcf2c27cb15375ef655f72b66979f448044e3b2144ccbc92",
+    "src/permissions.rs": "b84a3414a3aa6cbed98987526962ab42d94c3458ae85b2c22b2991df1695a594",
+    "src/session.rs": "80a9cd5c281d8e615fb15fb4cb68ebb935a234e10fcc832321ae65fe9319c6b4"
   }
 }

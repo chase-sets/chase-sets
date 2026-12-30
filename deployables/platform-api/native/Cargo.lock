@@ -155,6 +155,7 @@ name = "chase-sets-auth-api"
 version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
+ "chase-sets-auth-request-actor",
  "chase-sets-event-store",
  "chase-sets-owner-writes",
  "http",
@@ -176,6 +177,7 @@ dependencies = [
  "chase-sets-auth-identity-membership-runner",
  "chase-sets-event-store",
  "chase-sets-projection-runner",
+ "http",
  "serde_json",
  "sha2 0.11.3",
 ]

@@ -6,6 +6,7 @@
 //! log.
 
 mod changes;
+mod current;
 #[cfg(test)]
 mod incumbent_tests;
 mod passkeys;
