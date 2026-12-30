@@ -635,7 +635,7 @@ it.skipIf(!config)(
       };
       await both(`INSERT INTO ordering_catalog_card_variants (catalog_item_id, blueprint_id, card_variant)
         VALUES ('cat_a1', 'bpr_seed_pokemon_card_single', 'Reverse Foil'),
-               ('cat_a2', 'bpr_seed_pokemon_sealed_product', 'Box'),
+               ('cat_a2', 'bpr_another_game_card', 'Cold Foil'),
                ('cat_a3', 'bpr_seed_pokemon_card_single', NULL)
         ON CONFLICT (catalog_item_id) DO UPDATE
           SET blueprint_id = EXCLUDED.blueprint_id, card_variant = EXCLUDED.card_variant`);

@@ -76,14 +76,14 @@ const SIMILAR: &str = r#"CREATE OR REPLACE VIEW public.discovery_similar_items_r
 WITH (security_invoker = false, security_barrier = true) AS
 SELECT catalog_item_id, slug, title, subtitle, image_urls, product_asset_sets, image_fallback,
        category_slugs, category_names, search_embedding,
-       CASE WHEN discovery_search_items.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(discovery_search_items.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END AS card_variant
+       nullif(btrim(jsonb_path_query_first(discovery_search_items.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') AS card_variant
 FROM public.discovery_search_items
 WHERE status = 'active'"#;
 
 const SUGGESTIONS: &str = r#"CREATE OR REPLACE VIEW public.discovery_suggestion_items
 WITH (security_invoker = false, security_barrier = true) AS
 SELECT catalog_item_id, title, subtitle, slug, category_names, set_code, status, search_text, search_text_simple,
-       CASE WHEN discovery_search_items.blueprint_id IN ('bpr_seed_pokemon_card_single', 'bpr_seed_magic_card_print', 'bpr_seed_one_piece_card_print', 'bpr_seed_lorcana_card_print', 'bpr_seed_yugioh_card_print') THEN nullif(btrim(jsonb_path_query_first(discovery_search_items.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') END AS card_variant
+       nullif(btrim(jsonb_path_query_first(discovery_search_items.field_filter_values, '$[*] ? (@.fieldId == "fld_seed_card_variant").valueLabel') #>> '{}'), '') AS card_variant
 FROM public.discovery_search_items
 WHERE status = 'active'
 UNION ALL

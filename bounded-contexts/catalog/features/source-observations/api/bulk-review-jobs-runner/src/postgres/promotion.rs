@@ -834,6 +834,12 @@ enum Rest {
     Observation(Box<single::Rest>),
 }
 
+impl Rest {
+    fn waits_for(&self, made: &Made) -> bool {
+        matches!(self, Self::Candidate(rest) if rest.waits_for(made))
+    }
+}
+
 /// A unit as its job asks for it.
 struct Asked {
     of: Of,
@@ -896,7 +902,11 @@ pub async fn promote(lane: &BulkReviews, claim: &mut Claim<'_, '_>) -> Result<En
                 if has_waited && !has_room_for(pictures::LIMIT, began.elapsed()) {
                     return Err(Halt::Pause);
                 }
-                (rest, made) = (Some(next), Some(picture(lane, claim, &order).await?));
+                let got = picture(lane, claim, &order).await?;
+                if !is_last && next.waits_for(&got) {
+                    return Err(Error::Database.into());
+                }
+                (rest, made) = (Some(next), Some(got));
             }
             Ok(Turn::Busy) => {
                 let is_another = has_waited && waiting.is_none();

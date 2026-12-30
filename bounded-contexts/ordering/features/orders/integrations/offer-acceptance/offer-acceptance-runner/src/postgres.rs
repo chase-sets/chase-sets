@@ -172,13 +172,6 @@ const CAP_SQL: &str = "SELECT max_open_orders
 const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
      FROM ordering_catalog_card_variants
      WHERE catalog_item_id = ANY($1::text[])
-       AND blueprint_id IN (
-         'bpr_seed_pokemon_card_single',
-         'bpr_seed_magic_card_print',
-         'bpr_seed_one_piece_card_print',
-         'bpr_seed_lorcana_card_print',
-         'bpr_seed_yugioh_card_print'
-       )
        AND card_variant IS NOT NULL";
 
 /// The two statements of `moveOfferListingQuantitiesToOrders`: the units these

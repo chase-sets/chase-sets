@@ -35,8 +35,8 @@ export function describeProductionOutcome(env, waiting) {
 function readWaitingCommits(release, workspace) {
   const git = (...args) =>
     execFileSync("git", args, { cwd: workspace, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
-  git("fetch", "origin", "main");
-  const commit = git("rev-parse", "origin/main");
+  git("fetch", "origin", "refs/heads/main");
+  const commit = git("rev-parse", "refs/remotes/origin/main");
   if (commit === release) return undefined;
   return { commit, count: Number(git("rev-list", "--count", `${release}..${commit}`)) };
 }

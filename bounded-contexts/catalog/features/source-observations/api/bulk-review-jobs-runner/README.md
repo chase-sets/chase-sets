@@ -104,7 +104,12 @@ these steps:
    transaction after which the unit begins once more. A set or an expansion gets a key no other
    has, under the lease that every creation of one takes
    ([set keys](../../../reference-data/api/set-keys-native/README.md)).
-2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked.
+2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked. A new or
+   refreshed Pokemon card goes without one that TCGdex answers 404 for. If TCGdex cannot answer just
+   now (408, 429, 5xx, no whole picture in 15 seconds, or a connection that fails or ends early), the
+   attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
+   else that is wrong with its picture fails it at once, but for an address that is refused, which
+   it goes without.
 3. The approval, the plan, the Item's events, the candidate's application and the end of the unit
    are one transaction.
 
@@ -121,6 +126,8 @@ unit once more, and the tenth that ends like this fails it.
 
 A candidate that is applied already gets what its Item still lacks, as a picture or a card's
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
+A picture is only looked for while the Item has none, not even one by its address alone. One that
+cannot be had then is told in the outcome and not waited for, and the rest is added.
 A Magic card whose title and name are both still a printed name that Scryfall's record has since
 set aside as unreadable gets the name the record has now. The other corrections come first, then the
 title, the name and what readers are shown, all in one append. An Item that never had a display
@@ -197,9 +204,10 @@ is refused is promoted without one, and an Item that has one keeps it. The log t
   dimension, is refused with "The command of a plan cannot be read."
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
-- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider it may take 15
-  seconds and have 10 MiB. A call to the bucket ends within 10 seconds, its repeats included. A
-  picture that takes over 45 seconds or 1 GiB to make fails. In a comparison of 114 pictures in
+- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
+  take 15 seconds and a picture have 10 MiB. For TCGdex the 15 seconds hold for the whole picture, with
+  every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
+  picture that takes over 45 seconds or 1 GiB to make fails, and is not tried again. In a comparison of 114 pictures in
   four shapes each, the only one that differed was of 49 megapixels and made to exhaust memory.
 
 ## Evidence and cutover
@@ -259,5 +267,5 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Raise the memory limit of production's worker, which is 1 GiB, before the lane is listed there. A
+- Raise the memory limit of production's worker above its 1.5 GiB before the lane is listed there. A
   picture of a card takes about 70 MB, and the picture maker may take up to 1 GiB before it ends.
