@@ -45,6 +45,7 @@ import {
   buildSupportOrderSourceProjectionHandlers,
   buildSupportShipmentSourceProjectionHandlers,
 } from "./features/support-requests/integrations/source/source-projection";
+import { buildSupportOrderRefundSourceProjectionHandlers } from "./features/support-requests/integrations/source/order-refund-source-projection";
 import { buildSupportReturnLabelSourceProjectionHandlers } from "./features/support-requests/integrations/source/return-label-source-projection";
 import { buildInventoryCollisionSupportReactionHandlers } from "./features/support-requests/integrations/inventory-collision/inventory-collision-reaction";
 import { platformOperationsSchemaSql } from "./support/runtime-support/schema";
@@ -148,6 +149,10 @@ const contextModule = defineBoundedContextModule<
           buildSupportAffectedLineAmountProjectionHandlers(services.db, "ordering"),
         "payments.support-affected-line-amount-projection": () =>
           buildSupportAffectedLineAmountProjectionHandlers(services.db, "payments"),
+        "ordering.support-order-refund-source-projection": () =>
+          buildSupportOrderRefundSourceProjectionHandlers(services.db, "ordering"),
+        "payments.support-order-refund-source-projection": () =>
+          buildSupportOrderRefundSourceProjectionHandlers(services.db, "payments"),
         "ordering.support-order-source-projection": () => buildSupportOrderSourceProjectionHandlers(services.db),
         "fulfillment.support-shipment-source-projection": () =>
           buildSupportShipmentSourceProjectionHandlers(services.db, services.supportRequests),

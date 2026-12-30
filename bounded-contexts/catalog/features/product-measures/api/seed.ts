@@ -20,7 +20,6 @@ const sealedGames = [
     game: "pokemon",
     name: "Pokemon",
     blueprintId: blueprints.pokemonSealedProduct,
-    formWasCardVariant: true,
     packCategoryId: categories.boosterPacks,
     boxCategoryId: categories.boosterBoxes,
   },
@@ -28,7 +27,6 @@ const sealedGames = [
     game: "magic",
     name: "Magic",
     blueprintId: blueprints.magicSealedProduct,
-    formWasCardVariant: true,
     // Earlier imports put every Magic sealed product in Booster Packs, so that Category says nothing about size.
     packCategoryId: null,
     boxCategoryId: categories.magicBoosterBoxes,
@@ -37,7 +35,6 @@ const sealedGames = [
     game: "one-piece",
     name: "One Piece",
     blueprintId: blueprints.onePieceSealedProduct,
-    formWasCardVariant: false,
     packCategoryId: null,
     boxCategoryId: categories.onePieceBoosterBoxes,
   },
@@ -45,7 +42,6 @@ const sealedGames = [
     game: "lorcana",
     name: "Lorcana",
     blueprintId: blueprints.lorcanaSealedProduct,
-    formWasCardVariant: false,
     packCategoryId: null,
     boxCategoryId: categories.lorcanaBoosterBoxes,
   },
@@ -53,7 +49,6 @@ const sealedGames = [
     game: "yugioh",
     name: "Yu-Gi-Oh!",
     blueprintId: blueprints.yugiohSealedProduct,
-    formWasCardVariant: false,
     packCategoryId: null,
     boxCategoryId: null,
   },
@@ -116,24 +111,12 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     });
   }
 
-  for (const { game, name, blueprintId, formWasCardVariant, packCategoryId, boxCategoryId } of sealedGames) {
+  for (const { game, name, blueprintId, packCategoryId, boxCategoryId } of sealedGames) {
     for (const [form, label, measure, categoryId] of [
       ["booster-pack", "booster pack", boosterPack, packCategoryId],
       ["booster-box", "booster box", boosterBox, boxCategoryId],
     ] as const) {
       const profileId = `pmp_seed_${`${game}-${form}`.replaceAll("-", "_")}`;
-      // Items imported before the form had its own field still hold it as their Card Variant. This goes first, so
-      // no moment of the seed leaves them without a measure.
-      if (formWasCardVariant) {
-        await services.productMeasures.upsertProfile({
-          ...measure,
-          profileId: `${profileId}_card_variant`,
-          key: `${game}-${form}-card-variant`,
-          name: `${name} ${label} by Card Variant`,
-          matchBlueprintId: blueprintId,
-          matchFieldValues: [{ fieldId: fields.cardVariant, value: form }],
-        });
-      }
       await services.productMeasures.upsertProfile({
         ...measure,
         profileId,

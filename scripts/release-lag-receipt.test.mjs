@@ -206,7 +206,7 @@ describe("release-lag/v1", () => {
       new URL("../.github/workflows/platform-delivery-health.yml", import.meta.url),
       "utf8",
     );
-    expect(workflow).toContain("git fetch --no-tags --prune origin main production");
+    expect(workflow).toContain("git fetch --no-tags --prune origin refs/heads/main refs/heads/production");
     expect(workflow).toContain("fetch-depth: 0");
     expect(workflow).toContain('workflows: ["Platform Deploy"]');
     expect(workflow).toContain("types: [completed]");

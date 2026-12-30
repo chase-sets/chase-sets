@@ -69,6 +69,7 @@ export function createListingActionAttentionSourceFromReadModel(db: PgQueryable)
          FROM marketplace_listing_pages
          WHERE account_id = $1
            AND status IN ('draft', 'paused')
+           AND pause_reason IS DISTINCT FROM 'quantity-sold'
            AND (pause_reason IS DISTINCT FROM 'inventory-capacity' OR inventory_capacity_recovery_block IS NOT NULL)
          ORDER BY updated_at ASC, listing_id ASC`,
         [context.accountId],

@@ -35,11 +35,13 @@ export const orderingWakeRegistryEntry = registryEntry({
     "pricing:pricing-order-input-projection",
     "pricing:pricing-market-trades-projection",
     "pricing:pricing-shipping-evidence-projection",
+    "marketplace:marketplace-listing-quantity-reaction",
     "marketplace:marketplace-review-order-source-projection",
     "marketplace:marketplace-seller-metrics-order-source-projection",
     "platform-operations:seller-compliance-sales-projection",
     "platform-operations:support-order-source-projection",
     "platform-operations:support-affected-line-amount-projection",
+    "platform-operations:support-order-refund-source-projection",
   ],
   routeDependencyIds: [
     "ordering.accepted-offer-to-purchases-list",

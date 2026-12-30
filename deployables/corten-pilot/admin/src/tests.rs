@@ -1224,13 +1224,21 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             Method::GET,
             "/ops/req_return_waits" | "/ops/req_return_back" | "/ops/req_return_disputed" | "/ops/req_return_waits_remedy"
             | "/ops/req_return_back_remedy" | "/ops/req_return_back_proposed" | "/ops/req_return_back_refused"
-            | "/ops/req_return_disputed_remedy",
+            | "/ops/req_return_disputed_remedy" | "/ops/req_return_waits_expired" | "/ops/req_return_back_expired"
+            | "/ops/req_return_back_corrected",
         ) => {
             // The last word says whether a remedy decides its refund.
             let (rest, remedy) = match rest.rsplit_once('_') {
                 Some((rest, "remedy")) => (rest, json!({ "remedy": { "remedyId": "rmd_9", "effects": [] } })),
                 Some((rest, "proposed")) => (rest, json!({ "remedy_approval": { "status": "approval-pending" } })),
                 Some((rest, "refused")) => (rest, json!({ "remedy_approval": { "status": "correction-requested" } })),
+                Some((rest, "expired")) => {
+                    (rest, json!({ "remedy_approval": { "status": "expired", "auditTrail": [{ "action": "reservation-reserved" }] } }))
+                }
+                // Support sent it back, and its time ran out after that.
+                Some((rest, "corrected")) => {
+                    (rest, json!({ "remedy_approval": { "status": "expired", "auditTrail": [{ "action": "correction-requested" }] } }))
+                }
                 _ => (rest, json!({})),
             };
             let (id, gate, due, disputed) = match rest {
@@ -2833,6 +2841,10 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             let mut origin = item("cat_origin", "active");
             origin["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
             origin["external_catalog_item_references"] = json!([{ "providerKey": "admin-web", "externalKey": "k/1" }]);
+            origin["field_values"] = json!([
+                { "fieldId": "fld_artist", "fieldName": "Artist", "value": "Misa Tsutsui" },
+                { "fieldId": "fld_set", "fieldName": "Set", "value": "Jungle" },
+            ]);
             Json(origin).into_response()
         }
         // Every part filled in, more than one where a part counts them.
@@ -2853,6 +2865,19 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Imports count this reference as the other item.")
         }
         (Method::POST, "/cat_origin/detach-promotion-target-references") => written(StatusCode::OK, "cat_origin"),
+        // The API adds what the blueprint requires to the list a caller sends, and refuses one without it.
+        (Method::DELETE, path) if path.starts_with("/cat_origin/fields/") => {
+            let listed = serde_json::from_str(body).is_ok_and(|sent: Value| sent["requiredFieldIds"].is_array());
+            if !listed {
+                let told = "Active items require required field context to clear a field value.";
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", told)
+            } else if path.ends_with("/fld_set") {
+                let told = "Required field values cannot be cleared from active items.";
+                refusal(StatusCode::BAD_REQUEST, "validation_failed", told)
+            } else {
+                written(StatusCode::OK, "cat_origin")
+            }
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -5470,6 +5495,28 @@ async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
         assert!(before[opened..].starts_with(r#"<details class="fold__fold" open>"#), "{at}: {html}");
         assert!(before[opened..].contains(&format!(r#"<span class="fold__name">{fold}</span>"#)), "{at}: {html}");
     }
+}
+
+#[tokio::test]
+async fn an_active_items_field_value_is_cleared_unless_its_blueprint_requires_it() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_origin/fields";
+    let (status, headers, _) = pilot.send(post(&format!("{base}/fld_artist/clear"), "", true)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let to = headers["corten-location"].to_str().unwrap().to_owned();
+    let (_, _, after) = pilot.send(get(&to, Some("staff"))).await;
+    assert!(after.contains("Field value cleared"), "{after}");
+    let writes = pilot.catalog_writes();
+    assert_eq!(writes.len(), 1, "one write");
+    assert_eq!(
+        (&writes[0].method, writes[0].path.as_str()),
+        (&Method::DELETE, "/api/catalog/items/cat_origin/fields/fld_artist")
+    );
+    assert_eq!(sent_json(&writes[0]), json!({ "requiredFieldIds": [] }));
+
+    let (status, _, html) = pilot.send(post(&format!("{base}/fld_set/clear"), "", false)).await;
+    assert!(status.is_client_error(), "{status}");
+    assert!(html.contains("Required field values cannot be cleared from active items."), "{html}");
 }
 
 #[tokio::test]
@@ -9656,8 +9703,18 @@ async fn support_releases_a_returns_refund_or_records_that_the_item_came_back() 
     assert!(waits.contains(record) && waits.contains("so this doesn’t send it"), "{waits}");
     assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
     // A proposal that support sent back decides nothing.
-    let refused = sheet("req_return_back_refused").await;
-    assert!(refused.contains("The buyer’s refund goes out after that") && refused.contains(release), "{refused}");
+    for id in ["req_return_back_refused", "req_return_back_corrected"] {
+        let html = sheet(id).await;
+        assert!(html.contains("The buyer’s refund goes out after that") && html.contains(release), "{id}: {html}");
+        assert!(!html.contains("ran out of time"), "{id}: {html}");
+    }
+    // One that ran out holds the refund until support sends it, so no page says that it goes out by itself.
+    let ran_out = sheet("req_return_back_expired").await;
+    assert!(ran_out.contains("ran out of time") && ran_out.contains(release), "{ran_out}");
+    assert!(ran_out.contains("The seller has until May 22, 2099") && !ran_out.contains("refund goes out after"), "{ran_out}");
+    let waits = sheet("req_return_waits_expired").await;
+    assert!(waits.contains(record) && waits.contains("You can send it once the return is recorded"), "{waits}");
+    assert!(!waits.contains("releases the refund") && !waits.contains("within minutes"), "{waits}");
     for id in ["req_1", "req_done", "req_ended_closed"] {
         let html = sheet(id).await;
         assert!(!html.contains(release) && !html.contains(record), "{id}: no return is waited for: {html}");
@@ -16026,13 +16083,13 @@ async fn offer_economics_writes_the_apis_figures_for_the_window_asked() {
 
 const WALLET_API: &str = "/api/settlement/wallet-adjustments";
 
-fn wallet_adjustment(id: &str, status: &str, requested_by: &str, elevation_required: bool) -> Value {
+fn wallet_adjustment(id: &str, status: &str, requested_by: &str, approved_by: Option<&str>) -> Value {
     json!({
         "adjustment_id": id, "status": status, "target_account_id": "acc_1", "display_reference": "WAD-1",
         "direction": "credit", "amount": "25.00", "currency_code": "USD", "reason_code": "fee-correction",
         "explanation": "Refund of a double fee", "evidence_references": ["ord_1"], "reversal_of_adjustment_id": null,
         "reversed_by_adjustment_id": null, "requested_by": requested_by, "requested_at": "2026-10-30T15:00:00.000Z",
-        "self_benefiting": false, "approved_by": null, "approved_at": null, "elevation_required": elevation_required,
+        "self_benefiting": false, "approved_by": approved_by, "approved_at": null, "elevation_required": false,
         "elevation_reasons": [], "elevation_approved_by": null, "rejected_by": null, "rejected_at": null,
         "rejection_reason": null, "posted_at": if status == "posted" { json!("2026-10-30T16:00:00.000Z") } else { Value::Null },
         "available_balance_before": null, "available_balance_after": if status == "posted" { json!("125.00") } else { Value::Null },
@@ -16059,9 +16116,10 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
         (Method::GET, "/accounts/acc_down/summary") => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         (Method::GET, p) if p.ends_with("/summary") => refusal(StatusCode::NOT_FOUND, "not_found", "Account wallet not found."),
         (Method::GET, "/accounts/acc_1/adjustments") => Json(json!({
-            "items": [wallet_adjustment("wad_req", "requested", "usr_2", true), wallet_adjustment("wad_post", "posted", "usr_2", false),
-                wallet_adjustment("wad_mine", "requested", "usr_1", false)],
-            "total": 45, "count": 3
+            "items": [wallet_adjustment("wad_req", "requested", "usr_2", None), wallet_adjustment("wad_post", "posted", "usr_2", Some("usr_3")),
+                wallet_adjustment("wad_mine", "requested", "usr_1", None), wallet_adjustment("wad_second", "requested", "usr_2", Some("usr_3")),
+                wallet_adjustment("wad_first", "requested", "usr_2", Some("usr_1"))],
+            "total": 45, "count": 5
         }))
         .into_response(),
         (Method::GET, "/accounts/acc_1/ledger") => Json(json!({
@@ -16099,20 +16157,20 @@ fn wallet_api(method: &Method, rest: &str, cookie: &str, body: &str) -> Response
                 "details": [{ "code": "stale_balance_revision", "message": "The wallet balance changed since the preview." }] } })),
         )
             .into_response(),
-        (Method::POST, "") => (StatusCode::CREATED, receipt(), Json(wallet_adjustment("wad_new", "requested", "usr_1", true))).into_response(),
-        (Method::POST, "/wad_req/approve") if sent.get("elevationApprovedByUserId").is_none() => (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": { "code": "conflict", "message": "This Wallet Adjustment requires a second, elevated approval.",
-                "details": [{ "code": "elevated_approval_required", "message": "This Wallet Adjustment requires a second, elevated approval." }] } })),
-        )
-            .into_response(),
-        (Method::POST, "/wad_req/approve") => (receipt(), Json(wallet_adjustment("wad_req", "posted", "usr_2", true))).into_response(),
-        (Method::POST, "/wad_req/reject") => (receipt(), Json(wallet_adjustment("wad_req", "rejected", "usr_2", true))).into_response(),
+        (Method::POST, "") => (StatusCode::CREATED, receipt(), Json(wallet_adjustment("wad_new", "requested", "usr_1", None))).into_response(),
+        (Method::POST, "/wad_req/approve") => {
+            (receipt(), Json(wallet_adjustment("wad_req", "requested", "usr_2", Some("usr_1")))).into_response()
+        }
+        (Method::POST, "/wad_second/approve") => {
+            let mut posted = wallet_adjustment("wad_second", "posted", "usr_2", Some("usr_3"));
+            posted["elevation_approved_by"] = json!("usr_1");
+            (receipt(), Json(posted)).into_response()
+        }
+        (Method::POST, "/wad_req/reject") => (receipt(), Json(wallet_adjustment("wad_req", "rejected", "usr_2", None))).into_response(),
         (Method::POST, "/wad_post/reverse") => {
-            let mut reversal = wallet_adjustment("wad_rev", "posted", "usr_1", true);
+            let mut reversal = wallet_adjustment("wad_rev", "requested", "usr_1", None);
             reversal["reversal_of_adjustment_id"] = json!("wad_post");
-            let mut original = wallet_adjustment("wad_post", "reversed", "usr_2", false);
-            original["reversed_by_adjustment_id"] = json!("wad_rev");
+            let original = wallet_adjustment("wad_post", "posted", "usr_2", Some("usr_3"));
             (StatusCode::CREATED, receipt(), Json(json!({ "original": original, "reversal": reversal }))).into_response()
         }
         (Method::POST, "/wad_down/approve") => StatusCode::BAD_GATEWAY.into_response(),
@@ -16157,16 +16215,23 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
         assert!(html.contains(&format!(r#"<dd class="stats__value">{amount}</dd>"#)), "{amount}: {html}");
     }
     assert!(!html.contains("<span class=\"numeric-value__amount\">\u{2014}</span>"), "{html}");
-    // A requested adjustment that needs an elevated approver asks for one in its Approve dialog;
-    // the operator's own request cannot be approved by them.
-    assert!(
-        html.contains(r#"commandfor="wallet-approve-wad_req""#) && html.contains(r#"name="elevationApprovedByUserId""#),
-        "{html}"
-    );
+    // Each person approves for themselves: no dialog asks for anyone's user ID. The operator can't
+    // approve their own request or give the second approval after the first.
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_req">"#), "{html}");
+    assert!(!html.contains("ApprovedByUserId") && !html.contains("approvedByUserId"), "{html}");
+    assert!(html.contains("One more approval needed") && html.contains("Awaiting second approval"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_second">"#), "{html}");
+    assert!(html.contains("This is the second approval. It posts $25.00 for Card Vault now."), "{html}");
+    assert!(html.contains("You gave the first approval") && html.contains("Approved by usr_3"), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_first" disabled"#), "{html}");
+    assert!(html.contains(r#"command="show-modal" commandfor="wallet-reject-wad_first">"#), "{html}");
     assert!(html.contains("You requested this adjustment"), "{html}");
     assert!(html.contains(r#"command="show-modal" commandfor="wallet-approve-wad_mine" disabled"#), "{html}");
     assert!(html.contains(r#"id="wallet-approve-wad_mine" role="alertdialog""#), "the confirmation is an alertdialog: {html}");
-    assert!(html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains(r#"name="approvedByUserId""#), "{html}");
+    assert!(
+        html.contains(r#"commandfor="wallet-reverse-wad_post""#) && html.contains("until two other people approve it"),
+        "{html}"
+    );
     // The filters and the pager keep the account's name.
     assert!(html.contains(r#"href="/commerce/wallet-workbench/acc_1?accountName=Card%20Vault&amp;status=posted""#), "{html}");
     assert!(
@@ -16270,23 +16335,20 @@ async fn a_preview_offers_confirm_and_submit_with_its_balance_revision_and_a_req
 #[tokio::test]
 async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_stay_on_their_row() {
     let pilot = Pilot::new().await;
-    let (status, _, html) =
-        pilot.send(post_as("wallet-admin", WALLET_PAGE, "intent=approve-adjustment&adjustmentId=wad_req", false)).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{html}");
-    assert!(html.contains("Second approval required") && html.contains("requires a second, elevated approval"), "{html}");
-
-    let approve = "intent=approve-adjustment&adjustmentId=wad_req&elevationApprovedByUserId=usr_9";
+    // The first of two approvals: the row is drawn from the answer, still waiting for the second person.
+    let approve = "intent=approve-adjustment&adjustmentId=wad_req";
     let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, approve, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent = pilot.calls_to(WALLET_API).into_iter().rev().find(|c| c.method == Method::POST).unwrap();
-    assert_eq!(
-        (sent.path.as_str(), sent.body.as_str()),
-        ("/api/settlement/wallet-adjustments/wad_req/approve", r#"{"elevationApprovedByUserId":"usr_9"}"#)
-    );
-    assert!(
-        html.contains("Projection catching up") && !html.contains(r#"commandfor="wallet-approve-wad_req""#),
-        "posted now: {html}"
-    );
+    assert_eq!((sent.path.as_str(), sent.body.as_str()), ("/api/settlement/wallet-adjustments/wad_req/approve", "{}"));
+    assert!(html.contains("Projection catching up") && html.contains("Approved by usr_1"), "{html}");
+    assert!(html.contains(r#"commandfor="wallet-approve-wad_req" disabled"#), "the second is another person's: {html}");
+
+    let (status, _, html) =
+        pilot.send(post_as("wallet-admin", WALLET_PAGE, &approve.replace("wad_req", "wad_second"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Approved by usr_3") && html.contains("Approved by usr_1"), "both approvers: {html}");
+    assert!(!html.contains(r#"commandfor="wallet-approve-wad_second""#), "posted now: {html}");
 
     let (status, _, html) = pilot
         .send(post_as("wallet-admin", WALLET_PAGE, "intent=reject-adjustment&adjustmentId=wad_req&rejectionReason=", false))
@@ -16294,17 +16356,14 @@ async fn approve_reject_and_reverse_answer_with_their_snapshots_and_refusals_sta
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Rejected"), "{html}");
 
-    let reverse = "intent=reverse-adjustment&adjustmentId=wad_post&approvedByUserId=usr_8&elevationApprovedByUserId=usr_9&explanation=Wrong%20account";
+    let reverse = "intent=reverse-adjustment&adjustmentId=wad_post&explanation=Wrong%20account";
     let (status, _, html) = pilot.send(post_as("wallet-admin", WALLET_PAGE, reverse, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let sent: Value =
         serde_json::from_str(&pilot.calls_to(WALLET_API).into_iter().rev().find(|c| c.method == Method::POST).unwrap().body)
             .unwrap();
-    assert_eq!(
-        sent,
-        json!({ "approvedByUserId": "usr_8", "elevationApprovedByUserId": "usr_9", "explanation": "Wrong account" })
-    );
-    assert!(html.contains("Reversed by wad_rev") && html.contains("Reverses wad_post"), "{html}");
+    assert_eq!(sent, json!({ "explanation": "Wrong account" }));
+    assert!(html.contains("Reverses wad_post") && !html.contains("Reversed by"), "asked for, not done: {html}");
 
     let (status, _, html) =
         pilot.send(post_as("wallet-admin", WALLET_PAGE, "intent=approve-adjustment&adjustmentId=wad_down", false)).await;

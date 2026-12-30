@@ -44,6 +44,7 @@ fn only_what_is_said_of_the_item_refuses_it() {
         (price::NOT_FOUND, "listing-not-found"),
         (create::NO_ITEM, "inventory-item-not-found"),
         (create::UNMEASURED, "shipping-measure-missing"),
+        (commands::SOLD_OUT, "quantity-sold"),
         (commands::UNCERTIFIED, "certification-number-required"),
         (stock::INCOMPLETE, "photos-required"),
         (stock::FULL, "quantity-exceeds-stock"),

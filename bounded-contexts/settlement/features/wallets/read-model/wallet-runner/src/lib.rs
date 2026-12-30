@@ -23,6 +23,8 @@ pub const PROJECTION: &str = "settlement-wallet-projection";
 pub const CHECKPOINT: &str = "settlement-wallet-projection:settlement:v1";
 pub const LEASE: &str = "projection-group:settlement.settlement-wallet-projection";
 pub const APPROVED: &str = "settlement.wallet-adjustment.approved";
+/// The first of two approvals. The adjustment still waits for the other one.
+pub const FIRST_APPROVED: &str = "settlement.wallet-adjustment.first-approval-recorded.v1";
 pub const POSTED: &str = "settlement.wallet-adjustment.posted";
 pub const REJECTED: &str = "settlement.wallet-adjustment.rejected";
 pub const REQUESTED: &str = "settlement.wallet-adjustment.requested";
@@ -48,8 +50,9 @@ pub const HOLD_RETIRED: &str = "settlement.wallet.spend-hold-retired.v1";
 /// The receipt is read from the wallet's stream. It changes no page.
 pub const PROOF_CREDIT: &str = "settlement.wallet.staging-proof-credit-posted";
 /// The worker graph's order (the handler keys sorted), which the event page binds.
-pub const EVENT_TYPES: [&str; 24] = [
+pub const EVENT_TYPES: [&str; 25] = [
     APPROVED,
+    FIRST_APPROVED,
     POSTED,
     REJECTED,
     REQUESTED,
@@ -265,6 +268,7 @@ pub fn plan(row: &Fact) -> Result<Vec<Statement>, Stop> {
             ("pending", None, "recordedAt"),
         ),
         REQUESTED => requested(data),
+        FIRST_APPROVED => first_approved(data),
         APPROVED => approved(data),
         REJECTED => one(
             sql::REJECTED_PAGE,
@@ -450,13 +454,23 @@ fn requested(data: &Data) -> Result<Vec<Statement>, Stop> {
     Ok(vec![write(sql::REQUESTED_PAGE, values)])
 }
 
+/// The page keeps its status. The approval that follows writes the same columns again.
+fn first_approved(data: &Data) -> Result<Vec<Statement>, Stop> {
+    let limits = controls(data)?;
+    let mut values = members(data, &["adjustmentId", "approvedBy", "approvedAt"])?;
+    // `JSON.stringify` of the member itself: undefined when it is missing.
+    values.push(data.get("elevationReasons").map(js::stringify));
+    let names = [
+        "createsOrIncreasesNegativeBalance",
+        "reversalAfterFundsSettled",
+    ];
+    values.extend(members(data, &names)?);
+    values.extend(limits);
+    Ok(vec![write(sql::FIRST_APPROVED_PAGE, values)])
+}
+
 fn approved(data: &Data) -> Result<Vec<Statement>, Stop> {
-    // Reading a member of an absent `controls` throws; one of a text or a number
-    // is undefined.
-    let controls = match data.get("controls") {
-        None | Some(Value::Null) => return Err(Stop::Poison("controls")),
-        Some(controls) => controls,
-    };
+    let limits = controls(data)?;
     let names = [
         "adjustmentId",
         "approvedBy",
@@ -471,14 +485,25 @@ fn approved(data: &Data) -> Result<Vec<Statement>, Stop> {
         "reversalAfterFundsSettled",
     ];
     values.extend(members(data, &names)?);
-    for name in [
+    values.extend(limits);
+    Ok(vec![write(sql::APPROVED_PAGE, values)])
+}
+
+/// The limits an approval was given under. Reading a member of an absent `controls`
+/// throws, whatever else the fact holds; one of a text or a number is undefined.
+fn controls(data: &Data) -> Result<Binds, Stop> {
+    let controls = match data.get("controls") {
+        None | Some(Value::Null) => return Err(Stop::Poison("controls")),
+        Some(controls) => controls,
+    };
+    [
         "highValueCreditThresholdAmount",
         "highValueDebitThresholdAmount",
         "recentAuthMaxAgeMinutes",
-    ] {
-        values.push(bind(controls.get(name), name)?);
-    }
-    Ok(vec![write(sql::APPROVED_PAGE, values)])
+    ]
+    .into_iter()
+    .map(|name| bind(controls.get(name), name))
+    .collect()
 }
 
 fn write(sql: &'static str, values: Binds) -> Statement {
