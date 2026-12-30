@@ -1111,7 +1111,7 @@ async function cut(jobs: Jobs) {
 }
 
 /** What is in stock is not put there again for a unit or a job that does not say so. */
-async function leftovers({ native, onBoth, stocked, commits, both, note, says, state }: Jobs) {
+async function leftovers({ native, onBoth, stocked, commits, drain, both, note, says, state }: Jobs) {
   await stocked(at("loc_main", "5"));
   const [commit] = await commits(own(at("loc_main", "2", offer()), at("loc_back", "3")));
   await both("j-committed");
@@ -1130,11 +1130,12 @@ async function leftovers({ native, onBoth, stocked, commits, both, note, says, s
   );
   await both("j-unit-lost");
   await says("j-unit-lost", commit);
-  for (const status of ["queued", "running"]) {
-    await reopen(status);
-    await both(`j-all-ended-${status}`);
-    note(`j-all-ended-${status}-says`, await state(native, commit));
-  }
+  await reopen("queued");
+  await both("j-all-ended-queued");
+  note("j-all-ended-queued-says", await state(native, commit));
+  // The incumbent does not look at a running job that nobody has claimed.
+  await reopen("running");
+  note("j-all-ended-running", await drain(), await state(native, commit));
   await says("j-all-ended", commit);
 }
 
@@ -1548,8 +1549,7 @@ const RECEIPTS: string[] = [
   "j-unit-lost-says=completed completed 2/2 attempt 0 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 7 cat_sealed:: loc_main | drafts 1 accepted",
   "j-all-ended-queued=ran 1 1 1 0 | processed 1",
   "j-all-ended-queued-says=completed completed 2/2 attempt 1 Commit completed.",
-  "j-all-ended-running=ran 1 1 1 0 | processed 1",
-  "j-all-ended-running-says=completed completed 2/2 attempt 1 Commit completed.",
+  "j-all-ended-running=ran 1 1 1 0 | completed completed 2/2 attempt 1 Commit completed.",
   "j-all-ended-says=completed completed 2/2 attempt 1 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 7 cat_sealed:: loc_main | drafts 1 accepted",
   "k-incumbent-stopped=units left: true | processed 5",
   "k-incumbent-stopped-says=completed completed 4/4 attempt 0 Commit completed. | committed 4 4 0 4 | 2 cat_sealed:: loc_back; 6 cat_sealed:: loc_main; 3 cat_sealed:: loc_twin_1; 4 cat_sealed:: loc_twin_2 | drafts 1 accepted",
