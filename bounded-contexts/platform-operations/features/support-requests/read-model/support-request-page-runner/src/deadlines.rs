@@ -8,7 +8,8 @@ use crate::{
     AFFECTED, CANCELLED, CLOSED, CORRECTION_REQUESTED, EFFECT_RECORDED, EFFECT_WAIVED, ESCALATED,
     EVENT_TYPES, EVIDENCE, OFFER_ACCEPTED, OFFER_DECLINED, OPENED, REMEDY_APPROVED,
     REMEDY_AUTHORIZED, REMEDY_COMPLETED, REMEDY_PROPOSED, RESOLVED, RESPONSE, RESPONSE_REMINDER,
-    RETRY_REQUESTED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED, REVIEW_REMINDER, Stop,
+    RETRY_REQUESTED, RETURN_DECIDED, RETURN_DELIVERED, RETURN_DISPUTED, RETURN_RELEASED,
+    REVIEW_REMINDER, Stop, gate_after,
 };
 use chase_sets_projection_runner::{Fact, js, time};
 use serde_json::{Value, json};
@@ -387,6 +388,7 @@ impl<'a> Case<'a> {
                 self.release_due = of("returnRefundReleaseDueAt");
             }
             RETURN_DISPUTED => self.gate = "return-condition-disputed",
+            RETURN_DECIDED => self.gate = gate_after(of("outcome")),
             RETURN_RELEASED => self.gate = "return-refund-released",
             REMEDY_PROPOSED => self.approval = of("workflow").unwrap_or(NULL).clone(),
             REMEDY_APPROVED | RETRY_REQUESTED | CORRECTION_REQUESTED => {

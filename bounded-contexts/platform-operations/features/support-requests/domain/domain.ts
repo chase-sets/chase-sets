@@ -1,4 +1,5 @@
 import type { AggregateEvolver, DomainEvent } from "@chase-sets/event-core";
+import type { SupportRequestReturnDecidedPayload } from "@chase-sets/event-core/public-event-payloads";
 import { isIsoInstant } from "@chase-sets/primitives/iso-utc-timestamp";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import type { ParticipantReceipt } from "./participant-attempt";
@@ -88,6 +89,7 @@ import {
   type RetrySupportRemedyEffectCommand,
   type SupportRemedyApprovalEvent,
 } from "./remedy-approval";
+import { gateAfterReturnDecision } from "./return-decision";
 import { remedyProposalPending } from "./return-ending";
 const supportCsatOutcomeFactEventType = "platform-operations.csat-outcome-fact.v1" as const;
 
@@ -698,6 +700,15 @@ export type SupportRequestReturnRefundReleasedEvent = DomainEvent<
   }>
 >;
 
+/**
+ * Support's decision on a disputed return. Nothing records one yet: every reader understands it first,
+ * so a release that records them can run beside this one.
+ */
+export type SupportRequestReturnDecidedEvent = DomainEvent<
+  "support.support-request.return-decided",
+  SupportRequestReturnDecidedPayload
+>;
+
 export type SupportRequestEvent =
   | DomainEvent<"support.support-request.participant-attempt-recorded", ParticipantReceipt>
   | SupportRequestOpenedEvent
@@ -715,6 +726,7 @@ export type SupportRequestEvent =
   | SupportRequestReturnDeliveredEvent
   | SupportRequestReturnConditionDisputedEvent
   | SupportRequestReturnRefundReleasedEvent
+  | SupportRequestReturnDecidedEvent
   | SupportRemedyApprovalEvent
   | SupportRequestRemedyEvent
   | SupportCsatOutcomeFactPublishedEvent;
@@ -2244,6 +2256,8 @@ export const evolveSupportRequest: AggregateEvolver<SupportRequestState, Support
         ...state,
         returnRefundGateStatus: "return-refund-released",
       };
+    case "support.support-request.return-decided":
+      return { ...state, returnRefundGateStatus: gateAfterReturnDecision(event.data.outcome) };
     case "support.support-request.remedy-proposed":
       return { ...state, remedyApproval: event.data.workflow, autoCloseDueAt: null };
     case "support.support-request.remedy-approved":

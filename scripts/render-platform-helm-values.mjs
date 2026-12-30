@@ -721,8 +721,6 @@ export const doksStagingApiOverrides = {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
     // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
     CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-    // The native host takes the same value. Production waits for staging's before and after readings.
-    READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
   },
   resources: {
     requests: {
@@ -1359,9 +1357,8 @@ export function buildPreviewDoksIngressValues(options = {}) {
   const previewIdentifier = String(options.previewIdentifier ?? options.env?.PREVIEW_IDENTIFIER ?? "").trim();
   // Two disposable identifier shapes share the preview ingress path and the
   // one *.preview.chasesets.com wildcard: PR previews (pr-<number>) and
-  // merge-gate verification runs and ephemeral verification runs
-  // (gate-<run-id>-<run-attempt>). Ephemeral verification keeps its
-  // chase-sets-verify-* namespace while using the gate-* host label. All stay
+  // ephemeral verification runs (gate-<run-id>-<run-attempt>), which keep their
+  // chase-sets-verify-* namespace while using the gate-* host label. Both stay
   // single-label hostnames (see buildPreviewDoksIngressHosts), so the shared
   // wildcard certificate covers every host of both kinds.
   if (!/^(?:pr-[0-9]+|gate-[0-9]+-[0-9]+)$/.test(previewIdentifier)) {

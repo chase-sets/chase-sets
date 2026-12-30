@@ -134,7 +134,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             QUERIES,
             "const baseShipmentSelect",
-            "\nexport async function getShipmentForPostageRecovery(",
+            "\nexport async function getSellerShipment(",
             0x599f_ffdd_d864_55d0,
         ),
         (

@@ -381,7 +381,7 @@ const categoryHost = {
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "bff1b4c17ba1bc8e33e8ecc4c384cba9c01c6c8ebc627bb75e34a1b67cbc47af",
     // Every retention sweep, run by the one job that crosses contexts.
-    "src/projections/retention.rs": "a1d39bce192707f215fca24139e1f2a67a4a2a2fe4ae7ef714503a6cdb11c8f7",
+    "src/projections/retention.rs": "0142e7d162a29898b7229f1eb12f627e72efe4d3699dba4a0d61709988be97ae",
     // Runs the retention job against the parity test's databases.
     "examples/retention_sweeps_runner_parity.rs": "1faa5144736ab1c82e08c8cab636f9f1e1d719c355402791440f671f931e5f6d",
     // Every context's ended durable jobs, deleted by the one job that crosses contexts.

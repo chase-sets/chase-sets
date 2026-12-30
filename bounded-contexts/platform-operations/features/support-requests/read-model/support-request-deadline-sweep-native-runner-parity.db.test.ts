@@ -809,7 +809,22 @@ it.skipIf(!config)(
         await delivered("g_closes_too", 240, 143);
         await delivered("g_disputed", 156, 142);
         await delivered("g_waits", 156, 96);
+        await delivered("g_declined", 156, 141);
+        await delivered("g_part", 156, 140);
         await project();
+        // Support decided two of them after their page was read.
+        for (const [id, outcome, refundAmount] of [
+          ["g_declined", "none", null],
+          ["g_part", "part", "4.00"],
+        ] as const)
+          await stored(id, fact("return-decided"), {
+            orderId: "ord_" + id,
+            outcome,
+            refundAmount,
+            reason: "Seen on the pictures",
+            decidedAt: ago(1),
+            decidedByAccountId: "acc_op",
+          });
         await act("g_disputed", {
           type: "DisputeReturnCondition",
           disputedAt: ago(1),
@@ -1238,7 +1253,7 @@ const RECEIPTS = [
   "e-overdue=ran 2 2 2 | processed 2 | e_open escalated overdue; e_buyer escalated overdue",
   "f-closed=ran 3 3 2 | processed 2 | f_closes closed; f_remedy_done closed",
   "f-projected=ran 0 0 0 | processed 0 | ",
-  "g-released=ran 4 4 3 | processed 3 | g_closes_too closed; g_releases return-refund-released; g_closes_too return-refund-released",
+  "g-released=ran 6 6 3 | processed 3 | g_closes_too closed; g_releases return-refund-released; g_closes_too return-refund-released",
   "g-projected=ran 0 0 0 | processed 0 | ",
   "h-moved=ran 5 5 2 | processed 2 | h_answered resolved return-for-refund 15.15; h_back escalated unsafe",
   "i-hundred=ran 100 100 100 | processed 100 | 100 events",

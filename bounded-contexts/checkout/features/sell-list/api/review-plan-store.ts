@@ -17,6 +17,12 @@ export type StoredSellListReview = SellListReviewReadiness &
 export const staleSellListReview = () =>
   new CheckoutDomainError("Sell List readiness snapshot is stale.", "checkout_readiness_stale");
 
+/** What a seller is told when a review or a confirmation does not fit in the one event that keeps it. */
+export const sellListTooLong = () =>
+  new CheckoutDomainError(
+    "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.",
+  );
+
 export function createSellListReviewPlans(eventStore: EventStore) {
   const streamId = (seller: string, snapshotId: string) =>
     `checkout.sell-list-review-v1-${createHash("sha256")
@@ -67,7 +73,9 @@ export function createSellListReviewPlans(eventStore: EventStore) {
       recordCommittedEvents(result);
       return review;
     } catch (error) {
-      if ((error as { code?: unknown })?.code !== "concurrency_conflict") throw error;
+      const code = (error as { code?: unknown })?.code;
+      if (code === "payload_too_large") throw sellListTooLong();
+      if (code !== "concurrency_conflict") throw error;
       const prior = await read(review.sellerAccountId, review.readiness.snapshotId);
       if (
         (await computeCheckoutCommandAttemptRequestHash(prior)) !==

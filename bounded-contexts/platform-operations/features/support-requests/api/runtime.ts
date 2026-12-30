@@ -63,6 +63,7 @@ import {
   type SupportRequestState,
 } from "../domain/domain";
 import { getSupportFlowDefinition, supportFlowCatalog, type SupportFlowDefinition } from "../domain/flow-catalog";
+import { maximumReturnRefundAmount, projectReturnDecision } from "../domain/return-decision";
 import { sellerSilenceResponsibilityFact } from "../domain/responsibility";
 import { resolveSupportFlowDeadlineHours, supportDeadlinePolicy } from "../domain/support-deadline-policy";
 import { normalizeRemedyAuthorization } from "../domain/remedy";
@@ -150,6 +151,7 @@ import {
 import { serveSupportSweepPage } from "../read-model/sweep-position";
 import { getOrderDelivery } from "../read-model/order-delivery";
 import { getSupportOrderRefundBasis } from "../read-model/order-refund";
+import { getBuyerReturnLabelCents } from "../read-model/return-label-cost";
 import type { SupportOrderRefundBasis } from "../domain/order-refund";
 
 /** What the order's refund comes to cannot be told yet; the same request works once Ordering and Payments are read. */
@@ -523,6 +525,13 @@ export type SupportRequestServices = Readonly<{
     supportRequestId: string,
     now?: string,
   ) => ReturnType<typeof getSupportOperationsRequest>;
+  /**
+   * The seller's objection to a returned item and support's decision on it. `party` is the account that
+   * asks, or null for support. Null when the case does not exist or is not the party's.
+   */
+  getReturnDecision: (
+    params: Readonly<{ supportRequestId: string; party: string | null }>,
+  ) => Promise<ReturnType<typeof projectReturnDecision>>;
   /** The remedy choices and actions the active policy offers this actor on a support request. */
   describeSupportRemedyOffer: (
     supportRequest: SupportRemedyOfferRequest,
@@ -530,6 +539,8 @@ export type SupportRequestServices = Readonly<{
   ) => Promise<SupportRemedyOffer>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
+
+const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
 
 async function getOrderSource(db: PgQueryable, orderId: string): Promise<SupportOrderSource | null> {
   const result = await db.query<SupportOrderSource>(
@@ -999,7 +1010,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     actor: ResolvedActor | null,
     action: EvidenceAccessAction,
   ) {
-    if (!/^sup_[A-Za-z0-9_-]{1,80}$/.test(supportRequestId)) throw new EvidenceAccessError(404);
+    if (!supportRequestIdPattern.test(supportRequestId)) throw new EvidenceAccessError(404);
     let state = initialSupportRequestState;
     let authorityUnavailable = false;
     if (!isRefusedForAnyCase(action, actor)) {
@@ -1192,6 +1203,24 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         t("support.features.supportRequests.api.runtime.refund.unknown"),
       );
     return basis;
+  }
+  /** What a full refund of the case's return would pay the buyer now. Null when not known yet or no refund waits. */
+  async function maximumReturnRefund(events: readonly SupportRequestEvent[]): Promise<string | null> {
+    const state = events.reduce(evolveSupportRequest, initialSupportRequestState);
+    if (
+      !state.supportRequestId ||
+      !state.orderId ||
+      !state.resolution ||
+      !state.returnRefundGateStatus ||
+      !["awaiting-return-delivery", "awaiting-return-inspection", "return-condition-disputed"].includes(
+        state.returnRefundGateStatus,
+      )
+    )
+      return null;
+    const basis = await getSupportOrderRefundBasis(deps.db, state.orderId);
+    const labelCents = await getBuyerReturnLabelCents(deps.db, state.supportRequestId);
+    if (basis === "unknown" || labelCents === "unknown") return null;
+    return maximumReturnRefundAmount(state.resolution.refundAmount, basis, labelCents);
   }
   const participantRuntime = createParticipantRuntime({
     prepareEvidence,
@@ -2369,6 +2398,14 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       if (!supportRequest) return null;
       const basis = await getSupportOrderRefundBasis(deps.db, supportRequest.order_id);
       return { ...supportRequest, operatorPolicy: projectSupportOperatorPolicy(supportRequest, now, basis) };
+    },
+    getReturnDecision: async ({ supportRequestId, party }) => {
+      if (!supportRequestIdPattern.test(supportRequestId)) return null;
+      const stored = await readCompleteStream(deps.eventStore, {
+        streamId: `support.support-request-${supportRequestId}`,
+      });
+      const events = stored.map((event) => createPassthroughDomainEventCodec<SupportRequestEvent>().decode(event));
+      return projectReturnDecision(events, party, party === null ? await maximumReturnRefund(events) : null);
     },
     describeSupportRemedyOffer: async (supportRequest, actor) => {
       const { value: policy, version: policyVersion } = await resolvePlatformRemedyPolicy();

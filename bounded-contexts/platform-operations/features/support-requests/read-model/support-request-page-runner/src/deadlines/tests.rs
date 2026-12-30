@@ -194,7 +194,7 @@ fn the_rules_are_the_incumbent_text() {
             (476, 16107900242907260671),
             (270, 13632787796118450182),
             (4936, 11745171408308796739),
-            (9866, 12372315574525565356),
+            (10013, 14449868434342839654),
             (12762, 14814048764026720097),
             (562, 8914376557094744252),
             (1149, 891318701578848163),
@@ -594,9 +594,15 @@ fn a_delivered_return_releases_its_refund_after_the_window() {
     history.push(delivered(DUE));
     history.push(fact(RETURN_DISPUTED, json!({})));
     assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
-    let released = fact(RETURN_RELEASED, json!({}));
-    let history = [opened(json!({})), delivered(DUE), released];
-    assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+    // Nor once it was released, or support decided on it.
+    for ended in [
+        fact(RETURN_RELEASED, json!({})),
+        fact(RETURN_DECIDED, json!({ "outcome": "none" })),
+        fact(RETURN_DECIDED, json!({ "outcome": "part" })),
+    ] {
+        let history = [opened(json!({})), delivered(DUE), ended];
+        assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+    }
 }
 
 fn proposal(changes: Value) -> Fact {
