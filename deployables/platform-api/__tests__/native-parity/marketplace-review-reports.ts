@@ -103,13 +103,12 @@ export async function reported(bench: Bench) {
       );
     const long = "Report details must be 1000 characters or fewer.";
     await unread(bench, "a report that is null", report(bench, one, "null")("native"), 400);
-    // A dragon is two of the units that are counted.
-    const dragons = report(bench, one, complaint({ details: "\u{1f409}".repeat(501) }))("native");
-    await unread(bench, "a report of too many dragons", dragons, 500, long);
     for (const [name, reason, more] of [
       ["without a name", "invalid_attempt", { attemptId: undefined }],
       ["with a short name", "invalid_attempt", { attemptId: "short", details: "a".repeat(1_001) }],
       ["that is too long", long, { details: "a".repeat(1_001) }],
+      // A dragon is two of the units that are counted.
+      ["of too many dragons", long, { details: ` ${"\u{1f409}".repeat(501)}` }],
       ["from nowhere", "Source route path is required.", { sourceRoutePath: " \t" }],
       ["that is too long, from nowhere", long, { details: "a".repeat(1_001), sourceRoutePath: "" }],
     ] as const)

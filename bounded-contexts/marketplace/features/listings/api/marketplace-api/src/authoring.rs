@@ -17,6 +17,7 @@ use chase_sets_api_mounts::{
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Append, Expected, NewEvent, Pool, create_id, now};
+use chase_sets_marketplace_listing_command_runner::attempt::derived_id;
 use chase_sets_marketplace_review_moderation_runner::{REDACTED, WITHDRAWN, fold};
 use chase_sets_marketplace_review_support_runner::{POLICY_VERSION, held_directions};
 use chase_sets_marketplace_review_sweeps_runner::{
@@ -36,6 +37,7 @@ const UPDATED: &str = "marketplace.review.updated";
 const REPLIED: &str = "marketplace.review.reply-submitted";
 
 const HELD: &str = "Review is paused while support reviews the order.";
+const EXISTS: &str = "An active review already exists for this order and direction.";
 const CLOSED: &str = "This transaction's review window has closed.";
 const NO_REVIEW: &str = "Review must be submitted first.";
 const UNEDITABLE: &str = "Reviews cannot be edited after they are revealed.";
@@ -126,11 +128,13 @@ fn answered(version: Result<i64, Stop>, id: &str, status: &str) -> Result<Answer
     }
 }
 
-/// `errorCode` and `errorMessage`. A failure that is not the caller's is told as one.
+/// `reviewErrorResponse`. A failure that is not the caller's is told as one.
 fn refused(stop: Stop) -> Result<Answer, Failed> {
     let (code, words) = match stop {
         Stop::Refused(words) => ("validation_failed", words),
-        Stop::Overtaken => ("validation_failed", BEHIND),
+        Stop::Overtaken => {
+            return Ok(Answer::error(StatusCode::CONFLICT, "conflict", BEHIND));
+        }
         Stop::Held => ("review_held", HELD),
         Stop::Unsafe(rejection) => rejection.told(),
         Stop::Attempt(trouble) => trouble.told(),
@@ -223,15 +227,17 @@ async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done
     if subject == author {
         return Err(Stop::Refused("Accounts cannot review themselves."));
     }
-    // The request is what was sent, whatever is around the names in it.
-    let asked = json!({
-        "orderId": order_given,
-        "subjectAccountId": subject_given,
-        "rating": given,
-        "feedback": words,
-    });
+    let asked = |order: &str, subject: &str| {
+        json!({
+            "orderId": order,
+            "subjectAccountId": subject,
+            "rating": given,
+            "feedback": words,
+        })
+    };
     let name = text_of(&body, "attemptId").unwrap_or_default();
-    let attempt = Attempt::named(&SUBMIT, author, order, name, &asked)?;
+    let attempt = Attempt::named(&SUBMIT, author, order, name, &asked(order, subject))?
+        .sent_as(&asked(&order_given, &subject_given));
     if let Some(first) = attempt.read(db, maker).await? {
         return Ok(first);
     }
@@ -240,12 +246,14 @@ async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done
     let parties = [Bind::Text(order), Bind::Text(author), Bind::Text(subject)];
     if !rows::all(db, ACTIVE, &parties).await?.is_empty() {
         let first = attempt.read(db, maker).await?;
-        return first.ok_or(Stop::Refused(
-            "An active review already exists for this order and direction.",
-        ));
+        return first.ok_or(Stop::Refused(EXISTS));
     }
+    // The page can be behind, or hold a review whose id is made of nothing. The stream decides.
+    let Some(id) = next_id(db, [order, author, subject]).await? else {
+        let first = attempt.read(db, maker).await?;
+        return first.ok_or(Stop::Refused(EXISTS));
+    };
     let scored = streams::whole(db, &scoring_stream(order), None).await?;
-    let id = create_id("rev");
     let rating = rating(given)?;
     let feedback = feedback(words, None)?;
     let mut review = json!({
@@ -275,9 +283,52 @@ async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done
         reply: None,
         version: 1,
     };
-    let done = attempt.commit(db, maker, &[change], done).await?;
-    reveal_both(db, maker, order, subject, &done.id).await?;
+    let made = attempt.commit(db, maker, &[change], done).await;
+    let is_overtaken = matches!(made, Err(Stop::Overtaken));
+    if is_overtaken && next_id(db, [order, author, subject]).await?.is_none() {
+        // The same was written under another name first.
+        return Err(Stop::Refused(EXISTS));
+    }
+    let done = made?;
+    // It is stored, whatever becomes of this.
+    if let Err(stop) = reveal_both(db, maker, order, subject, &done.id).await {
+        let why = match &stop {
+            Stop::Failed(Failed(why)) => why.as_str(),
+            _ => BEHIND,
+        };
+        tracing::warn!(
+            r#type = "marketplace.review.not-revealed",
+            review = %done.id,
+            reason = %why,
+            "A stored review was not shown with the other side's. The worker shows both."
+        );
+    }
     Ok(done)
+}
+
+/// `directionReviewId`: the id of the review of an order by one side of the other, so that of two sent at once
+/// only one can be stored. A review that is taken back keeps its id, and the next one is of the next generation.
+fn review_id([order, author, subject]: [&str; 3], generation: u32) -> String {
+    let parts = json!(["review.submit", order, author, subject, generation]);
+    derived_id("rev", &parts)
+}
+
+/// `nextReviewId`: the id of the next review, or none while there is one.
+async fn next_id(db: &Pool, parties: [&str; 3]) -> Result<Option<String>, Stop> {
+    let mut generation = 0;
+    loop {
+        let id = review_id(parties, generation);
+        let history = streams::whole(db, &review_stream(&id), None).await?.facts;
+        if history.is_empty() {
+            return Ok(Some(id));
+        }
+        // No other events have the name of a review.
+        let review = Standing::read(&history).map_err(|_| odd())?;
+        if !review.is_withdrawn {
+            return Ok(None);
+        }
+        generation += 1;
+    }
 }
 
 /// Whether and until when an account may review another for an order.
@@ -679,6 +730,19 @@ mod tests {
         }
     }
 
+    /// The ids are those the TypeScript makes of the same.
+    #[test]
+    fn a_review_has_the_id_of_its_order_its_direction_and_its_generation() {
+        let parties = ["ord_1", "acc_1", "acc_2"];
+        assert_eq!(review_id(parties, 0), "rev_0HTYPKM7P31595DH0M6PQ2TYGV");
+        assert_eq!(review_id(parties, 1), "rev_0TYXNRVDT6CTNEMGDFMZYGWWKT");
+        let [order, author, subject] = parties;
+        assert_eq!(
+            review_id([order, subject, author], 0),
+            "rev_0ATK18NC498QZQKA4RDJSKDABK"
+        );
+    }
+
     #[test]
     fn words_are_trimmed_and_measured_as_the_browser_measures_them() {
         assert_eq!(feedback(None, None), Ok(None));
@@ -842,7 +906,6 @@ mod tests {
         };
         for (stop, code) in [
             (Stop::Refused(CLOSED), "validation_failed"),
-            (Stop::Overtaken, "validation_failed"),
             (Stop::Held, "review_held"),
             (
                 Stop::Unsafe(Rejection::DuplicateLink),
@@ -853,6 +916,8 @@ mod tests {
         ] {
             assert_eq!(of(stop), (400, code.to_owned()));
         }
+        // Another writer was first, and it may be sent again.
+        assert_eq!(of(Stop::Overtaken), (409, "conflict".to_owned()));
         assert!(refused(odd()).is_err());
     }
 }

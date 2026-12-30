@@ -317,14 +317,18 @@ impl Attempt {
 /// `attemptListingId`: the one listing that an attempt to create one can make, where it
 /// names none itself.
 pub fn listing_id(account: &str, key: &Key) -> String {
+    derived_id("lst", &json!([CREATE.kind, account, key.as_str()]))
+}
+
+/// The one id that everybody who knows `parts` makes of them.
+pub fn derived_id(prefix: &str, parts: &Value) -> String {
     const DIGITS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    let bound = json!([CREATE.kind, account, key.as_str()]);
-    let digest = Sha256::digest(js::stringify(&bound).as_bytes());
+    let digest = Sha256::digest(js::stringify(parts).as_bytes());
     let digits = digest.iter().take(26).enumerate().map(|(at, byte)| {
         let kept = if at == 0 { byte & 7 } else { byte & 31 };
         char::from(DIGITS[usize::from(kept)])
     });
-    digits.fold("lst_".to_owned(), |id, digit| {
+    digits.fold(format!("{prefix}_"), |id, digit| {
         id + digit.encode_utf8(&mut [0; 4])
     })
 }

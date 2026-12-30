@@ -150,7 +150,9 @@ in Commercial Terms.
 2. A report is a stream of the review and the account, stored before its name is. A send that ended between
    the two is finished by the next one.
 3. A review is decided from its own events, and appended at the version they were read at. Which review an
-   account may change, and whether it may write one of an order, is asked of the read model.
+   account may change, and whether it may write one of an order, is asked of the read model. The id of a new one
+   is made of the order, the direction and how many of it were taken back, so of two sent at once, to whichever
+   host, only one is stored (`review_id` in `authoring.rs`).
 4. A public text may hold no control or direction characters, no link but `https://`, and no link twice
    (`authored_text.rs`). Words a review already has are not judged again.
 5. Once both have written of an order both reviews are shown, in an append for each after the review itself
@@ -269,9 +271,9 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     `validation_failed` in words of our own. The details of a report are too long above 1000 UTF-16 units.
 13. A database that fails while a change is made is 500, also while an attempt or a report is read, and says
     no more than that. So is an event no command writes. What an attempt or a report stored of itself and
-    cannot be read is `history_incomplete`.
-14. A review that is stored and then cannot be shown is told as that failure. The same request again is
-    answered that it is stored.
+    cannot be read is `history_incomplete`. A change of a review that another writer came before is 409
+    `conflict`.
+14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
 15. Limits out of their range are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set,
     such as a body that is no JSON or is `null`, a limit that is no number, two documents at one time or an
     id nobody has, is 500.
@@ -289,10 +291,10 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
 22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
-    and 500 where there are no terms. Where only
-    the evidence is asked for, no rule about prices holds for such a price. A question whose body is `null` is
-    500, and a body that is no JSON is one that says nothing. An item no item is named like is 400
-    `listing_request_id_invalid`, and one the account does not have 400 `inventory_item_not_found`.
+    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for such
+    a price. A question whose body is `null` is 500, and a body that is no JSON is one that says nothing. An item
+    no item is named like is 400 `listing_request_id_invalid`, and one the account does not have 400
+    `inventory_item_not_found`.
 
 ## Proof
 
