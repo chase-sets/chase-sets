@@ -1,3 +1,4 @@
+import { module as authModule } from "@chase-sets/auth";
 import { createAccountUserTestActor } from "@chase-sets/bounded-context-runtime/test-support";
 import { PLATFORM_INTERNAL_AUTH_HEADER } from "@chase-sets/platform-runtime/http";
 import { Hono, type Context } from "hono";
@@ -100,6 +101,44 @@ describe("platform Auth capability middleware", () => {
     });
     expect(admitted.status).toBe(200);
     await expect(admitted.json()).resolves.toEqual({ accountId: "acc_guest" });
+  });
+});
+
+describe.each(["/api/auth/sign-out", "/api/auth/invitations/acceptance-status"])("%s without an actor", (path) => {
+  function buildAuthApp(resolveActor: PlatformActorResolver) {
+    const app = new Hono<TenantContextEnv>();
+    app.use(
+      "*",
+      createIdentityAuthMiddleware(() => ({ identity: { bootstrapTenantId: "tnt_bootstrap" } }), {
+        internalAuthSecret: "server-secret",
+        anonymousRoutes: authModule.anonymousRoutes,
+        resolveActor,
+      }),
+    );
+    app.all("*", (context) =>
+      context.json({
+        actor: context.var.actor?.userId ?? null,
+        performedBy: context.var.context?.audit.performedByUserId ?? null,
+      }),
+    );
+    return app;
+  }
+
+  it("reaches Auth, and only by POST on that exact path", async () => {
+    const app = buildAuthApp(async () => null);
+
+    const response = await app.request(path, { method: "POST" });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ actor: null, performedBy: "usr_identity_system" });
+    expect((await app.request(path)).status).toBe(401);
+    expect((await app.request(`${path}/other`, { method: "POST" })).status).toBe(401);
+  });
+
+  it("keeps a person who can act as their own actor", async () => {
+    const actor = createAccountUserTestActor({ userId: "usr_person" });
+    const response = await buildAuthApp(async () => actor).request(path, { method: "POST" });
+
+    await expect(response.json()).resolves.toEqual({ actor: "usr_person", performedBy: "usr_person" });
   });
 });
 

@@ -590,6 +590,7 @@ export function buildMarketplaceInventoryProjectionHandlers(
   }> = {},
 ): ProjectorHandlerMap {
   return {
+    // A location row without a version is from a release that wrote none. Its own time then says which facts it holds.
     "inventory.storage-location.created": async (event) => {
       const data = event.data as {
         storageLocationId: string;
@@ -607,21 +608,27 @@ export function buildMarketplaceInventoryProjectionHandlers(
            ship_from_code,
            ship_from_address,
            is_archived,
+           last_stream_version,
            updated_at
-         ) VALUES ($1, $2, $3, $4, $5, false, $6)
+         ) VALUES ($1, $2, $3, $4, $5, false, $6, $7)
          ON CONFLICT (storage_location_id) DO UPDATE SET
            account_id = EXCLUDED.account_id,
            name = EXCLUDED.name,
            ship_from_code = EXCLUDED.ship_from_code,
            ship_from_address = EXCLUDED.ship_from_address,
            is_archived = false,
-           updated_at = EXCLUDED.updated_at`,
+           last_stream_version = EXCLUDED.last_stream_version,
+           updated_at = EXCLUDED.updated_at
+         WHERE marketplace_supply_locations.last_stream_version < EXCLUDED.last_stream_version
+           OR (marketplace_supply_locations.last_stream_version IS NULL
+             AND marketplace_supply_locations.updated_at <= EXCLUDED.updated_at)`,
         [
           data.storageLocationId,
           data.accountId,
           data.name,
           data.shipFromCode,
           JSON.stringify(data.shipFromAddress),
+          event.streamVersion,
           event.timing.recordedAt,
         ],
       );
@@ -639,14 +646,17 @@ export function buildMarketplaceInventoryProjectionHandlers(
          SET name = $2,
              ship_from_code = $3,
              ship_from_address = $4,
-             updated_at = $5
-         WHERE storage_location_id = $1`,
+             updated_at = $5,
+             last_stream_version = $6
+         WHERE storage_location_id = $1
+           AND (last_stream_version < $6 OR (last_stream_version IS NULL AND updated_at <= $5))`,
         [
           data.storageLocationId,
           data.name,
           data.shipFromCode,
           JSON.stringify(data.shipFromAddress),
           event.timing.recordedAt,
+          event.streamVersion,
         ],
       );
     },
@@ -656,9 +666,11 @@ export function buildMarketplaceInventoryProjectionHandlers(
       await db.query(
         `UPDATE marketplace_supply_locations
          SET is_archived = true,
-             updated_at = $2
-         WHERE storage_location_id = $1`,
-        [storageLocationId, event.timing.recordedAt],
+             updated_at = $2,
+             last_stream_version = $3
+         WHERE storage_location_id = $1
+           AND (last_stream_version < $3 OR (last_stream_version IS NULL AND updated_at <= $2))`,
+        [storageLocationId, event.timing.recordedAt, event.streamVersion],
       );
     },
     "inventory.item.created": async (event) => {

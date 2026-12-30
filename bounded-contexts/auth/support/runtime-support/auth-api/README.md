@@ -34,7 +34,7 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 2. A platform administrator who signed in is told of everybody's sign-ins, and can search them. Anybody
    else is told of their own user's alone, under any account, and what they search for is not looked at.
    An agent is anybody else, whoever linked it.
-3. A sign-in of somebody else is 403 `authorization_forbidden`. One nobody has is 404 `not_found`.
+3. A sign-in of somebody else is answered as one nobody has: 404 `not_found`.
 4. Passkeys, and whether there is a password, are told to a person's own session, whatever its role, and
    only their own. A guest and an agent are answered 403 `session_required`. No cache keeps either answer.
 5. Which companies' logins are taken is open to everybody.
