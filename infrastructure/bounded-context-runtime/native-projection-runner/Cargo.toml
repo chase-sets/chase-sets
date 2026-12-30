@@ -41,3 +41,7 @@ required-features = ["native-postgres"]
 [[example]]
 name = "pass_deadline_runner_parity"
 required-features = ["native-postgres"]
+
+[[example]]
+name = "append_batch_runner_parity"
+required-features = ["native-postgres"]
