@@ -145,7 +145,7 @@ export async function reported(bench: Bench) {
   }
   for (const target of [
     "listing/lst_unreported",
-    "listing/lst_ä".replace("ä", "%C3%A4"),
+    "listing/lst_%C3%A4",
     "review/lst_grave",
     "all/lst_late",
     "Listing/lst_late",
