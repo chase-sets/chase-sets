@@ -1,8 +1,8 @@
 # Catalog API
 
-The 147 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 158 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
-what providers said in, and decide about other names, mappings and proposed sets with, under
+what providers said in, and decide about that, other names, mappings and proposed sets with, under
 `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
@@ -73,13 +73,18 @@ so requests may be split between them.
 | `GET /source-observations/merge-candidates` | `observations.rs` |
 | `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
 | `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
+| `POST /source-observations/{id}/reject` | `observation.rs` |
+| `POST /source-observations/admin/merge-candidates/{candidateId}/promote`, `/split`, `/update`, `/ignore` and `/defer` | `reviewing.rs`, `candidate.rs`, `revised.rs` |
+| `POST /source-observations/bulk-defer/jobs`, `/bulk-reject` and `/bulk-reject/jobs` | `review_jobs.rs` |
+| `POST /source-observations/merge-candidate-bulk-jobs` and `/merge-candidate-bulk-jobs/{jobId}/cancel` | `review_jobs.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 
 The host relays everything else under `/api/catalog`. That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
-Of source observations it includes every change, the imports, the events of jobs, the profiles and
-options of providers, and the pages of the workbench.
+Of source observations it includes promotions of one or many, a new reading of what was promoted, the
+imports, the generation of merge candidates, the events of jobs, the profiles and options of providers,
+and the pages of the workbench.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -135,6 +140,14 @@ What providers said is read with two crates that have the statements and the sha
 and [one for the jobs about many of them](../../../features/source-observations/read-model/bulk-review-status-native/src/lib.rs).
 `observations.rs` gives them a connection, the caller and the English texts.
 
+What an operator decides about one merge candidate is one event of its stream too (`reviewing.rs`), and
+a promotion only approves it: the workers apply it. A split appends one event to the candidate and
+creates the other one, in one transaction. The review of many observations, or of what a set has, is a
+job (`review_jobs.rs`) in the tables of
+[the runner](../../../features/source-observations/api/bulk-review-jobs-runner/README.md) that carries
+it out, stored with its first event and its units in one transaction. That runner reads streams and
+counts units with the code of this crate.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
@@ -152,12 +165,13 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
    `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
-   `catalog_source_observation_bulk_review_jobs`,
-   `catalog_source_observation_bulk_review_job_events`, `event_projection_blocked_streams`,
+   `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
-2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events` and
-   `catalog_authoring_bulk_work_units`.
+2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
+   `catalog_authoring_bulk_work_units`, `catalog_source_observation_bulk_review_job_events` and
+   `catalog_source_observation_bulk_review_work_units`, and `SELECT, INSERT, UPDATE` on
+   `catalog_source_observation_bulk_review_jobs`.
 3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`, and
    `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`.
 4. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
@@ -366,6 +380,33 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     A key or a pause's body with the character NUL is 400. Storing the policy locks every provider's
     row. If PostgreSQL ends it because a run is claiming several of them just then, the answer is 500,
     nothing is stored, and asking again is safe.
+55. Only an observation that is observed can be rejected, and it needs a `reason`. A decision about a
+    merge candidate needs one too. One that was promoted or ignored cannot be decided about again.
+56. A promotion, a split and an update say in `expectedVersion` which version of the candidate their
+    caller saw. On any other version, or when someone else decides just then, they are 409
+    `stale_merge_candidate`. To ignore or to defer needs none.
+57. A promotion needs a resolution in `conflictResolutions` for each conflict that blocks, and a
+    candidate that is not stale. Each resolution names its conflict, its reason and its observations.
+    Anything else is 400.
+58. An update changes what its `edit` names and keeps the rest. Of the facts it corrects only those that
+    are text, each with `manual` provenance. An edit with a member of the wrong shape is 400
+    `edit_required`. A split leaves each side an observation and a reference of its own. Its new
+    candidate gets its id from the observations it takes.
+59. A review of many names its observations in `observationIds`, each counted once, or else has a `scope`
+    that narrows them down. With neither it is 400 `selection_required`. A scope finds what is observed or
+    has changed, unless its `status` asks for one of them or for what was promoted. Any other `status`
+    finds nothing, and the job is empty. A rejection needs a reason.
+60. A review of a set's candidates takes all that can still need it just then. Its `kind` is
+    `merge-candidate-promote` or `merge-candidate-defer`. Whether a candidate can take it is for the job
+    to tell.
+61. A cancelled job begins no other candidate, and the one in progress is finished. Cancelling it again
+    counts what ended since. A job that already ended is 409 `bulk_job_already_ended`, and one of another
+    user, or about observations, is 404.
+62. A body that is null, a decision about a candidate nobody created, a resolution of the wrong shape and
+    a text with the character NUL are 400 for these routes too. The TypeScript API answers 500 to most of
+    them.
+63. A promotion of many is queued without a binding for `CATALOG_PROVIDER_SEND_WINDOW_ENABLED`, which
+    these routes do not know. While that setting is on, leave them to the TypeScript API.
 
 ## Proof
 

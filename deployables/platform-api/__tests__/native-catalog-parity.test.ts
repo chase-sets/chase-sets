@@ -13,6 +13,7 @@ const decisions = () => import("./native-parity/catalog-decisions");
 const acceptance = () => import("./native-parity/catalog-acceptance");
 const confirm = () => import("./native-parity/catalog-confirm");
 const observations = () => import("./native-parity/catalog-observations");
+const reviewing = () => import("./native-parity/catalog-reviewing");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -65,6 +66,10 @@ describeParity(
     "what sayings were joined to": async () => (await observations()).joined,
     "decisions about many sayings": async () => (await observations()).decisions,
     "what is read beside a saying": async () => (await observations()).neighbours,
+    "what is decided about joined sayings": async () => (await reviewing()).candidate,
+    "two decisions at once about joined sayings": async () => (await reviewing()).overtaken,
+    "a saying that is rejected": async () => (await reviewing()).rejected,
+    "decisions about many that are left to the workers": async () => (await reviewing()).many,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,
