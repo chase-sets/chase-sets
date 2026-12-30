@@ -1,17 +1,18 @@
 {
   "dir": "bounded-contexts/customer-feedback/features/csat/api/customer-feedback-api",
-  "holds": "The native Customer Feedback routes hold the append of a case's follow-up that is asked for and of a case that is opened again, and read invitations, the figures made of them, and the cases someone has to look at.",
+  "holds": "The native Customer Feedback routes hold the append of a case's follow-up that is asked for and of a case that is opened again, and the one statement that keeps an export with the note of who asked for it. They read invitations, the figures made of them, the cases someone has to look at, how long an export is kept, and exports.",
   "manifest": "d4bcaa80cbadfed54428f2073202d15b660b43a344624fe3362e32ce62e5c061",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
-    "src/analytics.rs": "e8a921129f6aae21f4c63e8d476aec3023d719d33107aa5275660e60db43f4fb",
-    "src/attention.rs": "f0d06eb5f28b28590a06cf4ba2418d8e12fbd57175ee61f057092a69ec9fd077",
+    "src/analytics.rs": "3779331a0e9bd24ef7a67973cc7aca82c36c99d68578ec311ca3c0e3c7c14b5a",
+    "src/attention.rs": "471c76f70a69ee58ac34a1184c080890cbc0d151871fc8c2b9cd5af8f20c2623",
     "src/cases.rs": "8a25a4e88d0104d11d88abab60a90274a03af16f1b0d9597526bc4ffec4eb6c4",
-    "src/dashboard.rs": "e2420258bd35fb70f6da0026d722fba2ab7f936251210d3c5ec10a63718da664",
-    "src/incumbent_tests.rs": "d147908a21d2dabb9e342a78a05a785e66a7c30813115ef286f8601bab1ca66c",
-    "src/lib.rs": "b59c44a1930c2705625b46f7bf6c64fa258eccbb997fc6ad3bd309157f8dbf3f",
-    "src/queue.rs": "8389aeff246eedff05921e84e8576ddc8e77c2cd3bcd6507dec2568c7030c7df",
-    "src/routes.rs": "eb3ef370e26b0ac2de604240e7b8018988758d540bd07bdb249dc12b6eae5b87",
+    "src/dashboard.rs": "222cc1c10661be1b8ae3aa2cbdda4afbcb14e2f9556d4927a6f78a139ea760c0",
+    "src/exports.rs": "c0f7539f8b70921f4899bf41e14e1bbccb428131d30c41e6b51e22812f680df9",
+    "src/incumbent_tests.rs": "91ec11090007bead819d72380195849645a652baee4c3b34eff19cd1472460e1",
+    "src/lib.rs": "6cb5174356260a955165d59ec562236e1601f16a4ff34ce2a609627fb428101d",
+    "src/queue.rs": "dfdd9690da74d56a3e194c3733e8d1b2c83ec13aff9166c5583c36db99179ab4",
+    "src/routes.rs": "d4b21e1f7ca33b5ce8dd93b8dc1373a57cd29a7034092f8f27d74ff2ec78efe2",
     "src/times.rs": "50b425c6af8cd2ae651705a71ee46b2e39bd17e53892605bdbf9e27c56cddb75"
   }
 }
