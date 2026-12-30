@@ -78,6 +78,7 @@ would take them. Where Fulfillment is enabled and has the route, it answers.
    none, and what was taken for the sellers left out is given back: of the buyer's purchase limits, and the
    units.
 5. When a step fails, a confirm gives back what it claimed. It runs to its end when the caller leaves.
+   An order too large for one event is 400 `cart_too_large`: nothing is stored, and the claims are given back.
 6. A confirm that is repeated is told the orders there are, whatever else its body says. While another one
    works it is refused. One whose process died is undone by the next confirm after 60 seconds.
 7. What a checkout of nothing or of one's own cards is refused for is found before anything is claimed. The
