@@ -119,9 +119,7 @@ To make changes it needs besides:
    its cart here. Nothing writes one.
 10. While `checkout:writes` stays with the TypeScript API, carts are applied inside the request where that is
     on. A native write applies nothing itself, so a cart then shows a change only once the worker has applied
-    it. Before that exception goes, measure an addition until the cart shows it on both paths, and let
-    `POST /api/marketplace/guest/cart/merge-to-account`, which stays with the TypeScript API, read a cart that
-    has every change.
+    it. Measure an addition until the cart shows it on both paths before that exception goes.
 
 ## Proof
 
