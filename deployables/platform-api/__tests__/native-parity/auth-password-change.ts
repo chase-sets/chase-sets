@@ -574,13 +574,14 @@ export async function rushOfChanges(bench: Bench) {
   await compare.alone("the one that was made", "native", signIn(wanted[winner] ?? ""), "front", 200);
   await compare.alone("one that was not", "native", signIn(wanted[(winner + 1) % 8]!), "front", 401);
 
-  // One request many times is one change.
+  // One request many times is one change. All of them can be told that a sign-in was just ended by another, and then
+  // the next one finishes it.
   const same = await somebody(bench, { isLate: true, others: 3 });
   const now = fresh();
   const repeated = Array.from({ length: 8 }, () => change(bench, same, now, same.password));
   // A sixth is refused while five are looked at.
-  const told = await atOnce(bench, "one change, many times", [200, 409, 429, 503], repeated);
-  compare.note("one change, many times", how(told, 200) > 0 ? null : "was not made");
+  await atOnce(bench, "one change, many times", [200, 409, 429, 503], repeated);
+  await compare.alone("one change, once more", "native", repeated[0]!, "front", 200);
   await did(bench, "one change, many times", same, [1, 3, 2]);
 
   // Whoever signs in with the old one meanwhile is out in the end.
