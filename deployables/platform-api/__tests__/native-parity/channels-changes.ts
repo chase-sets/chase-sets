@@ -25,7 +25,7 @@ import * as fresh from "./freshness";
 import type { Subscribed } from "./freshness";
 import { ago, hour, minute } from "./times";
 
-const { selling, ebay, setup, gone, resting, quiet, ofRecovery } = connections;
+const { selling, ebay, setup, gone, resting, quiet, ofRecovery, ofStranger } = connections;
 
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
   for (const side of sides) await databases.on(side, "channels").query(sql, [...values]);
