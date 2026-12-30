@@ -1,8 +1,9 @@
 # Catalog API
 
-The 158 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 163 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
-what providers said in, and decide about that, other names, mappings and proposed sets with, under
+what providers said in, decide about that, other names, mappings and proposed sets with, and keep the
+versions of how each provider is read with, under
 `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
@@ -77,14 +78,17 @@ so requests may be split between them.
 | `POST /source-observations/admin/merge-candidates/{candidateId}/promote`, `/split`, `/update`, `/ignore` and `/defer` | `reviewing.rs`, `candidate.rs`, `revised.rs` |
 | `POST /source-observations/bulk-defer/jobs`, `/bulk-reject` and `/bulk-reject/jobs` | `review_jobs.rs` |
 | `POST /source-observations/merge-candidate-bulk-jobs` and `/merge-candidate-bulk-jobs/{jobId}/cancel` | `review_jobs.rs` |
+| `GET /source-observations/provider-profiles` | `profiles.rs` |
+| `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 
 The host relays everything else under `/api/catalog`. That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue and the synchronization of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
-imports, the generation of merge candidates, the events of jobs, the profiles and options of providers,
-and the pages of the workbench.
+imports, the generation of merge candidates, the events of jobs, the options of providers and the pages
+of the workbench. Of a profile version it includes making one, editing it, trying it out, activating it
+and what a change of it would touch.
 
 A read needs `catalog.view`. A change needs `catalog.manage`, and so does a preview, which changes
 nothing.
@@ -148,6 +152,12 @@ job (`review_jobs.rs`) in the tables of
 it out, stored with its first event and its units in one transaction. That runner reads streams and
 counts units with the code of this crate.
 
+How a provider is read is a profile version (`profile.rs`), a row and no stream. It is told with what it
+lacks (`profile_rules.rs`) and with a fingerprint of each section an operator may edit
+(`profile_sections.rs`). A command reads the versions of the provider, decides and writes in one
+transaction, under the advisory lock the TypeScript store takes. With the version it writes the rows of
+its sections and of what they lack.
+
 ## Database access
 
 The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its login needs:
@@ -164,7 +174,7 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
-   `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
+   `catalog_provider_scope_observations`, `catalog_source_observation_integration_durable_jobs`,
    `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
@@ -173,9 +183,11 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_source_observation_bulk_review_work_units`, and `SELECT, INSERT, UPDATE` on
    `catalog_source_observation_bulk_review_jobs`.
 3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`, and
-   `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`.
-4. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
-   `catalog_sync_fanout_leases`.
+   `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule` and
+   `catalog_provider_integration_profile_versions`.
+4. `SELECT, INSERT, DELETE` on `catalog_provider_profile_version_sections` and
+   `catalog_provider_profile_version_section_diagnostics`, and `SELECT, INSERT, UPDATE, DELETE` on
+   `catalog_resolved_product_contents` and `catalog_sync_fanout_leases`.
 5. `SELECT, INSERT, UPDATE` on `event_store_streams`.
 6. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
@@ -411,6 +423,28 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     `CATALOG_PROVIDER_SEND_WINDOW_ENABLED` is `false` or unset. That API binds such a job to the window in
     which its workers may ask the providers, and this crate does not. A host that answers Catalog has to
     be given the setting.
+64. A profile version is found by the provider, without the blanks around it and in small letters, and the
+    version, without the blanks around it. When several profiles of the provider have that version, the
+    query says which one is meant in `profileKey` or `ingestionUnitKey` (or `unitKey`); without them it
+    is 409 `profile_version_ambiguous`. A version nobody made is 404 `profile_version_not_found`.
+65. A rollback, a retirement and a deprecation have to be confirmed: `lifecycleConfirmation` is
+    `confirm:provider-profile.{action}:{providerKey}:{profileVersion}`, as the address writes the last
+    two. Anything else is 400. While an import or a review of the caller's own is queued or running for
+    the provider, or for one it does not name, each of them is 409 `profile_lifecycle_job_conflict`
+    with those jobs. A rejection of many holds nothing up.
+66. A copy is a draft, or a version for tests when `lifecycle` is `test`. It replaces a draft or a version
+    for tests of the same name, and any other one makes it 409 `profile_version_immutable`. It is made by
+    the caller at the time of the copy.
+67. A rollback makes the version the active one of its unit and deprecates the one that was. It needs a
+    version that lacks nothing. A version that is active, or that observations were read with, cannot be
+    retired. Each of these is 400 `validation_failed` with the reason, as is a copy whose profile names
+    another provider.
+68. The TypeScript API answers 500 to what rule 67 refuses, to a missing version in all but a copy, and to
+    a name with the character NUL or one that cannot be read as text.
+69. A stored version with a unit that cannot be read, or with a member of the wrong kind where the rules
+    read one, is 500. A command that would leave such a version stores nothing.
+70. Every version is told whole in the list. When all of them need more memory than the host gives one
+    answer, it leaves the list to the TypeScript API. By an estimate that is at about 1.2 MB of stored JSON.
 
 ## Proof
 

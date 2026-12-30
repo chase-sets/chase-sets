@@ -1,8 +1,9 @@
 //! What a request's body says. A member that is not there and a body that is no object read alike.
 
 use crate::{Refused, Stop, must};
-use chase_sets_api_mounts::{Body, coerce};
+use chase_sets_api_mounts::{Answer, Body, coerce};
 use chase_sets_projection_runner::js;
+use http::StatusCode;
 use serde_json::Value;
 
 /// The body of a command, which has to be JSON.
@@ -17,6 +18,17 @@ pub async fn any(body: Body) -> Result<Option<Value>, Stop> {
     let sent = coerce::parse(&bytes);
     without_nul(sent.as_ref().unwrap_or(&Value::Null))?;
     Ok(sent)
+}
+
+/// What was sent, for a command that says why it takes nothing but an object.
+pub fn object(sent: Option<&Value>) -> Result<&Value, Stop> {
+    let refused = |told| {
+        let code = "invalid_json_body";
+        Stop::Told(Answer::error(StatusCode::BAD_REQUEST, code, told))
+    };
+    let sent = sent.ok_or_else(|| refused("Expected a valid JSON object request body."))?;
+    let sent = Some(sent).filter(|sent| sent.is_object());
+    sent.ok_or_else(|| refused("Expected a JSON object request body."))
 }
 
 /// PostgreSQL keeps no text with a NUL, so one is refused here rather than by a statement.

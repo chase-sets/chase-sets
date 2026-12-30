@@ -36,7 +36,6 @@ pub const OUTCOME: &str = "/api/catalog/source-observations/bulk-jobs/{jobId}/ou
 /// What stays with the TypeScript API where the id of an observation could stand.
 pub const SCOPES: &str = "/api/catalog/source-observations/integration-scopes";
 pub const OPTIONS: &str = "/api/catalog/source-observations/integration-options";
-pub const PROFILES: &str = "/api/catalog/source-observations/provider-profiles";
 /// An import, and a page of the workbench, that are asked for by the name `evidence`.
 pub const IMPORT: &str = "/api/catalog/source-observations/integration-jobs/evidence";
 pub const SURFACE: &str = "/api/catalog/source-observations/workbench-surfaces/evidence";
@@ -305,6 +304,15 @@ async fn jobs(db: &Pool, query: &Query, caller: &Caller) -> Result<Answer, Faile
         Err(InvalidList::Filter) => Ok(refused("invalid_filter", FILTER)),
         Err(InvalidList::Cursor) => Ok(refused("invalid_cursor", CURSOR)),
     }
+}
+
+/// The caller's own reviews of many that are under way.
+pub async fn under_way(db: &Pool, caller: &Caller) -> Result<Vec<Value>, Failed> {
+    let asked = plan_jobs(ListFilter::default(), owner(caller)).map_err(unread)?;
+    let rows = read_jobs(db, asked.query()).await?;
+    let mut listed = asked.finish(&rows).map_err(unread)?;
+    let items = listed["items"].as_array_mut().ok_or_else(rows::unread)?;
+    Ok(std::mem::take(items))
 }
 
 async fn failed_jobs(db: &Pool, query: &Query, caller: &Caller) -> Result<Answer, Failed> {

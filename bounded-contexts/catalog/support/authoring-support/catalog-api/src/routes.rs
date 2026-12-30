@@ -6,7 +6,7 @@ use crate::{
     categories::{self, Category},
     command::Commands,
     components, contents, dimensions, discoveries, fields, items, jobs, mappings, observation,
-    observations, publishing, queue,
+    observations, profiles, publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
     review_jobs, reviewing, reviews, schedule, scopes, sent,
     table::Table,
@@ -271,6 +271,11 @@ pub static CONTEXT: Context = Context {
             post(reviewing::IGNORE),
             post(reviewing::DEFER),
             post(observation::REJECT),
+            read(profiles::ALL),
+            post(profiles::CLONE),
+            post(profiles::ROLLBACK),
+            post(profiles::RETIRE),
+            post(profiles::DEPRECATE),
             read(observations::ALL),
             read(observations::CANDIDATES),
             read(observations::FAILED_JOBS),
@@ -285,7 +290,6 @@ pub static CONTEXT: Context = Context {
         relayed: &[
             relayed(observations::SCOPES),
             relayed(observations::OPTIONS),
-            relayed(observations::PROFILES),
             relayed(observations::IMPORT),
             relayed(observations::SURFACE),
         ],
@@ -391,6 +395,7 @@ impl Routes {
             ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
             ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
             ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", profiles::ALL) => Answer::ok(profiles::all(db).await?),
             ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),
             ("POST", path @ (schedule::PAUSE | schedule::RESUME)) => {
                 let (provider, caller) =
@@ -485,6 +490,11 @@ impl Routes {
             commits: &call.commits,
         };
         let (params, body) = (&call.params, call.body);
+        if rule.1.starts_with(profiles::ALL) {
+            let asked = (params, &call.query);
+            let answer = profiles::command((commands.db, &caller), rule.1, asked, body).await?;
+            return answer.ok_or_else(|| unhandled().into());
+        }
         if rule == ("POST", items::PUBLISH) {
             return publishing::publish(&commands, params, body).await;
         }
@@ -646,6 +656,7 @@ mod tests {
             ("{jobId}", "job_1"),
             ("{proposalId}", "a"),
             ("{candidateId}", "a"),
+            ("{profileVersion}", "v1"),
         ] {
             path = path.replace(name, id);
         }
@@ -655,6 +666,9 @@ mod tests {
         } else {
             BODY
         };
+        let last = rule.path.rsplit('/').next().unwrap();
+        let confirmed = format!("confirm:provider-profile.{last}:a:v1");
+        let body = body.replace("confirmed", &confirmed);
         (path, body.replace("begin", begin))
     }
 
@@ -673,7 +687,8 @@ mod tests {
         "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
         "mappingIds": ["a"], "itemIds": ["cat_1"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
         "coordinates": { "setId": "a" }, "reason": "a", "kind": "merge-candidate-defer",
-        "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {}
+        "observationIds": ["obs_1"], "splitObservationIds": ["obs_1"], "edit": {},
+        "targetProfileVersion": "v2", "lifecycleConfirmation": "confirmed"
     }"#;
 
     #[tokio::test]

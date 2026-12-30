@@ -377,8 +377,8 @@ const context = (user: string, account: string, tenantId = "tnt_identity") => ({
   tenantId,
   audit: { performedByUserId: user, forAccountId: account },
 });
-const own = context(id("usr", 9), accounts.platform);
-const others = [
+export const own = context(id("usr", 9), accounts.platform);
+export const others = [
   ["user", context(id("usr", 1), accounts.platform)],
   ["account", context(id("usr", 9), accounts.owner)],
   ["tenant", context(id("usr", 9), accounts.platform, "tnt_other")],
@@ -647,14 +647,13 @@ export async function neighbours(bench: Bench) {
   for (const [path, status] of [
     ["/integration-scopes", 401],
     ["/integration-options", 401],
-    ["/provider-profiles", 401],
+    ["/provider-profiles/tcgdex/v1/lifecycle-impact", 401],
     ["/integration-jobs/active", 401],
     ["/integration-jobs/evidence", 401],
     ["/workbench-surfaces/evidence", 401],
     ["/bulk-jobs/job_seen_done/events", 401],
   ] as const)
     await compare.same(`relayed: ${path}`, status, at(`/source-observations${path}`, "nobody"), { relayed: true });
-  await compare.same("relayed: profiles", 200, at("/source-observations/provider-profiles", admin), { relayed: true });
   const post = { method: "POST", body: {} };
   await compare.same(
     "relayed: a promotion of what is not there",
