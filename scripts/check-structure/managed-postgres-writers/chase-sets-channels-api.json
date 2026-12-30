@@ -25,7 +25,7 @@
     "src/ebay.rs": "d3f80e4634d045ae2518df585892c1c8ac7afdaf27e534b422f038fcf154a1e1",
     "src/history.rs": "2f0a53f312aba95be39dcc56bb1f36e86cec62d80d978c528234f73d264a499b",
     "src/holds.rs": "7edf54cfd086b4519accdb96ccd4ac9766879cf178e5bf210f8cb88242e8871f",
-    "src/incumbent_tests.rs": "3febba5b5ff82ddeeacbc3ac3dfc3996d665a1beeabf07c4ff28f94cc87db9d7",
+    "src/incumbent_tests.rs": "c9d2ccc3ea06454d68086ba476a81fda9de256c68587ab211068d2bb1fd30810",
     "src/lib.rs": "46f698b683effe543a39e598f2f624b642a0aec512b8c7f6264093d1b7f369e0",
     "src/operations.rs": "466f73f6ceec5b4afdf3e939847c22a127d8f5b55b268fc2a65ac92a73d3edc7",
     "src/outbound_tests.rs": "a14b30b62bd7a12e1b19a955f1bc6a788fbbb27f5d2a1a86d61477bd35c41a60",

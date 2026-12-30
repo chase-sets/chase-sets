@@ -196,7 +196,14 @@ export const slabIdentity = (company: string, certificate: string) =>
 export type StockPick = Readonly<{ key: string; catalogItemId: string; gradeId: string }>;
 export type StockCommand =
   | Readonly<{ intent: "read" }>
-  | Readonly<{ intent: "add"; proof: string; storageLocationId: string; listings: readonly StockPick[] }>
+  | Readonly<{
+      intent: "add";
+      proof: string;
+      storageLocationId: string;
+      listings: readonly StockPick[];
+      /** Also brings the photos of these eBay listings into the new draft listings. */
+      photos: boolean;
+    }>
   // Goes on with listings a confirmation did not get to.
   | Readonly<{ intent: "finish" }>;
 
@@ -209,12 +216,13 @@ export function parseStockCommand(value: unknown): StockCommand {
     throw new EbaySetupError("invalid-selection");
   };
   if (!value || typeof value !== "object" || Array.isArray(value)) return refuse();
-  const { intent, proof, storageLocationId, listings } = value as Record<string, unknown>;
+  const { intent, proof, storageLocationId, listings, photos = false } = value as Record<string, unknown>;
   const size = Object.keys(value).length;
   if ((intent === "read" || intent === "finish") && size === 1) return { intent };
   if (
     intent !== "add" ||
-    size !== 4 ||
+    size !== (Object.hasOwn(value, "photos") ? 5 : 4) ||
+    typeof photos !== "boolean" ||
     !token(proof) ||
     typeof storageLocationId !== "string" ||
     !storageLocationId ||
@@ -230,7 +238,7 @@ export function parseStockCommand(value: unknown): StockCommand {
     return token(key) && name(catalogItemId) && name(gradeId) ? { key, catalogItemId, gradeId } : refuse();
   });
   if (new Set(picks.map(({ key }) => key)).size !== picks.length) return refuse();
-  return { intent, proof, storageLocationId, listings: picks };
+  return { intent, proof, storageLocationId, listings: picks, photos };
 }
 
 /** What became of a listing the seller confirmed. */

@@ -1,5 +1,7 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { CatalogServices } from "../../../support/authoring-support/services";
+import { seedContext } from "../../../support/seed-support/context";
+import type { ProductMeasureProfileInput } from "../domain/profile";
 
 /** Without a measure a Product can be neither listed nor packed, so every game's singles have both. */
 const cardGames = [
@@ -75,11 +77,16 @@ const boosterBox = {
   confidence: "conservative-estimate",
 } as const;
 
-export async function seedProductMeasureProfiles(services: CatalogServices) {
+/**
+ * The first size of each profile, for an environment that never had it. What an environment has is changed with the
+ * operator tools: another value here does not reach it.
+ */
+export function seededProductMeasureProfiles(): readonly ProductMeasureProfileInput[] {
+  const profiles: ProductMeasureProfileInput[] = [];
   const { form } = catalogSeedIds.dimensions;
   for (const [game, name, matchBlueprintId] of cardGames) {
     const profileId = `pmp_seed_${game.replaceAll("-", "_")}`;
-    await services.productMeasures.upsertProfile({
+    profiles.push({
       profileId: `${profileId}_raw_single`,
       key: `${game}-raw-single`,
       name: `${name} raw single`,
@@ -94,7 +101,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
       stackBehavior: "stackable-thickness",
       confidence: "conservative-estimate",
     });
-    await services.productMeasures.upsertProfile({
+    profiles.push({
       profileId: `${profileId}_graded_slab`,
       key: `${game}-graded-slab`,
       name: `${name} graded slab`,
@@ -117,7 +124,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
       ["booster-box", "booster box", boosterBox, boxCategoryId],
     ] as const) {
       const profileId = `pmp_seed_${`${game}-${form}`.replaceAll("-", "_")}`;
-      await services.productMeasures.upsertProfile({
+      profiles.push({
         ...measure,
         profileId,
         key: `${game}-${form}`,
@@ -126,7 +133,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
         matchFieldValues: [{ fieldId: fields.sealedProductForm, value: form }],
       });
       if (!categoryId) continue;
-      await services.productMeasures.upsertProfile({
+      profiles.push({
         ...measure,
         profileId: `${profileId}_category`,
         key: `${game}-${form}-category`,
@@ -137,7 +144,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     }
   }
 
-  await services.productMeasures.upsertProfile({
+  profiles.push({
     profileId: "pmp_seed_pokemon_psa_slab",
     key: "pokemon-psa-slab",
     name: "Pokemon PSA slab",
@@ -162,7 +169,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     confidence: "conservative-estimate",
   });
 
-  await services.productMeasures.upsertProfile({
+  profiles.push({
     profileId: "pmp_seed_pokemon_elite_trainer_box",
     key: "pokemon-elite-trainer-box",
     name: "Pokemon Elite Trainer Box",
@@ -178,7 +185,7 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     confidence: "conservative-estimate",
   });
 
-  await services.productMeasures.upsertProfile({
+  profiles.push({
     profileId: "pmp_seed_magic_psa_slab",
     key: "magic-psa-slab",
     name: "Magic PSA slab",
@@ -202,4 +209,10 @@ export async function seedProductMeasureProfiles(services: CatalogServices) {
     stackBehavior: "stackable-height",
     confidence: "conservative-estimate",
   });
+
+  return profiles;
+}
+
+export async function seedProductMeasureProfiles(services: Pick<CatalogServices, "productMeasureProfiles">) {
+  await services.productMeasureProfiles.seedProfiles(seededProductMeasureProfiles(), seedContext);
 }

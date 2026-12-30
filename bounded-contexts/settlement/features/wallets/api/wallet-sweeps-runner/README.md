@@ -133,6 +133,7 @@ The target role needs SELECT on `settlement_ledger_entry_pages`,
 `settlement_order_fulfillment_sources`,
 `settlement_account_risk_sources`, `settlement_order_trust_signal_sources`,
 `settlement_support_holds`, `settlement_support_hold_releases`,
+`settlement_support_hold_operator_releases`,
 `settlement_account_instrument_risk_sources`,
 `settlement_account_address_risk_sources` and `platform_policy_documents`,
 SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
