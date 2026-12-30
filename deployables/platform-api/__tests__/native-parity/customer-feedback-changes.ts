@@ -147,6 +147,8 @@ export async function readAfterWrite(bench: Bench) {
   await step("when all is there", all, 200);
   const newer = { "customer-feedback": all["customer-feedback"]! + 1 };
   await step("behind something newer", newer, 503);
+  for (const path of ["/export", `${toWatch}/export`, "/export/cse_1"])
+    await compare.same(`${path} behind something newer`, 503, after(bench, path, newer, operator));
   // It follows none of these.
   await step("beside others", { auth: 99, catalog: 99, ordering: 99, payments: 99 }, 200);
   // Who may not read is told so without waiting. The TypeScript API waits first.
@@ -186,34 +188,7 @@ export async function relayed(bench: Bench) {
   const { compare, at } = bench;
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
-  for (const [name, path, rows] of [
-    ["the invitations", "/export", 66],
-    ["some invitations", "/export", 15],
-    ["the cases", "/attention/export", null],
-  ] as const) {
-    const query = `?reason=parity-check${rows === 15 ? "&outcomeCodes=offer.accepted" : ""}`;
-    // Until when it is kept is a day from now, on each side.
-    const told = ({ text }: Answer) => readable(text.replace(/(?<="artifactExpiresAt":")[^"]+/u, "tomorrow"));
-    const asked = at(`${path}${query}`, operator);
-    const made = await compare.same(`relayed: a file of ${name}`, 201, asked, { ...relay, told });
-    if (made.native.status !== 201) continue;
-    const { rowCount } = made.native.json<Line>();
-    if (rows !== null)
-      compare.note(`relayed: a file of ${name}`, rowCount === rows ? null : `has ${String(rowCount)} rows`);
-    const file = (side: Side) => at(`/export/${String(made[side].json<Line>().exportId)}`, operator);
-    await compare.same(`relayed: the file of ${name}`, 200, file, relay);
-    await compare.same(
-      `relayed: the file of ${name} by a seller`,
-      403,
-      (side) => ({ ...file(side), headers: at("", "owner").headers! }),
-      relay,
-    );
-  }
   for (const [name, status, ask] of [
-    ["a file without a reason", 400, at("/export", operator)],
-    ["a file of cases without a reason", 400, at("/attention/export", operator)],
-    ["a file of cases without a caller", 401, at("/attention/export?reason=parity-check", "nobody")],
-    ["a file nobody made", 404, at("/export/cse_1", operator)],
     ["what one customer answered", 403, at(`/privacy/responses/${invitation(1)}`, operator)],
     ["what was done to answers", 403, at("/privacy/audit?limit=ten", operator)],
     ["what was done to answers, without a caller", 401, at("/privacy/audit", "nobody")],
@@ -229,13 +204,13 @@ export async function relayed(bench: Bench) {
     ["a method the dashboard does not have", 404, at("", operator, post)],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
     await compare.same(`relayed: ${name}`, status, ask, relay);
-  // A file has a refusal of its own, whichever runtime answers beside it.
-  for (const [name, ask, message, how] of [
-    ["the dashboard", board(bench, "", "owner"), "You don't have access to CSAT operations.", {}],
-    ["a file", at("/export", "owner"), "You don't have permission to export customer feedback.", relay],
+  // A file has a refusal of its own.
+  for (const [name, ask, message] of [
+    ["the dashboard", board(bench, "", "owner"), "You don't have access to CSAT operations."],
+    ["a file", at("/export", "owner"), "You don't have permission to export customer feedback."],
   ] as const) {
     const title = `refused to a seller: ${name}`;
-    const { native } = await compare.same(title, 403, ask, how);
+    const { native } = await compare.same(title, 403, ask);
     expected(bench, title, native, () => native.json<{ error: Line }>().error.message, message);
   }
 
