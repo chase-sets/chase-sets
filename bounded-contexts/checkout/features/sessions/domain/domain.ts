@@ -14,7 +14,6 @@ import {
   assertNever,
   CheckoutDomainError,
   ensureLineQuantity,
-  ensurePositiveInteger,
   normalizeOptionalText,
   normalizeRequiredText,
   normalizeShippingOption,
@@ -648,7 +647,7 @@ function normalizeCheckoutReservations(reservations: readonly CheckoutSessionRes
       reservation.inventoryItemId,
       "Checkout reservations must include an inventory item.",
     ),
-    quantity: ensurePositiveInteger(reservation.quantity, "Checkout reservation quantity must be positive."),
+    quantity: ensureLineQuantity(reservation.quantity, "Checkout reservation quantity"),
     expiresAt: normalizeRequiredText(reservation.expiresAt, "Checkout reservations must include an expiry."),
     extensionCount: Math.max(0, Math.trunc(Number(reservation.extensionCount))),
     status:

@@ -5,7 +5,6 @@ import {
   assert,
   assertNever,
   ensureLineQuantity,
-  ensurePositiveInteger,
   normalizeOptionalText,
   normalizeRequiredText,
   normalizeVersionSelection,
@@ -270,10 +269,7 @@ function normalizeRemainingLineQuantities(
     assert(!seenLineIds.has(entry.lineId), "Remaining Sell List lines must be unique.");
     seenLineIds.add(entry.lineId);
     assert(!completed.has(entry.lineId), "Completed Sell List lines cannot also remain partially open.");
-    const quantity = ensurePositiveInteger(
-      entry.quantity,
-      "Remaining Sell List quantity must be a positive whole number.",
-    );
+    const quantity = ensureLineQuantity(entry.quantity, "Remaining Sell List quantity");
     assert(quantity <= line.quantity, "Remaining Sell List quantity cannot exceed the original line quantity.");
     return { lineId: entry.lineId, quantity };
   });

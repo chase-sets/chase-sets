@@ -240,6 +240,19 @@ describe("checkout sell list domain", () => {
         handoffSummary: handoffSummary(),
       }),
     ).toThrow("Remaining Sell List lines must be unique.");
+
+    expect(() =>
+      decideCheckoutSellList(withProduct, {
+        type: "ConfirmSellListCheckout",
+        confirmationId: "slc_remaining_too_large",
+        confirmedAt: "2026-05-19T00:00:00.000Z",
+        completedLineIds: ["sll_offer" as never],
+        remainingLineQuantities: [{ lineId: "sll_product" as never, quantity: 2_147_483_648 }],
+        readinessEvidence: readinessEvidence(["sll_offer", "sll_product"]),
+        sellerEvidence: sellerEvidence(),
+        handoffSummary: handoffSummary(),
+      }),
+    ).toThrow("Remaining Sell List quantity must be at most 2147483647.");
   });
 
   it("records a sale whose lines already left the list, but not one that sold nothing", () => {
