@@ -16,9 +16,9 @@
     "src/mapping/tests.rs": "c93163b72d5afa82b83647d64029cb486f24c1b35fb3cf25d758ebde9ed55a81",
     "src/normalize.rs": "0d415d545b3ee232e67912ca9ee6493d8dd0d21fa6c37a532e2f8422104df81e",
     "src/normalize/tests.rs": "db5a34adfcc42633c28906201fec27b553ba1169624b0ec776c5a65d28561dd7",
-    "src/postgres.rs": "8c50a964d0805ad2f38a388d2d2ecdd22b8dd203ed113195907769bf64617233",
+    "src/postgres.rs": "bff0c3b4d92866740c6c393d551fa31c1c4cec4296d1d12be793e0de991ba58f",
     "src/postgres/candidates.rs": "c3c541103d2180bb378d84f841d37310757a204806bbf287b8a02b1f8efb6713",
-    "src/postgres/cards.rs": "d88db7ce74538197eee07ddaa4a29f3dfe03ccd8fb26879cbdc725d8df9034a6",
+    "src/postgres/cards.rs": "705d2bfea20d91935daf7e57cc9ef03e0e2292beea21ac6a850347f405ec37a4",
     "src/postgres/listed.rs": "a6841fccf779968858de730e6d39b9f25c3ff1252b7bbd03209014cef0284cc1",
     "src/postgres/reapply.rs": "e50e8c7f2fba953da48f27857baaad1729eb9196853207f1bea34d4f931f446c",
     "src/profile.rs": "e84893d06f1fbf26829bfe3bd15ec1591052874bd60213b1295d6a0aac71a40a",
@@ -28,15 +28,15 @@
     "src/scryfall.rs": "6667078adcecd1cd77c5a539e606bed76f1be41520365f43d40d9444813c21cc",
     "src/sync.rs": "698946844bdb97827cb0bf3484dfba4bdc05ef9919cb1217ebae8a7438a0acd6",
     "src/target.rs": "cf6bd45378d782a9f71615d231411579705f3c89e94d9f1de5953b951cb966fb",
-    "src/tcgdex.rs": "e203e616fffd075197e94dde416e557f5cdad30054fbe1b8691717b716900ace",
+    "src/tcgdex.rs": "4ea5c8caddf4fbc45a21892ecbcddf6110319f27ba4cc99b7a5c8e7ef69122e4",
     "src/tcgdex/aliases.rs": "f4918bf31f355284fa575de6ad88e1259033b42754e065f00e8a9786456cfe71",
     "src/tcgdex/references.rs": "5dee883387034b279d39f5a4fc3cf7b8e8511ed0531b24c011b689af93ed6894",
-    "src/tcgdex/sets.rs": "8906f476d99962e7e69c0eec7852c09e3b9fa3b930cb9052b68315179d9b5fde",
-    "src/tcgdex/tests.rs": "51aeeba173565de10226558d8b561756c988da6c41eea14a58d2ab3692328ac1",
+    "src/tcgdex/sets.rs": "9d2a9d808e9a22b2441a3386e8aac23124d88b1e57d6cbb4f28211835cc4bff6",
+    "src/tcgdex/tests.rs": "7dfb072372ec3c556fcb91a67eed6a5cc553c11c457cba92e37e7a9ae5d958a0",
     "src/tcgdex/variants.rs": "68614304cac10cfad2725e3e605fcd6391d0cf2d80c79817fcb6cae57ccd7227",
     "src/tests.rs": "7151ce722d7f9cf89d9d236cc42e1db8e8a2902bf40662bdfd19fe1b4fe91417",
     "src/tests/jobs.rs": "d8609b60df92add2ef9ecfb8163bb1613745ee5c1b933ab6df8f588905a537ab",
     "src/tests/runs.rs": "b44145ddcb5bb209eaebb19a238cb39f09806491f48b8183afb717eac598e182",
-    "src/tests/text.rs": "f16ed02d40ce6ecd2f322eb8c5f300a43e0da02c536f26f4aa8bb05730b7e098"
+    "src/tests/text.rs": "fbfb55003675c4356136a01a98307c894c46c7d6b4b364e47aa210cdd2cb7c0e"
   }
 }

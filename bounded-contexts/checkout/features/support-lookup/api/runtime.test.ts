@@ -135,7 +135,7 @@ describe("checkout support lookup runtime", () => {
     const result = await lookupCheckoutSupportReference(db, "CS-SL-SESSION_SAFE");
 
     expect(query).toHaveBeenCalledTimes(2);
-    expect(query.mock.calls[1]?.[1]).toEqual(["slc_session_safe"]);
+    expect(query.mock.calls[1]?.[1]).toEqual([["slc_session_safe"]]);
     expect(result).toMatchObject({
       type: "sell-list-confirmation",
       supportReference: "CS-SL-SESSION_SAFE",

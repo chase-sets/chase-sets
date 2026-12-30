@@ -350,7 +350,9 @@ const settlementSupportHoldsOutputSchema = objectSchema(
 const settlementSupportHoldReleaseOutputSchema = objectSchema(
   {
     outcome: stringProperty("released, already-released when this version had been, or refused."),
-    reason: stringProperty("Why the release was refused: not-found, own-sale, stale, not-held or in-progress."),
+    reason: stringProperty(
+      "Why the release was refused: not-found, own-sale when one of the operator's accounts is part of the sale, accounts-unread when those accounts could not be checked and the release can be tried again, stale, not-held or in-progress.",
+    ),
     support_request_id: stringProperty("Hold identifier."),
     hold_version: integerProperty("Version of the hold that was released."),
   },

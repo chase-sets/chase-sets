@@ -114,6 +114,9 @@ const saleStartedColumn =
 // another item before a stopped attempt is finished, and Inventory may hold the sale on the first one.
 const saleTargetsColumn =
   "ALTER TABLE channel_order_observations ADD COLUMN IF NOT EXISTS sale_targets jsonb NOT NULL DEFAULT '[]'";
+// When interpreting the observation last failed. It says whose turn it is while the state is 'processing', and is
+// kept apart from attempted_at, which the previous release takes observations by.
+const failedAtColumn = "ALTER TABLE channel_order_observations ADD COLUMN IF NOT EXISTS failed_at timestamptz";
 // When the paired browser last read the seller's TCGplayer orders: a page or a detail TCGplayer
 // answered, including one that no longer exists. A claim, a refusal or a failed read leaves it.
 const historyReadColumn = "ALTER TABLE channel_order_history_scans ADD COLUMN IF NOT EXISTS last_read_at timestamptz";
@@ -162,6 +165,7 @@ export const tcgplayerOrdersSchemaSql =
     saleTargetsColumn,
     memberReadColumn,
     newOrdersReadColumn,
+    failedAtColumn,
   ].join(";\n") + ";";
 export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
   {
@@ -247,5 +251,10 @@ export const tcgplayerOrdersSchemaMigrations: readonly BcSchemaMigration[] = [
     description:
       "Keep whether the orders waiting to ship were read, so quantities only go up on TCGplayer when they were.",
     statements: ["SET LOCAL lock_timeout = '5s'", newOrdersReadColumn],
+  },
+  {
+    migrationId: "20261231_channels_order_failed_at",
+    description: "Keep when interpreting an order last failed, so the orders after it are not held back.",
+    statements: ["SET LOCAL lock_timeout = '5s'", failedAtColumn],
   },
 ];

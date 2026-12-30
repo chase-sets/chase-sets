@@ -10,6 +10,14 @@ export type MarketplaceListingDomainErrorCode =
   | "quantity-sold"
   | "command-rejected";
 
+/** The place an Inventory item is kept has no complete address to ship from. */
+export class ListingShipFromAddressError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "ListingShipFromAddressError";
+  }
+}
+
 export class MarketplaceListingDomainError extends Error {
   public constructor(
     public readonly code: MarketplaceListingDomainErrorCode,

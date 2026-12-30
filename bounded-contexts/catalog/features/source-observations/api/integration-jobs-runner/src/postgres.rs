@@ -469,15 +469,18 @@ impl Imports {
         turn: &Turn<'_>,
         chosen: &Stored,
     ) -> Result<Outcome, Halt> {
-        let (observed, rows) = match turn.version.provider.as_str() {
-            "scryfall" => self.scryfall(claim, turn, chosen).await?,
+        let (observed, rows, missing) = match turn.version.provider.as_str() {
+            "scryfall" => {
+                let (observed, rows) = self.scryfall(claim, turn, chosen).await?;
+                (observed, rows, Vec::new())
+            }
             "tcgdex" => self.tcgdex(claim, turn, chosen).await?,
             provider => {
                 let words = format!("Imports from '{provider}' are not served here.");
                 return Err(Halt::Fail(words));
             }
         };
-        if observed == 0 {
+        if observed == 0 && missing.is_empty() {
             let name = &turn.target.name;
             return Ok(Outcome {
                 status: "skipped",
@@ -489,10 +492,16 @@ impl Imports {
             true => None,
             false => candidates::persist(claim, turn, &rows).await?,
         };
+        // A set that lacks something is not finished, though what it has is recorded.
+        let status = match missing.is_empty() {
+            true => "imported",
+            false => "failed",
+        };
+        let reasons: Vec<_> = missing.into_iter().chain(reason).collect();
         Ok(Outcome {
-            status: "imported",
+            status,
             observed,
-            reason,
+            reason: (!reasons.is_empty()).then(|| reasons.join(" ")),
         })
     }
 

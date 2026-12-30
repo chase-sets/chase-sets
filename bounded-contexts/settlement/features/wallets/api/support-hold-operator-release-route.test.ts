@@ -129,6 +129,7 @@ describe("operator release of a hold: route and tool", () => {
   it.each([
     ["not-found", 404, "not_found"],
     ["own-sale", 403, "authorization_forbidden"],
+    ["accounts-unread", 503, "operator_accounts_unavailable"],
     ["stale", 409, "hold_changed"],
     ["not-held", 409, "hold_ended"],
     ["in-progress", 409, "hold_in_progress"],
