@@ -7,6 +7,7 @@ import {
   type MarketplaceListingFeeLock,
   type MarketplaceListingPhoto,
   type ListingPauseReason,
+  type ListingPauseReasonBeforeSold,
   type InventoryCapacityRecoveryBlock,
 } from "../domain/domain";
 import {
@@ -61,6 +62,8 @@ export type MarketplaceListingListRow = Readonly<{
   catalog_picture: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason: ListingPauseReason | null;
+  /** While its quantity is sold: what keeps it off sale after a new quantity. Null when nothing does. */
+  pause_reason_before_sold: ListingPauseReasonBeforeSold | null;
   inventory_capacity_recovery_block: InventoryCapacityRecoveryBlock | null;
   created_at: string;
   updated_at: string;
@@ -253,6 +256,8 @@ type MarketplaceListingPageRow = Readonly<{
   catalog_picture: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason: ListingPauseReason | null;
+  /** While its quantity is sold: what keeps it off sale after a new quantity. Null when nothing does. */
+  pause_reason_before_sold: ListingPauseReasonBeforeSold | null;
   inventory_capacity_recovery_block: InventoryCapacityRecoveryBlock | null;
   created_at: string;
   updated_at: string;
@@ -307,12 +312,23 @@ const supplyProductColumnsSql = `(
         LIMIT 1
       ) AS product_measure_snapshot`;
 
-/** A seller's Listing with what is left to sell. A Listing whose stock is unknown has none. */
+/**
+ * A seller's Listing with what is left to sell. One whose stock is unknown, or whose own quantity has sold, has none.
+ * What else keeps a sold-out Listing off sale is read from its latest pause: the page row keeps only the pause itself.
+ */
 const sellerListingColumnsSql = `listing.*, COALESCE((
-         SELECT LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0))
+         SELECT CASE WHEN listing.pause_reason = 'quantity-sold' THEN 0 ELSE LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0)) END
          FROM marketplace_supply_items AS item${activeSupplyHoldQuantityJoinSql}
          WHERE item.item_id = listing.inventory_item_id
-       ), 0) AS visible_quantity`;
+       ), 0) AS visible_quantity,
+       CASE WHEN listing.pause_reason = 'quantity-sold' THEN (
+         SELECT paused.payload->>'reasonBeforeSold'
+         FROM event_store_events AS paused
+         WHERE paused.stream_id = 'marketplace.listing-' || listing.listing_id
+           AND paused.event_type = 'marketplace.listing.paused'
+         ORDER BY paused.stream_version DESC
+         LIMIT 1
+       ) END AS pause_reason_before_sold`;
 
 /** The catalog's picture of each Listing's item. A Listing whose item has none, or none yet, keeps its row. */
 const catalogPictureJoinSql = `LEFT JOIN marketplace_catalog_item_pictures AS picture
@@ -372,6 +388,7 @@ function mapListingRow(row: MarketplaceListingPageRow): MarketplaceListingListRo
     ...row,
     catalog_picture: row.catalog_picture ?? null,
     pause_reason: row.pause_reason ?? null,
+    pause_reason_before_sold: row.pause_reason_before_sold ?? null,
     inventory_capacity_recovery_block: row.inventory_capacity_recovery_block ?? null,
     ship_from_address:
       typeof row.ship_from_address === "object" && row.ship_from_address !== null

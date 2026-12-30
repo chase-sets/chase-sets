@@ -227,7 +227,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE",
             "\ntype MarketplacePublicListingQueryRow",
-            0x2e5b_fdf3_da6b_9fe6,
+            0x70f9_b4d6_0ca7_225e,
         ),
         (
             QUERIES,
@@ -239,7 +239,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "function mapListingRow(",
             "\n}\n",
-            0x2730_463e_12e4_6f6f,
+            0x5c13_b1fe_1c5a_6e28,
         ),
         (
             QUERIES,
@@ -378,7 +378,7 @@ fn the_typescript_is_the_one_this_follows() {
             DOMAIN,
             "    case \"marketplace.listing.created\":",
             "\n    case \"marketplace.listing.price-updated\"",
-            0xed94_456c_cfa1_39e0,
+            0x2d6e_aeab_aaac_d932,
         ),
         (
             DOMAIN,
@@ -511,7 +511,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0xf13a_d4bc_52c6_7b5e,
+            0x08f1_81d2_3fc9_6a85,
         ),
         (
             POLICIES,

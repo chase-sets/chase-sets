@@ -361,9 +361,15 @@ impl Row {
         self.display_reference.as_deref().filter(|r| !r.is_empty()).unwrap_or(&self.support_request_id)
     }
 
-    /// The earliest deadline, as the ops reads answer it.
+    /// Whether the case is over.
+    pub fn terminal(&self) -> bool {
+        matches!(self.status.as_str(), "resolved" | "closed" | "cancelled")
+    }
+
+    /// The earliest deadline, as the ops reads answer it. A case that is over has none, though the
+    /// reads keep the last one it had.
     pub fn next_deadline(&self) -> Option<&str> {
-        self.operator_policy.deadline_at.as_deref()
+        self.operator_policy.deadline_at.as_deref().filter(|_| !self.terminal())
     }
 
     /// The required checklist items, and how many are satisfied.
@@ -689,7 +695,7 @@ pub enum CaseAction {
 
 impl Detail {
     pub fn terminal(&self) -> bool {
-        matches!(self.row.status.as_str(), "resolved" | "closed" | "cancelled")
+        self.row.terminal()
     }
 
     /// The recommended action, as the ops read answers it: Resolve, Escalate, else Respond.
@@ -721,6 +727,14 @@ impl Detail {
     pub fn remedy_decides(&self) -> bool {
         let proposed = |w: &RemedyWorkflow| matches!(w.status.as_str(), "reservation-pending" | "approval-pending" | "approved");
         self.remedy.is_some() || self.remedy_approval.as_ref().is_some_and(proposed)
+    }
+
+    /// Whether a proposed remedy ran out of time before anyone approved it. Its refund is then not sent for the
+    /// return alone either, until support sends it. A proposal that support had sent back reads as run out too,
+    /// once its time is over, but holds no refund.
+    pub fn remedy_ran_out(&self) -> bool {
+        let sent_back = |w: &RemedyWorkflow| w.audit_trail.iter().any(|entry| entry.action == "correction-requested");
+        self.remedy.is_none() && self.remedy_approval.as_ref().is_some_and(|w| w.status == "expired" && !sent_back(w))
     }
 
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).

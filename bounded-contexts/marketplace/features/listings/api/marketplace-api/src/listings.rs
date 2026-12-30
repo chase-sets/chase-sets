@@ -40,15 +40,21 @@ const STATUS_COUNTS: &str = "SELECT \
 /// `SELLER_LISTING_STATUSES`, in the order their counts are told.
 const STATUSES: [&str; 4] = ["active", "draft", "paused", "withdrawn"];
 
-/// The pages `chosen` says, with what is left to sell and the catalog's picture of the item. They are
-/// chosen before the pictures are joined.
+/// The pages `chosen` says, with what is left to sell, what else keeps a sold-out one off sale by its
+/// latest pause, and the catalog's picture of the item. They are chosen before the pictures are joined.
 fn pages(chosen: &str) -> String {
     format!(
         "SELECT listing.*, picture.picture AS catalog_picture FROM ( \
          SELECT {COLUMNS}, COALESCE(( \
-         SELECT LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0)) \
+         SELECT CASE WHEN listing.pause_reason = 'quantity-sold' THEN 0 \
+         ELSE LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0)) END \
          FROM marketplace_supply_items AS item {HELD} \
-         WHERE item.item_id = listing.inventory_item_id), 0) AS visible_quantity \
+         WHERE item.item_id = listing.inventory_item_id), 0) AS visible_quantity, \
+         CASE WHEN listing.pause_reason = 'quantity-sold' THEN ( \
+         SELECT paused.payload->>'reasonBeforeSold' FROM event_store_events AS paused \
+         WHERE paused.stream_id = 'marketplace.listing-' || listing.listing_id \
+         AND paused.event_type = 'marketplace.listing.paused' \
+         ORDER BY paused.stream_version DESC LIMIT 1) END AS pause_reason_before_sold \
          FROM marketplace_listing_pages AS listing WHERE {chosen}) AS listing \
          LEFT JOIN marketplace_catalog_item_pictures AS picture \
          ON picture.catalog_item_id = listing.catalog_catalog_item_id"

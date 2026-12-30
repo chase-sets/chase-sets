@@ -24,6 +24,7 @@ const productionConnection = [
   { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
   { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
   { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+  { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
 ];
 const connectionNames = productionConnection.map((entry) => entry.name);
 describe("ebay-sandbox-oauth-config-threading", () => {
@@ -82,6 +83,34 @@ describe("ebay-sandbox-oauth-config-threading", () => {
       );
     }
   });
+  it("hands the setting for photos from eBay listings to the API and the worker alike, off unless a deployment sets it", () => {
+    for (const deployable of ["platform-api", "platform-worker"]) {
+      expect(read(`deployables/${deployable}/src/main.ts`)).toContain(
+        "ebayListingPhotosEnabled: config.ebayListingPhotosEnabled",
+      );
+      expect(read(`deployables/${deployable}/src/config.ts`)).toContain(
+        'getBooleanEnv("EBAY_LISTING_PHOTOS_ENABLED", false)',
+      );
+      expect(read(`deployables/${deployable}/.env.example`).split(/\r?\n/)).toContain(
+        "EBAY_LISTING_PHOTOS_ENABLED=false",
+      );
+    }
+  });
+  it("turns photos from eBay listings on for staging's and production's API and worker, and nowhere else", () => {
+    const base = buildPlatformHelmValues();
+    for (const [values, on] of [
+      [base, []],
+      [buildPlatformHelmPreviewValues(), []],
+      [buildPlatformHelmStagingValues(), ["platform-api", "platform-worker"]],
+      [buildPlatformHelmProductionValues(), ["platform-api", "platform-worker"]],
+    ])
+      for (const [id, component] of Object.entries(values.components)) {
+        const env = component.env ?? base.components[id]?.env ?? [];
+        expect(env.filter(({ name }) => name === "EBAY_LISTING_PHOTOS_ENABLED")).toEqual(
+          on.includes(id) ? [{ name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" }] : [],
+        );
+      }
+  });
   it("hands the listing comparison setting to the worker, off unless a deployment sets it", () => {
     const worker = "deployables/platform-worker";
     expect(read(`${worker}/src/main.ts`)).toContain(
@@ -106,7 +135,7 @@ describe("ebay-sandbox-oauth-config-threading", () => {
   it("reads the production consent address only in production's secret-apply step", () => {
     const secretName = "EBAY_PRODUCTION_RUNAME";
     const uses = [];
-    for (const workflow of ["pr", "merge-gate-verification", "ephemeral-verification", "production"]) {
+    for (const workflow of ["pr", "ephemeral-verification", "production"]) {
       const { jobs } = parse(read(`.github/workflows/platform-${workflow}.yml`));
       for (const [jobId, job] of Object.entries(jobs)) {
         expect(job.env ?? {}).not.toHaveProperty(secretName);

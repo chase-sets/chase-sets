@@ -15,6 +15,7 @@ use crate::{
         item::{ASSETS_SET, Written},
         keys, list,
         mapping::{Mapping, reference_field},
+        operator,
         pictures::{self, DIAGNOSTIC, Made, Order},
         plan::Mode,
         profile::{Choice, Makes, Version, small},
@@ -113,6 +114,13 @@ pub struct Placed {
     session: Session,
     authority: Authority,
     mode: Mode,
+}
+
+impl Placed {
+    /// Whether its Item shows what an operator chose, which a refresh leaves as it is.
+    fn keeps_picture(&self) -> bool {
+        self.mode == Mode::Refresh && operator::shows(&self.session.evidence, &self.session.target)
+    }
 }
 
 /// How an observation ends that failed for a reason of its store or its host.
@@ -353,6 +361,9 @@ async fn referred<S: Store>(store: &mut S, mut placed: Placed) -> Result<Step<Re
     for (stream, version) in versions {
         placed.session.guard(&stream, version)?;
     }
+    if placed.keeps_picture() {
+        return Ok(Step::Next(Box::new(Rest::Referred(placed, resolved))));
+    }
     let target = &placed.session.target;
     let order = pictures::order(&placed.author, target, held(&placed.session)?);
     let mut order = order.map_err(|told| {
@@ -384,6 +395,8 @@ enum Got {
     Missing,
     /// It names one that Catalog does not ask for: `refused`.
     Refused,
+    /// None was asked for, because an operator chose what the Item shows.
+    Kept,
 }
 
 /// `pictureToPlan`: what a plan does about it. One that was begun goes on with its own.
@@ -393,11 +406,14 @@ fn planned_picture<'a>(
     mode: Mode,
     got: &'a Got,
 ) -> Result<Picture<'a>, Refusal> {
+    if matches!(got, Got::Kept) {
+        return Ok(Picture::Kept);
+    }
     let evidence = &session.evidence;
     let provider = revision.provider.to_lowercase();
     let is_its = |set: &Value| match got {
         Got::Made(made) => set["sourceHash"] == made["sourceHash"],
-        Got::Missing => false,
+        Got::Missing | Got::Kept => false,
         Got::Refused => set["sourcePolicy"]["sourceProviderKey"] == *provider,
     };
     if let Some(set) = bound_picture(evidence, &session.target, mode, is_its) {
@@ -406,7 +422,7 @@ fn planned_picture<'a>(
     match got {
         Got::Made(made) => return Ok(Picture::Stored(made)),
         Got::Missing => return Ok(Picture::Named),
-        Got::Refused => {}
+        Got::Refused | Got::Kept => {}
     }
     let item = held(session)?;
     let shown = list(&item.told, "imageUrls");
@@ -467,6 +483,7 @@ async fn finished<S: Store>(
     resolved: Resolved,
     made: Option<Made>,
 ) -> Result<Told, Failed<S>> {
+    let keeps_picture = placed.keeps_picture();
     let Placed {
         author,
         mapping,
@@ -475,9 +492,13 @@ async fn finished<S: Store>(
         mode,
     } = placed;
     let Author { revision, version } = &author;
-    let got = match made.transpose().map_err(|words| unpictured(&words))? {
+    let got = match made
+        .transpose()
+        .map_err(|unmade| unpictured(&unmade.words))?
+    {
         Some(Some(set)) => Got::Made(set),
         Some(None) => Got::Refused,
+        None if keeps_picture => Got::Kept,
         None if pictures::names_only_unknown(&revision.provider, revision.facts()) => {
             let provider = Some(revision.provider.as_str());
             pictures::log(&session.target, provider, Some(pictures::REFUSED), None);

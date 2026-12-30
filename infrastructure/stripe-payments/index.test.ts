@@ -2137,9 +2137,13 @@ describe("Stripe payment processor gateway", () => {
     },
   );
 
-  it.each([404, 503, 200])(
-    "does not turn a token lookup miss or error (%s) into positive no-send proof",
-    async (status) => {
+  it.each([
+    [404, 1],
+    [503, 2],
+    [200, 1],
+  ])(
+    "does not turn a token lookup miss or error (%s) into positive no-send proof, and reads it %s time(s)",
+    async (status, reads) => {
       const fetchMock = vi.fn(async () => stripeResponse({}, status));
       vi.stubGlobal("fetch", fetchMock);
       const claim = vi.fn(async () => Infinity);
@@ -2147,7 +2151,36 @@ describe("Stripe payment processor gateway", () => {
         stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
       ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
       expect(claim).not.toHaveBeenCalled();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(reads);
+    },
+  );
+
+  it.each(["dropped connection", "server error"])(
+    "reads the card token again after one %s, then sends once",
+    async (fault) => {
+      const paths: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          paths.push(new URL(url).pathname);
+          if (paths.length === 1) {
+            if (fault === "dropped connection") throw new TypeError("synthetic dropped connection");
+            return stripeResponse({}, 503);
+          }
+          return stripeResponse(
+            url.includes("/confirmation_tokens/")
+              ? { payment_method_preview: { type: "card" } }
+              : { id: "pi_synthetic_inline", status: "processing", metadata: { payment_id: inlineCreation.paymentId } },
+          );
+        }),
+      );
+      const claim = vi.fn(async () => Infinity);
+      await expect(
+        stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
+      ).resolves.toMatchObject({ processorPaymentReference: "pi_synthetic_inline" });
+      const tokenPath = "/v1/confirmation_tokens/ctoken_synthetic_inline";
+      expect(paths).toEqual([tokenPath, tokenPath, "/v1/payment_intents"]);
+      expect(claim).toHaveBeenCalledTimes(1);
     },
   );
 
@@ -2514,6 +2547,69 @@ describe("Stripe payment processor gateway", () => {
       amount: "400",
       "metadata[payment_id]": "pay_123",
       "metadata[refund_id]": "rfd_first",
+    });
+
+    vi.unstubAllGlobals();
+  });
+
+  it("sends a refund of many orders within Stripe's limit and says when it reads the list back that it is cut short", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "re_many", status: "pending" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createStripePaymentProcessorGateway({
+      secretKey: "sk_test",
+      publishableKey: "pk_test",
+      webhookSecret: "whsec_test",
+      apiBaseUrl: "https://stripe.test",
+    });
+    const orderIds = (count: number) =>
+      Array.from({ length: count }, (_, index) => `ord_${String(index + 1).padStart(26, "0")}` as never);
+    const sent = async (count: number) => {
+      fetchMock.mockClear();
+      await gateway.createRefund({
+        refundId: "rfd_many",
+        paymentId: "pay_many_orders" as never,
+        processorPaymentReference: "pi_many",
+        orderIds: orderIds(count),
+        amount: "4.00",
+        currencyCode: "usd",
+        reason: "Many-order refund",
+      });
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      const metadata = Object.entries(formSnapshot(init.body)).flatMap(([key, value]) =>
+        key.startsWith("metadata[") ? [[key.slice("metadata[".length, -1), value] as const] : [],
+      );
+      return Object.fromEntries(metadata) as Record<string, string>;
+    };
+    const reported = async (metadata: Record<string, string>) => {
+      const created = Math.floor(Date.now() / 1000);
+      const object = { id: "re_many", status: "succeeded", payment_intent: "pi_many", amount: 400, currency: "usd" };
+      const rawBody = JSON.stringify({
+        id: "evt_many",
+        type: "refund.updated",
+        created,
+        data: { object: { ...object, metadata } },
+      });
+      return gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", created) });
+    };
+
+    const whole = await sent(16);
+    expect(whole).toEqual({
+      payment_id: "pay_many_orders",
+      refund_id: "rfd_many",
+      order_ids: orderIds(16).join(","),
+      refund_reason: "Many-order refund",
+    });
+    const report = await reported(whole);
+    expect(report).toMatchObject({ refundId: "rfd_many", orderIds: orderIds(16) });
+    expect(report).not.toHaveProperty("orderIdsTruncated");
+
+    const cut = await sent(17);
+    for (const [key, value] of Object.entries(cut)) expect(value.length, key).toBeLessThanOrEqual(500);
+    expect(cut).toMatchObject({ order_ids: orderIds(16).join(","), order_ids_truncated: "true" });
+    await expect(reported(cut)).resolves.toMatchObject({
+      refundId: "rfd_many",
+      orderIds: orderIds(16),
+      orderIdsTruncated: true,
     });
 
     vi.unstubAllGlobals();

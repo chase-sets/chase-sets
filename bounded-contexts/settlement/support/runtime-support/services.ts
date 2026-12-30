@@ -11,6 +11,7 @@ import { createPostgresNotificationOutbox } from "@chase-sets/notification-outbo
 import { createPolicyRuntime, type PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import { createWalletRuntime } from "../../features/wallets/api/runtime";
 import type { NegativeBalancePolicy } from "../../features/wallets/api/runtime";
+import { createWalletAdjustmentRequestCommit } from "../../features/wallets/api/wallet-adjustment-request-commit";
 import { createWalletAdjustmentRuntime } from "../../features/wallets/api/wallet-adjustment-runtime";
 import { createStagingProofCreditRuntime } from "../../features/wallets/api/staging-proof-credit-runtime";
 import { guardStagingProofPolicy } from "../../features/wallets/api/staging-proof-policy";
@@ -22,6 +23,7 @@ import { createPayoutReadinessRuntime } from "../../features/payout-readiness/ap
 import { createLiabilityReconciliationRuntime } from "../../features/liability-reconciliation/api/runtime";
 import { createAccountLinkageRuntime } from "../../features/wallets/api/account-linkage-runtime";
 import { createPayoutReviewHoldRuntime } from "../../features/wallets/api/payout-review-hold-runtime";
+import { createSupportHoldOperatorReleaseRuntime } from "../../features/wallets/api/support-hold-operator-release-runtime";
 import type { CommittedManualPayoutReviewBadgeReader } from "../../features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecorder } from "./operations";
@@ -75,6 +77,7 @@ export type SettlementServices = Readonly<{
   liabilityReconciliation: ReturnType<typeof createLiabilityReconciliationRuntime>;
   accountLinkage: ReturnType<typeof createAccountLinkageRuntime>;
   payoutReviewHold: ReturnType<typeof createPayoutReviewHoldRuntime>;
+  supportHoldOperatorRelease: ReturnType<typeof createSupportHoldOperatorReleaseRuntime>;
   /** The shared platform-policy runtime, mounted for this context's `definePolicy` documents. */
   policies: PolicyRuntime;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
@@ -128,7 +131,9 @@ export function createSettlementServices(
   const notificationOutbox = ports.notificationOutbox ?? createPostgresNotificationOutbox({ db });
   const moneyMovementGateway = ports.moneyMovementGateway ?? createMissingMoneyMovementGateway();
   const operationsRecorder = ports.operationsRecorder ?? createNoopSettlementOperationsRecorder();
-  const policies = guardStagingProofPolicy(createPolicyRuntime({ eventStore, db }));
+  const policies = guardStagingProofPolicy(
+    createPolicyRuntime({ eventStore, db, commitSourceContextName: "settlement" }),
+  );
   const stagingProofCredits = createStagingProofCreditRuntime({
     eventStore,
     policies,
@@ -142,7 +147,14 @@ export function createSettlementServices(
     notificationOutbox,
     ...(ports.negativeBalancePolicy ? { negativeBalancePolicy: ports.negativeBalancePolicy } : {}),
   });
-  const walletAdjustments = createWalletAdjustmentRuntime({ eventStore, db, wallets, policies, operationsRecorder });
+  const walletAdjustments = createWalletAdjustmentRuntime({
+    eventStore,
+    db,
+    wallets,
+    policies,
+    commitRequest: createWalletAdjustmentRequestCommit({ pool, eventStore }),
+    operationsRecorder,
+  });
   const protectionCoverage = createProtectionCoverageRuntime({ eventStore, db, operationsRecorder });
   const supportHoldLifecycle = createSupportHoldLifecycleRuntime({ eventStore });
   const payoutReadiness = createPayoutReadinessRuntime({
@@ -173,6 +185,7 @@ export function createSettlementServices(
   const liabilityReconciliation = createLiabilityReconciliationRuntime({ db, moneyMovementGateway });
   const accountLinkage = createAccountLinkageRuntime({ eventStore, db, policies });
   const payoutReviewHold = createPayoutReviewHoldRuntime({ eventStore });
+  const supportHoldOperatorRelease = createSupportHoldOperatorReleaseRuntime({ eventStore, db });
 
   return {
     wallets,
@@ -185,6 +198,7 @@ export function createSettlementServices(
     liabilityReconciliation,
     accountLinkage,
     payoutReviewHold,
+    supportHoldOperatorRelease,
     readCommittedManualPayoutReviewBadge: ports.readCommittedManualPayoutReviewBadge,
     policies,
     ...(activation === undefined ? {} : { marketplaceLabelPostageActivation: activation }),

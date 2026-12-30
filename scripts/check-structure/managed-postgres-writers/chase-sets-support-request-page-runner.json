@@ -1,19 +1,20 @@
 {
   "dir": "bounded-contexts/platform-operations/features/support-requests/read-model/support-request-page-runner",
-  "holds": "The support request page runner holds Platform Operations' support request page statements, reads a page before a remedy fact writes it, writes the Operations Attention realtime patch through the shared outbox, and reads the shared Fact. It also runs the leased deadline sweep, which reads the pages and delivered returns that are due and appends each case's resolution, reminder, escalation, closure, return delivery or refund release.",
+  "holds": "The support request page runner holds Platform Operations' support request page statements, reads a page before a remedy fact writes it, writes the Operations Attention realtime patch through the shared outbox, and reads the shared Fact. It also runs the leased deadline sweep, which reads the pages and delivered returns that are due and appends each case's resolution, reminder, escalation, closure, return delivery or refund release, and keeps its place in each list.",
   "manifest": "47a5fa7d130e466429d66621422ead6b74e24c6ba845dc1068fd2c074a1ac22b",
   "consumers": {
-    "examples/support_request_deadline_sweep_runner_parity.rs": "4210c02bd023bface095d557dfbc60a0155e265379aebc6907ce4776c97ee8fd",
+    "examples/support_request_deadline_sweep_runner_parity.rs": "b94d1e9874e1839f052df0deaa627fb94cf5d03b9f3f8b052ac03fed43ee7f51",
     "examples/support_request_page_runner_parity.rs": "c6613e490aa9207fabf9d901ce8c93ee9049e8a754deb76dee2ee93994ef7618",
-    "src/deadlines.rs": "a713b0cccc9ec4fd13ab328765b6798cf1da413cbb44ea0a4be7dd0262310543",
-    "src/deadlines/tests.rs": "6f9cdd2b7c9436de32f3f6dec8b40fd74a59a1930e7415b6616907161a8727ba",
-    "src/lib.rs": "9e2c1fb439e774f4cdd7461e79d0ecd7cc4e11031fb0d05a6c29601014b0ae45",
-    "src/postgres.rs": "dbceba3a3716e7f01a6e2b9a383519c76260c4dc1c64be11f539521e32f3b8d0",
-    "src/postgres/deadlines.rs": "8c9ae9e0744c1167840a206507902ea22497310b0416508ec83ae82f80dc077d",
+    "src/deadlines.rs": "ff311141e181990aca033d611599668256c2fbb19d60ffc694a06a1fca0e5114",
+    "src/deadlines/tests.rs": "81bfee6d6b18fd1865079c9f868ac919df1a0aad6ecdb1022b43d0d65c72dd0d",
+    "src/lib.rs": "d3d80dce4948205fcf59f1bf97af0264142bb5c1a75307bfb6c450c1f3275d52",
+    "src/postgres.rs": "2a59286207d59b5527f2c8b7852799f650dc006040633d3b4a045c906653b720",
+    "src/postgres/deadlines.rs": "963bd967cc35996c3e6454fbb2883569302cdaedf684f24b61f9c873c5da404f",
+    "src/postgres/place.rs": "2c543edc08557e1660125f783eb1b5ab1768cc35f2e0bb20429d063ebe7b4a97",
     "src/remedy.rs": "36c199733e70b8ece559036d1ce78b3fa4d72d2f3a50c230532163221f1367a5",
     "src/resolution.rs": "66e24f238312d875e7346ad646ec6628d5f9ac17c9d02ad0528ddff04a3496d7",
-    "src/sql.rs": "eedbebf0cdf2d164bf02fdefbfa7e2b88db79600a0e3005811a94022ace8485e",
-    "src/tests.rs": "9991240cfcf1f3ebf16dfacccbcdeb111daf1fe0f0daaae9a31ab8235203f94e",
+    "src/sql.rs": "9b6ad3feb43809b244ec8a917e8800410d54531f23c118c8a56f231bd99bd2c9",
+    "src/tests.rs": "40216f6d7cfee82c7df403b73ffc658783b4cc5672325c5f37f0a59a6d0b02b6",
     "src/value.rs": "5d51e7b7b107786a3a70e19acbf761057986a42a41268616d5f18c890e3c55dd"
   }
 }

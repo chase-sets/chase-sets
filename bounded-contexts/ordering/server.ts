@@ -2,7 +2,8 @@ export { getActivePolicy } from "./features/postage-policies/api/runtime";
 export { createOrderingRequestApiClient } from "./support/request-support/api-client";
 export type { CheckoutFulfillmentPreview } from "./features/orders/api/contracts";
 export { createMountedOrderingApiBindings } from "./support/runtime-support/mounted-api-bindings";
-export { resolveOrderRecipient, resolveShipmentOrderId } from "./features/orders/read-model/queries";
+/** Whose order it is, for the order updates `platform-worker` binds to Auth. */
+export { readOrderBuyer } from "./features/orders/api/order-buyer";
 /** Holds an open Order place for each Offer Marketplace is about to accept; the API host binds it to Marketplace. */
 export { createOfferOrderAdmission } from "./features/orders/api/offer-order-admission";
 /** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */

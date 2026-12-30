@@ -167,7 +167,7 @@ function incumbent(target: PgTransactionalPool, source: PgTransactionalPool) {
   const sets = settlementModule.projectionHandlerSets!(services).filter((s) => s.projectionName === identity);
   expect(sets).toHaveLength(1);
   const set = sets[0]!;
-  expect(Object.keys(set.handlers)).toHaveLength(24);
+  expect(Object.keys(set.handlers)).toHaveLength(25);
   expect(set.inlineApply).not.toBe(true);
   // The handler set lists its handlers' types; the worker's local subscription
   // defaults the prefix to the context's own.
@@ -452,6 +452,19 @@ it.skipIf(!config)(
           reversalAfterFundsSettled: true,
           ...data,
         });
+      const approveFirst = (id: string) =>
+        adjust(id, "first-approval-recorded.v1", {
+          approvedBy: "usr_4",
+          approvedAt: at(),
+          controls: {
+            highValueCreditThresholdAmount: "200.00",
+            highValueDebitThresholdAmount: "75.00",
+            recentAuthMaxAgeMinutes: 10,
+          },
+          elevationReasons: ["high_value_credit", 'other "é"'],
+          createsOrIncreasesNegativeBalance: true,
+          reversalAfterFundsSettled: false,
+        });
       const post = (id: string, data: JsonObject = {}, traceId?: string) =>
         adjust(
           id,
@@ -674,6 +687,44 @@ it.skipIf(!config)(
         expect((await notices()).slice(0, 2).map(([, correlation]) => correlation)).toEqual(["trc é", "trc é"]);
         console.info("w: adjustments and the notices of the posted and reversed ones");
 
+        // An adjustment two people approve, page by page: the first approval leaves
+        // it requested and tells nobody, and the second overwrites what the first
+        // wrote. One that comes after a rejection or the second approval changes
+        // nothing.
+        const approvals = async (id: string) =>
+          JSON.stringify(
+            (
+              await native.query(
+                `SELECT status,approved_by,elevation_approved_by,elevation_required,elevation_reasons,creates_or_increases_negative_balance,
+                  reversal_after_funds_settled,high_value_credit_threshold_amount::text,high_value_debit_threshold_amount::text,
+                  recent_auth_max_age_minutes,updated_at=approved_at AS at_approval FROM settlement_wallet_adjustment_pages WHERE adjustment_id=$1`,
+                [id],
+              )
+            ).rows.map((r) => Object.values(r))[0],
+          );
+        for (const [label, id, append] of [
+          ["s-requested", wad("9T0E"), () => request(wad("9T0E"))],
+          ["s-first", wad("9T0E"), () => approveFirst(wad("9T0E"))],
+          ["s-both", wad("9T0E"), () => approve(wad("9T0E"), { approvedBy: "usr_4" })],
+          ["s-late", wad("9T0E"), () => approveFirst(wad("9T0E"))],
+          ["s-asked", wad("9T0F"), () => request(wad("9T0F"))],
+          [
+            "s-rejected",
+            wad("9T0F"),
+            () => adjust(wad("9T0F"), "rejected", { rejectedBy: "usr_2", rejectedAt: at(), rejectionReason: "No" }),
+          ],
+          ["s-after", wad("9T0F"), () => approveFirst(wad("9T0F"))],
+        ] as const) {
+          const told = (await rows(native)).length;
+          await append();
+          const passed = await probe();
+          await ts();
+          await parity();
+          expect(await rows(native)).toHaveLength(told);
+          note(label, passed + " " + (await approvals(id)));
+        }
+        console.info("s: the first of two approvals, and ones that come too late");
+
         // Hand the leased checkpoint to the incumbent on the native target and back.
         await entry("acc_2", "led_b1", { amount: "5.00" });
         const before = await token(control);
@@ -870,34 +921,41 @@ const RECEIPTS = [
   'w-notice-5=["web","Wallet adjustment WAD-7R8S9T0A was reversed","The adjustment WAD-7R8S9T0A was reversed by a new correcting entry, WAD-7R8S9T0D. Your resulting wallet balance is -$1,234,567.50."]',
   // The later adjustment has no page, so its balance reads as none.
   'w-notice-6=["web","Wallet adjustment WAD-7R8S9T0B was reversed","The adjustment WAD-7R8S9T0B was reversed by a new correcting entry, wad_unknown. Your resulting wallet balance is $0.00."]',
+  's-requested=applied 65 1 ["requested",null,null,false,[],false,false,null,null,null,null]',
+  's-first=applied 66 1 ["requested","usr_4",null,true,["high_value_credit","other \\"é\\""],true,false,"200.00","75.00",10,true]',
+  's-both=applied 67 1 ["approved","usr_4","usr_3",true,["high-value"],false,true,"100.00","50.00",15,true]',
+  's-late=applied 68 1 ["approved","usr_4","usr_3",true,["high-value"],false,true,"100.00","50.00",15,true]',
+  's-asked=applied 69 1 ["requested",null,null,false,[],false,false,null,null,null,null]',
+  's-rejected=applied 70 1 ["rejected",null,null,false,[],false,false,null,null,null,null]',
+  's-after=applied 71 1 ["rejected",null,null,false,[],false,false,null,null,null,null]',
   "b-incumbent=1",
-  "b-native=applied 66 1",
+  "b-native=applied 73 1",
   "f-steps=reset,completed",
   "f-incumbent=completed",
   'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
   "f-current=current",
-  "f-after=applied 66 0",
+  "f-after=applied 73 0",
   "g-steps=reset,completed",
-  "g-after=applied 66 0",
+  "g-after=applied 73 0",
   // Eleven streams stop and one keeps moving.
-  "d=applied 84 18",
+  "d=applied 91 18",
   'd-blocked=[["settlement.wallet-adjustment-wad_01JZ8Q4VAAAAAAAAAA7R8S9T0A",0],["settlement.wallet-adjustment-wad q10",0],["settlement.wallet-adjustment-wad_q8",0],["settlement.wallet-adjustment-wad_q9",0],["settlement.wallet-q1",1],["settlement.wallet-q2",0],["settlement.wallet-q3",0],["settlement.wallet-q4",0],["settlement.wallet-q5",0],["settlement.wallet-q6",0],["settlement.wallet-q7",0]]',
   'd-status=["wad q10 approved","wad_q8 requested","wad_q9 approved"]',
   "d-retry=still blocked",
   "d-retry-none=already resolved",
   "d-retry-incumbent=still-blocked",
-  "o-before=applied 86 2",
+  "o-before=applied 93 2",
   // Each stall is a refused page on the native side.
   "o-native=page refused",
   "o-incumbent=1",
-  "o-resume=applied 87 0",
+  "o-resume=applied 94 0",
   "c-native=page refused",
   "c-incumbent=1",
-  "c-resume=applied 88 0",
+  "c-resume=applied 95 0",
   'c-notice=["You received a €1,250.00 wallet credit","Support case resolution. Your resulting wallet balance is €1,247.00. Reference: wad_o2."]',
   "e-steps=reset,recovery database error",
   "e-incumbent=Projection group 'settlement.settlement-wallet-projection' cannot complete rebuild with blocked streams.",
   'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',
   // The native replay stops at the first stalled fact again.
-  'e-ledger=[84,85,"settlement.wallet-o1","transient"]',
+  'e-ledger=[91,92,"settlement.wallet-o1","transient"]',
 ];

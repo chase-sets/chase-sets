@@ -1,7 +1,8 @@
 use super::*;
 use crate::promotion::{
     Entry,
-    profile::tests::version,
+    pictures::Unmade,
+    profile::{registry, tests::version},
     rollout::Work,
     tests::{MOVED, World, done},
 };
@@ -369,6 +370,146 @@ fn a_card_has_its_picture_or_a_word_that_it_has_none() {
     assert_eq!(run(&mut world), told);
 }
 
+/// A card of TCGdex whose picture is here, if anywhere.
+fn pokemon(base: Value) -> World {
+    let mut world = world_of("pokemon-card");
+    told_by(&mut world, "tcgdex");
+    let mut profile = (*world.versions[0].profile).clone();
+    profile["connector"] = json!({ "kind": "tcgdex-json", "highQualityAssetVariant": "high.webp" });
+    // What an applied card lacks is only looked for under a profile that Catalog knows.
+    let mut known = registry().iter();
+    let known =
+        known.find(|of| of["providerKey"] == "tcgdex" && of["normalizedKind"] == "pokemon-card");
+    let of = |member| text(known.unwrap(), member).unwrap().to_owned();
+    let own = &mut world.versions[0];
+    (own.key, own.version) = (of("profileKey"), of("profileVersion"));
+    own.profile = Arc::new(profile);
+    let pins = [
+        (
+            r#""sourceProfileKey":"cards""#,
+            json!({ "sourceProfileKey": own.key }),
+        ),
+        (
+            r#""sourceProfileVersion":"1""#,
+            json!({ "sourceProfileVersion": own.version }),
+        ),
+    ];
+    for history in world.streams.values_mut() {
+        let mut written = history[0].payload.to_string();
+        for (from, to) in &pins {
+            written = written.replace(from, to.to_string().trim_matches(['{', '}']));
+        }
+        history[0].payload = serde_json::from_str(&written).unwrap();
+    }
+    let told = &mut world.streams.get_mut(RECORD).unwrap()[0].payload["normalized"];
+    (told["imageUrls"], told["imageBaseUrl"]) = (json!([]), base);
+    world
+}
+
+fn unmade(cause: Option<Cause>) -> Made {
+    let words = "Words.".into();
+    Err(Unmade { words, cause })
+}
+
+const BASE: &str = "https://assets.tcgdex.net/en/a/1";
+
+#[test]
+fn a_new_pokemon_card_waits_for_its_picture_or_goes_without() {
+    let mut world = pokemon(BASE.into());
+    let told = run_as(&mut world, "job_1", &unmade(Some(Cause::NotFound)));
+    assert_eq!(told.status, "promoted", "{}", told.value);
+    assert_eq!(told.value["diagnosticCode"], "asset-processing-failed");
+    assert_eq!(item(&world).1.told["productAssetSets"], json!([]));
+
+    for (cause, waits) in [(None, false), (Some(Cause::Passing), true)] {
+        let (mut world, made) = (pokemon(BASE.into()), unmade(cause));
+        let mut steps = 1..9;
+        let rest = steps.find_map(|steps| match run_with(&mut world, "job_1", &made, steps) {
+            Ok(Step::Picture(_, rest)) => Some(rest),
+            _ => None,
+        });
+        assert_eq!(rest.unwrap().waits_for(&made), waits);
+        let told = run_as(&mut world, "job_1", &made);
+        let words = "asset-processing-failed: Words.";
+        assert_eq!(
+            (told.status, told.reason.as_deref()),
+            ("failed", Some(words))
+        );
+    }
+}
+
+#[test]
+fn an_applied_pokemon_card_gets_the_picture_its_record_names_later() {
+    let mut world = pokemon(Value::Null);
+    assert_eq!(run(&mut world).status, "promoted");
+    let (stream, _) = item(&world);
+    let before = world.streams[&stream].len();
+    let mut changed = world.streams[RECORD][0].payload.clone();
+    changed["normalized"]["imageBaseUrl"] = BASE.into();
+    changed["sourceRecordHash"] = "h2".into();
+    world.add(RECORD, "catalog.source-observation.changed", changed);
+
+    // Whatever is wrong with it, nobody waits for it.
+    for cause in [None, Some(Cause::NotFound), Some(Cause::Passing)] {
+        let made = unmade(cause);
+        let mut steps = 1..9;
+        let rest = steps.find_map(|steps| match run_with(&mut world, "job_2", &made, steps) {
+            Ok(Step::Picture(_, rest)) => Some(rest),
+            _ => None,
+        });
+        assert!(!rest.unwrap().waits_for(&made));
+        let told = run_as(&mut world, "job_2", &made);
+        assert_eq!(told.status, "skipped-not-eligible");
+        assert_eq!(told.value["diagnosticCode"], "asset-processing-failed");
+        assert_eq!(world.streams[&stream].len(), before);
+    }
+    // Nor for one that its profile does not say how to ask for.
+    let own = world.versions[0].profile.clone();
+    let mut profile = (*own).clone();
+    profile["connector"] = json!({ "kind": "other" });
+    world.versions[0].profile = Arc::new(profile);
+    let told = run_as(&mut world, "job_2", &Ok(Some(picture("a"))));
+    assert_eq!(
+        told.value["diagnosticCode"], "asset-processing-failed",
+        "{}",
+        told.value
+    );
+    world.versions[0].profile = own;
+    // One that has a picture by its address keeps that.
+    let given = json!({ "imageUrls": ["https://pictures.test/operator.webp"] });
+    world.add(
+        &stream,
+        "catalog.catalog-item.image-urls-set",
+        given.clone(),
+    );
+    let told = run_as(&mut world, "job_2", &Ok(Some(picture("a"))));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(told.value.get("diagnosticCode"), None);
+    assert_eq!(item(&world).1.told["imageUrls"], given["imageUrls"]);
+    // So does one whose operator took it away.
+    let none = json!({ "imageUrls": [] });
+    world.add(&stream, item::IMAGES_SET, none.clone());
+    let told = run_as(&mut world, "job_2", &Ok(Some(picture("a"))));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(told.value.get("diagnosticCode"), None);
+    assert_eq!(item(&world).1.told["imageUrls"], none["imageUrls"]);
+    world.streams.get_mut(&stream).unwrap().truncate(before);
+
+    let told = run_as(&mut world, "job_3", &Ok(Some(picture("a"))));
+    assert_eq!(
+        (told.status, told.value.get("diagnosticCode")),
+        ("promoted", None)
+    );
+    let kinds: Vec<_> = world.streams[&stream][before..]
+        .iter()
+        .map(|entry| entry.kind.as_str())
+        .collect();
+    assert_eq!(kinds, [item::ASSETS_SET]);
+    let (_, made) = item(&world);
+    assert_eq!(made.told["productAssetSets"], json!([picture("a")]));
+    assert_eq!(made.told["imageUrls"], json!([]));
+}
+
 #[test]
 fn a_later_job_corrects_what_the_plan_wrote_and_the_source_changed() {
     let mut world = sealed();
@@ -425,15 +566,20 @@ fn say(world: &mut World, kind: &str, name: &str, rarity: &str, card: Value) {
     world.add(RECORD, &kind, payload);
 }
 
-/// The Item that has such a name.
-fn misnamed(provider: &str) -> (World, String) {
-    let mut world = world_of("magic-card-print");
+/// The same world, but for who told of the card.
+fn told_by(world: &mut World, provider: &str) {
     world.versions[0].provider = provider.into();
     for history in world.streams.values_mut() {
         let written = json!(history[0].payload).to_string();
         let written = written.replace(r#""scrydex""#, &json!(provider).to_string());
         history[0].payload = serde_json::from_str(&written).unwrap();
     }
+}
+
+/// The Item that has such a name.
+fn misnamed(provider: &str) -> (World, String) {
+    let mut world = world_of("magic-card-print");
+    told_by(&mut world, provider);
     let card = json!({ "printed_name": UNREADABLE });
     say(&mut world, "recorded", UNREADABLE, "Rare", card);
     world.streams.get_mut(RECORD).unwrap().remove(0);

@@ -59,7 +59,7 @@ export async function lists(bench: Bench) {
     ["owner", [13, 13, 13]],
     ["owner by bearer", [13, 13, 13]],
     ["stranger", [50, 54, 50]],
-    ["recovery", [1, 1, 1]],
+    ["recovery", [2, 2, 2]],
   ] as const) {
     const { native } = await compare.same(`the listings of ${caller}`, 200, at(all, caller));
     expected(bench, `the listings of ${caller}`, native, () => shown(native), right);
@@ -87,6 +87,17 @@ export async function lists(bench: Bench) {
       [listing(listings.pageAlone), 0],
     ],
   ]);
+  const { native: theirs } = await compare.same("listings beside each other", 200, at(all, "recovery"));
+  const leftOf = (one: Row) => [one.listing_id, one.visible_quantity, one.pause_reason_before_sold];
+  const left = () => theirs.json<Items>().items.map(leftOf);
+  const usedUp = [listing(listings.usedUp), 0, "seller"];
+  expected(bench, "listings beside each other", theirs, left, [[listing(listings.ofAway), 4, null], usedUp]);
+  const { native: sold } = await compare.same(
+    "a listing that is used up",
+    200,
+    at(single(listings.usedUp), "recovery"),
+  );
+  expected(bench, "a listing that is used up", sold, () => leftOf(sold.json<Row>()), usedUp);
   for (const [query, count] of [
     [{ status: "draft" }, 3],
     [{ status: " paused " }, 1],
@@ -121,7 +132,7 @@ export async function lists(bench: Bench) {
   for (const [caller, right] of [
     ["owner", [13, 13, 13]],
     ["stranger", [54, 54, 54]],
-    ["recovery", [1, 1, 1]],
+    ["recovery", [2, 2, 2]],
   ] as const) {
     const { native } = await compare.same(`the fees of ${caller}`, 200, at(feeLocks, caller));
     expected(bench, `the fees of ${caller}`, native, () => shown(native), right);

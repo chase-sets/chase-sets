@@ -54,6 +54,7 @@ import {
   type CatalogIntegrationRolloutControlPolicy,
 } from "../governance/catalog-integration-rollout-controls";
 import type { CatalogProviderIntegrationProfileVersionRecord } from "../provider-integration-profiles";
+import { BoundedHttpObjectError, type BoundedHttpObjectErrorCode } from "../providers/bounded-http-object";
 import { magicCardFinishes, magicNonfoilLabel, type MagicCardFinish } from "../providers/magic-finishes";
 import { isKnownPictureUrl } from "../providers/picture-hosts";
 import { createCatalogProviderIntegrationProfileVersionStore } from "../providers/provider-integration-profile-store";
@@ -114,6 +115,7 @@ import {
   composeProposedDisplayIdentityItem,
   type CatalogPromotionDisplayIdentityFailureEvidence,
 } from "./promotion-display-identity";
+import { operatorRemovedAddress, showsOperatorPicture } from "./operator-picture";
 import { guardPromotionMaterial, readPromotionMaterial } from "./promotion-material-guards";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./provider-reference-hierarchy-provisioner";
 import {
@@ -176,8 +178,9 @@ export class CatalogMergeCandidateApplicationError extends Error {
     code: CatalogMergeCandidateApplicationDiagnosticCode,
     detail?: string,
     displayIdentity?: CatalogPromotionDisplayIdentityFailureEvidence,
+    options?: ErrorOptions,
   ) {
-    super(detail ? `${code}: ${detail}` : code);
+    super(detail ? `${code}: ${detail}` : code, options);
     this.name = "CatalogMergeCandidateApplicationError";
     this.code = code;
     if (displayIdentity !== undefined) this.displayIdentity = displayIdentity;
@@ -826,7 +829,9 @@ async function prepareApplicationPlan(
   if (mode === "create" && snapshot.promotionIntent !== "create-catalog-item")
     throw blocked("missing-catalog-item-target", "the reviewed intent requires an existing Catalog Item");
 
-  const assetPlan = await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
+  const assetPlan = showsOperatorPicture(targetId, session.evidence)
+    ? null
+    : await prepareCandidateAssets(deps, resolved, targetId as CatalogItemId, target);
   const planned = await planCatalogMergeCandidatePromotionCommands({
     db: deps.db,
     candidate: {
@@ -1032,8 +1037,10 @@ async function backfillAppliedCandidateItem(
   });
   const canSupplyPicture =
     !plan.assetPlan?.productAssetSets &&
-    snapshot.membership.some(({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey)) &&
-    profiles.some((profile) => isCatalogOwnedPromotionImageKind(profile.normalizedObservationMapping.kind));
+    snapshot.membership.some(
+      ({ providerKey }) => canSupplyCatalogOwnedPromotionImage(providerKey) || sameKey(providerKey, "tcgdex"),
+    ) &&
+    profiles.some((profile) => fillsPictureLater(profile.normalizedObservationMapping.kind));
   const cardShape = profiles
     .map((profile) => productAssetShape(profile.normalizedObservationMapping.kind))
     .find((shape) => shape !== "as-pictured");
@@ -1123,11 +1130,11 @@ async function backfillAppliedCandidateItem(
     ? await readScopeMaterial(ports.deps, authors, snapshot.identity.scopeRecordId)
     : null;
   const corrections = scopeReference && scopeMaterial ? [...factCorrections, scopeReference] : factCorrections;
-  const approvedPictureAuthors = needsPicture ? authors.filter(authorsCatalogOwnedPicture) : [];
+  const approvedPictureAuthors = needsPicture ? authors.filter(authorsFillablePicture) : [];
   // Evidence approved without any picture takes the one its provider has supplied since.
   const pictureAuthors =
     needsPicture && !approvedPictureAuthors.some(imageEvidence)
-      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsCatalogOwnedPicture)
+      ? (await resolveCurrentAuthors(ports, describing)).filter(authorsFillablePicture)
       : approvedPictureAuthors;
   const cardVariantFrom = (describers: readonly ItemAuthor[]) =>
     needsCardVariant
@@ -1172,11 +1179,14 @@ async function backfillAppliedCandidateItem(
     return null;
   verifyBoundTargetHistory(baseline, plan, "applied-prefix");
   const assets = needsCandidatePicture(target, baseline)
-    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch((error: unknown) => {
-        // Pictures that disagree add none; the Item's other repairs still apply.
-        if (isAmbiguousPicture(error)) return null;
-        throw error;
-      })
+    ? await prepareCandidateAssets(ports.deps, pictureAuthors, target.id!, target).catch(
+        (error: unknown): CandidateAssetPlan | null => {
+          // Pictures that disagree or fail add none; the Item's other repairs still apply.
+          if (isAmbiguousPicture(error)) return null;
+          if (isFailedPicture(error)) return { diagnosticCode: "asset-processing-failed" };
+          throw error;
+        },
+      )
     : null;
   const diagnosticCode = assets?.diagnosticCode ?? recut?.diagnosticCode;
   const diagnostic = diagnosticCode ? { diagnosticCode } : {};
@@ -1188,9 +1198,11 @@ async function backfillAppliedCandidateItem(
     ...(recut?.picture && uncutPicture && isDeepStrictEqual(uncutCardPicture(target), uncutPicture)
       ? replacePicture(target, uncutPicture, recut.picture)
       : []),
-    ...(assets?.productAssetSets && assets.imageUrls
+    ...(assets?.productAssetSets
       ? [
-          ...decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls }),
+          ...(assets.imageUrls
+            ? decideCatalogItem(target, { type: "SetCatalogItemImageUrls", imageUrls: assets.imageUrls })
+            : []),
           ...decideCatalogItem(target, {
             type: "SetCatalogItemProductAssetSets",
             productAssetSets: assets.productAssetSets,
@@ -1534,10 +1546,16 @@ function needsImageFallback(item: CatalogItemState, history: readonly { eventTyp
   );
 }
 
-function needsCandidatePicture(item: CatalogItemState, history: readonly { eventType: string }[]): boolean {
+function needsCandidatePicture(
+  item: CatalogItemState,
+  history: readonly Pick<StoredEvent, "eventType" | "payload">[],
+): boolean {
   return (
     acceptsBackfill(item) &&
     item.productAssetSets.length === 0 &&
+    // An operator can give the Item a picture by its address alone, or take it away.
+    item.imageUrls.length === 0 &&
+    !operatorRemovedAddress(history) &&
     // Do not undo an earlier asset removal (for example a takedown).
     !history.some(({ eventType }) => eventType === "catalog.catalog-item.product-asset-sets-set")
   );
@@ -1981,7 +1999,11 @@ async function prepareCandidateAssets(
       if (error instanceof CatalogAssetStorageError) return { diagnosticCode: "asset-processing-failed" };
       throw error;
     }
-    throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error));
+    // TCGdex has no picture there, and asking again would not change that.
+    if (pictureRequestFailure(error) === "not-found") return { diagnosticCode: "asset-processing-failed" };
+    throw new CatalogMergeCandidateApplicationError("asset-processing-failed", errorText(error), undefined, {
+      cause: error,
+    });
   }
 }
 
@@ -1992,8 +2014,30 @@ function isAmbiguousPicture(error: unknown): boolean {
   );
 }
 
-function authorsCatalogOwnedPicture({ normalized }: ItemAuthor): boolean {
-  return isCatalogOwnedPromotionImageKind(normalized.kind);
+function isFailedPicture(error: unknown): boolean {
+  return error instanceof CatalogMergeCandidateApplicationError && error.code === "asset-processing-failed";
+}
+
+/** A candidate that failed only because its picture's host could not answer just now. */
+export function isPassingPictureFailure(error: unknown): boolean {
+  return (
+    error instanceof CatalogMergeCandidateApplicationError && pictureRequestFailure(error.cause) === "transport-failed"
+  );
+}
+
+/** Why TCGdex gave no picture, from the cause its client names. */
+function pictureRequestFailure(error: unknown): BoundedHttpObjectErrorCode | null {
+  const failure = error instanceof CatalogAssetStorageError ? error.cause : null;
+  return failure instanceof Error && failure.cause instanceof BoundedHttpObjectError ? failure.cause.code : null;
+}
+
+/** Whether an applied Item without a picture gets the one its provider supplies later. */
+function fillsPictureLater(kind: Parameters<typeof isCatalogOwnedPromotionImageKind>[0]): boolean {
+  return kind === "pokemon-card" || isCatalogOwnedPromotionImageKind(kind);
+}
+
+function authorsFillablePicture({ normalized }: ItemAuthor): boolean {
+  return fillsPictureLater(normalized.kind);
 }
 
 function imageEvidence({ normalized, revision }: ItemAuthor): JsonObject | null {

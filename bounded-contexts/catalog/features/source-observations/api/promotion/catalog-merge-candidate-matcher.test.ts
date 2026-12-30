@@ -808,6 +808,84 @@ describe("Catalog Merge Candidate matcher", () => {
     ]);
   });
 
+  describe("a card whose set and series are both mapped", () => {
+    const card = observationRow("obs_tcgdex_054", "tcgdex", "sv2-054");
+    const set = mappingRow({ scope_record_id: "scope_set" });
+    const broader = { set_id: null, set_name: null };
+    const series = mappingRow({ ...broader, scope_record_id: "scope_series", series_id: "sv" });
+    const placed = (row: SourceObservationListRow, mappings: readonly ProviderScopeMappingRow[]) => {
+      const result = match([row], mappings);
+      return {
+        scopes: result.candidates.map((candidate) => candidate.snapshot.identity.scopeRecordId),
+        exclusions: result.exclusions.map(({ code, matchingScopeRecordIds }) => ({ code, matchingScopeRecordIds })),
+      };
+    };
+    const ambiguous = (...matchingScopeRecordIds: string[]) => ({
+      scopes: [],
+      exclusions: [{ code: "ambiguous-provider-scope", matchingScopeRecordIds }],
+    });
+
+    const unplaced = { scopes: [], exclusions: [{ code: "unmapped-provider-scope", matchingScopeRecordIds: [] }] };
+
+    it("belongs to the set, whichever way the mapping names it", () => {
+      for (const named of [set, { ...set, set_name: null }, { ...set, set_id: null }, { ...set, series_id: "sv" }]) {
+        expect(placed(card, [series, named])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+        expect(placed(card, [named, series])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+      }
+    });
+
+    it("belongs to the set over a product line too", () => {
+      const row = { ...card, normalized: { ...card.normalized, productLineId: "3" } } as SourceObservationListRow;
+      const line = mappingRow({ ...broader, scope_record_id: "scope_line", product_line_id: "3" });
+
+      expect(placed(row, [line, series, set])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+      expect(placed(row, [line, series])).toEqual(unplaced);
+    });
+
+    it("stays out when two sets match", () => {
+      const other = mappingRow({ scope_record_id: "scope_other", set_id: null });
+
+      expect(placed(card, [series, set, other])).toEqual(ambiguous("scope_other", "scope_set"));
+    });
+
+    it("is not placed in the series when no mapping of its set matches", () => {
+      const other = mappingRow({ scope_record_id: "scope_other", set_id: "sv3", set_name: "Obsidian Flames" });
+
+      expect(placed(card, [series])).toEqual(unplaced);
+      expect(placed(card, [series, other])).toEqual(unplaced);
+    });
+
+    it("is not placed by a series or product line when it names no set, also where the mapping names one", () => {
+      const row = {
+        ...card,
+        normalized: {
+          ...card.normalized,
+          ...{ setId: null, setName: null, expansionId: null, expansionName: null, mergeIdentity: null },
+        },
+      } as unknown as SourceObservationListRow;
+
+      expect(placed(row, [series])).toEqual(unplaced);
+      expect(placed(row, [{ ...set, series_id: "sv" }])).toEqual(unplaced);
+    });
+
+    it("still places no sealed product that boxes several sets, also when its product line is mapped", () => {
+      const boxed = (...boxOfSetEvidence: string[]) =>
+        ({
+          ...card,
+          normalized: {
+            ...card.normalized,
+            ...{ kind: "yugioh-sealed-product", setId: null, setName: null, expansionId: null, expansionName: null },
+            ...{ mergeIdentity: null, productLineId: "2", boxOfSetEvidence },
+          },
+        }) as unknown as SourceObservationListRow;
+      const line = mappingRow({ ...broader, scope_record_id: "scope_line", product_line_id: "2" });
+      const mapped = mappingRow({ scope_record_id: "scope_set", set_id: "set-a", set_name: null });
+
+      expect(placed(boxed("set-a", "set-b"), [line, mapped])).toEqual(unplaced);
+      expect(placed(boxed("set-a"), [line, mapped])).toEqual({ scopes: ["scope_set"], exclusions: [] });
+    });
+  });
+
   it("is deterministic and idempotent across observation and mapping order", () => {
     const observations = [
       observationRow("obs_tcgdex_054", "tcgdex", "sv2-054"),

@@ -11,7 +11,8 @@ use super::{
     keys::{Key, Pair},
     list,
     mapping::{Ids, Mapping, reference_field},
-    pictures::{self, Made, Order},
+    operator,
+    pictures::{self, Cause, Made, Order},
     plan::{self, Mode, Planned},
     profile::{Pinned, Version, eligible, small},
     reference::{self, Hierarchy, Pause},
@@ -154,6 +155,15 @@ pub enum Rest {
     Plan(Prepared),
     Bound(Bound),
     Backfill(backfill::Found),
+}
+
+impl Rest {
+    /// `isPassingPictureFailure`: whether its unit is tried again once this picture may be had. What
+    /// an applied Item lacks is added without it.
+    pub fn waits_for(&self, made: &Made) -> bool {
+        let cause = made.as_ref().err().and_then(|unmade| unmade.cause);
+        cause == Some(Cause::Passing) && matches!(self, Self::Plan(_))
+    }
 }
 
 /// Everything a plan is made of but its picture.
@@ -493,7 +503,10 @@ async fn prepared<S: Store>(
         return Err(Refusal::blocked("missing-catalog-item-target", words).into());
     }
     let of: Vec<&Author> = authors.iter().collect();
-    let order = pictures::choose(&of, &session.target, target)?;
+    let order = match operator::shows(&session.evidence, &session.target) {
+        true => None,
+        false => pictures::choose(&of, &session.target, target)?,
+    };
     let prepared = Prepared {
         candidate,
         snapshot: wanted,

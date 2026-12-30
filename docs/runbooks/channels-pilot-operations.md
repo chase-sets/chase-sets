@@ -163,6 +163,18 @@ connection has a paired extension, and `dark` otherwise.
   downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
   as a manual inventory correction until the extension is paired again.
 
+Pausing covers every listing of the items in the file, also those the file does not
+name. It reads the listings' own history, not the listing pages, so it works while
+those pages are being rebuilt. If one listing's history can't be read, the others are
+paused, the file is not handed out, and the download can be tried again. Putting
+listings back needs the listing pages, so during a rebuild they stay paused until it
+is done.
+
+A listing that changed just before it could be paused is paused by the next try. A
+listing the seller put back on sale after the run paused it is not paused again, so
+that run can't be downloaded. It ends at its "Finish by" time; the seller can then put
+the other listings back and prepare a new file.
+
 Paused listings go back on sale when the run is released or its upload is
 cancelled, when the seller puts them back from the same section, or on their own
 within about a minute of the run ending while a paired extension is checking in.
@@ -254,6 +266,41 @@ decoded (`killSwitch === null`), outbound work for every connection is held,
 not released. A malformed policy write is safe; a missing or corrupt policy
 read is not silently permissive.
 
+### Quantities That Wait To Go Up On TCGplayer
+
+An automatic upload never raises a quantity on TCGplayer while Chase Sets can't
+be sure that every sale there was taken out of stock. Lower quantities, delists
+and price changes go on. This is not a fault to clear by hand: a raise goes out
+by itself, usually within minutes of its cause ending and after 30 minutes at
+most while a paired extension checks in.
+
+Count what waits, with a read-only query:
+
+```sql
+SELECT o.connection_id, count(DISTINCT o.channel_listing_id) AS listings,
+       a.absorb_from IS NOT NULL AS automatic_sales_on,
+       COALESCE(s.new_orders_read AND s.new_orders_due_at > now() - interval '15 minutes', false) AS orders_read
+FROM channel_outbound_operations o
+LEFT JOIN channel_order_absorption a ON a.connection_id = o.connection_id
+LEFT JOIN channel_order_history_scans s
+  ON s.connection_id = a.connection_id AND s.account_id = a.account_id
+WHERE o.status = 'pending' AND o.last_rejection_code = 'staged-raise-held'
+GROUP BY o.connection_id, a.absorb_from, s.new_orders_read, s.new_orders_due_at
+ORDER BY listings DESC;
+```
+
+1. `automatic_sales_on` is false: the seller has to turn on automatic sales. The
+   sync page tells them. Don't turn it on for them.
+2. `orders_read` is false: the extension has not finished reading the orders
+   waiting to ship, or has not read them again for a while. It must be open,
+   signed in to TCGplayer and up to date. An older extension that can't list only
+   those orders holds raises until it is updated.
+3. Both are true: a sale is not recorded yet, or the details of an order are
+   still to be read. The seller finds the order under automatic sales. The hold
+   covers the listings of that sale's SKUs only, unless a line names no SKU.
+
+Don't edit these rows. To send a raise at once, the seller can prepare a file and
+upload it themselves: that path is not held.
 ### Degraded Manual Mode
 
 When the connector is absent or is paired but failing, Channel Health
@@ -571,7 +618,8 @@ Limits:
 - A list can be used for one hour. A card that sells on eBay inside that hour can still be added.
   The next listing check shows it as gone.
 - A certificate that an item in stock already has is refused, however that item was added. An item from
-  an imported file has no certificate number, so it is never recognised.
+  a file imported before the import kept certificate numbers has none, so it is never recognised. The
+  same goes for a row whose grader was not the grading company of the item's options.
 - A graded card that was sold here is offered again when its eBay listing is still there. The listing it
   was first added from adds nothing: the page says the card is an item with none in stock and links to
   it, so the seller can raise that item's quantity instead.
@@ -620,6 +668,84 @@ With both switches off, sellers no longer see the page and nothing new is added.
 already added stay: a seller removes a wrong one like any other item. A warning named
 `a card from an eBay listing was not added to inventory` gives the connection, the eBay listing and
 the kind of error. That listing waits, and the seller can go on with it.
+
+### Photos from a seller's eBay listings
+
+`EBAY_LISTING_PHOTOS_ENABLED` lets sellers bring the photos of their own eBay listings into the drafts of the
+graded cards they added from eBay. Staging and production set it to `"true"`; previews don't. The cards come from
+`EBAY_LISTING_STOCK_ENABLED`, so that one must be on too. Staging has it off, so nobody there has a card to get
+photos for: staging shows only that the API and the worker run with the switch on. The trial below is for
+production. The API and the worker each have their own:
+
+- The API's switch shows sellers the page and takes their requests.
+- The worker's switch lets the `channels.ebay-listing-photos` job read the listings and store the photos. With
+  it off, a request waits.
+
+Turn it on only once the release that brings it runs everywhere, on every API and worker. One release can turn on
+both: until the worker restarts, a request waits.
+
+To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
+`productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run
+`node scripts/render-platform-helm-values.mjs`, update the script tests that pin the switch, and release. Each list
+serves the API and the worker, so one release turns off both. A switch takes effect when its process restarts:
+sellers no longer see the page, and no photo is read once no worker with the old value runs. A request that waits
+stays, and goes on if the switch is turned on again.
+
+A graded card can be published with two photos since that release: the front and the back of the slab. This does
+not depend on the switch. A stored Listing Evidence Policy decides instead of the built-in one, and production
+had none on 2026-12-29. Until every process runs the release, and again after a rollback, an older process still
+asks for more photos of a graded card:
+
+- It refuses to publish a listing with two photos. The seller tries again once the release is everywhere.
+- It can pause such a listing when it judges it again, for example after a stock change. Nothing is lost: once
+  the release is everywhere again, the seller opens the listing and publishes it. After a rollback that stays,
+  the listing needs the photos the older rule asks for.
+
+A policy version made with the admin form holds only what was typed there. One for graded cards without the
+grading companies' certificate formats stops checking those numbers.
+
+Nothing here changes eBay and nothing publishes by itself. The seller ticks a box while adding cards, or asks
+later on **Photos from eBay** for one card or up to 25. The job reads those listings in one request, fetches each
+photo from eBay's own picture servers and stores it like an upload, with the same checks. Buyers never load a
+photo from eBay. The seller then says which photo shows the front and which the back.
+
+Limits:
+
+- Only cards added from an eBay listing in the last 90 days can get photos this way.
+- The listing must still be active on eBay. Photos eBay does not store itself are left out.
+- A photo that is gone, too large or damaged is named and left out; the others come in. So are photos that no
+  longer fit in the draft.
+- Asking again adds no photo twice. One the seller removed from the draft comes back when they ask again.
+- A draft that is not there yet, or eBay not answering, is tried again after 1, 5 and 20 minutes. Then the page
+  says why, and the seller can ask again.
+- A seller's listings are read for this at most 20 times in 24 hours. These reads do not use up the seller's own
+  listing checks, but count toward the daily limit for all sellers together. Fetching photos counts toward
+  neither.
+- eBay keeps each photo in several sizes and does not document their names. The job asks for the largest one it
+  knows, then for the address eBay gave.
+
+#### The trial on one card's photos
+
+It has never run against eBay. With one seller who agreed to it:
+
+1. On the page that adds graded cards, open **Get photos from eBay**.
+2. Press **Get photos from eBay** for one card. Within a few minutes the page must show the listing's photos in
+   the order eBay has them, up to what the draft can hold.
+3. Open a photo in full. It must be as large and sharp as on eBay. If it is small, the size names above changed:
+   stop and report the picture's width, not its address.
+4. Ask for the same card's photos again. No photo may be added twice.
+5. Choose the front and the back, tick the card and save. Open the draft: it must be ready to publish with two
+   photos, and must not have published itself.
+6. Compare the listing on eBay. Nothing may have changed.
+
+Write the result on
+[#14635 [channels] Bring a seller's own eBay photos into the drafts of their graded cards](https://github.com/chase-sets/chase-sets/issues/14635)
+without the seller's data or photos.
+
+Two warnings name the connection and the kind of error, never an address:
+`the photos of a seller's eBay listings could not be read` for the listings, and
+`the photos of an eBay listing were not brought in` for one card. With the switches off, photos already in a
+draft stay there. A seller removes a wrong one like any other photo.
 
 ### Changes sellers make on eBay itself
 

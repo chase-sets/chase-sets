@@ -21,6 +21,9 @@ export type OrderingReservationRequestPayload = Readonly<{
  */
 export type OrderingOrderLineSnapshotPayload = Readonly<{
   lineId: string;
+  /** The Listing and stock item the line sells from, so their owners can account for the units. */
+  listingId?: string | null;
+  inventoryItemId?: string | null;
   catalogItemId: string;
   productId: string;
   selectedOptions: readonly Readonly<{ dimensionId: string; optionId: string }>[];

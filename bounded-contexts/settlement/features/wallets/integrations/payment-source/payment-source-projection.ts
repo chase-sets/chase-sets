@@ -17,6 +17,7 @@ import {
   centsToMoneyAmount,
   moneyToCents,
   roundRational,
+  sumMoneyAmounts,
 } from "@chase-sets/primitives/money";
 import type { WalletServices } from "../../api/runtime";
 import { balanceCreditHoldId } from "../../api/balance-credit-resolver";
@@ -745,7 +746,8 @@ async function recordRefundCausationAllocation(
 /**
  * Allocation-aware settlement of a completed refund (ADR 0022). Instead of
  * unconditionally debiting the seller, Settlement follows the authorized
- * `LiabilityAllocation`: it posts the exact seller-funded portion to the seller ledger,
+ * `LiabilityAllocation`: it posts the seller-funded portion to the seller ledger, up to what a
+ * cancellation refunding the same amount would take from the seller,
  * consumes the platform-funded portion from the reserved ProtectionCoverage exactly
  * once, and fails closed into an observable repair queue for any mismatch. A refund with
  * no authorized allocation preserves the legacy seller-funded proration.
@@ -856,14 +858,25 @@ async function reconcileRefundLiability(
     return;
   }
 
-  const weights = data.sellerPayouts.map((payout) => ({
-    orderId: payout.orderId,
-    sellerAccountId: payout.sellerAccountId,
-    weightAmount: payout.sellerPayoutAmount,
-  }));
-  const debitAmounts = distributeSellerFundedPortion(decision.sellerDebitAmount, weights);
-  const distributedCents = debitAmounts.reduce((sum, amount) => sum + moneyToCents(amount), 0n);
-  if (distributedCents !== moneyToCents(decision.sellerDebitAmount)) {
+  // A refund never costs a seller more than a cancellation that refunds the same amount: the sales fee, tax and
+  // checkout fee in it were never the seller's. The rest of the seller-funded portion stays with the platform.
+  const refundedOrderIds = data.orderRefundAmounts?.length
+    ? new Set(data.orderRefundAmounts.map((entry) => entry.orderId))
+    : null;
+  const hasSellerExposure = data.sellerPayouts.some(
+    (payout) => (refundedOrderIds?.has(payout.orderId) ?? true) && compareMoney(payout.sellerPayoutAmount, "0.00") > 0,
+  );
+  const sellerLimits = allocateSellerRefundDebitAmounts(data);
+  const sellerLimit = sumMoneyAmounts(sellerLimits);
+  const debitAmounts = distributeSellerFundedPortion(
+    compareMoney(decision.sellerDebitAmount, sellerLimit) < 0 ? decision.sellerDebitAmount : sellerLimit,
+    data.sellerPayouts.map((payout, index) => ({
+      orderId: payout.orderId,
+      sellerAccountId: payout.sellerAccountId,
+      weightAmount: sellerLimits[index] ?? "0.00",
+    })),
+  );
+  if (compareMoney(decision.sellerDebitAmount, "0.00") > 0 && !hasSellerExposure) {
     // A positive seller-funded portion with no seller exposure to land on: fail closed.
     await recordQuarantinedRefundLiability(db, {
       ...base,
@@ -932,6 +945,13 @@ function shouldReleaseDisputeHold(
   return eventType.includes("closed") && (providerStatus === "won" || providerStatus === "warning_closed");
 }
 
+/**
+ * An inquiry is a bank's question before a dispute. The processor withdraws nothing for it, so neither does the
+ * seller's wallet. It either closes or becomes a real dispute under the same id.
+ */
+const isDisputeInquiry = (disputeMessage: string | null) =>
+  disputeMessage?.trim().toLowerCase().startsWith("warning_") ?? false;
+
 async function postSellerDisputeLedgerEntries(
   wallets: WalletServices | undefined,
   data: Readonly<{
@@ -959,11 +979,22 @@ async function postSellerDisputeLedgerEntries(
   };
   const releaseHold = shouldReleaseDisputeHold(data.disputeLifecycleState, data.disputeStatus, data.disputeMessage);
 
+  const isInquiry = isDisputeInquiry(data.disputeMessage);
+  if (isInquiry && !releaseHold) {
+    return;
+  }
+
   const holdAmounts = allocateRefundDebitAmounts(data.disputeAmount, data.paymentAmount, data.sellerPayouts);
   const disputeId = ledgerIdPart(data.providerDisputeId ?? data.paymentId);
 
   for (const [index, payout] of data.sellerPayouts.entries()) {
-    const holdAmount = holdAmounts[index] ?? "0.00";
+    const debitEntryId = `led_chargeback_${disputeId}_${ledgerIdPart(payout.orderId)}` as LedgerEntryId;
+    // Earlier releases debited an inquiry too. Its close gives back what the wallet's own events say was taken.
+    const holdAmount = isInquiry
+      ? ((await wallets.loadWalletState(payout.sellerAccountId as AccountId)).entries.find(
+          (entry) => entry.ledgerEntryId === debitEntryId,
+        )?.amount ?? "0.00")
+      : (holdAmounts[index] ?? "0.00");
     if (compareMoney(holdAmount, "0.00") <= 0) {
       continue;
     }
@@ -982,7 +1013,7 @@ async function postSellerDisputeLedgerEntries(
       wallets,
       {
         ...baseEntry,
-        ledgerEntryId: `led_chargeback_${disputeId}_${ledgerIdPart(payout.orderId)}` as LedgerEntryId,
+        ledgerEntryId: debitEntryId,
         kind: "adjustment",
         direction: "debit",
         description: `Chargeback clawback for payment ${data.paymentId}`,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::listing::{Listing, Status};
+use crate::listing::{Listing, SOLD, Status};
 use crate::policy::{Digits, Document, Facts, Policy, Snapshot};
 use serde_json::json;
 
@@ -365,6 +365,29 @@ fn only_a_native_listing_a_shortage_paused_recovers() {
 }
 
 #[test]
+fn a_sold_out_listing_is_not_one_a_shortage_paused() {
+    let sold = |more: Value| event("paused", with(json!({ "reason": SOLD }), more));
+    let waiting = listed(
+        json!({}),
+        vec![sold(json!({ "reasonBeforeSold": "seller" }))],
+    );
+    assert_eq!((waiting.status, waiting.cap), (Status::Paused, 2));
+    assert!(waiting.sold_out() && !waiting.recovers());
+    assert!(waiting.waits_for("seller") && !waiting.waits_for("channel-inbound-dark"));
+    let alone = listed(json!({}), vec![sold(json!({}))]);
+    assert!(alone.sold_out() && !alone.recovers() && !alone.waits_for("seller"));
+
+    // Units it offers again wait for stock like those of any other.
+    let restocked = listed(json!({}), vec![sold(json!({})), short(json!({}))]);
+    assert!(!restocked.sold_out() && restocked.recovers());
+    for ends in ["published", "withdrawn"] {
+        let first = sold(json!({ "reasonBeforeSold": "seller" }));
+        let ended = listed(json!({}), vec![first, event(ends, json!({}))]);
+        assert!(!ended.sold_out() && !ended.waits_for("seller"));
+    }
+}
+
+#[test]
 fn a_listing_says_once_what_it_waits_for() {
     let blocked = |block: Value| {
         let paused = short(json!({ "inventoryCapacityRecoveryBlock": block }));
@@ -568,13 +591,13 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
         .iter()
         .map(|slot| slot.slot_id.as_str())
         .collect();
-    assert_eq!(slots, ["back", "front", "slab"]);
+    assert_eq!(slots, ["back", "front"]);
     let stored = &snapshot.stored;
     assert_eq!(stored["policyId"], "pol_1");
     assert_eq!(stored["policyVersion"], 3);
     assert_eq!(stored["policyHash"], launch::HASH);
     assert_eq!(stored["evaluatedAt"], AT);
-    assert_eq!(stored["requirements"]["minimumPhotoCount"], 3);
+    assert_eq!(stored["requirements"]["minimumPhotoCount"], 2);
     assert_eq!(
         stored["requirements"]["sellerTrustRequirements"],
         json!([{

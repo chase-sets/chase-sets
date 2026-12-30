@@ -177,11 +177,12 @@ export const contextManifest = {
       ...providerScopeMapping.mcpTools,
       ...scopeSyncBatches.mcpTools,
       ...sourceObservations.mcpTools,
-      // The existing tail is ordered by tool name across these four slices.
+      // The existing tail is ordered by tool name across these five slices.
       ...[
         ...catalogItems.mcpTools,
         ...fields.mcpTools,
         ...productContents.mcpTools,
+        ...productMeasures.mcpTools,
         ...referenceData.mcpReadTools,
       ].sort((left, right) => left.name.localeCompare(right.name, "en")),
     ],
@@ -304,6 +305,7 @@ export const contextManifest = {
         "dimensions",
         "display-templates",
         "fields",
+        "operator-session",
         "product-contents",
         "product-measures",
         "provider-scope-discovery",
@@ -342,6 +344,7 @@ export const contextManifest = {
         "display-templates",
         "fields",
         "product-contents",
+        "product-measures",
         "reference-data",
         "source-observations",
       ],
@@ -444,6 +447,7 @@ export const contextManifest = {
     },
     ...catalogItems.mutationConsistencyInventory,
     ...productContents.mutationConsistencyInventory,
+    ...productMeasures.mutationConsistencyInventory,
     ...sourceObservations.mutationConsistencyInventory,
     ...aliasEquivalence.mutationConsistencyInventory,
     ...attentionQueue.mutationConsistencyInventory,

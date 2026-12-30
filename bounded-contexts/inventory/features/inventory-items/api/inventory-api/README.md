@@ -1,8 +1,11 @@
 # Inventory API
 
 Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
-of where it is kept and two of how much there is, under `/api/inventory`, for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
+that put a new item in stock, two of where stock is kept, four of how much there is or is free, one of
+where it may be sold, two of what becomes of what came back, three of what a channel's listings are and
+two of a seller's own record, under `/api/inventory`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). One more route is a
+`POST` and changes nothing: which items a seller's own SKUs stand for. The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
 same tables, so requests may be split between them, and either answers a change the other made. Nothing
 here sends a file or asks for work.
@@ -10,36 +13,48 @@ here sends a file or asks for work.
 | Route | Handler |
 | --- | --- |
 | `GET /items` | `items.rs` |
+| `POST /items` | `new_items.rs`, `receipt_cost.rs`, `acquired.rs` |
+| `POST /items/listing-stock/ensure` | `listing_stock.rs`, `new_items.rs` |
 | `GET /items/{id}` | `items.rs`, `receipts.rs` |
 | `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
 | `POST /items/{id}/offline-sales` | `offline_sales.rs` |
+| `POST /items/{id}/holds` | `holds.rs` |
+| `POST /holds/{id}/release` | `holds.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
+| `PUT /items/{itemId}/channel-stock-allocation` | `allocations.rs` |
 | `GET /catalog-items/{id}` | `cards.rs` |
 | `GET /stock-intake/cards` | `cards.rs` |
 | `GET /storage-locations` | `locations.rs` |
 | `POST /storage-locations` | `location_changes.rs` |
 | `PATCH /storage-locations/{id}` | `location_changes.rs` |
 | `GET /restock-decisions` | `restock.rs` |
+| `POST /restock-decisions/{id}/decision` | `returned.rs` |
 | `GET /recovered-items` | `recovered.rs` |
 | `GET /recovered-items/metrics` | `recovered.rs` |
 | `GET /recovered-items/{id}` | `recovered.rs` |
+| `POST /recovered-items/{id}/actions` | `recovered_changes.rs` |
 | `GET /mutation-attempts/{id}` | `attempts.rs` |
 | `GET /import-batches` | `imports.rs` |
 | `GET /import-batches/sources` | `imports.rs` |
 | `GET /import-batches/{id}` | `imports.rs` |
 | `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `POST /import-batches/account-sku-mappings/resolve-inventory-items` | `seller_skus.rs` |
 | `GET /switching-tools` | `switching.rs`, `comparison.rs` |
+| `POST /switching-tools` | `switching_changes.rs`, `ledger.rs` |
+| `POST /switching-tools/activate` | `switching_changes.rs` |
 | `GET /channel-skus` | `channel_skus.rs` |
-| `GET /channel-skus/items` | `channel_skus.rs` |
+| `GET /channel-skus/items` | `channel_skus.rs`, `review_looks.rs` |
+| `POST /channel-skus/tcgplayer/form` | `channel_sku_changes.rs`, `review_looks.rs` |
+| `POST /channel-skus/tcgplayer/{skuId}/answer` | `channel_sku_changes.rs` |
+| `POST /channel-skus/tcgplayer/{skuId}/ignore` | `channel_sku_changes.rs` |
 | `GET /turnaround` | `turnaround.rs` |
 
 The host relays the rest:
 
 1. Every other change. A test names each of them, and fails when a route is neither here nor there.
-2. `GET /channel-skus/items?group=awaiting-form`: it keeps what its reader was shown.
-3. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
+2. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
    `GET /switching-tools/template.csv`.
-4. The stream `GET /import-batches/jobs/{jobId}/events`.
+3. The stream `GET /import-batches/jobs/{jobId}/events`.
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
@@ -47,9 +62,10 @@ them. A test compares both with the TypeScript text they follow.
 
 ## Who may do what
 
-1. A read needs `inventory.view`, and a change `inventory.manage`. What came back needs `recovered-inventory.view`, and its evidence,
-   its history and what it was worth also need `recovered-inventory.evidence`. Without that the item is
-   told and those parts are empty.
+1. A read needs `inventory.view`, and a change `inventory.manage`. What came back to the facility needs
+   `recovered-inventory.view`, and an action on it `recovered-inventory.manage`. Its evidence, its
+   history and what it was worth also need `recovered-inventory.evidence`. Without that the item is told
+   and those parts are empty.
 2. The result of a change is told to whoever has `inventory.view`, `orders.manage` or
    `guest-checkout.manage`, and only to the user and the account that asked for the change. Anything
    else is one 404, which never says why, and the answer is never stored.
@@ -59,7 +75,8 @@ them. A test compares both with the TypeScript text they follow.
 4. Work on a file is told only to the user, the account and the tenant that asked for it, and to nobody
    where it does not say who did.
 5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
-   shared with every channel.
+   shared with every channel. Stock is set aside and shared for the seller's own items only: any other
+   is 400 "Inventory item not found.".
 
 ## How a change is made
 
@@ -79,13 +96,32 @@ them. A test compares both with the TypeScript text they follow.
    can be sent again.
 7. Where the answer to the commit is lost it is 500, and the same attempt says what became of it.
 
+## How an item comes into stock
+
+1. `POST /items` puts copies of one card in one of the seller's places. The card has to be active and the
+   place not put away. `selection.rs` works out which product the options make, and for a graded card its
+   company and grade: the seller adds the number of the certificate, or says that there is none.
+2. A certificate is of one item in stock. The claim of `certificates.rs`, in the same transaction, refuses
+   one that another item has: that item's own events decide, as the stock list may be behind them.
+3. What was paid is told as an amount for each copy, as a receipt cost, or as both. The amount is then what
+   the dearest copy cost.
+4. `POST /items/listing-stock/ensure` sees to it that a listing has as much free stock as it wants to sell.
+   Such stock is in a place of its own, "Listing stock", which is made with the listing's address when the
+   seller has none. The id of the item is made of the seller, the product, the graded card and the place,
+   so the same product is the same item. The space around the evidence of a card does not count, and an item
+   that is named after evidence with space is found by the same evidence. What is missing is added to the
+   item, and nothing is ever taken away.
+5. The place, its item and what is added have receipts of their own, below that of the whole, and all of it
+   is one transaction. The row of that place has the address as it was written, until the worker writes it
+   from the event, without the space around its parts.
+
 ## How stock changes
 
 1. `POST /items/{id}/adjustments` adds stock, takes it away, or corrects what a lot of it cost. What
    there is and what is kept of it is read from the events of the item and of its holds (`stock.rs`),
    by the rules the native order reservations go by. A history that does not hold together is refused.
-2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`). An owner, a
-   manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
+2. Less than was asked for is taken away where orders need the rest (`reductions.rs`, `collisions.rs`).
+   An owner, a manager or a platform administrator may let a sale outside Chase Sets win instead: the newest orders
    give way, each hold and its reservation in the same transaction, and each release has a receipt below
    that of the change. What a seller or a checkout set aside never gives way.
 3. A price or an offer of Marketplace's may rest on the stock. Before it changes, its place in the
@@ -111,6 +147,73 @@ them. A test compares both with the TypeScript text they follow.
 4. Nothing is committed more than 60 seconds after the sale arrived. What the seller is told about
    entering a sale anew rests on that limit.
 5. The log says why a sale could not be confirmed, and nothing of the sale.
+
+## How stock is set aside and shared
+
+1. `POST /items/{id}/holds` sets some of what is free aside, for a reason, and `POST /holds/{id}/release`
+   lets it go again. Only what was set aside by hand can be released: what an order or a checkout holds
+   ends on its own. Both have a receipt, and close the stock first, as above.
+2. A new hold is told in the item's events too. Whoever takes of the item at the same time finds it
+   changed, and a hold is then tried twice more on what is free.
+3. `PUT /items/{itemId}/channel-stock-allocation` says how many of an item each channel may sell. It has no
+   receipt: its caller names the revision it replaces, and is told which one stands where that is
+   another. So the same choice sent again is 409, and changes nothing. It is the same 409 where a decision
+   on the stock is still open or another change took too long: then the two revisions are one, and the choice
+   can be sent again. Its answer names no event. What names another account before the seller's own first
+   choice is passed over, though it counts in the revision.
+4. The event of a choice happened at the time it names itself, to the millisecond. A stored one that does
+   not is no choice, and the item's choices are then refused with the number of that event.
+
+## What becomes of what came back
+
+1. `POST /restock-decisions/{id}/decision` puts what came back from an order in stock again, or writes it
+   off. It names the version it was made of, and is made once. What goes back in stock and the decision
+   are one transaction, each with a receipt. Stock goes by the rules above, a graded card's included.
+2. The decision and the item are read from their events. Where either does not hold together, or some of
+   the same order was put back in the item's stock before, nothing is decided.
+3. `POST /recovered-items/{id}/actions` tells what an operator found out about a card at the facility, or
+   decides what becomes of it: what it is, its condition, whether it is authentic, who owns it, where it
+   goes and what that brought in or cost. Every action names its evidence, and
+   `domain/recovered-item.ts` says which may follow which.
+4. Such an action has no receipt, so the same one again is told again. Only an amount has an id of its
+   own: the same id with the same terms changes nothing. Of two actions made at once, one is 409
+   `conflict` and can be sent again.
+
+## What a channel's listings are
+
+1. `GET /channel-skus/items?group=awaiting-form` keeps what its reader was shown, for an hour: each
+   listing with its revision. The pages of one look belong together, and the last says that all was seen
+   (`review_looks.rs`).
+2. `POST /channel-skus/tcgplayer/form` says of all listings at once that they are raw, or takes that back.
+   Where some were marked as graded, the seller must have seen every listing that waits, in one look at
+   this statement: otherwise it is 409 `channel_sku_unseen`. A listing that changed after it was shown
+   is asked about instead.
+3. `POST /channel-skus/tcgplayer/{skuId}/answer` chooses one of the options its question names. Which
+   product that makes it is worked out by the rules of the
+   [native rematch](../../../channel-sku-links/api/channel-sku-rematch-runner/README.md), from the facts
+   the connector read. `POST /channel-skus/tcgplayer/{skuId}/ignore` sets a listing aside, or takes it
+   back.
+4. None of the three has a receipt. Each names the revision it answers, so the same one again is 409
+   `channel_sku_refused` and changes nothing. That is also the answer where another change took more
+   than 5 seconds.
+5. An answer holds the seller's statement and then the card until it is written, in the order the worker
+   holds them. So nothing it rests on changes under it.
+
+## How a seller's own record is taken in
+
+1. `POST /switching-tools` takes a record of the seller's stock as a CSV file of at most 8 MiB. It is
+   either in the format of `template.csv`, in up to 100 parts of up to 1,000 rows and 1 MiB each, or
+   another marketplace's export as it is, of up to 50,000 rows. `ledger.rs` reads both. A file that is
+   refused stores nothing, and the first row that is wrong is named with its reason.
+2. The parts of a record arrive in their order. The same part again is told the same receipt, by the same
+   `Inventory-Mutation-Attempt` or by another. A row is told apart from an older one by the digest of its
+   JSON, so `ledger.rs` writes the same bytes as `domain/ledger.ts`.
+3. An account has eight records at most. A new one takes the place of the oldest that was completed.
+4. `POST /switching-tools/activate` begins to sell from the stock here. It names the latest record, which is
+   complete, a day old at most and agrees with the stock, and says that the old system has stopped. What is
+   sold elsewhere stays held until a later look at the channel agrees too, which the TypeScript worker
+   checks.
+5. Neither changes any stock. Each is one transaction, and those of one account wait for each other.
 
 ## Database access
 
@@ -143,8 +246,16 @@ For its changes it also needs:
    `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE` on
    `event_store_events_global_position_seq`.
 2. `SELECT`, `INSERT` and `UPDATE` on `inventory_certificate_holders`,
-   `inventory_item_adjustment_idempotency` and `event_owner_stream_invalidations`, and `SELECT` and `UPDATE` on `event_owner_stream_reservations`.
-3. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
+   `inventory_item_adjustment_idempotency` and `event_owner_stream_invalidations`, and `SELECT` and
+   `UPDATE` on `event_owner_stream_reservations`.
+3. `INSERT` on `inventory_channel_sku_form_assertions`, and `UPDATE` on it, on
+   `inventory_channel_sku_links` and on `inventory_catalog_items`, which it locks and never changes.
+   `SELECT`, `INSERT` and `UPDATE` on `inventory_channel_sku_fences`, and these with `DELETE` on
+   `inventory_channel_sku_review_looks`.
+4. `SELECT`, `INSERT` and `UPDATE` on `inventory_switch_runs`, `inventory_switch_attempts`,
+   `inventory_switch_revisions` and `inventory_switch_cutover_baselines`, `SELECT` and `INSERT` on
+   `inventory_switch_parts` and `inventory_switch_members`, and `DELETE` on `inventory_switch_runs`.
+5. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
 ## What it refuses and what it keeps
@@ -178,13 +289,25 @@ For its changes it also needs:
 11. A change that waited 5 seconds for an event stream is told that another was first. The TypeScript
     says that it took too long. Both are 409 `conflict`.
 12. A body with half a character, a number no double holds or more than 128 levels of nesting is 400
-    here, and so is a sale in a body that is no JSON. A place with more than 10,000 events is 500 here.
+    here, and so is a sale in a body that is no JSON. A place or a card at the facility with more than
+    10,000 events is 500 here.
 13. A change of stock needs a reason, which `return-restocked` is not: only a restock decision makes such
     a change. An item has 2,147,483,647 at most, and no more is taken away or sold at once. Anything else
     is 400 `validation_failed`. Events that were stored with a blank reason are still read.
 14. A change of stock that waited 5 seconds for another one is always 409 `conflict` here.
-15. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
+15. A choice of channels in a body that is no JSON is 400 here.
+16. A sale whose key was taken and never ended is 503 `offline_sale_unconfirmed` here. The TypeScript looks
     for its event first. No sale leaves such a key: it is taken and ended in one transaction.
+17. An answer about a listing holds what it rests on while it works the product out. The TypeScript reads
+    first, and tries up to three times where something changed. A listing whose stored facts cannot be read
+    is 500 here, and a revision that is no whole number is 409 `channel_sku_refused`: no listing has one.
+18. Selling begins with the id of a record and an ISO time. Any other id is 409 `run-incomplete` here, any
+    other time 409 `old-writer-not-stopped`, and a body that is `null` 400 `invalid-cutover`.
+19. A `null` body asks for no SKUs here, and a SKU with a zero character in it is told as `missing`.
+20. A new item whose cost is no amount is 400 `validation_failed` here.
+21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
+    again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
+    field that has no text is 400 "Request failed." here.
 
 ## Proof
 

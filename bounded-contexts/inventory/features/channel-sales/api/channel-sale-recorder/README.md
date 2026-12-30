@@ -9,6 +9,12 @@ A sale has a key: the provider, the seller's connection and the order line. One 
 is one sale. `record` answers with the committed sale, by this command or by the
 same one before, or says that the key is another sale's.
 
+A command can say which listing the channel sold it from. The change of the item's
+stock then names the listing, the sale and when it was sold, so that Marketplace can
+take the units off that listing. The listing is no part of the sale: a retry that
+names another one, or none, is the same sale. It is kept beside the command in the
+pending evidence, where the first one given stays.
+
 The caller gives the command and nothing else. Every event is written for the
 command's account, in the tenant Inventory keeps its items in (`tnt_identity`), by
 `usr_channels_worker`.

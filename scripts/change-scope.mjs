@@ -276,7 +276,6 @@ const imageAssetPatterns = [
   // Not in the image, but it checks one: a change to it must run against a real image before a release uses it.
   /^scripts\/platform-image-boot-smoke\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
-  /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
 const rootRuntimePatterns = [
   /^package\.json$/,
@@ -391,7 +390,9 @@ function isDocsOnlyFile(filePath) {
   return matchesAny(filePath, docsOnlyPatterns);
 }
 
-function isTestOnlyOrDocumentationFile(filePath) {
+// production-recovery-mode.mjs uses this too: a production release takes no database restore point for these files.
+// Match only files that never run in production.
+export function isTestOnlyOrDocumentationFile(filePath) {
   return (
     /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(filePath) ||
     /(?:^|\/)(?:__tests__|tests|test-support)\//.test(filePath) ||

@@ -2110,12 +2110,13 @@ describe("the printing of items that share a title and a subtitle", () => {
   const LONG_PRINTING = "Premium Parallel Set - Master Ball";
   const cardVariant = (valueLabel: string) => ({ fieldId: fields.cardVariant, label: "Card Variant", valueLabel });
   const rarity = { fieldId: fields.rarity, label: "Rarity", valueLabel: "Common" };
+  const form = { fieldId: fields.sealedProductForm, label: "Sealed Product Form", valueLabel: "booster-pack" };
   const PRINTED = [
     ["printed_a", blueprints.pokemonCardSingle, [rarity, cardVariant("Standard Set")], "Standard Set"],
     ["printed_b", blueprints.pokemonCardSingle, [cardVariant(LONG_PRINTING), rarity], LONG_PRINTING],
     ["printed_c", blueprints.magicCardPrint, [cardVariant(" Nonfoil ")], "Nonfoil"],
-    ["printed_d", blueprints.pokemonSealedProduct, [cardVariant("booster-pack")], null],
-    ["printed_e", null, [cardVariant("sealed-product")], null],
+    ["printed_d", blueprints.pokemonSealedProduct, [form], null],
+    ["printed_e", "bpr_another_game_card", [cardVariant("Cold Foil")], "Cold Foil"],
     ["printed_f", blueprints.pokemonCardSingle, [rarity], null],
     ["printed_g", blueprints.lorcanaCardPrint, [cardVariant("  ")], null],
   ] as const;

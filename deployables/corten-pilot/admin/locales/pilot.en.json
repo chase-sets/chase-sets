@@ -24,6 +24,13 @@
     "partial_amount": "Partial refund amount",
     "amount_only_partial": "Only a partial refund takes an amount. Choose Partial refund, or clear the amount. Nothing was decided."
   },
+  "support_case": {
+    "step_optional": "Optional",
+    "step_not_needed": "Not needed",
+    "offer_waiting": "Waiting for an answer",
+    "offer_accepted": "Accepted",
+    "offer_declined": "Declined"
+  },
   "support_return": {
     "title": "Returned item",
     "waiting": "The seller has until {date} to check the item. The buyer’s refund goes out after that, unless the seller reports a problem.",
@@ -32,6 +39,9 @@
     "disputed_reason": "What the seller wrote isn’t shown here yet. Ask them about it before you decide.",
     "disputed_remedy": "The seller reported a problem with the item on {date}.",
     "remedy": "The item is back. This refund goes with its remedy, so the seller’s time to check the item doesn’t send it. Follow it under Remedy lifecycle.",
+    "ran_out": "The remedy proposed for this case ran out of time, so the refund doesn’t go out by itself. Send it below.",
+    "checking": "The seller has until {date} to check the item.",
+    "checked": "The seller had until {date} to check the item.",
     "release_about": "This sends the buyer’s refund now and ends the seller’s time to report a problem. You can’t undo it.",
     "release_title": "Send the refund now",
     "release": "Release the refund",
@@ -42,6 +52,7 @@
     "arrived_hint": "Leave it empty for today. The seller’s five days to check the item start on this day, so a day more than five days ago releases the refund soon after you save.",
     "arrived_remedy_about": "This starts the seller’s time to check the item. The refund goes with its remedy, so this doesn’t send it. Follow it under Remedy lifecycle.",
     "arrived_remedy_hint": "Leave it empty for today. The seller’s five days to check the item start on this day.",
+    "arrived_ran_out_about": "This starts the seller’s time to check the item. The remedy proposed for this case ran out of time, so the refund doesn’t go out by itself. You can send it once the return is recorded.",
     "arrived_submit": "Record the return",
     "arrived": "The return is recorded. The seller’s time to check the item has started.",
     "arrived_invalid": "Enter a date, today or earlier. Nothing was recorded."
@@ -202,7 +213,19 @@
     "shipping_start": "Turn shipping on",
     "shipping_save": "Change shipping",
     "shipping_reason_needed": "Give a reason of up to 500 characters. Shipping was not changed.",
-    "shipping_changed": "Shipping for this account has already been changed. Check it below before you try again."
+    "shipping_changed": "Shipping for this account has already been changed. Check it below before you try again.",
+    "evidence_photos": "Support case photos",
+    "evidence_photos_about": "Buyers and sellers send photos with a problem. This lets the platform admins in this account open them on every support case. Each time someone opens a photo is recorded.",
+    "evidence_photos_on": "On. Platform admins in this account can open the photos on every case.",
+    "evidence_photos_off": "Off. Platform admins in this account can't open the photos on other people's cases.",
+    "evidence_photos_turn_on": "Let them open photos",
+    "evidence_photos_turn_off": "Stop access to photos",
+    "evidence_photos_recent": "You need to have signed in within the last 15 minutes.",
+    "evidence_photos_not_listed": "You aren't on the list of people who can change this. The list is part of the deployment's settings.",
+    "evidence_photos_sign_in": "Nothing was changed. You signed in more than 15 minutes ago, so sign in again and then make the change.",
+    "evidence_photos_changed": "Access to photos has already been changed. Check it below before you try again.",
+    "evidence_photos_unread": "We couldn't read whether this account can open support case photos. Reload to try again.",
+    "sign_in_again": "Sign in again"
   },
   "attention": {
     "reason_failed": "It could not be read. Reload to try again.",
@@ -266,7 +289,7 @@
   "proposed": {
     "title": "Proposed sets",
     "lead": "Sets that providers offer and the Catalog doesn't have yet. Creating a set also accepts the provider sources it came from. Cards arrive when you sync it.",
-    "facts": "Fill in a missing set code or release date if you know it. For Pokemon sets, blank ones are read from TCGdex.",
+    "facts": "Fill in a missing set code or release date if you know it. For Pokémon sets, blank ones are read from TCGdex.",
     "open": "Create sets that providers offer",
     "waiting_one": "{count} proposed set",
     "waiting_other": "{count} proposed sets",

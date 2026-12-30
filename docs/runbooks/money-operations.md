@@ -100,7 +100,7 @@ To stop new fundings in staging, do not turn the setting off once a Wallet holds
 - Marketplace blocks high-dollar listing publication for accounts without listing photo evidence and trusted seller status or established reputation. High-dollar drafts can exist, but they cannot become active buyer-visible listings until the publication policy clears.
 - Identity owns the `trusted-seller` Account Badge. Use it only after operational review. Settlement owns Payout Review Holds when Stripe, support, fulfillment, or operations finds seller-risk signals that should extend payout review clearance.
 - Payments sends non-PII marketplace risk metadata to Stripe Checkout Sessions and PaymentIntents: internal payment/order ids, buyer account id, seller account ids/count, max seller order amount, high-dollar flag, platform-held funds strategy, fulfillment-required flag, and whether client IP/user-agent were collected.
-- Checkout uses explicit fee-category selection for launch (`card`, `us_bank_account`, or platform credit) so Marketplace Checkout Fee quotes match the provider request. Card-category sessions dynamically offer card-rail methods (cards, Apple Pay, Google Pay, and Link); bank-category sessions remain `us_bank_account` only. Do not enable methods with different fee or settlement semantics without adding a matching category and quote policy first.
+- Checkout uses explicit fee-category selection for launch (`card`, `us_bank_account`, or platform credit) so Marketplace Checkout Fee quotes match the provider request. Card-category sessions dynamically offer card-rail methods (cards, Apple Pay, and Google Pay). The marketplace's payment forms turn Link off, because Stripe pre-ticks its save option and then asks for a phone number before paying. Bank-category sessions remain `us_bank_account` only. Do not enable methods with different fee or settlement semantics without adding a matching category and quote policy first.
 - In Stripe Dashboard, enable [Radar](https://docs.stripe.com/radar), [Radar rules](https://docs.stripe.com/radar/rules), and [metadata-backed Radar rules](https://docs.stripe.com/metadata) for high-dollar orders, repeated failed attempts, risky payment methods, and suspicious account/order patterns. Keep automatic 3DS enabled for card payments.
 - For Connect risk, use [Radar with Connect](https://docs.stripe.com/connect/radar) and enable [Radar for Platforms](https://docs.stripe.com/radar/radar-for-platforms) when available. Use connected-account rules and reviews to pause payouts, request identity document/selfie verification, set reserves, or reject accounts that show card-cashing, no-intent-to-fulfill, or related-account fraud patterns.
 - Stripe Radar checks external charges and can block or review payments, but it does not prove possession, carrier handoff, delivery, or buyer satisfaction. Settlement release gates remain mandatory even when Stripe reports normal payment risk.
@@ -604,11 +604,11 @@ is `false` for a full sweep. Every finding carries a `code`, `severity`
 
 | Code | Meaning | Remediation |
 | --- | --- | --- |
-| `approved-not-posted` | Approved more than 30 minutes ago but still not posted. | Resume via `POST /wallet-adjustments/:id/approve` (idempotent) or the incomplete-adjustment sweep (`listIncompleteAdjustments`). |
+| `approved-not-posted` | Approved more than 30 minutes ago but still not posted. Only an earlier release could leave this: an approval and its posting are now stored together. | Any person who may approve the adjustment finishes it with `POST /wallet-adjustments/:id/approve`; its requester can't. `listIncompleteAdjustments` lists them. |
 | `posted-without-ledger-entry` | A posted/reversed adjustment's `posted_ledger_entry_id` has no matching wallet ledger row. | Escalate immediately; investigate the posting path before any further action on this adjustment. |
 | `duplicate-ledger-linkage` | More than one adjustment references the same ledger entry. | Escalate immediately; investigate before acting on either adjustment. |
 | `unexpected-balance-delta` | The recorded before/after balance does not match the posted direction and amount. | Escalate immediately; investigate the posting path, never hand-correct the balance. |
-| `stale-pending-approval` | Requested more than 48 hours ago, still awaiting approval or rejection. | Route to a second authorized approver for approval or rejection. |
+| `stale-pending-approval` | Requested more than 48 hours ago, still awaiting approval or rejection. | Ask an authorized approver to approve or reject it. If it already has a first approval, another person has to give the second. |
 | `reversal-mismatch` | A reversed adjustment's linked reversal is missing, mismatched, or claimed by more than one adjustment. | Investigate the linkage before posting any further reversal. |
 | `notification-delivery-gap` | Reserved: not currently emitted. Settlement does not yet resolve a target account's notification email for a Wallet Adjustment (the target is never the acting operator, so there is no caller-supplied email to enqueue against, unlike a Payout request). Track customer-notice delivery as separate follow-up work; do not assume adjustments are notifying customers today. | Not applicable until that follow-up work lands. |
 
@@ -623,10 +623,9 @@ policy. Revise the limits policy through the platform policy console
 (`platform-operations` policy console admin surface) like any other policy
 document -- no deploy required, full audit history.
 
-- `haltNewActions: true` blocks new `request`, `approve` (which includes the
-  posting step via `approveAndPost`), and `reverse` decisions at the API
-  boundary and, redundantly, inside the runtime itself (defense in depth for
-  any future caller that bypasses the HTTP route). It returns
+- `haltNewActions: true` blocks new `request`, `approve` (first and last
+  approvals alike) and `reverse` decisions inside the runtime, whichever way
+  they are called. It returns
   `wallet_adjustments_halted` at `503`.
 - **Fails closed**: if the policy cannot be resolved at all (policy-runtime
   or database failure), the runtime treats that identically to an engaged
@@ -649,16 +648,22 @@ state.
 ### Limits
 
 The same `settlement.wallet-adjustment-limits` policy carries volume
-ceilings, evaluated by `evaluateWalletAdjustmentLimits` at request time (never
-re-checked at approve/post/reverse, so a since-tightened limit never blocks
-an idempotent retry of an already-recorded request):
+ceilings, evaluated by `evaluateWalletAdjustmentLimits` when an adjustment or
+a reversal is requested (never re-checked at approval, so a since-tightened
+limit never blocks an idempotent retry of an already-recorded request):
 
 - `perAdjustmentMaxAmount` -- a hard ceiling on any single Wallet Adjustment.
 - `perAccountWindowMaxAmount` / `perAccountWindowMaxCount` -- rolling
-  `windowHours`-hour ceilings on the target account's posted-adjustment
-  dollar volume and total request count.
+  `windowHours`-hour ceilings on the target account. The amount counts what was
+  posted in the window plus every request that can still be approved, however
+  old; the count is the requests made in the window.
 - `perOperatorWindowMaxAmount` / `perOperatorWindowMaxCount` -- the same two
   ceilings scoped to the requesting operator.
+
+Both are counted from the stored events, not from the adjustment page, and
+requests for one account or by one operator are counted one after the other. An
+open request therefore uses up its amount until it is approved or rejected:
+reject requests nobody will approve, or they keep the limit occupied.
 
 A violation returns `wallet_adjustment_limit_exceeded` at `429` with every
 violated limit in `error.details` (not just the first). These are server
@@ -684,34 +689,43 @@ many small adjustments to stay under a per-adjustment ceiling.
 
 ### Approval recovery
 
-- A `requested` adjustment with no decision: route to a second authorized
-  approver (`wallet-adjustments.approve`, distinct from the requester) to
-  approve or reject it. Self-approval and self-benefiting targets are blocked
-  outright by the domain decider, not just discouraged.
-- A high-value credit/debit, a negative-balance-creating debit, or a reversal
-  after the original entry's funds already moved requires elevated (second,
-  distinct) approval -- `elevationApprovedByUserId` on the approve/reverse
-  request. There is no override for the self-benefiting block.
+An approval is always given by the person who is signed in, with
+`POST /wallet-adjustments/:id/approve` from their own recently authenticated
+session. A request that names an approver in its body is refused with
+`approver_not_accepted`.
+
+- A `requested` adjustment with no decision: ask a second person who holds
+  `wallet-adjustments.approve` to approve or reject it. Requesters can't approve
+  their own adjustment, and nobody can request or approve one on the account they
+  are signed in to. There is no override.
+- A high-value credit/debit, a negative-balance-creating debit, and every
+  reversal need approvals from two people besides the requester. The first one
+  is recorded and moves no money: the adjustment stays `requested`, with
+  `approved_by` naming that person. The second person's approval posts it.
+- With too few people to give the approvals, nothing can be posted. Give another
+  person the platform administrator role; do not share a session.
 
 ### Deterministic retry
 
 Every step is idempotent by deterministic identity: the adjustment id is
 derived from `(operator, canonical request body, optional Idempotency-Key
 header)`, and the ledger-entry id is derived from the adjustment id. Retrying
-`request`, `approve` (`approveAndPost`), or `post` after a timeout or a
-`concurrency_conflict` is always safe -- it converges on the same adjustment
-and never double-posts. Prefer retrying the same command over inventing a
+`request`, `approve` or `reverse` after a timeout or a `concurrency_conflict`
+is always safe -- it converges on the same adjustment and never double-posts.
+The last approval, the ledger entry and the posting (and, for a reversal, the
+mark on the original) are stored together or not at all. Prefer retrying the same command over inventing a
 compensating one.
 
 ### Linked reversal
 
-Reversing a posted adjustment (`POST /wallet-adjustments/:id/reverse`) runs
-its own governed request -> approve -> post lifecycle for a new, linked,
-opposite-direction adjustment; it never edits or deletes the original. A
-reversal of an already-spent-or-paid-out entry is elevated by construction
-and can drive the balance negative -- confirm the elevated approver before
-calling this on a settled adjustment. A retried reversal call reuses the same
-linked reversal id and never posts a second one.
+`POST /wallet-adjustments/:id/reverse` requests a new, linked,
+opposite-direction adjustment and moves no money; it never edits or deletes the
+original. Two other people then approve that request like any elevated
+adjustment. The original stays `posted` until the second approval, which posts
+the reversal and marks the original `reversed`. A reversal can drive the
+balance negative, so both approvers should look at what was already spent or
+paid out. Asking again returns the open request and never posts a second one;
+after a rejected reversal, asking again starts a new one.
 
 ### Customer notice
 
@@ -740,9 +754,10 @@ back:
 1. Engage the kill switch first (`haltNewActions: true`) to stop new
    money-movement decisions.
 2. Leave reads, reconciliation, and reject available.
-3. Roll back the deployable; the event-sourced lifecycle and read model are
-   backward-compatible additive changes, so no data migration is required to
-   roll back application code alone.
+3. Roll back the deployable. No data migration is needed. A release that does
+   not know `settlement.wallet-adjustment.first-approval-recorded.v1` answers an
+   error for an adjustment that has its first approval and waits for its second.
+   Its money has not moved; finish or reject it once the newer release is back.
 4. Run the reconciliation report before disengaging the kill switch to
    confirm no findings were introduced during the incident.
 5. Disengage the kill switch only after the underlying issue is confirmed
@@ -843,7 +858,9 @@ Look at the last column before anything else. **Where a run settles the payout, 
 | A payout has not been sent after repeated attempts. | An hour after its request the transfer or bank payout is still not made. Runs keep trying. | The stored run's error for the payout. If Stripe answers with a saved error, wait for the key to expire. If the earlier attempt cannot be looked up, check the connected account still exists. | A run sends it. Never correct the wallet. |
 | A payout has no provider account to be sent to. / A payout has no provider account to be checked on. | The seller's payout setup names no Stripe account, and none is on record for the payout. Nothing more is sent or returned until there is an account. For "checked on", a transfer and a bank payout already exist. | Why the account is gone from payout setup. Have the seller finish payout setup again. | A run sends or checks it once there is an account. Never correct the wallet. |
 | The provider has no payout by this reference / The provider refused to report on this payout | Stripe answers 404, or 401/403, for the bank payout on the account it was sent from (or on the seller's account when none is on record). Runs keep asking. | Whether the connected account was disconnected or deleted, and the payout's state in Stripe on that account. Restore access if it was lost. If Stripe can never answer again, hand the payout to engineering. | A run, once Stripe answers: a payout reported failed is returned and credited. Never correct the wallet. |
-| A payout's transfer and provider payout name different provider accounts. | See Payouts Naming Two Accounts below. | Both accounts in Stripe. | A person, for an open payout only. Follow the steps below. |
+| A payout's transfer and provider payout name different provider accounts. | See Payouts Naming Two Accounts below. Nothing more is created. A run still reads a bank payout on record: a matching paid one completes the payout, a failed one credits nothing. | Both accounts in Stripe. | A person, for an open payout only. Follow the steps below. |
+| Stripe's payout does not match this one. | Stripe reports the bank payout on record paid or failed, but its reference, amount, currency or `payout_id` metadata is not this payout's, or Stripe did not say the amount or currency. Nothing is settled, returned or credited, and runs keep asking. | The bank payout in Stripe against the payout's net amount, and which payout its metadata names. Establish which bank payout is this payout's, and whether the seller was paid. | A person, with engineering: the reference on record has to be put right. Never correct the wallet before that, because a run settles the payout once the records agree. |
+| This payout is not what was asked of Stripe before. | The recorded request for the payout's transfer or bank payout has another payout, account, amount or currency than the payout. Nothing more is sent, returned or credited. A run still reads a bank payout on record: a matching paid one completes the payout, a failed one credits nothing. | The `platform-transfer-create` and `connected-account-payout-create` rows of the payout against its page, the transfer group `payout:<payout id>` and payouts with metadata `payout_id` in Stripe. | A person, with engineering: the record has to be put right first. Never correct the wallet before that. |
 | An earlier transfer attempt could not be confirmed. / An earlier payout attempt could not be confirmed. The rest of the reason says "is incomplete". | Stripe returned only part of the list. Nothing is sent or credited on that answer, and runs ask again. | The transfer group `payout:<payout id>`, and payouts with metadata `payout_id` on the account. If the reason stays after several runs, hand it to engineering. | A run, as soon as an answer is complete: it sends an open payout and credits a failed one. Never correct the wallet. |
 | The same two reasons, containing "more than one", "does not match" or "was returned". | Stripe holds something for this payout that a run must not guess about. Nothing is sent or credited while Stripe answers this. | The same places. Establish where the money is, and whether the seller was paid. | A person. Correct the wallet only when every transfer for the payout is confirmed returned in full and no bank payout was made. |
 | A payout that must not be sent has a transfer on record. | A payout that failed, or whose amount the wallet never took, has a transfer or a bank payout attempt on record that its failure does not explain. The wallet is not credited. | Whether the transfer and a bank payout exist in Stripe. If the bank payout was paid, the seller has the money. If one exists and is not paid yet, change nothing and hand it to engineering: it can still be paid, or fail and be credited by a run. If one failed and no transfer is on record, hand it to engineering too. | A person, only when Stripe has no bank payout. The transfer must be returned in full first. Do not credit a payout the wallet was never debited for. |
@@ -890,14 +907,14 @@ WHERE t.operation_kind = 'platform-transfer-create'
 GROUP BY p.status;
 ```
 
-Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provider_object_reference AS transfer, t.request_json->>'providerReference' AS transfer_account, o.provider_object_reference AS bank_payout, o.request_json->>'providerReference' AS payout_account` and drop `GROUP BY` to list them. Leave the ones whose status is `failed` to the runs: a run can still return the transfer and credit the wallet, so a correction would credit it twice. For each one whose status is `requested` or `in-transit`:
+Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provider_object_reference AS transfer, t.request_json->>'providerReference' AS transfer_account, o.provider_object_reference AS bank_payout, o.request_json->>'providerReference' AS payout_account` and drop `GROUP BY` to list them. Leave the ones whose status is `failed` and that have no bank payout reference to the runs: a run can still return the transfer and credit the wallet, so a correction would credit it twice. With a bank payout reference, a run returns and credits nothing: hand those to engineering, and do not correct the wallet first. For each one whose status is `requested` or `in-transit`:
 
 1. In Stripe, open the transfer and confirm which account received it and whether it was reversed.
 2. On both accounts, look for a payout with metadata `payout_id` equal to the payout.
-3. If a bank payout exists and is paid, the seller has the money: hand the payout to engineering to record it. Do not credit the wallet.
-4. If a bank payout exists and is not paid yet, change nothing and hand the payout to engineering: it can still be paid or fail.
+3. If a bank payout exists and is paid, the seller has the money. A run completes the payout when that bank payout is the one on record; otherwise hand the payout to engineering to record it. Do not credit the wallet.
+4. If a bank payout exists and is not paid yet, change nothing and hand the payout to engineering: it can still be paid or fail, and a failed one is not credited by a run.
 5. If no bank payout exists on either account, the money is in the first account's Stripe balance and the wallet is still debited. Finance decides between paying it out from that account in Stripe and reversing the transfer; only after a reversal is confirmed may the wallet be corrected.
-6. Record what was done where the team tracks payout reviews. Nothing in the app moves these open payouts by itself.
+6. Record what was done where the team tracks payout reviews. Nothing in the app sends, returns or credits these open payouts by itself.
 
 ## Duplicate Webhook
 

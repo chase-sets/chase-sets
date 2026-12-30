@@ -1,7 +1,6 @@
 //! Who pays for a completed refund: `decideRefundLiability` for a refund with a
-//! recorded authorization, and how a seller's share is split over the payment's
-//! orders. Amounts are cents.
-use crate::{Payout, Stop, largest_remainder, unsigned};
+//! recorded authorization. Amounts are cents.
+use crate::{Stop, unsigned};
 use chase_sets_projection_runner::js;
 use chase_sets_settlement_fulfillment_source_runner::wallet::amount;
 use serde_json::{Map, Value};
@@ -63,8 +62,6 @@ pub enum Decision {
         platform: i64,
         /// This refund consumed its coverage before.
         settled: bool,
-        /// What each payout gives back, once `shared`.
-        shares: Vec<i64>,
     },
     Quarantined {
         reason: &'static str,
@@ -108,7 +105,6 @@ pub fn decide(
             seller,
             platform,
             settled,
-            shares: Vec::new(),
         })
     };
     if platform == 0 {
@@ -151,39 +147,6 @@ pub fn decide(
     }
 }
 
-impl Decision {
-    /// `distributeSellerFundedPortion`: an allocated refund with the sellers' cents
-    /// split by what each payout is worth, or quarantined when no payout can take
-    /// them.
-    pub fn shared(self, payouts: &[Payout]) -> Self {
-        let Self::Allocated {
-            seller,
-            platform,
-            settled,
-            ..
-        } = self
-        else {
-            return self;
-        };
-        let weights: Vec<_> = payouts.iter().map(|payout| payout.worth).collect();
-        let shares = largest_remainder(seller, &weights);
-        if shares.iter().sum::<i64>() != seller {
-            let seller = amount(seller).unwrap_or_default();
-            return Self::Quarantined {
-                reason: "no-seller-exposure",
-                detail: format!(
-                    "Seller-funded portion {seller} has no seller exposure to post against."
-                ),
-            };
-        }
-        Self::Allocated {
-            seller,
-            platform,
-            settled,
-            shares,
-        }
-    }
-}
 /// `normalizePlatformCoverageCurrencyCode`.
 fn code(text: &str) -> Result<String, Stop> {
     let code = js::trim(text).to_lowercase();

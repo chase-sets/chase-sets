@@ -59,12 +59,17 @@ import type {
 import {
   activeListingPhotos,
   assertListingCertificationNumberForPublication,
+  assertListingQuantityLeft,
   assertListingShippingMeasure,
   assertNativeListingCommand,
   decideMarketplaceListing,
   evolveMarketplaceListing,
   initialMarketplaceListingState,
+  isListingInboundDark,
+  isListingQuantitySold,
   normalizeListingPriceCurrencyCode,
+  type ListingQuantityUse,
+  type SellListingQuantityCommand,
   type MarketplaceListingPhoto,
   type MarketplaceListingPurchaseLimits,
   type MarketplaceListingCommand,
@@ -73,17 +78,13 @@ import {
   type InventoryCapacityRecoveryBlock,
   type InventoryDraftSource,
 } from "../domain/domain";
-import type { MarketplaceListingFeeLock } from "../domain/fee-lock";
+import { splitNewestFeeLockUnits, totalFeeLockedUnits, type MarketplaceListingFeeLock } from "../domain/fee-lock";
 import { evaluateListingEvidenceReadiness } from "../domain/listing-evidence-readiness";
 import { createListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import { resolveListingEvidenceEvaluation, resolveListingEvidenceRequirements } from "./evidence-requirement-resolver";
 import { assertEvidenceCountAndBytesWithinBudget } from "../domain/evidence-governance";
 import { buildMarketplaceListingEvidenceReadiness, buildMarketplaceListingReadiness } from "./evidence-readiness";
 import { buildListingEvidenceSnapshot, type ListingEvidenceSnapshot } from "../domain/evidence-snapshot";
-import {
-  selectEvidenceGarbageCollectionTargets,
-  type EvidenceGarbageCollectionEntry,
-} from "../domain/evidence-garbage-collection";
 import { marketplaceListingGatePolicy, type MarketplaceListingGatePolicyValue } from "../domain/listing-gate-policy";
 import { marketplaceListingBulkPriceUpdatePolicy } from "../domain/bulk-price-update-policy";
 import { assertSafeAuthoredText } from "../../reviews/domain/authored-text-safeguard";
@@ -104,6 +105,7 @@ import {
 } from "../../listing-evidence-policy/domain/policy";
 import { evaluateEvidenceCoverage } from "../domain/evidence-coverage";
 import { listingPhotoStorageBaseKey } from "../domain/listing-photo-urls";
+import { createDraftPhotoServices, type DraftPhotoServices } from "./draft-photos";
 import { createListingPhotoLines, type ListingPhotoImageWork } from "./listing-photo-line";
 import { normalizeListingPhoto } from "./listing-photo-normalization";
 import { parseAcquisitionCostSnapshot, parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
@@ -183,7 +185,7 @@ const STORED_LISTING_PHOTO_MAX_PIXELS = 24_000_000;
  * snapshot with a different schema version is ignored -- load() falls back
  * to full replay, exactly as if no snapshot existed.
  */
-const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 11;
+const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 12;
 /**
  * Marketplace listings are m113's proven-hot aggregate: reprice-heavy
  * listings accumulate hundreds of `UpdateListingPrice` events, and every
@@ -192,6 +194,28 @@ const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 11;
  * while keeping write-behind amplification to 1% of appended events.
  */
 const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
+/** What gives a Listing its quantity, unless the event says a sale used some of it up. */
+const LISTING_QUANTITY_SET_EVENTS = new Set([
+  "marketplace.listing.created",
+  "marketplace.listing.quantity-cap-updated",
+]);
+
+/**
+ * The returned units a Listing on sale can take. Another Listing for the item may offer some of them already, and
+ * putting them on sale twice would pause one of the two.
+ */
+function unitsThatFit(
+  returned: readonly MarketplaceListingFeeLock[],
+  listing: MarketplaceListingState,
+  otherListings: readonly MarketplaceListingState[],
+  sellableQuantity: number,
+): readonly MarketplaceListingFeeLock[] {
+  if (listing.status !== "active" || !otherListings.some((other) => other.status === "active")) return returned;
+  const surplus = totalFeeLockedUnits(returned) - unofferedQuantity([listing, ...otherListings], sellableQuantity);
+  return surplus <= 0
+    ? returned
+    : splitNewestFeeLockUnits(returned, Math.min(surplus, totalFeeLockedUnits(returned))).remaining;
+}
 
 function createMarketplaceSystemContext(accountId: string): EventStoreContext {
   return {
@@ -204,7 +228,7 @@ function createMarketplaceSystemContext(accountId: string): EventStoreContext {
 }
 
 /** A check made before any write that says why the command cannot go ahead. */
-class ListingPreconditionError extends Error {
+export class ListingPreconditionError extends Error {
   public constructor(message: string) {
     super(message);
     this.name = "ListingPreconditionError";
@@ -491,6 +515,7 @@ type MarketplaceListingCoreServices = Readonly<{
     }>,
     context: EventStoreContext,
   ) => Promise<{ listingId: string; version: number }>;
+  draftPhotos: DraftPhotoServices;
   /** Classify an existing active evidence entry into a configured slot/view kind. */
   classifyListingPhoto: (
     params: Readonly<{
@@ -542,14 +567,6 @@ type MarketplaceListingCoreServices = Readonly<{
   previewListingEvidenceReadiness: (
     params: Readonly<{ accountId: string; inventoryItemId: string; priceAmount: string; now?: string | null }>,
   ) => Promise<import("../ui/contracts").MarketplaceListingEvidenceReadiness>;
-  /**
-   * Idempotent, observable evidence garbage collection sweep. Deletes storage
-   * objects for replaced/removed evidence past the safe delay whose source is
-   * no longer referenced by any active entry. Returns a report.
-   */
-  collectListingEvidenceGarbage: (
-    params?: Readonly<{ safeDelayHours?: number; limit?: number; now?: string }>,
-  ) => Promise<MarketplaceListingEvidenceGarbageCollectionReport>;
   previewListingTerms: (
     params: Readonly<{ accountId: string; priceAmount: string }>,
   ) => Promise<MarketplaceListingTermsPreview>;
@@ -655,6 +672,19 @@ type MarketplaceListingCoreServices = Readonly<{
   readAuthoritativeListing: (
     params: Readonly<{ listingId: string; accountId: string }>,
   ) => Promise<MarketplaceAuthoritativeListing>;
+  /**
+   * Whether a Listing is off sale for a channel whose Orders can't be seen, from its complete stream. The pause
+   * stands unbroken from `since` to `version`: Orders, and any change to a sold-out Listing, move the version
+   * without ending it. Any other change does, and `since` is null when no such pause stands.
+   */
+  readInboundDarkPause: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<Readonly<{ version: number; since: number | null; soldOut: boolean }> | null>;
+  /** Ends that pause for a sold-out Listing, which stays sold out until it has units again. */
+  endInboundDarkPause: (
+    params: Readonly<{ listingId: string; expectedVersion: number }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
   updateListingQuantityCap: (
     params: MarketplaceListingAttemptParams &
       Readonly<{
@@ -851,6 +881,15 @@ type MarketplaceListingCoreServices = Readonly<{
   raiseListingsFollowingStock: (inventoryItemId: string) => Promise<void>;
   /** The same for the item a Listing sells, after that Listing gave units back. */
   raiseListingsBesideListing: (listingId: string) => Promise<void>;
+  /**
+   * Takes the units of an Order or a channel sale off a Listing's typed quantity, once for each. A channel sale can
+   * arrive late: one made before the seller last set the quantity is not part of it.
+   */
+  sellListingQuantity: (
+    sale: Readonly<{ listingId: string; orderId: string; units: number; soldAt?: string }>,
+  ) => Promise<void>;
+  /** Puts back what `sellListingQuantity` took for this Order, once, with the fee terms the units had. */
+  returnListingQuantity: (sale: Readonly<{ listingId: string; orderId: string }>) => Promise<void>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -867,18 +906,6 @@ export type MarketplaceListingPhotoUpload = Readonly<{
   slotId?: string | null;
   viewKind?: string | null;
   capturedAt?: string | null;
-}>;
-
-const LISTING_EVIDENCE_GC_DEFAULT_LISTING_SCAN_LIMIT = 500;
-
-export type MarketplaceListingEvidenceGarbageCollectionReport = Readonly<{
-  scannedListingCount: number;
-  deletedAssetKeyCount: number;
-  collectedPhotoIds: readonly string[];
-  retainedReferencedPhotoIds: readonly string[];
-  deferredPhotoIds: readonly string[];
-  /** True when object storage exposed a delete operation; false = candidates reported but not physically deleted. */
-  storageDeletionPerformed: boolean;
 }>;
 
 type AnonymousListingDraftIntentRow = Readonly<{
@@ -1208,7 +1235,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       | Readonly<{
           type: "ReconcileInventoryCapacity";
           intent: "pause" | "recover" | "follow-stock";
-        }>,
+        }>
+      | Readonly<{ type: "ReturnSoldQuantity"; orderId: string }>,
     context: EventStoreContext,
     stamp: ListingAttempt | null = null,
     expectedListingVersion?: number,
@@ -1276,14 +1304,52 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             return listing.version;
           listingEvents = await inventoryCapacityRecoveryEvents(listing.state);
         }
+      } else if (command.type === "SellListingQuantity" || command.type === "ReturnSoldQuantity") {
+        // The append below expects the version just loaded, so a use recorded meanwhile conflicts and is seen here.
+        const uses = await readListingQuantityUses(listingStreamId, command.orderId);
+        if (command.type === "SellListingQuantity") {
+          const soldBeforeSet = command.soldAt && uses.setAt && Date.parse(command.soldAt) < Date.parse(uses.setAt);
+          if (uses.sold || soldBeforeSet) return listing.version;
+          listingEvents = decideMarketplaceListing(listing.state, command);
+        } else {
+          const sold = uses.sold?.feeLocks ?? [];
+          const { priceAmount } = listing.state;
+          if (uses.returned || sold.length === 0 || !priceAmount) return listing.version;
+          listingEvents = decideMarketplaceListing(listing.state, {
+            type: "ReturnListingQuantity",
+            orderId: command.orderId,
+            feeLocks: unitsThatFit(
+              sold.map((lock) => requoteMarketplaceListingFeeLock(lock, priceAmount)),
+              listing.state,
+              otherStates,
+              supply.available_quantity,
+            ),
+          });
+        }
       } else {
         listingEvents = decideMarketplaceListing(listing.state, command);
       }
       if (listingEvents.length === 0) return listing.version;
-      const nextListing = applyEvents(listing.state, evolveMarketplaceListing, listingEvents);
-      // A shortage pause may need several serialized commands before the total fits. A draft that follows stock
-      // goes on sale with whatever is left of it.
-      if (command.type !== "ReconcileInventoryCapacity" || nextListing.status === "active")
+      let nextListing = applyEvents(listing.state, evolveMarketplaceListing, listingEvents);
+      const soldOut = isListingQuantitySold(listing.state);
+      if (soldOut && nextListing.pauseReason === "inventory-capacity") {
+        // It offers units again and nothing else kept it off sale. A new quantity must be in stock; returned
+        // units that don't fit wait like any other shortage.
+        const onSale = [{ ...nextListing, status: "active" }, ...otherStates];
+        if (command.type === "UpdateListingQuantityCap")
+          assertActiveListingCapacity(onSale, supply.available_quantity, true);
+        if (nextListing.publicationScope === "native" && activeListingsFit(onSale, supply.available_quantity)) {
+          listingEvents = [...listingEvents, ...(await inventoryCapacityRecoveryEvents(nextListing))];
+          nextListing = applyEvents(listing.state, evolveMarketplaceListing, listingEvents);
+        }
+      }
+      // A shortage pause may need several serialized commands before the total fits. An Order's units are already
+      // out of stock, or back in it. A draft that follows stock goes on sale with whatever is left of it.
+      const checksStock =
+        command.type === "ReconcileInventoryCapacity"
+          ? nextListing.status === "active"
+          : !soldOut && command.type !== "SellListingQuantity" && command.type !== "ReturnSoldQuantity";
+      if (checksStock)
         assertActiveListingCapacity(
           [nextListing, ...otherStates],
           supply.available_quantity,
@@ -1339,6 +1405,32 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       }
     }
     throw new Error("Inventory listing capacity write did not converge.");
+  }
+
+  /**
+   * What this Order or channel sale has already taken from the Listing's typed quantity, whether it was put back, and
+   * when the quantity was last set.
+   */
+  async function readListingQuantityUses(listingStreamId: string, orderId: string) {
+    const uses: Partial<Record<ListingQuantityUse["change"], ListingQuantityUse>> = {};
+    let setAt: string | null = null;
+    for (const { eventType, payload, recordedAt } of await readCompleteStream(deps.eventStore, {
+      streamId: listingStreamId,
+    })) {
+      const use = (payload as { quantityUse?: ListingQuantityUse } | null)?.quantityUse;
+      if (use?.orderId === orderId) uses[use.change] = use;
+      if (!use && LISTING_QUANTITY_SET_EVENTS.has(eventType)) setAt = recordedAt;
+    }
+    return { ...uses, setAt };
+  }
+
+  async function commitListingQuantityUse(
+    listingId: string,
+    command: SellListingQuantityCommand | Readonly<{ type: "ReturnSoldQuantity"; orderId: string }>,
+  ) {
+    const { accountId } = (await repository.load(`marketplace.listing-${listingId}`)).state;
+    if (!accountId) return;
+    await commitCapacityBoundListingCommand(listingId, accountId, command, createMarketplaceSystemContext(accountId));
   }
 
   async function registeredInventoryListingIds(inventoryItemId: string): Promise<readonly string[]> {
@@ -1537,6 +1629,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   async function quoteListingTerms(accountId: string, priceAmount: string) {
+    // Commercial Terms refuses a bad price and missing terms alike; only the price is the seller's to put right.
+    normalizePriceAmount(priceAmount);
     return quoteMarketplaceTerms(deps.commercialTermsResolver, {
       accountId,
       priceAmount,
@@ -1544,6 +1638,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   async function quotePublicStandardListingTerms(priceAmount: string) {
+    normalizePriceAmount(priceAmount);
     return quotePublicStandardMarketplaceTerms(deps.commercialTermsResolver, {
       priceAmount,
     });
@@ -1851,12 +1946,17 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       params.signal,
     );
 
-    assertEvidenceCountAndBytesWithinBudget({
-      existingEvidence,
-      additions: photos,
-      maxEvidenceCount: gatePolicy.maxListingEvidenceCount,
-      maxTotalStoredBytes: gatePolicy.maxListingEvidenceTotalBytes,
-    });
+    try {
+      assertEvidenceCountAndBytesWithinBudget({
+        existingEvidence,
+        additions: photos,
+        maxEvidenceCount: gatePolicy.maxListingEvidenceCount,
+        maxTotalStoredBytes: gatePolicy.maxListingEvidenceTotalBytes,
+      });
+    } catch (error) {
+      await removeStoredPhotos(photos);
+      throw error;
+    }
 
     return photos;
   }
@@ -1865,20 +1965,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     params: Readonly<{
       accountId: string;
       inventoryItemId: string;
-      catalogItemId: string;
-      productId: string;
-      selectedOptions: readonly { dimensionId: string; optionId: string }[];
-      gradedCard?: MarketplaceListingState["gradedCard"];
+      recorded: Awaited<ReturnType<typeof resolveInventoryRecordedItem>>;
       storageLocationId: string;
       storageLocationName: string;
       shipFromCode: string;
       shipFromAddress: AddressSnapshot;
-      totalQuantity: number;
-      acquisitionCostAmount: string | null;
-      acquisitionCostCurrencyCode?: string | null;
     }>,
   ) {
-    const cost = parseAcquisitionCostSnapshot(params.acquisitionCostAmount, params.acquisitionCostCurrencyCode);
+    const { recorded } = params;
+    const cost = parseAcquisitionCostSnapshot(recorded.acquisitionCostAmount, recorded.acquisitionCostCurrencyCode);
     const address = parseShipFromAddressSnapshot(params.shipFromAddress);
     assert(address, "Ship-from address is required.");
     // A snapshot bridges projection lag for the account's own stock. Each statement changes an existing row
@@ -1914,6 +2009,9 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     if (location.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
+    // The item row takes the quantity together with the version of the item's history it was read at, and only over
+    // an older one. The projection adds each later fact's difference and skips the facts the quantity already holds,
+    // so no fact counts twice and an older read never replaces a newer row.
     const item = await deps.db.query(
       `INSERT INTO marketplace_supply_items (
          item_id,
@@ -1928,7 +2026,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          acquisition_cost_currency_code,
          last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, now())
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
        ON CONFLICT (item_id) DO UPDATE SET
          catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
          product_id = EXCLUDED.product_id,
@@ -1938,28 +2036,37 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
          total_quantity = EXCLUDED.total_quantity,
          acquisition_cost_amount = EXCLUDED.acquisition_cost_amount,
          acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code,
+         last_stream_version = EXCLUDED.last_stream_version,
          updated_at = EXCLUDED.updated_at
        WHERE marketplace_supply_items.account_id = EXCLUDED.account_id
+         AND marketplace_supply_items.last_stream_version < EXCLUDED.last_stream_version
        RETURNING item_id`,
       [
         params.inventoryItemId,
         params.accountId,
-        params.catalogItemId,
-        params.productId,
-        JSON.stringify(params.selectedOptions),
-        params.gradedCard ? JSON.stringify(params.gradedCard) : null,
-        params.storageLocationId,
-        params.totalQuantity,
+        recorded.catalogItemId,
+        recorded.productId,
+        JSON.stringify(recorded.selectedOptions),
+        recorded.gradedCard ? JSON.stringify(recorded.gradedCard) : null,
+        recorded.storageLocationId,
+        recorded.totalQuantity,
         cost.acquisitionCostAmount,
         cost.acquisitionCostCurrencyCode,
+        recorded.streamVersion,
       ],
     );
-    if (item.rows.length === 0) {
+    if (item.rows.length > 0) return;
+    // Nothing written: the account's row is as new already, or the row is another account's.
+    const owned = await deps.db.query(
+      "SELECT item_id FROM marketplace_supply_items WHERE item_id = $1 AND account_id = $2",
+      [params.inventoryItemId, params.accountId],
+    );
+    if (owned.rows.length === 0) {
       throw new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found.");
     }
   }
 
-  /** Inventory alone says how an item is graded and what it selects; a create request's own values are never written. */
+  /** Inventory alone says what an item is and how many there are; a request's or a message's own values are never written. */
   async function resolveInventoryRecordedItem(params: Readonly<{ accountId: string; inventoryItemId: string }>) {
     const authority = deps.inventoryItemGradedCardAuthority;
     if (!authority) throw new Error("Inventory graded item details are unavailable.");
@@ -2280,6 +2387,28 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     return { listingId: params.listingId, version: result.version, state: result.state };
   }
 
+  const draftPhotos = createDraftPhotoServices({
+    load: (listingId) => repository.load(`marketplace.listing-${listingId}`),
+    commit: async (listingId, loaded, events, context) => {
+      const streamId = `marketplace.listing-${listingId}`;
+      const storedEvents = await deps.eventStore.appendToStream({
+        streamId,
+        expectedVersion: loaded.version,
+        context,
+        events: events.map(listingCodec.encode),
+      });
+      recordCommittedEvents(storedEvents);
+      const state = applyEvents(loaded.state, evolveMarketplaceListing, events);
+      repository.scheduleSnapshot?.({ streamId, loaded, storedEvents, state });
+    },
+    decidedAgainOnConflict,
+    readPolicy: resolveListingGatePolicy,
+    store: ({ body, contentType, ...listing }) =>
+      normalizePhotoUploads({ ...listing, listingPhotoUploads: [{ body, contentType, originalFilename: null }] }),
+    removeStored: removeStoredPhotos,
+    contentTypes: LISTING_PHOTO_UPLOAD_CONTENT_TYPES,
+  });
+
   type BulkPriceTarget = Readonly<{
     targetId: string;
     update: MarketplaceBulkListingPriceUpdateInput;
@@ -2476,6 +2605,28 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     }
   }
 
+  async function readInboundDarkPause(params: Readonly<{ listingId: string; accountId: string }>) {
+    const listing = await readAuthoritativeListing(params);
+    if (listing.kind === "absent") return null;
+    const { version } = listing;
+    const soldOut = isListingQuantitySold(listing.state);
+    if (!isListingInboundDark(listing.state)) return { version, since: null, soldOut };
+    let since: number | null = null;
+    let state = initialMarketplaceListingState;
+    const history = await readCompleteStream(deps.eventStore, {
+      streamId: `marketplace.listing-${params.listingId}`,
+    });
+    for (const event of history) {
+      if (event.streamVersion > version) break;
+      const carries =
+        isListingQuantitySold(state) || Boolean((event.payload as { quantityUse?: unknown } | null)?.quantityUse);
+      state = evolveMarketplaceListing(state, listingCodec.decode(event));
+      if (!isListingInboundDark(state)) since = null;
+      else if (since === null || !carries) since = event.streamVersion;
+    }
+    return { version, since, soldOut };
+  }
+
   function unusableListingHistory(reason: string): never {
     throw new MarketplaceAttemptError("history_incomplete", `Listing history is unusable: ${reason}.`, "unsafe");
   }
@@ -2530,7 +2681,16 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         "Listing quantity caps cannot exceed created available inventory.",
       );
       const recorded = await resolveInventoryRecordedItem(params);
-      await upsertBatchInventorySnapshot({ ...params, gradedCard: recorded.gradedCard });
+      await upsertBatchInventorySnapshot({
+        accountId: params.accountId,
+        inventoryItemId: params.inventoryItemId,
+        // An item recorded before selections were kept has none of its own; the import row that uses it has.
+        recorded: { ...recorded, selectedOptions: params.selectedOptions },
+        storageLocationId: params.storageLocationId,
+        storageLocationName: params.storageLocationName,
+        shipFromCode: params.shipFromCode,
+        shipFromAddress: params.shipFromAddress,
+      });
       const result = await createListingWithSource(
         {
           idempotencyKey: createHash("sha256")
@@ -2571,7 +2731,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         params.listingIdOverride,
       );
       const prepare = async () => {
-        const { gradedCard, selectedOptions } = await resolveInventoryRecordedItem(params);
+        const recorded = await resolveInventoryRecordedItem(params);
         const current = await resolveInventoryCurrentItem(params, context);
         // The snapshot only bridges projection lag; a page showing anything other than what Inventory records
         // now is told so rather than listing something else.
@@ -2595,17 +2755,11 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         await upsertBatchInventorySnapshot({
           accountId: params.accountId,
           inventoryItemId: params.inventoryItemId,
-          catalogItemId: current.catalogItemId,
-          productId: current.productId,
-          selectedOptions,
-          gradedCard,
+          recorded,
           storageLocationId: current.storageLocation.storageLocationId,
           storageLocationName: current.storageLocation.name,
           shipFromCode: current.storageLocation.shipFromCode,
           shipFromAddress: current.storageLocation.shipFromAddress,
-          totalQuantity: current.totalQuantity,
-          acquisitionCostAmount: current.acquisitionCostAmount,
-          acquisitionCostCurrencyCode: current.acquisitionCostCurrencyCode,
         });
       };
       return createListingWithSource(
@@ -2628,6 +2782,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       );
     },
     addListingPhotos,
+    draftPhotos,
     getListingPhotoJpeg: async (params) => {
       let listing: MarketplaceListingState;
       try {
@@ -2789,84 +2944,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       });
       return buildMarketplaceListingEvidenceReadiness(snapshot, [], readiness);
     },
-    collectListingEvidenceGarbage: async (params) => {
-      const gatePolicy = await resolveListingGatePolicy();
-      const safeDelayHours = params?.safeDelayHours ?? gatePolicy.evidenceGarbageCollectionSafeDelayHours;
-      const now = params?.now ?? new Date().toISOString();
-      const limit = Math.max(1, Math.min(params?.limit ?? LISTING_EVIDENCE_GC_DEFAULT_LISTING_SCAN_LIMIT, 5000));
-
-      // Scan listings that carry any non-active evidence. `evidence` is a
-      // JSONB array; a listing qualifies when at least one entry is not active.
-      const rows = await deps.db.query<{ listing_id: string; updated_at: string; evidence: unknown }>(
-        `SELECT listing_id, updated_at::text AS updated_at, evidence
-         FROM marketplace_listing_pages
-         WHERE EXISTS (
-           SELECT 1
-           FROM jsonb_array_elements(COALESCE(evidence, '[]'::jsonb)) AS entry
-           WHERE COALESCE(entry->>'status', 'active') <> 'active'
-         )
-         ORDER BY updated_at ASC
-         LIMIT $1`,
-        [limit],
-      );
-
-      // Referenced source hashes: every ACTIVE evidence entry across all
-      // scanned listings must be retained (dedup safety). Commitment-snapshot
-      // references are added here once commitment snapshots record them.
-      const referencedSourceHashes = new Set<string>();
-      const entries: EvidenceGarbageCollectionEntry[] = [];
-      for (const row of rows.rows) {
-        const photos = Array.isArray(row.evidence) ? (row.evidence as MarketplaceListingPhoto[]) : [];
-        for (const photo of photos) {
-          const sourceHash = photo.assetSet?.sourceHash;
-          if (!sourceHash) {
-            continue;
-          }
-          if (photo.status === "active") {
-            referencedSourceHashes.add(sourceHash);
-            continue;
-          }
-          const storageKeys = [photo.assetSet.source, ...(photo.assetSet.variants ?? [])]
-            .map((variant) => variant.storageKey)
-            .filter((key): key is string => typeof key === "string" && key.length > 0);
-          entries.push({
-            photoId: photo.photoId,
-            status: photo.status,
-            // The read model does not carry a per-entry retirement timestamp;
-            // the listing's updated_at is a safe coarse proxy — an asset is
-            // only collected once the whole listing has been quiet for the
-            // safe delay. A later migration can add a precise timestamp.
-            retiredAt: row.updated_at,
-            sourceHash,
-            storageKeys,
-          });
-        }
-      }
-
-      const plan = selectEvidenceGarbageCollectionTargets({
-        entries,
-        referencedSourceHashes,
-        now,
-        safeDelayHours,
-      });
-
-      const deleteKeys = plan.targets.flatMap((target) => target.storageKeys);
-      const storageDeletionPerformed = Boolean(deps.listingPhotoStorage?.deleteObjects) && deleteKeys.length > 0;
-      if (storageDeletionPerformed) {
-        // Idempotent: deleting an already-absent key is a no-op, so re-running
-        // the sweep is safe.
-        await deps.listingPhotoStorage!.deleteObjects!(deleteKeys);
-      }
-
-      return {
-        scannedListingCount: rows.rows.length,
-        deletedAssetKeyCount: storageDeletionPerformed ? deleteKeys.length : 0,
-        collectedPhotoIds: plan.targets.map((target) => target.photoId),
-        retainedReferencedPhotoIds: plan.retainedReferencedPhotoIds,
-        deferredPhotoIds: plan.deferredPhotoIds,
-        storageDeletionPerformed,
-      } satisfies MarketplaceListingEvidenceGarbageCollectionReport;
-    },
     previewListingTerms: async (params) => {
       return quoteListingTerms(params.accountId, params.priceAmount);
     },
@@ -2890,6 +2967,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         async () => {
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
+          normalizePriceAmount(params.priceAmount);
           const feeLocks = listing.feeLocks.map((lock) => requoteMarketplaceListingFeeLock(lock, params.priceAmount));
           const result = await appendAttemptCommand(
             listingOwner,
@@ -3033,6 +3111,15 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         batchId: params.batchId,
       }),
     readAuthoritativeListing,
+    readInboundDarkPause,
+    endInboundDarkPause: async ({ listingId, expectedVersion }, context) => {
+      await commandHandler({
+        streamId: `marketplace.listing-${listingId}`,
+        command: { type: "EndChannelInboundDark" },
+        context,
+        expectedVersion,
+      });
+    },
     updateListingQuantityCap: async (params, context) => {
       const attempt = attemptFor(
         "listing.update-quantity",
@@ -3055,17 +3142,19 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             assert(listing.priceAmount, "Listing price is missing.");
             assert(listing.inventoryItemId, "Listing inventory item is missing.");
             const supply = await getInventoryItemSupply(deps.db, listing.inventoryItemId, params.accountId);
+            // Every unit of a sold-out quantity is gone, so all of the new one is added.
+            const soldOut = isListingQuantitySold(listing);
             const quantityCap =
               params.quantityCap ??
               Math.max(
-                listing.quantityCap,
+                soldOut ? 1 : listing.quantityCap,
                 await everythingInStock(
                   await registeredInventoryListingIds(listing.inventoryItemId),
                   params.listingId,
                   supply?.available_quantity ?? 0,
                 ),
               );
-            const addedUnitCount = Math.max(0, quantityCap - listing.quantityCap);
+            const addedUnitCount = Math.max(0, quantityCap - (soldOut ? 0 : listing.quantityCap));
             const quote = addedUnitCount > 0 ? await quoteListingTerms(params.accountId, listing.priceAmount) : null;
             if (quote) {
               assertConfirmedFeeQuote(params.feeQuoteFingerprint, quote);
@@ -3086,7 +3175,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
             // Both writes are bound to the version read above: a Listing that moved since is decided again, so
             // its added units never skip the stock check or lock terms quoted for an old price.
             const version =
-              listing.status === "active"
+              listing.status === "active" || soldOut
                 ? await commitCapacityBoundListingCommand(
                     params.listingId,
                     params.accountId,
@@ -3201,6 +3290,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         async () => {
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
+          assertListingQuantityLeft(listing);
           assertListingCertificationNumberForPublication(listing);
           assert(listing.inventoryItemId, "Listing inventory item is missing.");
           assert(listing.priceAmount, "Listing price is missing.");
@@ -3668,6 +3758,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
     raiseListingsBesideListing,
+    sellListingQuantity: ({ listingId, ...sale }) =>
+      commitListingQuantityUse(listingId, { type: "SellListingQuantity", ...sale }),
+    returnListingQuantity: ({ listingId, orderId }) =>
+      commitListingQuantityUse(listingId, { type: "ReturnSoldQuantity", orderId }),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "marketplace-listing-projection",

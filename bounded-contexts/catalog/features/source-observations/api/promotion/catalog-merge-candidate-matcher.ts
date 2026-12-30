@@ -502,7 +502,7 @@ function resolveScopeRecord(
           mapping.provider_key.toLowerCase() === row.provider_key.toLowerCase() &&
           canonicalText(mapping.unit_key) === canonicalText(unitKey) &&
           (mapping.review_status === "accepted" || mapping.review_status === "auto-accepted") &&
-          providerScopeMappingMatchesObservation(mapping, row),
+          providerScopeMappingNamesSetOf(mapping, row),
       )
       .map((mapping) => mapping.scope_record_id),
   );
@@ -538,10 +538,11 @@ export const providerSetOptionCoordinates: Readonly<Record<string, "setCode" | "
   ygojson: "setId",
 };
 
-function providerScopeMappingMatchesObservation(
-  mapping: ProviderScopeMappingRow,
-  row: SourceObservationListRow,
-): boolean {
+/**
+ * Whether a mapping names the observation's set. A series or product line has many sets, so it can
+ * rule a mapping out but never places an observation by itself.
+ */
+function providerScopeMappingNamesSetOf(mapping: ProviderScopeMappingRow, row: SourceObservationListRow): boolean {
   const normalized = row.normalized;
   const setIdCoordinates =
     row.provider_key.toLowerCase() === "scryfall"
@@ -552,12 +553,18 @@ function providerScopeMappingMatchesObservation(
     : providerSetOptionCoordinates[row.provider_key.toLowerCase()];
   const setOptionCoordinates =
     setOption === "setCode" ? textValues(valueAt(normalized, "setCode")) : setOption ? setIdCoordinates : [];
-  const coordinateChecks: readonly Readonly<{ expected: string | null; observed: readonly string[] }>[] = [
+  const coordinateChecks: readonly Readonly<{
+    expected: string | null;
+    observed: readonly string[];
+    namesSet?: true;
+  }>[] = [
     {
+      namesSet: true,
       expected: mapping.set_id,
       observed: setIdCoordinates,
     },
     {
+      namesSet: true,
       expected: mapping.set_name,
       observed: textValues(
         normalized.setName,
@@ -576,7 +583,7 @@ function providerScopeMappingMatchesObservation(
     },
   ];
   const comparable = coordinateChecks.filter((check) => stringFact(check.expected) && check.observed.length > 0);
-  if (comparable.length === 0) {
+  if (!comparable.some((check) => check.namesSet)) {
     return false;
   }
   if (

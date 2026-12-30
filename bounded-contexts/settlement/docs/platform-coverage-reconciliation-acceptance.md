@@ -18,6 +18,13 @@ consumes exactly the reserved protection amount exactly once, and cannot close u
 every required financial and physical effect reconciles. This is proven at the event and
 ledger-decision levels by the two automated proofs below.
 
+## What does not work end to end yet
+
+The matrix proves the ledger decisions and the closure gate from remedy facts that are already recorded. It does not prove
+that support can start each journey. A full or partial refund decision makes Payments refund the buyer at once, so no
+remedy can be proposed on it. J1 (no return, immediate refund) and every other remedy therefore need a "return for refund"
+decision whose refund has not been released, which cases about a parcel that never arrived or missing cards do not allow.
+
 ## Acceptance matrix
 
 | ID | Journey | Scenario type | Reconciliation invariant proven | Verification evidence |
@@ -25,7 +32,7 @@ ledger-decision levels by the two automated proofs below.
 | J1 | Fully platform-funded, no return, immediate refund | happy path | Reserve → refund → settle once; zero seller debit | `platform-coverage-reconciliation-proof.test.ts` |
 | J2 | Platform-funded, return-to-platform, refund on carrier acceptance | happy path | Trigger timing is Support-side; settlement decision identical | `platform-coverage-reconciliation-proof.test.ts`, `platform-coverage-remedy-lifecycle-proof.test.ts` |
 | J3 | Platform-funded, return-to-platform, refund after facility intake | happy path | Same financial reconciliation as immediate | `platform-coverage-reconciliation-proof.test.ts` |
-| J4 | Split-funded remedy with exact seller/platform postings | happy path | Exact seller debit + exact platform settle; penny-perfect split | `platform-coverage-reconciliation-proof.test.ts` |
+| J4 | Split-funded remedy with exact seller/platform postings | happy path | Seller debit as authorized, up to what a cancellation takes; exact platform settle | `platform-coverage-reconciliation-proof.test.ts` |
 | J5 | Seller-funded regression path | happy path | Seller debited in full; no reserve consumed; legacy default preserved | `platform-coverage-reconciliation-proof.test.ts` |
 | J6 | Coverage rejected for insufficient availability / policy | failure | Case stays open; no seller debit; closed rejection reason | `platform-coverage-reconciliation-proof.test.ts` |
 | J7 | Reservation expires before refund | failure | Late refund quarantines; funds returned; seller untouched | `platform-coverage-reconciliation-proof.test.ts` |
@@ -58,7 +65,10 @@ event counts; and return-trigger-to-refund / refund-to-reconciliation latency.
 The daily reconciliation query `computeDailyReconciliationByCurrency` ties refund totals
 to seller-funded and platform-funded postings by currency and reports the explainable
 in-flight (authorized) and quarantined balances, so the day balances by currency instead
-of assuming everything settled. The repair queue and drift metric already exist in
+of assuming everything settled. A seller is never debited more than a cancellation that
+refunds the same amount would take, even when the authorized seller-funded portion is
+larger. A full refund also gives back the sales fee, sales tax and checkout fee, which the
+seller never received, so that part shows as positive drift. The repair queue and drift metric already exist in
 `liability-allocation-queries.ts`.
 
 ## Rollout controls

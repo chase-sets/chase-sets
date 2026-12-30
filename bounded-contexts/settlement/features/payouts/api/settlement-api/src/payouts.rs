@@ -101,7 +101,9 @@ const HELD: &str = "SELECT \
         SELECT GREATEST(SUM(CASE entry.direction WHEN 'credit' THEN entry.amount ELSE -entry.amount END), 0) AS amount FROM settlement_ledger_entry_pages AS entry \
         WHERE entry.account_id = $1 AND entry.funds_status = 'available' \
         AND (entry.direction = 'credit' AND entry.kind IN ('sale', 'rebate') OR entry.direction = 'debit' AND entry.kind = 'refund') \
-        AND EXISTS (SELECT 1 FROM settlement_support_holds AS hold WHERE hold.order_id = entry.order_id AND hold.seller_account_id = entry.account_id AND hold.active) \
+        AND EXISTS (SELECT 1 FROM settlement_support_holds AS hold WHERE hold.order_id = entry.order_id AND hold.seller_account_id = entry.account_id AND hold.active \
+            AND NOT EXISTS (SELECT 1 FROM settlement_support_hold_releases AS release WHERE release.support_request_id = hold.support_request_id) \
+            AND NOT EXISTS (SELECT 1 FROM settlement_support_hold_operator_releases AS release WHERE release.support_request_id = hold.support_request_id AND release.hold_stream_version = hold.last_stream_version)) \
         GROUP BY entry.order_id, entry.payment_id, entry.currency_code) AS held), \
     (SELECT COALESCE(SUM(amount - prepaid_amount), 0)::text FROM settlement_wallet_spend_holds WHERE account_id = $1 AND status = 'active')";
 

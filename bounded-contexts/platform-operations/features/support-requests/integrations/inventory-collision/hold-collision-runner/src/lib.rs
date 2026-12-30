@@ -32,11 +32,12 @@ const EVIDENCE_SUBMITTED: &str = "support.support-request.evidence-submitted";
 const RESOLVED: &str = "support.support-request.resolved";
 /// The case events that change nothing these commands read. A remedy needs a
 /// refund resolution, which a case these commands accept does not have.
-const QUIET: [&str; 16] = [
+const QUIET: [&str; 17] = [
     "support.support-request.response-reminder-emitted",
     "support.support-request.review-reminder-emitted",
     "support.support-request.return-delivered",
     "support.support-request.return-condition-disputed",
+    "support.support-request.return-decided",
     "support.support-request.return-refund-released",
     "support.support-request.remedy-proposed",
     "support.support-request.remedy-approved",
@@ -412,7 +413,6 @@ impl Collision<'_> {
         if case.is("closed") || case.is("cancelled") || case.escalated {
             return Err(Stop::Poison);
         }
-        case.lines_sum()?;
         let (at, ms) = self.released()?;
         let resolution = json!({
             "resolutionType": "cancel-order",
@@ -427,11 +427,15 @@ impl Collision<'_> {
         });
         if case.is("resolved") {
             // A resolution stored without its responsibility is read as a
-            // legacy one, which is never this one.
+            // legacy one, which is never this one. The amount of one that stands
+            // is its own, and its lines are not added up again.
             let mut given = resolution.as_object().into_iter().flatten();
-            let same = given.all(|(name, value)| case.resolution.get(name) == Some(value));
+            let same = given.all(|(name, value)| {
+                name == "refundAmount" || case.resolution.get(name) == Some(value)
+            });
             return if same { Ok(vec![]) } else { Err(Stop::Poison) };
         }
+        case.lines_sum()?;
         let closes = time::iso(time::add_days(ms, AUTO_CLOSE_DAYS)).ok_or(Stop::Shape)?;
         Ok(vec![Decision {
             kind: RESOLVED,

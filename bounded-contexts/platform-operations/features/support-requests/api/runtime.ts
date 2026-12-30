@@ -54,6 +54,7 @@ import {
   type SupportResponseType,
 } from "../domain/common";
 import {
+  caseRefundAlreadyMade,
   decideSupportRequest,
   evolveSupportRequest,
   initialSupportRequestState,
@@ -62,6 +63,7 @@ import {
   type SupportRequestState,
 } from "../domain/domain";
 import { getSupportFlowDefinition, supportFlowCatalog, type SupportFlowDefinition } from "../domain/flow-catalog";
+import { maximumReturnRefundAmount, projectReturnDecision } from "../domain/return-decision";
 import { sellerSilenceResponsibilityFact } from "../domain/responsibility";
 import { resolveSupportFlowDeadlineHours, supportDeadlinePolicy } from "../domain/support-deadline-policy";
 import { normalizeRemedyAuthorization } from "../domain/remedy";
@@ -141,8 +143,19 @@ import {
   listSupportRequestsReadyForAutoClose,
   listSupportRequestsReadyForReturnRefundRelease,
   listSupportRequestsWithDeliveredReturn,
+  normalizeSweepLimit,
+  projectSupportOperatorPolicy,
+  type SupportRequestSweepRow,
+  type SupportSweepPage,
 } from "../read-model/queries";
+import { serveSupportSweepPage } from "../read-model/sweep-position";
 import { getOrderDelivery } from "../read-model/order-delivery";
+import { getSupportOrderRefundBasis } from "../read-model/order-refund";
+import { getBuyerReturnLabelCents } from "../read-model/return-label-cost";
+import type { SupportOrderRefundBasis } from "../domain/order-refund";
+
+/** What the order's refund comes to cannot be told yet; the same request works once Ordering and Payments are read. */
+export const ORDER_REFUND_UNKNOWN = "order-refund-unknown";
 
 type SupportRequestRuntimeDeps = Readonly<{
   eventStore: EventStore;
@@ -512,6 +525,13 @@ export type SupportRequestServices = Readonly<{
     supportRequestId: string,
     now?: string,
   ) => ReturnType<typeof getSupportOperationsRequest>;
+  /**
+   * The seller's objection to a returned item and support's decision on it. `party` is the account that
+   * asks, or null for support. Null when the case does not exist or is not the party's.
+   */
+  getReturnDecision: (
+    params: Readonly<{ supportRequestId: string; party: string | null }>,
+  ) => Promise<ReturnType<typeof projectReturnDecision>>;
   /** The remedy choices and actions the active policy offers this actor on a support request. */
   describeSupportRemedyOffer: (
     supportRequest: SupportRemedyOfferRequest,
@@ -519,6 +539,8 @@ export type SupportRequestServices = Readonly<{
   ) => Promise<SupportRemedyOffer>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
+
+const supportRequestIdPattern = /^sup_[A-Za-z0-9_-]{1,80}$/;
 
 async function getOrderSource(db: PgQueryable, orderId: string): Promise<SupportOrderSource | null> {
   const result = await db.query<SupportOrderSource>(
@@ -667,23 +689,16 @@ export type SupportRequestDeadlineSweepResult = Readonly<{
   reviewRemindersEmitted: number;
   returnDeliveriesRecorded: number;
   returnRefundsReleased: number;
+  /** The due cases this pass looked at. */
+  examined: number;
+  /** Those that met an error of ours, not a refusal, and the first of their ids. The pass went on after each. */
+  failed: number;
+  failedSupportRequestIds: readonly string[];
 }>;
 
 /** Whether a page's time is the event's: the page has it as PostgreSQL writes a timestamp, the event in ISO 8601. */
 function isSameInstant(onPage: string | null, ofEvent: string): boolean {
   return onPage !== null && Date.parse(onPage) === Date.parse(ofEvent);
-}
-
-/**
- * A point `fraction` of the way from `fromIso` to `toIso`. Used to derive
- * reminder thresholds (halfway through the seller-response window, three
- * quarters through the support-review window) from a request's own stamped
- * timestamps rather than a live or catalog-compiled hour count, so reminder
- * timing always matches the deadline actually stamped on this request at
- * open time -- unaffected by later support-deadline policy revisions.
- */
-function fractionalPointIso(fromIso: string, toIso: string, fraction: number): string {
-  return new Date(Date.parse(fromIso) + (Date.parse(toIso) - Date.parse(fromIso)) * fraction).toISOString();
 }
 
 export function accountRoleForSupportRequest(
@@ -995,7 +1010,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     actor: ResolvedActor | null,
     action: EvidenceAccessAction,
   ) {
-    if (!/^sup_[A-Za-z0-9_-]{1,80}$/.test(supportRequestId)) throw new EvidenceAccessError(404);
+    if (!supportRequestIdPattern.test(supportRequestId)) throw new EvidenceAccessError(404);
     let state = initialSupportRequestState;
     let authorityUnavailable = false;
     if (!isRefusedForAnyCase(action, actor)) {
@@ -1046,6 +1061,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     if (supportRequest.status !== "resolved" || !supportRequest.resolution?.refundAmount) {
       throw new SupportDomainError("A monetary support decision is required before proposing a remedy.");
     }
+    const refundMade = caseRefundAlreadyMade(
+      supportRequest.resolution.resolutionType,
+      supportRequest.return_refund_gate_status,
+    );
+    if (refundMade && !supportRequest.remedy_approval) throw new SupportDomainError(refundMade);
     const authority = strongestRemedyPolicyAuthority(params.permissions);
     if (!authority || !params.permissions.includes(platformRemedyCapabilities.propose)) {
       throw new SupportDomainError("The operator cannot propose a platform remedy.");
@@ -1168,8 +1188,43 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     if (delivery === "unknown") throw new ParticipantAttemptError(503, "order-delivery-unknown");
     return delivery.deliveredAt;
   }
+  /** A decision that refunds nothing, or cancels the order, needs no amount from here. */
+  async function refundBasisFor(
+    orderId: string,
+    resolutionType: SupportResolutionType | null,
+  ): Promise<SupportOrderRefundBasis | null> {
+    if (!resolutionType || !["full-refund", "partial-refund", "return-for-refund"].includes(resolutionType))
+      return null;
+    const basis = await getSupportOrderRefundBasis(deps.db, orderId);
+    if (basis === "unknown")
+      throw new ParticipantAttemptError(
+        503,
+        ORDER_REFUND_UNKNOWN,
+        t("support.features.supportRequests.api.runtime.refund.unknown"),
+      );
+    return basis;
+  }
+  /** What a full refund of the case's return would pay the buyer now. Null when not known yet or no refund waits. */
+  async function maximumReturnRefund(events: readonly SupportRequestEvent[]): Promise<string | null> {
+    const state = events.reduce(evolveSupportRequest, initialSupportRequestState);
+    if (
+      !state.supportRequestId ||
+      !state.orderId ||
+      !state.resolution ||
+      !state.returnRefundGateStatus ||
+      !["awaiting-return-delivery", "awaiting-return-inspection", "return-condition-disputed"].includes(
+        state.returnRefundGateStatus,
+      )
+    )
+      return null;
+    const basis = await getSupportOrderRefundBasis(deps.db, state.orderId);
+    const labelCents = await getBuyerReturnLabelCents(deps.db, state.supportRequestId);
+    if (basis === "unknown" || labelCents === "unknown") return null;
+    return maximumReturnRefundAmount(state.resolution.refundAmount, basis, labelCents);
+  }
   const participantRuntime = createParticipantRuntime({
     prepareEvidence,
+    refundBasis: refundBasisFor,
     eventStore: deps.eventStore,
     now: deps.now,
     authorizeEvidence: (targetId, actor) => authorizeEvidenceAccess(targetId, actor, "submit-participant"),
@@ -1617,6 +1672,10 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       const submittedByRole =
         params.scope === "operations" ? "support" : accountRoleForSupportRequest(supportRequest, params.accountId);
       const responseType = normalizeResponseType(params.responseType);
+      const offerResolutionType =
+        params.offerResolutionType === null || params.offerResolutionType === undefined
+          ? null
+          : normalizeResolutionType(params.offerResolutionType);
       const result = await commandHandler({
         streamId: `support.support-request-${params.supportRequestId}`,
         command: {
@@ -1628,13 +1687,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           summary: params.summary,
           submittedAt: new Date().toISOString(),
           offerId: isOfferResponseType(responseType) ? createId("sof") : null,
-          offerResolutionType:
-            params.offerResolutionType === null || params.offerResolutionType === undefined
-              ? null
-              : normalizeResolutionType(params.offerResolutionType),
+          offerResolutionType,
           refundAmount: params.refundAmount ?? null,
           affectedLineIds: params.affectedLineIds ?? null,
           refundCurrencyCode: params.refundCurrencyCode ?? null,
+          refundBasis: await refundBasisFor(supportRequest.order_id, offerResolutionType),
         },
         context,
       });
@@ -1698,15 +1755,17 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       const supportRequest = await requireMutableSupportRequest(deps.db, params);
       const resolvedByRole =
         params.scope === "operations" ? "support" : accountRoleForSupportRequest(supportRequest, params.accountId);
+      const resolutionType = normalizeResolutionType(params.resolutionType);
       const result = await commandHandler({
         streamId: `support.support-request-${params.supportRequestId}`,
         command: {
           type: "ResolveSupportRequest",
-          resolutionType: normalizeResolutionType(params.resolutionType),
+          resolutionType,
           summary: params.summary,
           refundAmount: params.refundAmount ?? null,
           affectedLineIds: params.affectedLineIds ?? null,
           refundCurrencyCode: params.refundCurrencyCode ?? null,
+          refundBasis: await refundBasisFor(supportRequest.order_id, resolutionType),
           responsibility: params.responsibility,
           evidenceBasis: params.evidenceBasis,
           responsibilityReasonCode: params.responsibilityReasonCode,
@@ -2034,7 +2093,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     },
     sweepSupportRequestDeadlines: async (params, context) => {
       const now = params.now ?? new Date().toISOString();
-      const limit = params.limit ?? 100;
+      const limit = normalizeSweepLimit(params.limit);
       let autoResolved = 0;
       let fallbackEscalated = 0;
       let escalated = 0;
@@ -2043,6 +2102,34 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       let reviewRemindersEmitted = 0;
       let returnDeliveriesRecorded = 0;
       let returnRefundsReleased = 0;
+      let examined = 0;
+      let failed = 0;
+      const failedSupportRequestIds: string[] = [];
+
+      // Each list is served a page at a time and goes on in the next pass where this one ended. A case that cannot
+      // move, or that meets an error, never holds up the ones behind it.
+      const serveList = <Row extends SupportRequestSweepRow>(
+        sweep: string,
+        list: (db: PgQueryable, page: SupportSweepPage) => Promise<readonly Row[]>,
+        serve: (candidate: Row) => Promise<void>,
+      ) =>
+        serveSupportSweepPage(deps.db, {
+          sweep,
+          now,
+          limit,
+          list: (after) => list(deps.db, { now, limit, after }),
+          serve: async (candidate) => {
+            examined += 1;
+            try {
+              await serve(candidate);
+            } catch (error) {
+              // Someone else changed the case at the same moment. The next pass looks at it again.
+              if (error instanceof Error && "code" in error && error.code === "concurrency_conflict") return;
+              failed += 1;
+              if (failedSupportRequestIds.length < 10) failedSupportRequestIds.push(candidate.support_request_id);
+            }
+          },
+        });
 
       // 1. Seller-silence candidates: auto-resolve to the flow default when
       // that default needs no human-computed value; otherwise (or if the
@@ -2054,8 +2141,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       // may have already moved the case), and every command re-validates
       // against live state, so a losing attempt here is expected, not an
       // error — the next sweep pass re-evaluates from fresh state.
-      const silenceCandidates = await listSupportRequestsPastSellerResponseDeadline(deps.db, { now, limit });
-      for (const candidate of silenceCandidates) {
+      await serveList("seller-silence", listSupportRequestsPastSellerResponseDeadline, async (candidate) => {
         const streamId = `support.support-request-${candidate.support_request_id}`;
         const definition = getSupportFlowDefinition(normalizeFlowType(candidate.flow_type));
 
@@ -2079,6 +2165,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
                 resolutionType: definition.defaultResolution,
                 summary: `Automatically resolved: the seller did not respond within the ${windowHours}-hour support window.`,
                 refundAmount: null,
+                refundBasis: await refundBasisFor(candidate.order_id, definition.defaultResolution),
                 resolvedByAccountId: null,
                 resolvedByRole: null,
                 resolvedAt: now,
@@ -2093,7 +2180,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
             // Zero new events means the case is already resolved (idempotent
             // no-op, e.g. a concurrent runner won the race); nothing further
             // to do for this candidate.
-            continue;
+            return;
           }
 
           const escalateResult = await commandHandler({
@@ -2109,12 +2196,14 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
             fallbackEscalated += 1;
           }
         } catch (error) {
+          // What the order's refund comes to is not known yet. The case waits for the next pass.
+          if (error instanceof ParticipantAttemptError && error.code === ORDER_REFUND_UNKNOWN) return;
           if (!(error instanceof SupportDomainError)) {
             throw error;
           }
           if (!definition.autoResolvesOnSellerSilence) {
             // Escalation itself was rejected (case already moved on); skip.
-            continue;
+            return;
           }
           // The default resolution could not be safely applied (for example
           // incomplete return evidence); fall back to escalating instead.
@@ -2139,19 +2228,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
             // (e.g. a concurrent runner or manual action already handled it).
           }
         }
-      }
+      });
 
       // 2. Halfway-elapsed reminders for the party currently expected to act
       // (the seller, while waiting on their response).
-      const responseReminderCandidates = await listSupportRequestsNeedingResponseReminder(deps.db, { now, limit });
-      for (const candidate of responseReminderCandidates) {
-        if (candidate.seller_response_due_at == null) {
-          continue;
-        }
-        const halfwayAt = fractionalPointIso(candidate.opened_at, candidate.seller_response_due_at, 0.5);
-        if (Date.parse(halfwayAt) > Date.parse(now)) {
-          continue;
-        }
+      await serveList("response-reminder", listSupportRequestsNeedingResponseReminder, async (candidate) => {
         try {
           const result = await commandHandler({
             streamId: `support.support-request-${candidate.support_request_id}`,
@@ -2168,16 +2249,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           // The case moved on (resolved, responded, or already reminded by a
           // concurrent runner) between the read-model query and this command.
         }
-      }
+      });
 
       // 3. Support-review-approaching reminders for ready-for-support cases
       // (last quarter of the review window).
-      const reviewReminderCandidates = await listSupportRequestsNeedingReviewReminder(deps.db, { now, limit });
-      for (const candidate of reviewReminderCandidates) {
-        const approachingAt = fractionalPointIso(candidate.opened_at, candidate.support_review_due_at, 0.75);
-        if (Date.parse(approachingAt) > Date.parse(now)) {
-          continue;
-        }
+      await serveList("review-reminder", listSupportRequestsNeedingReviewReminder, async (candidate) => {
         try {
           const result = await commandHandler({
             streamId: `support.support-request-${candidate.support_request_id}`,
@@ -2194,13 +2270,12 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           // The case moved on (resolved or already reminded by a concurrent
           // runner) between the read-model query and this command.
         }
-      }
+      });
 
       // 4. Contested/overdue cases outside the silence path (post-challenge,
       // post-declined-offer, or otherwise stale) escalate on deadline expiry
       // rather than auto-resolving.
-      const escalationCandidates = await listSupportRequestsOverdueForEscalation(deps.db, { now, limit });
-      for (const candidate of escalationCandidates) {
+      await serveList("overdue-escalation", listSupportRequestsOverdueForEscalation, async (candidate) => {
         try {
           const result = await commandHandler({
             streamId: `support.support-request-${candidate.support_request_id}`,
@@ -2217,12 +2292,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           // The case moved on (resolved/closed/cancelled) between the
           // read-model query and this command.
         }
-      }
+      });
 
       // 5. Resolved cases past their 7-day auto-close clock release
       // settlement holds and leave the operations queue.
-      const closeCandidates = await listSupportRequestsReadyForAutoClose(deps.db, { now, limit });
-      for (const candidate of closeCandidates) {
+      await serveList("auto-close", listSupportRequestsReadyForAutoClose, async (candidate) => {
         try {
           const result = await commandHandler({
             streamId: `support.support-request-${candidate.support_request_id}`,
@@ -2238,14 +2312,13 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           }
           // Already closed by a concurrent runner; idempotent no-op.
         }
-      }
+      });
 
       // 6. Return-for-refund cases whose return shipment the carrier has
       // delivered start their inspection window. The delivery is read from the
       // return's label row and not taken from the event, so one that is known
       // before the case waits for it still counts.
-      const deliveredReturnCandidates = await listSupportRequestsWithDeliveredReturn(deps.db, { now, limit });
-      for (const candidate of deliveredReturnCandidates) {
+      await serveList("delivered-return", listSupportRequestsWithDeliveredReturn, async (candidate) => {
         try {
           const result = await commandHandler({
             streamId: `support.support-request-${candidate.support_request_id}`,
@@ -2267,7 +2340,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           // concurrent runner was first, between the read-model query and this
           // command.
         }
-      }
+      });
 
       // 7. Return-for-refund cases whose returned item was delivered back
       // and whose 5-day inspection window has elapsed release automatically
@@ -2276,8 +2349,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       // the seller disputed within the window is excluded by the query
       // itself (its gate has already moved to `return-condition-disputed`),
       // so it never reaches this step.
-      const returnRefundCandidates = await listSupportRequestsReadyForReturnRefundRelease(deps.db, { now, limit });
-      for (const candidate of returnRefundCandidates) {
+      await serveList("return-refund-release", listSupportRequestsReadyForReturnRefundRelease, async (candidate) => {
         try {
           const result = await commandHandler({
             streamId: `support.support-request-${candidate.support_request_id}`,
@@ -2300,7 +2372,7 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
           // already released it) between the read-model query and this
           // command.
         }
-      }
+      });
 
       return {
         autoResolved,
@@ -2311,6 +2383,9 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         reviewRemindersEmitted,
         returnDeliveriesRecorded,
         returnRefundsReleased,
+        examined,
+        failed,
+        failedSupportRequestIds,
       };
     },
     listSupportOperationsQueue: (params) => listSupportOperationsQueue(deps.db, params),
@@ -2318,7 +2393,20 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     listSellerSupportRequests: (params) => listSellerSupportRequests(deps.db, params),
     getAccountSupportRequest: (supportRequestId, accountId) =>
       getAccountSupportRequest(deps.db, supportRequestId, accountId),
-    getSupportOperationsRequest: (supportRequestId, now) => getSupportOperationsRequest(deps.db, supportRequestId, now),
+    getSupportOperationsRequest: async (supportRequestId, now = new Date().toISOString()) => {
+      const supportRequest = await getSupportOperationsRequest(deps.db, supportRequestId, now);
+      if (!supportRequest) return null;
+      const basis = await getSupportOrderRefundBasis(deps.db, supportRequest.order_id);
+      return { ...supportRequest, operatorPolicy: projectSupportOperatorPolicy(supportRequest, now, basis) };
+    },
+    getReturnDecision: async ({ supportRequestId, party }) => {
+      if (!supportRequestIdPattern.test(supportRequestId)) return null;
+      const stored = await readCompleteStream(deps.eventStore, {
+        streamId: `support.support-request-${supportRequestId}`,
+      });
+      const events = stored.map((event) => createPassthroughDomainEventCodec<SupportRequestEvent>().decode(event));
+      return projectReturnDecision(events, party, party === null ? await maximumReturnRefund(events) : null);
+    },
     describeSupportRemedyOffer: async (supportRequest, actor) => {
       const { value: policy, version: policyVersion } = await resolvePlatformRemedyPolicy();
       return describeSupportRemedyOffer({

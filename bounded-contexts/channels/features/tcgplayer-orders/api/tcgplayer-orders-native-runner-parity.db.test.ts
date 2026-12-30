@@ -897,6 +897,41 @@ it.skipIf(!config)(
         await retired("b");
         console.info("b: an item whose history cannot be read");
 
+        // A sale's stock change names the listing it was sold from, also when an attempt that an earlier
+        // release began named none to Inventory. One that did not keep it here either names none.
+        await item("item-v");
+        const lasts = (total: number) =>
+          inStock(
+            "UPDATE event_store_events SET payload=payload||jsonb_build_object('totalQuantity',$1::int) WHERE stream_id='inventory.item-item-v'",
+            [total],
+          );
+        for (const connection of ["v-kept", "v-named", "v-unnamed"]) {
+          await connected(connection);
+          await linked(connection, "101", "item-v");
+          await admit(connection, order(connection + "-order"));
+          await lasts(0);
+          await again(connection + "-begun");
+          if (connection !== "v-kept")
+            await inStock(
+              "UPDATE event_owner_stream_inbound_evidence SET payload=payload-'listingId' WHERE resource_key='stock/account-1/item-v' AND status='PENDING'",
+            );
+          if (connection === "v-unnamed")
+            await inChannels(
+              "UPDATE channel_order_observations SET sale_targets=jsonb_build_array((sale_targets->0)-'listingId') WHERE connection_id=$1",
+              [connection],
+            );
+          await lasts(10);
+          await again(connection + "-sold");
+          await retired(connection);
+        }
+        const saleListings = await all(
+          native.stock,
+          `SELECT COALESCE(payload->'channelSale'->>'listingId','no listing') AS listing FROM event_store_events
+            WHERE event_type='inventory.item.adjusted' AND stream_id='inventory.item-item-v' ORDER BY global_position`,
+        );
+        note("v-listings", saleListings.map(({ listing }) => String(listing)).join(", "));
+        console.info("v: the listing a sale names");
+
         // A sale takes what the item has beyond its orders' holds. One made more
         // than six hours ago is recorded and shown to the seller. A line nobody
         // linked waits, and is sold once it is.
@@ -1671,6 +1706,13 @@ const RECEIPTS: readonly string[] = [
   "b-waits=b1 processing began 1",
   "b-read=ran 1 1 1 | processed 1 | item-b -1, b1 sold 1 of 1 101",
   "b-sold=b1 completed: 101 sale | pull-b1 unknown summary-missing 1/1/1/0",
+  "v-kept-begun=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "v-kept-sold=ran 1 1 1 | processed 1 | item-v -1, v-kept-order sold 1 of 1 101",
+  "v-named-begun=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "v-named-sold=ran 1 1 1 | processed 1 | item-v -1, v-named-order sold 1 of 1 101",
+  "v-unnamed-begun=item refused | failed: Inventory stock history is unavailable; reconciliation is required. | ",
+  "v-unnamed-sold=ran 1 1 1 | processed 1 | item-v -1, v-unnamed-order sold 1 of 1 101",
+  "v-listings=listing v-kept 101 Near Mint, listing v-named 101 Near Mint, no listing",
   "c-sales=ran 1 1 5 | processed 5 | item-c -2, c-whole sold 2 of 2 101, item-c -1, c-late sold 1 of 1 101, item-c2 -1, 1 short for ord_c2, c-short sold 1 of 2 102, item-c3 claimed, 1 short for ord_c3, c-none sold 0 of 1 103, item-c -1, c-some sold 1 of 1 101",
   "c-reads=c-late completed: 101 sale backdated-sale; c-none completed: 103 sale; c-short completed: 102 sale; c-some gap: 101 sale, 104 gap tcgplayer-order-unmapped link-not-found; c-whole completed: 101 sale | c-late backdated-sale open; c-some tcgplayer-order-unmapped open",
   "c-same=ran 1 1 1 | processed 1 | ",

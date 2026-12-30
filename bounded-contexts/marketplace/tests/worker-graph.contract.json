@@ -450,6 +450,70 @@
       "order": 0
     },
     {
+      "subscriptionName": "marketplace.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "marketplace-listing-quantity-reaction",
+      "sourceContextName": "ordering",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-listing-quantity-reaction:ordering:v1",
+      "handlers": {
+        "ordering.order.created": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["ordering.order.created"],
+      "streamPrefixes": "<undefined>",
+      "order": 96
+    },
+    {
+      "subscriptionName": "marketplace.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "marketplace-listing-quantity-reaction",
+      "sourceContextName": "inventory",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-listing-quantity-reaction:inventory:v1",
+      "handlers": {
+        "inventory.reservation.confirmed": "<function>",
+        "inventory.reservation.released": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["inventory.reservation.confirmed", "inventory.reservation.released"],
+      "streamPrefixes": "<undefined>",
+      "order": 97
+    },
+    {
+      "subscriptionName": "marketplace.channel-sale-quantity-reaction",
+      "handlerKind": "reaction",
+      "projectionName": "marketplace-channel-sale-quantity-reaction",
+      "sourceContextName": "inventory",
+      "targetContextName": "marketplace",
+      "subscriptionVersion": 1,
+      "checkpointKey": "marketplace-channel-sale-quantity-reaction:inventory:v1",
+      "handlers": {
+        "inventory.item.adjusted": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["inventory.item.adjusted"],
+      "streamPrefixes": "<undefined>",
+      "order": 98
+    },
+    {
       "subscriptionName": "marketplace.listing-stock-reaction",
       "handlerKind": "reaction",
       "projectionName": "marketplace-listing-stock-reaction",
@@ -1394,6 +1458,52 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 22
+    },
+    {
+      "subscriptionName": "marketplace.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "ordering",
+      "projectionName": "marketplace-listing-quantity-reaction",
+      "reactionName": "marketplace-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "ordering.order.created": "<function>"
+      },
+      "eventTypes": ["ordering.order.created"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 96
+    },
+    {
+      "subscriptionName": "marketplace.listing-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "inventory",
+      "projectionName": "marketplace-listing-quantity-reaction",
+      "reactionName": "marketplace-listing-quantity-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "inventory.reservation.confirmed": "<function>",
+        "inventory.reservation.released": "<function>"
+      },
+      "eventTypes": ["inventory.reservation.confirmed", "inventory.reservation.released"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 97
+    },
+    {
+      "subscriptionName": "marketplace.channel-sale-quantity-reaction",
+      "handlerKind": "reaction",
+      "sourceContextName": "inventory",
+      "projectionName": "marketplace-channel-sale-quantity-reaction",
+      "reactionName": "marketplace-channel-sale-quantity-reaction",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "inventory.item.adjusted": "<function>"
+      },
+      "eventTypes": ["inventory.item.adjusted"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 98
     },
     {
       "subscriptionName": "marketplace.listing-stock-reaction",

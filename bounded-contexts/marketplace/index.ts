@@ -32,6 +32,9 @@ import {
   buildMarketplaceInventoryProjectionHandlers,
 } from "./features/listings/integrations/supply/supply-projection";
 import { buildMarketplaceCatalogPictureProjectionHandlers } from "./features/listings/integrations/catalog/catalog-picture";
+import { buildChannelSaleQuantityReactionHandlers } from "./features/listings/integrations/supply/channel-sale-quantity-reaction";
+import { buildListingQuantityReactionHandlers } from "./features/listings/integrations/supply/listing-quantity-reaction";
+import { marketplaceListingQuantitySchemaMigrations } from "./features/listings/integrations/supply/listing-quantity-schema";
 import { buildListingStockReactionHandlers } from "./features/listings/integrations/supply/listing-stock-reaction";
 import { buildMarketplaceSettlementNegativeBalanceProjectionHandlers } from "./features/listings/integrations/settlement/negative-balance-projection";
 import { buildMarketplaceListingProjectionHandlers } from "./features/listings/read-model/projection";
@@ -108,6 +111,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
     ...marketplaceUnloggedProjectionSchemaMigrations,
     ...marketplaceSupplyProjectionSchemaMigrations,
     ...marketplaceListingSchemaMigrations,
+    ...marketplaceListingQuantitySchemaMigrations,
     ...marketplaceListingReadModelSchemaMigrations,
     ...marketplaceUnlistedStockSchemaMigrations,
     ...marketplaceOfferSchemaMigrations,
@@ -163,6 +167,7 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
       onAccountStatusChanged: (db, event, accountId) => emitBuyerAccountOfferMatchPatches(db, event, accountId),
     });
     const listingStockReactionHandlers = buildListingStockReactionHandlers(services.db, services.listings);
+    const listingQuantityReactionHandlers = buildListingQuantityReactionHandlers(services.db, services.listings);
 
     return [
       ...buildEventSubscriptionsFromManifest({
@@ -215,6 +220,10 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
         handlers: {
           "marketplace.marketplace.offer-payment-authorization-reconcile": () =>
             buildBuyerInstrumentReconciliation(services.offerPaymentAuthorization.reconcile),
+          "ordering.marketplace-listing-quantity-reaction": () => listingQuantityReactionHandlers,
+          "inventory.marketplace-listing-quantity-reaction": () => listingQuantityReactionHandlers,
+          "inventory.marketplace-channel-sale-quantity-reaction": () =>
+            buildChannelSaleQuantityReactionHandlers(services.db, services.listings),
           "inventory.marketplace-listing-stock-reaction": () => listingStockReactionHandlers,
           "marketplace.marketplace-listing-stock-reaction": () => listingStockReactionHandlers,
           "pricing.marketplace-managed-offer-reaction": () =>

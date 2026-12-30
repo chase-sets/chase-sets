@@ -859,6 +859,8 @@ it.skipIf(!config)(
         await coverage("l7", "10.00", "settled", "rfd_other");
         await coverage("l8", "9.00");
         await coverage("l10", "10.00", "released");
+        // Two sellers' orders in one payment.
+        await created("l12", [payout("l12_1", "la", 4000), payout("l12_2", "lb", 4000)]);
         const shared = await size();
         await authorized("l1", "m", 500, 1000);
         await completed("l1", "m", 1500, { currencyCode: "USD" });
@@ -885,15 +887,32 @@ it.skipIf(!config)(
         await authorized("l10", "m", 500, 1000);
         await completed("l10", "m", 1500);
         await authorized("l11", "m", 500, 0);
+        // The sellers' part is at most what the refund would take without an authorization: here all of the first
+        // seller's 40.00 out of 55.00 paid, and nothing of the other's, who then gives back 14.55 of 20.00. Of an order
+        // whose cap is used up it is nothing, and one that no payout belongs to has no seller.
+        await authorized("l12", "l12", 5500, 0);
+        await completed("l12", "l12", 5500, attributed("l12_1", 5500, 5500, 5500));
+        await authorized("l13", "l12", 2000, 0);
+        await completed("l13", "l12", 2000, attributed("l12_2", 2000, 2000, 5500));
+        await authorized("l14", "l12", 500, 0);
+        await completed("l14", "l12", 500, attributed("l12_1", 500, 6000, 5500));
+        await authorized("l15", "l12", 500, 0);
+        await completed("l15", "l12", 500, attributed("l12_3", 500, 500, 5500));
         note("l", await probe());
         await ts();
         await parity();
         expect(await moved(shared)).toEqual([
           "m opened",
-          "m ledger-entry-posted debit 5.00",
-          "m negative-balance-entered -5.00",
+          "m ledger-entry-posted debit 4.00",
+          "m negative-balance-entered -4.00",
           "reserve-usd settled",
-          "m ledger-entry-posted debit 5.00",
+          "m ledger-entry-posted debit 4.00",
+          "la opened",
+          "la ledger-entry-posted debit 40.00",
+          "la negative-balance-entered -40.00",
+          "lb opened",
+          "lb ledger-entry-posted debit 14.55",
+          "lb negative-balance-entered -14.55",
         ]);
         expect
           .soft(
@@ -903,7 +922,7 @@ it.skipIf(!config)(
             ),
           )
           .toEqual([
-            "l1 reconciled 5.00 10.00",
+            "l1 reconciled 4.00 10.00",
             "l2 reconciled 0.00 10.00",
             "l3 quarantined currency-mismatch",
             "l4 quarantined amount-mismatch",
@@ -914,6 +933,10 @@ it.skipIf(!config)(
             "l9 quarantined no-seller-exposure",
             "l10 quarantined coverage-not-reserved",
             "l11 authorized",
+            "l12 reconciled 40.00 0.00",
+            "l13 reconciled 14.55 0.00",
+            "l14 reconciled 0.00 0.00",
+            "l15 quarantined no-seller-exposure",
           ]);
         console.info("l: refunds paid as they were authorized, or quarantined");
 
@@ -1374,8 +1397,107 @@ it.skipIf(!config)(
         expect(await moved(late)).toEqual(["q ledger-entry-posted credit 10.00 pending"]);
         console.info("d: the throws quarantine the same payments; a retry records and credits");
 
+        // An inquiry takes nothing, and does not open a wallet. When it closes, each
+        // seller gets back what their wallet says was once taken for it.
+        const inquiry = (id: string, message: string, data: Record<string, unknown> = {}) =>
+          disputed(id, 1000, { disputeMessage: "warning_" + message, ...data });
+        const ended = { disputeStatus: "charge.dispute.closed" };
+        const won = { ...ended, disputeMessage: "won", disputeLifecycleState: "won" };
+        const lost = { ...ended, disputeMessage: "lost", disputeLifecycleState: "lost" };
+        const wasDebited = async (account: string, order: string, amount: string) =>
+          stored(
+            wallet(account),
+            "settlement.wallet.ledger-entry-posted",
+            entry(account, {
+              ledgerEntryId: `led_chargeback_dp_${order.split("_")[0]}_ord_${order}`,
+              kind: "adjustment",
+              direction: "debit",
+              amount,
+              orderId: "ord_" + order,
+              paymentId: "pay_" + order.split("_")[0],
+            }),
+          );
+        for (const account of ["xd", "xf", "xh", "xi", "xj"]) {
+          await opened(account);
+          await stored(wallet(account), "settlement.wallet.ledger-entry-posted", entry(account, {}));
+        }
+        await wasDebited("xd", "x4_1", "7.00");
+        await wasDebited("xd", "x4_3", "2.50");
+        await wasDebited("xf", "x5", "3.00");
+        await wasDebited("xh", "x6", "1.00");
+        await wasDebited("xi", "x8_1", "4.00");
+        await wasDebited("xj", "x8_2", "4.00");
+        await stored(wallet("xj"), "settlement.wallet.nobody-knows", {});
+        const asked = await size();
+        // One that is opened, looked at and closed.
+        await created("x1", [payout("x1_1", "xa", 1000), payout("x1_2", "xb", 2000)]);
+        await inquiry("x1", "needs_response");
+        await inquiry("x1", "under_review", { disputeLifecycleState: "open" });
+        await inquiry("x1", "closed", { ...ended, disputeLifecycleState: "won" });
+        // One that becomes a dispute and is won, and one that is lost and told of late.
+        await created("x2", [payout("x2", "xb", 1500)]);
+        await inquiry("x2", "needs_response");
+        await disputed("x2", 1000);
+        await disputed("x2", 1000, won);
+        await created("x3", [payout("x3", "xc", 1500)]);
+        await inquiry("x3", "needs_response");
+        await disputed("x3", 1000);
+        await disputed("x3", 1000, lost);
+        await inquiry("x3", "under_review");
+        // One that was debited for two of three orders, closed twice. The amounts are
+        // the wallet's, not the shares of the ten dollars.
+        await created("x4", [payout("x4_1", "xd", 3000), payout("x4_2", "xe", 3000), payout("x4_3", "xd", 3000)]);
+        await inquiry("x4", "closed", ended);
+        await inquiry("x4", "closed", { ...ended, disputeLifecycleState: "won" });
+        // Two more that were debited: the first is lost, the second becomes a dispute that is won.
+        await created("x5", [payout("x5", "xf", 1500)]);
+        await inquiry("x5", "closed", { ...ended, disputeLifecycleState: "lost" });
+        await created("x6", [payout("x6", "xh", 1500)]);
+        await disputed("x6", 1000);
+        await disputed("x6", 1000, won);
+        // A dispute whose first report is that it was won.
+        await created("x7", [payout("x7", "xg", 1500)]);
+        await disputed("x7", 1000, won);
+        note("x", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await moved(asked)).toEqual([
+          "xb opened",
+          "xb ledger-entry-posted debit 1.00",
+          "xb negative-balance-entered -1.00",
+          "xb ledger-entry-posted credit 1.00",
+          "xb negative-balance-recovered 0.00",
+          "xc opened",
+          "xc ledger-entry-posted debit 1.00",
+          "xc negative-balance-entered -1.00",
+          "xd ledger-entry-posted credit 7.00",
+          "xd ledger-entry-posted credit 2.50",
+          "xh ledger-entry-posted credit 1.00",
+          "xg opened",
+          "xg ledger-entry-posted debit 1.00",
+          "xg negative-balance-entered -1.00",
+          "xg ledger-entry-posted credit 1.00",
+          "xg negative-balance-recovered 0.00",
+        ]);
+        // One whose second seller has a wallet nobody can read, so neither gets anything. It has
+        // a pass of its own: the incumbent credits the first seller before it is refused, and
+        // that spends a position.
+        const unread = await size();
+        await created("x8", [payout("x8_1", "xi", 1500), payout("x8_2", "xj", 1500)]);
+        await inquiry("x8", "closed", ended);
+        note("x-unread", await probe());
+        await ts();
+        for (const db of [native, inc]) await reposition(db);
+        await parity();
+        expect(await size()).toBe(unread);
+        const refusedNow = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
+        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
+        console.info("x: inquiries take nothing and give back what was taken");
+
         // A lost recovery marker with blocked streams: both replay and
-        // complete no rebuild.
+        // complete no rebuild. No wallet moves again.
+        const once = await size();
         await dropMarkers();
         note("e-steps", await recoverUntilSettled(probe));
         note("e-incumbent", await syncIncumbent());
@@ -1383,6 +1505,7 @@ it.skipIf(!config)(
         note("e-generation", JSON.stringify(await generation(native)));
         expect(await generation(native)).toEqual(await generation(inc));
         await parity();
+        expect(await size()).toBe(once);
         console.info("e: replay with blocked streams settles the same on both");
       });
       console.info("receipts", JSON.stringify(receipts));
@@ -1390,42 +1513,44 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         "a=applied 24 23",
-        "l=applied 48 24",
-        "b-captured=applied 50 2",
+        "l=applied 57 33",
+        "b-captured=applied 59 2",
         "b-incumbent=3",
-        "b-native=applied 55 2",
-        "w=applied 58 3",
+        "b-native=applied 64 2",
+        "w=applied 67 3",
         "f-steps=reset,completed",
         "f-incumbent=completed",
         'f-generation={"state":"active","rebuilding":false,"projection_revision":1}',
         "f-current=current",
-        "f-after=applied 58 0",
+        "f-after=applied 67 0",
         "f-lost-steps=reset,completed",
         "f-lost-incumbent=completed",
         "g-steps=reset,completed",
-        "g-after=applied 58 0",
-        "i-raced=applied 60 2",
-        "i-again=applied 60 0",
+        "g-after=applied 67 0",
+        "i-raced=applied 69 2",
+        "i-again=applied 69 0",
         "j-refused=page refused",
-        "j-again=applied 62 2",
-        "p=applied 68 6",
-        "p-disputed=applied 70 2",
-        "r=applied 75 5",
-        "r-short=applied 83 8",
+        "j-again=applied 71 2",
+        "p=applied 77 6",
+        "p-disputed=applied 79 2",
+        "r=applied 84 5",
+        "r-short=applied 92 8",
         "s-untimed=page refused",
         "s-id=page refused",
         "s-list=page refused",
         "s-time=page refused",
         "s-data=source refused",
         "s-data-incumbent=stalled",
-        "s-mended=applied 90 1",
-        "d=applied 120 30",
+        "s-mended=applied 99 1",
+        "d=applied 129 30",
         'd-blocked=[["q1",0],["q10",0],["q11",0],["q12",0],["q2",1],["q3",0],["q4",0],["q5",0],["q6",0],["q7",0],["q8",0],["q9",0],["r1",0],["r2",0],["r3",0],["r4",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
         "d-retry-none=already resolved",
         "d-late=resolved",
         "d-late-incumbent=resolved",
+        "x=applied 152 23",
+        "x-unread=applied 154 2",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'settlement.settlement-payment-input-projection' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

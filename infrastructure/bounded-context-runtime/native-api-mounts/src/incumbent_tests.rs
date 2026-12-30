@@ -11,6 +11,8 @@ const RATE_LIMIT: &str = include_str!("../../../../contracts/http/rate-limit.ts"
 const RATE_LIMIT_POLICY: &str = include_str!(
     "../../../../bounded-contexts/platform-operations/features/rate-limit-policy/domain/rate-limit-policy.ts"
 );
+const PRODUCTS: &str = include_str!("../../../../contracts/product-selection/index.ts");
+const INSTANT: &str = include_str!("../../../../contracts/primitives/iso-utc-timestamp.ts");
 const POLICY_CACHE: &str = include_str!("../../../platform-policy/cache.ts");
 const POLICY_QUERIES: &str = include_str!("../../../platform-policy/queries.ts");
 const POLICY_RESOLVER: &str = include_str!("../../../platform-policy/resolver.ts");
@@ -34,6 +36,32 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        // `Call::address`
+        (
+            part(
+                RATE_LIMIT,
+                "export function publicClientRequestKey(",
+                "\n}\n",
+            ),
+            0x717d_c838_f922_b84c,
+        ),
+        // `product_selection`
+        (
+            part(
+                PRODUCTS,
+                "export function getOrderedProductSelectionDimensions(",
+                "\n/** Whether a dimension is in play",
+            ),
+            0xdcfc_36cf_1dd4_908c,
+        ),
+        (
+            part(
+                PRODUCTS,
+                "export function productSelectionEntriesToRecord(",
+                "\n/** Ready-to-render field description",
+            ),
+            0xb27a_680d_f285_f4cf,
+        ),
         // `Acting::is_platform_admin`
         (
             part(
@@ -226,6 +254,18 @@ fn the_typescript_is_the_one_this_follows() {
         (
             part(RATE_LIMIT_POLICY, "function applyRateLimitPolicy(", "\n}\n"),
             0xb0bd_7d61_fe38_e03e,
+        ),
+        (
+            part(INSTANT, "const ISO_INSTANT_RE =", "\n/** A day"),
+            0xd53d_cca9_9a29_6405,
+        ),
+        (
+            part(INSTANT, "export function isCalendarDate(", "\n}\n"),
+            0x8289_affa_5bb8_b3f1,
+        ),
+        (
+            part(INSTANT, "export function isIsoInstant(", "\n}\n"),
+            0x1936_ec3c_c8f7_8f1d,
         ),
         (
             part(POLICY_CACHE, "export const POLICY_CACHE_MAX_AGE_MS", ";\n"),

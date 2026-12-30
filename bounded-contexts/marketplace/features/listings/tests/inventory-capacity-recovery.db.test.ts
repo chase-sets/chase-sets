@@ -27,6 +27,8 @@ import {
   buildListingStockReactionHandlers,
   marketplaceSupplyCheckpointKey,
 } from "../integrations/supply/listing-stock-reaction";
+import { buildChannelSaleQuantityReactionHandlers } from "../integrations/supply/channel-sale-quantity-reaction";
+import { buildListingQuantityReactionHandlers } from "../integrations/supply/listing-quantity-reaction";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
@@ -254,6 +256,330 @@ describeDb("inventory capacity recovery through stored events and projections", 
     );
     await f.adjust(9);
     expect(await offered()).toEqual([5, 5, false]);
+  });
+
+  describe("a typed quantity as Orders sell it", () => {
+    async function selling(total: number) {
+      const f = await fixture(pools.marketplace, total);
+      await pools.marketplace.query(
+        "INSERT INTO marketplace_account_pages (account_id, display_name, status) VALUES ('acc_seller', 'Seller', 'active') ON CONFLICT (account_id) DO NOTHING",
+      );
+      return {
+        ...f,
+        /** Status, reason, units for sale and what a page shows; the fee terms always cover the quantity. */
+        shown: async (listingId = "lst_typed") => {
+          const listing = await f.listings.getSellerListing(listingId, "acc_seller");
+          const state = await f.listings.loadListingState(listingId);
+          expect([listing?.quantity_cap, listing?.pause_reason]).toEqual([state.quantityCap, state.pauseReason]);
+          expect(state.feeLocks.reduce((units, lock) => units + lock.unitCount, 0)).toBe(state.quantityCap);
+          const onSale = await f.listings.listItemListings("cat_test::", listingId);
+          const buyers = onSale.reduce((units, item) => units + item.visible_quantity, 0);
+          expect(buyers).toBe(state.status === "active" ? listing?.visible_quantity : 0);
+          return [state.status, state.pauseReason, listing?.quantity_cap, listing?.visible_quantity];
+        },
+        setQuantity: async (quantityCap: number, listingId = "lst_typed") => {
+          const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+          await f.listings.updateListingQuantityCap(
+            {
+              ...listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap }),
+              feeQuoteFingerprint: quote.fee_quote_fingerprint,
+            },
+            context,
+          );
+          await f.project();
+        },
+      };
+    }
+
+    it("counts down as units sell, stops at zero with stock left, and comes back when an Order is cancelled", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 2);
+      const { feeLocks } = await f.listings.loadListingState("lst_typed");
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.sell("ord_b", { lst_typed: 1 });
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(
+        await createListingActionAttentionSourceFromReadModel(pools.marketplace).load({
+          accountId: "acc_seller",
+          now: new Date().toISOString(),
+        }),
+      ).toEqual([]);
+
+      // Stock added later never raises a quantity the seller typed.
+      await f.adjust(9);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      await expect(
+        f.listings.publishListing(
+          listingTestCommand("listing.publish", { accountId: "acc_seller", listingId: "lst_typed" }),
+          context,
+        ),
+      ).rejects.toMatchObject({ code: "quantity-sold" });
+
+      await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.cancel("ord_b", "payment-deadline");
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      expect((await f.listings.loadListingState("lst_typed")).feeLocks).toEqual(feeLocks);
+      await f.replay();
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("counts each Order once, however often its events are applied or a worker stops half way", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const order = await f.sell("ord_a", { lst_typed: 2 });
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      const sold = await f.count();
+      await Promise.all([order.again(), order.again()]);
+      expect(await f.count()).toBe(sold);
+
+      const back = await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      const returned = await f.count();
+      await Promise.all([back.again(), order.again()]);
+      await back.again();
+      expect(await f.count()).toBe(returned);
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+    });
+
+    it("never offers more than was typed when several Orders land on one Listing together", async () => {
+      const f = await selling(9);
+      await f.create("lst_typed", 3);
+      const orders = [];
+      for (const orderId of ["ord_a", "ord_b", "ord_c"])
+        orders.push(await f.sell(orderId, { lst_typed: 1 }, { apply: false }));
+      await Promise.all(orders.map((order) => order.again()));
+      await f.project();
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      const uses = (await f.events("lst_typed")).flatMap(({ payload }) => {
+        const use = (payload as { quantityUse?: { orderId: string } }).quantityUse;
+        return use ? [use.orderId] : [];
+      });
+      expect(uses.sort()).toEqual(["ord_a", "ord_b", "ord_c"]);
+    });
+
+    it("waits for the Order and for the stock it holds before it counts a sale", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      const before = await f.count();
+      await expect(f.confirm("ord_missing", "hold_missing")).rejects.toThrow("Order ord_missing is not recorded yet");
+      await f.recordOrder("ord_missing", { lst_typed: 1 });
+      await expect(f.confirm("ord_missing", "hold_missing")).rejects.toThrow("hold hold_missing is not projected yet");
+      expect(await f.count()).toBe(before);
+      await f.hold("hold_missing", 1);
+      await f.confirm("ord_missing", "hold_missing");
+      await expect(f.releaseReservation("ord_missing", "hold_missing", "order-cancelled")).rejects.toThrow(
+        "the end of hold hold_missing is not projected yet",
+      );
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("keeps the quantity of Listings that sold before this began, and of stock that left another way", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await pools.marketplace.query(
+        "UPDATE marketplace_listing_quantity_start SET started_at = now() + interval '1 h'",
+      );
+      const early = await f.sell("ord_early", { lst_typed: 2 });
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      await pools.marketplace.query("UPDATE marketplace_listing_quantity_start SET started_at = now()");
+      await early.again();
+      await f.cancel("ord_early");
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+
+      // The units of a colliding hold went to somebody else, so they don't come back.
+      await f.sell("ord_collided", { lst_typed: 1 });
+      await f.cancel("ord_collided", "hold-collision");
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("keeps a seller's pause while units come back, and lets a new quantity start from zero", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 1);
+      // Both reads a seller has say what a new quantity alone would not undo.
+      const pausedBeforeSold = async () => {
+        const listing = await f.listings.getSellerListing("lst_typed", "acc_seller");
+        const listed = await f.listings.listSellerListings({ accountId: "acc_seller" });
+        expect(listed.items.find((row) => row.listing_id === "lst_typed")).toEqual(listing);
+        return listing?.pause_reason_before_sold;
+      };
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect(await pausedBeforeSold()).toBeNull();
+      await f.listings.pauseListing(
+        listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
+        context,
+      );
+      await f.project();
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(await pausedBeforeSold()).toBe("seller");
+      await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+      expect(await pausedBeforeSold()).toBeNull();
+      await f.reconcile();
+      expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+
+      await f.create("lst_again", 1);
+      await f.sell("ord_b", { lst_again: 1 });
+      expect(await f.shown("lst_again")).toEqual(["paused", "quantity-sold", 1, 0]);
+      await expect(f.setQuantity(5, "lst_again")).rejects.toMatchObject({ code: "quantity-exceeds-stock" });
+      await f.setQuantity(1, "lst_again");
+      expect(await f.shown("lst_again")).toEqual(["active", null, 1, 1]);
+      // The Order that used up the old quantity adds its unit to the new one when it is cancelled.
+      await f.cancel("ord_b");
+      expect(await f.shown("lst_again")).toEqual(["active", null, 2, 2]);
+    });
+
+    it("lets a Listing beside it offer everything else, without counting units that are gone", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 2);
+      await f.create("lst_all", null);
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 3, 3],
+      ]);
+      await f.sell("ord_a", { lst_typed: 2 });
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["paused", "quantity-sold", 2, 0],
+        ["active", null, 3, 3],
+      ]);
+      await f.sell("ord_all", { lst_all: 1 });
+      expect(await f.shown("lst_all")).toEqual(["active", null, 3, 2]);
+      // A sold-out Listing offers nothing, so added stock is all for the other one.
+      await f.adjust(7);
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["paused", "quantity-sold", 2, 0],
+        ["active", null, 4, 4],
+      ]);
+    });
+
+    it("doesn't put a returned unit on sale twice when a Listing beside it offers it already", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.create("lst_all", null);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 2, 2],
+      ]);
+      // The freed stock reaches the Listing that offers everything before the cancelled Order does.
+      await f.cancel("ord_a");
+      expect([await f.shown(), await f.shown("lst_all")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 3, 3],
+      ]);
+    });
+
+    it("splits an Order over the Listings it was sold from", async () => {
+      const f = await selling(6);
+      await f.create("lst_typed", 3);
+      await f.create("lst_other", 3);
+      await f.sell("ord_both", { lst_typed: 1, lst_other: 3 });
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["paused", "quantity-sold", 3, 0],
+      ]);
+      await f.cancel("ord_both");
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 3, 3],
+        ["active", null, 3, 3],
+      ]);
+    });
+
+    it("counts down as TCGplayer or eBay sells units, and goes off sale at zero with stock left", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.sellOnChannel("sale_b", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      // The cancelled Order's unit is the only one that comes back.
+      await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.replay();
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+    });
+
+    it("counts each channel sale once, however often its event is applied", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 4);
+      const sale = await f.sellOnChannel("sale_a", "lst_typed", 2);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      const sold = await f.count();
+      await Promise.all([sale.again(), sale.again()]);
+      await f.replay();
+      await sale.again();
+      expect(await f.count()).toBe(sold);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("takes a channel sale off the Listing it was sold from, and leaves the one beside it on sale", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.create("lst_other", 2);
+      await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 2, 2],
+      ]);
+      await f.sellOnChannel("sale_b", "lst_other", 2);
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["paused", "quantity-sold", 2, 0],
+      ]);
+    });
+
+    it("lets stock alone limit a Listing that offers everything when a channel sells from it", async () => {
+      const f = await selling(5);
+      await f.create("lst_all", null);
+      const before = await f.count();
+      await f.sellOnChannel("sale_all", "lst_all", 1);
+      expect(await f.shown("lst_all")).toEqual(["active", null, 5, 4]);
+      expect((await f.listings.loadListingState("lst_all")).followsStock).toBe(true);
+      expect(await f.count()).toBe(before);
+    });
+
+    it("leaves a typed quantity alone when the channel sale names no Listing", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 2);
+      const before = await f.count();
+      await f.sellOnChannel("sale_unnamed", null, 1);
+      expect(await f.count()).toBe(before);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("leaves out a channel sale from before the seller last set the quantity, however late it arrives", async () => {
+      const f = await selling(9);
+      const minutes = (count: number) => new Date(Date.now() + count * 60_000).toISOString();
+      await f.create("lst_typed", 3);
+      const early = await f.sellOnChannel("sale_early", "lst_typed", 1, minutes(-5));
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      await f.sellOnChannel("sale_later", "lst_typed", 1, minutes(5));
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      // What a sale left over is not a quantity the seller set.
+      await f.sellOnChannel("sale_between", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      const beforeSet = new Date().toISOString();
+      await f.setQuantity(5);
+      await f.sellOnChannel("sale_known", "lst_typed", 1, beforeSet);
+      await early.again();
+      expect(await f.shown()).toEqual(["active", null, 5, 5]);
+    });
+
+    it("keeps a seller's pause when a channel sells the last units", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 1);
+      await f.listings.pauseListing(
+        listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
+        context,
+      );
+      await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(await f.listings.loadListingState("lst_typed")).toMatchObject({ pauseReasonBeforeSold: "seller" });
+    });
   });
 
   it("allocates fitting candidates deterministically after active commitments despite stale projections and concurrent callbacks", async () => {
@@ -715,6 +1041,7 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     const event = toTransportEvent(appended[0]!);
     const reaction = buildListingStockReactionHandlers(pool, runtime)[type];
     if (reaction) await expect(reaction(event)).rejects.toThrow("has not applied");
+    if (payload.channelSale) await expect(channelSales[type]!(event)).rejects.toThrow("is not projected yet");
     await supply[type]!(event);
     await pool.query(
       `WITH reached AS (
@@ -730,8 +1057,71 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       [marketplaceSupplyCheckpointKey, String(event.globalPosition)],
     );
     await reaction?.(event);
+    await channelSales[type]?.(event);
     await project();
+    return event;
   }
+  const quantity = buildListingQuantityReactionHandlers(pool, listings);
+  const channelSales = buildChannelSaleQuantityReactionHandlers(pool, listings);
+  async function append(type: string, payload: JsonObject, streamId: string) {
+    const previous = await store.readStream({ streamId });
+    const [stored] = await store.appendToStream({
+      streamId,
+      expectedVersion: previous.length,
+      context,
+      events: [{ eventType: type, payload }],
+    });
+    const event = toTransportEvent(stored!);
+    return {
+      again: async () => {
+        await quantity[type]!(event);
+        await project();
+      },
+    };
+  }
+  async function recordOrder(orderId: string, units: Readonly<Record<string, number>>) {
+    const lines = Object.entries(units).map(([listingId, count], index) => ({
+      lineId: `${orderId}_${index}`,
+      listingId,
+      inventoryItemId: "inv_shared",
+      quantity: count,
+    }));
+    const order = await append(
+      "ordering.order.created",
+      {
+        orderId,
+        lines,
+        reservationRequests: [
+          {
+            reservationRequestId: `rsv_${orderId}`,
+            inventoryItemId: "inv_shared",
+            sellerAccountId: "acc_seller",
+            quantity: lines.reduce((sum, line) => sum + line.quantity, 0),
+          },
+        ],
+      },
+      `ordering.order-${orderId}`,
+    );
+    await order.again();
+  }
+  const reservation = (orderId: string, holdId: string) => ({
+    orderId,
+    reservationRequestId: `rsv_${orderId}`,
+    holdId,
+  });
+  const reserve = (orderId: string, holdId: string) =>
+    append("inventory.reservation.confirmed", reservation(orderId, holdId), `ordering.reservation-${orderId}`);
+  const unreserve = (orderId: string, holdId: string, releaseReason: string) =>
+    append(
+      "inventory.reservation.released",
+      {
+        ...reservation(orderId, holdId),
+        sellerAccountId: "acc_seller",
+        releasedAt: new Date().toISOString(),
+        releaseReason,
+      },
+      `ordering.reservation-${orderId}`,
+    );
   await pool.query(
     "INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, product_measure_snapshots) VALUES ('cat_test', 'Test Card', 'published', $1)",
     [JSON.stringify([measure])],
@@ -762,6 +1152,34 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     },
     "inventory.item-inv_shared",
   );
+  const placeHold = (id: string, held: number) =>
+    emit(
+      "inventory.hold.placed",
+      {
+        holdId: id,
+        itemId: "inv_shared",
+        accountId: "acc_seller",
+        quantity: held,
+        reason: "Ordering commitment",
+        notes: null,
+        purpose: "order",
+        sourceRef: null,
+        expiresAt: null,
+      },
+      `inventory.hold-${id}`,
+    );
+  const releaseHold = (id: string, terminal: "released" | "expired", runtime = listings) =>
+    emit(
+      `inventory.hold.${terminal}`,
+      {
+        holdId: id,
+        releasedAt: new Date().toISOString(),
+        expiredAt: new Date().toISOString(),
+        releaseReason: "checkout-expired",
+      },
+      `inventory.hold-${id}`,
+      runtime,
+    );
   return {
     listings,
     store,
@@ -801,34 +1219,8 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       );
       await project();
     },
-    hold: (id: string, quantity: number) =>
-      emit(
-        "inventory.hold.placed",
-        {
-          holdId: id,
-          itemId: "inv_shared",
-          accountId: "acc_seller",
-          quantity,
-          reason: "Ordering commitment",
-          notes: null,
-          purpose: "order",
-          sourceRef: null,
-          expiresAt: null,
-        },
-        `inventory.hold-${id}`,
-      ),
-    release: (id: string, terminal: "released" | "expired", runtime = listings) =>
-      emit(
-        `inventory.hold.${terminal}`,
-        {
-          holdId: id,
-          releasedAt: new Date().toISOString(),
-          expiredAt: new Date().toISOString(),
-          releaseReason: "checkout-expired",
-        },
-        `inventory.hold-${id}`,
-        runtime,
-      ),
+    hold: placeHold,
+    release: releaseHold,
     /** Inventory writes both facts together, the item's first. */
     ship: async (id: string, quantity: number) => {
       await emit(
@@ -851,6 +1243,53 @@ async function fixture(pool: PgTransactionalPool, total: number) {
         { itemId: "inv_shared", quantityDelta: totalQuantity - current.rows[0]!.total_quantity },
         "inventory.item-inv_shared",
       );
+    },
+    /** A sale Inventory recorded from TCGplayer or eBay: one stock change, which names the Listing if it is known. */
+    sellOnChannel: async (
+      saleId: string,
+      listingId: string | null,
+      units: number,
+      soldAt = new Date().toISOString(),
+    ) => {
+      const event = await emit(
+        "inventory.item.adjusted",
+        {
+          itemId: "inv_shared",
+          quantityDelta: -units,
+          reason: "External channel sale",
+          reasonCode: "sold-external-channel",
+          sourceRef: null,
+          ...(listingId ? { channelSale: { saleId, listingId, soldAt } } : {}),
+        },
+        "inventory.item-inv_shared",
+      );
+      return {
+        again: async () => {
+          await channelSales["inventory.item.adjusted"]!(event);
+          await project();
+        },
+      };
+    },
+    recordOrder,
+    confirm: async (orderId: string, holdId: string) => (await reserve(orderId, holdId)).again(),
+    releaseReservation: async (orderId: string, holdId: string, reason: string) =>
+      (await unreserve(orderId, holdId, reason)).again(),
+    /** Units of one Order by Listing, in the order Inventory and Ordering write them. */
+    sell: async (orderId: string, units: Readonly<Record<string, number>>, options = { apply: true }) => {
+      await recordOrder(orderId, units);
+      await placeHold(
+        `hold_${orderId}`,
+        Object.values(units).reduce((sum, count) => sum + count, 0),
+      );
+      const confirmed = await reserve(orderId, `hold_${orderId}`);
+      if (options.apply) await confirmed.again();
+      return confirmed;
+    },
+    cancel: async (orderId: string, reason = "order-cancelled") => {
+      await releaseHold(`hold_${orderId}`, "released");
+      const released = await unreserve(orderId, `hold_${orderId}`, reason);
+      await released.again();
+      return released;
     },
     reconcile: async () => {
       await listings.reconcileInventoryCapacity("inv_shared");

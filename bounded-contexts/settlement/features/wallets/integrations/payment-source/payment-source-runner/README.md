@@ -26,12 +26,18 @@ countable reviews. Some facts move money:
   funds included.
 - A refund debits its sellers. One with an authorization is paid as it says: the
   sellers' part from their wallets and the platform's from its reservation in the
-  protection reserve. One whose evidence disagrees with its authorization moves
-  nothing and is kept as `quarantined` with its reason, for an operator.
+  protection reserve. The sellers' part is at most what the same refund without an
+  authorization would debit them, shared the same way, and the row keeps the cents that
+  were posted. One whose evidence disagrees with its authorization, or whose sellers'
+  part no refunded order can take, moves nothing and is kept as `quarantined` with its
+  reason, for an operator.
 - A refund that names a part of it as wallet balance credits that part to the buyer,
   once for each refund, and gives each lot of added funds back what the capture took.
   The sellers' part is still worked out from the whole refund.
-- A dispute debits its sellers, and a dispute that is won credits them back.
+- A dispute debits its sellers, and a dispute that is won credits them back. An inquiry,
+  which is a bank's question before a dispute, moves nothing. When it closes in
+  the sellers' favour, each gets back what the events of their wallet say was taken for it,
+  and nothing when none was.
 
 `src/liability.rs` decides a refund's allocation. The wallet comes from the label
 postage runner and the reserve's settlement from the coverage command runner, so
@@ -127,6 +133,7 @@ and reserve events, stream heads, ledger, quarantine and the row count of every 
 through:
 
 - captures, refunds, disputes, failures and cancellations
+- inquiries that close or become a dispute, with and without an earlier debit
 - added funds spent, released and taken back for a lost dispute
 - a capture after its hold ended and its balance was spent, and refunds that return
   applied balance

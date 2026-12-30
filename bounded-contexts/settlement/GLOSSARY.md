@@ -45,7 +45,7 @@ A **Protection Coverage** is the Settlement-owned reservation of the platform-fu
 Notes:
 
 - A coverage belongs to exactly one remedy and one currency pool; its `coverageId` is present iff the platform-funded portion is positive.
-- Settling a coverage emits `settlement.protection-coverage.settled.v1` only after the seller and platform postings are durable, which is the single reconciliation point that releases the correlated support hold.
+- Settling a coverage emits `settlement.protection-coverage.settled.v1` only after the seller and platform postings are durable, which is the single reconciliation point that releases the correlated support hold. A refund the seller pays alone settles no coverage; its hold releases once that refund's own debit is posted.
 - Reserve, settle, release, and expire are exactly-once by `coverageId`, so duplicate or replayed facts never double-consume the reserve.
 
 ## Refund Liability Allocation
@@ -140,7 +140,7 @@ Notes:
 
 - Chargeback Clawbacks are posted through Wallet commands and may create a negative available balance when released funds have already left the seller wallet.
 - Active chargeback holds keep pending sale proceeds and shipping allowances from becoming available while the processor dispute remains open or lost.
-- A won chargeback releases the active hold with a matching Wallet credit; payout-reversal mechanics remain owned by Payout.
+- A won chargeback releases the active hold with a matching Wallet credit, and any early fraud warning hold on the same sale; payout-reversal mechanics remain owned by Payout.
 
 ## Staging Proof Credit
 
@@ -160,7 +160,7 @@ Notes:
 - A Wallet Adjustment is distinct from a **Rebate** (Commercial Terms-derived shipping allowance credit) and a **Chargeback Clawback** (automated processor-dispute recovery): both remain their own ledger-entry kinds and their own automated posting paths. A Wallet Adjustment is the operator-directed, approval-gated correction path used when neither automated path applies.
 - Posted Wallet Adjustments are never edited or deleted; a correction uses a new, linked, opposite-direction Wallet Adjustment, the same pattern the existing `payout-reversal` ledger kind already uses.
 - Reason codes are a closed taxonomy: `transaction-correction`, `refund-correction`, `fee-correction`, `dispute-resolution`, `fraud-recovery`, `support-resolution`, `legal-obligation`, `goodwill-cash-credit`, `operational-error`, and `other-with-required-detail` (the only code requiring mandatory free-text explanation).
-- Creating or increasing a Negative Balance, a high-value credit or debit, a reversal after the original entry's funds were already spent or paid out, and any self-benefiting target all require elevated, separation-of-duties approval; a self-benefiting target is blocked outright rather than merely elevated.
+- Creating or increasing a Negative Balance, a high-value credit or debit, and a reversal require elevated, separation-of-duties approval: two people besides the requester, each approving in their own session. A self-benefiting target is blocked outright rather than merely elevated.
 - The full lifecycle, approval matrix, policy schema, and legacy `workflow`-string retirement decision are recorded in [ADR 0020: Wallet Adjustment Authority And Balance Types](../../docs/adr/0020-wallet-adjustment-authority-and-balance-types.md). The lifecycle, permissions, and typed API are implemented by #4998, #4999, and #5000; this term records the ratified vocabulary ahead of that implementation.
 
 ## Label Postage Debit
@@ -260,3 +260,7 @@ Notes:
 - A **Refund Exception** records a paid refund that matches no exact open Refund Reservation, or a failed refund that matches no exact committed one. Nothing is debited or credited for it.
 - A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on. A kept fact that is **held** is the exception: a paid refund of a funding that was never credited, with that funding's other facts. A held fact is never applied; an operator settles it.
 - A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
+
+## Support Hold Operator Release
+
+A **Support Hold Operator Release** is a platform operator's recorded decision, with a required reason, to end one hold on one sale's funds that no dispute, refund or support request will end. It names the version of the hold the operator saw, so a hold that changes afterwards holds the sale again. It moves no money and releases nothing else on the order.

@@ -37,7 +37,8 @@ the host turns that into the `Chase-Sets-Commit-*` headers.
 A handler that learns from the database that the TypeScript API has to answer returns
 `Answer::relayed()`, and the host sends the request on as it came, without a body. This is for a read
 that in some state of the data stores something. It holds for `GET` and `HEAD` only, and only before
-the handler has stored anything. What the request itself shows belongs in `Mount::relayed`.
+the handler has stored anything. The host does the same by itself with a read that needs more memory
+than one answer may have. What the request itself shows belongs in `Mount::relayed`.
 
 A context whose routes tell callers apart by role implements `Answers::answer_acting`, which the host
 calls with the caller's membership, role and own session. For every other context it is `answer`.
@@ -45,7 +46,8 @@ calls with the caller's membership, role and own session. For every other contex
 
 Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
 does, and `Query::raw` is the text for a route that reads it otherwise; `coerce` holds JavaScript's
-conversions, `money` counts in whole cents, and `Limiter` is the policy-backed rate limiter.
+conversions, `money` counts in whole cents, `instant` tells
+a time that can be recorded, and `Limiter` is the policy-backed rate limiter.
 
 About the wait:
 
@@ -74,6 +76,11 @@ About the wait:
    is the TypeScript API's `CRITICAL_READ_CONSISTENCY_ROUTE_TUNING`, and a test there writes and
    compares it: `pnpm exec vitest run __tests__/native-route-waits.test.ts -u` in
    `deployables/platform-api`.
+8. A projection that TypeScript may apply inside the request that writes (`inlineApply`, today only
+   Checkout's cart) counts as fresh once every event of the write that it handles is recorded as
+   applied, even while its checkpoint is behind. `handled-events.json` says which ones those are. A
+   write too large to name its events, a blocked or poisoned one and a failed query keep to the
+   checkpoint. The login needs `SELECT` on `event_subscription_applications` for it.
 
 One test of these statements needs a database and is ignored without being asked for:
 `cargo test locked_checkpoints -- --ignored`. It wants a new, disposable PostgreSQL 16 or 18 that

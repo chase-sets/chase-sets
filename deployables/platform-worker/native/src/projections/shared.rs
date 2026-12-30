@@ -498,6 +498,8 @@ groups! {
         streams: &[];
     "listing-picture" => chase_sets_marketplace_catalog_picture_runner,
         streams: &[];
+    "card-variant" => chase_sets_ordering_card_variant_runner,
+        streams: &[];
     "policy-channels" => chase_sets_platform_policy_projection_runner,
         context: Channels,
         streams: &[chase_sets_platform_policy_projection_runner::STREAM_PREFIX];
@@ -931,23 +933,6 @@ multi_groups! {
         members: [
             (ORDERS, ORDERS_ORDER, &[]),
             (PAYMENTS, PAYMENTS_ORDER, &[])
-        ];
-    "csat-outcome" => chase_sets_customer_feedback_csat_outcome_fact_runner,
-        sources: [
-            auth, identity, discovery, fulfillment, payments, settlement, platform_operations,
-            marketplace, inventory
-        ],
-        named: Sources,
-        members: [
-            (AUTH, AUTH_ORDER, &[]),
-            (IDENTITY, IDENTITY_ORDER, &[]),
-            (DISCOVERY, DISCOVERY_ORDER, &[]),
-            (FULFILLMENT, FULFILLMENT_ORDER, &[]),
-            (PAYMENTS, PAYMENTS_ORDER, &[]),
-            (SETTLEMENT, SETTLEMENT_ORDER, &[]),
-            (PLATFORM_OPERATIONS, PLATFORM_OPERATIONS_ORDER, &[]),
-            (MARKETPLACE, MARKETPLACE_ORDER, &[]),
-            (INVENTORY, INVENTORY_ORDER, &[])
         ];
     "waitlist-email" => chase_sets_public_presence_waitlist_email_runner,
         sources: [public_presence, identity],

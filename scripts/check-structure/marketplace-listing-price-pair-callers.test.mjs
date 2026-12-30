@@ -114,13 +114,14 @@ const registeredSelectedListingSnapshotConsumers = new Set([
   "bounded-contexts/checkout/features/cart/api/contracts.ts",
   "bounded-contexts/checkout/features/cart/api/mcp.ts",
   "bounded-contexts/checkout/features/cart/api/route.ts",
-  "bounded-contexts/checkout/features/cart/api/runtime.ts",
   "bounded-contexts/checkout/features/cart/domain/domain.ts",
   "bounded-contexts/checkout/features/cart/read-model/projection.ts",
   "bounded-contexts/checkout/features/cart/read-model/queries.ts",
   "bounded-contexts/checkout/features/cart/read-model/schema.ts",
   "bounded-contexts/checkout/features/cart/ui/contracts.ts",
   "bounded-contexts/public-presence/features/developer-portal/domain/generated/mcp-tool-catalog.ts",
+  "deployables/platform-api/__tests__/native-parity/checkout-cart-changes.ts",
+  "deployables/platform-api/__tests__/native-parity/checkout-cart-fixtures.ts",
   "infrastructure/platform-runtime/mcp-contracts/catalog/checkout.ts",
 ]);
 

@@ -21,6 +21,7 @@ import {
   applyCheckoutClosedMcpPolicy,
   createCheckoutClosedMiddleware,
   createCheckoutUcpOrderFactsReader,
+  createCheckoutBuyerReader,
   createCheckoutHoldReader,
   createCheckoutInventoryReservationAuthority,
   createMountedCheckoutUcpHandlers,
@@ -265,6 +266,7 @@ import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceOfferAcceptanceTermsSource,
+  createMarketplaceDraftPhotoPort,
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
@@ -686,6 +688,7 @@ export function createPlatformApiHost(
         ? {
             checkoutReservationAuthority: createCheckoutInventoryReservationAuthority(checkoutPool),
             checkoutHoldReader: createCheckoutHoldReader(checkoutPool),
+            checkoutBuyerReader: createCheckoutBuyerReader(checkoutPool),
           }
         : {}),
       inventoryCleanupAuthority,
@@ -720,6 +723,10 @@ export function createPlatformApiHost(
               readSellerListingPhotos(marketplacePool, options.hostPorts?.listingPhotoDelivery, accountId),
             sellerListingNames: (accountId: string, listingIds: readonly string[]) =>
               readSellerListingNames(marketplacePool, accountId, listingIds),
+            draftListingPhotos: createMarketplaceDraftPhotoPort(
+              () => runtime?.services.marketplace,
+              options.hostPorts?.listingPhotoDelivery,
+            ),
           }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
@@ -849,22 +856,22 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));
-  app.route(
-    "/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
-  app.route(
-    "/api/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
+  // One instance, so both aliases share their readings.
+  const healthRoutes = createHealthRoutes({
+    getProjectionReplay: options.getProjectionReplay,
+    readinessChecks: options.readinessChecks,
+    isDraining: options.isDraining,
+    onCheckFailure: (check, error) =>
+      getObservabilityRuntime().logger.warn("Platform API health check failed.", {
+        type: "health.check.failed",
+        check,
+        // A refused connection can be an AggregateError with an empty message and only a code.
+        error: error instanceof Error ? error.message || error.name : String(error),
+        errorCode: (error as Readonly<{ code?: unknown }> | null)?.code,
+      }),
+  });
+  app.route("/health", healthRoutes);
+  app.route("/api/health", healthRoutes);
   if (options.evidenceWindowRegistration) {
     app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
   }

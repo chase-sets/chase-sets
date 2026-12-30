@@ -10,7 +10,6 @@ export const settlementWakeRegistryEntry = registryEntry({
   expectedEventVolume: "medium",
   wakeStoreLoadEstimate: "low",
   affectedProjectionNames: [
-    "customer-feedback:customer-feedback-csat-outcome-fact-projection",
     "checkout:checkout.sell-list-projection",
     "marketplace:marketplace-settlement-negative-balance-projection",
     "notifications:notifications-source-facts-outbox-projection",
@@ -22,6 +21,7 @@ export const settlementWakeRegistryEntry = registryEntry({
     "settlement:settlement-payout-projection",
     "settlement:settlement-payout-readiness-projection",
     "settlement:settlement-support-hold-projection",
+    "settlement:settlement-support-hold-release-projection",
     "settlement:settlement-protection-coverage-projection",
   ],
   routeDependencyIds: ["settlement.payout-readiness-self-refresh", "settlement.payout-request-to-detail"],

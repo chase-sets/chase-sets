@@ -1,5 +1,6 @@
 use crate::{
-    CANCELLED, CAPTURED, Move, Payment, REFUNDED, REPLAY, Refund, Source, Step, Stop,
+    CANCELLED, CAPTURED, Dispute, Move, Payment, Payout, REFUNDED, REPLAY, Refund, Source, Step,
+    Stop,
     liability::{self, Allocation, Decision, Reservation},
     plan, sql,
 };
@@ -112,7 +113,14 @@ async fn paid(handler: &mut Handler<'_>, payment: &Payment<'_>) -> Result<(), Er
         crate::DISPUTED => {
             let source = source(handler, payment).await?;
             write(handler, payment.row()).await?;
-            let moves = payment.disputed(&source).map_err(stopped)?;
+            let Some(mut dispute) = payment.dispute(&source).map_err(stopped)? else {
+                return Ok(());
+            };
+            let payouts = &source.payouts;
+            if dispute.is_inquiry {
+                dispute.shares = wallets.taken(handler, &dispute, payouts).await?;
+            }
+            let moves = payment.disputed(payouts, &dispute).map_err(stopped)?;
             wallets.settle(handler, moves).await
         }
         _ => {
@@ -155,8 +163,7 @@ async fn refunded(
         .map_err(stopped)?;
     let (completed, currency) = refund.completed().map_err(stopped)?;
     let decided = liability::decide(id, &by, completed, currency, reservation.as_ref());
-    let decided = decided.map_err(stopped)?.shared(payouts);
-    let (seller, platform, settled, shares) = match decided {
+    let (seller, platform, settled) = match decided.map_err(stopped)? {
         Decision::Quarantined { reason, detail } => {
             return write(handler, refund.quarantined(id, &by, reason, detail)).await;
         }
@@ -164,8 +171,11 @@ async fn refunded(
             seller,
             platform,
             settled,
-            shares,
-        } => (seller, platform, settled, shares),
+        } => (seller, platform, settled),
+    };
+    let Some(shares) = refund.authorized(source, seller).map_err(stopped)? else {
+        let unexposed = refund.unexposed(id, &by, seller);
+        return write(handler, unexposed).await;
     };
     let debits = refund.debits(payouts, &shares).map_err(stopped)?;
     wallets.settle(handler, debits).await?;
@@ -187,7 +197,8 @@ async fn refunded(
         let stream = reserve_stream(currency).map_err(refused)?;
         command(handler, &stream, |reserve| reserve.settle(&settle)).await?;
     }
-    write(handler, refund.reconciled(id, &by, seller, platform)).await
+    let debited = shares.iter().sum();
+    write(handler, refund.reconciled(id, &by, debited, platform)).await
 }
 
 async fn source(handler: &Handler<'_>, payment: &Payment<'_>) -> Result<Source, Error> {
@@ -222,6 +233,22 @@ impl Wallets {
             self.0.insert(account.to_owned(), loaded);
         }
         self.0.get_mut(account).ok_or(Error::State)
+    }
+
+    /// The cents that each payout's seller was debited for a dispute, as the events of
+    /// their wallet say. The ledger's own table can be behind those.
+    async fn taken(
+        &mut self,
+        handler: &Handler<'_>,
+        dispute: &Dispute,
+        payouts: &[Payout],
+    ) -> Result<Vec<i64>, Error> {
+        let mut taken = Vec::with_capacity(payouts.len());
+        for payout in payouts {
+            let wallet = &self.of(handler, &payout.seller).await?.wallet;
+            taken.push(wallet.moved(&dispute.debit(payout)).map_err(stopped)?);
+        }
+        Ok(taken)
     }
 
     /// Runs the commands in order. A posting and a capture open a wallet nobody

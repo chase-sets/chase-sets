@@ -1,6 +1,6 @@
 use super::*;
 use chase_sets_platform_worker::{
-    dispatchers, durable_jobs, import_batches, retention, work_signals,
+    dispatchers, durable_jobs, import_batches, realtime_outbox, retention, work_signals,
 };
 use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
@@ -1320,24 +1320,6 @@ fn each_multi_source_group_binds_its_runners_subscriptions_in_run_order() {
             (&compliance::PAYMENTS, compliance::PAYMENTS_ORDER),
         ])
     );
-    use chase_sets_customer_feedback_csat_outcome_fact_runner as outcome;
-    assert_eq!(
-        members("csat-outcome"),
-        expect(&[
-            (&outcome::AUTH, outcome::AUTH_ORDER),
-            (&outcome::IDENTITY, outcome::IDENTITY_ORDER),
-            (&outcome::DISCOVERY, outcome::DISCOVERY_ORDER),
-            (&outcome::FULFILLMENT, outcome::FULFILLMENT_ORDER),
-            (&outcome::PAYMENTS, outcome::PAYMENTS_ORDER),
-            (&outcome::SETTLEMENT, outcome::SETTLEMENT_ORDER),
-            (
-                &outcome::PLATFORM_OPERATIONS,
-                outcome::PLATFORM_OPERATIONS_ORDER
-            ),
-            (&outcome::MARKETPLACE, outcome::MARKETPLACE_ORDER),
-            (&outcome::INVENTORY, outcome::INVENTORY_ORDER),
-        ])
-    );
     use chase_sets_public_presence_waitlist_email_runner as waitlist_email;
     assert_eq!(
         members("waitlist-email"),
@@ -2387,7 +2369,7 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         reading,
         [
             ("listing-stock", &["commercial-terms"][..]),
-            ("order-webhook", &["ordering", "identity"][..]),
+            ("order-webhook", &["ordering", "fulfillment", "identity"][..]),
             ("seller-evidence", &["channels"][..])
         ]
     );
@@ -3424,7 +3406,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "customer-feedback.attention-digest.run"
             ),
             (
-                <support::Deadlines as Job>::SCHEDULE.name,
+                support::Deadlines::SCHEDULE.name,
                 "platform-operations.support-request-deadline-sweep.run"
             ),
             (
@@ -3566,6 +3548,26 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 work_signals::WorkSignals::SCHEDULE.name,
                 "work-signals.cleanup.run"
+            ),
+            (
+                realtime_outbox::Catalog::SCHEDULE.name,
+                "catalog.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Discovery::SCHEDULE.name,
+                "discovery.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Marketplace::SCHEDULE.name,
+                "marketplace.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::PlatformOperations::SCHEDULE.name,
+                "platform-operations.realtime-outbox-cleanup.run"
+            ),
+            (
+                realtime_outbox::Pricing::SCHEDULE.name,
+                "pricing.realtime-outbox-cleanup.run"
             ),
             (
                 revocations::RevocationRecovery::SCHEDULE.name,
@@ -4505,6 +4507,19 @@ fn the_work_signal_cleanup_works_on_the_control_plane_alone() {
     assert_eq!(job.contexts().collect::<Vec<_>>(), ["catalog"]);
     assert!(work_signals::TASKS.iter().all(|t| t.context == CONTROL));
     named_apart(&work_signals::TASKS.map(|task| task.item()));
+}
+
+/// One job for each context with an outbox, so each can be turned on alone.
+#[test]
+fn a_realtime_outbox_is_cleaned_by_its_own_job() {
+    for context in realtime_outbox::CONTEXTS {
+        let name = format!("{context}.realtime-outbox-cleanup");
+        let job = jobs::JOBS.iter().find(|job| job.name() == name).unwrap();
+        assert_eq!(job.contexts().collect::<Vec<_>>(), [*context]);
+    }
+    let named = |job: &&jobs::HostedJob| job.name().ends_with(".realtime-outbox-cleanup");
+    let registered = jobs::JOBS.iter().filter(named).count();
+    assert_eq!(registered, realtime_outbox::CONTEXTS.len());
 }
 
 fn named_apart(items: &[String]) {

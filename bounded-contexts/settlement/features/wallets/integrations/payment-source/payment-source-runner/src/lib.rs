@@ -625,23 +625,36 @@ impl<'a> Payment<'a> {
         if same { Ok(()) } else { Err(Stop::Poison) }
     }
 
-    /// `postSellerDisputeLedgerEntries`, for what the payment's row says it was
-    /// worth and promised.
-    pub fn disputed(&self, source: &Source) -> Result<Vec<Move<'a>>, Stop> {
-        let release = self.dispute_released()?;
+    /// What `postSellerDisputeLedgerEntries` posts by, for what the payment's row says
+    /// it was worth and promised. None for an inquiry that is still open.
+    pub fn dispute(&self, source: &Source) -> Result<Option<Dispute>, Stop> {
+        let is_released = self.dispute_released()?;
+        let is_inquiry = self.is_inquiry()?;
+        if is_inquiry && !is_released {
+            return Ok(None);
+        }
         let shares = prorated(self.data.get("amount"), source.paid(self), &source.payouts)?;
-        let dispute = match member(self.data, "providerDisputeId") {
+        let id = match member(self.data, "providerDisputeId") {
             None => self.id,
             Some(id) => id.as_str().ok_or(Stop::Poison)?,
         };
-        let dispute = ledger_part(dispute);
+        Ok(Some(Dispute {
+            id: ledger_part(id),
+            is_inquiry,
+            is_released,
+            shares,
+        }))
+    }
+
+    /// The postings of a dispute that takes its shares from the sellers.
+    pub fn disputed(&self, payouts: &[Payout], dispute: &Dispute) -> Result<Vec<Move<'a>>, Stop> {
         let mut moves = Vec::new();
-        for (payout, cents) in owed(&source.payouts, &shares) {
+        for (payout, cents) in owed(payouts, &dispute.shares) {
             usd(self.data.get("currencyCode"))?;
-            let entry = |prefix, credit, description| -> Result<_, Stop> {
+            let entry = |entry, credit, description| -> Result<_, Stop> {
                 Ok(Move::Post(Posting {
                     account: payout.seller.clone(),
-                    entry: format!("{prefix}_{dispute}_{}", ledger_part(&payout.order)),
+                    entry,
                     kind: "adjustment",
                     credit,
                     cents,
@@ -654,13 +667,23 @@ impl<'a> Payment<'a> {
                     at: Some(posted(self.data.get("disputedAt"))?),
                 }))
             };
-            moves.push(entry("led_chargeback", false, "Chargeback clawback")?);
-            if release {
+            moves.push(entry(dispute.debit(payout), false, "Chargeback clawback")?);
+            if dispute.is_released {
                 let released = "Chargeback hold released";
-                moves.push(entry("led_chargeback_release", true, released)?);
+                moves.push(entry(dispute.release(payout), true, released)?);
             }
         }
         Ok(moves)
+    }
+
+    /// `isDisputeInquiry`: a bank's question before a dispute, for which the processor
+    /// withdraws nothing. It closes, or becomes a dispute of the same id.
+    fn is_inquiry(&self) -> Result<bool, Stop> {
+        let Some(message) = member(self.data, "disputeMessage") else {
+            return Ok(false);
+        };
+        let message = message.as_str().ok_or(Stop::Poison)?;
+        Ok(js::trim(message).to_lowercase().starts_with("warning_"))
     }
 
     /// `shouldReleaseDisputeHold`.
@@ -678,6 +701,32 @@ impl<'a> Payment<'a> {
         };
         let (status, message) = (lower("disputeStatus")?, lower("disputeMessage")?);
         Ok(status.contains("closed") && ["won", "warning_closed"].contains(&message.as_str()))
+    }
+}
+
+/// A dispute that moves its sellers' money, or an inquiry that closed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dispute {
+    /// The part of its entries' names that says which it is.
+    id: String,
+    /// An inquiry takes nothing. What an earlier release took for one is in its sellers'
+    /// wallets, and only that is given back.
+    pub is_inquiry: bool,
+    is_released: bool,
+    /// What each payout gives back of the disputed amount, in cents.
+    pub shares: Vec<i64>,
+}
+
+impl Dispute {
+    /// The entry that takes a payout's share from its seller.
+    pub fn debit(&self, payout: &Payout) -> String {
+        format!("led_chargeback_{}_{}", self.id, ledger_part(&payout.order))
+    }
+
+    /// The entry that gives it back.
+    fn release(&self, payout: &Payout) -> String {
+        let order = ledger_part(&payout.order);
+        format!("led_chargeback_release_{}_{order}", self.id)
     }
 }
 
@@ -827,6 +876,34 @@ impl<'a> Refund<'a> {
         shares.collect()
     }
 
+    /// What each payout gives back of a refund whose authorization has the sellers pay
+    /// `cents`, or None when they owe something and no refunded order has a payout to take
+    /// it from. It is never more than of the same refund without an authorization. The
+    /// rest of the sellers' part stays with the platform.
+    pub fn authorized(&self, source: &Source, cents: i64) -> Result<Option<Vec<i64>>, Stop> {
+        let exposed = self.exposed(&source.payouts)?;
+        let limits = self.seller_funded(source)?;
+        if cents > 0 && !exposed {
+            return Ok(None);
+        }
+        let most = limits.iter().sum();
+        // `distributeSellerFundedPortion`.
+        Ok(Some(largest_remainder(cents.min(most), &limits)))
+    }
+
+    /// `hasSellerExposure`: a refund that names no orders is of all of them.
+    fn exposed(&self, payouts: &[Payout]) -> Result<bool, Stop> {
+        if self.amounts.iter().any(Value::is_null) {
+            return Err(Stop::Poison);
+        }
+        let named = |order: &str| self.amounts.iter().any(|entry| entry["orderId"] == order);
+        let refunded = |payout: &&Payout| self.amounts.is_empty() || named(&payout.order);
+        Ok(payouts
+            .iter()
+            .filter(refunded)
+            .any(|payout| payout.worth > 0))
+    }
+
     /// `postSellerRefundDebits`.
     pub fn debits(&self, payouts: &[Payout], shares: &[i64]) -> Result<Vec<Move<'a>>, Stop> {
         let Payment { event, id, .. } = self.payment;
@@ -890,6 +967,15 @@ impl<'a> Refund<'a> {
         values.extend([Some(reason.into()), Some(detail), at, self.version()]);
         let sql = sql::QUARANTINED;
         Ok(Statement { sql, values })
+    }
+
+    /// The same for the `seller` cents no payout can take.
+    pub fn unexposed(&self, refund: &str, by: &Allocation, seller: i64) -> Result<Statement, Stop> {
+        let detail = format!(
+            "Seller-funded portion {} has no seller exposure to post against.",
+            amount(seller)?
+        );
+        self.quarantined(refund, by, "no-seller-exposure", detail)
     }
 
     /// `recordReconciledRefundLiability`, for the cents the sellers were debited

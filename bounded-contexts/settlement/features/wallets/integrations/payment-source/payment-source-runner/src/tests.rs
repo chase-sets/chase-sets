@@ -200,9 +200,21 @@ fn captured(data: Value) -> Result<Vec<String>, Stop> {
 }
 
 fn disputed(data: Value, row: Option<Value>) -> Result<Vec<String>, Stop> {
+    inquired(data, row, None)
+}
+
+/// The same, where the sellers' wallets say what each was debited.
+fn inquired(data: Value, row: Option<Value>, was: Option<[i64; 2]>) -> Result<Vec<String>, Stop> {
     money(DISPUTED, with(disputed_fact(), data), |payment| {
         let source = Source::read(&payment, row.as_ref().and_then(Value::as_object))?;
-        let moves = payment.disputed(&source)?;
+        let Some(mut dispute) = payment.dispute(&source)? else {
+            return Ok(vec!["nothing".into()]);
+        };
+        assert_eq!(dispute.is_inquiry, was.is_some());
+        if let Some(was) = was {
+            dispute.shares = was.into();
+        }
+        let moves = payment.disputed(&source.payouts, &dispute)?;
         Ok(moves.iter().map(said).collect())
     })
 }
@@ -290,7 +302,7 @@ fn the_rules_are_the_incumbent_text() {
             PROJECTION_TS,
             "async function debitAppliedBalanceCredit(",
             "",
-            0x1e69_32dd_1b15_cf65,
+            0x4608_bfa0_4b91_aa6f,
         ),
         (
             RISK_TS,
@@ -795,7 +807,6 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (json!("won"), none(), none(), true),
         (json!("open"), json!("closed"), json!("won"), true),
         (none(), json!("Charge.Dispute.CLOSED"), json!("WON"), true),
-        (none(), json!("closed"), json!("warning_closed"), true),
         (json!("lost"), json!("closed"), json!("won"), false),
         (none(), json!("closed"), json!("lost"), false),
         (none(), none(), json!("won"), false),
@@ -824,6 +835,10 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
         (json!({ "currencyCode": "eur" }), Stop::Poison),
         (json!({ "providerDisputeId": 5 }), Stop::Poison),
         (json!({ "disputeMessage": 5 }), Stop::Poison),
+        (
+            json!({ "disputeMessage": 5, "disputeLifecycleState": "won" }),
+            Stop::Poison,
+        ),
         (json!({ "disputedAt": null }), Stop::Data),
     ] {
         assert_eq!(disputed(data.clone(), Some(stored())), Err(stop), "{data}");
@@ -836,6 +851,58 @@ fn a_dispute_takes_back_a_share_and_a_won_one_returns_it() {
     assert_eq!(row.sql, sql::DISPUTED);
     let values = ["pay_1", "disputed", "needs_response", "fraudulent", AT, "7"];
     assert_eq!(row.values, values.map(s));
+}
+
+#[test]
+fn an_inquiry_takes_nothing_and_gives_back_only_what_was_taken() {
+    let told = |lifecycle: Value, status: &str, message: &str, was: Option<[i64; 2]>| {
+        let data = json!({
+            "disputeLifecycleState": lifecycle, "disputeStatus": status, "disputeMessage": message,
+        });
+        inquired(data, Some(stored()), was)
+    };
+    let nothing = || Ok(vec!["nothing".to_owned()]);
+    for (lifecycle, status, message) in [
+        (
+            json!(null),
+            "charge.dispute.created",
+            "warning_needs_response",
+        ),
+        (
+            json!("open"),
+            "charge.dispute.updated",
+            " Warning_Under_Review",
+        ),
+        (json!("lost"), "charge.dispute.closed", "warning_closed"),
+        // It is read as it stands for its end, and without what surrounds it for its kind.
+        (json!(null), "charge.dispute.closed", " warning_closed"),
+    ] {
+        assert_eq!(
+            told(lifecycle, status, message, None),
+            nothing(),
+            "{message}"
+        );
+    }
+    // An open one is not worked out, so an amount nobody can read stops nothing.
+    let unread = json!({ "amount": null, "providerDisputeId": 5, "disputeMessage": "warning_" });
+    assert_eq!(disputed(unread, Some(stored())), nothing());
+    for (lifecycle, message) in [
+        (json!(null), "warning_closed"),
+        (json!("won"), "WARNING_x\n"),
+    ] {
+        let ended = |was| {
+            told(
+                lifecycle.clone(),
+                "charge.dispute.closed",
+                message,
+                Some(was),
+            )
+        };
+        assert_eq!(ended([0, 0]), Ok(vec![]));
+        assert_eq!(ended([700, 301]), Ok(taken([700, 301], true)));
+        // Only the second seller was ever debited.
+        assert_eq!(ended([0, 300]), Ok(taken([0, 300], true)[2..].to_vec()));
+    }
 }
 
 #[test]
@@ -1028,11 +1095,7 @@ fn outcome(by: &Allocation, held: Option<&Reservation>) -> String {
             seller,
             platform,
             settled,
-            shares,
-        } => {
-            assert!(shares.is_empty());
-            format!("{seller} {platform} {settled}")
-        }
+        } => format!("{seller} {platform} {settled}"),
         Decision::Quarantined { reason, detail } => format!("{reason}: {detail}"),
     }
 }
@@ -1112,30 +1175,34 @@ fn an_authorized_refund_follows_its_allocation_or_waits_for_an_operator() {
 }
 
 #[test]
-fn the_sellers_portion_is_split_by_what_each_was_promised() {
-    let allocated = |seller, shares: &[i64]| Decision::Allocated {
-        seller,
-        platform: 0,
-        settled: false,
-        shares: shares.into(),
+fn an_authorized_sellers_part_is_never_more_than_a_cancellation_takes() {
+    let shares = |data: Value, cents: i64| {
+        refunding(data, Some(stored()), |refund, source| {
+            refund.authorized(source, cents)
+        })
     };
-    let two = payouts(Some(&both())).unwrap();
-    let split = allocated(4000, &[]).shared(&two);
-    assert_eq!(split, allocated(4000, &[2696, 1304]));
-    assert_eq!(allocated(0, &[]).shared(&two), allocated(0, &[0, 0]));
-    assert_eq!(allocated(0, &[]).shared(&[]), allocated(0, &[]));
-    assert_eq!(
-        allocated(4000, &[]).shared(&[]),
-        Decision::Quarantined {
-            reason: "no-seller-exposure",
-            detail: "Seller-funded portion 40.00 has no seller exposure to post against.".into(),
-        }
-    );
-    let other = Decision::Quarantined {
-        reason: "coverage-missing",
-        detail: "as it was".into(),
-    };
-    assert_eq!(other.clone().shared(&[]), other);
+    // Half of the first order's 93.00 is the most this refund takes from its seller.
+    assert_eq!(shares(json!({}), 4000), Ok(Some(vec![4000, 0])));
+    assert_eq!(shares(json!({}), 4650), Ok(Some(vec![4650, 0])));
+    assert_eq!(shares(json!({}), 5400), Ok(Some(vec![4650, 0])));
+    assert_eq!(shares(json!({}), 0), Ok(Some(vec![0, 0])));
+    // An older fact names no orders, so both give back by their shares of 33.48 and 16.20.
+    let older = || json!({ "orderRefundCaps": null, "orderRefundAmounts": null });
+    assert_eq!(shares(older(), 4000), Ok(Some(vec![2696, 1304])));
+    assert_eq!(shares(older(), 5400), Ok(Some(vec![3348, 1620])));
+    // An order the payment has no payout for has nobody to take it from, unless it is nothing.
+    let other = || json!({ "orderRefundAmounts": [{ "orderId": "ord_9", "amount": "54.00" }] });
+    assert_eq!(shares(other(), 4000), Ok(None));
+    assert_eq!(shares(other(), 0), Ok(Some(vec![0, 0])));
+    // One whose cap is used up has a seller, who gives back no more.
+    let past = json!({ "refundedOrderAmounts": entry("162.00") });
+    assert_eq!(shares(past, 4000), Ok(Some(vec![0, 0])));
+    let unread = json!({ "orderRefundCaps": null, "orderRefundAmounts": [null] });
+    assert_eq!(shares(unread, 0), Err(Stop::Poison));
+    let nobody = refunding(json!({}), None, |refund, source| {
+        refund.authorized(source, 1)
+    });
+    assert_eq!(nobody, Ok(None));
     assert_eq!(largest_remainder(100, &[1, 1, 1]), [34, 33, 33]);
     assert_eq!(largest_remainder(5, &[1, 2]), [2, 3]);
     assert_eq!(largest_remainder(7, &[0, 0]), [0, 0]);
@@ -1172,6 +1239,9 @@ fn a_reconciled_or_quarantined_refund_keeps_its_authorization() {
         let kept = refund.quarantined("rfd_1", &by, "coverage-missing", "why".into())?;
         assert_eq!(kept.sql, sql::QUARANTINED);
         assert_eq!(kept.values, expected(["coverage-missing", "why", AT, "7"]));
+        let kept = refund.unexposed("rfd_1", &by, 4000)?;
+        let why = "Seller-funded portion 40.00 has no seller exposure to post against.";
+        assert_eq!(kept.values, expected(["no-seller-exposure", why, AT, "7"]));
         Ok(())
     });
     assert_eq!(checked, Ok(()));

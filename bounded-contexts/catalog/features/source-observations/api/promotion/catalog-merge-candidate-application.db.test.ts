@@ -79,6 +79,7 @@ import { catalogMergeCandidateStreamId, sourceObservationStreamId } from "../sou
 import {
   applyCatalogMergeCandidatePromotion,
   catalogMergeCandidateTargetId,
+  isPassingPictureFailure,
   loadCandidateApplication,
   requirePinnedProfileEligible,
   snapshotWithAuthoredFacts,
@@ -1757,7 +1758,7 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       const fixture = await arrange([card()]);
       fixture.fetcher.mockResolvedValue(new Response(null, { status: 302, headers: { location: tcgplayerPicture } }));
       await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "create" });
-      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(address, { redirect: "manual" });
+      expect(fixture.fetcher).toHaveBeenCalledExactlyOnceWith(address, expect.objectContaining({ redirect: "manual" }));
       expectNoPicture(fixture);
       const logged = warn.mock.calls.map(([line]) => String(line)).filter((line) => line.includes("promotion-picture"));
       expect(logged).toHaveLength(1);
@@ -1902,6 +1903,40 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       expect(fixture.fetcher).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["YGOPRODeck", yugiohCard],
+      ["Scryfall", () => member("scryfall", "magic-card-print", "")],
+    ])("does not replace a picture an operator gave the Item (%s)", async (_provider, cardOf) => {
+      const card = cardOf();
+      const fixture = await arrangeWithoutPicture(card);
+      const imageUrls = ["https://assets.example/operator.webp"];
+      fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_operator_picture")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.item()).toMatchObject({ imageUrls, productAssetSets: [] });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["YGOPRODeck", yugiohCard],
+      ["Scryfall", () => member("scryfall", "magic-card-print", "")],
+    ])("is not added when an operator removed the address the Item had (%s)", async (_provider, cardOf) => {
+      const card = cardOf();
+      const fixture = await arrangeWithoutPicture(card);
+      for (const imageUrls of [["https://assets.example/operator.webp"], []])
+        fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls }));
+      fixture.recordObservation(pictured(card));
+
+      await expect(fixture.apply("job_synthetic_operator_removal")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.item()).toMatchObject({ imageUrls: [], productAssetSets: [] });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
     it("is not taken from a record its provider has since given to another product", async () => {
       const card = member("scryfall", "magic-card-print", "");
       const fixture = await arrangeWithoutPicture(card);
@@ -1947,6 +1982,122 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       await expect(fixture.apply("job_synthetic_removed")).resolves.toMatchObject({ status: "skipped-not-eligible" });
       expect(fixture.item().productAssetSets).toEqual([]);
       expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a Pokemon card's picture", () => {
+    const address = "https://assets.tcgdex.net/en/swsh/swsh12.5/GG35";
+    const { connector } = catalogProviderIntegrationProfileVersions.find(
+      ({ providerKey }) => providerKey === "tcgdex",
+    )!.profile;
+    const pokemonCard = (imageBaseUrl: string | null) => {
+      const card = member("tcgdex", "pokemon-card", "", { imageBaseUrl });
+      return { ...card, version: { ...card.version, profile: { ...card.version.profile, connector } } };
+    };
+    const later = (sourceRecordHash: string) => ({ ...pokemonCard(address).observation, sourceRecordHash });
+    const answerWithPicture = async (fixture: Awaited<ReturnType<typeof arrange>>) => {
+      const scan = sharp({ create: { width: 63, height: 88, channels: 3, background: "#f4c700" } });
+      const body = new Uint8Array(await scan.webp().toBuffer());
+      fixture.fetcher.mockResolvedValueOnce(new Response(body, { headers: { "content-type": "image/webp" } }));
+    };
+
+    it("is left out when its address has none, and is filled in once it does", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrange([pokemonCard(address)]);
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+      await expect(fixture.apply()).resolves.toMatchObject({
+        status: "promoted",
+        appliedMode: "create",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.item()).toMatchObject({ productAssetSets: [], imageUrls: [] });
+
+      await answerWithPicture(fixture);
+      await expect(fixture.apply("job_synthetic_later")).resolves.toMatchObject({ status: "promoted" });
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+    });
+
+    it.each([
+      ["gave the Item", [["https://assets.example/operator.webp"]]],
+      ["removed from the Item", [["https://assets.example/operator.webp"], []]],
+    ])("does not replace a picture an operator %s", async (_what, addresses) => {
+      const fixture = await arrange([pokemonCard(null)]);
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const imageUrls = addresses.at(-1)!;
+      for (const urls of addresses)
+        fixture.recordItem(decideCatalogItem(fixture.item(), { type: "SetCatalogItemImageUrls", imageUrls: urls }));
+      fixture.recordObservation(later("synthetic-later"));
+      await answerWithPicture(fixture);
+
+      await expect(fixture.apply("job_synthetic_operator_picture")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+      });
+      expect(fixture.item()).toMatchObject({ imageUrls, productAssetSets: [] });
+      expect(fixture.fetcher).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, () => Promise<Response>, boolean]>([
+      ["is unavailable", async () => new Response(null, { status: 503 }), true],
+      ["asks to slow down", async () => new Response(null, { status: 429 }), true],
+      ["refuses the connection", () => Promise.reject(new TypeError("fetch failed")), true],
+      ["forbids the request", async () => new Response(null, { status: 403 }), false],
+      ["sends no picture", async () => new Response("<p>", { headers: { "content-type": "text/html" } }), false],
+    ])("fails the card when its host %s, and says whether that can pass", async (_case, answer, passes) => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fixture = await arrange([pokemonCard(address)]);
+      fixture.fetcher.mockImplementationOnce(answer);
+      const failure: unknown = await fixture.apply().catch((error: unknown) => error);
+      expect(failure).toMatchObject({ code: "asset-processing-failed" });
+      expect(isPassingPictureFailure(failure)).toBe(passes);
+      expect(fixture.item().id).toBeNull();
+    });
+
+    it("is kept when a later record's address has none", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const first = await arrange([pokemonCard(address)], itemWithoutPicture());
+      await answerWithPicture(first);
+      await expect(first.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+      const { productAssetSets } = first.item();
+      expect(productAssetSets).toHaveLength(1);
+
+      for (const imageBaseUrl of [address, null]) {
+        const second = await arrange([pokemonCard(imageBaseUrl)], first.itemEvents());
+        second.fetcher.mockResolvedValueOnce(new Response(null, { status: 404 }));
+        await expect(second.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+        expect(second.item().productAssetSets).toEqual(productAssetSets);
+      }
+    });
+
+    it("is added to the applied Item after another import, and nothing else of it changes", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const card = pokemonCard(null);
+      const { name, cardNumber } = card.observation.normalized as { name: string; cardNumber: string };
+      const fixture = await arrange([card], null, undefined, {
+        proposedCatalogItemFacts: { name, collectorNumber: cardNumber },
+      });
+      await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted" });
+      const plan = fixture.plan();
+      const applied = fixture.item();
+      const before = fixture.itemEvents().length;
+      fixture.recordObservation(later("synthetic-pictured"));
+
+      fixture.fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await expect(fixture.apply("job_synthetic_unavailable")).resolves.toMatchObject({
+        status: "skipped-not-eligible",
+        diagnosticCode: "asset-processing-failed",
+      });
+      expect(fixture.itemEvents()).toHaveLength(before);
+
+      await answerWithPicture(fixture);
+      await expect(fixture.apply("job_synthetic_pictured")).resolves.toMatchObject({ status: "promoted" });
+      const added = fixture.itemEvents().slice(before);
+      expect(added.map(({ type }) => type)).toEqual(["catalog.catalog-item.product-asset-sets-set"]);
+      expect(fixture.item()).toEqual({ ...applied, productAssetSets: fixture.item().productAssetSets });
+      expect(fixture.item().productAssetSets).toHaveLength(1);
+      expect(fixture.plan()).toEqual(plan);
+
+      await expect(fixture.apply("job_synthetic_again")).resolves.toMatchObject({ status: "skipped-not-eligible" });
+      expect(fixture.fetcher).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -2106,6 +2257,49 @@ describe("Catalog Merge Candidate Catalog-owned pictures", () => {
       await expect(fixture.apply("job_synthetic_corners")).resolves.toMatchObject({ status: "promoted" });
       expect(versions(fixture.item())).toEqual(["card-shape"]);
       expect(fixture.item().imageUrls).toEqual(chosen);
+    });
+
+    describe("refreshed by another candidate", () => {
+      const games = ["Pokemon", "Lorcana", "Magic", "One Piece", "Yu-Gi-Oh!"] as const;
+
+      /** The same card in a new candidate, whose provider now has another picture of it. */
+      async function refreshed(game: (typeof games)[number], change: (item: CatalogItemState) => CatalogItemEvent[]) {
+        const card = cards[game]();
+        const { name, cardNumber } = card.observation.normalized as { name: string; cardNumber: string };
+        const first = await arrangeUncut(card);
+        first.recordItem(change(first.item()));
+        const before = first.item();
+        const fixture = await arrange([card], first.itemEvents(), undefined, {
+          proposedCatalogItemFacts: { name, collectorNumber: cardNumber },
+        });
+        const scan = sharp({ create: { width: 63, height: 88, channels: 3, background: "#0044cc" } });
+        const body = new Uint8Array(await scan.webp().toBuffer());
+        fixture.fetcher.mockResolvedValue(new Response(body, { headers: { "content-type": "image/webp" } }));
+        await expect(fixture.apply()).resolves.toMatchObject({ status: "promoted", appliedMode: "refresh" });
+        return { before, fixture };
+      }
+
+      it.each(games)("keeps the picture when an operator set or removed its address (%s)", async (game) => {
+        for (const imageUrls of [["https://assets.example/operator.webp"], []]) {
+          const { before, fixture } = await refreshed(game, (item) => [
+            ...decideCatalogItem(item, {
+              type: "SetCatalogItemImageUrls",
+              imageUrls: ["https://assets.example/a.webp"],
+            }),
+            ...decideCatalogItem(item, { type: "SetCatalogItemImageUrls", imageUrls }),
+          ]);
+          expect(fixture.item().imageUrls).toEqual(imageUrls);
+          expect(fixture.item().productAssetSets).toEqual(before.productAssetSets);
+          expect(fixture.fetcher).not.toHaveBeenCalled();
+        }
+      });
+
+      it.each(games)("takes the provider's new picture when the provider's is there (%s)", async (game) => {
+        const { before, fixture } = await refreshed(game, () => []);
+        const [picture] = fixture.item().productAssetSets;
+        expect(picture!.sourceHash).not.toBe(before.productAssetSets[0]!.sourceHash);
+        if (before.imageUrls.length > 0) expect(fixture.item().imageUrls).not.toEqual(before.imageUrls);
+      });
     });
 
     it("does not change a sealed product's picture", async () => {

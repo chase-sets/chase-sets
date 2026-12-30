@@ -11,6 +11,7 @@ name: Platform Compose Boot Smoke
 #     checkout, image, container, volume, provider, or cluster state exists.
 #   skipped PR caller -> a skipped job is ineligible evidence, never a pass.
 
+# Only a pull request run calls this.
 on:
   workflow_call:
     inputs:
@@ -22,29 +23,6 @@ on:
         description: Exact immutable base commit that must be an ancestor of target_sha.
         required: true
         type: string
-      drill:
-        description: Terminal-path drill. Callers use none.
-        required: false
-        default: none
-        type: string
-  workflow_dispatch:
-    inputs:
-      target_sha:
-        description: Exact immutable commit whose tree the Compose stack must test.
-        required: true
-        type: string
-      expected_base_sha:
-        description: Exact immutable base commit that must be an ancestor of target_sha.
-        required: true
-        type: string
-      drill:
-        description: Terminal-path drill for post-merge cancellation evidence.
-        required: false
-        default: none
-        type: choice
-        options:
-          - none
-          - await-cancellation
 
 permissions:
   contents: read
@@ -212,18 +190,6 @@ jobs:
 
       - name: Boot compose stack
         run: docker compose -f docker-compose.pr-smoke.yml up --detach --wait --wait-timeout 300
-
-      # Post-merge cancellation proof: dispatch with await-cancellation, wait
-      # until this step starts, then force-cancel the run. The always() status
-      # and teardown steps below remain reachable; runner destruction is the
-      # independent backstop for these credential-free local containers.
-      - name: Await force-cancellation drill
-        if: inputs.drill == 'await-cancellation'
-        run: |
-          echo "Cancellation drill is armed after the stack booted; force-cancel this run now."
-          while true; do
-            sleep 5
-          done
 
       - name: Compose service status
         if: always()

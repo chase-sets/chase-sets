@@ -665,6 +665,7 @@
     },
     "checkout.cart-projection:checkout:v1": {
       "projectionRevision": 1,
+      "inlineApply": true,
       "eventTypes": [
         "checkout.cart.checked-out",
         "checkout.cart.claimed-by-account",
@@ -917,51 +918,6 @@
         "customer-feedback.survey.submitted"
       ],
       "streamPrefixes": ["customer-feedback."]
-    },
-    "customer-feedback-csat-outcome-fact-projection:auth:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["auth.session.started"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:discovery:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["discovery.search-session.started"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:fulfillment:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["fulfillment.shipment.delivered"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:identity:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["identity.onboarding.completed", "identity.registration.completed"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:inventory:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["inventory.item.adjusted", "inventory.item.created"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:marketplace:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["marketplace.listing.published", "marketplace.offer.accepted", "marketplace.review.submitted"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:payments:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["payments.payment-captured"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:platform-operations:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["support.support-request.resolved"],
-      "streamPrefixes": null
-    },
-    "customer-feedback-csat-outcome-fact-projection:settlement:v1": {
-      "projectionRevision": 1,
-      "eventTypes": ["settlement.payout.completed"],
-      "streamPrefixes": null
     },
     "customer-feedback-feedback-case-opening:customer-feedback:v1": null,
     "customer-feedback-feedback-case-projection:customer-feedback:v1": {
@@ -1719,6 +1675,7 @@
       ],
       "streamPrefixes": null
     },
+    "marketplace-channel-sale-quantity-reaction:inventory:v1": null,
     "marketplace-identity-account-projection:identity:v1": {
       "projectionRevision": 2,
       "eventTypes": [
@@ -1805,6 +1762,8 @@
       ],
       "streamPrefixes": null
     },
+    "marketplace-listing-quantity-reaction:inventory:v1": null,
+    "marketplace-listing-quantity-reaction:ordering:v1": null,
     "marketplace-listing-stock-reaction:inventory:v1": null,
     "marketplace-listing-stock-reaction:marketplace:v1": null,
     "marketplace-managed-offer-projection:marketplace:v1": {
@@ -2013,6 +1972,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released"
       ],
@@ -2079,6 +2039,8 @@
       ],
       "streamPrefixes": null
     },
+    "ordering-listing-quantity-reaction:marketplace:v1": null,
+    "ordering-listing-quantity-reaction:ordering:v1": null,
     "ordering-marketplace-offer-acceptance:marketplace:v4": null,
     "ordering-marketplace-supply-input-projection:catalog:v1": {
       "projectionRevision": 1,
@@ -2123,7 +2085,8 @@
         "support.support-request.cancelled",
         "support.support-request.closed",
         "support.support-request.opened",
-        "support.support-request.resolved"
+        "support.support-request.resolved",
+        "support.support-request.return-decided"
       ],
       "streamPrefixes": null
     },
@@ -2299,6 +2262,7 @@
         "support.support-request.refund-released.v1",
         "support.support-request.resolved",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released"
       ],
@@ -2461,6 +2425,16 @@
       "streamPrefixes": ["support.attachment-operation-"]
     },
     "support-inventory-hold-collision:inventory:v1": null,
+    "support-order-refund-source-projection:ordering:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["ordering.order.created"],
+      "streamPrefixes": null
+    },
+    "support-order-refund-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-captured", "payments.payment-created", "payments.payment-refunded"],
+      "streamPrefixes": null
+    },
     "support-order-source-projection:ordering:v1": {
       "projectionRevision": 1,
       "eventTypes": [
@@ -2495,6 +2469,7 @@
         "support.support-request.response-recorded",
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-delivered",
         "support.support-request.return-refund-released",
         "support.support-request.review-reminder-emitted"
@@ -2920,6 +2895,29 @@
       "eventTypes": ["settlement.protection-coverage.settled.v1"],
       "streamPrefixes": null
     },
+    "settlement-support-hold-release-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:platform-operations:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["support.support-request.refund-released.v1", "support.support-request.resolved"],
+      "streamPrefixes": null
+    },
+    "settlement-support-hold-release-projection:settlement:v2": {
+      "projectionRevision": 1,
+      "eventTypes": [
+        "settlement.protection-coverage.settled.v1",
+        "settlement.support-hold-operator-release.recorded",
+        "settlement.wallet.ledger-entry-posted"
+      ],
+      "streamPrefixes": null
+    },
     "settlement-wallet-funding-source-projection:payments:v1": {
       "projectionRevision": 1,
       "eventTypes": [
@@ -2934,6 +2932,7 @@
       "projectionRevision": 1,
       "eventTypes": [
         "settlement.wallet-adjustment.approved",
+        "settlement.wallet-adjustment.first-approval-recorded.v1",
         "settlement.wallet-adjustment.posted",
         "settlement.wallet-adjustment.rejected",
         "settlement.wallet-adjustment.requested",

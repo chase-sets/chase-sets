@@ -26,6 +26,10 @@ the worker leases a runner under `job:` and its name, so the lease is
 at a time whatever `SOURCE_OBSERVATION_BULK_JOB_WORKFLOW_MAX_ACTIVE_CLAIMS` and
 `SOURCE_OBSERVATION_BULK_JOB_MAX_ACTIVE_CLAIMS_PER_JOB` say.
 
+The [provider imports](../integration-jobs-runner/README.md) use two parts of it by themselves:
+`postgres::provide` finds or writes the reference data an observation belongs to, and
+`postgres::keep_aliases` keeps the other names that observations give.
+
 ## One pass
 
 A pass takes the lease, claims the lane's row in `platform_scheduled_runners` and then
@@ -104,7 +108,12 @@ these steps:
    transaction after which the unit begins once more. A set or an expansion gets a key no other
    has, under the lease that every creation of one takes
    ([set keys](../../../reference-data/api/set-keys-native/README.md)).
-2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked.
+2. If the Item needs a picture, it is fetched, cut and stored while nothing is locked. A new or
+   refreshed Pokemon card goes without one that TCGdex answers 404 for. If TCGdex cannot answer just
+   now (408, 429, 5xx, no whole picture in 15 seconds, or a connection that fails or ends early), the
+   attempt ends, and the next one comes after a growing pause. The fifth one fails the unit. Anything
+   else that is wrong with its picture fails it at once, but for an address that is refused, which
+   it goes without.
 3. The approval, the plan, the Item's events, the candidate's application and the end of the unit
    are one transaction.
 
@@ -121,6 +130,9 @@ unit once more, and the tenth that ends like this fails it.
 
 A candidate that is applied already gets what its Item still lacks, as a picture or a card's
 variant, and the facts that its records state differently now, unless somebody set or reviewed them.
+A picture is only looked for while the Item has none, not even one by its address alone, and never
+had one that a promotion or an operator took away. One that cannot be had then is told in the
+outcome and not waited for, and the rest is added.
 A Magic card whose title and name are both still a printed name that Scryfall's record has since
 set aside as unreadable gets the name the record has now. The other corrections come first, then the
 title, the name and what readers are shown, all in one append. An Item that never had a display
@@ -167,6 +179,13 @@ asked, also those that a host sends the worker on to, which are three at most. A
 is refused is promoted without one, and an Item that has one keeps it. The log then has the code
 `picture-host-refused`.
 
+An Item keeps the address that an operator gave it, and stays without one that an operator took away:
+neither a refresh of one observation nor the plan of a candidate asks for a picture then. The events
+of an Item do not say who wrote them, so `src/promotion/operator.rs` goes by what they hold. An
+address is a promotion's if it is one of a picture that the Item was given or if a record of the Item
+named it. A promotion that takes the address away takes the sizes away right after. A plan that was
+begun is finished with the picture it has.
+
 ### Differences
 
 - A review appends its event before it ends its unit. The incumbent does so after, in the one
@@ -197,9 +216,10 @@ is refused is promoted without one, and an Item that has one keeps it. The log t
   dimension, is refused with "The command of a plan cannot be read."
 - A name whose source is of no known category never counts as official.
 - An Item with contents to promote is refused before anything is written. No import records any.
-- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider it may take 15
-  seconds and have 10 MiB. A call to the bucket ends within 10 seconds, its repeats included. A
-  picture that takes over 45 seconds or 1 GiB to make fails. In a comparison of 114 pictures in
+- A picture is asked for over HTTPS only and as `ChaseSets/1.0`. For every provider a request may
+  take 15 seconds and a picture have 10 MiB. For TCGdex and Lorcana the 15 seconds hold for the whole
+  picture, with every address it leads to. A call to the bucket ends within 10 seconds, its repeats included. A
+  picture that takes over 45 seconds or 1 GiB to make fails, and is not tried again. In a comparison of 114 pictures in
   four shapes each, the only one that differed was of 49 megapixels and made to exhaust memory.
 
 ## Evidence and cutover
@@ -210,14 +230,15 @@ include Items that Catalog has and has not, candidates that cannot be promoted, 
 incumbent began, histories that a plan does not go on from, stopped promotions, workers that die,
 stop or lose their lease, two at once, candidates and profiles that others change, reserved
 categories, provider send windows, jobs that end early, pictures that can and cannot be made or
-kept, sets whose keys others hold, and published cards whose printed names nobody can read.
+kept or that an operator chose, sets whose keys others hold, and published cards whose printed names
+nobody can read.
 `src/promotion/text.rs` pins the TypeScript that all this follows.
 
 `../observation-promotion-jobs-native-runner-parity.db.test.ts` does so for `promote` and
 `reapply`, over the checked-in record of every provider's profile. Its cases also include Items of
 the time before promotions said what they bind, promotions that the incumbent left at any of their
-steps, other names that are found, reviewed, revoked and found again, and each version of a profile
-that a `reapply` job can go by.
+steps, other names that are found, reviewed, revoked and found again, pictures that an operator
+chose, and each version of a profile that a `reapply` job can go by.
 
 `../bulk-review-jobs-native-runner-parity.db.test.ts` runs the example binary and the
 worker's own runner on two copies of the deployed Catalog schema, for PostgreSQL 18 and 16.
@@ -259,5 +280,5 @@ The control role needs SELECT, INSERT, UPDATE and DELETE on `platform_control_le
 
 Before the cutover:
 
-- Raise the memory limit of production's worker, which is 1 GiB, before the lane is listed there. A
+- Raise the memory limit of production's worker above its 1.5 GiB before the lane is listed there. A
   picture of a card takes about 70 MB, and the picture maker may take up to 1 GiB before it ends.

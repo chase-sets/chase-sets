@@ -312,7 +312,7 @@ fn key_facts(facts: &mut Map<String, Value>) -> Result<(), Unkeyed> {
     Ok(())
 }
 
-fn is_truthy(value: &Value) -> bool {
+pub(crate) fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => false,
         Value::Number(number) => number.as_f64() != Some(0.0),

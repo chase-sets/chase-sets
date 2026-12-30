@@ -290,6 +290,19 @@ fn plain_facts_bind_their_members_in_order() {
         let statement = planned(kind, data.clone());
         assert_eq!((statement.sql, statement.values), (sql, expected), "{kind}");
     }
+    for (outcome, gate) in [
+        (json!("none"), "return-refund-declined"),
+        (json!("part"), "return-refund-released"),
+        (json!("full"), "return-refund-released"),
+        (json!("newer"), "return-refund-released"),
+        (json!(["none"]), "return-refund-released"),
+        (Value::Null, "return-refund-released"),
+    ] {
+        let decided = json!({ "supportRequestId": ID, "outcome": outcome });
+        let statement = planned(RETURN_DECIDED, decided);
+        assert_eq!(statement.sql, RETURN_DECIDED_SQL);
+        assert_eq!(statement.values, [s(ID), s(gate)], "{outcome}");
+    }
     assert_eq!(
         plan(&fact(COVERAGE_REQUESTED, json!({}))),
         Ok(Some(Planned::Nothing))
@@ -1203,7 +1216,7 @@ fn the_statements_are_the_incumbent_text() {
     }
     assert_eq!(
         (projection.len(), fnv(&projection)),
-        (24855, 10870325785392459257),
+        (25396, 13473886152429357622),
         "projection.ts changed: revisit the port"
     );
 }

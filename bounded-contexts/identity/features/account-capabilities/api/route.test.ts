@@ -60,7 +60,7 @@ function setup(
       authority: parseCapabilityAdministrationAuthority(raw, scope),
       registry,
       now: () => now,
-      targetAccountInTenant: async () => true,
+      targetAccountInTenant: async (accountId) => accountId !== "acc_foreign",
     },
   );
   const app = new Hono<IdentityApiEnv>();
@@ -76,8 +76,55 @@ function setup(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { eventStore, runtime, post };
+  const read = (accountId = input.accountId, capabilityKey: string = input.capabilityKey) =>
+    app.request(`/${accountId}/${capabilityKey}`);
+  return { eventStore, runtime, post, read };
 }
+
+const platformAdmin: ResolvedActor = { ...actor, roleKey: "platform-admin" };
+
+describe("Account Capability read", () => {
+  it("tells a listed platform admin the state and the version the next change names", async () => {
+    const { post, read } = setup(platformAdmin);
+    const shown = { accountId: input.accountId, capabilityKey: input.capabilityKey, canChange: true };
+    const first = await read();
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    expect(await first.json()).toEqual({ ...shown, status: "absent", version: 0 });
+    expect((await post()).status).toBe(200);
+    expect(await (await read()).json()).toEqual({ ...shown, status: "granted", version: 1 });
+    expect((await post({ ...input, expectedVersion: 1 }, "revoke")).status).toBe(200);
+    expect(await (await read()).json()).toEqual({ ...shown, status: "revoked", version: 2 });
+  });
+  it("needs no recent sign-in and records nothing", async () => {
+    const { read, eventStore } = setup({ ...platformAdmin, authenticatedAt: "2026-01-01T00:00:00.000Z" });
+    expect((await read()).status).toBe(200);
+    expect(eventStore.streamIdsWithPrefix("identity.account-capability-")).toEqual([]);
+    expect(eventStore.streamIdsWithPrefix("identity.capability-assignment-attempt-")).toEqual([]);
+  });
+  it.each([
+    ["an off-list platform admin", { ...platformAdmin, userId: "usr_other" }, undefined],
+    ["a deployment without an allow-list", platformAdmin, ""],
+  ] as const)("tells %s that they cannot change it", async (_, reader, raw) => {
+    const response = await setup(reader, context, raw).read();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ status: "absent", canChange: false });
+  });
+  it.each([
+    ["nobody", null, 401],
+    ["a listed person who is no platform admin", actor, 403],
+    ["an agent", { ...platformAdmin, agentGrant: {} as never }, 403],
+    ["a guest", { ...platformAdmin, sessionId: "guest:synthetic" }, 403],
+    ["a platform admin of another tenant", { ...platformAdmin, tenantId: "tnt_other" }, 403],
+  ] as const)("refuses %s", async (_, reader, status) => {
+    expect((await setup(reader).read()).status).toBe(status);
+  });
+  it("answers only for an account of the tenant and the one capability", async () => {
+    const { read } = setup(platformAdmin);
+    expect((await read("acc_foreign")).status).toBe(404);
+    expect((await read("usr_target")).status).toBe(400);
+    expect((await read(input.accountId, "mcp.rate-tier")).status).toBe(400);
+  });
+});
 
 describe("Account Capability admission routes", () => {
   it("admits a listed human at exactly 15:00 and grant/revoke uses only the explicit account", async () => {

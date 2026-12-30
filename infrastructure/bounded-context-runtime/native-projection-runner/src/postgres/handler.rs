@@ -166,6 +166,10 @@ pub struct Handler<'a> {
     db: Store<'a>,
     /// The pass's source session and the fact this handler applies.
     source: Option<(&'a Source, &'a Fact)>,
+    /// Whether this fact may leave work to its stream's next one, and the facts
+    /// that have left theirs to this one.
+    may_leave: bool,
+    left: &'a [Fact],
     /// What the open transaction has prepared. A job's work keeps nothing.
     statements: Option<&'a Statements>,
     active: &'a dyn Fn() -> bool,
@@ -254,6 +258,8 @@ impl<'a> Handler<'a> {
         Self {
             db,
             source: None,
+            may_leave: false,
+            left: &[],
             statements: None,
             active,
             deadline,
@@ -280,6 +286,8 @@ impl<'a> Handler<'a> {
         Self {
             db: Store::Postgres(db),
             source: None,
+            may_leave: false,
+            left: &[],
             statements: None,
             active,
             deadline: None,
@@ -306,6 +314,24 @@ impl<'a> Handler<'a> {
     pub(super) fn reusing(mut self, statements: &'a Statements) -> Self {
         self.statements = Some(statements);
         self
+    }
+
+    pub(super) fn leaving(mut self, may_leave: bool, left: &'a [Fact]) -> Self {
+        self.may_leave = may_leave;
+        self.left = left;
+        self
+    }
+
+    /// Whether `Projection::leaves` let this fact leave work to its stream's next.
+    /// That one does it even when this handler did it too.
+    pub fn may_leave(&self) -> bool {
+        self.may_leave
+    }
+
+    /// The facts right before this one on its stream, in order, that this transaction
+    /// has applied without the work they left to it.
+    pub fn left(&self) -> &'a [Fact] {
+        self.left
     }
 
     /// Lets this handler append, as a reaction's command does.
@@ -699,17 +725,20 @@ impl<'a> Handler<'a> {
     }
 
     pub async fn next_cursor(&mut self) -> Result<Cursor, Error> {
+        Ok(self.next_site().await?.unwrap_or(Cursor {
+            id: None,
+            completed: false,
+        }))
+    }
+
+    /// `next_cursor`, but None where no transaction of this event has saved the
+    /// site. Its row outlives a quarantine: only the event's completion or the
+    /// group's reset deletes it.
+    pub async fn next_site(&mut self) -> Result<Option<Cursor>, Error> {
         self.ready().await?;
         let ordinal = self.progress.as_mut().ok_or(Error::State)?.visit()?;
-        let cursor = self
-            .db
-            .load(self.key, self.event, ordinal)
-            .await?
-            .unwrap_or(Cursor {
-                id: None,
-                completed: false,
-            });
-        if cursor.completed {
+        let cursor = self.db.load(self.key, self.event, ordinal).await?;
+        if cursor.as_ref().is_some_and(|cursor| cursor.completed) {
             self.progress
                 .as_mut()
                 .ok_or(Error::State)?

@@ -1,6 +1,6 @@
 use super::{
-    matching::{Mapping, Units, candidates, fingerprint, id_for},
-    plan::{Evidence, Import, Linked, Loaded, Plan, Stop, TOGETHER, reason},
+    matching::{Mapping, Units, Unplaced, candidates, fingerprint, id_for},
+    plan::{Evidence, Import, Linked, Loaded, Plan, Stop, TOGETHER, reason, without},
     stored::{CREATED, Candidate, REFRESHED, SUPERSEDED},
     *,
 };
@@ -51,7 +51,7 @@ fn proposed(rows: &[Row]) -> Vec<Proposed> {
     let mut units = Units::default();
     units.add("scryfall", "cards", "1", "unit");
     let rows: Vec<&Row> = rows.iter().collect();
-    candidates(&rows, &units, &[mapping()], NOW)
+    candidates(&rows, &units, &[mapping()], NOW).0
 }
 
 /// What the import of these rows does to candidates with these histories.
@@ -136,10 +136,75 @@ fn a_record_that_two_scopes_have_is_left_out() {
         scope: "other".into(),
         ..mapping()
     };
-    let count = |mappings: &[Mapping]| candidates(&[&one], &units, mappings, NOW).len();
+    let count = |mappings: &[Mapping]| candidates(&[&one], &units, mappings, NOW).0.len();
     assert_eq!(count(&[mapping(), mapping()]), 1);
     assert_eq!(count(&[mapping(), other]), 0);
     assert_eq!(count(&[]), 0);
+}
+
+#[test]
+fn only_its_set_places_a_card() {
+    let (mut one, mut units) = (row("a", "1"), Units::default());
+    units.add("scryfall", "cards", "1", "unit");
+    let facts = Arc::make_mut(&mut one.normalized);
+    (facts["seriesId"], facts["productLineId"]) = ("s".into(), "3".into());
+    let broader = Mapping {
+        set: None,
+        name: None,
+        ..mapping()
+    };
+    let series = Mapping {
+        scope: "series".into(),
+        series: Some("S".into()),
+        ..broader.clone()
+    };
+    let line = Mapping {
+        scope: "line".into(),
+        line: Some("3".into()),
+        ..broader
+    };
+    let by_name = Mapping {
+        set: None,
+        name: Some("tsp".into()),
+        ..mapping()
+    };
+    let other = Mapping {
+        scope: "other".into(),
+        ..by_name.clone()
+    };
+    let scope = |row: &Row, mappings: &[&Mapping]| {
+        let mappings: Vec<Mapping> = mappings.iter().map(|one| (*one).clone()).collect();
+        let (proposed, unplaced) = candidates(&[row], &units, &mappings, NOW);
+        match proposed.as_slice() {
+            [one] => Ok(plan::scope_of(&one.snapshot).to_owned()),
+            _ => Err(unplaced["a"]),
+        }
+    };
+    let set = mapping();
+    assert_eq!(scope(&one, &[&series, &line, &set]), Ok("scope".into()));
+    assert_eq!(scope(&one, &[&by_name, &series]), Ok("scope".into()));
+    let nowhere = Err(Unplaced::Unmapped);
+    for broader in [&[&series][..], &[&line], &[&series, &line], &[]] {
+        assert_eq!(scope(&one, broader), nowhere);
+    }
+    let twice = Err(Unplaced::Ambiguous);
+    assert_eq!(scope(&one, &[&series, &set, &other]), twice);
+    // A series or product line that differs rules its mapping out.
+    for (series, line) in [(Some("t"), None), (None, Some("4"))] {
+        let elsewhere = Mapping {
+            series: series.map(str::to_owned),
+            line: line.map(str::to_owned),
+            ..mapping()
+        };
+        assert_eq!(scope(&one, &[&elsewhere]), nowhere);
+    }
+    // Nor does a mapping place a card that says nothing of its set.
+    Arc::make_mut(&mut one.normalized)["setCode"] = json!(null);
+    let of_both = Mapping {
+        series: Some("s".into()),
+        ..mapping()
+    };
+    assert_eq!(scope(&one, &[&series, &of_both]), nowhere);
 }
 
 #[test]
@@ -258,6 +323,24 @@ fn two_products_cannot_go_on_as_one() {
         before[0].id
     );
     assert_eq!(refused, Err(Stop::Refused(words)));
+}
+
+#[test]
+fn an_outcome_says_what_is_in_no_candidate() {
+    let of = |why: &[Unplaced]| {
+        let of = why.iter().enumerate();
+        without(5, &of.map(|(id, why)| (id.to_string(), *why)).collect())
+    };
+    use Unplaced::{Ambiguous, Nameless, Unmapped};
+    assert_eq!(of(&[]), None);
+    assert_eq!(
+        of(&[Ambiguous]).unwrap(),
+        "1 of 5 imported products got no merge candidate: 1 matches more than one Catalog scope."
+    );
+    assert_eq!(
+        of(&[Nameless, Unmapped, Ambiguous, Unmapped, Ambiguous]).unwrap(),
+        "5 of 5 imported products got no merge candidate: 2 match no accepted scope mapping; 2 match more than one Catalog scope; 1 has no language."
+    );
 }
 
 #[test]
