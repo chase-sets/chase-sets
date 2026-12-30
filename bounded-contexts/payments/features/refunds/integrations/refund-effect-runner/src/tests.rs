@@ -228,6 +228,105 @@ fn a_refund_wholly_from_wallet_balance_is_recorded_as_done() {
     );
 }
 
+/// A report of the dispute `id` over all 30.00, at a minute past noon.
+fn disputed(id: &str, state: Option<&str>, minute: u8) -> Fact {
+    let report = json!({
+        "paymentId": "pay_1", "providerDisputeId": id, "disputeLifecycleState": state,
+        "amount": "30.00", "disputeMessage": null,
+        "disputedAt": format!("2026-12-24T12:{minute:02}:00.000Z"),
+    });
+    fact(payment::DISPUTED, report)
+}
+
+#[test]
+fn a_refund_waits_for_every_dispute_and_a_lost_one_ends_it() {
+    use Refusal::{DisputeLost, DisputeOpen};
+    let (created, updated) = (Some("created"), Some("updated"));
+    let (won, lost) = (Some("won"), Some("lost"));
+    for (reports, refusal) in [
+        (vec![("dp_1", created, 1)], Some(DisputeOpen)),
+        (vec![("dp_1", updated, 1)], Some(DisputeOpen)),
+        (vec![("dp_1", created, 1), ("dp_1", won, 2)], None),
+        (
+            vec![("dp_1", created, 1), ("dp_1", lost, 2)],
+            Some(DisputeLost),
+        ),
+        // Told out of order, and at the same time.
+        (vec![("dp_1", won, 2), ("dp_1", updated, 1)], None),
+        (vec![("dp_1", won, 2), ("dp_1", updated, 2)], None),
+        (vec![("dp_1", updated, 2), ("dp_1", won, 2)], None),
+        (
+            vec![("dp_1", won, 2), ("dp_1", lost, 2)],
+            Some(DisputeLost),
+        ),
+        // A later report opens it again.
+        (
+            vec![("dp_1", won, 2), ("dp_1", updated, 3)],
+            Some(DisputeOpen),
+        ),
+        // One that is open goes before one that is lost.
+        (
+            vec![("dp_1", lost, 1), ("dp_2", created, 2)],
+            Some(DisputeOpen),
+        ),
+        (
+            vec![("dp_1", lost, 1), ("dp_2", won, 2)],
+            Some(DisputeLost),
+        ),
+    ] {
+        let told = reports.iter().map(|&(id, state, at)| disputed(id, state, at));
+        let payment = paid(self::created(), told.collect::<Vec<_>>());
+        assert_eq!(payment.status, Status::Disputed);
+        let asked = payment.request("rfd_1", &orders(&["ord_1"]), 500, AT);
+        assert_eq!(asked.err(), refusal, "{reports:?}");
+    }
+    // What was said of it before reports had a state. Nothing but the dispute decides.
+    for (message, refusal) in [
+        ("won", None),
+        ("warning_closed", None),
+        ("lost", Some(DisputeLost)),
+        ("needs_response", Some(DisputeOpen)),
+    ] {
+        let mut told = disputed("dp_1", None, 1);
+        told.payload["disputeMessage"] = message.into();
+        told.payload["providerDisputeId"] = Value::Null;
+        let payment = paid(self::created(), [told, captured()]);
+        assert_eq!(payment.status, Status::Captured);
+        let asked = payment.request("rfd_1", &orders(&["ord_1"]), 500, AT);
+        assert_eq!(asked.err(), refusal, "{message}");
+    }
+    let source = plain(include_str!("../../../../payments/domain/domain.ts"));
+    for words in [payment::DISPUTE_OPEN, payment::DISPUTE_LOST] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+}
+
+#[test]
+fn what_the_bank_did_not_give_back_is_left_of_a_payment() {
+    let part = |id: &str, state: &str, amount: Value| {
+        let mut told = disputed(id, Some(state), 1);
+        told.payload["amount"] = amount;
+        told
+    };
+    for (reports, left) in [
+        (vec![part("dp_1", "lost", json!("30.00"))], Ok(0)),
+        (vec![part("dp_1", "lost", json!("25.00"))], Ok(500)),
+        (vec![part("dp_1", "lost", json!("31.00"))], Ok(0)),
+        (
+            vec![
+                part("dp_1", "lost", json!("12.00")),
+                part("dp_2", "lost", json!("8.00")),
+                part("dp_3", "won", json!("5.00")),
+            ],
+            Ok(1000),
+        ),
+        (vec![part("dp_1", "won", Value::Null)], Ok(3000)),
+        (vec![part("dp_1", "lost", Value::Null)], Err(Stop::Data)),
+    ] {
+        assert_eq!(paid(created(), reports).not_returned(), left);
+    }
+}
+
 #[test]
 fn a_payment_without_caps_holds_each_of_its_orders_to_all_of_it() {
     let payment = paid(with(created(), json!({ "orderRefundCaps": [] })), []);
@@ -448,7 +547,7 @@ fn what_this_was_written_from_has_not_changed() {
             &[(
                 from_start,
                 "/** One refund effect whose decision has waited longer",
-                0x9435_b2d3_9190_6851,
+                0x411b_6b4a_4790_87c0,
             )],
         ),
         (
@@ -457,7 +556,7 @@ fn what_this_was_written_from_has_not_changed() {
             &[(
                 "/** The code of a refund reservation that came before",
                 to_end,
-                0x47bd_14dd_99ad_68a9,
+                0x6b28_2950_86a5_14da,
             )],
         ),
         (
@@ -477,7 +576,7 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "export async function prepareRefund(",
                     "export { refundEffectOperationKey };",
-                    0x8fd8_3f4e_6b24_6399,
+                    0x8e81_5b7f_3149_87d2,
                 ),
                 (
                     "    async issueRefund(",
@@ -508,9 +607,14 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "    case \"RequestPaymentRefund\": {",
                     "    case \"RecordPaymentDispute\"",
-                    0x0be3_eaed_ba5f_09dc,
+                    0x6d57_2c86_e8b7_1d13,
                 ),
-                ("export const evolvePayment", to_end, 0xafec_fceb_6eee_e18a),
+                (
+                    "function disputeLifecycleStateFromProviderStatus(",
+                    "function normalizePaymentDisputeEvidenceSummary(",
+                    0xc541_4945_164a_11d0,
+                ),
+                ("export const evolvePayment", to_end, 0xa4e2_84f9_cbe8_8cdc),
             ],
         ),
         (
@@ -525,7 +629,7 @@ fn what_this_was_written_from_has_not_changed() {
                 (
                     "export async function getCapturedPaymentByOrderId(",
                     "export async function findPaymentIdByProcessorReference(",
-                    0x3931_d16c_035d_2fad,
+                    0xe076_de39_1268_0c53,
                 ),
                 (
                     "export async function enqueueWebhookProviderOperation(",

@@ -88,7 +88,7 @@ pub(crate) const LIST_PARKED: &str =
        AND operation_kind = 'refund-effect'
      ORDER BY updated_at ASC, operation_key ASC
      LIMIT 100";
-/// `listOverdueWaitingRefundEffects`.
+/// `listOverdueWaitingRefundEffects`. A bank may take months to decide a dispute.
 pub(crate) const LIST_WAITING: [&str; 2] = effects!(
     "SELECT order_id, payment_id,
             waiting_events->0->>'reason' AS reason,
@@ -97,6 +97,7 @@ pub(crate) const LIST_WAITING: [&str; 2] = effects!(
      FROM ",
     "
      WHERE waiting_events IS NOT NULL
+       AND waiting_events->0->>'awaits' IS DISTINCT FROM 'dispute-outcome'
        AND waiting_events->0->>'since' <= to_char(
          (now() - interval '10 minutes') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
      ORDER BY waiting_events->0->>'since' ASC, order_id ASC

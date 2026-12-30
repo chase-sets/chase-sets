@@ -4,7 +4,7 @@
 use super::{
     Done, Endpoint, Error, Group, Halt, cancellation, first, lock, run, stopped, support, with,
 };
-use crate::{Data, Statement, Stop, optional, text};
+use crate::{Data, Statement, Stop, optional, payment::DISPUTE_OPEN, text};
 use chase_sets_projection_runner::{
     Fact, js,
     postgres::{
@@ -24,6 +24,8 @@ use std::{
 const PAYMENTS: &str = "payments";
 const QUEUED_BEHIND: &str =
     "An earlier event of this refund is still waiting, and events are decided in order.";
+/// `REFUND_EFFECT_AWAITS_DISPUTE`: what a kept event waits for when no read model is behind.
+const DISPUTE_OUTCOME: &str = "dispute-outcome";
 /// `DELIVERY_RETRY_DELAYS_MS` and `DELIVERY_RETRY_REST_MS`.
 const RETRY_DELAYS: [Duration; 4] = [
     Duration::from_millis(100),
@@ -76,7 +78,7 @@ const CANCELLATIONS: Effects = Effects {
      ORDER BY updated_at ASC, order_id ASC
      LIMIT $1",
     failed: "UPDATE payments_order_cancellation_refund_effects
-     SET waiting_events = jsonb_set(waiting_events, '{0,reason}', to_jsonb($2::text)),
+     SET waiting_events = jsonb_set(waiting_events #- '{0,awaits}', '{0,reason}', to_jsonb($2::text)),
          updated_at = $3
      WHERE order_id = $1
        AND waiting_events IS NOT NULL",
@@ -105,7 +107,7 @@ const SUPPORTS: Effects = Effects {
      ORDER BY updated_at ASC, support_request_id ASC
      LIMIT $1",
     failed: "UPDATE payments_support_refund_effects
-     SET waiting_events = jsonb_set(waiting_events, '{0,reason}', to_jsonb($2::text)),
+     SET waiting_events = jsonb_set(waiting_events #- '{0,awaits}', '{0,reason}', to_jsonb($2::text)),
          updated_at = $3
      WHERE support_request_id = $1
        AND waiting_events IS NOT NULL",
@@ -156,6 +158,39 @@ pub struct Target<'a> {
     pub group: Group,
     pub key: &'a str,
     pub placeholder: Option<Placeholder<'a>>,
+}
+
+/// Why a decision is not made yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Wait {
+    reason: String,
+    /// It waits for the outcome of a dispute, and not for a read model that is behind.
+    disputed: bool,
+}
+
+impl Wait {
+    fn behind(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            disputed: false,
+        }
+    }
+
+    fn dispute() -> Self {
+        Self {
+            reason: DISPUTE_OPEN.into(),
+            disputed: true,
+        }
+    }
+
+    /// Says on a kept event why it waits now.
+    fn on(self, entry: &mut Map<String, Value>) {
+        entry.insert("reason".into(), self.reason.into());
+        match self.disputed {
+            true => entry.insert("awaits".into(), DISPUTE_OUTCOME.into()),
+            false => entry.remove("awaits"),
+        };
+    }
 }
 
 /// The event a decision is made on, as it is delivered and as it is kept while it waits.
@@ -214,7 +249,7 @@ impl Told {
     }
 
     /// `waitingEventOf`: a `WaitingRefundEffectEvent`.
-    fn kept(&self, reason: &str, since: &str) -> Value {
+    fn kept(&self, wait: Wait, since: &str) -> Value {
         let Context {
             audit,
             trace_id,
@@ -231,7 +266,7 @@ impl Told {
         .into_iter()
         .filter_map(|(field, value)| Some((field.to_owned(), value.clone()?.into())))
         .collect();
-        json!({
+        let mut kept = json!({
             "id": self.id,
             "type": self.kind,
             "data": self.data,
@@ -243,15 +278,19 @@ impl Told {
             "trace": trace,
             "occurredAt": self.occurred_at,
             "recordedAt": self.recorded_at,
-            "reason": reason,
             "since": since,
-        })
+        });
+        if let Some(entry) = kept.as_object_mut() {
+            wait.on(entry);
+        }
+        kept
     }
 }
 
 /// Decides a delivered event for one effect.
 ///
-/// One that has to wait is tried a few more times a moment apart. When it still waits, the
+/// One that has to wait for a read model is tried a few more times a moment apart. When it
+/// still waits, or waits for the outcome of a dispute, the
 /// effect keeps it and the delivery ends normally. After a delivery waited in vain, those
 /// that follow shortly keep their event at once. While an effect has events waiting, later
 /// ones are kept behind them and decided in the same order.
@@ -270,29 +309,29 @@ pub async fn deliver(
     if !queue.is_empty() {
         let is_it = |entry: &Value| entry.get("id").and_then(Value::as_str) == Some(&*told.id);
         if !queue.iter().any(is_it) {
-            queue.push(told.kept(QUEUED_BEHIND, &now()?));
+            queue.push(told.kept(Wait::behind(QUEUED_BEHIND), &now()?));
         }
         return decide_waiting(handler, target, queue).await.map(drop);
     }
-    let Some(mut reason) = delivered(handler, target, &told).await? else {
+    let Some(mut wait) = delivered(handler, target, &told).await? else {
         return Ok(());
     };
     // An effect with no row keeps an event only when the event says what the row would hold.
     if !exists && group == Group::Support && target.placeholder.is_none() {
         return Err(Error::Source);
     }
-    if !resting() {
+    if !wait.disputed && !resting() {
         // Each try reads what has been committed since the one before it.
         for delay in RETRY_DELAYS {
             tokio::time::sleep(delay).await;
             match delivered(handler, target, &told).await? {
                 None => return Ok(()),
-                Some(again) => reason = again,
+                Some(again) => wait = again,
             }
         }
         rest();
     }
-    keep(handler, target, exists, &[told.kept(&reason, &now()?)]).await
+    keep(handler, target, exists, &[told.kept(wait, &now()?)]).await
 }
 
 fn resting() -> bool {
@@ -310,10 +349,11 @@ async fn delivered(
     handler: &mut Handler<'_>,
     target: Target<'_>,
     told: &Told,
-) -> Result<Option<String>, Error> {
+) -> Result<Option<Wait>, Error> {
     match attempt(handler, target, told).await {
         Ok(()) => Ok(None),
-        Err(Halt::Waits(reason)) => Ok(Some(reason)),
+        Err(Halt::Waits(reason)) => Ok(Some(Wait::behind(reason))),
+        Err(Halt::Disputed) => Ok(Some(Wait::dispute())),
         Err(Halt::Refused(_)) => Err(Error::Handler),
         Err(Halt::Ends(error)) => Err(error),
     }
@@ -327,7 +367,10 @@ async fn attempt(handler: &mut Handler<'_>, target: Target<'_>, told: &Told) -> 
         Group::Support => support::decide(handler, told).await,
     };
     // Any other error ends the transaction, and the savepoint with it.
-    if matches!(decided, Err(Halt::Waits(_) | Halt::Refused(_))) {
+    if matches!(
+        decided,
+        Err(Halt::Waits(_) | Halt::Disputed | Halt::Refused(_))
+    ) {
         handler.run(UNDO, &[]).await?;
     }
     if !matches!(decided, Err(Halt::Ends(_))) {
@@ -346,16 +389,19 @@ async fn decide_waiting(
     let mut decided = 0;
     for entry in &mut queue {
         let told = Told::waiting(entry).map_err(stopped)?;
-        let reason = match attempt(handler, target, &told).await {
+        let wait = match attempt(handler, target, &told).await {
             Ok(()) => {
                 decided += 1;
                 continue;
             }
-            Err(Halt::Waits(reason)) => reason,
-            Err(Halt::Refused(words)) => format!("The refund could not be reserved: {words}"),
+            Err(Halt::Waits(reason)) => Wait::behind(reason),
+            Err(Halt::Disputed) => Wait::dispute(),
+            Err(Halt::Refused(words)) => {
+                Wait::behind(format!("The refund could not be reserved: {words}"))
+            }
             Err(Halt::Ends(error)) => return Err(error),
         };
-        entry["reason"] = reason.into();
+        wait.on(entry.as_object_mut().ok_or(Error::State)?);
         break;
     }
     let left = &queue[decided..];
@@ -568,7 +614,7 @@ mod tests {
 
     #[test]
     fn a_kept_event_is_read_back_as_it_was_told() {
-        let kept = told().kept("Behind.", "2026-01-02T00:00:00.000Z");
+        let mut kept = told().kept(Wait::behind("Behind."), "2026-01-02T00:00:00.000Z");
         assert_eq!(
             kept,
             json!({
@@ -585,11 +631,18 @@ mod tests {
             })
         );
         assert_eq!(Told::waiting(&kept), Ok(told()));
+        // While a dispute is open it says so, and no longer than that.
+        Wait::dispute().on(kept.as_object_mut().unwrap());
+        assert_eq!(kept["reason"], DISPUTE_OPEN);
+        assert_eq!(kept["awaits"], "dispute-outcome");
+        assert_eq!(Told::waiting(&kept), Ok(told()));
+        Wait::behind("Behind.").on(kept.as_object_mut().unwrap());
+        assert_eq!(kept.get("awaits"), None);
     }
 
     #[test]
     fn an_event_kept_without_a_trace_or_times_is_read_and_a_damaged_one_is_not() {
-        let mut kept = told().kept("Behind.", "2026-01-02T00:00:00.000Z");
+        let mut kept = told().kept(Wait::behind("Behind."), "2026-01-02T00:00:00.000Z");
         for field in ["trace", "occurredAt", "recordedAt"] {
             kept[field] = Value::Null;
         }

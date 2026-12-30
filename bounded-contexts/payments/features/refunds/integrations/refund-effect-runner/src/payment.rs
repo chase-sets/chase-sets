@@ -4,7 +4,10 @@
 //! Payments alone writes these facts. One in a shape it never writes is `Stop::Data`, so the
 //! group stalls rather than refund from a history it cannot read.
 use crate::{Data, Event, Refusal, Stop, cents, data, money, optional, rule, text, texts};
-use chase_sets_projection_runner::{Fact, js};
+use chase_sets_projection_runner::{
+    Fact, js,
+    time::{self, Parsed},
+};
 use serde_json::{Value, json};
 
 pub const RECORDED: &str = "payments.payment.creation-recorded.v1";
@@ -58,6 +61,28 @@ struct Issued {
     cents: i64,
 }
 
+/// How a dispute ended. One in any other state is still open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Won,
+    Lost,
+}
+
+/// A dispute as it was last reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Dispute {
+    id: String,
+    verdict: Option<Verdict>,
+    /// What the bank would take or took back. Read only of one that is lost.
+    cents: Option<i64>,
+    /// In milliseconds, when it can be read as a time.
+    at: Option<i64>,
+}
+
+pub const DISPUTE_OPEN: &str =
+    "This payment is disputed, so it can only be refunded once the bank has decided the dispute.";
+pub const DISPUTE_LOST: &str = "The bank returned this payment to the buyer when the dispute was lost, so it is not refunded again.";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Payment {
     /// The fact it began with.
@@ -79,6 +104,7 @@ pub struct Payment {
     refunded_orders: Vec<(String, i64)>,
     requests: Vec<Request>,
     issued: Vec<Issued>,
+    disputes: Vec<Dispute>,
 }
 
 /// What a refund that Stripe has no part in is recorded with.
@@ -189,6 +215,7 @@ impl Payment {
             refunded_orders: Vec::new(),
             requests: Vec::new(),
             issued: Vec::new(),
+            disputes: Vec::new(),
         })
     }
 
@@ -213,7 +240,10 @@ impl Payment {
             }
             FAILED => self.status = Status::Failed,
             CANCELLED => self.status = Status::Cancelled,
-            DISPUTED => self.status = Status::Disputed,
+            DISPUTED => {
+                self.status = Status::Disputed;
+                self.disputed(data)?;
+            }
             REFUND_REQUESTED => {
                 let refund = text(data, "refundId")?;
                 if self.requested(refund).is_none() {
@@ -230,6 +260,77 @@ impl Payment {
             _ => return Err(Stop::Data),
         }
         Ok(())
+    }
+
+    /// `withReportedDispute`: the newest report of each dispute counts. One from before the
+    /// outcome never opens a decided dispute again.
+    fn disputed(&mut self, data: &Data) -> Result<(), Stop> {
+        let state = match optional(data, "disputeLifecycleState")? {
+            Some(state) => state,
+            None => match optional(data, "disputeMessage")? {
+                Some("won" | "warning_closed") => "won",
+                Some("lost") => "lost",
+                _ => "created",
+            },
+        };
+        let at = match optional(data, "disputedAt")?.map(time::parse) {
+            Some(Parsed::Ms(at)) => Some(at),
+            Some(Parsed::Unknown) => return Err(Stop::Time),
+            None | Some(Parsed::NaN) => None,
+        };
+        let reported = Dispute {
+            id: match optional(data, "providerDisputeId")? {
+                Some(id) => id.to_owned(),
+                None => format!("{}-dispute", text(data, "paymentId")?),
+            },
+            verdict: match state {
+                "won" => Some(Verdict::Won),
+                "lost" => Some(Verdict::Lost),
+                _ => None,
+            },
+            cents: optional(data, "amount")?.and_then(cents),
+            at,
+        };
+        let known = self.disputes.iter_mut().find(|of| of.id == reported.id);
+        let Some(known) = known else {
+            self.disputes.push(reported);
+            return Ok(());
+        };
+        let is_older = match (reported.at, known.at) {
+            (Some(at), Some(known_at)) if at == known_at => {
+                known.verdict.is_some() && reported.verdict.is_none()
+            }
+            (Some(at), Some(known_at)) => at < known_at,
+            _ => false,
+        };
+        if !is_older {
+            *known = reported;
+        }
+        Ok(())
+    }
+
+    /// `assertNoDisputeHoldsRefunds`: one that is won or withdrawn changes nothing.
+    fn undisputed(&self) -> Result<(), Refusal> {
+        let is = |verdict| self.disputes.iter().any(|of| of.verdict == verdict);
+        if is(None) {
+            return Err(Refusal::DisputeOpen);
+        }
+        match is(Some(Verdict::Lost)) {
+            true => Err(Refusal::DisputeLost),
+            false => Ok(()),
+        }
+    }
+
+    /// `amountNotReturnedByLostDisputes`, in cents: what neither a refund nor the bank gave
+    /// back to the buyer.
+    pub fn not_returned(&self) -> Result<i64, Stop> {
+        let lost = self.disputes.iter();
+        let lost = lost.filter(|of| of.verdict == Some(Verdict::Lost));
+        let mut left = self.amount - self.refunded;
+        for dispute in lost {
+            left -= dispute.cents.ok_or(Stop::Data)?;
+        }
+        Ok(left.max(0))
     }
 
     fn returned(&mut self, data: &Data) -> Result<(), Stop> {
@@ -318,9 +419,13 @@ impl Payment {
         at: &str,
     ) -> Result<Option<Event>, Refusal> {
         rule(
-            matches!(self.status, Status::Captured | Status::PartiallyRefunded),
+            matches!(
+                self.status,
+                Status::Captured | Status::PartiallyRefunded | Status::Disputed
+            ),
             "Only captured payments can be refunded.",
         )?;
+        self.undisputed()?;
         self.owns(orders)?;
         rule(cents > 0, "Refund amount must be greater than zero.")?;
         if let Some(held) = self.requested(refund) {

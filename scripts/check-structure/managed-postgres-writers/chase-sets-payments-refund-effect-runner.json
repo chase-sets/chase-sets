@@ -5,16 +5,16 @@
   "consumers": {
     "examples/payments_refund_effect_runner_parity.rs": "014a5d6289c77abdf432adc30a8ac9ea71e991e15df839c2cdb473d8448be646",
     "src/amounts.rs": "a82c361db0948b50df230ac1acff52c01c168125d81f42c072c6fe0ad3b0a67e",
-    "src/lib.rs": "9623361109eb7c3b6d45c7edd7201863e0571e841dd377b8f2b8437df8e8db2d",
-    "src/payment.rs": "3a84efdbb30e1cded132b546e4e487cc703b51dd70bdfcf8c526c540139ae1f8",
-    "src/postgres.rs": "46150882c3625ca5ba07b909e15ff8c16dcb9181f7820963bf7e105cfede9216",
+    "src/lib.rs": "21146a7f60bc44a01f2425bdedcca24e3b88c5f7cf0261c35e30097ae4873f10",
+    "src/payment.rs": "957c3bb31279353d7e0ee580148cdea7fa124591143899f3119e27f085311af3",
+    "src/postgres.rs": "3de2e74a5b6713d593ada5bff67deba3bb79d41d0eef86c61db3fcfbf5f51642",
     "src/postgres/cancellation.rs": "d27e06848484a581d78d3bdbd31132e16125f6dff1e9ed25d2bbe562bc47bde4",
-    "src/postgres/delivery.rs": "1c7d6aa5ecf7d09cdc9de38bc872a50b7a5e560158083698f9e161807b0088da",
+    "src/postgres/delivery.rs": "f5831790e0f3d4b677059502bb85cd833b77cf981cb462118766a4bc917c58be",
     "src/postgres/labels.rs": "942c30f381a04c6f74bf768dcd06150fd67f89f085b34b332602c2d4bbc90074",
-    "src/postgres/reserve.rs": "64c8ab98ca33bd28d269b70f0d224b123538e446e92d32d1b413144afe9ce3de",
-    "src/postgres/support.rs": "6a6eb7d73d5fd5754f75b686a8be2c2b46ddf7134f4f689a1f94c753293f2258",
+    "src/postgres/reserve.rs": "4de7494a45da4c0848cd72f3adbada87052777bcb7803807aa6e1862308d647c",
+    "src/postgres/support.rs": "b3acc92517d479926fede679cd34cd9e2d7fe598728c152862745a069397ea71",
     "src/refund.rs": "2737e66f33e720be9c4ab5d12f4c3ef3caec3e10096df17e12aac1df8b7507d0",
     "src/release.rs": "588cd3963e8c25ff2cdf3eccf2e406003d5cc3608a9738ee174205312abe1ebd",
-    "src/tests.rs": "34b0545fe3d759c3a5c3863c9193dc2842bbaa6b7520b3453124146058ddeb13"
+    "src/tests.rs": "fcf36261e38320def8cd8285b75382def60fb5155c3ea4b38d8347464bc723ac"
   }
 }

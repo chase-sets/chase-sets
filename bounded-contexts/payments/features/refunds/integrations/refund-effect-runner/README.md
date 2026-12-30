@@ -45,6 +45,14 @@ them and the job when `WORKER_NATIVE_JOBS` does. Staging lists the job.
   that is recorded and not on the payment's page. The group tries again after 100, 200, 400 and 800
   ms. After one wait in vain neither group pauses again for 15 seconds. The event is then kept on the
   effect row (`waiting_events`) and the group goes on.
+- **An open dispute is a wait too**, also while the payment's page still says that it is captured. The event
+  is kept at once (`"awaits": "dispute-outcome"`), without the four tries and without the 15 seconds, and
+  `payments.reconciliation` does not list it for an operator, because a bank can take months. What counts is
+  the newest report of each dispute. One from before the outcome never opens a decided dispute again.
+- When the dispute is won or withdrawn, the refund is made as if there had been none. When it is lost, the bank
+  gave the buyer the money, so the effect ends as `skipped` and nothing is refunded. An operator is told in
+  `payments_reconciliation_runs` (`refund-after-lost-dispute`) when the bank gave back less than what was
+  left of the payment, or when a remedy had promised its own amount.
 - Events of one refund are decided in the order they came. A later one waits behind an earlier one.
 - The job tries up to 50 waiting effects of each group, longest untried first, and starts on nothing
   more after 25 seconds. What it does not come to goes first in the next pass. One effect whose decision

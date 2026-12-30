@@ -166,6 +166,8 @@ impl Projection for Labels {
 enum Halt {
     /// `RefundEffectSourceWait`: a read model it decides from is behind.
     Waits(String),
+    /// It waits for the bank to decide a dispute of the payment, which can take months.
+    Disputed,
     /// `PaymentsDomainError`: the refund cannot be reserved as things stand.
     Refused(String),
     /// The transaction ends.
@@ -188,6 +190,8 @@ impl From<Refusal> for Halt {
     fn from(refusal: Refusal) -> Self {
         match refusal {
             Refusal::Rule(words) => Self::Refused(words),
+            Refusal::DisputeOpen => Self::Disputed,
+            Refusal::DisputeLost => Self::Refused(payment::DISPUTE_LOST.to_owned()),
             Refusal::Stop(stop) => stop.into(),
         }
     }
@@ -267,12 +271,13 @@ struct Captured {
     refunded: ByOrder,
 }
 
-/// `getCapturedPaymentByOrderId`, as far as a decision reads it.
+/// `getCapturedPaymentByOrderId`, as far as a decision reads it. A disputed payment was
+/// captured, and says itself whether it can be refunded.
 const CAPTURED_PAGE: &str =
     "SELECT payment_id, order_ids, order_refund_caps, order_refunded_amounts,
        marketplace_checkout_fee_amount::text AS marketplace_checkout_fee_amount
      FROM payments_payment_pages
-     WHERE status IN ('captured', 'partially-refunded')
+     WHERE status IN ('captured', 'partially-refunded', 'disputed')
        AND payment_id IN (SELECT payment_id FROM payments_payment_orders WHERE order_id = $1)
      ORDER BY captured_at DESC NULLS LAST, payment_id DESC
      LIMIT 1";

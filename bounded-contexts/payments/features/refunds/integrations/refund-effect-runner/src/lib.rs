@@ -131,6 +131,10 @@ pub type Event = (&'static str, Value);
 pub enum Refusal {
     /// `PaymentsDomainError`, in its words.
     Rule(String),
+    /// `PAYMENT_DISPUTE_OPEN`: the bank has not decided a dispute of the payment.
+    DisputeOpen,
+    /// `PAYMENT_DISPUTE_LOST`: the bank gave the money back in a dispute.
+    DisputeLost,
     /// Any other throw, or what this port does not read.
     Stop(Stop),
 }

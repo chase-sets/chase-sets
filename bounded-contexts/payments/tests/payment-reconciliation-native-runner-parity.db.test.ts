@@ -1619,7 +1619,8 @@ it.skipIf(!config)(
         await both("g-handed-over-unclear");
         await forget();
         for (let i = 10; i < 22; i++) await handedOver("handmany" + i, 25, {});
-        // An operator sees no more than a hundred parked refunds and fifty of each kind that wait to be decided.
+        // An operator sees no more than a hundred parked refunds and fifty of each kind that wait to be decided, and
+        // none that wait for a bank to decide a dispute.
         await inc.query(
           `INSERT INTO payments_provider_operations
             (operation_key,provider_name,operation_kind,payment_id,idempotency_key,status,error_message,created_at,updated_at)
@@ -1639,6 +1640,17 @@ it.skipIf(!config)(
             (support_request_id,refund_effect_id,order_id,resolution_type,status,waiting_events,created_at,updated_at)
             SELECT 'sup_waits'||i,'rfe_waits'||i,'ord_supported'||i,'full-refund','awaiting-source',${waited},now(),now()
             FROM generate_series(1,52) i`,
+        );
+        const disputed =
+          "jsonb_build_array(jsonb_build_object('reason','It is disputed.','awaits','dispute-outcome','since','2026-01-01T00:00:00.000Z'))";
+        await inc.query(
+          `INSERT INTO payments_order_cancellation_refund_effects (order_id,payment_id,status,waiting_events,created_at,updated_at)
+            VALUES ('ord_disputed','pay_disputed','awaiting-source',${disputed},now(),now())`,
+        );
+        await inc.query(
+          `INSERT INTO payments_support_refund_effects
+            (support_request_id,refund_effect_id,order_id,resolution_type,status,waiting_events,created_at,updated_at)
+            VALUES ('sup_disputed','rfe_disputed','ord_disputedtoo','full-refund','awaiting-source',${disputed},now(),now())`,
         );
         await prepare();
         await both("g-told");

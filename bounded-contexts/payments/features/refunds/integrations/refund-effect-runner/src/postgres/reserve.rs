@@ -4,7 +4,8 @@
 use super::{Halt, first, lock, run, with};
 use crate::{
     Data, Event, Refusal, Stop, cents, optional,
-    payment::{self, Completed},
+    money,
+    payment::{self, Completed, Payment},
     refund::{self, Refund, Standing, Terms},
     release::Release,
     text,
@@ -16,7 +17,7 @@ use chase_sets_projection_runner::{
         append::{Context, Decided, now},
     },
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// `getPaymentById`, as far as a refund reads it.
 const PAGE: &str = "SELECT status, order_ids, amount::text AS amount,
@@ -32,6 +33,20 @@ const ENQUEUE: &str = "INSERT INTO payments_provider_operations (
      ON CONFLICT (operation_key) DO NOTHING";
 /// `getPaymentProviderOperationStatus`.
 const OPERATION: &str = "SELECT status FROM payments_provider_operations WHERE operation_key = $1";
+
+/// `recordPaymentReconciliationRun`: what an operator has to look at. A second one of the
+/// same name adds nothing.
+pub(super) const RUN: &str = "INSERT INTO payments_reconciliation_runs (
+       reconciliation_run_id,
+       kind,
+       checked_count,
+       attention_count,
+       status,
+       summary,
+       started_at,
+       completed_at
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+     ON CONFLICT (reconciliation_run_id) DO NOTHING";
 
 /// What a refund that goes back to wallet balance alone is recorded with.
 const CREDITED: &str = "balance-credit-refunded";
@@ -109,7 +124,7 @@ pub async fn reserve(
         "provider-pending" | "pending-confirmation" => {
             return Err(late("Payment is not captured yet."));
         }
-        "captured" | "partially-refunded" => {}
+        "captured" | "partially-refunded" | "disputed" => {}
         "refunded" if ask.capped => {}
         _ => return Err(refused("Only captured payments can be refunded.")),
     }
@@ -186,6 +201,15 @@ pub async fn reserve(
         Err(Refusal::Rule(words)) if ask.capped && exhausted(&words) => {
             return Ok(Outcome::NotRefundable(words));
         }
+        Err(Refusal::DisputeLost) => {
+            let lost = lost(ask, order, amount, &payment, terms.currency)?;
+            if let Some(summary) = lost {
+                let id = ask.refund.strip_prefix("rfd_").unwrap_or(ask.refund);
+                let id = format!("rec_lost_dispute_{id}");
+                attention(handler, &id, "refund-after-lost-dispute", &summary, &at).await?;
+            }
+            return Ok(Outcome::NotRefundable(payment::DISPUTE_LOST.to_owned()));
+        }
         held => held?,
     };
     if let Some(event) = held {
@@ -242,6 +266,51 @@ pub async fn reserve(
         status.transpose()?,
         refund.standing,
     ))
+}
+
+/// What an operator is told of a refund that a lost dispute ended: that the bank gave back
+/// only a part of the payment, or that a remedy's own amount is not paid. Otherwise nothing.
+fn lost(
+    ask: &Ask<'_>,
+    order: &str,
+    amount: i64,
+    payment: &Payment,
+    currency: &str,
+) -> Result<Option<Value>, Stop> {
+    let left = payment.not_returned()?;
+    let remedy = ask.release.map(|release| &*release.remedy);
+    if left == 0 && remedy.is_none() {
+        return Ok(None);
+    }
+    let reason = match left {
+        0 => "The bank already returned this payment, so the remedy's refund was not made.",
+        _ => {
+            "The bank returned only a part of this payment, so an operator decides what the buyer is still owed."
+        }
+    };
+    Ok(Some(json!({
+        "refund_id": ask.refund,
+        "payment_id": ask.payment,
+        "order_ids": [order],
+        "remedy_id": remedy,
+        "requested_amount": money(amount)?,
+        "not_returned_amount": money(left)?,
+        "currency_code": currency,
+        "reason": reason,
+    })))
+}
+
+/// Puts one thing in front of an operator.
+pub(super) async fn attention(
+    handler: &Handler<'_>,
+    id: &str,
+    kind: &str,
+    summary: &Value,
+    at: &str,
+) -> Result<(), Error> {
+    let summary = summary.to_string();
+    let values = [id, kind, "1", "1", "attention-required", &summary, at, at];
+    run(handler, &with(RUN, values)).await.map(drop)
 }
 
 fn exhausted(words: &str) -> bool {

@@ -565,6 +565,56 @@ it.skipIf(!config)(
       };
       const capture = (of: string) =>
         recorded("payments.payment-pay_" + of, "payments.payment-captured", paid.get(of)!.captured);
+      /**
+       * A report of a dispute of the payment for `of`, at a minute past noon. The payment's page has it too, unless it
+       * is not `read`.
+       */
+      const dispute = async (
+        of: string,
+        state: "created" | "updated" | "won" | "lost",
+        minute: number,
+        {
+          read = true,
+          ...more
+        }: Readonly<{ read?: boolean; amount?: string; disputeMessage?: string }> & Record<string, unknown> = {},
+      ) => {
+        const { created } = paid.get(of)!;
+        const paymentId = "pay_" + of;
+        const data = {
+          paymentId,
+          orderIds: created.orderIds,
+          buyerAccountId: "acc_buyer",
+          amount: created.amount,
+          currencyCode: "usd",
+          processorName: "stripe",
+          processorPaymentReference: "pi_" + of,
+          providerEventId: `evt_${of}_${state}_${minute}`,
+          providerDisputeId: "dp_" + of,
+          providerChargeReference: null,
+          processorStatus: "disputed",
+          disputeStatus: "charge.dispute." + state,
+          disputeMessage: state === "won" || state === "lost" ? state : "needs_response",
+          disputeLifecycleState: state,
+          disputeReason: "fraudulent",
+          disputeEvidenceDueAt: null,
+          sellerPayouts: [],
+          disputedAt: `2026-10-06T12:${String(minute).padStart(2, "0")}:00.000Z`,
+          ...more,
+        };
+        await recorded("payments.payment-" + paymentId, "payments.payment-disputed", data);
+        if (!read) return;
+        const [stream] = await all(
+          native,
+          "SELECT current_version::int AS version FROM event_store_streams WHERE stream_id=$1",
+          ["payments.payment-" + paymentId],
+        );
+        await each((db) =>
+          buildPaymentProjectionHandlers(db)["payments.payment-disputed"]!({
+            streamVersion: stream!.version,
+            data,
+          } as never),
+        );
+      };
       const readCancellation = (of: string) =>
         each((db) =>
           buildPaymentsOrderInputProjectionHandlers(db)["ordering.order.cancelled"]!({
@@ -691,7 +741,8 @@ it.skipIf(!config)(
             native,
             `SELECT concat_ws(' ',regexp_replace(${key},'^(ord|sup)_',''),status,refund_id,requested_amount,
                 CASE WHEN waiting_events IS NULL THEN failure_message
-                ELSE format('%s waiting: %s',jsonb_array_length(waiting_events),waiting_events->0->>'reason') END) AS row
+                ELSE format('%s waiting: %s',jsonb_array_length(waiting_events),waiting_events->0->>'reason') END,
+                waiting_events->0->>'awaits') AS row
               FROM ${table} ORDER BY ${key}`,
           );
         const found = [
@@ -699,8 +750,9 @@ it.skipIf(!config)(
           ...(await effect("payments_support_refund_effects", "support_request_id")),
           ...(await all(
             native,
-            `SELECT concat_ws(' ',reconciliation_run_id,status,summary->>'reason') AS row FROM payments_reconciliation_runs
-              WHERE kind='support-remedy-refund-not-made' ORDER BY 1`,
+            `SELECT concat_ws(' ',reconciliation_run_id,status,summary->>'not_returned_amount',summary->>'reason') AS row
+              FROM payments_reconciliation_runs
+              WHERE kind IN ('support-remedy-refund-not-made','refund-after-lost-dispute') ORDER BY 1`,
           )),
         ].map(({ row }) => String(row));
         const changed = found.filter((row) => !known.has(row));
@@ -714,7 +766,7 @@ it.skipIf(!config)(
         )) {
           reached = Number(at);
           const minted = String(event_type).replace(/^payments\.(?:payment-)?/u, "");
-          if (!["created", "captured"].includes(minted))
+          if (!["created", "captured", "disputed"].includes(minted))
             told.push(String(stream_id).replace(/^payments\.(?:payment-|refund-)/u, "") + "+" + minted);
         }
         return [changed.join("; "), told.join(" ")] as const;
@@ -859,8 +911,8 @@ it.skipIf(!config)(
         await both("s-released", "support");
 
         // Remedies: paid by the platform, by the seller and by both. Then those whose refund is not made, each released
-        // twice: one that asks for too much, one whose payment is disputed since, one whose order was refunded since,
-        // one whose request has its return's refund, one whose return's refund is parked while the payment is disputed,
+        // twice: one that asks for too much, one whose payment failed on its page since, one whose order was refunded
+        // since, one whose request has its return's refund, one whose return's refund is parked while the page says so,
         // one whose return's refund failed, one whose request was skipped, one for a request with no payment and one for
         // a request nobody knows. Its own refund, made or parked, is no reason to tell anybody.
         const returned = ["mother", "mheld", "mfailed"];
@@ -883,13 +935,13 @@ it.skipIf(!config)(
               status,
             ]),
           );
-        const pages = (status: "disputed" | "captured", ...payments: string[]) =>
+        const pages = (status: "failed" | "captured", ...payments: string[]) =>
           each((db) =>
             db.query("UPDATE payments_payment_pages SET status=$1 WHERE payment_id=ANY($2)", [status, payments]),
           );
         await become("mheld", "manual-review");
         await become("mfailed", "failed");
-        await pages("disputed", "pay_mgone", "pay_mheld");
+        await pages("failed", "pay_mgone", "pay_mheld");
         await each(async (db) => {
           await db.query(
             `UPDATE payments_payment_pages SET order_refunded_amounts='[{"orderId":"ord_mnone","amount":"10.00"}]'
@@ -908,17 +960,17 @@ it.skipIf(!config)(
             await remedy(of, "0.00", "10.00");
         }
         await both("s-remedied", "support");
-        // Told again: its own refund parked and the payment disputed, and its own refund failed.
+        // Told again: its own refund parked and no captured payment on the page, and its own refund failed.
         await become("mparked", "manual-review");
-        await pages("disputed", "pay_mparked");
+        await pages("failed", "pay_mparked");
         await become("mtwice", "failed");
         for (const of of ["mparked", "mtwice"]) await remedy(of, "0.00", "1.00");
         await both("s-parked", "support");
-        // And once more after the disputes.
+        // And once more when the pages say that they are captured.
         await pages("captured", "pay_mheld", "pay_mparked");
         await remedy("mparked", "0.00", "1.00");
         await remedy("mheld", "0.00", "10.00");
-        await both("s-undisputed", "support");
+        await both("s-captured", "support");
 
         // Read models that are behind: a cancellation not read, a capture not on its page, an order never read, and a
         // page still pending when the capture is delivered. Each keeps its event, and what follows it.
@@ -1157,6 +1209,81 @@ it.skipIf(!config)(
           await parity();
         }
 
+        // Orders cancelled while a dispute of their payment is open, or after it ended: one that is won later, one
+        // that is lost, one of which the bank took back a part, one that was won before and of which an older report
+        // comes late, one inquiry that was withdrawn, told as it was before reports had a state, one whose page does
+        // not show the dispute, one with no page yet, one that waits for something else next, and two orders of one
+        // payment. A dispute that is not decided is waited for, and no longer.
+        const cancelledOnes = ["xwon", "xlost", "xpart", "xlate", "xclosed", "xstale", "xempty", "xother"];
+        for (const of of cancelledOnes)
+          await pay(
+            of,
+            { [of]: "10.00" },
+            { ...(of === "xempty" ? { read: "orders" } : {}), ...(of === "xpart" ? { wallet: "4.00" } : {}) },
+          );
+        await pay("xtwo", { xtwo: "10.00", xtwoother: "5.00" });
+        for (const of of ["xwon", "xlost", "xother", "xtwo"]) await dispute(of, "created", 1);
+        for (const of of ["xstale", "xempty"]) await dispute(of, "created", 1, { read: false });
+        await dispute("xpart", "lost", 2, { amount: "6.00" });
+        await dispute("xlate", "won", 2);
+        await dispute("xlate", "updated", 1);
+        await dispute("xclosed", "created", 2, {
+          disputeLifecycleState: undefined,
+          providerDisputeId: undefined,
+          disputeMessage: "warning_closed",
+        });
+        await cancel(...cancelledOnes, "xtwo", "xtwoother");
+        await both("x-cancelled", "cancellation");
+        // The same during a support request: a refund at once, a return's release, and two remedies. The incumbent
+        // keeps these on both sides, and either runtime decides them.
+        const supported = ["xfull", "xreturn", "xremedy", "xremedypart"];
+        for (const of of supported) await pay(of, { [of]: "10.00" });
+        for (const of of supported.slice(1)) await resolve(of, "return-for-refund");
+        for (const of of supported) await dispute(of, "created", 1);
+        await resolve("xfull", "full-refund");
+        await deliverReturn("xreturn");
+        await releaseReturn("xreturn");
+        for (const of of supported.slice(2)) await remedy(of, "0.00", "4.00");
+        for (const side of sides) await pass("support", side);
+        note("x-supported", ...(await news()));
+        await parity();
+        await page("xempty", "created");
+        await page("xempty", "captured");
+        const withReference = (reference: string | null) =>
+          each((db) =>
+            db.query("UPDATE payments_payment_pages SET processor_payment_reference=$1 WHERE payment_id='pay_xother'", [
+              reference,
+            ]),
+          );
+        await withReference(null);
+        await decide("x-still");
+        await withReference("pi_xother");
+        for (const of of ["xwon", "xstale", "xempty", "xtwo", "xfull", "xreturn"]) await dispute(of, "won", 3);
+        for (const of of ["xlost", "xremedy"]) await dispute(of, "lost", 3);
+        await dispute("xremedypart", "lost", 3, { amount: "7.50" });
+        // One whose decision fails now no longer says that it waits for the dispute.
+        await refusing("event_store_events", "INSERT", "P0001");
+        await decide("x-failed");
+        await willing("event_store_events");
+        await decide("x-decided");
+        await decide("x-left");
+        await dispute("xother", "won", 3);
+        await decide("x-last");
+        // Told again, and all of it told again, nothing is refunded or told an operator twice.
+        await recordCancellation("xlost");
+        await recordCancellation("xpart");
+        await both("x-again", "cancellation");
+        for (const of of ["xremedy", "xremedypart"]) await remedy(of, "0.00", "4.00");
+        await both("x-again-support", "support");
+        for (const group of ["cancellation", "support"] as const) {
+          note("x-rebuilt-" + group, await recover(group, await probe({ group, step: "rebuild" })));
+          await leased(theirs.control, leaseOf(group), worker, (ctx) =>
+            rebuildProjectionGroup(incumbent(group, inc, sources), ctx),
+          );
+          note("x-rebuilt-news", ...(await news()));
+          await parity();
+        }
+
         // What cannot be reserved as things stand stops the order's events until an operator has looked. So does a
         // release that is not valid, a request with no name, an amount that is none and a decision with no time.
         await pay("noref", { noref: "10.00" });
@@ -1255,7 +1382,7 @@ const expected: readonly string[] = [
   "s-remedies=applied 2061:18:0 3017:0:0 | mended skipped Support resolution did not include a refundable amount.; mfailed processing rfd_support_mfailed 10.00; mgone awaiting-return 10.00; mheld processing rfd_support_mheld 10.00; mnone awaiting-return 10.00; mother processing rfd_support_mother 10.00; mparked awaiting-return 10.00; mplatform awaiting-return 10.00; mseller awaiting-return 10.00; msplit awaiting-return 10.00; mtoomuch awaiting-return 10.00; mtwice awaiting-return 10.00 | pay_mother+refund-requested rfd_support_mother+refund-requested pay_mheld+refund-requested rfd_support_mheld+refund-requested pay_mfailed+refund-requested rfd_support_mfailed+refund-requested",
   "s-remedied=applied 2085:24:0 3017:0:0 | mfailed failed rfd_support_mfailed 10.00; mgone failed 10.00 Captured payment was not found when the remedy refund released.; mheld manual-review rfd_support_mheld 10.00; mnone skipped 10.00 Order had no remaining refundable amount when the remedy refund released.; mparked processing rfd_rem_mparked 1.00; mplatform processing rfd_rem_mplatform 10.00; mseller processing rfd_rem_mseller 3.00; msplit processing rfd_rem_msplit 7.00; mtoomuch manual-review 10.00 Authorized remedy amount exceeds the order's remaining refundable balance.; mtwice processing rfd_rem_mtwice 1.00; rec_remedy_mother attention-required The remedy's refund was not made, because its support request already has another refund.; rec_remedy_rem_mended attention-required The remedy's refund was not made, because its support request's refund had already ended.; rec_remedy_rem_mfailed attention-required The remedy's refund was not made, because its support request's refund had already ended.; rec_remedy_rem_mgone attention-required The remedy's refund was not made, because no captured payment is recorded for it.; rec_remedy_rem_mheld attention-required The remedy's refund was not made, because its support request's refund had already ended.; rec_remedy_rem_mnone attention-required The remedy's refund was not made, because its order has nothing left to refund.; rec_remedy_rem_mtoomuch attention-required The remedy's refund was not made, because it is more than its order has left to refund.; rec_remedy_rem_stranger attention-required The remedy's refund was not made, because no captured payment is recorded for it.; rec_remedy_rem_unpaid attention-required The remedy's refund was not made, because no captured payment is recorded for it. | pay_mplatform+refund-requested rfd_rem_mplatform+refund-requested pay_mseller+refund-requested rfd_rem_mseller+refund-requested pay_msplit+refund-requested rfd_rem_msplit+refund-requested pay_mparked+refund-requested rfd_rem_mparked+refund-requested pay_mtwice+refund-requested rfd_rem_mtwice+refund-requested",
   "s-parked=applied 2087:2:0 3017:0:0 | mparked manual-review rfd_rem_mparked 1.00 | ",
-  "s-undisputed=applied 2089:2:0 3017:0:0 |  | ",
+  "s-captured=applied 2089:2:0 3017:0:0 |  | ",
   "w-cancelled=applied 1015:3:0 142:24:0 | behind awaiting-source 2 waiting: payments-payment-projection has not applied the capture of payment pay_behind yet.; nothing awaiting-source 2 waiting: payments-order-input-projection has not applied the cancellation of order ord_nothing yet.; pending awaiting-source 1 waiting: payments-payment-projection has not caught up with this refund: Payment is not captured yet.; unread awaiting-source 2 waiting: payments-order-input-projection has not applied the cancellation of order ord_unread yet. | ",
   "w-queued=applied 1015:0:0 143:1:0 | unread awaiting-source 3 waiting: payments-order-input-projection has not applied the cancellation of order ord_unread yet. | ",
   "w-resolved=applied 2091:2:0 3017:0:0 | sbehind awaiting-source 1 waiting: payments-payment-projection has not applied the capture of payment pay_sbehind yet.; sunread awaiting-source 1 waiting: payments-order-input-projection has not applied the creation of order ord_sunread yet. | ",

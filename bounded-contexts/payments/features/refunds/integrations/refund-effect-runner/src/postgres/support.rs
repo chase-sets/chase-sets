@@ -4,7 +4,7 @@ use super::{
     Captured, Error, Group, Halt, captured_payment,
     delivery::{self, Placeholder, Target, Told},
     first, input, order_behind,
-    reserve::{Ask, Outcome, reserve},
+    reserve::{Ask, Outcome, attention, reserve},
     run, stopped, with,
 };
 use crate::{
@@ -103,18 +103,6 @@ const REVIEW: &str = "UPDATE payments_support_refund_effects
          updated_at = $3
      WHERE support_request_id = $1
        AND status NOT IN ('refund-requested', 'processing')";
-/// `recordPaymentReconciliationRun`, which `recordRemedyRefundNotMade` tells an operator with.
-const NOT_MADE: &str = "INSERT INTO payments_reconciliation_runs (
-       reconciliation_run_id,
-       kind,
-       checked_count,
-       attention_count,
-       status,
-       summary,
-       started_at,
-       completed_at
-     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
-     ON CONFLICT (reconciliation_run_id) DO NOTHING";
 const FAILED: &str = "UPDATE payments_support_refund_effects
      SET status = 'failed',
          failure_message = $2,
@@ -365,19 +353,10 @@ async fn not_made(
     why: &str,
 ) -> Result<(), Halt> {
     let reason = format!("The remedy's refund was not made, because {why}");
-    let summary = release.not_made(held, &reason)?.to_string();
-    let values = [
-        &*remedy_run(&release.remedy),
-        "support-remedy-refund-not-made",
-        "1",
-        "1",
-        "attention-required",
-        &summary,
-        &release.at,
-        &release.at,
-    ];
-    run(handler, &with(NOT_MADE, values)).await?;
-    Ok(())
+    let summary = release.not_made(held, &reason)?;
+    let id = remedy_run(&release.remedy);
+    let kind = "support-remedy-refund-not-made";
+    Ok(attention(handler, &id, kind, &summary, &release.at).await?)
 }
 
 /// A remedy's release. Its refund's id comes from the remedy, so a release delivered again
@@ -646,7 +625,7 @@ mod tests {
         }
         let source = include_str!("../../../../../payments/read-model/queries.ts");
         let source = crate::tests::flat(source);
-        assert!(source.contains(&crate::tests::flat(NOT_MADE)));
+        assert!(source.contains(&crate::tests::flat(super::super::reserve::RUN)));
     }
 
     #[test]

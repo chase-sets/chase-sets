@@ -1162,7 +1162,7 @@ fn what_this_was_written_from_has_not_changed() {
         (
             "export async function listPaymentIdsForOrderDeadline(",
             "export async function getCapturedPaymentByOrderId(",
-            0x0d53_afd9_16f1_613c,
+            0x782f_728c_10aa_dc8d,
         ),
         (
             "export async function markPaymentCreationReservationInactive(",
@@ -1216,7 +1216,7 @@ fn what_this_was_written_from_has_not_changed() {
             "export const evolvePayment",
             0xaf5e_2159_8e87_f3c8,
         ),
-        ("export const evolvePayment", to_end, 0xafec_fceb_6eee_e18a),
+        ("export const evolvePayment", to_end, 0xa4e2_84f9_cbe8_8cdc),
     ];
     let runtime: &[(&str, &str, u64)] = &[
         (
@@ -1300,7 +1300,7 @@ fn what_this_was_written_from_has_not_changed() {
     let waits = (
         "export async function listOverdueWaitingRefundEffects(",
         to_end,
-        0x271b_734e_7b0e_1c00,
+        0x78ab_2d63_a669_3972,
     );
     let effect = (
         "export async function submitWebhookProviderOperation(",
