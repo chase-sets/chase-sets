@@ -224,7 +224,7 @@ without photos, and a seller's with the addresses they were stored with.
    with `_WINDOW_MS` and `_DISABLED`: how many offers an account may send, 50 in a day unless set, and one
    address, 20 in an hour. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts all these limits.
 7. `CHASE_SETS_OFFER_LIFECYCLE_OPEN`: whether offers can be paused, resumed and withdrawn. Unless it is `true`,
-   each of these is 503 `offer_lifecycle_closed`.
+   `1`, `yes` or `on`, each of these is 503 `offer_lifecycle_closed`.
 
 How many drafts one address may send, 30 in ten minutes, and how often it may ask for the standard terms, 120
 times in ten minutes, is for the rate limit policy to change.
