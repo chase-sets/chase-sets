@@ -20,7 +20,6 @@ use std::sync::Arc;
 const CONNECTIONS: &str = "/api/channels/connections";
 const HOLDS: &str = "/api/channels/connections/sync/holds";
 const CONNECTION: &str = "/api/channels/connections/{id}";
-const PAUSE: &str = "/api/channels/connections/{id}/pause";
 const ATTENTION: &str = "/api/channels/connections/{connectionId}/attention";
 const DRIFT: &str = "/api/channels/connections/{connectionId}/drift";
 const KEEP: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/accept";
@@ -105,7 +104,6 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
-            change(Method::POST, PAUSE),
             change(Method::POST, KEEP),
             change(Method::POST, RESTORE),
             change(Method::POST, DIFFERENCES),
@@ -176,7 +174,7 @@ impl Answers for Routes {
 impl Routes {
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, caller, body) = (&self.db, call.signed_in()?.clone(), call.body);
-        // As in the TypeScript, only a paused connection tells a caller what to wait for.
+        // As in the TypeScript, none tells a caller what to wait for.
         let context = &made_by(&caller, call.trace);
         let id = call.params.get("connectionId");
         let which = Which {
@@ -185,11 +183,6 @@ impl Routes {
         };
         let listing = call.params.get("channelListingId");
         match rule.path {
-            PAUSE => {
-                let id = call.params.get("id");
-                let which = Which { id, ..which };
-                Ok(connections::pause(db, which, body, context, &call.commits).await)
-            }
             KEEP => answers::one(db, which, listing, Choice::Keep, body, context).await,
             RESTORE => answers::one(db, which, listing, Choice::Restore, body, context).await,
             DIFFERENCES => answers::many(db, which, body, context).await,
@@ -263,7 +256,6 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
-            PAUSE => return asked(rule, id, query, permissions, String::new()).await,
             KEEP => json!({
                 "operationId": "op_1",
                 "expectedDecisionRevision": 0,
@@ -365,7 +357,7 @@ mod tests {
             let failed = match rule.path {
                 KEEP | RESTORE => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-                CONNECTION | PAUSE => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
+                CONNECTION => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
                 _ if rule.method != Method::GET => {
                     assert!(told.is_err(), "{} {}", rule.method, rule.path);
                     continue;
@@ -417,8 +409,7 @@ mod tests {
     async fn a_change_that_says_nothing_is_refused_without_the_database() {
         let mut changes = 0;
         for rule in CONTEXT.mount.rules {
-            // A pause is what says nothing.
-            if rule.method == Method::GET || rule.path == PAUSE {
+            if rule.method == Method::GET {
                 continue;
             }
             changes += 1;
@@ -440,22 +431,6 @@ mod tests {
             }
         }
         assert_eq!(changes, 10);
-    }
-
-    #[tokio::test]
-    async fn a_pause_says_nothing_besides() {
-        let long = "a".repeat(129);
-        for (id, body, status) in [
-            ("chn_1", "", StatusCode::INTERNAL_SERVER_ERROR),
-            ("chn_1", "\u{feff}", StatusCode::INTERNAL_SERVER_ERROR),
-            ("chn_1", "\u{feff}\u{feff}", StatusCode::BAD_REQUEST),
-            ("chn_1", " ", StatusCode::BAD_REQUEST),
-            ("chn_1", "{}", StatusCode::BAD_REQUEST),
-            (long.as_str(), "", StatusCode::BAD_REQUEST),
-        ] {
-            let told = asked(rule(PAUSE), id, "", &ALL, body.into()).await.unwrap();
-            assert_eq!(told.status, status, "{id} {body:?}");
-        }
     }
 
     #[tokio::test]

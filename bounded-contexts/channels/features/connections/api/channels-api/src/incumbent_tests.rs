@@ -162,24 +162,6 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             ROUTES,
-            "app.post(\"/:id/pause\", async (c) => {",
-            "\n  });\n",
-            0x91fc_68f2_2097_e5a7,
-        ),
-        (
-            ROUTES,
-            "async function hasEmptyBody(",
-            "\n}\n",
-            0x47fd_024d_da75_cc39,
-        ),
-        (
-            RUNTIME,
-            "pauseChannelConnection: async (",
-            "\n    },\n",
-            0x0844_f6d3_9424_8e47,
-        ),
-        (
-            ROUTES,
             "function parseListQuery(",
             "\n}\n",
             0x14a6_9fc1_208b_b4c1,

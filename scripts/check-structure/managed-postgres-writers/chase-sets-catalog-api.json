@@ -1,7 +1,7 @@
 {
   "dir": "bounded-contexts/catalog/support/authoring-support/catalog-api",
   "holds": "The native Catalog authoring routes append to the streams of Dimensions, Fields, Components, Blueprints, Categories, Catalog items, display templates, reference data, product contents, other names, provider scope mappings, source observations and merge candidates, read their pages and what providers said, write the rows of the product contents they change, store the display identity of an item they publish, mark a proposed set as accepted, take the lease under which a set gets its key, store when each provider is read and whether an operator paused it, store the versions of how a provider is read with their sections, append to the streams of Product Measure Profiles and store their rows, append to the streams of what an operator puts aside in the attention queue, queue the jobs that change or review many records, stop a review of merge candidates, and cancel, repeat and resume imports with the state of the syncs they belong to.",
-  "manifest": "dcb9486011c404ce1a5519c775466fd1d3f553185d7c1db3d85c0ea64f77a2f6",
+  "manifest": "82dde564c07a808eac34445e09e910d13b96478e876e38d00214a04ce996c7b5",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-catalog-admin-item-runner",
@@ -12,6 +12,7 @@
     "chase-sets-catalog-provider-scope-refresh-runner",
     "chase-sets-catalog-set-keys",
     "chase-sets-event-store",
+    "chase-sets-owner-writes",
     "chase-sets-projection-runner"
   ],
   "consumers": {
@@ -24,7 +25,7 @@
     "src/bulk.rs": "722cfa15117c801882e5f4f672cf41b140304fb9604fda6a03a6bc64dcc8b105",
     "src/candidate.rs": "0b7ccb67b85bc54ef57477c35c40e955db7607f5222e7d5c05da88e5013cd660",
     "src/categories.rs": "851fba61038ff467176bdaac2fedead8a405d296dc51d487ad77d491e552b90f",
-    "src/command.rs": "94171aa2c5fdf9b4318fbd404de14e3f02a122bbe662c8c3ac2a68bee905c160",
+    "src/command.rs": "502feb351e396cd90e9ce18391d6f3a9d8c8f4ee33df58ed65ea2d0a3fa14590",
     "src/components.rs": "051e94d628deb84be46bb1cf9cec2e7a4ed4ada122219b926ac6aea2a20a4165",
     "src/contents.rs": "5f9a7dd6037e7254d3362e07c902f572b724977f3d722a9435d910d81cd727ef",
     "src/counts.rs": "dad54cc141f178fcef75607a188050b802b49aee8fe35549df6e5f0d990bb8d9",
@@ -36,9 +37,9 @@
     "src/import_changes.rs": "4f2a5e13589295c1bff5307d218395e0618d093069dd3f70f4ece30924b4e929",
     "src/import_unit.rs": "b982ec0780315c3f4ac4027564493db0e6737f8b9d18b806429f3a6cc4a9ca34",
     "src/imports.rs": "98042bccf6929707019d29b3946d595a832426b6818a42d08692717b1eb31597",
-    "src/incumbent_tests.rs": "3f164a32e9698a1fe25859f845445f3fd9257819485b05d1e31729a0424455b2",
-    "src/item.rs": "77093ec80f10bffce0acb610eab7fcd15e75d1daa91f264a6bc0ef028d730d81",
-    "src/items.rs": "7a23627f3abbe05cfd6bb55ab66261e81e149e64f7c65e023bf8ee85b152270c",
+    "src/incumbent_tests.rs": "1d105edeca9faf1e762dfd911bdf1af64549d05869bada41b6fa54274228bdf0",
+    "src/item.rs": "4e20c4cf4b9e3da1c4962d5d56190080c4b6d942d058033794fa32498360dfb2",
+    "src/items.rs": "1ee065f47606e40c72ec5b36a4764ea99dcd8a873dac17b353e781abfdf20441",
     "src/jobs.rs": "c5d0751abd2ad3b60ab659161dd2361c5d16234b3e791d99adac35338b4c1eef",
     "src/keys.rs": "e6137539279dde4fcaad6f201200ab6f74cee808bb8ff1e4148902bfbaba8a31",
     "src/lib.rs": "708c2987dcf4a94b19ee69b57ca781d47d616e6736f8869234f282913cf3f1c4",
@@ -62,7 +63,7 @@
     "src/reviewing.rs": "a7bfb1754c21c77a27778effcf64561132429e73f88c5843093fa76a6f1061b3",
     "src/reviews.rs": "d87003c8d02639dc3d67b991cf65b5a48bc212aa512bb1bcfa92f6844f8c934c",
     "src/revised.rs": "8e3576f0cb132ad959780972febb5b5aba1a0d8aa672ccf0a4aba6e6a76e1894",
-    "src/routes.rs": "16c7788745315b50603571c9b83d4a5af1f19d68f096eb15c4d19093e5117c2f",
+    "src/routes.rs": "621cce1217f37504e53bfa20e5119f38ff2c14ad655a768875ff5e93a69e960f",
     "src/schedule.rs": "481a6331997de2f50f30a844cfb8e390d6e24abe99cce3e8abd9401ccd8b1ba1",
     "src/scopes.rs": "3bbb9500b3fa29640a47029d6372d42973331c83271f6fed89dde947c9d22900",
     "src/sent.rs": "b81dc11403c71844fc6e49dbbfcb0453f571c9d864652b629f82f7509098aa60",

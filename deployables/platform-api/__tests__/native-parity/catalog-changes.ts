@@ -618,6 +618,10 @@ const tables = {
     "SELECT to_jsonb(row)::text AS row FROM catalog_provider_scope_mappings row ORDER BY mapping_id",
   "proposed sets": "SELECT to_jsonb(row)::text AS row FROM catalog_scope_record_proposals row ORDER BY proposal_id",
   "product contents": "SELECT to_jsonb(row)::text AS row FROM catalog_resolved_product_contents row ORDER BY line_id",
+  "what was closed to requests":
+    "SELECT to_jsonb(row)::text AS row FROM event_owner_stream_invalidations row ORDER BY owner_stream_id",
+  "what requests rested on":
+    "SELECT to_jsonb(row)::text AS row FROM event_owner_stream_reservations row ORDER BY reservation_id",
 } as const;
 
 /** A page by the ids on it: the API orders these by title or name alone, and some have the same one by now. */
