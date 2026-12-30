@@ -71,8 +71,18 @@ const asking = (bench: Bench) => {
       compare.note(name, compare.twins.difference(readable(typescript.text), readable(native.text)));
     return typescript.status;
   };
-  const list = (name: string, door: Door = "front", relayed = door === "back") =>
-    compare.same(`every version ${name}`, 200, at(all, admin), { door, relayed });
+  const list = async (name: string, door: Door = "front", relayed = door === "back") => {
+    const answers = await compare.same(`every version ${name}`, 200, at(all, admin), { door, relayed });
+    // One by one, so that a difference is told with the version it is in.
+    type Items = Readonly<{ items: readonly Row[] }>;
+    const [typescript, native] = [answers.typescript.json<Items>().items, answers.native.json<Items>().items];
+    for (const [n, one] of typescript.entries())
+      for (const [member, value] of Object.entries(one))
+        compare.note(
+          `${String(one["providerKey"])} ${String(one["profileKey"])}@${String(one["profileVersion"])} ${member} ${name}`,
+          compare.twins.difference(JSON.stringify(value), JSON.stringify(native[n]?.[member]) ?? "left out"),
+        );
+  };
   return { does, apart, alike, list, copied, ask };
 };
 
@@ -390,6 +400,14 @@ export async function odd(bench: Bench) {
       at_,
     );
     await does("clone", 201, named, copied("kept"));
+    const graded = card.unit.replace(/^([^:]+:[^:]+):[^:]+/u, "$1:graded-card");
+    await onBoth(
+      bench,
+      `UPDATE ${table} SET ingestion_unit_key = $3
+        WHERE provider_key = $1 AND profile_key = $2 AND profile_version = 'odd'`,
+      [...at_, graded],
+    );
+    await does("clone", 201, [provider, "odd", exactly(card.profile, graded)], copied("kept-graded"));
     await onBoth(
       bench,
       `DELETE FROM ${table} WHERE provider_key = $1 AND profile_key = $2 AND profile_version LIKE 'odd%'`,
@@ -404,7 +422,7 @@ export async function odd(bench: Bench) {
     unread.length === 16 ? null : `are ${unread.length}: ${unread.join(", ")}`,
   );
 
-  // A unit nobody can read is told by the TypeScript API with one it works out.
+  // A list with a unit nobody can read is not told.
   await onBoth(
     bench,
     `INSERT INTO ${table} (provider_key, profile_key, profile_version, ingestion_unit_key, lifecycle, profile_json,
@@ -429,10 +447,12 @@ export async function atTheSameTime(bench: Bench) {
     [200],
     several.map((named) => ask("rollback", named, confirmed(named, "rollback"))),
   );
-  const { rows } = await databases.on("native", "catalog").query<{
-    count: string;
-  }>(`SELECT count(*)::text AS count FROM ${table} WHERE provider_key = $1 AND ingestion_unit_key = $2 AND active`, [card.provider, card.unit]);
-  compare.note("active after changes at once", rows[0]!.count === "1" ? null : rows[0]!.count);
+  const { rows } = await databases
+    .on("native", "catalog")
+    .query<{
+      profile_version: string;
+    }>(`SELECT profile_version FROM ${table} WHERE provider_key = $1 AND ingestion_unit_key = $2 AND active`, [card.provider, card.unit]);
+  compare.note("active after changes at once", rows.length === 1 ? null : JSON.stringify(rows));
   for (const named of several) await does("rollback", 200, named);
   await does("rollback", 200, [card.provider, card.version, query]);
   for (const named of several) await does("retire", 200, named);
