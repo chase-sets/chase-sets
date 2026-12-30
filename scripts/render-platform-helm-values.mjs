@@ -459,7 +459,8 @@ export const doksProductionNativeProjectionGroups = [
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
+  // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
+  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -476,6 +477,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PRICING",
     "BOOTSTRAP_DATABASE_URL_CHANNELS",
     "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+    "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
@@ -657,7 +659,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
-  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",

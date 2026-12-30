@@ -4,7 +4,7 @@ import { seedInventory } from "./inventory-fixtures";
 export const inventory: Subject = {
   context: "inventory",
   // What it follows.
-  others: ["catalog", "ordering", "fulfillment", "marketplace"],
+  others: ["catalog", "ordering", "fulfillment", "marketplace", "pricing", "checkout"],
   grants: {
     inventory: [
       `SELECT ON inventory_items, inventory_holds, inventory_item_ledger, inventory_storage_locations,
@@ -47,6 +47,10 @@ export const inventory: Subject = {
       "SELECT ON event_store_events",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
+    // What a card is worth.
+    pricing: ["SELECT ON pricing_market_price_estimates"],
+    // Whose stock a buyer's checkout wants.
+    checkout: ["SELECT ON event_store_events, event_store_streams"],
   },
   seed: seedInventory,
 };

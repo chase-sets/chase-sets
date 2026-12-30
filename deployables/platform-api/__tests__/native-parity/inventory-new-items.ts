@@ -32,29 +32,30 @@ const shop = {
 
 const named = (n: number) => `5e0b9c14-7d2a-4b6f-8a37-${String(n).padStart(12, "0")}`;
 let last = 0;
-const next = () => named((last += 1));
+export const next = () => named((last += 1));
 
-type Body = Readonly<Record<string, unknown>>;
-type Sent = Readonly<{ attempt?: string; caller?: CallerName }>;
+export type Body = Readonly<Record<string, unknown>>;
+export type Sent = Readonly<{ attempt?: string; caller?: CallerName }>;
 type Door = "front" | "back";
 type AskOf = Ask | ((side: Side) => Ask);
 
-const sendTo =
+/** A change of the seller's stock, with an attempt of its own unless one is given. */
+export const sendTo =
   (path: string) =>
   ({ at }: Bench, body: unknown, { attempt = next(), caller = "owner" }: Sent = {}) =>
     at(path, caller, { method: "POST", body, headers: { "Inventory-Mutation-Attempt": attempt } });
-const add = sendTo(all);
+export const add = sendTo(all);
 const ensure = sendTo(`${all}/listing-stock/ensure`);
 
 const main = id("loc", locations.main);
-const some = (rest: Body = {}): Body => ({
+export const some = (rest: Body = {}): Body => ({
   catalogItemId: card(cards.plain),
   selectedOptions: [],
   storageLocationId: main,
   totalQuantity: 2,
   ...rest,
 });
-const chosen = (form: string, company?: string, grade?: string) =>
+export const chosen = (form: string, company?: string, grade?: string) =>
   Object.entries({ form, company, grade }).flatMap(([dimensionId, optionId]) =>
     optionId === undefined ? [] : [{ dimensionId, optionId }],
   );
@@ -121,7 +122,7 @@ async function seenTo(
   return answers;
 }
 
-const everywhere = async ({ databases }: Bench, sql: string) => {
+export const everywhere = async ({ databases }: Bench, sql: string) => {
   for (const side of sides) await databases.on(side, "inventory").query(sql);
 };
 /** The places by their ids: the API orders them by name alone, and some have the same one by now. */
@@ -134,12 +135,12 @@ const byPlace = ({ text }: Answer) => {
 const moveOut = (bench: Bench) =>
   everywhere(bench, "UPDATE inventory_storage_locations SET name = 'Old stock' WHERE name = 'Listing stock'");
 
-const notAccepted = "inventory_mutation_refused";
+export const notAccepted = "inventory_mutation_refused";
 const whole = "safe integer";
 const inUse = (number: string) => `PSA certification number ${number} is already in your inventory.`;
 
 /** One of the sides, where the TypeScript API answers something else. */
-async function apart(
+export async function apart(
   bench: Bench,
   name: string,
   ask: Ask,
@@ -598,13 +599,19 @@ const damages = [
   ["asked for by another", `requesting_account_id = '${accounts.stranger}'`, "not authorized"],
 ] as const;
 
-export async function damaged(bench: Bench) {
-  await stockUp(bench);
-  const { compare } = bench;
-  for (const [what, send, body] of [
+export const damaged = (bench: Bench) =>
+  damagedOf(bench, [
     ["a new item", add, some()],
     ["stock for a listing", ensure, listed(1)],
-  ] as const) {
+  ]);
+
+type Change = readonly [what: string, send: ReturnType<typeof sendTo>, body: Body];
+
+/** What is told of changes whose receipts do not say what they should. */
+export async function damagedOf(bench: Bench, changes: readonly Change[]) {
+  await stockUp(bench);
+  const { compare } = bench;
+  for (const [what, send, body] of changes) {
     const attempt = next();
     const ask = send(bench, body, { attempt });
     const first = await compare.same(`${what} with a receipt`, 201, ask);
@@ -791,7 +798,19 @@ export async function failures(bench: Bench) {
   }
 }
 
-const crowd = 12;
+export const crowd = 12;
+
+/** Every item has all of its events, and as many as its head says. */
+export async function noGaps(bench: Bench) {
+  const gaps = await count(
+    bench,
+    `(SELECT stream_id FROM event_store_events WHERE stream_id LIKE 'inventory.item-%' GROUP BY stream_id
+        HAVING max(stream_version) <> count(*)
+          OR max(stream_version) <> (SELECT current_version FROM event_store_streams s
+              WHERE s.stream_id = event_store_events.stream_id)) AS gaps`,
+  );
+  bench.compare.note("gaps in a stream", gaps === 0 ? null : `${gaps}`);
+}
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function races(bench: Bench) {
@@ -836,12 +855,5 @@ export async function races(bench: Bench) {
     const { snapshot } = JSON.parse(text) as Ensured;
     must("one listing's stock many times: stock", snapshot.availableQuantity, wanted);
   }
-  const gaps = await count(
-    bench,
-    `(SELECT stream_id FROM event_store_events WHERE stream_id LIKE 'inventory.item-%' GROUP BY stream_id
-        HAVING max(stream_version) <> count(*)
-          OR max(stream_version) <> (SELECT current_version FROM event_store_streams s
-              WHERE s.stream_id = event_store_events.stream_id)) AS gaps`,
-  );
-  must("gaps in a stream", gaps, 0);
+  await noGaps(bench);
 }

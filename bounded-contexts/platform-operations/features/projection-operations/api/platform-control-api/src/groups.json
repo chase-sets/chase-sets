@@ -1,0 +1,5090 @@
+[
+  {
+    "context": "auth",
+    "name": "auth-session-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["auth"],
+    "tables": ["identity_sessions", "identity_session_lookup"],
+    "subscriptions": [
+      {
+        "key": "auth-session-projection:auth:v1",
+        "name": "auth.auth-session-projection",
+        "kind": "projection",
+        "source": "auth",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "authenticity",
+    "name": "authenticity-case-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["authenticity"],
+    "tables": ["authenticity_cases"],
+    "subscriptions": [
+      {
+        "key": "authenticity-case-projection:authenticity:v1",
+        "name": "authenticity.authenticity-case-projection",
+        "kind": "projection",
+        "source": "authenticity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-dimension-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-dimension-projection:catalog:v1",
+        "name": "catalog.catalog-dimension-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-connection-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["channels"],
+    "tables": ["channel_connections"],
+    "subscriptions": [
+      {
+        "key": "channel-connection-projection:channels:v1",
+        "name": "channels.channel-connection-projection",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout.cart-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["checkout"],
+    "tables": ["checkout_cart_line_pages", "checkout_cart_claims"],
+    "subscriptions": [
+      {
+        "key": "checkout.cart-projection:checkout:v1",
+        "name": "checkout.checkout.cart-projection",
+        "kind": "projection",
+        "source": "checkout",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout.offer-standing-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["checkout_buyer_offer_standing"],
+    "subscriptions": [
+      {
+        "key": "checkout.offer-standing-projection:marketplace:v1",
+        "name": "checkout.offer-standing-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "commercial-terms",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["commercial-terms"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:commercial-terms:v1",
+        "name": "commercial-terms.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "commercial-terms",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "customer-feedback-csat-invitation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["customer-feedback"],
+    "tables": ["customer_feedback_csat_invitations", "customer_feedback_response_privacy_audit"],
+    "subscriptions": [
+      {
+        "key": "customer-feedback-csat-invitation-projection:customer-feedback:v1",
+        "name": "customer-feedback.customer-feedback-csat-invitation-projection",
+        "kind": "projection",
+        "source": "customer-feedback",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery.offer-standing-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["discovery_buyer_offer_standing"],
+    "subscriptions": [
+      {
+        "key": "discovery.offer-standing-projection:marketplace:v1",
+        "name": "discovery.offer-standing-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-shipment-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": [
+      "fulfillment_shipment_pages",
+      "fulfillment_shipment_line_pages",
+      "fulfillment_shipment_exception_pages",
+      "fulfillment_shipment_conflict_pages",
+      "fulfillment_label_address_override_audit_pages",
+      "fulfillment_postage_label_operations",
+      "fulfillment_postage_provider_events",
+      "fulfillment_shipment_tenant_resolutions"
+    ],
+    "subscriptions": [
+      {
+        "key": "fulfillment-shipment-projection:fulfillment:v1",
+        "name": "fulfillment.fulfillment-shipment-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-account-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_accounts"],
+    "subscriptions": [
+      {
+        "key": "identity-account-projection:identity:v1",
+        "name": "identity.identity-account-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-managed-offer-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["marketplace_managed_offer_work", "marketplace_managed_offer_audit"],
+    "subscriptions": [
+      {
+        "key": "marketplace-managed-offer-projection:marketplace:v1",
+        "name": "marketplace.marketplace-managed-offer-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-payment-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["payments_payment_orders", "payments_payment_pages"],
+    "subscriptions": [
+      {
+        "key": "payments-payment-projection:payments:v1",
+        "name": "payments.payments-payment-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "experience-platform-feedback-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["platform-operations"],
+    "tables": ["experience_platform_feedback_pages", "experience_platform_feedback_prompt_pages"],
+    "subscriptions": [
+      {
+        "key": "experience-platform-feedback-projection:platform-operations:v1",
+        "name": "platform-operations.experience-platform-feedback-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-recommendation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["pricing"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "pricing-recommendation-projection:pricing:v1",
+        "name": "pricing.pricing-recommendation-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-wallet-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-wallet-projection:settlement:v1",
+        "name": "settlement.settlement-wallet-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-session-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["auth"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "auth-session-transactional-email-projection:auth:v1",
+        "name": "auth.auth-session-transactional-email-projection",
+        "kind": "projection",
+        "source": "auth",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-display-template-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_display_templates"],
+    "subscriptions": [
+      {
+        "key": "catalog-display-template-projection:catalog:v1",
+        "name": "catalog.catalog-display-template-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "ebay-seller-setup-reconciliation",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["channels"],
+    "tables": ["channels_ebay_setup_lifecycle", "channels_ebay_setup_cycles"],
+    "subscriptions": [
+      {
+        "key": "ebay-seller-setup-reconciliation:channels:v1",
+        "name": "channels.ebay-seller-setup-reconciliation",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout.sell-list-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["checkout", "marketplace", "settlement"],
+    "tables": [
+      "checkout_sell_list_line_pages",
+      "checkout_sell_list_confirmation_pages",
+      "checkout_sell_payout_readiness_pages",
+      "checkout_sell_offer_pages"
+    ],
+    "subscriptions": [
+      {
+        "key": "checkout.sell-list-projection:checkout:v1",
+        "name": "checkout.checkout.sell-list-projection",
+        "kind": "projection",
+        "source": "checkout",
+        "version": 1
+      },
+      {
+        "key": "checkout.sell-list-projection:marketplace:v3",
+        "name": "checkout.checkout.sell-list-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 3
+      },
+      {
+        "key": "checkout.sell-list-projection:settlement:v1",
+        "name": "checkout.checkout.sell-list-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "customer-feedback-csat-analytics-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["customer-feedback"],
+    "tables": ["customer_feedback_csat_analytics_facts"],
+    "subscriptions": [
+      {
+        "key": "customer-feedback-csat-analytics-projection:customer-feedback:v1",
+        "name": "customer-feedback.customer-feedback-csat-analytics-projection",
+        "kind": "projection",
+        "source": "customer-feedback",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-shipment-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "fulfillment-shipment-transactional-email-projection:fulfillment:v1",
+        "name": "fulfillment.fulfillment-shipment-transactional-email-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-user-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_users", "identity_user_emails", "identity_user_phones", "identity_user_social_login_links"],
+    "subscriptions": [
+      {
+        "key": "identity-user-projection:identity:v1",
+        "name": "identity.identity-user-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-storage-location-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_storage_locations"],
+    "subscriptions": [
+      {
+        "key": "inventory-storage-location-projection:inventory:v1",
+        "name": "inventory.inventory-storage-location-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-postage-policy-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["ordering_postage_policy_pages", "ordering_postage_policy_history"],
+    "subscriptions": [
+      {
+        "key": "ordering-postage-policy-projection:ordering:v1",
+        "name": "ordering.ordering-postage-policy-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-payment-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "payments-payment-transactional-email-projection:payments:v1",
+        "name": "payments.payments-payment-transactional-email-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-request-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["platform-operations"],
+    "tables": ["support_request_pages"],
+    "subscriptions": [
+      {
+        "key": "support-request-projection:platform-operations:v1",
+        "name": "platform-operations.support-request-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-market-price-estimate-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["pricing"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "pricing-market-price-estimate-projection:pricing:v1",
+        "name": "pricing.pricing-market-price-estimate-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-protection-coverage-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": [
+      "settlement_protection_coverage",
+      "settlement_protection_coverage_rejections",
+      "settlement_protection_coverage_recoveries"
+    ],
+    "subscriptions": [
+      {
+        "key": "settlement-protection-coverage-projection:settlement:v1",
+        "name": "settlement.settlement-protection-coverage-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-field-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_fields"],
+    "subscriptions": [
+      {
+        "key": "catalog-field-projection:catalog:v1",
+        "name": "catalog.catalog-field-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout.session-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["checkout"],
+    "tables": ["checkout_session_pages"],
+    "subscriptions": [
+      {
+        "key": "checkout.session-projection:checkout:v1",
+        "name": "checkout.checkout.session-projection",
+        "kind": "projection",
+        "source": "checkout",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "customer-feedback-feedback-case-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["customer-feedback"],
+    "tables": ["customer_feedback_feedback_cases", "customer_feedback_feedback_case_timeline"],
+    "subscriptions": [
+      {
+        "key": "customer-feedback-feedback-case-projection:customer-feedback:v1",
+        "name": "customer-feedback.customer-feedback-feedback-case-projection",
+        "kind": "projection",
+        "source": "customer-feedback",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-return-shipment-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": [
+      "fulfillment_return_shipment_customer_pages",
+      "fulfillment_return_shipment_operator_pages",
+      "fulfillment_unidentified_return_package_pages",
+      "fulfillment_return_shipment_provider_events"
+    ],
+    "subscriptions": [
+      {
+        "key": "fulfillment-return-shipment-projection:fulfillment:v1",
+        "name": "fulfillment.fulfillment-return-shipment-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-membership-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_memberships", "identity_user_memberships"],
+    "subscriptions": [
+      {
+        "key": "identity-membership-projection:identity:v1",
+        "name": "identity.identity-membership-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-item-ledger-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_item_ledger"],
+    "subscriptions": [
+      {
+        "key": "inventory-item-ledger-projection:inventory:v1",
+        "name": "inventory.inventory-item-ledger-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-offer-projection",
+    "kind": "projection",
+    "revision": 4,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["marketplace_offer_pages", "marketplace_offer_seller_controls", "marketplace_offer_seller_declines"],
+    "subscriptions": [
+      {
+        "key": "marketplace-offer-projection:marketplace:v1",
+        "name": "marketplace.marketplace-offer-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-order-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering"],
+    "tables": ["ordering_order_pages", "ordering_order_line_pages", "ordering_order_hold_pages"],
+    "subscriptions": [
+      {
+        "key": "ordering-order-projection:ordering:v1",
+        "name": "ordering.ordering-order-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-refund-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "payments-refund-projection:payments:v1",
+        "name": "payments.payments-refund-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-evidence-cleanup-locator-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": ["support_evidence_cleanup_locators"],
+    "subscriptions": [
+      {
+        "key": "support-evidence-cleanup-locator-projection:platform-operations:v1",
+        "name": "platform-operations.support-evidence-cleanup-locator-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-repricing-policy-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["pricing"],
+    "tables": ["pricing_repricing_policies"],
+    "subscriptions": [
+      {
+        "key": "pricing-repricing-policy-projection:pricing:v1",
+        "name": "pricing.pricing-repricing-policy-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "public-presence",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["public-presence"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:public-presence:v1",
+        "name": "public-presence.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "public-presence",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-payout-readiness-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": ["settlement_payout_readiness_pages"],
+    "subscriptions": [
+      {
+        "key": "settlement-payout-readiness-projection:settlement:v1",
+        "name": "settlement.settlement-payout-readiness-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-reference-data-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-reference-data-projection:catalog:v1",
+        "name": "catalog.catalog-reference-data-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "collections",
+    "name": "collections.saved-list-shared-page-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["collections"],
+    "tables": [
+      "collections_saved_list_shared_pages",
+      "collections_saved_list_shared_lines",
+      "collections_saved_list_access_policies"
+    ],
+    "subscriptions": [
+      {
+        "key": "collections.saved-list-shared-page-projection:collections:v1",
+        "name": "collections.collections.saved-list-shared-page-projection",
+        "kind": "projection",
+        "source": "collections",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "customer-feedback-case-attention-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["customer-feedback"],
+    "tables": ["customer_feedback_case_attention", "customer_feedback_attention_digest_runs"],
+    "subscriptions": [
+      {
+        "key": "customer-feedback-case-attention-projection:customer-feedback:v1",
+        "name": "customer-feedback.customer-feedback-case-attention-projection",
+        "kind": "projection",
+        "source": "customer-feedback",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-channel-record-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": ["fulfillment_channel_fulfillment_record_tenant_resolutions", "fulfillment_channel_package_pages"],
+    "subscriptions": [
+      {
+        "key": "fulfillment-channel-record-projection:fulfillment:v1",
+        "name": "fulfillment.fulfillment-channel-record-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-invitation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_invitations"],
+    "subscriptions": [
+      {
+        "key": "identity-invitation-projection:identity:v1",
+        "name": "identity.identity-invitation-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_items"],
+    "subscriptions": [
+      {
+        "key": "inventory-item-projection:inventory:v1",
+        "name": "inventory.inventory-item-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-offer-policy-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["marketplace_buyer_offer_policy_pages", "marketplace_buyer_offer_policy_memberships"],
+    "subscriptions": [
+      {
+        "key": "marketplace-offer-policy-projection:marketplace:v1",
+        "name": "marketplace.marketplace-offer-policy-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-refund-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "payments-refund-transactional-email-projection:payments:v1",
+        "name": "payments.payments-refund-transactional-email-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-request-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "support-request-transactional-email-projection:platform-operations:v1",
+        "name": "platform-operations.support-request-transactional-email-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-repricing-halt-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["pricing"],
+    "tables": ["pricing_repricing_halts"],
+    "subscriptions": [
+      {
+        "key": "pricing-repricing-halt-projection:pricing:v1",
+        "name": "pricing.pricing-repricing-halt-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-payout-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": ["settlement_payout_pages"],
+    "subscriptions": [
+      {
+        "key": "settlement-payout-projection:settlement:v1",
+        "name": "settlement.settlement-payout-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-component-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-component-projection:catalog:v1",
+        "name": "catalog.catalog-component-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["customer-feedback"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:customer-feedback:v1",
+        "name": "customer-feedback.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "customer-feedback",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-founders-cohort-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_founder_claims"],
+    "subscriptions": [
+      {
+        "key": "identity-founders-cohort-projection:identity:v1",
+        "name": "identity.identity-founders-cohort-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-hold-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_holds"],
+    "subscriptions": [
+      {
+        "key": "inventory-hold-projection:inventory:v1",
+        "name": "inventory.inventory-hold-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["marketplace_review_pages", "marketplace_review_scoring_pages", "marketplace_review_summary_pages"],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-projection:marketplace:v1",
+        "name": "marketplace.marketplace-review-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-order-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "ordering-order-transactional-email-projection:ordering:v1",
+        "name": "ordering.ordering-order-transactional-email-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-wallet-funding-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["payments_wallet_funding_pages"],
+    "subscriptions": [
+      {
+        "key": "payments-wallet-funding-projection:payments:v1",
+        "name": "payments.payments-wallet-funding-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:platform-operations:v1",
+        "name": "platform-operations.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-repricing-evaluation-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["pricing"],
+    "tables": [
+      "pricing_repricing_policy_evaluations",
+      "pricing_repricing_listing_outcome_facts",
+      "pricing_repricing_listing_outcomes"
+    ],
+    "subscriptions": [
+      {
+        "key": "pricing-repricing-evaluation-projection:pricing:v1",
+        "name": "pricing.pricing-repricing-evaluation-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-payout-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-payout-transactional-email-projection:settlement:v1",
+        "name": "settlement.settlement-payout-transactional-email-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-identity-account-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["auth_identity_accounts"],
+    "subscriptions": [
+      {
+        "key": "auth-identity-account-projection:identity:v1",
+        "name": "auth.identity-account-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-admin-component-detail-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-admin-component-detail-projection:catalog:v1",
+        "name": "catalog.catalog-admin-component-detail-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-product-alert-page-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["discovery"],
+    "tables": ["discovery_product_alert_pages"],
+    "subscriptions": [
+      {
+        "key": "discovery-product-alert-page-projection:discovery:v1",
+        "name": "discovery.product-alert-page-projection",
+        "kind": "projection",
+        "source": "discovery",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["discovery"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:discovery:v1",
+        "name": "discovery.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "discovery",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-api-key-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_api_keys", "identity_api_key_lookup"],
+    "subscriptions": [
+      {
+        "key": "identity-api-key-projection:identity:v1",
+        "name": "identity.identity-api-key-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-hold-collision-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_hold_collisions"],
+    "subscriptions": [
+      {
+        "key": "inventory-hold-collision-projection:inventory:v1",
+        "name": "inventory.inventory-hold-collision-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-hold-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["marketplace_review_hold_pages"],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-hold-projection:marketplace:v1",
+        "name": "marketplace.marketplace-review-hold-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:ordering:v1",
+        "name": "ordering.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:payments:v1",
+        "name": "payments.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-economics-overrides-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["pricing"],
+    "tables": ["pricing_economics_overrides"],
+    "subscriptions": [
+      {
+        "key": "pricing-economics-overrides-projection:pricing:v1",
+        "name": "pricing.pricing-economics-overrides-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:settlement:v1",
+        "name": "settlement.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-blueprint-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_blueprints"],
+    "subscriptions": [
+      {
+        "key": "catalog-blueprint-projection:catalog:v1",
+        "name": "catalog.catalog-blueprint-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["channels"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:channels:v1",
+        "name": "channels.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-saved-list-picker-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["collections"],
+    "tables": ["discovery_saved_list_picker"],
+    "subscriptions": [
+      {
+        "key": "discovery-saved-list-picker-projection:collections:v1",
+        "name": "discovery.collections-saved-list-picker-projection",
+        "kind": "projection",
+        "source": "collections",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-consent-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_consents"],
+    "subscriptions": [
+      {
+        "key": "identity-consent-projection:identity:v1",
+        "name": "identity.identity-consent-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-channel-stock-allocation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_channel_stock_allocations"],
+    "subscriptions": [
+      {
+        "key": "inventory-channel-stock-allocation-projection:inventory:v1",
+        "name": "inventory.inventory-channel-stock-allocation-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-notification-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-notification-projection:marketplace:v1",
+        "name": "marketplace.marketplace-review-notification-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["pricing"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:pricing:v1",
+        "name": "pricing.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-admin-blueprint-detail-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-admin-blueprint-detail-projection:catalog:v1",
+        "name": "catalog.catalog-admin-blueprint-detail-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-consent-current-state-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_consent_current_states"],
+    "subscriptions": [
+      {
+        "key": "identity-consent-current-state-projection:identity:v1",
+        "name": "identity.identity-consent-current-state-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-reservation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_reservation_pages"],
+    "subscriptions": [
+      {
+        "key": "inventory-reservation-projection:inventory:v1",
+        "name": "inventory.inventory-reservation-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:marketplace:v1",
+        "name": "marketplace.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-forecast-ledger-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["pricing"],
+    "tables": ["pricing_forecast_ledger_entries"],
+    "subscriptions": [
+      {
+        "key": "pricing-forecast-ledger-projection:pricing:v1",
+        "name": "pricing.pricing-forecast-ledger-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-category-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-category-projection:catalog:v1",
+        "name": "catalog.catalog-category-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-user-preferences-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_user_preferences"],
+    "subscriptions": [
+      {
+        "key": "identity-user-preferences-projection:identity:v1",
+        "name": "identity.identity-user-preferences-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-restock-decision-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_restock_decisions"],
+    "subscriptions": [
+      {
+        "key": "inventory-restock-decision-projection:inventory:v1",
+        "name": "inventory.inventory-restock-decision-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-admin-category-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-admin-category-projection:catalog:v1",
+        "name": "catalog.catalog-admin-category-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-shipping-address-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["identity_shipping_addresses"],
+    "subscriptions": [
+      {
+        "key": "identity-shipping-address-projection:identity:v1",
+        "name": "identity.identity-shipping-address-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-recovered-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_recovered_items", "inventory_recovered_item_audit", "inventory_recovered_item_values"],
+    "subscriptions": [
+      {
+        "key": "inventory-recovered-item-projection:inventory:v1",
+        "name": "inventory.inventory-recovered-item-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-identity-user-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["auth_identity_users", "auth_identity_user_emails", "auth_identity_user_phones"],
+    "subscriptions": [
+      {
+        "key": "auth-identity-user-projection:identity:v1",
+        "name": "auth.identity-user-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [
+      "catalog_items",
+      "catalog_external_catalog_item_references",
+      "catalog_external_product_references",
+      "catalog_item_gtins"
+    ],
+    "subscriptions": [
+      {
+        "key": "catalog-item-projection:catalog:v1",
+        "name": "catalog.catalog-item-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-marketplace-publication-facts",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["marketplace"],
+    "tables": ["channels_listing_publication_facts", "channels_seller_availability_facts"],
+    "subscriptions": [
+      {
+        "key": "channel-marketplace-publication-facts:marketplace:v1",
+        "name": "channels.channel-marketplace-publication-facts",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout-catalog-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "checkout_catalog_items",
+      "checkout_catalog_blueprints",
+      "checkout_catalog_dimensions",
+      "checkout_catalog_dimension_options"
+    ],
+    "subscriptions": [
+      {
+        "key": "checkout-catalog-item-projection:catalog:v1",
+        "name": "checkout.catalog-item-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "collections",
+    "name": "collections-catalog-product-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "collections_catalog_items",
+      "collections_catalog_blueprints",
+      "collections_catalog_dimensions",
+      "collections_catalog_dimension_options"
+    ],
+    "subscriptions": [
+      {
+        "key": "collections-catalog-product-projection:catalog:v1",
+        "name": "collections.catalog-product-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "collections",
+    "name": "collections-saved-list-picker-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["collections"],
+    "tables": ["collections_saved_list_picker"],
+    "subscriptions": [
+      {
+        "key": "collections-saved-list-picker-projection:collections:v1",
+        "name": "collections.saved-list-picker-projection",
+        "kind": "projection",
+        "source": "collections",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "commercial-terms",
+    "name": "commercial-terms-account-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["commercial_terms_account_pages"],
+    "subscriptions": [
+      {
+        "key": "commercial-terms-account-projection:identity:v1",
+        "name": "commercial-terms.account-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "customer-feedback-feedback-case-opening",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["customer-feedback"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "customer-feedback-feedback-case-opening:customer-feedback:v1",
+        "name": "customer-feedback.feedback-case-opening",
+        "kind": "reaction",
+        "source": "customer-feedback",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-category-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": ["discovery_category_catalog_categories", "discovery_category_catalog_items", "discovery_categories"],
+    "subscriptions": [
+      {
+        "key": "discovery-category-projection:catalog:v2",
+        "name": "discovery.catalog-category-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-item-detail-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "discovery_item_detail_catalog_items",
+      "discovery_item_detail_catalog_blueprints",
+      "discovery_item_detail_catalog_categories",
+      "discovery_item_detail_catalog_fields",
+      "discovery_item_detail_catalog_reference_records",
+      "discovery_item_detail_catalog_dimensions",
+      "discovery_item_detail_catalog_dimension_options",
+      "discovery_item_detail_product_contents",
+      "discovery_item_detail_pages"
+    ],
+    "subscriptions": [
+      {
+        "key": "discovery-item-detail-projection:catalog:v3",
+        "name": "discovery.catalog-detail-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 3
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-search-item-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "discovery_search_catalog_items",
+      "discovery_search_catalog_blueprints",
+      "discovery_search_catalog_categories",
+      "discovery_search_catalog_reference_records",
+      "discovery_search_product_contents",
+      "discovery_search_items",
+      "discovery_search_item_identity_terms"
+    ],
+    "subscriptions": [
+      {
+        "key": "discovery-search-item-projection:catalog:v9",
+        "name": "discovery.catalog-search-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 9
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-account-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["fulfillment_account_pages"],
+    "subscriptions": [
+      {
+        "key": "fulfillment-account-projection:identity:v1",
+        "name": "fulfillment.account-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-founder-claim-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "identity-founder-claim-reaction:marketplace:v1",
+        "name": "identity.founder-claim-reaction",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "platform-policy-document-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["identity"],
+    "tables": ["platform_policy_documents", "platform_policy_document_history"],
+    "subscriptions": [
+      {
+        "key": "platform-policy-document-projection:identity:v1",
+        "name": "identity.platform-policy-document-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-catalog-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "inventory_catalog_items",
+      "inventory_catalog_blueprints",
+      "inventory_catalog_dimensions",
+      "inventory_catalog_dimension_options",
+      "inventory_catalog_external_catalog_item_references",
+      "inventory_catalog_external_product_references"
+    ],
+    "subscriptions": [
+      {
+        "key": "inventory-catalog-item-projection:catalog:v5",
+        "name": "inventory.catalog-item-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 5
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-turnaround-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": ["inventory_turnaround_items", "inventory_turnaround_sales", "inventory_turnaround_receipt_entries"],
+    "subscriptions": [
+      {
+        "key": "inventory-turnaround-projection:inventory:v1",
+        "name": "inventory.inventory-turnaround-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-catalog-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "marketplace_catalog_items",
+      "marketplace_catalog_categories",
+      "marketplace_catalog_blueprints",
+      "marketplace_catalog_dimensions",
+      "marketplace_catalog_dimension_options"
+    ],
+    "subscriptions": [
+      {
+        "key": "marketplace-catalog-item-projection:catalog:v4",
+        "name": "marketplace.catalog-item-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 4
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-order-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["payments_order_inputs"],
+    "subscriptions": [
+      {
+        "key": "payments-order-input-projection:ordering:v3",
+        "name": "payments.order-input-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 3
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-catalog-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "pricing_catalog_item_inputs",
+      "pricing_catalog_category_inputs",
+      "pricing_catalog_reference_inputs",
+      "pricing_catalog_reference_records",
+      "pricing_external_product_reference_inputs",
+      "pricing_external_catalog_item_reference_inputs"
+    ],
+    "subscriptions": [
+      {
+        "key": "pricing-catalog-input-projection:catalog:v8",
+        "name": "pricing.catalog-input-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 8
+      }
+    ]
+  },
+  {
+    "context": "public-presence",
+    "name": "public-presence-waitlist-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["public-presence"],
+    "tables": ["public_presence_waitlist_signups"],
+    "subscriptions": [
+      {
+        "key": "public-presence-waitlist-projection:public-presence:v1",
+        "name": "public-presence.waitlist-projection",
+        "kind": "projection",
+        "source": "public-presence",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-payment-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["payments"],
+    "tables": [
+      "settlement_payment_sources",
+      "settlement_refund_sources",
+      "settlement_protection_reserve_facts",
+      "settlement_refund_liability_allocations"
+    ],
+    "subscriptions": [
+      {
+        "key": "settlement-payment-input-projection:payments:v3",
+        "name": "settlement.payment-input-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 3
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-admin-catalog-item-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_admin_catalog_item_list_pages", "catalog_admin_catalog_item_detail_pages"],
+    "subscriptions": [
+      {
+        "key": "catalog-admin-catalog-item-projection:catalog:v1",
+        "name": "catalog.catalog-admin-catalog-item-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout-marketplace-listing-options-projection",
+    "kind": "projection",
+    "revision": 3,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["marketplace", "catalog", "ordering"],
+    "tables": ["checkout_marketplace_seller_options", "checkout_marketplace_seller_availability"],
+    "subscriptions": [
+      {
+        "key": "checkout-marketplace-listing-options-projection:catalog:v1",
+        "name": "checkout.marketplace-listing-options-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      },
+      {
+        "key": "checkout-marketplace-listing-options-projection:marketplace:v2",
+        "name": "checkout.marketplace-listing-options-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      },
+      {
+        "key": "checkout-marketplace-listing-options-projection:ordering:v1",
+        "name": "checkout.marketplace-listing-options-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "commercial-terms",
+    "name": "commercial-terms-founders-window-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["identity"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "commercial-terms-founders-window-reaction:identity:v1",
+        "name": "commercial-terms.founders-window-reaction",
+        "kind": "reaction",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-google-shopping-feed-row-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": ["discovery_google_shopping_feed_rows", "discovery_google_shopping_incremental_sync_requests"],
+    "subscriptions": [
+      {
+        "key": "discovery-google-shopping-feed-row-projection:catalog:v2",
+        "name": "discovery.catalog-google-shopping-feed-row-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-fulfillment-dispute-evidence-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": ["payments_fulfillment_dispute_evidence_sources"],
+    "subscriptions": [
+      {
+        "key": "payments-fulfillment-dispute-evidence-source-projection:fulfillment:v1",
+        "name": "payments.fulfillment-dispute-evidence-source-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-support-hold-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations", "payments", "settlement"],
+    "tables": ["settlement_support_holds"],
+    "subscriptions": [
+      {
+        "key": "settlement-support-hold-projection:payments:v1",
+        "name": "settlement.support-hold-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "settlement-support-hold-projection:settlement:v1",
+        "name": "settlement.support-hold-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      },
+      {
+        "key": "settlement-support-hold-projection:platform-operations:v1",
+        "name": "settlement.support-hold-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-product-contents-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_resolved_product_contents"],
+    "subscriptions": [
+      {
+        "key": "catalog-product-contents-projection:catalog:v1",
+        "name": "catalog.catalog-product-contents-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout-catalog-picture-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["checkout_catalog_item_pictures"],
+    "subscriptions": [
+      {
+        "key": "checkout-catalog-picture-projection:catalog:v1",
+        "name": "checkout.catalog-picture-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-catalog-picture-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["marketplace_catalog_item_pictures"],
+    "subscriptions": [
+      {
+        "key": "marketplace-catalog-picture-projection:catalog:v1",
+        "name": "marketplace.catalog-picture-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-liability-allocation-reserve-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-liability-allocation-reserve-projection:platform-operations:v1",
+        "name": "settlement.liability-allocation-reserve-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-product-measures-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-product-measures-projection:catalog:v1",
+        "name": "catalog.catalog-product-measures-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-scope-registry-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_scope_records"],
+    "subscriptions": [
+      {
+        "key": "catalog-scope-registry-projection:catalog:v1",
+        "name": "catalog.catalog-scope-registry-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-support-hold-release-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations", "payments", "settlement"],
+    "tables": [
+      "settlement_support_hold_releases",
+      "settlement_support_hold_operator_releases",
+      "settlement_support_hold_release_waits",
+      "settlement_support_hold_release_facts"
+    ],
+    "subscriptions": [
+      {
+        "key": "settlement-support-hold-release-projection:payments:v1",
+        "name": "settlement.support-hold-release-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "settlement-support-hold-release-projection:settlement:v2",
+        "name": "settlement.support-hold-release-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 2
+      },
+      {
+        "key": "settlement-support-hold-release-projection:platform-operations:v1",
+        "name": "settlement.support-hold-release-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-wallet-funding-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-wallet-funding-source-projection:payments:v1",
+        "name": "settlement.wallet-funding-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-provider-scope-mapping-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_provider_scope_mappings"],
+    "subscriptions": [
+      {
+        "key": "catalog-provider-scope-mapping-projection:catalog:v1",
+        "name": "catalog.catalog-provider-scope-mapping-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-order-group-admission-subscription",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "fulfillment-order-group-admission-subscription:ordering:v1",
+        "name": "fulfillment.order-group-admission-subscription",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-source-observation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [
+      "catalog_source_observations",
+      "catalog_source_observation_integration_scope_summaries",
+      "catalog_merge_candidates",
+      "catalog_merge_candidate_observations"
+    ],
+    "subscriptions": [
+      {
+        "key": "catalog-source-observation-projection:catalog:v1",
+        "name": "catalog.catalog-source-observation-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-alias-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_item_aliases", "catalog_reference_record_aliases"],
+    "subscriptions": [
+      {
+        "key": "catalog-alias-projection:catalog:v1",
+        "name": "catalog.catalog-alias-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-attention-dismissal-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["catalog_attention_dismissals"],
+    "subscriptions": [
+      {
+        "key": "catalog-attention-dismissal-projection:catalog:v1",
+        "name": "catalog.catalog-attention-dismissal-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-identity-membership-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["auth_identity_memberships", "auth_identity_user_memberships"],
+    "subscriptions": [
+      {
+        "key": "auth-identity-membership-projection:identity:v1",
+        "name": "auth.identity-membership-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-catalog-publication-facts",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog"],
+    "tables": [
+      "channels_catalog_item_category_facts",
+      "channels_external_product_reference_facts",
+      "channels_external_catalog_item_reference_facts"
+    ],
+    "subscriptions": [
+      {
+        "key": "channel-catalog-publication-facts:catalog:v1",
+        "name": "channels.channel-catalog-publication-facts",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "collections",
+    "name": "collections-saved-list-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["collections"],
+    "tables": ["collections_saved_list_summaries", "collections_saved_list_lines"],
+    "subscriptions": [
+      {
+        "key": "collections-saved-list-projection:collections:v1",
+        "name": "collections.saved-list-projection",
+        "kind": "projection",
+        "source": "collections",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "customer-feedback",
+    "name": "customer-feedback-notification-delivery-recording",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["notifications"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "customer-feedback-notification-delivery-recording:notifications:v1",
+        "name": "customer-feedback.notification-delivery-recording",
+        "kind": "reaction",
+        "source": "notifications",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-market-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["catalog", "checkout", "identity", "inventory", "marketplace", "ordering"],
+    "tables": [
+      "discovery_item_detail_sell_list_lines",
+      "discovery_market_accounts",
+      "discovery_market_account_reviews",
+      "discovery_market_listings",
+      "discovery_market_product_measures",
+      "discovery_market_supply_holds",
+      "discovery_market_supply_items",
+      "discovery_market_supply_locations",
+      "discovery_offer_demand_matches"
+    ],
+    "subscriptions": [
+      {
+        "key": "discovery-market-projection:identity:v2",
+        "name": "discovery.identity-market-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 2
+      },
+      {
+        "key": "discovery-market-projection:catalog:v2",
+        "name": "discovery.catalog-market-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 2
+      },
+      {
+        "key": "discovery-market-projection:inventory:v1",
+        "name": "discovery.inventory-market-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      },
+      {
+        "key": "discovery-market-projection:checkout:v1",
+        "name": "discovery.checkout-market-projection",
+        "kind": "projection",
+        "source": "checkout",
+        "version": 1
+      },
+      {
+        "key": "discovery-market-projection:marketplace:v3",
+        "name": "discovery.marketplace-market-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 3
+      },
+      {
+        "key": "discovery-market-projection:ordering:v1",
+        "name": "discovery.ordering-market-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-order-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["fulfillment_order_sources", "fulfillment_order_source_lines"],
+    "subscriptions": [
+      {
+        "key": "fulfillment-order-source-projection:ordering:v1",
+        "name": "fulfillment.order-source-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "identity",
+    "name": "identity-profile-redaction-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "identity-profile-redaction-reaction:platform-operations:v1",
+        "name": "identity.profile-redaction-reaction",
+        "kind": "reaction",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-order-reservation-workflow",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "inventory-order-reservation-workflow:ordering:v1",
+        "name": "inventory.order-reservation-workflow",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-identity-account-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity", "marketplace"],
+    "tables": ["marketplace_account_pages", "marketplace_account_reviews"],
+    "subscriptions": [
+      {
+        "key": "marketplace-identity-account-projection:identity:v1",
+        "name": "marketplace.identity-account-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      },
+      {
+        "key": "marketplace-identity-account-projection:marketplace:v3",
+        "name": "marketplace.review-account-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 3
+      }
+    ]
+  },
+  {
+    "context": "notifications",
+    "name": "notifications-source-facts-outbox-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": [
+      "pricing",
+      "ordering",
+      "fulfillment",
+      "inventory",
+      "settlement",
+      "marketplace",
+      "customer-feedback",
+      "platform-operations"
+    ],
+    "tables": ["notification_outbox", "notification_support_cases"],
+    "subscriptions": [
+      {
+        "key": "notifications-source-facts-outbox-projection:ordering:v1",
+        "name": "notifications.ordering-facts-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:fulfillment:v2",
+        "name": "notifications.fulfillment-facts-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 2
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:inventory:v1",
+        "name": "notifications.inventory-facts-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:settlement:v1",
+        "name": "notifications.settlement-facts-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:marketplace:v1",
+        "name": "notifications.marketplace-facts-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:customer-feedback:v1",
+        "name": "notifications.customer-feedback-facts-projection",
+        "kind": "projection",
+        "source": "customer-feedback",
+        "version": 1
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:platform-operations:v1",
+        "name": "notifications.support-dispute-facts-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      },
+      {
+        "key": "notifications-source-facts-outbox-projection:pricing:v1",
+        "name": "notifications.pricing-repricing-facts-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-account-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["ordering_account_pages"],
+    "subscriptions": [
+      {
+        "key": "ordering-account-projection:identity:v1",
+        "name": "ordering.identity-account-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-order-cancellation-refund-effect",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering", "payments"],
+    "tables": ["payments_order_cancellation_refund_effects"],
+    "subscriptions": [
+      {
+        "key": "payments-order-cancellation-refund-effect:ordering:v1",
+        "name": "payments.order-cancellation-refund-effect",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "payments-order-cancellation-refund-effect:payments:v1",
+        "name": "payments.payment-capture-cancellation-refund-effect",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-inventory-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["inventory"],
+    "tables": [
+      "pricing_inventory_item_inputs",
+      "pricing_inventory_hold_inputs",
+      "pricing_own_sale_observations",
+      "pricing_inventory_acquisition_lots"
+    ],
+    "subscriptions": [
+      {
+        "key": "pricing-inventory-input-projection:inventory:v3",
+        "name": "pricing.inventory-input-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 3
+      }
+    ]
+  },
+  {
+    "context": "public-presence",
+    "name": "public-presence-waitlist-transactional-email-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["public-presence", "identity"],
+    "tables": ["notification_outbox"],
+    "subscriptions": [
+      {
+        "key": "public-presence-waitlist-transactional-email-projection:public-presence:v1",
+        "name": "public-presence.waitlist-transactional-email",
+        "kind": "projection",
+        "source": "public-presence",
+        "version": 1
+      },
+      {
+        "key": "public-presence-waitlist-transactional-email-projection:identity:v1",
+        "name": "public-presence.waitlist-transactional-email",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-account-risk-source-projection",
+    "kind": "projection",
+    "revision": 3,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["identity", "marketplace", "payments", "settlement"],
+    "tables": [
+      "settlement_account_risk_sources",
+      "settlement_account_review_sources",
+      "settlement_account_instrument_risk_sources",
+      "settlement_account_address_risk_sources"
+    ],
+    "subscriptions": [
+      {
+        "key": "settlement-account-risk-source-projection:identity:v1",
+        "name": "settlement.identity-account-risk-source-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      },
+      {
+        "key": "settlement-account-risk-source-projection:marketplace:v3",
+        "name": "settlement.marketplace-review-account-risk-source-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 3
+      },
+      {
+        "key": "settlement-account-risk-source-projection:payments:v1",
+        "name": "settlement.payments-fraud-account-risk-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "settlement-account-risk-source-projection:settlement:v1",
+        "name": "settlement.settlement-account-risk-source-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout-inventory-supply-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["inventory"],
+    "tables": ["checkout_supply_items", "checkout_supply_locations", "checkout_supply_holds"],
+    "subscriptions": [
+      {
+        "key": "checkout-inventory-supply-projection:inventory:v1",
+        "name": "checkout.inventory-supply-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-listing-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["catalog", "marketplace"],
+    "tables": [
+      "marketplace_listing_pages",
+      "marketplace_seller_listing_availability_pages",
+      "marketplace_seller_order_capacity_pages"
+    ],
+    "subscriptions": [
+      {
+        "key": "marketplace-listing-projection:catalog:v1",
+        "name": "marketplace.listing-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      },
+      {
+        "key": "marketplace-listing-projection:marketplace:v2",
+        "name": "marketplace.self-listing-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-payout-review-hold-migration",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["identity"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-payout-review-hold-migration:identity:v1",
+        "name": "settlement.identity-payout-review-hold-migration",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout-seller-accounts-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity", "marketplace"],
+    "tables": ["checkout_seller_accounts", "checkout_ship_from_addresses", "checkout_seller_account_reviews"],
+    "subscriptions": [
+      {
+        "key": "checkout-seller-accounts-projection:identity:v2",
+        "name": "checkout.seller-accounts-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 2
+      },
+      {
+        "key": "checkout-seller-accounts-projection:marketplace:v2",
+        "name": "checkout.seller-accounts-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout.payment-summary-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["checkout_payment_summary_pages"],
+    "subscriptions": [
+      {
+        "key": "checkout.payment-summary-projection:payments:v1",
+        "name": "checkout.checkout.payment-summary-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "checkout",
+    "name": "checkout.payment-affordance-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["checkout_payment_affordance_account_snapshots", "checkout_payment_affordance_pages"],
+    "subscriptions": [
+      {
+        "key": "checkout.payment-affordance-projection:payments:v1",
+        "name": "checkout.checkout.payment-affordance-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-identity-invitation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["auth_identity_invitations"],
+    "subscriptions": [
+      {
+        "key": "auth-identity-invitation-projection:identity:v1",
+        "name": "auth.identity-invitation-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-inventory-publication-facts",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["inventory"],
+    "tables": ["channels_inventory_item_facts", "channels_inventory_hold_facts", "channels_inventory_allocation_facts"],
+    "subscriptions": [
+      {
+        "key": "channel-inventory-publication-facts:inventory:v2",
+        "name": "channels.channel-inventory-publication-facts",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "collections",
+    "name": "collections-saved-list-valuation-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["collections", "pricing"],
+    "tables": [
+      "collections_saved_list_valuation_lists",
+      "collections_saved_list_valuation_lines",
+      "collections_saved_list_market_estimates"
+    ],
+    "subscriptions": [
+      {
+        "key": "collections-saved-list-valuation-projection:collections:v1",
+        "name": "collections.saved-list-valuation-projection",
+        "kind": "projection",
+        "source": "collections",
+        "version": 1
+      },
+      {
+        "key": "collections-saved-list-valuation-projection:pricing:v1",
+        "name": "collections.saved-list-valuation-projection",
+        "kind": "projection",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-payment-fraud-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["payments"],
+    "tables": ["fulfillment_payment_fraud_review_holds"],
+    "subscriptions": [
+      {
+        "key": "fulfillment-payment-fraud-source-projection:payments:v1",
+        "name": "fulfillment.payment-fraud-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-fulfillment-restock-workflow",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": ["inventory_fulfillment_shipment_sources"],
+    "subscriptions": [
+      {
+        "key": "inventory-fulfillment-restock-workflow:fulfillment:v1",
+        "name": "inventory.fulfillment-restock-workflow",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-inventory-supply-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["inventory"],
+    "tables": ["marketplace_supply_locations", "marketplace_supply_items", "marketplace_supply_holds"],
+    "subscriptions": [
+      {
+        "key": "marketplace-inventory-supply-projection:inventory:v1",
+        "name": "marketplace.inventory-supply-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-marketplace-supply-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["marketplace", "catalog"],
+    "tables": ["ordering_market_listing_inputs"],
+    "subscriptions": [
+      {
+        "key": "ordering-marketplace-supply-input-projection:marketplace:v3",
+        "name": "ordering.marketplace-supply-input-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 3
+      },
+      {
+        "key": "ordering-marketplace-supply-input-projection:catalog:v1",
+        "name": "ordering.marketplace-supply-input-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-account-risk-source-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["settlement", "payments"],
+    "tables": ["payments_account_risk_sources"],
+    "subscriptions": [
+      {
+        "key": "payments-account-risk-source-projection:settlement:v1",
+        "name": "payments.account-risk-source-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      },
+      {
+        "key": "payments-account-risk-source-projection:payments:v1",
+        "name": "payments.account-risk-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-market-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["marketplace"],
+    "tables": ["pricing_market_listing_inputs", "pricing_buyer_offer_inputs"],
+    "subscriptions": [
+      {
+        "key": "pricing-market-input-projection:marketplace:v2",
+        "name": "pricing.market-input-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-fulfillment-item-facts",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["inventory"],
+    "tables": ["channel_fulfillment_item_facts"],
+    "subscriptions": [
+      {
+        "key": "channel-fulfillment-item-facts:inventory:v1",
+        "name": "channels.channel-fulfillment-item-facts",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-fulfillment-recovered-item-workflow",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "inventory-fulfillment-recovered-item-workflow:fulfillment:v1",
+        "name": "inventory.fulfillment-recovered-item-workflow",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-repricing-evaluation-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace", "pricing"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "pricing-repricing-evaluation-reaction:marketplace:v1",
+        "name": "pricing.repricing-evaluation-reaction",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 1
+      },
+      {
+        "key": "pricing-repricing-evaluation-reaction:pricing:v1",
+        "name": "pricing.repricing-evaluation-reaction",
+        "kind": "reaction",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-order-dispatch-workflow",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "inventory-order-dispatch-workflow:fulfillment:v1",
+        "name": "inventory.order-dispatch-workflow",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-catalog-card-variant-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": ["ordering_catalog_card_variants"],
+    "subscriptions": [
+      {
+        "key": "ordering-catalog-card-variant-projection:catalog:v1",
+        "name": "ordering.catalog-card-variant-projection",
+        "kind": "projection",
+        "source": "catalog",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-dispute-evidence-submission",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "payments-dispute-evidence-submission:payments:v1",
+        "name": "payments.dispute-evidence-submission",
+        "kind": "reaction",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-identity-account-capability-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["auth_identity_account_capabilities"],
+    "subscriptions": [
+      {
+        "key": "auth-identity-account-capability-projection:identity:v1",
+        "name": "auth.identity-account-capability-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-product-alert-notification-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["marketplace"],
+    "tables": [
+      "discovery_product_alert_market_activity",
+      "discovery_product_alert_match_notifications",
+      "discovery_product_alert_offer_suppression"
+    ],
+    "subscriptions": [
+      {
+        "key": "discovery-product-alert-notification-projection:marketplace:v2",
+        "name": "discovery.marketplace-product-alert-notifications",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "discovery",
+    "name": "discovery-listing-photo-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["discovery_listing_photo_notification_decisions"],
+    "subscriptions": [
+      {
+        "key": "discovery-listing-photo-projection:marketplace:v1",
+        "name": "discovery.marketplace-listing-photos",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "auth",
+    "name": "auth-agent-order-webhook-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering", "fulfillment", "payments"],
+    "tables": ["identity_agent_webhook_deliveries"],
+    "subscriptions": [
+      {
+        "key": "auth-agent-order-webhook-projection:ordering:v1",
+        "name": "auth.agent-order-webhook-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "auth-agent-order-webhook-projection:fulfillment:v1",
+        "name": "auth.agent-order-webhook-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      },
+      {
+        "key": "auth-agent-order-webhook-projection:payments:v1",
+        "name": "auth.agent-order-webhook-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-owned-publication-state",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["channels"],
+    "tables": [
+      "channels_connection_facts",
+      "channels_connection_publication_settings",
+      "channels_connection_shipped_message_settings",
+      "channels_channel_mappings",
+      "channels_channel_listing_links",
+      "channels_listing_reconciliation_runs",
+      "channels_channel_publication_operations"
+    ],
+    "subscriptions": [
+      {
+        "key": "channel-owned-publication-state:channels:v1",
+        "name": "channels.channel-owned-publication-state",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-support-return-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["platform-operations"],
+    "tables": ["fulfillment_support_return_sources", "fulfillment_support_return_remedy_sources"],
+    "subscriptions": [
+      {
+        "key": "fulfillment-support-return-source-projection:platform-operations:v2",
+        "name": "fulfillment.support-return-source-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "inventory",
+    "name": "inventory-turnaround-publication-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["inventory_turnaround_listings", "inventory_turnaround_listing_states"],
+    "subscriptions": [
+      {
+        "key": "inventory-turnaround-publication-projection:marketplace:v1",
+        "name": "inventory.turnaround-publication-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-inventory-supply-input-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["inventory"],
+    "tables": [
+      "ordering_inventory_item_inputs",
+      "ordering_inventory_hold_inputs",
+      "ordering_inventory_pending_hold_claims"
+    ],
+    "subscriptions": [
+      {
+        "key": "ordering-inventory-supply-input-projection:inventory:v1",
+        "name": "ordering.inventory-supply-input-projection",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-order-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["pricing_order_signal_lines"],
+    "subscriptions": [
+      {
+        "key": "pricing-order-input-projection:ordering:v1",
+        "name": "pricing.order-input-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-inventory-reservation-outcomes",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "ordering-inventory-reservation-outcomes:inventory:v1",
+        "name": "ordering.inventory-reservation-outcomes",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "tcgplayer-csv-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": true,
+    "sources": ["channels"],
+    "tables": ["channel_sync_runs", "channel_sync_run_rows"],
+    "subscriptions": [
+      {
+        "key": "tcgplayer-csv-projection:channels:v1",
+        "name": "channels.tcgplayer-csv-projection",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-channel-observation-subscription",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["channels"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "fulfillment-channel-observation-subscription:channels:v1",
+        "name": "fulfillment.channel-observation-subscription",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-account-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity"],
+    "tables": ["marketplace_review_account_sources"],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-account-source-projection:identity:v1",
+        "name": "marketplace.review-account-source-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-marketplace-offer-acceptance",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["ordering_offer_acceptance_inputs"],
+    "subscriptions": [
+      {
+        "key": "ordering-marketplace-offer-acceptance:marketplace:v4",
+        "name": "ordering.marketplace-offer-acceptance",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 4
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-fulfillment-input-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["fulfillment"],
+    "tables": ["pricing_fulfillment_signal_lines"],
+    "subscriptions": [
+      {
+        "key": "pricing-fulfillment-input-projection:fulfillment:v1",
+        "name": "pricing.fulfillment-input-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "fulfillment",
+    "name": "fulfillment-channel-tracking-writeback-subscription",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["channels"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "fulfillment-channel-tracking-writeback-subscription:channels:v1",
+        "name": "fulfillment.channel-tracking-writeback-subscription",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-unfinished-offer-batch",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["checkout"],
+    "tables": ["ordering_ended_offer_batches"],
+    "subscriptions": [
+      {
+        "key": "ordering-unfinished-offer-batch:checkout:v1",
+        "name": "ordering.unfinished-offer-batch",
+        "kind": "reaction",
+        "source": "checkout",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-listing-quantity-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace", "ordering"],
+    "tables": ["ordering_listing_quantities", "ordering_listing_quantity_claims", "ordering_listing_quantity_start"],
+    "subscriptions": [
+      {
+        "key": "ordering-listing-quantity-reaction:marketplace:v1",
+        "name": "ordering.listing-quantity-reaction",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 1
+      },
+      {
+        "key": "ordering-listing-quantity-reaction:ordering:v1",
+        "name": "ordering.listing-quantity-reaction",
+        "kind": "reaction",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-tracking-writeback",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["fulfillment"],
+    "tables": ["channel_tracking_writeback_operations", "channels_ebay_shipments"],
+    "subscriptions": [
+      {
+        "key": "channel-tracking-writeback:fulfillment:v1",
+        "name": "channels.channel-tracking-writeback",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "commercial-terms-effective-date-attention-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["commercial-terms"],
+    "tables": ["platform_operations_commercial_terms_attention_pages"],
+    "subscriptions": [
+      {
+        "key": "commercial-terms-effective-date-attention-projection:commercial-terms:v1",
+        "name": "platform-operations.commercial-terms-effective-date-attention-projection",
+        "kind": "projection",
+        "source": "commercial-terms",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "public-doc-review-queue-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["commercial-terms", "platform-operations"],
+    "tables": ["platform_operations_public_doc_review_queue_pages"],
+    "subscriptions": [
+      {
+        "key": "public-doc-review-queue-projection:commercial-terms:v1",
+        "name": "platform-operations.public-doc-review-queue-projection",
+        "kind": "projection",
+        "source": "commercial-terms",
+        "version": 1
+      },
+      {
+        "key": "public-doc-review-queue-projection:platform-operations:v1",
+        "name": "platform-operations.public-doc-review-queue-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "reported-content-queue-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity", "marketplace", "platform-operations"],
+    "tables": ["platform_operations_reported_content_queue_pages"],
+    "subscriptions": [
+      {
+        "key": "reported-content-queue-projection:identity:v1",
+        "name": "platform-operations.reported-content-queue-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      },
+      {
+        "key": "reported-content-queue-projection:marketplace:v1",
+        "name": "platform-operations.reported-content-queue-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      },
+      {
+        "key": "reported-content-queue-projection:platform-operations:v1",
+        "name": "platform-operations.reported-content-queue-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-listing-desired-state-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace", "catalog", "inventory", "channels"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "channel-listing-desired-state-reaction:marketplace:v1",
+        "name": "channels.channel-listing-desired-state-reaction",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 1
+      },
+      {
+        "key": "channel-listing-desired-state-reaction:catalog:v1",
+        "name": "channels.channel-listing-desired-state-reaction",
+        "kind": "reaction",
+        "source": "catalog",
+        "version": 1
+      },
+      {
+        "key": "channel-listing-desired-state-reaction:inventory:v2",
+        "name": "channels.channel-listing-desired-state-reaction",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 2
+      },
+      {
+        "key": "channel-listing-desired-state-reaction:channels:v1",
+        "name": "channels.channel-listing-desired-state-reaction",
+        "kind": "reaction",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-order-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["marketplace_review_order_sources"],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-order-source-projection:ordering:v1",
+        "name": "marketplace.review-order-source-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-payment-capture",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["ordering_payment_capture_inputs", "ordering_payment_deadline_inputs"],
+    "subscriptions": [
+      {
+        "key": "ordering-payment-capture:payments:v1",
+        "name": "ordering.payment-capture",
+        "kind": "reaction",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-market-trades-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering", "fulfillment", "identity", "payments", "authenticity", "settlement"],
+    "tables": [
+      "pricing_market_trades",
+      "pricing_market_trade_denominations",
+      "pricing_market_trade_authenticity_cases",
+      "pricing_market_trade_linkage_clusters",
+      "pricing_market_trade_payout_review_cutoffs",
+      "pricing_market_trade_rollup_rederive_queue"
+    ],
+    "subscriptions": [
+      {
+        "key": "pricing-market-trades-projection:ordering:v3",
+        "name": "pricing.market-trades-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 3
+      },
+      {
+        "key": "pricing-market-trades-projection:fulfillment:v1",
+        "name": "pricing.market-trades-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      },
+      {
+        "key": "pricing-market-trades-projection:identity:v1",
+        "name": "pricing.market-trades-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      },
+      {
+        "key": "pricing-market-trades-projection:payments:v1",
+        "name": "pricing.market-trades-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "pricing-market-trades-projection:authenticity:v1",
+        "name": "pricing.market-trades-projection",
+        "kind": "projection",
+        "source": "authenticity",
+        "version": 1
+      },
+      {
+        "key": "pricing-market-trades-projection:settlement:v2",
+        "name": "pricing.market-trades-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-inventory-recovery-workflow",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-inventory-recovery-workflow:inventory:v1",
+        "name": "settlement.inventory-recovery-workflow",
+        "kind": "projection",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "risk-alert-queue-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity", "marketplace", "payments", "platform-operations"],
+    "tables": [
+      "platform_operations_risk_alert_account_sources",
+      "platform_operations_risk_alert_velocity_sources",
+      "platform_operations_risk_alert_queue_pages"
+    ],
+    "subscriptions": [
+      {
+        "key": "risk-alert-queue-projection:identity:v1",
+        "name": "platform-operations.risk-alert-queue-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      },
+      {
+        "key": "risk-alert-queue-projection:marketplace:v2",
+        "name": "platform-operations.risk-alert-queue-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      },
+      {
+        "key": "risk-alert-queue-projection:payments:v1",
+        "name": "platform-operations.risk-alert-queue-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "risk-alert-queue-projection:platform-operations:v1",
+        "name": "platform-operations.risk-alert-queue-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-fulfillment-observation-retry",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory", "channels"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "channel-fulfillment-observation-retry:inventory:v1",
+        "name": "channels.channel-fulfillment-observation-retry",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      },
+      {
+        "key": "channel-fulfillment-observation-retry:channels:v1",
+        "name": "channels.channel-fulfillment-observation-retry",
+        "kind": "reaction",
+        "source": "channels",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-support-cancellation",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "ordering-support-cancellation:platform-operations:v1",
+        "name": "ordering.support-cancellation",
+        "kind": "reaction",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-seller-market-evidence-erasure",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["identity"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "channel-seller-market-evidence-erasure:identity:v1",
+        "name": "channels.channel-seller-market-evidence-erasure",
+        "kind": "reaction",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "channels",
+    "name": "channel-account-closure",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["identity"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "channel-account-closure:identity:v1",
+        "name": "channels.channel-account-closure",
+        "kind": "reaction",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-order-review-opportunity-projection",
+    "kind": "projection",
+    "revision": 2,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering", "fulfillment", "platform-operations", "marketplace"],
+    "tables": [
+      "ordering_order_review_shipment_sources",
+      "ordering_order_review_support_request_sources",
+      "ordering_order_review_eligibility_pages",
+      "ordering_order_review_pages",
+      "ordering_order_review_opportunity_pages",
+      "ordering_order_review_opportunity_sources"
+    ],
+    "subscriptions": [
+      {
+        "key": "ordering-order-review-opportunity-projection:ordering:v2",
+        "name": "ordering.order-review-opportunity-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 2
+      },
+      {
+        "key": "ordering-order-review-opportunity-projection:fulfillment:v2",
+        "name": "ordering.order-review-opportunity-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 2
+      },
+      {
+        "key": "ordering-order-review-opportunity-projection:platform-operations:v2",
+        "name": "ordering.order-review-opportunity-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 2
+      },
+      {
+        "key": "ordering-order-review-opportunity-projection:marketplace:v2",
+        "name": "ordering.order-review-opportunity-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-shipment-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["fulfillment"],
+    "tables": ["marketplace_review_shipment_sources"],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-shipment-source-projection:fulfillment:v1",
+        "name": "marketplace.review-shipment-source-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-fulfillment-cancellation-inputs",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": ["ordering_fulfillment_cancellation_inputs"],
+    "subscriptions": [
+      {
+        "key": "ordering-fulfillment-cancellation-inputs:fulfillment:v1",
+        "name": "ordering.fulfillment-cancellation-inputs",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "payments",
+    "name": "payments-support-refund-effect",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations", "fulfillment"],
+    "tables": ["payments_support_refund_effects", "payments_return_label_sources"],
+    "subscriptions": [
+      {
+        "key": "payments-support-refund-effect:platform-operations:v1",
+        "name": "payments.support-refund-effect",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      },
+      {
+        "key": "payments-support-refund-effect:fulfillment:v1",
+        "name": "payments.support-refund-effect",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-order-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering"],
+    "tables": ["support_order_sources"],
+    "subscriptions": [
+      {
+        "key": "support-order-source-projection:ordering:v1",
+        "name": "support.order-source-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-affected-line-amount-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering", "payments"],
+    "tables": ["support_order_affected_line_amounts", "support_order_payment_currencies"],
+    "subscriptions": [
+      {
+        "key": "support-affected-line-amount-projection:ordering:v1",
+        "name": "support.affected-line-amount-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "support-affected-line-amount-projection:payments:v1",
+        "name": "support.affected-line-amount-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-order-refund-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering", "payments"],
+    "tables": ["support_order_refund_sources", "support_order_refund_payments"],
+    "subscriptions": [
+      {
+        "key": "support-order-refund-source-projection:ordering:v1",
+        "name": "support.order-refund-source-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "support-order-refund-source-projection:payments:v1",
+        "name": "support.order-refund-source-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "ordering",
+    "name": "ordering-order-money-timeline-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments", "platform-operations", "settlement"],
+    "tables": [
+      "ordering_order_refund_timeline_pages",
+      "ordering_order_refund_totals",
+      "ordering_order_support_money_pages",
+      "ordering_order_hold_reconciliations"
+    ],
+    "subscriptions": [
+      {
+        "key": "ordering-order-money-timeline-projection:payments:v1",
+        "name": "ordering.order-money-timeline-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "ordering-order-money-timeline-projection:platform-operations:v1",
+        "name": "ordering.order-money-timeline-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      },
+      {
+        "key": "ordering-order-money-timeline-projection:settlement:v1",
+        "name": "ordering.order-money-timeline-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-inventory-hold-collision",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "support-inventory-hold-collision:inventory:v1",
+        "name": "platform-operations.support-inventory-hold-collision",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-shipment-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["fulfillment"],
+    "tables": ["support_shipment_sources"],
+    "subscriptions": [
+      {
+        "key": "support-shipment-source-projection:fulfillment:v2",
+        "name": "support.shipment-source-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "support-return-label-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["fulfillment"],
+    "tables": ["support_return_label_sources"],
+    "subscriptions": [
+      {
+        "key": "support-return-label-source-projection:fulfillment:v1",
+        "name": "support.return-label-source-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "settlement",
+    "name": "settlement-support-hold-lifecycle-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "settlement-support-hold-lifecycle-projection:platform-operations:v1",
+        "name": "settlement.support-hold-lifecycle-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "seller-compliance-sales-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["ordering", "payments"],
+    "tables": ["platform_operations_seller_compliance_order_facts", "platform_operations_seller_compliance_sales"],
+    "subscriptions": [
+      {
+        "key": "seller-compliance-sales-projection:ordering:v1",
+        "name": "platform-operations.seller-compliance-sales-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "seller-compliance-sales-projection:payments:v1",
+        "name": "platform-operations.seller-compliance-sales-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "account-appeal-interest-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["identity", "marketplace"],
+    "tables": ["platform_operations_account_appealable_actions"],
+    "subscriptions": [
+      {
+        "key": "account-appeal-interest-projection:identity:v1",
+        "name": "platform-operations.account-appeal-interest-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      },
+      {
+        "key": "account-appeal-interest-projection:marketplace:v1",
+        "name": "platform-operations.account-appeal-interest-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "platform-operations",
+    "name": "account-appeal-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": true,
+    "sources": ["platform-operations"],
+    "tables": [
+      "platform_operations_account_appeal_seller_history",
+      "platform_operations_account_appeal_operator_history"
+    ],
+    "subscriptions": [
+      {
+        "key": "account-appeal-projection:platform-operations:v1",
+        "name": "platform-operations.account-appeal-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-support-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": ["marketplace_review_eligibility_pages"],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-support-source-projection:platform-operations:v2",
+        "name": "marketplace.review-support-source-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-hold-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-hold-reaction:platform-operations:v1",
+        "name": "marketplace.review-hold-reaction",
+        "kind": "reaction",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-settlement-negative-balance-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["settlement"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-settlement-negative-balance-projection:settlement:v1",
+        "name": "marketplace.settlement-negative-balance-projection",
+        "kind": "projection",
+        "source": "settlement",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-moderation-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-moderation-reaction:platform-operations:v1",
+        "name": "marketplace.review-moderation-reaction",
+        "kind": "reaction",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-review-scoring-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-review-scoring-reaction:platform-operations:v1",
+        "name": "marketplace.review-scoring-reaction",
+        "kind": "reaction",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-managed-offer-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["pricing"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-managed-offer-reaction:pricing:v1",
+        "name": "marketplace.managed-offer-reaction",
+        "kind": "reaction",
+        "source": "pricing",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-listing-moderation-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-listing-moderation-reaction:platform-operations:v1",
+        "name": "marketplace.listing-moderation-reaction",
+        "kind": "reaction",
+        "source": "platform-operations",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-seller-metrics-order-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering"],
+    "tables": ["marketplace_seller_metrics_order_sources", "marketplace_seller_metrics_summary_pages"],
+    "subscriptions": [
+      {
+        "key": "marketplace-seller-metrics-order-source-projection:ordering:v1",
+        "name": "marketplace.seller-metrics-order-source-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-listing-quantity-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering", "inventory"],
+    "tables": ["marketplace_order_listing_quantities", "marketplace_listing_quantity_start"],
+    "subscriptions": [
+      {
+        "key": "marketplace-listing-quantity-reaction:ordering:v1",
+        "name": "marketplace.listing-quantity-reaction",
+        "kind": "reaction",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "marketplace-listing-quantity-reaction:inventory:v1",
+        "name": "marketplace.listing-quantity-reaction",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-listing-stock-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory", "marketplace"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-listing-stock-reaction:inventory:v1",
+        "name": "marketplace.listing-stock-reaction",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      },
+      {
+        "key": "marketplace-listing-stock-reaction:marketplace:v1",
+        "name": "marketplace.self-listing-stock-reaction",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-seller-metrics-shipment-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["fulfillment"],
+    "tables": ["marketplace_seller_metrics_shipment_sources"],
+    "subscriptions": [
+      {
+        "key": "marketplace-seller-metrics-shipment-source-projection:fulfillment:v1",
+        "name": "marketplace.seller-metrics-shipment-source-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-seller-metrics-support-source-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["platform-operations"],
+    "tables": ["marketplace_seller_metrics_support_request_sources"],
+    "subscriptions": [
+      {
+        "key": "marketplace-seller-metrics-support-source-projection:platform-operations:v2",
+        "name": "marketplace.seller-metrics-support-source-projection",
+        "kind": "projection",
+        "source": "platform-operations",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace-channel-sale-quantity-reaction",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["inventory"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace-channel-sale-quantity-reaction:inventory:v1",
+        "name": "marketplace.channel-sale-quantity-reaction",
+        "kind": "reaction",
+        "source": "inventory",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace.buyer-payment-instrument-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["payments"],
+    "tables": ["marketplace_buyer_payment_instrument_snapshots", "marketplace_buyer_payment_instruments"],
+    "subscriptions": [
+      {
+        "key": "marketplace.buyer-payment-instrument-projection:payments:v1",
+        "name": "marketplace.buyer-payment-instrument-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace.offer-payment-authorization-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": true,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": ["marketplace_offer_payment_authorizations"],
+    "subscriptions": [
+      {
+        "key": "marketplace.offer-payment-authorization-projection:marketplace:v1",
+        "name": "marketplace.offer-payment-authorization-projection",
+        "kind": "projection",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "catalog",
+    "name": "catalog-product-measure-resolution",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["catalog"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "catalog-product-measure-resolution:catalog:v2",
+        "name": "catalog.product-measure-resolution",
+        "kind": "reaction",
+        "source": "catalog",
+        "version": 2
+      }
+    ]
+  },
+  {
+    "context": "marketplace",
+    "name": "marketplace.offer-payment-authorization-reconcile",
+    "kind": "reaction",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["marketplace"],
+    "tables": [],
+    "subscriptions": [
+      {
+        "key": "marketplace.offer-payment-authorization-reconcile:marketplace:v1",
+        "name": "marketplace.offer-payment-authorization-reconcile",
+        "kind": "reaction",
+        "source": "marketplace",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-shipping-evidence-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["ordering", "payments", "fulfillment"],
+    "tables": ["pricing_shipping_evidence"],
+    "subscriptions": [
+      {
+        "key": "pricing-shipping-evidence-projection:ordering:v1",
+        "name": "pricing.shipping-evidence-projection",
+        "kind": "projection",
+        "source": "ordering",
+        "version": 1
+      },
+      {
+        "key": "pricing-shipping-evidence-projection:payments:v1",
+        "name": "pricing.shipping-evidence-projection",
+        "kind": "projection",
+        "source": "payments",
+        "version": 1
+      },
+      {
+        "key": "pricing-shipping-evidence-projection:fulfillment:v1",
+        "name": "pricing.shipping-evidence-projection",
+        "kind": "projection",
+        "source": "fulfillment",
+        "version": 1
+      }
+    ]
+  },
+  {
+    "context": "pricing",
+    "name": "pricing-seller-market-evidence-projection",
+    "kind": "projection",
+    "revision": 1,
+    "isTruncated": false,
+    "isRequired": false,
+    "sources": ["channels", "identity"],
+    "tables": [
+      "pricing_seller_market_captures",
+      "pricing_seller_market_sales",
+      "pricing_seller_market_asks",
+      "pricing_seller_market_account_erasures"
+    ],
+    "subscriptions": [
+      {
+        "key": "pricing-seller-market-evidence-projection:channels:v1",
+        "name": "pricing.seller-market-evidence-projection",
+        "kind": "projection",
+        "source": "channels",
+        "version": 1
+      },
+      {
+        "key": "pricing-seller-market-evidence-projection:identity:v1",
+        "name": "pricing.seller-market-evidence-projection",
+        "kind": "projection",
+        "source": "identity",
+        "version": 1
+      }
+    ]
+  }
+]

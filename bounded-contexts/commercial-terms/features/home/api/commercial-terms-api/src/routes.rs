@@ -276,6 +276,7 @@ mod tests {
             withheld: Vec::new(),
             grant_id: None,
             signed_in_at: None,
+            scopes: None,
         };
         let answers = (CONTEXT.answers)(&hosted);
         answers.answer_acting(rule, call, Some(acting)).await

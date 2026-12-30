@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 base64 = "0.22"
+chase-sets-agent-documents-api = { path = "../../../infrastructure/platform-runtime/native-agent-documents" }
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
@@ -26,6 +27,7 @@ chase-sets-notifications-api = { path = "../../../bounded-contexts/notifications
 chase-sets-observability = { path = "../../../infrastructure/observability/native" }
 chase-sets-ordering-api = { path = "../../../bounded-contexts/ordering/features/orders/api/ordering-api" }
 chase-sets-payments-api = { path = "../../../bounded-contexts/payments/features/payments/api/payments-api" }
+chase-sets-platform-control-api = { path = "../../../bounded-contexts/platform-operations/features/projection-operations/api/platform-control-api" }
 chase-sets-platform-operations-api = { path = "../../../bounded-contexts/platform-operations/support/runtime-support/platform-operations-api" }
 chase-sets-pricing-api = { path = "../../../bounded-contexts/pricing/features/repricing-policies/api/pricing-api" }
 chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }

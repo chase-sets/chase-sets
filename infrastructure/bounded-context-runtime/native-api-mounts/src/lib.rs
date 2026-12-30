@@ -2,6 +2,7 @@
 //! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
 //! can be tested without one. README.md says what a request has passed when a handler runs.
 
+mod applied;
 pub mod coerce;
 mod commits;
 pub mod csv;
@@ -16,6 +17,7 @@ pub mod job_events;
 mod limits;
 pub mod money;
 mod page;
+pub mod product_selection;
 mod query;
 mod reaction;
 mod route_waits;
@@ -116,6 +118,8 @@ pub enum Asked {
     NoHeader(&'static str),
     /// The body is a form with files, as its content type says.
     Multipart,
+    /// The body is larger than so many bytes, or does not say how large it is.
+    Larger(usize),
 }
 
 impl Asked {
@@ -128,8 +132,15 @@ impl Asked {
                 let kind = text_of(headers, "content-type");
                 kind.is_some_and(|kind| kind.contains("multipart/form-data"))
             }
+            Self::Larger(most) => body_length(headers).is_none_or(|length| length > most),
         }
     }
+}
+
+/// How long a request's body says it is.
+pub fn body_length(headers: &HeaderMap) -> Option<usize> {
+    let length = headers.get(http::header::CONTENT_LENGTH)?;
+    length.to_str().ok()?.parse().ok()
 }
 
 /// The routes one bounded context moves together, and the projections behind its reads.
@@ -283,6 +294,8 @@ pub struct Acting {
     pub grant_id: Option<String>,
     /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
     pub signed_in_at: Option<String>,
+    /// What an agent was granted, as the grant says it. None for a person.
+    pub scopes: Option<Vec<String>>,
 }
 
 impl Acting {
@@ -388,7 +401,8 @@ impl Call {
         text_of(&self.headers, name)
     }
 
-    /// `publicClientRequestKey`: the address a request says it comes from.
+    /// The address a request says it comes from, by which open routes count how often one asks:
+    /// `publicClientRequestKey`.
     pub fn address(&self) -> String {
         let named = |name| {
             let header = self.header(name)?;
@@ -406,7 +420,8 @@ impl Call {
     }
 }
 
-fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
+/// A header's text, each byte one character as in Node, with repeats joined.
+pub fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     let mut values = headers.get_all(name).iter().peekable();
     values.peek()?;
     let latin1 = |value: &HeaderValue| -> String {
@@ -424,11 +439,21 @@ fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
-    /// Null beside a file or a stream.
+    /// Null when something else is sent in its place.
     pub body: Value,
-    file: Option<file::Attached>,
-    feed: Option<feed::Attached>,
-    is_relayed: bool,
+    instead: Instead,
+}
+
+/// What an answer sends in place of its `body`.
+#[derive(Clone, Debug, PartialEq)]
+enum Instead {
+    Nothing,
+    File(file::Attached),
+    Feed(feed::Attached),
+    // One pointer, since an `Answer` is what many functions fail with and has to stay small.
+    Written(Box<Box<str>>),
+    /// What the TypeScript API answers.
+    Relayed,
 }
 
 impl Answer {
@@ -437,47 +462,72 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
-            file: None,
-            feed: None,
-            is_relayed: false,
+            instead: Instead::Nothing,
+        }
+    }
+
+    /// One whose JSON is there as text already, as `JSON.stringify` writes it. It goes out as it is, and
+    /// its `body` is null.
+    pub fn written(text: String) -> Self {
+        Self {
+            instead: Instead::Written(Box::new(text.into())),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The text of one that was `written`.
+    pub fn take_written(&mut self) -> Option<String> {
+        match std::mem::replace(&mut self.instead, Instead::Nothing) {
+            Instead::Written(text) => Some((*text).into()),
+            other => {
+                self.instead = other;
+                None
+            }
         }
     }
 
     /// Leaves one request to the TypeScript API, for what a handler only learns from the database.
-    /// Only a `GET` that has stored nothing may: the host sends its caller 500 for any other.
+    /// Only one that has stored nothing may, and one that is no `GET` has to have read its body and said
+    /// that it changes only databases: the host sends its caller 500 for any other.
     pub fn relayed() -> Self {
         Self {
-            is_relayed: true,
+            instead: Instead::Relayed,
             ..Self::new(StatusCode::BAD_GATEWAY, Value::Null)
         }
     }
 
     pub fn is_relayed(&self) -> bool {
-        self.is_relayed
+        self.instead == Instead::Relayed
     }
 
     pub fn file(file: File) -> Self {
         Self {
-            file: Some(file::Attached::new(file)),
+            instead: Instead::File(file::Attached::new(file)),
             ..Self::ok(Value::Null)
         }
     }
 
     /// The file, for whoever sends it. There is none for the next who asks.
     pub fn take_file(&self) -> Option<File> {
-        self.file.as_ref()?.take()
+        match &self.instead {
+            Instead::File(file) => file.take(),
+            _ => None,
+        }
     }
 
     pub fn feed(feed: Feed) -> Self {
         Self {
-            feed: Some(feed::Attached::new(feed)),
+            instead: Instead::Feed(feed::Attached::new(feed)),
             ..Self::ok(Value::Null)
         }
     }
 
     /// The stream, for whoever sends it. There is none for the next who asks.
     pub fn take_feed(&self) -> Option<Feed> {
-        self.feed.as_ref()?.take()
+        match &self.instead {
+            Instead::Feed(feed) => feed.take(),
+            _ => None,
+        }
     }
 
     pub fn ok(body: Value) -> Self {
@@ -660,6 +710,7 @@ mod tests {
             withheld: Vec::new(),
             grant_id: None,
             signed_in_at: None,
+            scopes: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
@@ -679,6 +730,7 @@ mod tests {
                 withheld: Vec::new(),
                 grant_id: None,
                 signed_in_at: at.map(str::to_owned),
+                scopes: None,
             };
             acting.signed_in_within(minutes, NOW)
         };
@@ -749,6 +801,28 @@ mod tests {
             assert_eq!(Asked::Multipart.by(None, &headers), is_form, "{kind}");
         }
         assert!(!is(Asked::Multipart, None));
+    }
+
+    #[test]
+    fn a_large_body_is_told_by_the_length_it_says_it_has() {
+        for (length, is_larger) in [
+            (Some("0"), false),
+            (Some("10"), false),
+            (Some("11"), true),
+            (Some("99999999999999999999999"), true),
+            (Some("x"), true),
+            (None, true),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(length) = length {
+                headers.insert("content-length", HeaderValue::from_static(length));
+            }
+            assert_eq!(
+                Asked::Larger(10).by(None, &headers),
+                is_larger,
+                "{length:?}"
+            );
+        }
     }
 
     #[test]

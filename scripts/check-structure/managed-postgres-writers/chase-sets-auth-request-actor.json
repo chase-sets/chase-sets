@@ -6,8 +6,8 @@
   "consumers": {
     "src/credentials.rs": "781168294552497decb2d64dde5669115eb2d484421d677cf90f591bc1aae742",
     "src/incumbent_tests.rs": "4db971e4a43a4f58a855bf83c7ab30935942672cf8508dc5e8fcb1af261f7c19",
-    "src/lib.rs": "eacc663c9c17e27b0aa5b9d72ee7b0a4920b93d6c1298ffd044d6c5823711a50",
-    "src/permissions.rs": "27876adef8b9b36c551c91d772e9832d95a398204b22594cea555172240c4658",
+    "src/lib.rs": "f018e62c180ae82a6b76d05708b76ed05ab788dc3a8bef48761db5085d759f00",
+    "src/permissions.rs": "6eec656282847d90f9e99fae320a4d3fb4fe3805d0349720cf4f24eeec4363b1",
     "src/session.rs": "2b824b1ad204033759d396051a15db6a6870406c110eba74ccfe7de87fafda08"
   }
 }

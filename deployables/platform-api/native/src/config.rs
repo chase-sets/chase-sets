@@ -2,12 +2,14 @@
 //! listens: a host that guessed would answer for the wrong server.
 
 use crate::{
+    agent_tools::NAME as AGENT_TOOLS,
     ownership::{Ownership, OwnershipRefused},
     realtime,
     relay::{Upstream, UpstreamRefused},
     streams::{self, Control},
     wakes::Wakes,
 };
+use chase_sets_agent_documents_api::{NAME as AGENT_DOCUMENTS, PublicKeys, SIGNING_KEYS};
 use chase_sets_api_mounts::{Context, Patience};
 use chase_sets_event_store::Limits;
 use chase_sets_realtime_lease::realtime_stream_lease::Limits as Places;
@@ -57,14 +59,18 @@ pub const PLATFORM_CONTROL: &str = "control";
 
 /// The setting that says where the database of a context is, or the platform's own.
 fn database_setting(name: &str) -> String {
-    match name {
-        PLATFORM_CONTROL => CONTROL.to_owned(),
-        context => {
-            let context = context.replace('-', "_").to_ascii_uppercase();
-            format!("DATABASE_URL_{context}")
-        }
+    if name == PLATFORM_CONTROL || CONTROLLED.contains(&name) {
+        return chase_sets_platform_control_api::DATABASE.to_owned();
     }
+    let context = name.replace('-', "_").to_ascii_uppercase();
+    format!("DATABASE_URL_{context}")
 }
+
+/// The mounts that are no context, and have the control database as their own.
+const CONTROLLED: [&str; 2] = [
+    chase_sets_platform_control_api::NAME,
+    chase_sets_platform_control_api::health::NAME,
+];
 
 /// The databases of the contexts the enabled handlers read, and how their connections are kept.
 /// The names, defaults and fallback are the TypeScript API's.
@@ -107,6 +113,8 @@ pub enum ConfigRefused {
     MissingDatabase(String),
     /// A setting that an enabled context needs.
     MissingSetting(&'static str),
+    /// A setting that an enabled context cannot use, and why. The reason holds nothing of the value.
+    UnusableSetting(&'static str, &'static str),
     NotPositive(&'static str),
     NotBoolean(&'static str),
     /// A place would end before it is renewed.
@@ -125,6 +133,7 @@ impl fmt::Display for ConfigRefused {
             ),
             Self::MissingDatabase(name) => write!(f, "neither {name} nor DATABASE_URL is set"),
             Self::MissingSetting(name) => write!(f, "{name} is not set"),
+            Self::UnusableSetting(name, why) => write!(f, "{name} {why}"),
             Self::NotPositive(name) => write!(f, "{name} must be a positive number"),
             Self::NotBoolean(name) => write!(f, "{name} must be true or false"),
             Self::RenewedTooLate => write!(f, "{RENEWAL_MS} must be less than {PLACE_MS}"),
@@ -236,8 +245,8 @@ impl Config {
                 .contexts()
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]))
-                // It reads the databases of the others.
-                .filter(|name| **name != realtime::NAME);
+                // The first reads the databases of the others, and the other two have none.
+                .filter(|name| ![realtime::NAME, AGENT_DOCUMENTS, AGENT_TOOLS].contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
                 let own = database_setting(context);
                 let url = set(&own)
@@ -255,6 +264,10 @@ impl Config {
                 }
                 None => {}
             }
+        }
+        if let Some(keys) = settings.get(SIGNING_KEYS) {
+            PublicKeys::read(keys)
+                .map_err(|why| ConfigRefused::UnusableSetting(SIGNING_KEYS, why))?;
         }
         let limits = Limits {
             connections: positive("DATABASE_POOL_MAX")?.map_or(10, |most| most.max(1.0) as usize),
@@ -410,6 +423,86 @@ mod tests {
         let own = "postgresql://api@control:5432/control";
         assert_eq!(told(&[("PLATFORM_CONTROL_DATABASE_URL", own)]), own);
         assert_eq!(told(&[]), told(&[("DATABASE_URL_CONTROL", own)]));
+    }
+
+    #[test]
+    fn the_control_database_has_a_name_of_its_own() {
+        let started = |more: &[(&str, &str)]| {
+            let enabled = (CONTEXTS, "platform-control,platform-health");
+            let vars = [&NATIVE[..], &[enabled], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS).map(|told| {
+                let [url, same] = CONTROLLED.map(|name| told.databases.urls[name].clone());
+                assert_eq!(url, same);
+                url
+            })
+        };
+        let own = "postgresql://api@control:5432/control";
+        assert_eq!(
+            started(&[(chase_sets_platform_control_api::DATABASE, own)]).unwrap(),
+            own
+        );
+        assert_eq!(started(&[]).unwrap(), NATIVE[3].1);
+        // Every context's own address says nothing of it.
+        let names = chase_sets_platform_control_api::CONTEXT.reads.iter();
+        let names: Vec<_> = names
+            .map(|name| {
+                format!(
+                    "DATABASE_URL_{}",
+                    name.replace('-', "_").to_ascii_uppercase()
+                )
+            })
+            .chain(["DATABASE_URL_PLATFORM_CONTROL".to_owned()])
+            .collect();
+        let others = names.iter().map(|name| (name.as_str(), own));
+        let without: Vec<_> = others.chain([("DATABASE_URL", "")]).collect();
+        assert_eq!(
+            started(&without).unwrap_err(),
+            ConfigRefused::MissingDatabase(chase_sets_platform_control_api::DATABASE.into())
+        );
+    }
+
+    #[test]
+    fn agent_documents_need_no_database_and_only_public_keys() {
+        let started = |keys: Option<&str>| {
+            let var = |name: &str| {
+                let value = match name {
+                    UPSTREAM => RELAYED.1,
+                    CONTEXTS => AGENT_DOCUMENTS,
+                    HOSTS => "chasesets.test",
+                    "DATABASE_URL_AUTH"
+                    | "DATABASE_URL_IDENTITY"
+                    | "DATABASE_URL_PLATFORM_OPERATIONS" => NATIVE[3].1,
+                    SIGNING_KEYS => return keys.map(str::to_owned),
+                    _ => return None,
+                };
+                Some(value.to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+        };
+        let public = format!(
+            r#""kty":"EC","crv":"P-256","kid":"merchant-1","x":"{0}","y":"{0}""#,
+            "a".repeat(43)
+        );
+        let with_keys = started(Some(&format!("[{{{public}}}]"))).unwrap();
+        assert!(with_keys.settings.contains_key(SIGNING_KEYS));
+        assert!(!format!("{:?}", with_keys.databases).contains(AGENT_DOCUMENTS));
+        assert!(started(None).unwrap().settings.is_empty());
+
+        // A key pair, which holds everything a public key does.
+        for member in ["d", "p", "q", "dp", "dq", "qi", "oth", "k"] {
+            let refused = started(Some(&format!(r#"[{{{public},"{member}":"sealed"}}]"#)));
+            let refused = refused.unwrap_err();
+            assert!(
+                matches!(refused, ConfigRefused::UnusableSetting(SIGNING_KEYS, _)),
+                "{member}"
+            );
+            let said = format!("{refused} {refused:?}");
+            assert!(!said.contains("sealed") && !said.contains("merchant-1"));
+        }
     }
 
     #[test]

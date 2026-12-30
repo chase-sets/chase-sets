@@ -1904,7 +1904,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_ERRORS,
             "export class MarketplaceOfferDomainError",
             "",
-            0x8c4b_c918_9d73_bf18,
+            0xf25f_b997_938e_165b,
         ),
         (
             OFFER_DOMAIN,
@@ -1989,7 +1989,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_AUTHORITY,
             "export class ManagedOfferConflictError",
             "\nexport function createManagedOfferAuthority(",
-            0x1cfb_1d4c_ecbf_4810,
+            0xb186_d155_cd4f_8392,
         ),
         (
             OFFER_AUTHORITY,
