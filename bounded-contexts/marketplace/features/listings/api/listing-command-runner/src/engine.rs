@@ -4,7 +4,7 @@ use crate::{
     Decision, Price,
     price::{self, cents},
 };
-use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, Status};
+use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, SOLD, Status};
 use chase_sets_projection_runner::Fact;
 use serde_json::{Value, json};
 
@@ -13,6 +13,8 @@ pub const MISSING: &str = "policy-input-missing";
 
 pub(crate) const MOVED: &str = "The Listing changed after the caller decided.";
 pub(crate) const INACTIVE: &str = "Only active listings can be paused.";
+/// `assertListingQuantityLeft`.
+pub(crate) const SOLD_OUT: &str = "Every unit offered here has sold. Set a new quantity.";
 pub(crate) const UNCERTIFIED: &str = "Add a certification number before publishing this Listing.";
 pub(crate) const UNPRICED: &str =
     "Listing price is incomplete. Supply an amount and currency before publication.";
@@ -114,8 +116,13 @@ pub fn reprice(
     Ok((Some(payload), true))
 }
 
-/// The payload of the pause of a listing, or `None` for one that has it.
+/// The payload of the pause of a listing, or `None` for one that has it. One that is
+/// sold out stays so, and keeps the reason for when it offers units again.
 pub fn pause(listing: &Listing) -> Result<Option<Value>, Decision> {
+    if listing.sold_out() {
+        let kept = json!({ "reason": SOLD, "reasonBeforeSold": MISSING });
+        return Ok((!listing.waits_for(MISSING)).then_some(kept));
+    }
     if listing.paused_for(MISSING) {
         return Ok(None);
     }
@@ -129,6 +136,9 @@ pub fn pause(listing: &Listing) -> Result<Option<Value>, Decision> {
 pub fn offered(listing: &Listing) -> Result<&str, Decision> {
     if !listing.native {
         return Err(Decision::refused(price::CHANNEL_ONLY));
+    }
+    if listing.sold_out() {
+        return Err(Decision::refused(SOLD_OUT));
     }
     if !listing.certified() {
         return Err(Decision::refused(UNCERTIFIED));
