@@ -6,18 +6,18 @@
     "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
     "src/attempt.rs": "079f6eb3b989b1e27bd284d5aea618f1942015eb87e75bfd02bf4795d944b84b",
     "src/batch.rs": "843d56ca3433e13a6843c4861fe96fbd024faff67a3a276c8b421b44172fc32b",
-    "src/create.rs": "02950bccc6567c1d1376477e14ac286865802028516dd0101d6473d1c40d7fc0",
+    "src/create.rs": "9682b102370f3f0152c596cf62c0416aaf46d4f7d0108e2f4bee85a80bd57f74",
     "src/engine.rs": "172fe4275e262a815d8df330acd1ef039341592381c0b1925b83b5afc0b4467f",
     "src/lib.rs": "47add0ebb98b6e1c8844b22bdaf64d4f80bf17572763336c283a345a523f89e4",
     "src/postgres.rs": "858552f826aa54fb50ae3b74e4a816524db8ff7bb27e5fc182393bc9bbca068d",
     "src/postgres/batch.rs": "6577872bc0ef24b4a88791ceba3d100c8bd8e7c0c8ac3b8a6042bc3338feda1c",
     "src/postgres/engine.rs": "32c03c9cefada5a35fdaf2e0f20fc3725ac39fbe138df793f1dd04fb2e7478b3",
     "src/postgres/stock.rs": "6fbecc7773ada80a94692d1dc23ad7467b7ee8ce6db4682e5d4defadcb003ca6",
-    "src/price.rs": "31db1a452a868a8aa304d63dcfe367113bb842cd58a5dcac27a804617c949d0d",
-    "src/stock.rs": "62fab43b939531325e18fbb8e7d35a6f6c290554e1e1366f5302e3e955dd1fbf",
-    "src/tests.rs": "6641eb2a5fbb436f74ead3dcc85de8c36fd954af73fdabd0ee5cf6284b5e75c6",
+    "src/price.rs": "9dc8ca7453413db970a1d41fd31f8a52e97aa5a2efba1b9eeb6c24e745d85bed",
+    "src/stock.rs": "8a6dcc95a9f4477321b42653de23ed0631191753052c11d07133de862bbd8581",
+    "src/tests.rs": "f8d9d7f9f3be32aeadcd95724a63c06ca04cd990c79ff4f410cf2d2a473e0e5d",
     "src/tests/batch.rs": "68cf08f4d9851ad5b0e155c6c5057b81659dddd704d88afc30c5ae2308f33e87",
     "src/tests/engine.rs": "f54f638c4d001132d780e185ccfb6b8586f4e021d8997fdf84f7488f72a4b2f6",
-    "src/tests/stock.rs": "e2fcd739cdf14f037dbb10bd6697c11baf2317d242b5cae1917469d1449d2ccc"
+    "src/tests/stock.rs": "a68f9bdea48599712931d7912f35aa10da442357fc3e067922fb55a7b5eae117"
   }
 }

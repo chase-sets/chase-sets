@@ -3,7 +3,7 @@ use crate::{Decision, Listed, Price, create::CREATED};
 use chase_sets_marketplace_inventory_supply_runner::listing::{Listing, Status};
 use chase_sets_marketplace_listing_stock_runner::{
     Stop,
-    terms::{Cents, Terms, requote},
+    terms::{Cents, Terms, Unquoted, requote},
 };
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
@@ -19,7 +19,10 @@ pub(crate) const UNCOVERED: &str = "Price edit fee locks must cover listed quant
 pub(crate) const CURRENCY: &str = "Price currency code must be a three-letter ISO-4217 code.";
 /// The incumbent puts the amount's name before the end of it.
 pub(crate) const FREE: &str = "Price amount must be greater than zero.";
-/// For every `CommercialTermsDomainError`, whose own text names the account.
+/// For a price that is less than its own fee.
+pub(crate) const BELOW_FEE: &str = "The sales fee is more than this price, so a sale would cost \
+                                    you money. Enter a higher price.";
+/// For any other `CommercialTermsDomainError`, whose own text names the account.
 pub(crate) const TERMS: &str = "We couldn't work out the sales fee for this price, so nothing was \
                                 changed. Check the price or contact support.";
 
@@ -102,9 +105,10 @@ pub fn listed(history: &[Fact], id: &str, account: &str) -> Result<Option<Listed
 pub fn quote(terms: &Terms, units: i64, amount: &str, at: &str) -> Result<Value, Decision> {
     let seller = terms.account.as_ref().ok_or(Decision::Unknown)?;
     let lock = terms.tranche(units, amount, seller, at);
-    lock.map_err(|stop| match stop {
-        Stop::Poison => Decision::refused(TERMS),
-        Stop::Stall => Decision::Unknown,
+    lock.map_err(|unquoted| match unquoted {
+        Unquoted::Fee => Decision::refused(BELOW_FEE),
+        Unquoted::Stopped(Stop::Poison) => Decision::refused(TERMS),
+        Unquoted::Stopped(Stop::Stall) => Decision::Unknown,
     })
 }
 
@@ -118,13 +122,11 @@ pub(crate) fn quoted(terms: &Terms, amount: &str, at: &str) -> Result<(), Decisi
     quote(terms, 1, amount, at).map(|_| ())
 }
 
-/// A stored lock at another amount. A lock that would do at a high enough one is
-/// sound, so it is the amount its fee does not fit.
-fn requoted(lock: &Value, amount: &str) -> Result<Value, Decision> {
-    let at = |amount: &str| requote(lock, Cents::parse(amount)?);
-    at(amount).map_err(|_| match at("1000000.00") {
-        Ok(_) => Decision::refused(TERMS),
-        Err(_) => Decision::Unknown,
+/// A stored lock at another amount.
+fn requoted(lock: &Value, amount: Cents) -> Result<Value, Decision> {
+    requote(lock, amount).map_err(|unquoted| match unquoted {
+        Unquoted::Fee => Decision::refused(BELOW_FEE),
+        Unquoted::Stopped(_) => Decision::Unknown,
     })
 }
 
@@ -151,7 +153,7 @@ pub fn decide(
     quoted?;
     let amount = Cents::parse(&price.amount).map_err(|_| Decision::refused(TERMS))?;
     let locks = stored.locks.as_array().ok_or(Decision::Unknown)?;
-    let requoted = locks.iter().map(|lock| requoted(lock, &price.amount));
+    let requoted = locks.iter().map(|lock| requoted(lock, amount));
     let requoted: Vec<Value> = requoted.collect::<Result<_, _>>()?;
 
     if listing.status == Status::Withdrawn {

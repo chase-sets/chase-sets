@@ -90,9 +90,9 @@ runtime and domain, whose text the unit tests pin.
   Identity. Any other command is then unknown until Commercial Terms has the account,
   but in a batch, where it is refused in the sentence for terms that give no fee.
 - A listing or an item of a shape no command writes is unknown.
-- Terms that give the price no fee refuse the command in one sentence, whatever is
-  wrong with them: a closed account, none or several in force, or a fee above the
-  price.
+- A price that is less than its own fee is refused in a sentence of its own. Terms that
+  give the price no fee refuse the command in another, whatever is wrong with them: a
+  closed account, or none or several in force.
 - No aggregate snapshot is read or stored. A snapshot is a cache.
 - The incumbent compares a round's listing before it sends the command and then
   sends the version it read. Here both are one transaction. A listing that changes

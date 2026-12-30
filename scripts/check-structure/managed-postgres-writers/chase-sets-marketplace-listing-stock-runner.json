@@ -6,8 +6,8 @@
     "examples/marketplace_listing_stock_runner_parity.rs": "40fa318a89bb6bc11a017d7d49ebc67620395934f9cd42fa101ab8b75daa8676",
     "src/follower.rs": "1e5dec313ec7168facc0ec340fd2f398baf6542e4cd6a60eb36cc9e0d49bbd01",
     "src/lib.rs": "e9a0dc67933b0e7b5906c6c2655ac9adbaa1978e4dc463212fd9eb29b00f96f1",
-    "src/postgres.rs": "6026920517be5fdcb5cd0ce772e0c61678f99383e905028ac8969425241b9843",
-    "src/terms.rs": "277cb4f4e79df16fc2166de974532599bb3bfc9a03bd729a55a418993142eb56",
-    "src/tests.rs": "540b81d49bc079dd07bdf678851c08466c30a2515a0e34ccfdac2d0faf33959b"
+    "src/postgres.rs": "5d25281900245a388e7f76e261441598c93bc75f05276c960f0ef3badb21d1aa",
+    "src/terms.rs": "466418c3a63b3cdf57edfa11799ab30b0c947e87abb0ab38523afb595c7b95c3",
+    "src/tests.rs": "fe93317dcaaef872cef367c8dd7a43d23c0392642c0913ae863e01b5d651e797"
   }
 }

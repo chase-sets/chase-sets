@@ -356,7 +356,8 @@ async fn tranche(
     // The incumbent asks Identity for an account Commercial Terms does not have
     // yet. The fact waits for it here.
     let seller = terms.account.as_ref().ok_or(Error::Source)?;
-    terms.tranche(units, price, seller, &now).map_err(stopped)
+    let lock = terms.tranche(units, price, seller, &now);
+    lock.map_err(|unquoted| stopped(unquoted.into()))
 }
 
 /// What Commercial Terms' own tables have for the seller `account` at `now`.

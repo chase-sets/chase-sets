@@ -58,7 +58,9 @@ fn only_what_is_said_of_the_item_refuses_it() {
     ] {
         assert_eq!(of(words), Outcome::Refused(code), "{words}");
     }
-    assert_eq!(of(price::TERMS), Outcome::Failed("sales-fee"));
+    for words in [price::TERMS, price::BELOW_FEE] {
+        assert_eq!(of(words), Outcome::Failed("sales-fee"), "{words}");
+    }
     for words in [commands::UNPRICED, commands::UNMEASURED] {
         assert_eq!(of(words), Outcome::Failed("precondition"), "{words}");
     }
