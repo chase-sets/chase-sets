@@ -17,6 +17,7 @@ import {
   createPostgresEventStore,
   DEFAULT_EVENT_STORE_WAKE_NOTIFICATION_CHANNEL as channel,
   EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY,
+  EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
   EVENT_STORE_MAX_PAYLOAD_BYTES,
   EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES,
   type EventStoreWakeNotificationFailedEvent,
@@ -194,6 +195,28 @@ describe.skipIf([clusterUrl, marker, binary].every((value) => value === undefine
         events: [],
         streams: [],
       });
+    });
+
+    it("an event that may be large, up to its own limit, and one that may not", async () => {
+      const large = (kind: string, bytes: number) => ({
+        stream: `ordering.order-${bytes}`,
+        expected: 0,
+        events: [{ kind, payload: { text: "x".repeat(bytes - 11) } }],
+      });
+      const left = await both({
+        wakes: null,
+        appends: [
+          large("ordering.order.created", EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES),
+          large("ordering.order.created", EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES + 1),
+          large("ordering.order.reservation-confirmed", EVENT_STORE_MAX_PAYLOAD_BYTES + 1),
+        ],
+      });
+      expect(left.answers).toEqual([
+        { stored: [expect.anything()] },
+        { error: "payload_too_large" },
+        { error: "payload_too_large" },
+      ]);
+      expect(left.events).toHaveLength(1);
     });
 
     it("a notice of the most bytes there may be, and of one more", async () => {
@@ -768,6 +791,8 @@ async function inTypeScript(url: string, given: Given): Promise<Outcome> {
 async function natively(input: Given & Readonly<{ url: string }>, ca: string): Promise<Outcome> {
   const running = promisify(execFile)(binary!, [], {
     env: { PATH: process.env.PATH, DEPLOYMENT_ENVIRONMENT: "test", CHASE_SETS_DEV_POSTGRES_CA: ca },
+    // An event that may be large is said back whole.
+    maxBuffer: 8 * EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES,
     timeout: 30_000,
   });
   running.child.stdin?.end(JSON.stringify(input));

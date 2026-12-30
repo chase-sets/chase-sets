@@ -10,6 +10,7 @@ import {
 import {
   createPostgresEventStore,
   createPgPool,
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
   eventCorePostgresSchemaSql,
   type PgQueryable,
   type PgTransactionalPool,
@@ -315,6 +316,40 @@ describeDb("ordering seller order capacity db", () => {
     expect(
       (await services.createOrdersFromCheckout(checkout("chk_after", ["lst_cart"]), context)).orderIds,
     ).toHaveLength(1);
+  });
+
+  it("orders every line of the largest cart a checkout takes from one seller", async () => {
+    const seller = "acc_large_cart";
+    const listingIds = Array.from({ length: 48 }, (_, index) => `lst_${String(index).padStart(26, "0")}`);
+    for (const listingId of listingIds) await supply(listingId, seller);
+    await setSellerCap(pools.ordering, seller, null);
+    const names = {
+      itemTitle: "Blastoise ex, Stellar Crown Special Illustration Rare",
+      itemSubtitle: "Pokemon, 2024, English, card 200 of 165",
+      productSummary: "Near Mint, Holofoil, English",
+    };
+    const selectedOptions = ["condition", "finish", "language"].map((name) => ({
+      dimensionId: `dim_${name.padEnd(26, "0")}`,
+      optionId: `opt_${name.padEnd(26, "0")}`,
+    }));
+    await pools.ordering.query(
+      "UPDATE ordering_market_listing_inputs SET item_title = $1, item_subtitle = $2, selected_options = $3::jsonb",
+      [names.itemTitle, names.itemSubtitle, JSON.stringify(selectedOptions)],
+    );
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const cart = checkout("chk_large_cart", listingIds);
+
+    const { orderIds } = await runtime(store).createOrdersFromCheckout(
+      { ...cart, lines: cart.lines.map((line) => ({ ...line, ...names, selectedOptions })) },
+      context,
+    );
+
+    expect(orderIds).toHaveLength(1);
+    const [created] = await store.readStream({ streamId: `ordering.order-${orderIds[0]}` });
+    expect(created).toMatchObject({ eventType: "ordering.order.created" });
+    expect(JSON.stringify(created!.payload).length).toBeGreaterThan(EVENT_STORE_MAX_PAYLOAD_BYTES);
+    const { lines } = created!.payload as Readonly<{ lines: readonly Readonly<{ listingId: string }>[] }>;
+    expect(lines.map((line) => line.listingId).sort()).toEqual(listingIds);
   });
 
   it("9013 AC1 compares fresh checkout, single and batched offers across retained runtime and first dispatch", async () => {

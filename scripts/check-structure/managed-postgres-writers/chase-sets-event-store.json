@@ -6,11 +6,11 @@
   "consumers": {
     "examples/event_store_parity.rs": "1cdc1497475e723a957fce05e23f144186222271ff1d15a5798d28ca84cbc708",
     "src/id.rs": "c36f060419bab83e9a77067de44b3b4478c57bfa349fde3470cdd70212a49da4",
-    "src/incumbent_tests.rs": "d57ede557f00e7ed1fcfe5b24e8a9b92f608aa1d38bef8ff23af2017f77f9744",
+    "src/incumbent_tests.rs": "f6c374ec2bd871da4277e61ecb1a630585c71763f1b0a571c67030abbc79e2e7",
     "src/lib.rs": "de0df20e29ddd5837ef3ed673aebe721de2bf3be5b7f1fc989e10fb946b30ffd",
     "src/pool.rs": "1290ecf42d01d26c3e0d8b7b7b131321383dded1e9556e1676c7a2ddaaf27e92",
     "src/room.rs": "603f88f9cc7b8b573c2f284ee00bf3e99438364e1e1061a057b91009f2dbdb64",
-    "src/store.rs": "2a71f4a760c235533f034ce91df0993772908f345aff673fe2fdb4bcfa6b99cb",
+    "src/store.rs": "9549f7b15b4eea0fe17457962c86f53683aa2b3101e7eeffc9305efcae79514d",
     "src/wakes.rs": "421449b990db2e870e81bb2594d9f46b971a2107f262b7fa557696dfefe63b2e"
   }
 }
