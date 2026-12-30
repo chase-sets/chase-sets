@@ -7,7 +7,8 @@
 use crate::{NAME, owners::Kind};
 use chase_sets_event_store::{DbError, Pool, Session, Type, column};
 use chase_sets_owner_writes::{
-    Closure, Consumer, Created, Creation, Epochs, Failure, Route, identify, identity,
+    Closure, Consumer, Created, Creation, Epochs, Failure, Route, identify, identity, resident,
+    transaction,
 };
 
 /// The only other store that is given grants of this one.
@@ -65,6 +66,13 @@ pub fn key(kind: Kind, id: &str) -> String {
     format!("{}/{id}", kind.name())
 }
 
+/// `listing-consumer.ts` takes the store by the name it has, because one database may hold several owners.
+async fn holder(marketplace: &Pool) -> Result<Consumer, Failure> {
+    let mut session = transaction::begin(marketplace).await?;
+    let store = resident(&mut session, MARKETPLACE).await;
+    transaction::finish(session, store).await
+}
+
 fn epochs(db: &Pool, own: Consumer, routes: Vec<Route>) -> Result<Epochs<FromStream>, Failure> {
     let incarnation = own.incarnation.clone();
     Epochs::new(db.clone(), incarnation, routes, FromStream(own))
@@ -104,7 +112,7 @@ pub async fn begin(db: &Pool, session: &mut Session, key: &str) -> Result<(), Fa
 pub async fn drive(db: &Pool, marketplace: &Pool, key: &str) -> Result<Closure, Failure> {
     let own = identity(db, NAME).await?;
     // Without a way to it the closing says that it could not be asked.
-    let consumer = identity(marketplace, MARKETPLACE).await.ok();
+    let consumer = holder(marketplace).await.ok();
     let route = consumer.map(|consumer| Route {
         consumer,
         pool: marketplace.clone(),
