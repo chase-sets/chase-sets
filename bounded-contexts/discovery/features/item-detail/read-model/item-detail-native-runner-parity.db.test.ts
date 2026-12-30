@@ -873,6 +873,100 @@ it.skipIf(!config)(
         note("h-after", await probe({}));
         await parity();
         console.info("h: the incumbent resumes a native cascade cursor on the native target");
+
+        // Consecutive facts of one item in a page: the native runner refreshes the item's
+        // page once for them, and lands on the rows, claims and quarantines of the
+        // incumbent, which refreshes it after each.
+        for (const db of [native, inc])
+          await db.query(`CREATE TABLE refreshes (n int NOT NULL);
+            INSERT INTO refreshes VALUES (0);
+            CREATE FUNCTION count_refresh() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
+              BEGIN
+                IF NEW.tags @> '["refused"]' THEN RAISE EXCEPTION USING ERRCODE='22003',MESSAGE='fixture overflow'; END IF;
+                UPDATE refreshes SET n=n+1;
+                RETURN NEW;
+              END $$;
+            CREATE TRIGGER count_refresh BEFORE INSERT ON discovery_item_detail_pages FOR EACH ROW EXECUTE FUNCTION count_refresh()`);
+        const refreshes = async (label: string) => {
+          for (const db of [native, inc]) await db.query("UPDATE refreshes SET n=0");
+          note(label, await probe({}));
+          note(label + "-incumbent", String((await ts()).processed));
+          await parity();
+          const [natives, incumbents] = await Promise.all(
+            [native, inc].map(async (db) => (await db.query<{ n: number }>("SELECT n FROM refreshes")).rows[0]!.n),
+          );
+          return { incumbents, natives };
+        };
+        // As an import writes them. The display identity replaces the names of the
+        // creation, so the page is refreshed as it stood before it, too.
+        const imported = async (id: string) => {
+          await item(id, "created", { itemId: id, title: "Run " + id, description: "New" });
+          await item(id, "blueprint-assigned", { blueprintId: "bp_card" });
+          await item(id, "field-value-set", { fieldId: "fld_set", value: { referenceId: "ref_set" } });
+          await item(id, "field-value-set", { fieldId: "fld_rarity", value: "Rare" });
+          await item(id, "category-assigned", { categoryId: "cat_single" });
+          await item(id, "tags-set", { tags: ["run"] });
+          await item(id, "image-urls-set", { imageUrls: ["https://img.example/run.png"] });
+          await item(id, "product-asset-sets-set", { productAssetSets: [{ role: "front", urls: [] }] });
+          await item(id, "image-fallback-set", { imageFallback: { kind: "placeholder" } });
+          await item(id, "published");
+          await item(id, "display-identity-resolved", { catalogItemId: id, title: "Shown " + id });
+        };
+        for (const id of ["run_a", "run_b", "run_c"]) await imported(id);
+        expect(await refreshes("r-import")).toEqual({ incumbents: 33, natives: 6 });
+        // Another stream's fact in between ends a run.
+        for (const n of [1, 2]) {
+          await item("run_a", "tags-set", { tags: ["apart " + n] });
+          await item("run_b", "tags-set", { tags: ["apart " + n] });
+        }
+        expect(await refreshes("r-apart")).toEqual({ incumbents: 4, natives: 4 });
+        // An archive in the middle.
+        await item("run_a", "tags-set", { tags: ["kept"] });
+        await item("run_a", "archived");
+        await item("run_a", "metadata-revised", { description: "Archived" });
+        await item("run_a", "published");
+        expect(await refreshes("r-archived")).toEqual({ incumbents: 4, natives: 3 });
+        // A fan-out between two of them, and one that comes right after them.
+        await item("run_b", "tags-set", { tags: ["before"] });
+        await item("run_b", "metadata-revised", { description: "Before" });
+        await append("catalog.category-cat_single", "category.revised", { name: "Run Cards" });
+        await item("run_b", "tags-set", { tags: ["after"] });
+        await item("run_b", "metadata-revised", { description: "After" });
+        const mixed = await refreshes("r-fan-out");
+        expect(mixed.natives).toBe(mixed.incumbents);
+        // More facts than a page holds, which is what a pass takes here: one refresh for each.
+        for (let n = 0; n < 130; n++) await item("run_c", "field-value-set", { fieldId: "fld_" + n, value: "v" + n });
+        expect(await refreshes("r-page")).toEqual({ incumbents: 100, natives: 1 });
+        expect(await refreshes("r-page-rest")).toEqual({ incumbents: 30, natives: 1 });
+        // A value the page refuses, which a later fact of the page would have replaced: the
+        // fact that set it is quarantined on both sides, and the ones after it wait.
+        await item("run_b", "metadata-revised", { description: "Applied" });
+        await item("run_b", "tags-set", { tags: ["refused"] });
+        await item("run_b", "field-value-cleared", { fieldId: "fld_rarity" });
+        await item("run_b", "tags-set", { tags: ["repaired"] });
+        await item("run_b", "image-fallback-cleared");
+        // One that nothing replaces, in the middle of its run.
+        await item("run_c", "metadata-revised", { description: "Applied" });
+        await item("run_c", "tags-set", { tags: ["refused"] });
+        await item("run_c", "image-fallback-cleared");
+        expect(await refreshes("r-refused")).toEqual({ incumbents: 2, natives: 2 });
+        note(
+          "r-blocked",
+          JSON.stringify(
+            (await quarantineDetail(native)).blocked
+              .filter((b) => String(b.stream_id).startsWith("catalog.item-run"))
+              .map((b) => [b.stream_id, b.deferred_event_count]),
+          ),
+        );
+        for (const db of [native, inc]) await db.query("DROP TRIGGER count_refresh ON discovery_item_detail_pages");
+        for (const id of ["run_b", "run_c"]) {
+          note("r-retry-" + id, await probe({ retry: "catalog.item-" + id }));
+          await leased(otherControl, "detail-incumbent", (ctx) =>
+            incumbent(inc, source).runner.retryBlockedStream("catalog.item-" + id, ctx),
+          );
+        }
+        await parity();
+        console.info("r: one refresh for a run of an item's facts, and the incumbent's rows, claims and quarantines");
       });
       console.info("receipts", JSON.stringify(receipts), head);
       expect(receipts).toEqual([
@@ -912,6 +1006,25 @@ it.skipIf(!config)(
         "h-incumbent=500",
         "h-incumbent-done=1",
         "h-after=applied 84 0",
+        // Runs of an item's facts: the same facts applied on both sides, whatever each refreshed.
+        "r-import=applied 117 33",
+        "r-import-incumbent=33",
+        "r-apart=applied 121 4",
+        "r-apart-incumbent=4",
+        "r-archived=applied 125 4",
+        "r-archived-incumbent=4",
+        "r-fan-out=applied 130 5",
+        "r-fan-out-incumbent=5",
+        "r-page=applied 230 100",
+        "r-page-incumbent=100",
+        "r-page-rest=applied 260 30",
+        "r-page-rest-incumbent=30",
+        // Two facts applied and two quarantined, with four waiting behind them.
+        "r-refused=applied 268 8",
+        "r-refused-incumbent=8",
+        'r-blocked=[["catalog.item-run_b",3],["catalog.item-run_c",1]]',
+        "r-retry-run_b=resolved 4 4",
+        "r-retry-run_c=resolved 2 2",
       ]);
     } finally {
       await closeMultiContextTestPools(pools);

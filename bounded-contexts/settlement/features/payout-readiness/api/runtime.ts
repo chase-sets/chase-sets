@@ -21,7 +21,11 @@ import {
   createNoopSettlementOperationsRecorder,
   type SettlementOperationsRecorder,
 } from "../../../support/runtime-support/operations";
-import type { MoneyMovementGateway, ProviderPayoutReadiness } from "@chase-sets/money-movement";
+import {
+  ProviderAccountOwnerError,
+  type MoneyMovementGateway,
+  type ProviderPayoutReadiness,
+} from "@chase-sets/money-movement";
 import {
   createNoopNotificationOutbox,
   type EmailNotificationChannel,
@@ -160,7 +164,7 @@ export type PayoutReadinessServices = Readonly<{
       recordedAt?: string;
     }>,
     context: EventStoreContext,
-  ) => Promise<{ accountId: AccountId; version: number } | null>;
+  ) => Promise<{ accountId: AccountId; version: number } | "refused" | null>;
   recordProviderReadiness: (
     params: Readonly<{
       accountId: AccountId;
@@ -235,6 +239,21 @@ function canonicalProviderReference(
   return providerReference;
 }
 
+/**
+ * A provider account is recorded only for the account it was created for. One that names no owner stays with the
+ * account that already has it on record, and can't be recorded for the first time.
+ */
+function requireProviderAccountOwner(
+  accountId: string,
+  readiness: ProviderPayoutReadiness,
+  recordedProviderReference: string | null,
+) {
+  const owner = normalizeOptionalText(readiness.ownerAccountId);
+  if (owner ? owner !== accountId : readiness.providerReference !== recordedProviderReference) {
+    throw new ProviderAccountOwnerError();
+  }
+}
+
 function readinessWithProviderReference(
   readiness: ProviderPayoutReadiness,
   providerReference: string,
@@ -284,7 +303,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     accountManagementRecentAuthMaxAgeMinutes: 15,
     ...deps.payoutDestinationFrictionPolicy,
   };
-  const { commandHandler } = createAggregateCommandHandler({
+  const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<PayoutReadinessEvent>(),
     initialState: () => initialPayoutReadinessState,
@@ -301,6 +320,42 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       providerName: event.providerName ?? deps.moneyMovementGateway.providerName,
       occurredAt: event.occurredAt ?? new Date().toISOString(),
     });
+  }
+
+  /**
+   * What this account itself has on record: its page, or its own events while the page has no provider account yet.
+   * This is the only place a provider reference comes from; one in a request can only confirm it.
+   */
+  async function ownRecordedReadiness(accountId: string): Promise<SettlementPayoutReadinessRow> {
+    const page = await getPayoutReadiness(deps.db, accountId);
+    if (normalizeOptionalText(page.provider_reference)) {
+      return page;
+    }
+    const { state } = await repository.load(`settlement.payout-readiness-${accountId}`);
+    if (!state.providerReference) {
+      return page;
+    }
+    return {
+      account_id: accountId,
+      status: state.status,
+      missing_requirements: state.missingRequirements,
+      advisory_requirements: state.advisoryRequirements,
+      disabled_reason: state.disabledReason,
+      requirements_deadline: state.requirementsDeadline,
+      provider_reference: state.providerReference,
+      contact_email: state.contactEmail,
+      onboarding_status: state.onboardingStatus,
+      transfer_capability_status: state.transferCapabilityStatus,
+      payout_capability_status: state.payoutCapabilityStatus,
+      payout_destination_status: state.payoutDestinationStatus,
+      payout_destination_fingerprint: state.payoutDestinationFingerprint,
+      payout_destination_changed_at: state.payoutDestinationChangedAt,
+      payout_account_dashboard: state.payoutAccountDashboard,
+      losses_collector: state.lossesCollector,
+      fees_collector: state.feesCollector,
+      requirements_collector: state.requirementsCollector,
+      updated_at: state.updatedAt,
+    };
   }
 
   async function findCommittedPayoutReadinessByProviderReference(providerReference: string) {
@@ -531,7 +586,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     },
     async createPayoutSetupSession(params, context) {
       try {
-        const existing = await getPayoutReadiness(deps.db, params.accountId);
+        const existing = await ownRecordedReadiness(params.accountId);
         const ensured = existing.provider_reference
           ? await deps.moneyMovementGateway.refreshPayoutReadiness({
               accountId: params.accountId,
@@ -544,6 +599,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
               countryCode: "US",
               idempotencyKey: `settlement:payout-account:${params.accountId}`,
             });
+        requireProviderAccountOwner(params.accountId, ensured, existing.provider_reference);
 
         const ensuredRecordedAt = new Date().toISOString();
         const ensuredDestination = payoutDestinationChange(existing, ensured, ensuredRecordedAt);
@@ -579,6 +635,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           contactEmail: params.contactEmail,
           idempotencyKey: `settlement:payout-account:${params.accountId}:embedded-setup:${createId("setup")}`,
         });
+        requireProviderAccountOwner(params.accountId, session.readiness, ensured.providerReference);
 
         const sessionReadinessRecordedAt = new Date().toISOString();
         const sessionDestination = payoutDestinationChange(existing, session.readiness, sessionReadinessRecordedAt);
@@ -638,7 +695,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
     },
     async createHostedPayoutSetupLink(params, context) {
       try {
-        const existing = await getPayoutReadiness(deps.db, params.accountId);
+        const existing = await ownRecordedReadiness(params.accountId);
         const ensured = existing.provider_reference
           ? await deps.moneyMovementGateway.refreshPayoutReadiness({
               accountId: params.accountId,
@@ -651,6 +708,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
               countryCode: "US",
               idempotencyKey: `settlement:payout-account:${params.accountId}`,
             });
+        requireProviderAccountOwner(params.accountId, ensured, existing.provider_reference);
 
         const ensuredRecordedAt = new Date().toISOString();
         const ensuredDestination = payoutDestinationChange(existing, ensured, ensuredRecordedAt);
@@ -687,6 +745,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           refreshUrl: params.refreshUrl,
           idempotencyKey: params.idempotencyKey,
         });
+        requireProviderAccountOwner(params.accountId, link.readiness, ensured.providerReference);
 
         const linkReadinessRecordedAt = new Date().toISOString();
         const linkDestination = payoutDestinationChange(existing, link.readiness, linkReadinessRecordedAt);
@@ -764,7 +823,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
             "Confirm it is you before managing payout account details.",
           );
         }
-        const existing = await getPayoutReadiness(deps.db, params.accountId);
+        const existing = await ownRecordedReadiness(params.accountId);
         if (!existing.provider_reference) {
           await recordOperation({
             kind: "payout-account-management-session-failed",
@@ -811,7 +870,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       }
     },
     async createPayoutNotificationBannerSession(params) {
-      const existing = await getPayoutReadiness(deps.db, params.accountId);
+      const existing = await ownRecordedReadiness(params.accountId);
       if (!existing.provider_reference) {
         throw new SettlementDomainError("Payout setup must be started before showing payout notifications.");
       }
@@ -840,24 +899,23 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       }
     },
     async refreshProviderReadiness(params, context) {
-      let expectedProviderReference: string | null = null;
+      let recordedProviderReference: string | null = null;
       try {
         const requestedProviderReference = normalizeOptionalText(params.providerReference);
-        const existing = await getPayoutReadiness(deps.db, params.accountId);
-        const existingProviderReference = normalizeOptionalText(existing.provider_reference);
-        expectedProviderReference = existingProviderReference ?? requestedProviderReference;
+        const existing = await ownRecordedReadiness(params.accountId);
+        recordedProviderReference = normalizeOptionalText(existing.provider_reference);
         if (
-          existingProviderReference &&
+          recordedProviderReference &&
           requestedProviderReference &&
-          existingProviderReference !== requestedProviderReference
+          recordedProviderReference !== requestedProviderReference
         ) {
           throw providerReferenceRefreshError("Payout setup changed while refreshing. Please restart payout setup.");
         }
 
-        const readiness = expectedProviderReference
+        const readiness = recordedProviderReference
           ? await deps.moneyMovementGateway.refreshPayoutReadiness({
               accountId: params.accountId,
-              providerReference: expectedProviderReference,
+              providerReference: recordedProviderReference,
             })
           : await deps.moneyMovementGateway.ensurePayoutAccount({
               accountId: params.accountId,
@@ -866,7 +924,8 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
               countryCode: "US",
               idempotencyKey: `settlement:payout-account:${params.accountId}`,
             });
-        const providerReference = canonicalProviderReference(readiness, expectedProviderReference);
+        const providerReference = canonicalProviderReference(readiness, recordedProviderReference);
+        requireProviderAccountOwner(params.accountId, readiness, recordedProviderReference);
         const recordedAt = new Date().toISOString();
         const canonicalReadiness = readinessWithProviderReference(readiness, providerReference);
         const destination = payoutDestinationChange(existing, canonicalReadiness, recordedAt);
@@ -912,14 +971,21 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         await recordOperation({
           kind: "payout-readiness-refresh-failed",
           accountId: params.accountId,
-          providerReference: expectedProviderReference,
+          providerReference: recordedProviderReference,
           safeCategory: setupFailureCategory(error),
         });
         throw sellerSetupError(error);
       }
     },
     async recordProviderReadinessFromWebhook(params, context) {
-      const projected = await getPayoutReadinessByProviderReference(deps.db, params.providerReference);
+      // The provider's own answer comes first: an account that has this provider account on record and is named as its
+      // owner gets the update, whoever else has it on record.
+      const owner = normalizeOptionalText(params.readiness.ownerAccountId);
+      const owned = owner ? await ownRecordedReadiness(owner) : null;
+      const projected =
+        owned?.provider_reference === params.providerReference
+          ? owned
+          : await getPayoutReadinessByProviderReference(deps.db, params.providerReference);
       const committed = projected
         ? null
         : await findCommittedPayoutReadinessByProviderReference(params.providerReference);
@@ -940,6 +1006,15 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           safeCategory: "missing_provider_account",
         });
         return null;
+      }
+      if (owner && owner !== existing.account_id) {
+        await recordOperation({
+          kind: "payout-readiness-webhook-refused",
+          accountId: existing.account_id,
+          providerReference: params.providerReference,
+          safeCategory: new ProviderAccountOwnerError().code,
+        });
+        return "refused";
       }
 
       const recordedAt = params.recordedAt ?? new Date().toISOString();
@@ -998,6 +1073,9 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
 
 /** Why setup failed, for the log and the count. The seller's sentence does not say, so this must always name it. */
 function setupFailureCategory(error: unknown) {
+  if (error instanceof ProviderAccountOwnerError) {
+    return error.code;
+  }
   const category = classifySettlementProviderError(error);
   return category === "unknown" ? payoutReconciliationErrorCode(error) : category;
 }

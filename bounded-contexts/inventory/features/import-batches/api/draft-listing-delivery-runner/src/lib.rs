@@ -8,8 +8,10 @@ pub mod postgres;
 #[cfg(test)]
 mod tests;
 
-/// How often a message is delivered before it is given up.
-const ATTEMPTS: i32 = 8;
+/// How often a message is delivered that Marketplace read and will not list.
+const ATTEMPTS_WHEN_REJECTED: i32 = 8;
+/// How often any other is: for about three days, hourly after the first hour.
+const ATTEMPTS_WHEN_UNAVAILABLE: i32 = 84;
 const LONGEST_WAIT_MS: i64 = 60 * 60 * 1000;
 
 /// Why Marketplace did not accept a message.
@@ -76,7 +78,12 @@ impl Delivered {
 
 /// How a message that was refused at its `attempts`th delivery ends.
 fn refused(attempts: i32, refusal: Refusal) -> Outcome {
-    if refusal.permanent || attempts >= ATTEMPTS {
+    let most = match refusal.code.split_once(':') {
+        _ if refusal.permanent => 1,
+        Some((_, "listing-rejected")) => ATTEMPTS_WHEN_REJECTED,
+        _ => ATTEMPTS_WHEN_UNAVAILABLE,
+    };
+    if attempts >= most {
         Outcome::Failed(refusal.code)
     } else {
         Outcome::Requeued(refusal.code)

@@ -81,7 +81,14 @@ The set is asked for first and then each card on its list, one after another.
    seconds for, has no English name. Where the answer for the set or the series is lost, the next card
    asks for it again, three cards at most in a turn.
 
-An import that names no set means every set of its series, or of its language. Each turn asks TCGdex
+A set ends as failed when it is not whole, though what it has is recorded, counted as observed and
+grouped for review like the cards of any other set. Its reason says that TCGdex lists fewer cards
+than it says the set has (`cardCount.total`, or `cardCount.official` without that), or none at all,
+and how many cards have no collector number. Such a card, whose `localId` is missing or blank, is left
+out. Each turn asks for it again, so a set of several turns knows of all of them at its end.
+
+An import that names no set means every set of its series, or of its language, but for those that are
+listed without an id. Each turn asks TCGdex
 for that list and takes the first set that has no outcome yet. The list and the set share the 40
 seconds, so a slow list leaves less for the set. A list that cannot be read fails the job, and the
 outcomes it has stay.
@@ -173,7 +180,6 @@ one records nothing twice and writes what is still missing.
   Merge Candidates or names of their own until the set is imported again.
 - An import of every set of a language or a series does not ask what English calls the sets on the
   list. That is asked with the cards of each set.
-- A card of TCGdex that has no `localId` fails the set by its address.
 - A set or card of TCGdex that is not written as one fails the set by its address, and so does one
   that a redirect leads elsewhere. A list of sets that is not written as one fails the job so.
 - TCGdex is asked under the name that the native refresh of provider scopes uses.

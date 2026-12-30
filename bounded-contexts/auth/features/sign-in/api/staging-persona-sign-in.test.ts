@@ -12,15 +12,14 @@ import { createAuthServices, startInteractiveAuth } from "../../../support/runti
 import contextManifest from "../../../context.json" with { type: "json" };
 import type { AuthApiEnv } from "../../../support/api-support/support";
 import { buildAuthApi } from "../../../api";
+import { attemptCountsFake, forgetAttempts } from "../../../support/auth-support/test-support";
+import { countAttempts } from "../read-model/attempt-counts";
 
 const secret = "cs_stg_persona_synthetic_secret";
 const verifier = createHash("sha256").update(secret).digest("hex");
 const origin = "https://marketplace.staging.chasesets.com";
 const adminOrigin = "https://admin.staging.chasesets.com";
 
-const { limiters } = vi.hoisted(() => ({
-  limiters: [] as { surface: string; check: ReturnType<typeof vi.fn>; clear: () => void }[],
-}));
 vi.mock("node:crypto", async (original) => {
   const actual = await original<typeof import("node:crypto")>();
   return { ...actual, timingSafeEqual: vi.fn(actual.timingSafeEqual) };
@@ -29,17 +28,9 @@ vi.mock("@chase-sets/platform-runtime/http", async (original) => {
   const actual = await original<typeof import("@chase-sets/platform-runtime/http")>();
   return { ...actual, resolvePublicRequestOrigin: vi.fn(actual.resolvePublicRequestOrigin) };
 });
-vi.mock("@chase-sets/http/rate-limit", async (original) => {
-  const actual = await original<typeof import("@chase-sets/http/rate-limit")>();
-  return {
-    ...actual,
-    createConfiguredInMemoryRateLimiter: (...args: Parameters<typeof actual.createConfiguredInMemoryRateLimiter>) => {
-      const limiter = actual.createConfiguredInMemoryRateLimiter(...args);
-      const check = vi.fn(limiter.check);
-      limiters.push({ surface: args[0], check, clear: limiter.clear });
-      return { ...limiter, check };
-    },
-  };
+vi.mock("../read-model/attempt-counts", async () => {
+  const { attemptCountsFake } = await import("../../../support/auth-support/test-support");
+  return { ...attemptCountsFake, countAttempts: vi.fn(attemptCountsFake.countAttempts) };
 });
 vi.mock("../../../support/runtime-support/services", async (original) => ({
   ...(await original<typeof import("../../../support/runtime-support/services")>()),
@@ -107,10 +98,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 beforeEach(() => {
-  for (const limiter of limiters) {
-    limiter.clear();
-    limiter.check.mockClear();
-  }
+  forgetAttempts();
+  vi.mocked(countAttempts).mockReset().mockImplementation(attemptCountsFake.countAttempts);
   vi.mocked(timingSafeEqual).mockClear();
   vi.mocked(startInteractiveAuth).mockClear();
 });
@@ -307,11 +296,7 @@ describe("staging persona sign-in", () => {
       const response = await post(input, "card-vault", headers);
       expect(response.status).toBe(403);
       expect(timingSafeEqual).not.toHaveBeenCalled();
-      expect(
-        limiters
-          .filter((limiter) => limiter.surface.startsWith("auth.staging-persona"))
-          .every((limiter) => limiter.check.mock.calls.length === 0),
-      ).toBe(true);
+      expect(countAttempts).not.toHaveBeenCalled();
       noWrites(input);
     },
   );
@@ -356,15 +341,15 @@ describe("staging persona sign-in", () => {
     const response = await post(input);
     expect(response.status).toBe(429);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    const dimensions = limiters.filter((limiter) => limiter.surface.startsWith("auth.staging-persona-sign-in."));
-    expect(dimensions.map((limiter) => limiter.surface).sort()).toEqual([
+    expect(countAttempts).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(countAttempts).mock.lastCall?.[1].map(({ surface }) => surface)).toEqual([
       "auth.staging-persona-sign-in.alias",
       "auth.staging-persona-sign-in.ip",
     ]);
-    for (const limiter of dimensions) {
-      expect(limiter.check).toHaveBeenCalledTimes(4);
-      expect(limiter.check.mock.results.at(-1)?.value).toMatchObject({ count: 4 });
-    }
+    await expect(vi.mocked(countAttempts).mock.results.at(-1)?.value).resolves.toMatchObject([
+      { attempts: 4 },
+      { attempts: 4 },
+    ]);
     noWrites(input);
   });
 
