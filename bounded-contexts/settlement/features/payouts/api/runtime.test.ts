@@ -3117,8 +3117,7 @@ function recordGatewayEffects(effects: string[], gateway: MoneyMovementGateway):
   };
 }
 
-/** What the provider reports beside the status for a payout as 
-elocationPayoutRow has it. */
+/** What the provider reports beside the status for a payout as relocationPayoutRow has it. */
 const reportedForPayout = { amount: "12.21", currencyCode: "usd", payoutId: null } as const;
 
 function relocationPayoutRow(payoutId: string, overrides: Readonly<Record<string, unknown>> = {}) {
@@ -6711,6 +6710,68 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         expect(walletEntries(harness, payoutId)).toEqual(debited);
       },
     );
+
+    describe.each([
+      ["a scheduled run", (harness: Harness) => reconcile(harness)],
+      [
+        "a check of this payout alone",
+        (harness: Harness, payoutId: string) =>
+          harness.payouts.reconcileProviderPayout({ providerPayoutReference: `po_${payoutId}` }, context),
+      ],
+    ] as const)("when %s reads a provider payout already on record", (_caller, check) => {
+      const differences: readonly [string, string, string, string, string][] = [
+        ["payout request names another account", "payout", "providerReference", "acct_other", differentAccounts],
+        ["transfer request names another account", "transfer", "providerReference", "acct_other", differentAccounts],
+        ["transfer request has another amount", "transfer", "amount", "99.00", requestDiffers],
+        ["payout request has another amount", "payout", "amount", "99.00", requestDiffers],
+        ["payout request has another currency", "payout", "currencyCode", "eur", requestDiffers],
+        ["payout request is for another payout", "payout", "payoutId", "pyo_other", requestDiffers],
+      ];
+      const inTransit = (providerStatus: string) =>
+        requested("in transit", {
+          retrieveConnectedAccountPayout: async (input) => ({
+            ...reportedForPayout,
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus,
+            failureCode: null,
+            failureMessage: null,
+          }),
+        });
+
+      it.each(differences)(
+        "returns and credits nothing for a failed one when the %s",
+        async (_case, step, field, value, reason) => {
+          const { harness, payoutId } = await inTransit("failed");
+          setRequested(harness, payoutId, step, field, value);
+
+          await check(harness, payoutId);
+          await check(harness, payoutId);
+
+          const effects = harness.takeEffects(payoutId);
+          expect(providerCalls(effects).map((call) => call.split(" ")[0])).toEqual([
+            "retrieveConnectedAccountPayout",
+            "retrieveConnectedAccountPayout",
+          ]);
+          expect(reviews(effects)).toEqual([reason]);
+          expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+          expect(walletEntries(harness, payoutId)).toEqual(debited);
+        },
+      );
+
+      it.each(differences)(
+        "completes a paid one and still asks for a review when the %s",
+        async (_case, step, field, value, reason) => {
+          const { harness, payoutId } = await inTransit("paid");
+          setRequested(harness, payoutId, step, field, value);
+
+          await check(harness, payoutId);
+
+          expect(reviews(harness.takeEffects(payoutId))).toEqual([reason]);
+          expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.completed");
+          expect(walletEntries(harness, payoutId)).toEqual(debited);
+        },
+      );
+    });
 
     it.each([
       ["names another account than the provider payout's", "acct_test"],

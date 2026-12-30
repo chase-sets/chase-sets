@@ -251,8 +251,16 @@ export function createPayoutReconciliation(
         reason,
       });
     };
-    if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
-      await requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+    // A report is still read and a matching paid one still completes the payout, because it states what happened. A
+    // failed one credits nothing: the money may be somewhere these records do not say.
+    const recordsDiffer =
+      transferAccount && payoutAccount && transferAccount !== payoutAccount
+        ? DIFFERENT_PROVIDER_ACCOUNTS
+        : recordedRequestDiffers(operations, payout)
+          ? RECORDED_REQUEST_DIFFERS
+          : null;
+    if (recordsDiffer) {
+      await requireReview(recordsDiffer);
     }
     const sentFrom = payoutAccount ?? transferAccount;
     const providerReference =
@@ -318,6 +326,9 @@ export function createPayoutReconciliation(
     if (["failed", "canceled", "cancelled"].includes(providerPayout.providerStatus)) {
       if (!reportsThisPayout(providerPayout, payout, params.providerPayoutReference)) {
         await requireReview(PROVIDER_PAYOUT_DIFFERS);
+        return { received: true, ignored: true };
+      }
+      if (recordsDiffer) {
         return { received: true, ignored: true };
       }
       const failedAmounts = payoutAmounts(payout);
