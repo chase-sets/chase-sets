@@ -61,11 +61,9 @@ export const onBoth = (
 
 /** The patches a topic has, which are the same on both sides. */
 export async function patchesOf({ databases }: Bench, context: PlatformApiContextName, topic: string) {
-  const found = await databases
-    .on("typescript", context)
-    .query<{
-      id: string;
-    }>("SELECT outbox_id::text AS id FROM realtime_projection_outbox_topics WHERE topic = $1 ORDER BY outbox_id", [topic]);
+  const found = await databases.on("typescript", context).query<{
+    id: string;
+  }>("SELECT outbox_id::text AS id FROM realtime_projection_outbox_topics WHERE topic = $1 ORDER BY outbox_id", [topic]);
   return found.rows.map((row) => row.id);
 }
 
