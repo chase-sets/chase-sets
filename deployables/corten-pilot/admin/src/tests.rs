@@ -638,6 +638,12 @@ async fn platform(State(calls): State<Calls>, method: Method, uri: Uri, headers:
         if rest == "access-hub/accounts/acc_held" {
             return held_account_hub();
         }
+        if let Some(id) = rest.strip_prefix("access-hub/accounts/acc_staff") {
+            return staff_account_hub(&format!("acc_staff{id}"));
+        }
+        if let Some(rest) = rest.strip_prefix("account-capabilities/") {
+            return account_capabilities(&method, rest, &body);
+        }
         return identity_api(&method, rest, &body);
     }
     if uri.path() == "/api/catalog/alias-review/commands" {
@@ -767,6 +773,55 @@ fn held_account_hub() -> Response {
         "user_total": 2, "membership_total": 2, "invitation_total": null, "pending_invitation_total": null,
         "api_key_total": null, "active_api_key_total": null,
         "withheld": ["member_contacts", "invitations", "api_keys", "former_members"],
+    }))
+    .into_response()
+}
+
+/// An account whose one member is a platform admin.
+fn staff_account_hub(id: &str) -> Response {
+    Json(json!({
+        "account": {
+            "account_id": id, "name": "Platform", "display_name": "Platform", "account_type": "business",
+            "status": "active", "updated_at": "2026-10-01T12:00:00.000Z",
+        },
+        "users": [], "invitations": [], "api_keys": [], "audit_events": [],
+        "memberships": [{
+            "membership_id": "mem_staff", "user_id": "usr_1", "user_primary_email": "own@example.test",
+            "account_id": id, "role_key": "platform-admin", "status": "active",
+        }],
+    }))
+    .into_response()
+}
+
+/// Whether an account may open every support case's photos: `acc_staff_on` may, `acc_held` too though it
+/// has no platform admin, `acc_staff_unlisted` is read by someone the allow-list does not name,
+/// `acc_staff_unread` cannot be read, and `acc_staff_late` is changed by someone who signed in too long
+/// ago. Any other change is refused by the version it names, with a code and no words, as Identity
+/// refuses it.
+fn account_capabilities(method: &Method, rest: &str, body: &str) -> Response {
+    let code = |status, code: &str| (status, Json(json!({ "error": { "code": code } }))).into_response();
+    if *method == Method::POST {
+        let sent: Value = serde_json::from_str(body).unwrap();
+        return match sent["expectedVersion"].as_u64() {
+            _ if sent["accountId"] == "acc_staff_late" => code(StatusCode::FORBIDDEN, "recent_authentication_required"),
+            Some(5) => code(StatusCode::FORBIDDEN, "recent_authentication_required"),
+            Some(6) => code(StatusCode::CONFLICT, "assignment_concurrency_conflict"),
+            Some(7) => code(StatusCode::FORBIDDEN, "administration_authority_required"),
+            Some(8) => code(StatusCode::FORBIDDEN, "target_account_outside_tenant"),
+            _ => Json(json!({ "state": {}, "version": 1, "appended": true })).into_response(),
+        };
+    }
+    let Some(account) = rest.strip_suffix("/support.evidence.any-case") else {
+        return code(StatusCode::BAD_REQUEST, "invalid_assignment_input");
+    };
+    let (status, version) = match account {
+        "acc_staff_on" | "acc_held" => ("granted", 1),
+        "acc_staff_unread" => return code(StatusCode::SERVICE_UNAVAILABLE, "assignment_unavailable"),
+        _ => ("absent", 0),
+    };
+    Json(json!({
+        "accountId": account, "capabilityKey": "support.evidence.any-case", "status": status, "version": version,
+        "canChange": account != "acc_staff_unlisted",
     }))
     .into_response()
 }
@@ -1583,8 +1638,13 @@ async fn operator_pages() {
             "/api/catalog/dimensions/bulk-lifecycle/preview",
             json!({ "action": "deprecate", "selection": { "mode": "ids", "ids": ["dim_seed"] } }),
         ),
-        // The refused publish: this item has no display template, so Catalog changes nothing.
-        ("/api/catalog/items/cat_named_untemplated/publish", json!({})),
+        // The refused publish: this item's blueprint is not active, so Catalog changes nothing.
+        ("/api/catalog/items/cat_named_ready/publish", json!({})),
+        // The refused change of who opens support case photos: this sign-in is too old for it.
+        (
+            "/api/identity/account-capabilities/grant",
+            json!({ "accountId": "acc_staff_late", "capabilityKey": "support.evidence.any-case", "expectedVersion": 0 }),
+        ),
     ];
     only_reads(&exercise_browser("../scripts/smoke-operator-pages.mjs", "pages").await, &opened);
 }
@@ -8124,8 +8184,10 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1", Some("access-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let paths: Vec<String> = pilot.calls_to("/api/identity/").into_iter().map(|c| c.path).collect();
-    assert_eq!(paths, ["/api/identity/access-hub/accounts/acc_1"]);
+    let mut paths: Vec<String> = pilot.calls_to("/api/identity/").into_iter().map(|c| c.path).collect();
+    paths.sort_unstable();
+    let photos = "/api/identity/account-capabilities/acc_1/support.evidence.any-case";
+    assert_eq!(paths, ["/api/identity/access-hub/accounts/acc_1", photos]);
     for words in ["Acme Cards", "Overview", "Team", "API Access", "Audit", "Suspend"] {
         assert!(html.contains(words), "{words}: {html}");
     }
@@ -8386,6 +8448,88 @@ async fn a_platform_admin_turns_an_accounts_shipping_on_with_a_reason() {
     let (status, _, _) = pilot.send(post_as("access-staff", "/access/accounts/acc_1", &format!("{start}x"), false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(pilot.calls_to(CHANGE).len(), writes, "nothing refused here reaches Fulfillment");
+}
+
+/// On an account of platform staff, a platform admin sees whether its people may open every support
+/// case's photos, and changes it when the allow-list names them. A sign-in that is too old is asked
+/// for again, back to the same account.
+#[tokio::test]
+async fn a_listed_platform_admin_lets_an_accounts_staff_open_support_photos() {
+    const TITLE: &str = ">Support case photos</h2>";
+    let pilot = Pilot::new().await;
+    let card = |html: &str| {
+        let card = &html[html.find(TITLE).expect("the photos card")..];
+        card[..card.find("</section>").expect("the card's end")].replace("&#39;", "'")
+    };
+    let page = async |account: &str, who: &str| {
+        let (status, _, html) = pilot.send(get(&format!("/access/accounts/{account}"), Some(who))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        html
+    };
+    let off = card(&page("acc_staff", "access-admin").await);
+    for words in ["Off.", "Let them open photos", r#"value="grant""#, r#"name="evidenceVersion" value="0""#, "last 15 minutes"] {
+        assert!(off.contains(words), "{words}: {off}");
+    }
+    let on = card(&page("acc_staff_on", "access-admin").await);
+    for words in ["On.", "Stop access to photos", r#"value="revoke""#, r#"name="evidenceVersion" value="1""#] {
+        assert!(on.contains(words), "{words}: {on}");
+    }
+    let unlisted = card(&page("acc_staff_unlisted", "access-admin").await);
+    assert!(unlisted.contains("You aren't on the list") && !unlisted.contains("<form"), "{unlisted}");
+    let unread = card(&page("acc_staff_unread", "access-admin").await);
+    assert!(unread.contains("We couldn't read") && !unread.contains("<form"), "{unread}");
+    assert!(!page("acc_1", "access-admin").await.contains(TITLE), "a seller's people could not use it");
+    let held = card(&page("acc_held", "access-admin").await);
+    assert!(held.contains(r#"value="revoke""#), "one that has it can lose it: {held}");
+    assert!(!page("acc_staff", "access-staff").await.contains(TITLE), "it is for platform admins");
+
+    let post = async |who: &str, change: &str, version: &str| {
+        let body = format!("intent=change-evidence-photos&evidenceChange={change}&evidenceVersion={version}");
+        pilot.send(post_as(who, "/access/accounts/acc_staff", &body, false)).await
+    };
+    for (change, version) in [("grant", "0"), ("revoke", "1")] {
+        let (status, headers, _) = post("access-admin", change, version).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], "/access/accounts/acc_staff");
+    }
+    let changes = || {
+        let calls = pilot.calls_to("/api/identity/account-capabilities/");
+        calls.into_iter().filter(|c| c.method == Method::POST).map(|c| (c.path, c.body)).collect::<Vec<_>>()
+    };
+    let sent: Vec<(String, Value)> =
+        changes().into_iter().map(|(path, body)| (path, serde_json::from_str(&body).unwrap())).collect();
+    let body = |version: u64| json!({ "accountId": "acc_staff", "capabilityKey": "support.evidence.any-case", "expectedVersion": version });
+    assert_eq!(
+        sent,
+        [
+            ("/api/identity/account-capabilities/grant".to_owned(), body(0)),
+            ("/api/identity/account-capabilities/revoke".to_owned(), body(1)),
+        ]
+    );
+
+    for (version, status, words) in [
+        ("5", StatusCode::UNPROCESSABLE_ENTITY, "You signed in more than 15 minutes ago"),
+        ("6", StatusCode::CONFLICT, "Access to photos has already been changed."),
+        ("7", StatusCode::UNPROCESSABLE_ENTITY, "You aren't on the list"),
+        ("8", StatusCode::UNPROCESSABLE_ENTITY, "The change was not made."),
+    ] {
+        let (answered, _, html) = post("access-admin", "grant", version).await;
+        let html = html.replace("&#39;", "'");
+        assert_eq!(answered, status, "{version}: {html}");
+        assert!(html.contains(words), "{words}: {html}");
+        let again = html.contains(">Sign in again</a>") && html.contains("returnTo=%2Faccess%2Faccounts%2Facc_staff");
+        assert_eq!(again, version == "5", "{version}: {html}");
+    }
+    let before = changes().len();
+    for (who, change, version, status) in [
+        ("access-staff", "grant", "0", StatusCode::FORBIDDEN),
+        ("access-admin", "assign", "0", StatusCode::BAD_REQUEST),
+        ("access-admin", "grant", "", StatusCode::BAD_REQUEST),
+        ("access-admin", "grant", "-1", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(post(who, change, version).await.0, status, "{who} {change} {version}");
+    }
+    assert_eq!(changes().len(), before, "nothing refused here reaches Identity");
 }
 
 /// An address that names a user or a membership (as an access record's page and the access lists
