@@ -3,7 +3,7 @@
 
 use crate::{
     cases::{self, CONTESTED},
-    list::counted,
+    list::{Row, counted},
 };
 use chase_sets_api_mounts::{
     Answer, Failed, Page, Query,
@@ -143,8 +143,38 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
         Ok(page) => page,
         Err(refusal) => return Ok(refusal),
     };
-    let (now, Asked { only, texts, first }) = (now(), Asked::of(query));
-    let mut binds = vec![Bind::Text(&now)];
+    let now = now();
+    let (rows, total) = page_of(db, Asked::of(query), &now, page).await?;
+    let items = rows.into_iter().map(|mut told| {
+        let deadline = cases::deadline(&told)?;
+        told.insert("operatorPolicy".into(), json!({ "deadlineAt": deadline }));
+        Ok(told)
+    });
+    let items = items.collect::<Result<Vec<_>, Failed>>()?;
+    let count = items.len();
+    Ok(Answer::ok(
+        json!({ "items": items, "total": total, "count": count }),
+    ))
+}
+
+/// The requests that need support now, as the queue shows them first, and how many there are.
+pub async fn waiting(db: &Pool, now: &str, limit: i64) -> Result<(Vec<Row>, i64), Failed> {
+    page_of(
+        db,
+        Asked::of(&Query::default()),
+        now,
+        Page { limit, offset: 0 },
+    )
+    .await
+}
+
+async fn page_of(
+    db: &Pool,
+    Asked { only, texts, first }: Asked,
+    now: &str,
+    page: Page,
+) -> Result<(Vec<Row>, i64), Failed> {
+    let mut binds = vec![Bind::Text(now)];
     binds.extend(texts.iter().map(|text| Bind::Text(text)));
     // Every parameter has its type, also where no condition names the time.
     let only = format!("$1::timestamptz IS NOT NULL{only}");
@@ -165,18 +195,10 @@ pub async fn list(db: &Pool, query: &Query) -> Result<Answer, Failed> {
         place + 1,
         place + 2
     );
-    let at = cases::millis(&now)?;
-    let items = rows::all(db, &items, &binds).await?.into_iter().map(|row| {
-        let mut told = cases::compatible(row, at)?;
-        let deadline = cases::deadline(&told)?;
-        told.insert("operatorPolicy".into(), json!({ "deadlineAt": deadline }));
-        Ok(told)
-    });
-    let items = items.collect::<Result<Vec<_>, Failed>>()?;
-    let count = items.len();
-    Ok(Answer::ok(
-        json!({ "items": items, "total": total, "count": count }),
-    ))
+    let at = cases::millis(now)?;
+    let rows = rows::all(db, &items, &binds).await?.into_iter();
+    let rows = rows.map(|row| cases::compatible(row, at));
+    Ok((rows.collect::<Result<_, Failed>>()?, total))
 }
 
 #[cfg(test)]

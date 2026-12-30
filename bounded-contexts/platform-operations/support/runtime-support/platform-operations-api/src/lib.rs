@@ -13,12 +13,15 @@ mod flows;
 mod incumbent_tests;
 mod list;
 mod moderation;
+mod operators;
+mod participants;
 mod parties;
 mod policies;
 mod queue;
 mod reported;
 mod routes;
 mod saying;
+mod steps;
 
 pub use routes::CONTEXT;
 
