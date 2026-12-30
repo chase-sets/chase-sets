@@ -76,8 +76,8 @@ With a test key no wallet is read or written: its purchases never held anything.
 It differs from the incumbent:
 
 - Purchases are followed one at a time, an order's own and a return label in turn. Those the
-  carrier has to be asked about come last, so one that does not answer keeps no charge or
-  return waiting. The incumbent follows four at once, in the order they were last touched.
+  carrier has to be asked about come last, so one that does not answer keeps none of
+  the others waiting. The incumbent follows four at once, in the order they were last touched.
 - A pass starts no purchase after its first ten seconds, and does not ask for the refund of a
   label it gave back later than that. The label void job asks then.
 - A stored request, confirmation or label that lacks something the incumbent always writes is
