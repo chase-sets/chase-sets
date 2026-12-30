@@ -66,6 +66,7 @@ const REVIEW_QUERIES: &str = include_str!("../../../../reviews/read-model/querie
 const REVIEW_RUNTIME: &str = include_str!("../../../../reviews/api/runtime.ts");
 const REVIEW_DOMAIN: &str = include_str!("../../../../reviews/domain/domain.ts");
 const REVIEW_COMMON: &str = include_str!("../../../../reviews/domain/common.ts");
+const REQUEST_FIELDS: &str = include_str!("../../../../../support/request-support/json-body.ts");
 const REVIEW_SCORING: &str = include_str!("../../../../reviews/domain/review-scoring.ts");
 const REVIEW_FACTS: &str =
     include_str!("../../../../../../../contracts/event-core/review-scoring-facts.ts");
@@ -1028,13 +1029,13 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_ROUTES,
             "app.post(\"/\", async (c) => {",
             "\n  });\n",
-            0x4026_cda6_c507_a805,
+            0x58eb_0d0d_aa0f_bbf4,
         ),
         (
             REVIEW_ROUTES,
             "app.post(\"/:id/update\", async (c) => {",
             "\n  });\n",
-            0x4bf1_577d_5deb_5d37,
+            0x98f6_d928_6678_933c,
         ),
         (
             REVIEW_ROUTES,
@@ -1046,13 +1047,13 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_ROUTES,
             "app.post(\"/:id/reply\", async (c) => {",
             "\n  });\n",
-            0x94e8_b805_7f2b_44c6,
+            0xc3d0_d351_6dfe_8474,
         ),
         (
             REVIEW_RUNTIME,
             "function inferAuthorRoleFromEligibility(",
             "\nexport function createReviewRuntime(",
-            0x1ac5_b19c_5226_4a47,
+            0xf95c_2836_65c5_15c4,
         ),
         (
             REVIEW_RUNTIME,
@@ -1070,7 +1071,7 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_RUNTIME,
             "    async submitReview(",
             "\n    },\n",
-            0x5141_0e76_7651_16ec,
+            0x9209_1e72_58a8_0910,
         ),
         (
             REVIEW_RUNTIME,
@@ -1088,7 +1089,7 @@ fn the_typescript_is_the_one_this_follows() {
             REVIEW_RUNTIME,
             "    async submitReviewReply(",
             "\n    },\n",
-            0xb16d_7353_126e_c137,
+            0xdc81_762b_a698_dd50,
         ),
         (
             REVIEW_QUERIES,
@@ -1137,6 +1138,18 @@ fn the_typescript_is_the_one_this_follows() {
             "export function normalizeRequiredText(",
             "\n}\n",
             0xc8e1_5324_fcd5_003d,
+        ),
+        (
+            REVIEW_COMMON,
+            "export function normalizeId(",
+            "\n}\n",
+            0x1b3d_74e4_4c81_0cf7,
+        ),
+        (
+            REQUEST_FIELDS,
+            "export async function readJsonFields(",
+            "",
+            0xbc96_978b_4677_9238,
         ),
         (
             REVIEW_COMMON,
@@ -1232,13 +1245,13 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_ROUTES,
             "app.post(\"/reviews/:id/report\", async (c) => {",
             "\n  });\n",
-            0x21b9_6c7f_abd0_865a,
+            0xc1d4_7014_06c3_edac,
         ),
         (
             REPORTS,
             "export function reportValidationError(",
             "\nexport function createMarketplaceReportRuntime(",
-            0xd689_4ed1_3f8e_477b,
+            0xdbc6_d5b2_fd74_0f9a,
         ),
         (
             REPORTS,

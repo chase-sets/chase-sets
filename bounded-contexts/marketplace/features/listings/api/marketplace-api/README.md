@@ -210,9 +210,9 @@ The host reads `DATABASE_URL_MARKETPLACE`, besides what every context needs. For
     API's.
 11. The version of the consent text a buyer can agree to is read from its events. It is null unless the
     one published text is in force. A history that cannot be read is 500, and never no version.
-12. A change is refused with the status, code and words of the TypeScript route. Where those are a library's,
-    of a body that is no JSON or is `null` and of an order no order is named like, it is 400
-    `validation_failed` in words of our own. The details of a report are too long above 1000 UTF-16 units.
+12. A change is refused with the status, code and words of the TypeScript route. A body that cannot be read or
+    is no object names no fields. An id nothing can be stored under is 400 `validation_failed`, and so is a
+    report whose details have more than 1000 UTF-16 units.
 13. A database that fails while a change is made is 500, also while an attempt or a report is read, and says
     no more than that. So is an event no command writes. What an attempt or a report stored of itself and
     cannot be read is `history_incomplete`. A change of a review that another writer came before is 409

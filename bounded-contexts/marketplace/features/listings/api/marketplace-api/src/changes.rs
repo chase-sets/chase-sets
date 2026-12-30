@@ -112,15 +112,10 @@ pub fn event(kind: &'static str, payload: Value) -> NewEvent {
     }
 }
 
-/// What a body says. None where it is no JSON.
-pub async fn sent(body: Body) -> Result<Option<Value>, Answer> {
-    Ok(coerce::parse(&body.read().await?))
-}
-
-/// A body whose fields can be asked for. One that is no object has none, and `null` cannot be asked.
-pub fn asked(body: Option<Value>) -> Result<Value, Stop> {
-    let body = body.filter(|body| !body.is_null());
-    body.ok_or(Stop::Refused(UNREADABLE))
+/// `readJsonFields`: the object a body has. What cannot be read, or is no object, names no fields.
+pub async fn fields(body: Body) -> Result<Value, Answer> {
+    let body = coerce::parse(&body.read().await?);
+    Ok(body.filter(Value::is_object).unwrap_or_else(|| json!({})))
 }
 
 /// `typeof value === "string" ? value : null`
