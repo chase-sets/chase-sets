@@ -580,7 +580,7 @@ async function seedDocumentStream(eventStore: EventStore, documentId: string, re
 /** Brings the read model up to the event store. */
 async function projectAll(eventStore: EventStore, db: ReturnType<typeof createFakePolicyDb>["db"]) {
   const handlers = buildPolicyDocumentProjectionHandlers(db);
-  for (const event of await eventStore.readAll({ limit: 1_000 }))
+  for (const event of await eventStore.readAll({ limit: 500 }))
     await handlers[event.eventType]?.(toTransportEvent(event));
 }
 

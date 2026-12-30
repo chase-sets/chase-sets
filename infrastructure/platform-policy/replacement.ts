@@ -148,7 +148,7 @@ export async function replacePolicyDocument<Value>(
  * Revises a document that is in force afterwards, in one append with the proof that no other document of the policy
  * was put in force meanwhile: every other document is still at the version the projection showed, and the id the next
  * new document would take is still free. The document itself must be shown too, because a change that cannot see it
- * cannot prove that it stayed as it was.
+ * cannot prove that it stayed as it was, unless it is the one that took that id.
  *
  * With `expectedVersion`, a document that moved past it rejects with the event store's own conflict.
  */
@@ -176,12 +176,15 @@ export async function revisePolicyDocumentInForce<Value>(
   const current = await deps.loadDocument(policyDocumentStreamId(documentId));
   const events = decidePolicyDocument(current.state, command);
   const version = expectedVersion ?? current.version;
-  if (others.length === policy.documents.length) throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
+  const tookNextId = documentId === policy.nextDocumentId;
+  if (!tookNextId && others.length === policy.documents.length) {
+    throw new PlatformPolicyDomainError(POLICY_CHANGED_MESSAGE);
+  }
 
   try {
     await appendTogether(deps, [
       streamInput(deps, context, documentId, version, events),
-      streamInput(deps, context, policy.nextDocumentId, "no_stream", []),
+      ...(tookNextId ? [] : [streamInput(deps, context, policy.nextDocumentId, "no_stream", [])]),
       ...others.map((document) => streamInput(deps, context, document.documentId, document.streamVersion, [])),
     ]);
   } catch (error) {
