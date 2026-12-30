@@ -5,6 +5,8 @@ const BATCH: &str = include_str!("../../../../domain/batch.ts");
 const RUNS: &str = include_str!(
     "../../../../../source-observations/api/source-observation-catalog-sync-run-runtime.ts"
 );
+const FAILURES: &str =
+    include_str!("../../../../../source-observations/domain/extension-request-failures.ts");
 #[cfg(feature = "native-postgres")]
 const CONTRACTS: &str =
     include_str!("../../../../../source-observations/api/source-observation-runtime-contracts.ts");
@@ -24,6 +26,24 @@ fn the_rules_are_the_incumbent_text() {
             "  async function processClaim(",
             "\n  }\n",
             0x331f_bdf4_6541_20c1,
+        ),
+        (
+            WORKER,
+            "function scopeSyncRunFailureDiagnostic(",
+            "\n}\n",
+            0xb095_a5d7_343f_b882,
+        ),
+        (
+            WORKER,
+            "function knownHttpStatusDiagnostic(",
+            "\n}\n",
+            0x1248_3474_6d5a_8fef,
+        ),
+        (
+            FAILURES,
+            "export const extensionRequestFailures = [",
+            "\n] as const",
+            0x74b3_93f8_a5be_c68b,
         ),
         (
             STORE,

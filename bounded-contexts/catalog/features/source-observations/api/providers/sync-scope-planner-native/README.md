@@ -7,7 +7,7 @@ The result is the participation preview as a Catalog sync run keeps it: units wi
 A plan ends in one of three ways:
 
 1. With a plan, which may say that the scope is blocked.
-2. Refused, with the text for the operator, when the scope names no game or no record.
+2. Refused, with the text for the operator, when the scope names no game or no record, or cannot be read.
 3. `Asks`, with the unit, when a unit that would take part belongs to Scrydex. Its plan starts with the provider's own answer on the credits that are left, so the caller has to get that first. No caller does yet.
 
 Provider rollout controls, credentials and transport diagnostics are not part of this plan. Its evidence of them is empty, as in every plan that is made without them.
