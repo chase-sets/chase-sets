@@ -707,10 +707,12 @@ mod tests {
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
                 // Nobody has said anything yet.
-                CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
-                SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
-                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM | READINESS
-                | PREVIEW | STANDARD => {
+                GATE | GATE_ONE | CAPACITY | UNLISTED if rule.method == Method::GET => {
+                    assert!(told.is_err())
+                }
+                GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
+                | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
+                | READINESS | PREVIEW | STANDARD => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

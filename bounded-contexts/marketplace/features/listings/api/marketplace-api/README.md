@@ -291,10 +291,9 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
     A claim by an id nothing can be stored under is 400 `listing_request_id_invalid`.
 22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
-    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for such
-    a price. An item
-    no item is named like is 400 `listing_request_id_invalid`, and one the account does not have 400
-    `inventory_item_not_found`.
+    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for
+    such a price. An item no item is named like is 400 `listing_request_id_invalid`, and one the account does
+    not have 400 `inventory_item_not_found`.
 
 ## Proof
 
