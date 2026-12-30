@@ -13,16 +13,28 @@ import {
 } from "./catalog-fixtures";
 import { readable, type Answers } from "./compare";
 import { sides, type Side } from "./databases";
+import type { Woken } from "./woken";
 
 const admin = "platform admin";
 const jobOf = (answers: Answers, side: Side) => answers[side].json<{ jobId: string }>().jobId;
 const allOf = (ids: Readonly<Record<string, string>>) => Object.values(ids);
 
 /** A change of many records that an operator confirmed is a job, which each side stores and tells of alike. */
-export async function confirmed(bench: Bench) {
+export const confirmed = (woken: Woken) => async (bench: Bench) => {
+  const { compare } = bench;
+  const { typescript, native } = await woken(bench, () => confirming(bench));
+  compare.note("what is told of jobs", typescript.length > 100 ? null : `is told ${typescript.length} times`);
+  compare.note(
+    "what is told of jobs",
+    typescript.length === native.length ? null : `${typescript.length} and ${native.length} times`,
+  );
+  for (const [n, text] of typescript.entries())
+    compare.note(`what is told of job ${n}`, compare.twins.difference(readable(text), readable(native[n] ?? "")));
+};
+
+async function confirming(bench: Bench) {
   const { compare, at, databases } = bench;
   const change = changing(bench);
-  const heard = await listeners(bench);
   let queued: Answers | undefined;
   // Records with one name are listed in no order that holds, on either side.
   for (const [table, name, key] of [
@@ -153,38 +165,4 @@ export async function confirmed(bench: Bench) {
     const sql = `SELECT to_jsonb(row)::text AS row FROM catalog_authoring_bulk_${table} row ORDER BY ${order}`;
     compare.note(name, (await compare.rows(name, of, sql)) > 0 ? null : "are none");
   }
-  await heard((typescript, native) => {
-    compare.note("what is told of jobs", typescript.length > 100 ? null : `is told ${typescript.length} times`);
-    compare.note(
-      "what is told of jobs",
-      typescript.length === native.length ? null : `${typescript.length} and ${native.length} times`,
-    );
-    for (const [n, text] of typescript.entries())
-      compare.note(`what is told of job ${n}`, compare.twins.difference(readable(text), readable(native[n] ?? "")));
-  });
-}
-
-type Listener = Readonly<{
-  query: (sql: string) => Promise<unknown>;
-  on: (event: "notification", listener: (told: Readonly<{ payload?: string }>) => void) => unknown;
-  release: () => void;
-}>;
-
-/** Hears what either side tells those who wait for a job. */
-async function listeners({ databases }: Bench) {
-  const heard = await Promise.all(
-    sides.map(async (side) => {
-      const client = (await databases.on(side, "catalog").connect()) as unknown as Listener;
-      const told: string[] = [];
-      client.on("notification", ({ payload }) => told.push(payload ?? ""));
-      await client.query("LISTEN durable_job_events");
-      return { client, told };
-    }),
-  );
-  return async (look: (typescript: readonly string[], native: readonly string[]) => void) => {
-    // An answer comes after everything that was told before it.
-    for (const { client } of heard) await client.query("UNLISTEN *");
-    look(heard[0]!.told, heard[1]!.told);
-    for (const { client } of heard) client.release();
-  };
 }

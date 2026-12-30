@@ -1,4 +1,5 @@
 import { describeParity } from "./native-parity/spec";
+import { woken } from "./native-parity/woken";
 
 const reads = () => import("./native-parity/catalog-reads");
 const changes = () => import("./native-parity/catalog-changes");
@@ -15,6 +16,8 @@ const confirm = () => import("./native-parity/catalog-confirm");
 const observations = () => import("./native-parity/catalog-observations");
 const reviewing = () => import("./native-parity/catalog-reviewing");
 const profiles = () => import("./native-parity/catalog-profiles");
+
+const heard = woken("catalog", (client) => client.query("LISTEN durable_job_events"));
 
 describeParity(
   "the native host answers for the Catalog",
@@ -62,7 +65,7 @@ describeParity(
     "an acceptance that is overtaken": async () => (await acceptance()).overtaken,
     "changes of many that are under way": async () => (await queues()).jobs,
     "a change of many as it goes on": async () => (await queues()).streams,
-    "changes of many that are confirmed": async () => (await confirm()).confirmed,
+    "changes of many that are confirmed": async () => (await confirm()).confirmed(heard),
     "what providers said": async () => (await observations()).seen,
     "what sayings were joined to": async () => (await observations()).joined,
     "decisions about many sayings": async () => (await observations()).decisions,
