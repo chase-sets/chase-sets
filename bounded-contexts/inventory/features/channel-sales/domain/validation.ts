@@ -27,6 +27,7 @@ const COMMAND_KEYS = [
   "currencyCode",
   "soldAt",
   "connectionAuditReference",
+  "listingId",
 ] as const;
 const KEY_KEYS = ["version", "providerKey", "sellerEnvironmentLineage", "orderLineIdentity"] as const;
 const EVENT_KEYS = [
@@ -79,6 +80,7 @@ export type NormalizedExternalChannelSaleCommand = Readonly<{
   currencyCode?: string;
   soldAt?: string;
   connectionAuditReference?: string;
+  listingId?: string;
 }>;
 
 export function normalizeExternalChannelSaleCommand(
@@ -143,6 +145,7 @@ export function normalizeExternalChannelSaleCommand(
   const connectionAuditReference = Object.hasOwn(command, "connectionAuditReference")
     ? requireReference(command.connectionAuditReference, "connectionAuditReference")
     : undefined;
+  const listingId = Object.hasOwn(command, "listingId") ? requireReference(command.listingId, "listingId") : undefined;
 
   return {
     accountId,
@@ -156,6 +159,7 @@ export function normalizeExternalChannelSaleCommand(
     ...(shippingCollectedAmount !== undefined ? { shippingCollectedAmount } : {}),
     ...(channelFeeAmount !== undefined ? { channelFeeAmount } : {}),
     ...(connectionAuditReference !== undefined ? { connectionAuditReference } : {}),
+    ...(listingId !== undefined ? { listingId } : {}),
   };
 }
 

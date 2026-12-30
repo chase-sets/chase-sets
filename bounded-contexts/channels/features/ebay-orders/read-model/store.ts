@@ -337,6 +337,7 @@ export type EbayOrderSale = Readonly<{
   unitPriceAmount: string;
   soldAt: string;
   inventoryItemId: string | null;
+  listingId: string | null;
 }>;
 
 /**
@@ -349,7 +350,8 @@ export async function readUnrecordedEbaySales(
 ): Promise<readonly EbayOrderSale[]> {
   const { rows } = await db.query<Omit<EbayOrderSale, "soldAt"> & { soldAt: Date }>(
     `SELECT line.order_id AS "orderId",line.line_item_id AS "lineItemId",line.state,line.detail,line.quantity,
-       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId"
+       line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId",
+       link.listing_id AS "listingId"
      FROM channels_ebay_order_lines line LEFT JOIN channels_ebay_sale_links link ON link.connection_id=line.connection_id
        AND link.external_listing_id=line.external_listing_id AND link.variation=line.variation
      LEFT JOIN channel_connections connection ON connection.connection_id=line.connection_id

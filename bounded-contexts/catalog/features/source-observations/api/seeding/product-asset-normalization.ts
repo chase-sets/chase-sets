@@ -335,6 +335,9 @@ export function selectApprovedLorcanaImageEvidence(
   };
 }
 
+/** For the whole picture: its redirects and its body too. */
+const LORCANA_PICTURE_TIMEOUT_MS = 15_000;
+
 export async function normalizeLorcanaImageAsset(
   input: NormalizeLorcanaImageAssetInput,
 ): Promise<ProductAssetSet | null> {
@@ -362,11 +365,12 @@ export async function normalizeLorcanaImageAsset(
     return null;
   }
 
+  const signal = AbortSignal.timeout(LORCANA_PICTURE_TIMEOUT_MS);
   const response = await fetchKnownPicture({
     provider: "catalog-mirror",
     providerKey: evidence.providerKey,
     url: sourceUrl,
-    fetcher: input.fetcher,
+    fetcher: (address, init) => input.fetcher(address, { ...init, signal }),
   });
   if (!response.ok) {
     throw new Error(`Lorcana image asset request failed with ${response.status} for ${sourceUrl}.`);
