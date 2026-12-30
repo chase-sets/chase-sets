@@ -444,11 +444,9 @@ export async function batchRaces(bench: Bench) {
           ids.map(() => outcome),
         );
       }
-      const { rows } = await databases
-        .on("native", context)
-        .query<{
-          count: string;
-        }>(`SELECT count(*) FROM event_store_events WHERE stream_id = ANY($1)`, [ids.map((id) => `marketplace.listing-${id}`)]);
+      const { rows } = await databases.on("native", context).query<{
+        count: string;
+      }>(`SELECT count(*) FROM event_store_events WHERE stream_id = ANY($1)`, [ids.map((id) => `marketplace.listing-${id}`)]);
       // Each was made and put on sale before.
       compare.note(`${name} many times`, rows[0]!.count === `${3 * ids.length}` ? null : `${rows[0]!.count} events`);
     }
