@@ -19,7 +19,7 @@ use http::StatusCode;
 use serde_json::{Value, json};
 
 /// What the streams of these documents, and the events in them, are named after in every context.
-const SOURCE: &str = "platform-policy";
+pub const SOURCE: &str = "platform-policy";
 const CREATED: &str = "platform-policy.document.created";
 const REVISED: &str = "platform-policy.document.revised";
 /// More events than one stream here will ever have.
@@ -95,7 +95,7 @@ impl From<DbError> for Stop {
 }
 
 /// Whether the database refused a value, and not the statement or the caller.
-fn is_of_a_value(error: &StoreError) -> bool {
+pub fn is_of_a_value(error: &StoreError) -> bool {
     matches!(error, StoreError::Db(DbError::Refused(code)) if code.starts_with("22"))
 }
 
@@ -316,6 +316,9 @@ pub struct Definition {
     pub key: &'static str,
     /// What its values look like.
     pub schema: &'static str,
+    /// What a read after a change is told to wait for: `commitSourceContextName`, or [`SOURCE`] of a context that
+    /// names none, which no subscription is called.
+    pub source: &'static str,
 }
 
 /// `createPolicyDocument`, and `revisePolicyDocument` of the document that has `id`. The value has to be
@@ -343,6 +346,7 @@ pub async fn change(
                 context,
                 key,
                 schema,
+                ..
             } = policy;
             (Document::new(made.clone(), key, context, schema), 0)
         }
@@ -355,7 +359,7 @@ pub async fn change(
     };
     let event = maker.document(&document, change);
     maker
-        .append(db, SOURCE, &[(&stream, version, event)])
+        .append(db, policy.source, &[(&stream, version, event)])
         .await?;
     let status = if id.is_some() {
         StatusCode::OK
@@ -444,6 +448,7 @@ mod tests {
             context: "a",
             key,
             schema: "{ }",
+            source: SOURCE,
         };
         let document = Document::held("pol_1", "a.b".into());
         assert_eq!(of_policy(&document, policy("a.b")), Ok(()));

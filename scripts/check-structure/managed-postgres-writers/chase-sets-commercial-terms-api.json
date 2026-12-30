@@ -12,13 +12,13 @@
     "src/agreements.rs": "fe5f7df9fcbafb6c2db7b9fef0d4d473f6da4f8018ead46aa45bcdc4101577e7",
     "src/body.rs": "c4ff2676f3bb9560b15aaa4c4178ed8b156971f400b03e80156a4dfdbfe32cb4",
     "src/changes.rs": "e62b7d88867cf814dae949d3e019e2cabee055fbc7e2360c818f4d331850c0cb",
-    "src/fee_changes.rs": "091f6c843fd84f036e4851223bafc4a0458ccf8c6f353de163bcf2628eb4f900",
+    "src/fee_changes.rs": "f3906d5bc4b1dd635f64f92c86e2cb7c34f367562ee60cce49d17596e97386d9",
     "src/fees.rs": "b8e428db09ce301c5a5ac991463d21137d1e4c8d5450d94fdea11607251a39d9",
     "src/home.rs": "14d3cc66cb441b2979e45f4908aa4856e2684a2f3c7b7e11a8b7190bc3872b05",
     "src/incumbent_tests.rs": "5f65c658e75a3f69b7e767ac642c0c291e725b429907f9997c6831214c947e8b",
     "src/lib.rs": "52ec966ef11df8fb13098dfee26cbbf1911382274c38cd03e34f313da838a85d",
     "src/preview.rs": "c656fe600f21537df6c834fc327c9806e831f00fca19518e1f25bd6d5c5ca1e9",
-    "src/routes.rs": "90a7e138c49cbdec4ab378684f5e783d5dd0ffc020ebd9451b4393b0e880c146",
+    "src/routes.rs": "575bebdf4c49ac05f675e58776cb531c3bf7f95790f8db1f616ad36cbce1b461",
     "src/schedules.rs": "b12f2f72d125d2ef0182510669c744fbcc890f73789970341fc2e0b364b13fa5",
     "src/terms.rs": "4bb569510796bfdf6261710f70d35ab5847d197a591102833a6d09d23300a05a"
   }

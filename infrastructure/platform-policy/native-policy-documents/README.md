@@ -18,7 +18,8 @@ A context brings:
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.
 3. The event is stored after the version that was read. When another writer was first, the change is refused.
-4. The next read is told which event to wait for, under `platform-policy`.
+4. The next read is told which event to wait for, under the `source` of the context's `Definition`. It has to be
+   the one the context's TypeScript names, which is `platform-policy` where that names none.
 
 `set` is `change` for a route that takes the status and the times as they are given, with the words of
 `platform-policy` for a time that is none.

@@ -51,7 +51,10 @@ macro_rules! job {
     };
 }
 
+mod adjusting;
+mod adjustment;
 mod adjustments;
+mod asking;
 mod collections;
 mod holds;
 #[cfg(test)]
@@ -67,7 +70,9 @@ mod prepaid;
 mod readiness;
 mod reconciliation;
 mod routes;
+mod rules;
 mod seller;
+mod signals;
 mod status;
 mod wallet;
 
@@ -123,6 +128,11 @@ fn cents(text: &str, field: &str, may_be_zero: bool) -> Result<i64, String> {
         Some(0) if !may_be_zero => Err(format!("{field} must be greater than zero.")),
         Some(cents) => Ok(cents),
     }
+}
+
+/// How a change that cannot be made is refused.
+fn conflict(message: &str) -> Stop {
+    Stop::Refused(Answer::error(StatusCode::CONFLICT, "conflict", message))
 }
 
 /// The one JSON column of every row.

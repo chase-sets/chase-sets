@@ -15,6 +15,7 @@ use serde_json::Value;
 const API: &str = include_str!("../../../../api.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
 const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
+const SERVICES: &str = include_str!("../../services.ts");
 const ERRORS: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/error-handler.ts");
 macro_rules! words {
@@ -1201,10 +1202,14 @@ fn a_policy_is_declared_the_same_way() {
             context,
             key,
             schema,
+            source,
         } = policy.definition();
         for told in [key, context, schema] {
             assert!(declared.contains(&format!("\"{told}\",")), "{told}");
         }
+        // It names no source for the next read, so that is told the name of the streams.
+        assert!(SERVICES.contains("= createPolicyRuntime({ eventStore, db });"));
+        assert_eq!(source, chase_sets_policy_documents::SOURCE);
     }
 }
 

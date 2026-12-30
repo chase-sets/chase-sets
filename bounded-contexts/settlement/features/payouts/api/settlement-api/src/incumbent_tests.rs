@@ -3,9 +3,11 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, adjustments, operations, payouts,
+    CONTEXT, adjusting, adjustments, operations, payouts,
     policies::{self, Policy},
-    prepaid, wallet,
+    prepaid,
+    rules::Rules,
+    wallet,
 };
 use chase_sets_api_mounts::{Refusals, Waits};
 use chase_sets_policy_documents::{Definition, reads::Policy as _};
@@ -26,6 +28,18 @@ const HOLD: &str = include_str!("../../../../wallets/domain/payout-review-hold.t
 const HOLD_FACTS: &str =
     include_str!("../../../../../../../contracts/event-core/payout-review-hold-facts.ts");
 const ADJUSTMENT_ROUTES: &str = include_str!("../../../../wallets/api/wallet-adjustment-route.ts");
+const ADJUSTMENT_RUNTIME: &str =
+    include_str!("../../../../wallets/api/wallet-adjustment-runtime.ts");
+const ADJUSTMENT_COMMIT: &str =
+    include_str!("../../../../wallets/api/wallet-adjustment-request-commit.ts");
+const ADJUSTMENT_PREVIEW: &str =
+    include_str!("../../../../wallets/api/wallet-adjustment-preview.ts");
+const ADJUSTMENT: &str = include_str!("../../../../wallets/domain/wallet-adjustment.ts");
+const ADJUSTMENT_CONTROLS: &str =
+    include_str!("../../../../wallets/domain/wallet-adjustment-controls-policy.ts");
+const ADJUSTMENT_LIMITS: &str =
+    include_str!("../../../../wallets/domain/wallet-adjustment-limits-policy.ts");
+
 const CREDIT_ROUTES: &str = include_str!("../../../../wallets/api/staging-proof-credit-runtime.ts");
 const CLEARANCE_ROUTES: &str = include_str!("../../../../wallets/api/clearance-policy-route.ts");
 const WALLET_QUERIES: &str = include_str!("../../../../wallets/read-model/queries.ts");
@@ -175,6 +189,114 @@ fn the_typescript_is_the_one_this_follows() {
             0x8e19_eb5d_93d4_a120,
         ),
         (
+            ADJUSTMENT_ROUTES,
+            "const MAX_ADJUSTMENT_AMOUNT",
+            "\nconst MAX_PAGE_LIMIT",
+            0x8054_1efa_1013_ce95,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function stepUpRequiredResponse(",
+            "\nfunction parseAccountId(",
+            0xffbd_88a8_49d5_749e,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "/** An approver is the person signed in",
+            "\nfunction parseStatusFilter(",
+            0xb141_9419_9980_03f4,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "function parseOptionalString(",
+            "\nfunction handleWriteError(",
+            0x1f64_e9d4_6b9d_6d9f,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "  if (error instanceof StaleWalletBalanceError",
+            "\n}\n",
+            0x20dd_d50b_937f_72b2,
+        ),
+        (
+            ADJUSTMENT_ROUTES,
+            "app.post(\"/wallet-adjustments/preview\"",
+            "\n  return app;",
+            0x6964_0c7f_a63a_315c,
+        ),
+        (
+            ADJUSTMENT_RUNTIME,
+            "const MAX_CONCURRENCY_RETRIES",
+            "\nexport type WalletAdjustmentSnapshot ",
+            0xaaf9_5130_5d96_b465,
+        ),
+        (
+            ADJUSTMENT_RUNTIME,
+            "function snapshotFromState(",
+            "\n  return {\n    deriveAdjustmentId:",
+            0x2ec8_a05c_fd0c_e9a3,
+        ),
+        (
+            ADJUSTMENT_COMMIT,
+            "const LOCK_SQL",
+            "",
+            0x1a3d_8889_0bd2_99f1,
+        ),
+        (
+            ADJUSTMENT_PREVIEW,
+            "export function computeWalletBalanceRevision(",
+            "\n}\n",
+            0x2107_ac48_cbfd_15b9,
+        ),
+        (
+            ADJUSTMENT_PREVIEW,
+            "export function buildWalletAdjustmentPreview(",
+            "\n}\n",
+            0x05c1_1e04_c868_75f0,
+        ),
+        (
+            ADJUSTMENT,
+            "export const WALLET_ADJUSTMENT_REASON_CODES",
+            "\n] as const",
+            0x2c43_130e_a418_c7e6,
+        ),
+        (
+            ADJUSTMENT,
+            "export const WALLET_ADJUSTMENT_CONTROLS_DEFAULT:",
+            "\n}\n",
+            0xed1b_ea72_9b17_ae75,
+        ),
+        (
+            ADJUSTMENT,
+            "export const initialWalletAdjustmentState:",
+            "\n};\n",
+            0xab78_08e3_1209_28b3,
+        ),
+        (
+            ADJUSTMENT,
+            "function isHighValue(",
+            "",
+            0x9786_6a23_2c28_682b,
+        ),
+        (
+            ADJUSTMENT_CONTROLS,
+            "export function decodeWalletAdjustmentControlsPolicyValue(",
+            "",
+            0xffa8_9177_eefc_38fc,
+        ),
+        (
+            ADJUSTMENT_LIMITS,
+            "export const WALLET_ADJUSTMENT_LIMITS_DEFAULT:",
+            "",
+            0x778e_ad33_c84f_32c6,
+        ),
+        (
+            WALLET_RUNTIME,
+            "    async planAdjustmentEntry({",
+            "\n    },\n",
+            0x68a3_ce15_f354_53ee,
+        ),
+        (
             WALLET_QUERIES,
             "export function accountLedgerEntry(",
             "\n}\n",
@@ -298,7 +420,7 @@ fn the_typescript_is_the_one_this_follows() {
             SERVICES,
             "  const policies = guardStagingProofPolicy(",
             "\n",
-            0x9b5b_9b4a_3c06_c4c7,
+            0x104f_fa79_f16a_9581,
         ),
         (
             WALLET_QUERIES,
@@ -708,6 +830,18 @@ fn the_typescript_is_the_one_this_follows() {
     assert!(changed.is_empty(), "{changed:#?}");
 }
 
+/// What is used of the limits is asked for in the same words, behind the same locks.
+#[test]
+fn a_request_is_counted_the_same_way() {
+    let commit = ADJUSTMENT_COMMIT.replace('\r', "");
+    assert!(commit.contains(&format!("const ACTIVITY_SQL = `{}`;", adjusting::ACTIVITY)));
+    assert!(commit.contains(&format!("const LOCK_SQL = \"{}\";", adjusting::LOCK)));
+    for (of, id) in [("account", "targetAccountId"), ("operator", "requestedBy")] {
+        let lock = format!("[`{}${{{id}}}`]", adjusting::lock(of, ""));
+        assert!(commit.contains(&lock), "{lock}");
+    }
+}
+
 const BASE: &str = "/api/settlement";
 
 /// The function `api.ts` calls for the routes of each feature, and the file that has it.
@@ -723,7 +857,7 @@ const FEATURES: [(&str, &str); 8] = [
 ];
 
 /// The routes that stay with the TypeScript API. README.md says why.
-const LEFT: [&str; 21] = [
+const LEFT: [&str; 16] = [
     "GET /money-health",
     "GET /payouts/platform-balance-forecast",
     "GET /payouts/reconciliation/jobs/{jobId}/events",
@@ -736,11 +870,6 @@ const LEFT: [&str; 21] = [
     "POST /payout-setup/refresh",
     "POST /payouts",
     "POST /payouts/preview",
-    "POST /wallet-adjustments",
-    "POST /wallet-adjustments/preview",
-    "POST /wallet-adjustments/{adjustmentId}/approve",
-    "POST /wallet-adjustments/{adjustmentId}/reject",
-    "POST /wallet-adjustments/{adjustmentId}/reverse",
     "POST /wallet/prepaid/funding-refund-attention/{fundingId}/{index}/acknowledge",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/recheck",
     "POST /wallet/prepaid/funding-refunds/{fundingId}/{refundId}/settle-outside-refund",
@@ -826,14 +955,24 @@ fn a_route_left_to_typescript_is_not_answered_by_another_rule() {
 fn a_policy_is_declared_the_same_way() {
     for (policy, source, name) in [
         (
-            Policy::Clearance,
+            Policy::Clearance.definition(),
             CLEARANCE_POLICY,
             "settlementClearancePolicy",
         ),
         (
-            Policy::Bounds,
+            Policy::Bounds.definition(),
             PAYOUT_POLICY,
             "settlementPayoutBoundsPolicy",
+        ),
+        (
+            Rules::Controls.definition(),
+            ADJUSTMENT_CONTROLS,
+            "walletAdjustmentControlsPolicy",
+        ),
+        (
+            Rules::Limits.definition(),
+            ADJUSTMENT_LIMITS,
+            "walletAdjustmentLimitsPolicy",
         ),
     ] {
         let declared = part(source, &format!("export const {name}:"), "\n});\n");
@@ -841,10 +980,15 @@ fn a_policy_is_declared_the_same_way() {
             context,
             key,
             schema,
-        } = policy.definition();
+            source,
+        } = policy;
         for told in [key, context, schema] {
             assert!(declared.contains(&format!("\"{told}\",")), "{told}");
         }
+        let named = format!(
+            "createPolicyRuntime({{ eventStore, db, commitSourceContextName: \"{source}\" }})"
+        );
+        assert!(SERVICES.contains(&named), "{named}");
     }
     let proof = format!(
         "export const STAGING_PROOF_DOCUMENT = \"{}\";",
@@ -1010,6 +1154,11 @@ fn a_caller_reads_the_same_words() {
     ] {
         said(key, told);
     }
+    let step_up = format!(
+        "\"settlement.features.wallets.api.wallet-adjustment-route.step.up.required\":\n    \"{}\",\n",
+        adjusting::STEP_UP
+    );
+    assert!(WORDS.replace('\r', "").contains(&step_up));
     for (code, message) in payouts::REASONS {
         let line = format!("\"{code}\": \"{message}\",\n");
         assert_eq!(MONEY_WORDS.matches(&line).count(), 1, "{code}");

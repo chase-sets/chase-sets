@@ -13,8 +13,12 @@ chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounde
 chase-sets-settlement-clearance-window = { path = "../../../wallets/read-model/clearance-window-backend" }
 chase-sets-settlement-fulfillment-source-runner = { path = "../../../wallets/integrations/fulfillment-source/fulfillment-source-runner" }
 chase-sets-settlement-payout-policy-windows = { path = "../../read-model/native-payout-policy-windows" }
+chase-sets-settlement-payout-runner = { path = "../../read-model/payout-runner" }
 http = "1"
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+sha2 = "0.11"
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

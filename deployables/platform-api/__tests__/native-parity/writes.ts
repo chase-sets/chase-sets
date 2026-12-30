@@ -32,13 +32,13 @@ export function writesIn(context: PlatformApiContextName) {
   const align = (bench: Bench) => held.align(bench, context);
   const stored = (bench: Bench) => held.events(bench, "native", context);
 
-  /** For a change that the other side answers `refused` when its database fails. */
-  async function dies(bench: Bench, [name, write, isStored]: Death, ask: Ask, refused: number) {
+  /** One of `deaths`, for a change that the other side answers `done`, or `refused` when its database fails. */
+  async function dies(bench: Bench, [name, write, isStored]: Death, ask: Ask, refused: number, done = 200) {
     const { compare, databases } = bench;
     const native = databases.on("native", context);
     const undo = [await trap(native, !isStored, write)];
     if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
-    await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? 200 : refused);
+    await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? done : refused);
     await holding(native, async (caught) => {
       const answer = send(bench.native().port, ask).then(
         ({ status }) => `answered ${status}`,

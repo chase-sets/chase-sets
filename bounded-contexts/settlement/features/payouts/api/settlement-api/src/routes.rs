@@ -3,8 +3,9 @@
 
 use crate::{
     NAME, Stop,
+    adjusting::Adjuster,
     adjustments::{self, Asked},
-    collections,
+    asking, collections,
     holds::{self, Decision},
     jobs, kept, milliseconds, operations,
     operator::Operator,
@@ -13,8 +14,8 @@ use crate::{
     prepaid, readiness, reconciliation, status, wallet,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page, Projection,
-    Refusals, Relayed, Rule, Subscription, Waits, coerce,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Page,
+    Projection, Refusals, Relayed, Rule, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::{self as documents, reads};
@@ -50,6 +51,10 @@ const PREPAID: &str = "/api/settlement/wallet/prepaid/accounts/{accountId}";
 const SET_ASIDE: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside";
 const PUT_BACK: &str = "/api/settlement/wallet/prepaid/kept-facts/{eventId}/return";
 const COLLECTIONS: &str = "/api/settlement/wallet/negative-balances/evaluate-collections";
+const PREVIEW: &str = "/api/settlement/wallet-adjustments/preview";
+const APPROVE: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/approve";
+const REJECT: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/reject";
+const REVERSE: &str = "/api/settlement/wallet-adjustments/{adjustmentId}/reverse";
 const CLEARANCES: &str = "/api/settlement/clearance-policy";
 const CLEARANCE: &str = "/api/settlement/clearance-policy/{id}";
 const BOUNDS: &str = "/api/settlement/payout-bounds-policy";
@@ -115,6 +120,10 @@ const fn decide(method: Method) -> Rule {
         refusals: UNSAID,
         waits: Waits::None,
     }
+}
+
+const fn adjust(path: &'static str, permission: &'static str) -> Rule {
+    change(Method::POST, path, permission)
 }
 
 const fn own(path: &'static str, waits: Waits) -> Rule {
@@ -192,6 +201,11 @@ pub static CONTEXT: Context = Context {
             reconcile(SET_ASIDE),
             reconcile(PUT_BACK),
             reconcile(COLLECTIONS),
+            adjust(PREVIEW, "wallet-adjustments.create"),
+            adjust(ADJUSTMENTS, "wallet-adjustments.create"),
+            adjust(APPROVE, "wallet-adjustments.approve"),
+            adjust(REJECT, "wallet-adjustments.approve"),
+            adjust(REVERSE, "wallet-adjustments.reverse"),
             of_policy(CLEARANCES),
             of_policy(CLEARANCE),
             set(Method::POST, CLEARANCES),
@@ -401,6 +415,51 @@ impl Routes {
             _ => Err(unhandled().into()),
         }
     }
+
+    /// What an operator does to wallet adjustments. Nothing is stored for the ones that move money, and no id is
+    /// looked at, before the operator has signed in lately.
+    async fn adjust(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Stop> {
+        let adjuster = Adjuster::of(&call, self.settlement.clone())?;
+        if matches!(rule.path, ADJUSTMENTS | APPROVE | REVERSE) {
+            adjuster.step_up(acting.as_ref()).await?;
+        }
+        let key = call.header("idempotency-key");
+        if matches!(rule.path, PREVIEW | ADJUSTMENTS) {
+            let body = asking::body(call.body).await?;
+            if rule.path == PREVIEW {
+                let told = adjuster.preview(&asking::Money::read(&body)?).await?;
+                return Ok(Answer::ok(told));
+            }
+            let asked = asking::Asked::read(&body, key.as_deref(), adjuster.user())?;
+            let adjuster = adjuster.for_account(asked.money.account.to_owned());
+            let made = adjuster.create(&asked).await?;
+            return Ok(Answer::new(StatusCode::CREATED, made));
+        }
+        let id = page::id(call.params.get("adjustmentId"), "wad", "adjustmentId")?;
+        let account = adjuster.account_of(id).await?;
+        let adjuster = adjuster.for_account(account);
+        let body = asking::body(call.body).await?;
+        match rule.path {
+            APPROVE => {
+                asking::approval(&body)?;
+                Ok(Answer::ok(adjuster.approve(id).await?))
+            }
+            REJECT => {
+                let rejected = adjuster.reject(id, asking::rejection(&body)?).await?;
+                Ok(Answer::ok(rejected))
+            }
+            REVERSE => {
+                let asked = adjuster.reverse(id, asking::reversal(&body)?).await?;
+                Ok(Answer::new(StatusCode::CREATED, asked))
+            }
+            _ => Err(unhandled().into()),
+        }
+    }
 }
 
 fn unhandled() -> Failed {
@@ -409,6 +468,15 @@ fn unhandled() -> Failed {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
         Box::pin(async move {
             let policy = match rule.path {
                 CLEARANCES | CLEARANCE => Some(Policy::Clearance),
@@ -418,10 +486,12 @@ impl Answers for Routes {
             if let Some(policy) = policy {
                 return self.policy(policy, rule, call).await;
             }
-            let told = if rule.method == Method::GET {
-                self.handle(rule, call).await.map(Answer::ok)
-            } else {
-                self.operate(rule, call).await
+            let told = match (&rule.method, rule.path) {
+                (&Method::GET, _) => self.handle(rule, call).await.map(Answer::ok),
+                (_, PREVIEW | ADJUSTMENTS | APPROVE | REJECT | REVERSE) => {
+                    self.adjust(rule, call, acting).await
+                }
+                _ => self.operate(rule, call).await,
             };
             match told {
                 Ok(answer) => Ok(answer),
@@ -446,14 +516,8 @@ mod tests {
         query: &str,
         permissions: &[&'static str],
     ) -> Result<Answer, Failed> {
-        asked(
-            rule,
-            path,
-            query,
-            permissions,
-            r#"{"maximumAmount":"5","reason":"No."}"#,
-        )
-        .await
+        let body = r#"{"maximumAmount":"5","reason":"No.","targetAccountId":"acc_1","direction":"credit","amount":"5","reasonCode":"goodwill-cash-credit"}"#;
+        asked(rule, path, query, permissions, body).await
     }
 
     async fn asked(

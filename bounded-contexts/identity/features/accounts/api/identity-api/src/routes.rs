@@ -436,6 +436,7 @@ mod tests {
             role_key: role.into(),
             session_id: Some("ses_1".into()),
             grant_id: None,
+            signed_in_at: None,
         })
     }
 

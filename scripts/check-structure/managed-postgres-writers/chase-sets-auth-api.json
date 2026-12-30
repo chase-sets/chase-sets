@@ -2,14 +2,17 @@
   "dir": "bounded-contexts/auth/support/runtime-support/auth-api",
   "holds": "The native Auth routes read where a user is signed in, the names beside it, which passkeys and linked logins a user has, whether a password, and when they first proved an address or a number. They read no token, no hash and no key.",
   "manifest": "a9885fa41f3abab258e9c811608fade7bf9778b2f246eb55a7a9f17067e1c400",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store"],
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store"
+  ],
   "consumers": {
     "src/incumbent_tests.rs": "d0ff135fca47db06087deb7bec8c8f074cdd8f154d735a7f20dfc700a8c9edbf",
     "src/lib.rs": "2eadfcd714a1f979f18adf96f26845d5cad7519ea424c0bc500abe455f6d3b1f",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "ded7febdf5effdc9df116c3d40c99d3b32ea02bd41f64a590a9b303ce7c836a3",
     "src/providers.rs": "3817c24520b52c2dab0f3f2ecd2cd391db58075100b25401751b256bb2958a22",
-    "src/routes.rs": "9ba393c35b2069cffb6be20fb7bf275e06aa8b44ca267f348f6399ca75aa79de",
-    "src/sessions.rs": "d12fe824566e8b893225afe9bac99d0d32d20ad755f43368a95b6157e2eb20e6"
+    "src/routes.rs": "b1a3a1dcbf1a35340bb41b2e33ad9e70b2860d253c46730da74f273ca643f303",
+    "src/sessions.rs": "e93600aad90e7676a17d9db58c281f58a0084873ab277b62cd366b2fd24caf99"
   }
 }

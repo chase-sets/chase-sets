@@ -9,7 +9,7 @@ mod session;
 
 pub use credentials::Credentials;
 
-use chase_sets_event_store::{Pool, Session, StoreError, Type, column, read_stream};
+use chase_sets_event_store::{Pool, Session, StoreError, Type, column, read_recorded, read_stream};
 use permissions::User;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -54,6 +54,8 @@ pub struct Actor {
     pub permissions: Vec<&'static str>,
     /// The grant an agent acts under.
     pub agent_grant_id: Option<String>,
+    /// When their Session's start was stored. None for who has no Session, or one that says it twice.
+    pub signed_in_at: Option<String>,
 }
 
 impl Actor {
@@ -173,6 +175,7 @@ impl Actors {
             membership_id: membership.id,
             role_key: membership.role,
             agent_grant_id: Some(grant.id),
+            signed_in_at: None,
         }))
     }
 
@@ -209,7 +212,9 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
     if id.starts_with("guest:") || id.starts_with("ucp:") {
         return Ok(None);
     }
-    let events = read_stream(db, &format!("auth.session-{id}"), MOST_SESSION_EVENTS).await?;
+    let recorded = read_recorded(db, &format!("auth.session-{id}"), MOST_SESSION_EVENTS).await?;
+    let stored = recorded.into_iter().map(|one| (one.event, one.recorded_at));
+    let (events, times): (Vec<_>, Vec<_>) = stored.unzip();
     let Some(started) = session::started(&events)? else {
         return Ok(None);
     };
@@ -233,6 +238,7 @@ async fn member(db: &mut Session, token: &str) -> Result<Option<Actor>, Unresolv
         permissions: permissions::of_member(&membership.role, user.as_ref()),
         role_key: membership.role,
         agent_grant_id: None,
+        signed_in_at: session::signed_in_at(&events, times),
     }))
 }
 
@@ -293,6 +299,7 @@ async fn checkout_guest(db: &mut Session, token: &str) -> Result<Option<Actor>, 
         role_key: "guest-buyer".to_owned(),
         permissions: vec!["guest-checkout.manage"],
         agent_grant_id: None,
+        signed_in_at: None,
     }))
 }
 

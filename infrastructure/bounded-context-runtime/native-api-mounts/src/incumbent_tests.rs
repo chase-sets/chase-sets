@@ -46,6 +46,14 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(
+                AUTH_CONTEXT,
+                "export function resolveRecentAuthenticationStatus(",
+                "\n}\n",
+            ),
+            0x2bd0_be97_19b4_167a,
+        ),
+        (
+            part(
                 API_MOUNTS,
                 "export function attachWriteConsistencyMiddleware(",
                 "\nasync function waitForNextFreshnessCheck(",

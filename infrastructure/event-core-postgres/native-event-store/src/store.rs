@@ -187,9 +187,19 @@ pub async fn read_stream(
     pages(session, READ, stream, most, stored, |event| event.version).await
 }
 
-/// [`read_stream`] with each event's tenant and times, for a history that has to prove something. It
-/// is refused unless it is as long as the stream's head says. Another writer may commit between the
-/// two statements, so a history that is shorter than the head is read once more.
+/// [`read_stream`] with each event's tenant and times.
+pub async fn read_recorded(
+    session: &mut Session,
+    stream: &str,
+    most: usize,
+) -> Result<Vec<Recorded>, StoreError> {
+    let version = |recorded: &Recorded| recorded.event.version;
+    pages(session, READ_WHOLE, stream, most, recorded, version).await
+}
+
+/// [`read_recorded`] for a history that has to prove something. It is refused unless it is as long as
+/// the stream's head says. Another writer may commit between the two statements, so a history that is
+/// shorter than the head is read once more.
 ///
 /// A lock not granted or a statement cut off is a conflict while the events are read, as it is to
 /// `readStreamInTransaction`. While the head is read it is [`StoreError::Db`].
@@ -198,8 +208,7 @@ pub async fn read_to_head(
     stream: &str,
     most: usize,
 ) -> Result<Vec<Recorded>, StoreError> {
-    let version = |recorded: &Recorded| recorded.event.version;
-    let mut history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+    let mut history = read_recorded(session, stream, most).await?;
     let rows = session
         .query(HEAD, &[(&stream, Type::TEXT)])
         .await
@@ -209,7 +218,7 @@ pub async fn read_to_head(
         None => 0,
     };
     if head > history.len() as i64 {
-        history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+        history = read_recorded(session, stream, most).await?;
         // What was committed since the head was read is there as well.
         return if history.len() as i64 >= head {
             Ok(history)

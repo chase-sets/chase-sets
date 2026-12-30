@@ -2,7 +2,11 @@
   "dir": "bounded-contexts/identity/features/accounts/api/identity-api",
   "holds": "The native Identity routes hold the append of a person's name, of an account's names, of the address it usually uses or gives up, of an invitation that is made, sent again or cancelled, and of the receipt of each, and read what a person is called and prefers, what they agreed to, their account and where it has things sent, who belongs to it or is asked to, which keys they have and who has access, and how many founder numbers are taken.",
   "manifest": "07a0b6e57b3637b7f7d6f4ff26cdf74e41587ad4fe133cee7f0fce67c0c464a5",
-  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
   "consumers": {
     "src/accounts.rs": "3d9c30a92d81d81b9fc930f6b11c986fceb0e56daeb42027b0255eec8b852097",
     "src/addresses.rs": "3b9f2dc179fcc62127d3f72060b726c0e93891ff719b8970aba71b40a4bd7447",
@@ -23,7 +27,7 @@
     "src/names.rs": "798c9f4c486c920f84a7ed607918b154df15fc08a9332408b45892b2165c099e",
     "src/owners.rs": "eb4979fac73ff49452d3dc79afb57988d1ce72172246a15cf48573246e81a20b",
     "src/preferences.rs": "aac094515350cb4ef62e7a25c1e7c37a2fd39f88cea46dccc347f890292b9771",
-    "src/routes.rs": "4cbc0af4f5aaad3d31d1120ac71d6017fd18f3579953228855c57d37590b13c1",
+    "src/routes.rs": "fe22fd63a257afa75c06a8cfa659cfe1d234186b57804d57eba2782e4b0c0499",
     "src/shapes.rs": "818acf521cccdf4c66eb06afa702b13dad340f77d3961e32694a62225e15d618",
     "src/users.rs": "e2874fb52442ad10b3680b9a5f250e3c12a5f3c0fc2b4d343aa682cefd58c84d"
   }

@@ -1,7 +1,8 @@
 # Settlement API
 
 Twenty-four reads of wallets, payouts and payout setup under `/api/settlement`, the two policies
-behind them with four changes, and six things operators do about wallets and payouts, for the
+behind them with four changes, the five requests that adjust a wallet, and six more things operators
+do about wallets and payouts, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `settlement`. Both read the same
 tables and write the same events, so requests may be split between them. Nothing here asks Stripe.
@@ -38,6 +39,11 @@ tables and write the same events, so requests may be split between them. Nothing
 | `GET /wallet-adjustments/accounts/{accountId}/summary`     | `adjustments.rs`    |
 | `GET /wallet-adjustments/accounts/{accountId}/adjustments` | `adjustments.rs`    |
 | `GET /wallet-adjustments/accounts/{accountId}/ledger`      | `wallet.rs`         |
+| `POST /wallet-adjustments/preview`                         | `adjusting.rs`      |
+| `POST /wallet-adjustments`                                 | `adjusting.rs`      |
+| `POST /wallet-adjustments/{adjustmentId}/approve`          | `adjusting.rs`      |
+| `POST /wallet-adjustments/{adjustmentId}/reject`           | `adjusting.rs`      |
+| `POST /wallet-adjustments/{adjustmentId}/reverse`          | `adjusting.rs`      |
 | `GET` and `POST /clearance-policy`                         | `policies.rs`       |
 | `GET` and `PUT /clearance-policy/{id}`                     | `policies.rs`       |
 | `GET` and `POST /payout-bounds-policy`                     | `policies.rs`       |
@@ -48,6 +54,11 @@ reads and stores the documents of the two policies. What they hold is checked by
 [`clearance-window-backend`](../../../wallets/read-model/clearance-window-backend) and
 [`native-payout-policy-windows`](../../read-model/native-payout-policy-windows), which also know what
 each was at launch.
+
+An adjustment is read from a body in `asking.rs`, decided in `adjustment.rs` and governed by the two
+policies in `rules.rs`. The wallet it moves money in is folded and decided by
+[`fulfillment-source-runner`](../../../wallets/integrations/fulfillment-source/fulfillment-source-runner).
+`signals.rs` counts and logs what was done, as the TypeScript does.
 
 The host relays every other request under `/api/settlement`: the other changes, and these reads.
 
@@ -68,7 +79,11 @@ The host relays every other request under `/api/settlement`: the other changes, 
    the account its operator is signed in to.
 3. A review hold is read with `payout-review-holds.manage` or `payouts.platform.view`, and changed with
    the first.
-4. Everything under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account.
+4. Every read under `/wallet-adjustments` needs `wallet-adjustments.view` and reads any account. A
+   preview and a request need `wallet-adjustments.create`, an approval and a rejection
+   `wallet-adjustments.approve`, and a reversal `wallet-adjustments.reverse`. Whoever requests,
+   approves or asks for a reversal has to have signed in as lately as the controls policy says, 15
+   minutes at launch, or is answered 401 `step_up_required`. An agent never signed in.
 5. A policy is read with `payouts.platform.view` and changed with `payouts.manage`.
 6. The provider's codes and words are for operators. An account reads why a payout failed in
    Settlement's own words (`seller.rs`), and no description of an adjustment or of a payout that
@@ -188,6 +203,32 @@ Of a change to a policy:
 6. Every refusal is 400 `validation_failed` with its reason. A body that is no JSON is 500, as in the
    TypeScript, and so is one with half of a surrogate pair or with a number no double holds. A connection or
    a commit that was lost is 500, where the TypeScript answers 400.
+
+Of a change to a wallet:
+
+1. The id of an adjustment is made from who asks, for what, and the `Idempotency-Key` where there is one.
+   So the same request again is the same adjustment and is answered 201 with how it stands now. Its ledger
+   entry has an id made from that one, and no wallet takes two entries of one id.
+2. Who approves is who is signed in, never who asked for it and never somebody whose own account it is. A
+   body that names an approver is 400 `approver_not_accepted`, for a request and a reversal too.
+3. An amount at or over the threshold of its direction, a debit that leaves the account owing money, and
+   every reversal need two people, each with a request of their own. After the first the adjustment is still
+   `requested`, names them, and no money moved. The same person again changes nothing.
+4. The last approval is stored in one transaction with the opening of a wallet nobody opened, the ledger
+   entry, that the adjustment was posted, and the end of the one it reverses. So nothing is left halfway.
+   One that is approved and not posted, as an earlier release could leave it, is posted by the next approval.
+5. A reversal is an adjustment of its own the other way, with an id made from the first, and this only asks
+   for it. Asked for again it is the one that waits, or the next one where the last was rejected.
+6. Every append names the version that was read. Whoever was overtaken reads and decides again, five times,
+   and is then answered 409 with nothing stored.
+7. The limits (429 `wallet_adjustment_limit_exceeded`), the halt (503 `wallet_adjustments_halted`) and the
+   balance that was seen are for what is new. They do not stop a request that was made before or a rejection.
+   What an account and an operator used is counted from the events, in the transaction that stores the
+   request, and requests of the same account or operator take turns.
+8. A refusal of what was asked is 400, and of what cannot be done now 409, both with the reason. A body that
+   is no JSON is read as an empty one, and so is one with half of a surrogate pair, which the TypeScript
+   takes. A database that fails is 500, where the TypeScript answers 409 with the words of the error; only
+   a zero in a text is 409 here as well.
 
 ## Proof
 
