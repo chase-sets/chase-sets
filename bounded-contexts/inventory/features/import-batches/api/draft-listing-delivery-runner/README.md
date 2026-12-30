@@ -25,7 +25,9 @@ reach Marketplace twice, and `accept` must be safe to repeat.
 
 A refusal is kept as `<error code>:<diagnostic>`. A message refused as
 `inventory-draft-conflict` has failed for good. Any other is due again after a
-second, then after twice as long each time, and its eighth delivery is the last.
+second, then after twice as long each time, up to an hour. The eighth delivery is
+the last of a message Marketplace read and will not list (`listing-rejected`). Where
+Marketplace could not be reached or was not ready, it is the 84th, after about three days.
 Marketplace creates one draft for a message however often it gets it.
 
 `Delivered::logged` is the line the incumbent's worker logs of a refusal: the

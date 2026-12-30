@@ -1071,12 +1071,27 @@ it.skipIf(!config)(
         await due("i-first");
         await deliver("i-first");
         await deliver("i-last");
-        // Each refusal waits twice as long, and the eighth is the last.
+        // Each refusal waits twice as long, up to an hour, and the last is the 84th where Marketplace isn't ready.
         await enqueue(message("i-refused"));
-        for (let i = 1; i <= 8; i++) {
+        const triedTimes = (row: string, attempts: number) =>
+          both("inventory", "UPDATE inventory_import_draft_listing_outbox SET attempts=$2 WHERE message_id=$1", [
+            "imr_" + row,
+            attempts,
+          ]);
+        for (let i = 1; i <= 9; i++) {
           await deliver("i-refused");
-          if (i < 8) await due("i-refused");
+          await due("i-refused");
         }
+        await triedTimes("i-refused", 82);
+        await deliver("i-refused");
+        await due("i-refused");
+        await deliver("i-refused");
+        // A listing that Marketplace won't make is given up after eight.
+        await committed("i-unlisted", { catalogItemId: "cat_none", productId: "cat_none::" });
+        await triedTimes("i-unlisted", 6);
+        await deliver("i-unlisted");
+        await due("i-unlisted");
+        await deliver("i-unlisted");
         await deliver("i-none");
         console.info("i: order and retries");
 
@@ -1505,7 +1520,12 @@ const RECEIPTS: string[] = [
   "i-refused=ran 1 0 0 requeued.imr_i-refused.5=unexpected-failure | 1 | ",
   "i-refused=ran 1 0 0 requeued.imr_i-refused.6=unexpected-failure | 1 | ",
   "i-refused=ran 1 0 0 requeued.imr_i-refused.7=unexpected-failure | 1 | ",
-  "i-refused=ran 1 0 0 failed.imr_i-refused.8=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 requeued.imr_i-refused.8=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 requeued.imr_i-refused.9=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 requeued.imr_i-refused.83=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 failed.imr_i-refused.84=unexpected-failure | 1 | ",
+  "i-unlisted=ran 1 0 0 requeued.imr_i-unlisted.7=listing-rejected | 1 | ",
+  "i-unlisted=ran 1 0 0 failed.imr_i-unlisted.8=listing-rejected | 1 | ",
   "i-none=ran 0 0 0 | 0 | ",
   "j-taken=ran 1 0 0 | 1 | j-taken+inventory-listings.registered lst_j-taken+listing.created",
   "j-taken-again=ran 1 1 1 | 1 | ",

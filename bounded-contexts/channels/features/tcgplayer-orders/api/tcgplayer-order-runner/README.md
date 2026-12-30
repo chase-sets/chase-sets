@@ -34,8 +34,23 @@ summaries are interpreted one at a time:
 - What the order says in the end, the seller's open questions about it and the
   state of its pull commit together.
 
-The result counts the connections listed (`due`), those looked at (`ran`), and the
-orders and summaries interpreted with the withdrawals published (`acted`).
+An order that fails is set back: `failed_at` keeps when, and a later pass tries it again
+after the connection's other orders. Its own later reads wait behind it, because an
+order's first read is its sale. When more is waiting than a pass takes, one place in five
+is kept for what was set back, so it is still tried. Once begun, it stays `processing` and
+takes no answer from the seller. After five failures, or when a failure cannot be noted,
+the connection's turn ends and the rest waits for the next pass. The other connections
+still have theirs.
+
+The result counts the connections listed (`due`), those whose turn went without a
+failure (`ran`), and the orders and summaries interpreted with the withdrawals published
+(`acted`). It names what failed: a read as `<connection>.<sequence>` of its
+observation, a connection that could not have its turn by its ID, and the withdrawals as
+`evidence-withdrawals`. The code is `record-refused` for data the pass does not take,
+`record-unavailable` for a database that did not do what it was asked, and `claim-lost`
+when another pass took the connection over. A pass with a failure is not recorded as
+completed, and runs again when it is next due. A lost lease, or a commit in Channels that
+is not confirmed, still ends the whole pass.
 
 ## Grants
 
@@ -77,10 +92,11 @@ and Marketplace's. The parity spec grants exactly these:
 - A host with a commit wake context is told of the withdrawals' events too. The
   incumbent wakes nobody for them, so their readers find them at their next poll.
 - An error is a fixed code.
+- A stored observation this crate cannot read fails alone, as an order whose sale fails
+  does.
 
-What a failure ends, and what waits for the next pass, is as the incumbent has it, so
-both leave the same rows. A connection that fails ends the pass's second half. Its turn
-is noted before its work, so the others come before it in the next pass.
+What a failure ends, and what waits for the next pass, is otherwise as the incumbent has
+it, so both leave the same rows.
 
 ## Buyer data
 
@@ -107,6 +123,9 @@ the receipts at its end name what each turn did. It covers:
 - a claim held by another pass, a lease lost between two orders and during a sale,
   a statement refused in each of Channels' and Inventory's transactions, and an
   attempt by one runtime finished by the other
+- orders that fail beside others of the same connection and of another, with later reads
+  of the same order, five of them in one turn, one tried again while more than a hundred
+  others wait, one whose records cannot be read, and one whose own row cannot
 - more than a hundred events, orders and withdrawals, more than twenty connections,
   a pass cut short, and both runtimes at once, after which each order is sold once
 

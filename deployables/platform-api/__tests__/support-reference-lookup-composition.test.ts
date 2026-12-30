@@ -168,7 +168,7 @@ describe("Support Reference Lookup API composition", () => {
       "CS-SL-SYNTHETIC",
     ]);
     expect(checkout).toHaveBeenNthCalledWith(2, expect.stringContaining("FROM checkout_sell_list_confirmation_pages"), [
-      "slc_synthetic",
+      ["slc_synthetic"],
     ]);
   });
 
