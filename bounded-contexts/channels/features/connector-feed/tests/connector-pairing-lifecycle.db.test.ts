@@ -643,6 +643,54 @@ describeDb("connector-pairing-lifecycle", () => {
     expect(await feed().detail(target)).toMatchObject({ pairingId: second.pairingId, state: "code" });
   });
 
+  it("an eBay connection takes no extension: no code is made for it and an earlier code pairs nothing", async () => {
+    const ebay = { accountId: seller.accountId, connectionId: "ebay-connector" };
+    // Only eBay's own sign-in opens such a connection, so its history is written as it would be stored.
+    await createPostgresEventStore({ pool: pools.channels }).appendToStream({
+      streamId: `channels.connection-${ebay.connectionId}`,
+      expectedVersion: "no_stream",
+      context: testContext,
+      events: [
+        {
+          eventType: "channels.connection.connected",
+          payload: { ...ebay, providerKey: "ebay", environment: "sandbox", createdAt: clock.toISOString() },
+        },
+        {
+          eventType: "channels.connection.activated",
+          payload: {
+            connectionId: ebay.connectionId,
+            credentialReference: null,
+            bindings: [{ storageLocationId: "location_connector", revision: 1 }],
+          },
+        },
+      ],
+    });
+    for (const options of [undefined, { keepPaired: true }])
+      await expect(feed().createPairingCode(ebay, seller, undefined, options)).rejects.toMatchObject({
+        code: "authorization-refused",
+      });
+    const pairings = async () =>
+      (await pools.channels.query("SELECT connection_id,state,grant_id FROM channel_connector_pairings")).rows;
+    expect(await pairings()).toEqual([]);
+
+    // A code that a server of an earlier release made.
+    await pools.channels.query(
+      `INSERT INTO channel_connector_pairings
+        (pairing_id,connection_id,account_id,user_id,state,revision,code_hash,code_expires_at,created_at)
+       VALUES ('pair_earlier',$1,$2,$3,'code',1,'earlier',$4::timestamptz+interval '5 minutes',$4)`,
+      [ebay.connectionId, seller.accountId, seller.userId, clock.toISOString()],
+    );
+    const { client_id, redirect_uri } = await client();
+    await expect(
+      feed().authorizePairing(
+        { client_id, redirect_uri, code_challenge: challenge, code_challenge_method: "S256" },
+        seller,
+      ),
+    ).rejects.toMatchObject({ code: "authorization-refused" });
+    expect(await pairings()).toEqual([{ connection_id: ebay.connectionId, state: "code", grant_id: null }]);
+    expect((await pools.auth.query("SELECT 1 FROM auth_connector_grants")).rows).toEqual([]);
+  });
+
   it("orphaned-pairing: a pairing whose grantor left is reported and a current member replaces it with keepPaired", async () => {
     const paired = await pair();
     const keep = { keepPaired: true } as const;
