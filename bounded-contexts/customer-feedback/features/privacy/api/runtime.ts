@@ -36,6 +36,18 @@ export type CustomerFeedbackRetentionBatchResult = Readonly<{
   state: "running" | "completed";
 }>;
 
+/** A retention run that cannot start as asked. */
+export class CustomerFeedbackRetentionRunError extends Error {
+  readonly name = "CustomerFeedbackRetentionRunError";
+
+  constructor(
+    readonly code: "retention_already_running" | "retention_run_mismatch",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export type CustomerFeedbackPrivacyAuditQuery = Readonly<{
   invitationId?: string;
   action?: string;
@@ -217,7 +229,11 @@ async function runRetentionBatch(
         lease,
       ),
   );
-  if (!admitted.acquired) throw new Error("Customer Feedback response retention is already running.");
+  if (!admitted.acquired)
+    throw new CustomerFeedbackRetentionRunError(
+      "retention_already_running",
+      "Customer Feedback response retention is already running.",
+    );
   return admitted.value;
 }
 
@@ -242,7 +258,11 @@ async function runAdmittedRetentionBatch(
        WHERE run_id = $1 AND policy_version = $2 AND mode = $3`,
     [runId, customerFeedbackPrivacyPolicyVersion, mode],
   );
-  if (!run.rows[0]) throw new Error("Retention run id belongs to a different policy version or mode.");
+  if (!run.rows[0])
+    throw new CustomerFeedbackRetentionRunError(
+      "retention_run_mismatch",
+      "Retention run id belongs to a different policy version or mode.",
+    );
 
   const retention = policies
     ? (await policies.resolvePolicy(customerFeedbackRetentionPolicy, { at: now })).value

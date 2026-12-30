@@ -33141,6 +33141,32 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
     assert!(handoff_calls(&pilot).is_empty(), "a read writes nothing");
 }
 
+/// Units that neither sell nor go on a listing in this sale stay in the list, and the page says how many.
+#[tokio::test]
+async fn seller_checkout_says_how_many_units_stay_in_the_sell_list() {
+    let pilot = Pilot::new().await;
+    let listing = |quantity: u64| json!({ "quantity": quantity, "priceAmount": "21.00" });
+    for (snapshot, sold, listing, left) in [
+        ("srs_left", 1, Value::Null, Some("2 stay in your Sell List. Sell them next.")),
+        ("srs_one_left", 1, listing(1), Some("1 stays in your Sell List. Sell it next.")),
+        ("srs_none_left", 1, listing(2), None),
+    ] {
+        keep_review(&pilot, snapshot, &sell_plan("off_short", 1), SELL_DECISIONS);
+        let key = format!("sell_review:{snapshot}");
+        pilot.stand.kept.lock().unwrap().get_mut(&key).unwrap()["saleEstimate"] = json!({ "payoutAmount": "50.58", "lines": [
+            { "lineId": "sll_offer", "saleQuantity": 2, "payoutAmount": "33.72", "listing": null },
+            { "lineId": "sll_product", "saleQuantity": sold, "payoutAmount": "16.86", "listing": listing },
+        ] });
+        let (status, _, html) = pilot.send(get(&sell_checkout("chk_one", snapshot), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = text(&html);
+        match left {
+            Some(words) => assert!(page.contains(words), "{snapshot}: {page}"),
+            None => assert!(!page.contains("in your Sell List. Sell"), "{snapshot}: {page}"),
+        }
+    }
+}
+
 /// The page never fills a payout in from the offer price: not while Checkout has no quote, and not
 /// for an answer from before the estimate.
 #[tokio::test]

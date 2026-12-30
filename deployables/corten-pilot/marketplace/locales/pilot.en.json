@@ -1648,6 +1648,8 @@
     "accept_text": "When you confirm, we accept your selected offers and publish any new listings. Each buyer then has to pay before you ship. An order that isn’t paid in time is cancelled.",
     "payout_ready": "Money from a sale goes to your balance first. Payouts you request go to your saved account.",
     "sells_now": "{sold} of {total} sell in this sale",
+    "left_one": "{count} stays in your Sell List. Sell it next.",
+    "left_other": "{count} stay in your Sell List. Sell them next.",
     "confirmed_offers": "The offers below are accepted. Each buyer now has to pay. Your sales show which orders are paid and ready to pack.",
     "confirmed_both": "The offers below are accepted and your new listings are published. Each buyer now has to pay. Your sales show which orders are paid and ready to pack.",
     "kept_items": "Your items",
