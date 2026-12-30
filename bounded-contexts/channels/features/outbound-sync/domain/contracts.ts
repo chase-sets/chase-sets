@@ -271,7 +271,14 @@ export type ConnectorClaimCapability = (typeof connectorClaimCapabilities)[numbe
 export const connectorJournalMemberLimit = 4096;
 
 export type ReserveConnectorClaimedOperationsInput = ReserveClaimedOutboundOperationsInput &
-  Readonly<{ capabilities: readonly ConnectorClaimCapability[]; letterMessages?: boolean }>;
+  Readonly<{
+    capabilities: readonly ConnectorClaimCapability[];
+    letterMessages?: boolean;
+    /** Orders on TCGplayer are still to be read or recorded, so nothing in this reservation may raise a quantity. */
+    raisesWait?: boolean;
+    /** This connector reads those orders next, so a listing nobody has seen on TCGplayer waits for that too. */
+    unseenWaits?: boolean;
+  }>;
 
 export const stagedHoldReasons = [
   "unavailable",

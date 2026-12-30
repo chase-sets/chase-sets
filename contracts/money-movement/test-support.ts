@@ -89,6 +89,8 @@ function pendingReadiness(providerReference: string): ProviderPayoutReadiness {
   };
 }
 
+const unnamedPayout = { amount: null, currencyCode: null, payoutId: null } as const;
+
 export function createFakeMoneyMovementGateway(
   options: FakeMoneyMovementGatewayOptions = {},
 ): FakeMoneyMovementGateway {
@@ -216,6 +218,9 @@ export function createFakeMoneyMovementGateway(
       payouts.set(providerPayoutReference, {
         providerPayoutReference,
         providerStatus: "pending",
+        amount: normalizeMoneyAmount(input.amount, "Payout amount"),
+        currencyCode: input.currencyCode,
+        payoutId: input.payoutId,
         failureCode: null,
         failureMessage: null,
       });
@@ -238,6 +243,7 @@ export function createFakeMoneyMovementGateway(
     async retrieveConnectedAccountPayout(input): Promise<RetrievedProviderPayout> {
       return (
         payouts.get(input.providerPayoutReference) ?? {
+          ...unnamedPayout,
           providerPayoutReference: input.providerPayoutReference,
           providerStatus: "pending",
           failureCode: null,
@@ -257,6 +263,7 @@ export function createFakeMoneyMovementGateway(
       const providerEventId = event.providerEventId ?? `evt_fake_${event.kind ?? "unknown"}`;
       if (event.kind === "payout-completed" && event.providerPayoutReference) {
         payouts.set(event.providerPayoutReference, {
+          ...(payouts.get(event.providerPayoutReference) ?? unnamedPayout),
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: event.providerStatus ?? "paid",
           failureCode: null,
@@ -273,6 +280,7 @@ export function createFakeMoneyMovementGateway(
       }
       if (event.kind === "payout-failed" && event.providerPayoutReference) {
         payouts.set(event.providerPayoutReference, {
+          ...(payouts.get(event.providerPayoutReference) ?? unnamedPayout),
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: "failed",
           failureCode: "fake_failure",
