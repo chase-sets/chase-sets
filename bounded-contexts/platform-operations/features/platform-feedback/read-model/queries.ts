@@ -49,15 +49,10 @@ export type PlatformFeedbackMetricsRow = Readonly<{
 export async function listPlatformFeedbackForExport(
   db: PgQueryable,
   params: Parameters<typeof feedbackFilters>[0],
-): Promise<
-  readonly Pick<
-    PlatformFeedbackRow,
-    "feedback_id" | "rating" | "topic" | "workflow" | "status" | "follow_up_consent" | "submitted_at"
-  >[]
-> {
+): Promise<readonly PlatformFeedbackRow[]> {
   const filters = feedbackFilters(params);
   const result = await db.query<PlatformFeedbackRow>(
-    `SELECT feedback_id, rating, topic, workflow, status, follow_up_consent, submitted_at::text AS submitted_at
+    `SELECT ${feedbackColumns}
      FROM experience_platform_feedback_pages
      ${filters.where}
      ORDER BY experience_platform_feedback_pages.submitted_at DESC, feedback_id DESC`,
@@ -100,6 +95,27 @@ function feedbackFilters(
   };
 }
 
+const feedbackColumns = `
+       feedback_id,
+       user_id,
+       account_id,
+       rating,
+       topic,
+       comment,
+       follow_up_consent,
+       workflow,
+       source_route_path,
+       related_entities,
+       related_entity_key,
+       status,
+       submitted_at::text AS submitted_at,
+       updated_at::text AS updated_at,
+       reviewed_by_user_id,
+       reviewed_at::text AS reviewed_at,
+       archived_by_user_id,
+       archived_at::text AS archived_at,
+       operator_notes`;
+
 export async function listPlatformFeedback(
   db: PgQueryable,
   params: Readonly<{
@@ -119,26 +135,7 @@ export async function listPlatformFeedback(
     filters.values,
   );
   const itemsResult = await db.query<PlatformFeedbackRow>(
-    `SELECT
-       feedback_id,
-       user_id,
-       account_id,
-       rating,
-       topic,
-       comment,
-       follow_up_consent,
-       workflow,
-       source_route_path,
-       related_entities,
-       related_entity_key,
-       status,
-       submitted_at::text AS submitted_at,
-       updated_at::text AS updated_at,
-       reviewed_by_user_id,
-       reviewed_at::text AS reviewed_at,
-       archived_by_user_id,
-       archived_at::text AS archived_at,
-       operator_notes
+    `SELECT ${feedbackColumns}
      FROM experience_platform_feedback_pages
      ${filters.where}
      ORDER BY submitted_at DESC, feedback_id DESC
@@ -154,26 +151,7 @@ export async function listPlatformFeedback(
 
 export async function getPlatformFeedback(db: PgQueryable, feedbackId: string): Promise<PlatformFeedbackRow | null> {
   const result = await db.query<PlatformFeedbackRow>(
-    `SELECT
-       feedback_id,
-       user_id,
-       account_id,
-       rating,
-       topic,
-       comment,
-       follow_up_consent,
-       workflow,
-       source_route_path,
-       related_entities,
-       related_entity_key,
-       status,
-       submitted_at::text AS submitted_at,
-       updated_at::text AS updated_at,
-       reviewed_by_user_id,
-       reviewed_at::text AS reviewed_at,
-       archived_by_user_id,
-       archived_at::text AS archived_at,
-       operator_notes
+    `SELECT ${feedbackColumns}
      FROM experience_platform_feedback_pages
      WHERE feedback_id = $1`,
     [feedbackId],
