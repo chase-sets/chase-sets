@@ -9,11 +9,11 @@ use crate::{
     connections::{self, Changing},
     coverage, differences, drift,
     earnings::{self, Books},
-    history, holds, made_by, operations, publication, sale_changes, sales,
+    history, holds, made_by, manual, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Mount, Projection, Refusals,
-    Relayed, Rule, Setting, Subscription, Waits,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Mount, Projection,
+    Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use http::Method;
@@ -34,6 +34,9 @@ const OPERATIONS: &str = "/api/channels/connections/{connectionId}/outbound-oper
 const COVERAGE: &str = "/api/channels/connections/{id}/market-coverage";
 const SALES: &str = "/api/channels/connections/{connectionId}/automatic-sales";
 const TO_CHECK: &str = "/api/channels/connections/{connectionId}/orders-to-check";
+const INGEST: &str = "/api/channels/connections/{connectionId}/manual-sync/ingest";
+const ATTEMPT: &str =
+    "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt";
 const HISTORY: &str = "/api/channels/order-history";
 const PUBLICATIONS: &str = "/api/channels/publication";
 const PUBLICATION: &str = "/api/channels/publication/{connectionId}";
@@ -134,13 +137,22 @@ pub static CONTEXT: Context = Context {
             change(Method::PUT, MESSAGE),
             change(Method::POST, MAPPING),
             change(Method::PUT, STAMP),
+            change(Method::POST, INGEST),
+            change(Method::POST, ATTEMPT),
         ],
         // `/connections/{id}` would take it for a connection.
-        relayed: &[Relayed {
-            method: Method::GET,
-            path: "/api/channels/connections/providers",
-            asked: None,
-        }],
+        relayed: &[
+            Relayed {
+                method: Method::GET,
+                path: "/api/channels/connections/providers",
+                asked: None,
+            },
+            Relayed {
+                method: Method::POST,
+                path: INGEST,
+                asked: Some(Asked::Larger(manual::LARGEST)),
+            },
+        ],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "channel-connection-projection": "channels" "v1";
@@ -239,6 +251,8 @@ impl Routes {
             MESSAGE => configuration::message(db, which, body, context).await,
             MAPPING => configuration::mapping(db, which, &call.params, body, context).await,
             STAMP => earnings::stamp::save(db, &caller, body, context).await,
+            INGEST => manual::ingest(db, which, &call.query, &call.headers, body).await,
+            ATTEMPT => manual::attempted(db, which, call.params.get("runId"), body, context).await,
             _ => Err(unhandled()),
         }
     }
@@ -337,6 +351,14 @@ mod tests {
                 "targetKey": null,
             }),
             STAMP => json!({ "amount": "0.78" }),
+            INGEST => {
+                return asked(rule, id, "surface=live", permissions, "a,b".into()).await;
+            }
+            ATTEMPT => json!({
+                "expectedRevision": 1,
+                "uploadAttemptedAt": "2026-07-01T10:00:00Z",
+                "fileName": "import.csv",
+            }),
             path => panic!("nothing is said of {path}"),
         };
         asked(rule, id, query, permissions, body.to_string()).await
@@ -385,17 +407,17 @@ mod tests {
             }),
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
-            headers: if rule.path == HISTORY {
-                HeaderMap::from_iter([
-                    (header::CONTENT_TYPE, HeaderValue::from_static("text/csv")),
-                    (
-                        HeaderName::from_static("idempotency-key"),
-                        HeaderValue::from_static("0aa1b2c3-d4e5-4f60-ab12-0123456789ab"),
-                    ),
-                ])
-            } else {
-                HeaderMap::new()
-            },
+            headers: HeaderMap::from_iter([
+                (header::CONTENT_TYPE, HeaderValue::from_static("text/csv")),
+                (
+                    HeaderName::from_static("idempotency-key"),
+                    HeaderValue::from_static("0aa1b2c3-d4e5-4f60-ab12-0123456789ab"),
+                ),
+                (
+                    HeaderName::from_static("x-channel-export-file-name"),
+                    HeaderValue::from_static("list.csv"),
+                ),
+            ]),
             body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -499,7 +521,7 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 12);
+        assert_eq!(changes, 14);
     }
 
     #[tokio::test]

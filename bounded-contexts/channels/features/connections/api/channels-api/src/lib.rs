@@ -16,6 +16,7 @@ mod history;
 mod holds;
 #[cfg(test)]
 mod incumbent_tests;
+mod manual;
 mod operations;
 #[cfg(test)]
 mod outbound_tests;

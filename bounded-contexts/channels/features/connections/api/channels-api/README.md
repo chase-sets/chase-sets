@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and fourteen changes of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and sixteen changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -28,6 +28,8 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
+| `POST /connections/{connectionId}/manual-sync/ingest` | `manual/ingest.rs`, `manual/sheet.rs` and `manual/snapshot.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/run.rs` |
 | `POST /order-history` | `history/upload.rs` and `history/file.rs` |
 | `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
 | `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
@@ -47,7 +49,7 @@ context's reads among them, and these are the reasons:
 4. The count for staff reads the table that keeps the credentials.
 
 Every other change stays there too: choosing where a new connection sells from, ending one, pairing a connector,
-a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
+the rest of a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
 to sell again is handed on by the route itself, because only the TypeScript API can say whether eBay still takes
 the seller's credential.
 
@@ -133,7 +135,15 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     policy in force, as every look at it does, and stores what that changes. The second stores the answer, and
     only while the reason is as it was: otherwise it is 409 `stale`. A reason that was answered already is
     `inert`. That something has mended itself only the workers say.
-15. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+15. A file of TCGplayer's that the seller sends is kept as a snapshot of the list it is of, live or staged. One
+    transaction under the lock of that list numbers it, stores its rows a megabyte at a time, and locks the stream
+    of the connection last, so that nothing is kept of one that ended meanwhile. The first staged file of a
+    connection says which columns every later one has. A file that is no such list is 200 with `refused` and its
+    reason, and nothing of it is kept. No event tells of a file, and nothing is asked of TCGplayer.
+16. What a seller says of their own upload is an event of `channels.tcgplayer-sync-run-{runId}`. It is taken once,
+    of a run that was downloaded by hand, at the revision the caller names and until its lease ends. The run is
+    then awaiting verification. The event and what the projection makes of it are one transaction.
+17. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
@@ -183,7 +193,10 @@ The changes need these too:
    `platform_policy_documents`, which an answer only locks.
 6. `SELECT` and `INSERT` on `event_configuration_store_identity` and `event_configuration_guard_history`, and
    `SELECT`, `INSERT` and `UPDATE` on `event_configuration_journal_heads`, here and in Marketplace.
-7. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+7. `INSERT` on `channel_inventory_snapshots` and `channel_inventory_snapshot_rows`, `SELECT`, `INSERT` and
+   `UPDATE` on `channel_export_schema_pins`, whose row a file only locks, `SELECT` on `channel_sync_run_rows` and
+   `UPDATE` on `channel_sync_runs`.
+8. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
 In the other contexts it needs `SELECT` on:
@@ -236,6 +249,8 @@ In the other contexts it needs `SELECT` on:
     these that is true is told: automatic sales are off, the orders that wait to ship were not read or are due
     for 15 minutes, a sale is not recorded. It comes after what the seller has to clear and before the rest. When
     none is true any more, the changes that still wait are not told.
+14. A file of a sync by hand is left to the TypeScript API where it is larger than 8 MiB or does not say how large
+    it is, has more than 1,000 columns, or has long headings over very many rows. So is a time that neither has the form `2026-07-01T10:00:00Z` nor is plainly none.
 
 ## Proof
 

@@ -4,7 +4,7 @@
 
 use crate::{
     CONTEXT, answers, attention, closing, configuration, connections, coverage, differences, drift,
-    earnings, ebay, history, holds, operations, publication, sale_changes, sales,
+    earnings, ebay, history, holds, manual, operations, publication, sale_changes, sales,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -130,6 +130,15 @@ const ATTENTION_CONTRACTS: &str =
 const HEALTH_RUNTIME: &str = include_str!("../../../../connection-health/api/runtime.ts");
 const HEALTH_POLICY: &str = include_str!("../../../../connection-health/api/policy.ts");
 const MANUAL_ROUTES: &str = include_str!("../../../../manual-sync/api/route.ts");
+const MANUAL: &str = include_str!("../../../../manual-sync/api/runtime.ts");
+const MANUAL_FILE: &str = include_str!("../../../../manual-sync/domain/ingest.ts");
+const MANUAL_CONTRACTS: &str = include_str!("../../../../manual-sync/domain/contracts.ts");
+const RUNS: &str = include_str!("../../../../tcgplayer-csv/api/runtime.ts");
+const RUN_QUERIES: &str = include_str!("../../../../tcgplayer-csv/read-model/queries.ts");
+const RUN_LIFECYCLE: &str = include_str!("../../../../tcgplayer-csv/domain/lifecycle.ts");
+const RUN_VALIDATION: &str = include_str!("../../../../tcgplayer-csv/domain/validation.ts");
+const STOCK: &str =
+    include_str!("../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
 const EBAY_ROUTES: &str = include_str!("../../../../ebay-connection/api/route.ts");
 const STAFF_ROUTES: &str = include_str!("../../../../ebay-account-deletion/api/staff-route.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
@@ -1110,6 +1119,200 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x5ad3_fefa_f28e_3fa1,
         ),
+        (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/runs/:runId/upload-attempt\"",
+            "\n  );\n",
+            0xf3bb_29c4_659c_c650,
+        ),
+        (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/ingest\"",
+            "\n  );\n",
+            0x56ff_bca4_5176_ca68,
+        ),
+        (
+            MANUAL_ROUTES,
+            "async function execute(",
+            "\n}\n",
+            0xd9d5_a5e9_5ff2_4858,
+        ),
+        (
+            MANUAL_ROUTES,
+            "async function readUpload(",
+            "\n}\n",
+            0x0669_76a5_d407_ae64,
+        ),
+        (
+            MANUAL_ROUTES,
+            "async function readBoundedBody(",
+            "\n}\n",
+            0x75d1_9455_4431_8b37,
+        ),
+        (
+            MANUAL_ROUTES,
+            "async function readClosedJson(",
+            "\n}\n",
+            0x5f2a_2392_97f6_3d0e,
+        ),
+        (
+            MANUAL_ROUTES,
+            "function safeRevision(",
+            "\n}\n",
+            0x878e_0bf2_dbfe_a217,
+        ),
+        (
+            MANUAL_ROUTES,
+            "function requiredText(",
+            "\n}\n",
+            0x1dad_c431_9823_1191,
+        ),
+        (
+            MANUAL_ROUTES,
+            "function errorBody(",
+            "\n}\n",
+            0x6483_d248_7e95_b5bb,
+        ),
+        (
+            MANUAL_ROUTES,
+            "function notFound(",
+            "\n}\n",
+            0x5540_9e2d_23b8_0bf0,
+        ),
+        (
+            MANUAL,
+            "async function authorize(",
+            "\n  }\n",
+            0x3350_3e03_e851_99f7,
+        ),
+        (
+            MANUAL,
+            "async function authorizeRun(",
+            "\n  }\n",
+            0x6146_d427_e67f_8933,
+        ),
+        (
+            MANUAL,
+            "recordUploadAttempt: async (input, context) => {",
+            "\n    },\n",
+            0x4cd8_75e6_132f_ab59,
+        ),
+        (
+            MANUAL,
+            "ingest: async (input) => {",
+            "\n    },\n",
+            0xea96_21a1_529b_eac7,
+        ),
+        (
+            MANUAL,
+            "function assertManualRunAction(",
+            "",
+            0x8c60_f7f1_7df2_492e,
+        ),
+        (
+            MANUAL_FILE,
+            "export function inspectTcgplayerExportBytes(",
+            "",
+            0x5443_486a_6c64_4181,
+        ),
+        (
+            MANUAL_CONTRACTS,
+            "export const manualSyncIngestContract =",
+            "\n} as const);\n",
+            0xc5de_ef15_6f83_7784,
+        ),
+        (
+            CSV,
+            "export function parseTcgplayerFullExport(",
+            "export function serializeCsv(",
+            0x8196_3f98_dd02_2e8e,
+        ),
+        (CSV, "function arraysEqual(", "", 0x796e_30ba_1aa1_4022),
+        (
+            RUNS,
+            "const ingestTcgplayerExportSnapshot = async (",
+            "\n  };\n",
+            0xd7a9_fa5d_947c_6ab6,
+        ),
+        (
+            RUNS,
+            "const transition = async (",
+            "\n  };\n",
+            0xe737_0484_fe57_9db7,
+        ),
+        (
+            RUNS,
+            "recordUploadAttempt: (input, context) => {",
+            "\n    },\n",
+            0xc84e_3fa6_1dfc_d9b7,
+        ),
+        (
+            RUNS,
+            "export async function persistTcgplayerExportSnapshot(",
+            "\n}\n",
+            0x667e_a0a1_4a36_3d50,
+        ),
+        (
+            RUNS,
+            "function assertRunFence(",
+            "\n}\n",
+            0xa3e5_f2a5_2c8c_3d24,
+        ),
+        (
+            RUNS,
+            "async function readSchemaPin(",
+            "\n}\n",
+            0xb80b_6544_45e2_3cb7,
+        ),
+        (
+            RUNS,
+            "async function appendRunEvent(",
+            "\n}\n",
+            0xc221_aadd_681d_7c92,
+        ),
+        (RUNS, "function sameHeader(", "", 0x95fe_a020_625d_a307),
+        (
+            RUN_QUERIES,
+            "export async function readRun(",
+            "\n}\n",
+            0x4719_61f1_3b7a_5ada,
+        ),
+        (
+            RUN_QUERIES,
+            "async function mapRun(",
+            "",
+            0x607f_05e0_9fe2_03ef,
+        ),
+        (
+            RUN_LIFECYCLE,
+            "export const channelSyncRunTransitions:",
+            "export function deriveClaimedOperationOutcomes(",
+            0x2778_00f3_7dbb_19dd,
+        ),
+        (
+            RUN_VALIDATION,
+            "export function assertTimezoneInstant(",
+            "\n}\n",
+            0x3087_cdb6_97ff_22b3,
+        ),
+        (
+            RUN_VALIDATION,
+            "export function assertBoundedText(",
+            "\n}\n",
+            0x876e_f295_6328_ed95,
+        ),
+        (
+            STOCK,
+            "export const tcgplayerLiveExportHeader =",
+            "] as const;\n",
+            0x8614_4344_2589_3414,
+        ),
+        (
+            STOCK,
+            "export function isTcgplayerCustomListingId(",
+            "",
+            0x862e_850b_cdfe_e8d9,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1433,10 +1636,15 @@ fn a_change_is_the_typescript_ones() {
         (attention::HELD, HEALTH_STORE),
         (attention::STANDS, ATTENTION_RUNTIME),
     ];
+    let of_runs = {
+        use manual::{ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT};
+        [ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT].map(|sql| (sql, RUNS))
+    };
     let of_drift = of_drift.into_iter().chain(of_others).chain(of_channels);
     let of_drift = of_drift.chain(of_connections);
     let of_sales = of_sales.into_iter().chain(of_orders);
     let of_sales = of_sales.chain(of_files).chain(of_sellers);
+    let of_sales = of_sales.chain(of_runs).chain([(manual::RUN, RUN_QUERIES)]);
     for (statement, source) in of_sales.chain(of_drift) {
         let told = statement.replace("::timestamptz", "").replace("::uuid", "");
         let source = source.replace('\r', "");
@@ -1455,6 +1663,14 @@ fn what_is_queued_is_the_typescript_ones() {
         let told = format!("`{told}\n           RETURNING ${{operationColumns}}`");
         assert!(source.contains(&told), "{told}");
     }
+}
+
+/// The one before a change locks it, and is otherwise the one before a look.
+#[test]
+fn what_a_file_has_to_look_like_is_read_as_the_typescript_reads_it() {
+    let told = template(RUNS, "async function readSchemaPin(");
+    assert_eq!(told, [manual::PINNED, ""]);
+    assert!(RUNS.contains("${lock ? \" FOR UPDATE\" : \"\"}`"));
 }
 
 /// The texts of a constant that is a list of them.
@@ -1484,6 +1700,16 @@ fn a_list_of_words_is_the_typescript_ones() {
     assert_eq!(tiers, configuration::history::TIERS);
     let statuses = members(COMPOSED, "channelMappingReviewStatuses");
     assert_eq!(statuses, configuration::history::STATUSES);
+    let (_, header) = STOCK
+        .split_once("export const tcgplayerLiveExportHeader = [")
+        .unwrap();
+    let header = header.split_once(']').unwrap().0.split('"');
+    let header: Vec<&str> = header.skip(1).step_by(2).collect();
+    assert_eq!(header, manual::LIVE);
+    let (_, staged) = TCGPLAYER.split_once("requiredColumns: [").unwrap();
+    let staged = staged.split_once(']').unwrap().0.split('"');
+    let staged: Vec<&str> = staged.skip(1).step_by(2).collect();
+    assert_eq!(staged, manual::STAGED);
 }
 
 /// The value of a constant that is a single text.

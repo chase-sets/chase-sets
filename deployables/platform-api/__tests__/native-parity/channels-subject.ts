@@ -30,6 +30,11 @@ export const channels: Subject = {
       "INSERT ON channel_order_history",
       "SELECT, INSERT ON channel_order_history_revisions",
       "SELECT, INSERT, UPDATE ON channel_order_history_files, channel_tcgplayer_seller_binding_accounts",
+      // The files of a sync by hand, and what they say of one.
+      "INSERT ON channel_inventory_snapshots, channel_inventory_snapshot_rows",
+      "SELECT, INSERT, UPDATE ON channel_export_schema_pins",
+      "SELECT ON channel_sync_run_rows",
+      "UPDATE ON channel_sync_runs",
       // What they answer to what waits, by the health policy in force, whose table the answer locks.
       "INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
       "SELECT, UPDATE ON platform_policy_documents",

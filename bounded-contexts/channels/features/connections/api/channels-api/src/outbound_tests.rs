@@ -29,11 +29,13 @@ fn nothing_it_is_built_from_speaks_http() {
         own.map(|(name, _)| name).collect::<Vec<_>>(),
         [
             "base64",
+            "bytes",
             "chase-sets-api-mounts",
             "chase-sets-channels-connection-health-runner",
             "chase-sets-channels-connection-runner",
             "chase-sets-channels-desired-state-runner",
             "chase-sets-channels-drift-runner",
+            "chase-sets-channels-sync-run-runner",
             "chase-sets-event-store",
             // They write what is given them, by the connections the host opened.
             "chase-sets-owner-writes",
@@ -43,6 +45,9 @@ fn nothing_it_is_built_from_speaks_http() {
             "http",
             "serde_json",
             "sha2",
+            // Threads to read a file on, and how a value is written into a statement.
+            "tokio",
+            "tokio-postgres",
         ]
     );
     let locked: Vec<_> = LOCK
@@ -85,6 +90,7 @@ fn no_route_opens_a_connection_or_starts_a_program() {
         // How a row is read, and the statements of a connection's health, which open nothing.
         let source = source.replace("postgres::row::node_row", "");
         let source = source.replace("connection_health_runner::postgres::{", "");
+        let source = source.replace("use tokio_postgres::types::{", "");
         for word in [
             "::net",
             "net::",
