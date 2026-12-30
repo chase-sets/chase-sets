@@ -128,6 +128,7 @@ export async function guarded(bench: Bench) {
     "/invitations/inspect",
     "/invitations/acceptance-link/request",
     "/phone-code/consume",
+    "/magic-link/consume",
   ]);
   for (const [name, status, words, by, route] of [
     ["a link without its token", 401, `"error"`, "nobody", { path: "/magic-link/consume" }],

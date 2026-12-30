@@ -3,7 +3,7 @@
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
-code to sign in with, uses the code and registers with it, chooses the account, sets or changes their password, and removes a passkey. What an
+code to sign in with, uses either and registers with it, chooses the account, sets or changes their password, and removes a passkey. What an
 invitation to an account is told as before it is accepted, and how its link is sent. And how a sign-in ends or
 goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -22,7 +22,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
 | `POST /api/auth/magic-link/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/phone-code/request` | `requests.rs`, `admission.rs` |
-| `POST /api/auth/phone-code/consume` | `phone_codes.rs`, `first_proof.rs`, `agent_grants.rs` |
+| `POST /api/auth/magic-link/consume` | `links.rs`, `reached.rs`, `first_proof.rs`, `agent_grants.rs` |
+| `POST /api/auth/phone-code/consume` | `phone_codes.rs`, `reached.rs`, `first_proof.rs`, `agent_grants.rs` |
 | `POST /api/auth/invitations/inspect` | `invitations.rs` |
 | `POST /api/auth/invitations/acceptance-link/request` | `invitations.rs`, `admission.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
@@ -39,7 +40,7 @@ write the same tables, so requests may be split between them.
 
 The host relays the rest:
 
-1. Every other write: signing in in another way, registering by a page or with a link, adding a passkey,
+1. Every other write: signing in in another way, registering by a page, adding a passkey,
    accepting an invitation and asking what became of that, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
@@ -151,8 +152,8 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 9. Where the sign-in was for a page of the admin site, only somebody whose role may see the page is let in, and
    only from Google. Everybody else is 403 without a reason. `destinations.rs` holds the pages as the TypeScript
    has them, and a test compares the two.
-10. What is sent to sign in with a password or a passkey, to ask for something to sign, or to choose an account may be
-    64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
+10. What is sent to sign in with a password, a passkey, a link or a code, to ask for something to sign, or to choose an
+    account may be 64 KiB, and is 413 `payload_too_large` above that. The TypeScript takes more, which no page sends.
 11. The answers of an event and of a token are two transactions. A host that ends between them leaves a sign-in
     that lets nobody in.
 
@@ -244,7 +245,7 @@ sends them:
 2. Whether they may sign in is looked at when they use it. Only whether Auth knows the address or the number is
    looked at here, because nobody else gets one unless they may register.
 3. Who may register is said by `REGISTRATION_ADMISSION_MODE`: `open` for anybody, or `invitation` for an address
-   that has an invitation that still lasts, or that the waitlist admitted. A number has neither. Everybody else is
+   that the waitlist admitted, or that has an invitation that still lasts. A number has neither. Everybody else is
    403 `registration_admission_required`.
 4. An address at a domain that gives them away for a while is 403 `disposable_email_domain` where
    `REGISTRATION_DISPOSABLE_EMAIL_MODE` is `enforce`. `log-only` lets it by, and nothing is logged.
@@ -284,6 +285,22 @@ sends them:
    transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
 9. Identity's events name the request's own trace. The answer names the commits of a registration, and none of the others.
 
+## Using a link
+
+1. A link is right until it is over or used, and is used up at once, whatever comes of the rest. After that it is 401, and
+   so is one that nobody was sent.
+2. Five tries in ten minutes are the last for one link, and ten for the place they come from, right or wrong. The answer
+   after that is 429 `rate_limited`. Only the hash of what is sent is looked for, and what is counted is the hash of that.
+3. What comes after it is as in items 3 to 9 of the last section, for an address instead of a number, by the same code,
+   `reached.rs`. Four things differ:
+   1. Identity is told that the address is theirs whatever Auth knows of it, and nothing about codes.
+   2. Whoever is new is called by what stands before the `@`.
+   3. Whoever is new and was let in by a wave of the waitlist is a founder for 60 days from then on. Identity stores that
+      together with their account, or later where the account is there without it.
+   4. The answer also names the commit that says the address is theirs.
+4. A link can hold the details of a registration that is finished when it is used. Nothing makes one, and a test looks at
+   that. The TypeScript could finish it. Here the answer is 503, and the link can still be used there.
+
 ## Invitations
 
 1. An invitation is `accepted`, `revoked`, `expired`, `pending` or `unavailable`. The first three are told by what
@@ -315,7 +332,8 @@ also needs `SELECT` on:
    `external_credential_id`, `public_key` and `sign_count` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
    `secret_hash`, `set_aside_at` and `updated_at` are. The parity spec runs with these columns alone.
 3. `auth_first_contact_proofs`, and `identity_phone_code_tokens`, of which every column but `created_at` is read or
-   compared.
+   compared. `identity_magic_link_tokens`, of which `token_id`, `user_id`, `email`, `token_hash`, `expires_at`,
+   `consumed_at` and `pending_registration` are enough.
 4. `auth_identity_user_phones`, of which `phone` and `user_id` are enough, and `auth_identity_invitations`, of
    which `invitation_id`, `account_id`, `email`, `role_key`, `status`, `expires_at` and `invited_by_user_id` are.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
@@ -343,8 +361,8 @@ For the changes it needs:
    `notification_outbox`, and `USAGE` on the sequence of the last one.
 6. To change a password, `INSERT` on `identity_password_credentials` and `UPDATE` of its `set_aside_at` too, and
    `SELECT` on `identity_session_tokens` for the other sign-ins.
-7. To use a code, `UPDATE` on `identity_phone_code_tokens`, of which `consumed_at`, `invalidated_at`,
-   `failed_attempt_count` and `delivery_code` are enough, `INSERT` on `auth_identity_accounts`, and `INSERT` and `UPDATE`
+7. To use a link, `UPDATE` on the `consumed_at` of `identity_magic_link_tokens`. To use a code, `UPDATE` on `identity_phone_code_tokens`, of which `consumed_at`, `invalidated_at`,
+   `failed_attempt_count` and `delivery_code` are enough. For either, `INSERT` on `auth_identity_accounts`, and `INSERT` and `UPDATE`
    on `auth_first_contact_proofs`, of which `settled_at` alone is updated. For what a first proof ends, `DELETE` on
    `identity_ucp_oauth_authorization_codes` and `SELECT` on its `user_id`, and on `auth_connector_grants` `SELECT` on
    `user_id`, `revoked_at` and `revision` and `UPDATE` on `revoked_at`, `revision`, `code_hash`, `access_hash` and
@@ -399,7 +417,8 @@ passwords at signing in, `AUTH_PASSWORD_CHANGE_USER_FAILURES` and `AUTH_PASSWORD
 change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
 `AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking,
 `AUTH_PASSKEY_CHALLENGE_IP` for something to sign with a passkey,
-`AUTH_PHONE_CODE_CONSUME_IDENTIFIER` and `AUTH_PHONE_CODE_CONSUME_IP` for using a code, and
+`AUTH_PHONE_CODE_CONSUME_IDENTIFIER` and `AUTH_PHONE_CODE_CONSUME_IP` for using a code,
+`AUTH_MAGIC_LINK_CONSUME_TOKEN` and `AUTH_MAGIC_LINK_CONSUME_IP` for using a link, and
 `AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the

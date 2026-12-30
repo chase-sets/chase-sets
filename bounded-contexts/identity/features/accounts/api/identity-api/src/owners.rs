@@ -262,6 +262,8 @@ pub struct Account {
     /// `accountType`
     pub sort: String,
     pub display_name: String,
+    /// `foundersWindow`, of which there is one ever.
+    pub is_founder: bool,
     name: String,
 }
 
@@ -284,6 +286,7 @@ impl Account {
                 self.badges.remove(badge);
             }
         }
+        self.is_founder |= kind == "founders-window-opened";
         let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
         if kind == "created" {
             self.sort = text("accountType");

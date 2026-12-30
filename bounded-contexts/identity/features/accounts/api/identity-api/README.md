@@ -335,7 +335,8 @@ Auth keeps of it.
 7. Whoever proves an address or a number that nobody has is registered by `registering.rs`: an account, a person and
    their membership as its owner, in one transaction with the claim of their ids. The claim's stream is named by the
    hash of what was proved, so the same proof registers the same person however often it is sent, and makes up for what
-   is missing of them. That they are registered is one more event, after that transaction.
+   is missing of them. That they are registered is one more event, after that transaction. The account of somebody whom
+   Auth says a wave of the waitlist let in is that of a founder for 60 days from then on, once.
 8. The name of their account is held before that, in a transaction of its own, so that no two accounts have names that
    look alike. One that is not taken after all is let go. One the host left behind when it died stays with the proof it
    was held for, which takes it again. The row holds what was proved. No event, failure or log does.

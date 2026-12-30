@@ -127,13 +127,16 @@ impl<'a> ForAuth<'a> {
     }
 
     /// `createPersonalIdentityForAuth`: somebody new, once they have proved this address or number. Who is there
-    /// already is told as they are. An answer says why they are not registered.
+    /// already is told as they are. An answer says why they are not registered. Whoever a wave of the waitlist let
+    /// in is a founder from now on.
     pub async fn register(
         &self,
         proven: (Sort, &str),
         name: &str,
+        is_founder: bool,
     ) -> Result<Result<Registered, Answer>, Failed> {
-        match registering::register(&self.commands, proven, name).await {
+        let founding = is_founder.then(now).transpose()?;
+        match registering::register(&self.commands, proven, name, founding).await {
             Ok(registered) => Ok(Ok(registered)),
             Err(Ended::Told(answer)) => Ok(Err(answer)),
             Err(Ended::Failed(failed)) => Err(failed),

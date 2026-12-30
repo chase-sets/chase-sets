@@ -98,23 +98,24 @@ impl Admission {
         })))
     }
 
-    /// What somebody Auth does not know is answered who may not register. `email` is trimmed and in small
-    /// letters, and empty for whoever gave a phone number.
-    pub async fn refused(&self, db: &Pool, email: &str) -> Result<Option<Answer>, Failed> {
+    /// Whether somebody Auth does not know becomes a founder, as a wave of the waitlist let them in, or what they
+    /// are answered if they may not register. `email` is trimmed and in small letters, and empty for whoever gave a
+    /// phone number.
+    pub async fn admitted(&self, db: &Pool, email: &str) -> Result<Result<bool, Answer>, Failed> {
         if let Some(refused) = self.screened(email) {
-            return Ok(Some(refused));
+            return Ok(Err(refused));
         }
         if self.config.is_open {
-            return Ok(None);
+            return Ok(Ok(false));
         }
         if !email.is_empty() {
-            for (db, sql) in [(&self.waitlist, ADMITTED), (db, INVITED)] {
+            for (db, sql, is_founder) in [(&self.waitlist, ADMITTED, true), (db, INVITED, false)] {
                 if !rows::all(db, sql, &[Bind::Text(email)]).await?.is_empty() {
-                    return Ok(None);
+                    return Ok(Ok(is_founder));
                 }
             }
         }
-        Ok(Some(forbidden(json!({
+        Ok(Err(forbidden(json!({
             "code": "registration_admission_required",
             "message": NEEDS_INVITATION,
             "waitlistPath": FORM,

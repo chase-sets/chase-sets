@@ -12,6 +12,7 @@ const passwords = () => import("./native-parity/auth-password-change");
 const removals = () => import("./native-parity/auth-passkey-removal");
 const invitations = () => import("./native-parity/auth-invitations");
 const codes = () => import("./native-parity/auth-codes");
+const links = () => import("./native-parity/auth-links");
 const guards = () => import("./native-parity/auth-guards");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
@@ -70,6 +71,11 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a first proof": async () => (await codes()).firstProofs,
   "somebody who registers": async () => (await codes()).registering,
   "codes that are lost": async () => (await codes()).lostCodes,
+  "a link that is used": async () => (await links()).usingALink,
+  "a link that is refused": async () => (await links()).refusedLinks,
+  "a first proof by a link": async () => (await links()).firstProofs,
+  "somebody who registers with a link": async () => (await links()).registering,
+  "links that are lost": async () => (await links()).lostLinks,
   "agents whose end is recorded": async () => (await codes()).recordedEnds,
   "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
@@ -87,5 +93,6 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "many changes at once": async () => (await passwords()).rushOfChanges,
   "many removals at once": async () => (await removals()).rushOfRemovals,
   "many codes at once": async () => (await codes()).rushOfCodes,
+  "many who use links at once": async () => (await links()).rushOfLinks,
   "many who leave at once": async () => (await guests()).rushOfGuests,
 });

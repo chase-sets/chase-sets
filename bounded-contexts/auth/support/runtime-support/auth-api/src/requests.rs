@@ -103,8 +103,8 @@ impl Requests {
             let user = row["user_id"].as_str().ok_or_else(rows::unread)?;
             return Ok(Ok(Some(user.to_owned())));
         }
-        let refused = self.admission.refused(changes.db, email).await?;
-        Ok(refused.map_or(Ok(None), Err))
+        let admitted = self.admission.admitted(changes.db, email).await?;
+        Ok(admitted.map(|_| None))
     }
 
     /// `site` is where the page is, `from` where the request comes from.

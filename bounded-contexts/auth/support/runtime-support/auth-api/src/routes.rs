@@ -8,10 +8,11 @@ use crate::{
     changes::{self, Changes, Command, Ended, Refused},
     choosing, current, guests,
     invitations::{self, Invitations},
+    links::Links,
     passkey_removal, passkey_sign_in, passkeys,
     password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
-    phone_codes::{PhoneCodes, With},
+    phone_codes::PhoneCodes,
     providers::{self, Providers},
     requests::Requests,
     secrets::Passwords,
@@ -53,6 +54,7 @@ pub const PASSKEY_SIGN_IN: &str = "/api/auth/passkeys/sign-in";
 pub const LINK: &str = "/api/auth/magic-link/request";
 pub const CODE: &str = "/api/auth/phone-code/request";
 pub const USE_CODE: &str = "/api/auth/phone-code/consume";
+pub const USE_LINK: &str = "/api/auth/magic-link/consume";
 pub const INSPECT: &str = "/api/auth/invitations/inspect";
 pub const INVITED: &str = "/api/auth/invitations/acceptance-link/request";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
@@ -190,6 +192,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_CONSUME_TOKEN_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_CONSUME_TOKEN_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_CONSUME_TOKEN_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_CONSUME_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_CONSUME_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_CONSUME_IP_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IDENTIFIER_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IDENTIFIER_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_PHONE_CODE_REQUEST_IDENTIFIER_DISABLED"),
@@ -306,6 +314,7 @@ pub static CONTEXT: Context = Context {
             proof(LINK),
             proof(CODE),
             proof(USE_CODE),
+            proof(USE_LINK),
             proof(INSPECT),
             proof(INVITED),
             write(EXIT),
@@ -337,6 +346,7 @@ struct Routes {
     asked: Attempts,
     requests: Requests,
     phone_codes: PhoneCodes,
+    links: Links,
     invitations: Invitations,
     sites: Sites,
 }
@@ -358,6 +368,7 @@ impl Routes {
             asked: Attempts::by_place(hosted, ASKED, ASKED_BY_PLACE),
             requests: Requests::new(hosted),
             phone_codes: PhoneCodes::new(hosted),
+            links: Links::new(hosted),
             invitations: Invitations::new(hosted),
             sites: Sites::of(hosted),
         }
@@ -396,7 +407,7 @@ impl Routes {
             SIGN_OUT => return self.sign_out(call, acting).await,
             EXIT => return guests::exit(&self.db, &call.headers).await,
             PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN | LINK | CODE
-            | USE_CODE => {
+            | USE_CODE | USE_LINK => {
                 return answered(self.prove(rule.path, call, acting).await);
             }
             INSPECT | INVITED => return answered(self.invited(rule.path, call).await),
@@ -508,8 +519,8 @@ impl Routes {
                 let from = call.address();
                 self.requests.code(&changes, lifetimes, &body, &from).await
             }
-            USE_CODE => {
-                // Only a sign-in of their own shows that whoever proves the number set them up.
+            USE_CODE | USE_LINK => {
+                // Only a sign-in of their own shows that whoever has the number or the address set them up.
                 let own = acting.filter(|it| it.session_id.is_some() && it.grant_id.is_none());
                 let own = own.and(call.caller.as_ref());
                 let with = With {
@@ -518,10 +529,12 @@ impl Routes {
                     own: own.map(|caller| caller.user_id.as_str()),
                 };
                 let from = call.address();
-                let used = self
-                    .phone_codes
-                    .sign_in(&changes, lifetimes, with, &body, &from);
-                used.await
+                if path == USE_LINK {
+                    let links = &self.links;
+                    return links.sign_in(&changes, lifetimes, with, &body, &from).await;
+                }
+                let codes = &self.phone_codes;
+                codes.sign_in(&changes, lifetimes, with, &body, &from).await
             }
             _ => self.password.with(&changes, &body, &call.address()).await,
         }

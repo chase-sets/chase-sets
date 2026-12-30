@@ -38,6 +38,10 @@ export const auth: Subject = {
       `SELECT (invitation_id, account_id, email, role_key, status, expires_at, invited_by_user_id)
         ON auth_identity_invitations`,
       "INSERT ON identity_magic_link_tokens, identity_phone_code_tokens, notification_outbox",
+      // What using a link reads and writes.
+      `SELECT (token_id, user_id, email, token_hash, expires_at, consumed_at, pending_registration)
+        ON identity_magic_link_tokens`,
+      "UPDATE (consumed_at) ON identity_magic_link_tokens",
       "USAGE ON SEQUENCE notification_outbox_outbox_id_seq",
       // What using a code reads and writes, and what a first proof ends.
       `SELECT (token_id, user_id, phone, code_hash, expires_at, consumed_at, invalidated_at, failed_attempt_count,

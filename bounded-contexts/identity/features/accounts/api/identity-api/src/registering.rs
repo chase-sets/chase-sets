@@ -18,7 +18,7 @@ use crate::{
     user_commands::{self, Sort},
 };
 use chase_sets_api_mounts::{
-    Answer,
+    Answer, Failed,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{
@@ -26,13 +26,16 @@ use chase_sets_event_store::{
     Stored, append_all, append_identified, create_id, now, read_stream,
 };
 use chase_sets_owner_writes::Failure;
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{js, time};
 use http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const CLAIMED: &str = "identity.registration-operation.claimed";
 const COMPLETED: &str = "identity.registration.completed";
+const FOUNDER: &str = "identity.account.founders-window-opened";
+/// How long somebody the waitlist let in is a founder: 60 days, in milliseconds.
+const FOUNDING: i64 = 60 * 24 * 60 * 60 * 1000;
 /// `REGISTRATION_OPERATION_KEY_NAMESPACE`, also of the streams.
 const OPERATION: &str = "identity.registration-operation";
 const VERSION: &str = "v1";
@@ -271,8 +274,13 @@ impl Found {
             && (self.membership.1 == 0 || is_member)
     }
 
-    /// What is missing.
-    fn plan(&self, operation: &Operation, who: &Participants) -> Result<Plan, Ended> {
+    /// What is missing. `founding` is since when somebody the waitlist let in may be here.
+    fn plan(
+        &self,
+        operation: &Operation,
+        who: &Participants,
+        founding: Option<i64>,
+    ) -> Result<Plan, Ended> {
         let mut plan = Plan::default();
         if self.account.1 == 0 {
             if let Some(why) = names::refusal(&who.name) {
@@ -286,6 +294,18 @@ impl Found {
             });
             plan.account
                 .push(event("identity.account.created", created));
+        }
+        if let Some(since) = founding.filter(|_| !self.account.0.is_founder) {
+            let ends = since.checked_add(FOUNDING).and_then(time::iso);
+            let (Some(since), Some(ends)) = (time::iso(since), ends) else {
+                return Err(Failed("a time out of its range".into()).into());
+            };
+            let opened = json!({
+                "betaAccessStartedAt": since,
+                "foundersWindowEndsAt": ends,
+                "recipientEmail": operation.value,
+            });
+            plan.account.push(event(FOUNDER, opened));
         }
         if self.user.1 == 0 {
             let is_phone = operation.sort == Sort::Phone;
@@ -336,11 +356,12 @@ impl Found {
 }
 
 /// Registers who proved an address or a number, under this name. They are told before where the name everybody sees
-/// may not be this one, or somebody has it.
+/// may not be this one, or somebody has it. Whoever a wave of the waitlist let in is a founder from `founding` on.
 pub async fn register(
     commands: &Commands<'_>,
     (sort, value): (Sort, &str),
     name: &str,
+    founding: Option<i64>,
 ) -> Result<Registered, Ended> {
     let operation = Operation::of(sort, value).ok_or_else(|| {
         let code = "registration_operation_contact_required";
@@ -366,7 +387,7 @@ pub async fn register(
         if !found.agrees(&operation, &who) {
             return Err(disagrees());
         }
-        let plan = found.plan(&operation, &who)?;
+        let plan = found.plan(&operation, &who, founding)?;
         hold_name(db, &operation, &who).await?;
         let made = store(commands, (&operation, is_claimed), &who, &found, &plan).await;
         let why = match made {
@@ -595,7 +616,7 @@ mod tests {
 
     /// Everybody as a plan makes them.
     fn made(operation: &Operation) -> Found {
-        let plan = Found::default().plan(operation, &who()).unwrap();
+        let plan = Found::default().plan(operation, &who(), None).unwrap();
         let events = |events: &[NewEvent]| {
             let each = events.iter();
             each.map(|event| (event.kind, event.payload.clone()))
@@ -668,7 +689,7 @@ mod tests {
             of_phone(),
             Operation::of(Sort::Email, "a@example.test").unwrap(),
         ] {
-            let plan = Found::default().plan(&operation, &who()).unwrap();
+            let plan = Found::default().plan(&operation, &who(), None).unwrap();
             let kinds = plan.user.iter().map(|event| event.kind);
             let wanted: &[&str] = match operation.sort {
                 Sort::Phone => &[user_commands::CREATED, user_commands::ENABLED],
@@ -678,7 +699,7 @@ mod tests {
             assert_eq!((plan.account.len(), plan.membership.len()), (1, 1));
             let made = made(&operation);
             assert!(made.agrees(&operation, &who()));
-            assert_eq!(made.plan(&operation, &who()), Ok(Plan::default()));
+            assert_eq!(made.plan(&operation, &who(), None), Ok(Plan::default()));
         }
     }
 
@@ -690,9 +711,34 @@ mod tests {
             ..all
         };
         assert!(part.agrees(&operation, &who()));
-        let plan = part.plan(&operation, &who()).unwrap();
+        let plan = part.plan(&operation, &who(), None).unwrap();
         assert!(plan.account.is_empty() && plan.user.is_empty());
         assert_eq!(plan.membership[0].kind, members::GRANTED);
+    }
+
+    #[test]
+    fn whoever_the_waitlist_let_in_is_a_founder_once() {
+        let operation = Operation::of(Sort::Email, "a@example.test").unwrap();
+        let plan = |found: &Found| found.plan(&operation, &who(), Some(1_700_000_000_123));
+        let first = plan(&Found::default()).unwrap().account;
+        assert_eq!(first.len(), 2);
+        let founding = json!({
+            "betaAccessStartedAt": "2023-11-14T22:13:20.123Z",
+            "foundersWindowEndsAt": "2024-01-13T22:13:20.123Z",
+            "recipientEmail": "a@example.test",
+        });
+        assert_eq!((first[1].kind, &first[1].payload), (FOUNDER, &founding));
+        // An account from before is one from now on, and stays it.
+        let mut found = made(&operation);
+        assert_eq!(plan(&found).unwrap().account.len(), 1);
+        found.account.0.is_founder = true;
+        assert_eq!(plan(&found), Ok(Plan::default()));
+        assert!(plan(&Found::default()).is_ok_and(|plan| plan.membership.len() == 1));
+        assert!(
+            Found::default()
+                .plan(&operation, &who(), Some(i64::MAX))
+                .is_err()
+        );
     }
 
     #[test]
@@ -721,7 +767,7 @@ mod tests {
             name: "http://ada.example".into(),
             ..who()
         };
-        let Err(Ended::Told(refused)) = Found::default().plan(&of_phone(), &who) else {
+        let Err(Ended::Told(refused)) = Found::default().plan(&of_phone(), &who, None) else {
             panic!("somebody was made");
         };
         assert_eq!(refused.status, StatusCode::BAD_REQUEST);

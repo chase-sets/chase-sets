@@ -41,11 +41,11 @@ type Reached = How &
     linked?: true;
     status?: string;
   }>;
-type Person = Somebody & Readonly<{ phone: string; contact: string; agents: readonly string[] }>;
+export type Person = Somebody & Readonly<{ phone: string; contact: string; agents: readonly string[] }>;
 
 let agents = 1_000;
 /** Somebody with a number, whom both contexts know. */
-async function person(bench: Bench, how: Reached = {}): Promise<Person> {
+export async function person(bench: Bench, how: Reached = {}): Promise<Person> {
   const who = await somebody(bench, { ...how, known: "not at all" });
   const n = Number(who.user.slice(-16));
   const phone = `${ours}${n}`;
@@ -167,7 +167,7 @@ async function became({ compare, databases }: Bench, name: string, { tokenId }: 
 }
 
 /** What Auth has recorded about somebody in Identity, by the kinds of the events. */
-async function recorded({ compare, databases }: Bench, name: string, user: string, wanted: readonly string[]) {
+export async function recorded({ compare, databases }: Bench, name: string, user: string, wanted: readonly string[]) {
   const sql = `SELECT event_type FROM event_store_events
     WHERE stream_id = $1 AND performed_by_user_id = 'usr_identity_system' ORDER BY stream_version`;
   const db = databases.on("native", "identity");
@@ -175,12 +175,12 @@ async function recorded({ compare, databases }: Bench, name: string, user: strin
   const found = rows.map(({ event_type }) => event_type.replace("identity.user.", "")).join();
   compare.note(name, found === wanted.join() ? null : `recorded ${found || "nothing"}`);
 }
-const confirmed = "contact-method-verified";
+export const confirmed = "contact-method-verified";
 const byCodes = "auth-method-enabled";
-const noPasskeys = "auth-method-disabled";
+export const noPasskeys = "auth-method-disabled";
 
 /** Signed in for the owner's account, and told whether that ended what was before. */
-async function letIn(bench: Bench, name: string, ask: Ask, isFirst = false, door: Door = "front") {
+export async function letIn(bench: Bench, name: string, ask: Ask, isFirst = false, door: Door = "front") {
   const { native } = await session(bench, name, ask, accounts.owner, door);
   bench.compare.note(name, native.text.includes(`"firstProof":true`) === isFirst ? null : "tells it otherwise");
 }
@@ -357,9 +357,16 @@ export async function refusedCodes(bench: Bench) {
   await compare.alone("a code, too large", "native", large, "front", 413);
 }
 
-const proofs = "auth_first_contact_proofs";
+export const proofs = "auth_first_contact_proofs";
 /** Somebody of whom nobody has confirmed anything, with everything that may be set up for them. */
-const unproven = { others: 2, passkeys: 2, agents: 3, linked: true, chooses: true, isUnconfirmed: true } as const;
+export const unproven = {
+  others: 2,
+  passkeys: 2,
+  agents: 3,
+  linked: true,
+  chooses: true,
+  isUnconfirmed: true,
+} as const;
 
 /** The first time somebody proves that they are reached at a number, what was set up before it ends. */
 export async function firstProofs(bench: Bench) {
@@ -451,15 +458,16 @@ export async function firstProofs(bench: Bench) {
 let newcomers = 400;
 /** A number nobody has yet. */
 const nobodys = () => `${ours}0${(newcomers += 1)}`;
-/** How many people, accounts and memberships a number has made. */
-async function made({ compare, databases }: Bench, name: string, phone: string, wanted: number) {
+/** How many people, accounts and memberships a number or an address has made. */
+export async function made({ compare, databases }: Bench, name: string, contact: string, wanted: number) {
   const sql = `SELECT count(*) FROM event_store_events claims JOIN event_store_events made ON made.stream_version = 1
         AND made.stream_id IN ('identity.user-' || (claims.payload->>'userId'),
           'identity.account-' || (claims.payload->>'accountId'),
           'identity.membership-' || (claims.payload->>'membershipId'))
       WHERE claims.event_type = 'identity.registration-operation.claimed'
         AND claims.payload->>'operationKeyDigest' = $1`;
-  const key = digest(`identity.registration-operation:v1:phone:${phone}`);
+  const sort = contact.includes("@") ? "email" : "phone";
+  const key = digest(`identity.registration-operation:v1:${sort}:${contact}`);
   const { rows } = await databases.on("native", "identity").query<{ count: string }>(sql, [key]);
   compare.note(name, Number(rows[0]!.count) === wanted ? null : `made ${rows[0]!.count}, not ${wanted}`);
 }
@@ -522,12 +530,12 @@ export async function registering(bench: Bench) {
   }
   await bench.admit();
 }
-const identityEvent = (type: string): Caught => ({
+export const identityEvent = (type: string): Caught => ({
   table: "event_store_events",
   on: "BEFORE INSERT ON event_store_events",
   when: `NEW.event_type = 'identity.${type}'`,
 });
-const updating = (table: string, when: string): Caught => ({ table, on: `BEFORE UPDATE ON ${table}`, when });
+export const updating = (table: string, when: string): Caught => ({ table, on: `BEFORE UPDATE ON ${table}`, when });
 const used = updating("identity_phone_code_tokens", "NEW.consumed_at IS NOT NULL");
 const revoked = updating("identity_linked_platform_authorizations", "NEW.status = 'revoked'");
 const voided = updating("identity_account_selection_tokens", "true");
@@ -540,14 +548,14 @@ const [told, verified, enabled] = [noPasskeys, confirmed, byCodes].map((type) =>
 ];
 
 /** Where the native host dies, whether that is stored, and the write that fails to leave as much on the other side. */
-type Loss = readonly [
+export type Loss = readonly [
   name: string,
   context: PlatformApiContextName,
   dies: Caught,
   isStored: boolean,
   fails: Caught | null,
 ];
-async function lose(bench: Bench, [name, context, dies, isStored, fails]: Loss, ask: Ask) {
+export async function lose(bench: Bench, [name, context, dies, isStored, fails]: Loss, ask: Ask) {
   const undo = fails && (await trap(bench.databases.on("typescript", context), true, fails));
   await bench.compare.alone(`${name}, on the other side`, "typescript", ask, "front", fails ? 500 : 200);
   await undo?.();

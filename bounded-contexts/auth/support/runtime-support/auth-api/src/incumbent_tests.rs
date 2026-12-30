@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations, links,
     passkey_removal, passkey_sign_in, passkeys, password_change, passwords, phone_codes, providers,
-    requests, routes, sessions, starting, strength,
+    reached, requests, routes, sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -396,6 +396,36 @@ fn the_typescript_is_the_one_this_follows() {
             "function normalizePhoneCode(",
             "\n}\n",
             0x502b_7950_710f_9a96,
+        ),
+        (
+            LINKS,
+            "  app.post(\"/magic-link/consume\",",
+            "\n  });\n",
+            0xc045_0747_c19b_caa8,
+        ),
+        (
+            STORE,
+            "export async function consumeMagicLinkToken(",
+            "\n}\n",
+            0x0ecc_610e_e3b9_9f73,
+        ),
+        (
+            STORE,
+            "export async function hasPendingMagicLinkRegistration(",
+            "\n}\n",
+            0xab8c_bf62_af7e_82f1,
+        ),
+        (
+            SERVICES,
+            "export function findEmailContactMethod(",
+            "\n}\n",
+            0x7c16_aa75_e6f7_cd66,
+        ),
+        (
+            SERVICES,
+            "export function isEmailVerified(",
+            "\n}\n",
+            0x2da7_a3d6_63db_94bd,
         ),
         (
             STORE,
@@ -1345,7 +1375,6 @@ const LEFT_WRITES: [&str; 13] = [
     "/api/auth/guest-checkout/start",
     "/api/auth/invitations/accept",
     "/api/auth/invitations/acceptance-status",
-    "/api/auth/magic-link/consume",
     "/api/auth/passkeys/register",
     "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
@@ -1973,6 +2002,14 @@ fn a_caller_reads_the_same_words() {
             phone_codes::REFUSED,
         ),
         (
+            "support.apiSupport.magicLinkRoutes.magic.link.is.invalid.or.has",
+            links::REFUSED,
+        ),
+        (
+            "support.routeSupport.authHost.sign.in.temporarily.unavailable",
+            links::LATER,
+        ),
+        (
             "features.accountSelection.readModel.role.member",
             choosing::ANY_ROLE,
         ),
@@ -2031,6 +2068,7 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::LINK,
             routes::CODE,
             routes::USE_CODE,
+            routes::USE_LINK,
             routes::INSPECT,
             routes::INVITED,
         ];
@@ -2107,6 +2145,15 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             (max, 600_000, false)
         );
     }
+    let opened = part(LINKS, "const magicLinkConsumeRateLimits = ", "\n});\n");
+    for (limit, max) in [(links::BY_LINK, 5), (links::BY_PLACE, 10)] {
+        let rule = format!("rule: {{ max: {max}, windowMs: 10 * 60 * 1000 }}");
+        assert_eq!(opened.matches(&rule).count(), 1);
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (max, 600_000, false)
+        );
+    }
     let asked = part(PASSKEYS, "const CHALLENGE_PURPOSES", ");\n");
     let rule = "{ max: 30, windowMs: 5 * 60 * 1000 }";
     assert_eq!(asked.matches(rule).count(), 1);
@@ -2120,6 +2167,7 @@ fn tries_are_counted_as_the_typescript_counts_them() {
     let [link, link_from] = requests::LINKS;
     let [code, code_from] = requests::CODES;
     let [used_code, used_from] = phone_codes::TRIES;
+    let [used_link, opened_from] = links::TRIES;
     let [change, change_from] = password_change::TRIES;
     let [invitation, invitation_from] = invitations::LINKS;
     for (surface, made) in [
@@ -2134,6 +2182,8 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (code_from, &codes),
         (used_code, &used),
         (used_from, &used),
+        (used_link, &opened),
+        (opened_from, &opened),
         (invitation, &invited),
         (invitation_from, &invited),
     ] {
@@ -2157,7 +2207,29 @@ fn a_name_is_refused_for_the_same_reasons() {
         "] as const",
     );
     let codes = codes.split('"').skip(1).step_by(2);
-    assert!(codes.eq(phone_codes::NAMES_REFUSED));
+    assert!(codes.eq(reached::NAMES_REFUSED));
+}
+
+/// `links.rs` turns away a link that holds the details of a registration. Once something makes one, it has to
+/// finish it, as `finishPendingRegistration` does.
+#[test]
+fn no_link_holds_the_details_of_a_registration() {
+    let makers = [
+        LINKS,
+        REGISTRATION,
+        INVITATIONS,
+        INVITED,
+        GUESTS,
+        PASSKEYS,
+        PHONES,
+        SOCIAL,
+        SELECTION,
+        PASSWORDS,
+    ];
+    let made = makers.map(|text| text.matches("insertMagicLinkToken(").count());
+    assert_eq!(made.iter().sum::<usize>(), 1);
+    let kept = part(LINKS, "    await insertMagicLinkToken(", "\n    });\n");
+    assert!(!kept.contains("pendingRegistration"));
 }
 
 /// Nobody may choose a password that the TypeScript refuses, nor the other way round.
