@@ -175,10 +175,8 @@ describe("eBay price and quantity", () => {
   describe("eBay's own reason", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     beforeEach(() => void warn.mockClear());
-    const logged = () =>
-      warn.mock.calls
-        .filter(([what]) => what === "[channels] eBay refused a change to a listing")
-        .map(([, line]) => JSON.parse(String(line)));
+    const logged = (line = "[channels] eBay refused a change to a listing") =>
+      warn.mock.calls.filter(([what]) => what === line).map(([, line]) => JSON.parse(String(line)));
     const ids = { operationId: "operation", connectionId: "connection", channelListingId: "channel-listing" };
     const condition = {
       errorId: 25059,
@@ -207,7 +205,6 @@ describe("eBay price and quantity", () => {
       expect(logged()).toEqual([
         {
           ...ids,
-          code: "validation",
           call: "POST bulk_update_price_quantity",
           refused: [{ about: null, status: 400, errors: [conditionLogged] }],
         },
@@ -216,7 +213,6 @@ describe("eBay price and quantity", () => {
       expect(await update(4)).toEqual(rejected("authorization"));
       expect(logged()[1]).toEqual({
         ...ids,
-        code: "authorization",
         call: "GET offer/{id}",
         refused: [
           {
@@ -245,7 +241,6 @@ describe("eBay price and quantity", () => {
       expect(logged()).toEqual([
         {
           ...ids,
-          code: "validation",
           call: "POST bulk_update_price_quantity",
           refused: [
             { about: "item", status: 400, errors: [conditionLogged] },
@@ -264,9 +259,27 @@ describe("eBay price and quantity", () => {
       ebay.fail("change", { status: 400, body: { errors: [condition] } });
       ebay.fail("end", { status: 200, body: { warnings: [{ errorId: 25402 }] } });
       expect(await delist()).toEqual(rejected("provider-unavailable"));
-      expect(logged().map(({ call, code, refused }) => [call, code, refused[0].errors[0].errorId])).toEqual([
-        ["POST bulk_update_price_quantity", "validation", 25059],
-        ["POST offer/{id}/withdraw", "provider-unavailable", 25402],
+      expect(logged().map(({ call, refused }) => [call, refused[0].errors[0].errorId])).toEqual([
+        ["POST bulk_update_price_quantity", 25059],
+        ["POST offer/{id}/withdraw", 25402],
+      ]);
+    });
+
+    it("is not claimed for a success that does not say whether the change was made", async () => {
+      const { ebay, update, delist } = shop();
+      ebay.fail("change", { status: 200, body: {} });
+      expect(await update(4)).toEqual(rejected("provider-unavailable"));
+      ebay.fail("change", { status: 200, body: "x".repeat(300_000) });
+      expect(await update(4)).toEqual(rejected("provider-unavailable"));
+      ebay.fail("change", { status: 400, body: { errors: [condition] } });
+      ebay.fail("end", { status: 200, body: {} });
+      expect(await delist()).toEqual(rejected("provider-unavailable"));
+      expect(logged()).toHaveLength(1);
+      const unread = { ...ids, status: 200 };
+      expect(logged("[channels] eBay's answer to a change of a listing could not be read")).toEqual([
+        { ...unread, call: "POST bulk_update_price_quantity" },
+        { ...unread, call: "POST bulk_update_price_quantity" },
+        { ...unread, call: "POST offer/{id}/withdraw" },
       ]);
     });
 
