@@ -708,7 +708,8 @@ mod tests {
                 // Nobody has said anything yet.
                 CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
                 SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
-                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM | READINESS => {
+                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM | READINESS
+                | PREVIEW | STANDARD => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -840,15 +841,15 @@ mod tests {
             let mut call = call(rule(STANDARD), "", Vec::new());
             call.headers
                 .insert("x-forwarded-for", address.parse().unwrap());
-            answers.clone().answer(rule(STANDARD), call).await
+            let told = answers.clone().answer(rule(STANDARD), call).await;
+            told.unwrap().status
         };
         for _ in 0..120 {
             // It has no price.
-            assert!(told("192.0.2.1").await.is_err());
+            assert_eq!(told("192.0.2.1").await, StatusCode::BAD_REQUEST);
         }
-        let limited = told("192.0.2.1").await.unwrap();
-        assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
-        assert!(told("192.0.2.2").await.is_err());
+        assert_eq!(told("192.0.2.1").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(told("192.0.2.2").await, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
