@@ -39,7 +39,7 @@ import {
  * Purpose-specific wallet-adjustment permissions ratified by ADR 0020, distinct
  * from `payouts.*`: an ordinary account operator with payout authority can never
  * reach the platform adjustment surface. Granted to platform-admin only (see
- * `ROLE_PERMISSIONS` in `@chase-sets/auth-context`, contract-tested there). Posting
+ * `ROLE_PERMISSIONS` in `@chase-sets/auth-context`, contract-tested there). Requesting
  * (`create`), approval, and reversal additionally require the acting session
  * to be recently authenticated -- see `requireRecentAuthentication` below.
  */
@@ -188,8 +188,17 @@ function parseAdjustmentId(value: unknown): WalletAdjustmentId {
   return parseTypedIdBoundary(value, "wad", "adjustmentId");
 }
 
-function parseUserId(value: unknown, fieldName: string): UserId {
-  return parseTypedIdBoundary(value, "usr", fieldName);
+/** An approver is the person signed in to the request, so a request that names one is refused, not ignored. */
+function refuseNamedApprovers(body: Readonly<Record<string, unknown>>): void {
+  for (const field of ["approvedByUserId", "elevationApprovedByUserId"]) {
+    if (body[field] !== undefined && body[field] !== null) {
+      throw new WalletAdjustmentInputError(
+        field,
+        "approver_not_accepted",
+        "A request can't name an approver. Each approver signs in and approves the adjustment themselves.",
+      );
+    }
+  }
 }
 
 function parseDirection(value: unknown): LedgerEntryDirection {
@@ -590,6 +599,7 @@ export function createWalletAdjustmentRoutes(
     }
     try {
       const body = await c.req.json().catch(() => ({}));
+      refuseNamedApprovers(body);
       const targetAccountId = parseAccountId(body.targetAccountId);
       const direction = parseDirection(body.direction);
       const amount = parseAmount(body.amount);
@@ -645,15 +655,12 @@ export function createWalletAdjustmentRoutes(
         );
       }
       const body = await c.req.json().catch(() => ({}));
-      const elevationApprovedByUserId =
-        body.elevationApprovedByUserId === undefined || body.elevationApprovedByUserId === null
-          ? null
-          : parseUserId(body.elevationApprovedByUserId, "elevationApprovedByUserId");
-      const snapshot = await services.approveAndPost(
+      refuseNamedApprovers(body);
+      const snapshot = await services.approve(
         {
           adjustmentId,
           approvedBy: access.actor.userId as UserId,
-          ...(elevationApprovedByUserId ? { elevationApprovedBy: elevationApprovedByUserId } : {}),
+          approverBenefits: existing.target_account_id === access.actor.accountId,
         },
         contextForTargetAccount(access.context, existing.target_account_id as AccountId),
       );
@@ -712,15 +719,13 @@ export function createWalletAdjustmentRoutes(
         );
       }
       const body = await c.req.json().catch(() => ({}));
-      const approvedBy = parseUserId(body.approvedByUserId, "approvedByUserId");
-      const elevationApprovedBy = parseUserId(body.elevationApprovedByUserId, "elevationApprovedByUserId");
+      refuseNamedApprovers(body);
       const explanation = parseExplanation(body.explanation);
       const result = await services.reverse(
         {
           adjustmentId,
           requestedBy: access.actor.userId as UserId,
-          approvedBy,
-          elevationApprovedBy,
+          selfBenefiting: existing.target_account_id === access.actor.accountId,
           ...(explanation ? { explanation } : {}),
         },
         contextForTargetAccount(access.context, existing.target_account_id as AccountId),
