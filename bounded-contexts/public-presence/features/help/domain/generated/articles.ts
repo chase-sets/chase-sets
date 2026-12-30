@@ -4370,7 +4370,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.",
+              value:
+                "Each one sold uses one up, whether it sells on Chase Sets, TCGplayer or eBay. If you typed 5 and 2 sell, 3 are left.",
             },
           ],
           [
@@ -4382,7 +4383,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "If an order is cancelled before it ships, its units go back on sale.",
+              value: "If a Chase Sets order is cancelled before it ships, its units go back on sale.",
             },
           ],
           [
@@ -4399,7 +4400,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.",
+              "A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock.",
           },
         ],
       },

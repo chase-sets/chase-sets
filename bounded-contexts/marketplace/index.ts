@@ -32,6 +32,7 @@ import {
   buildMarketplaceInventoryProjectionHandlers,
 } from "./features/listings/integrations/supply/supply-projection";
 import { buildMarketplaceCatalogPictureProjectionHandlers } from "./features/listings/integrations/catalog/catalog-picture";
+import { buildChannelSaleQuantityReactionHandlers } from "./features/listings/integrations/supply/channel-sale-quantity-reaction";
 import { buildListingQuantityReactionHandlers } from "./features/listings/integrations/supply/listing-quantity-reaction";
 import { marketplaceListingQuantitySchemaMigrations } from "./features/listings/integrations/supply/listing-quantity-schema";
 import { buildListingStockReactionHandlers } from "./features/listings/integrations/supply/listing-stock-reaction";
@@ -221,6 +222,8 @@ const baseModule = defineBoundedContextModule<MarketplaceServices, PgTransaction
             buildBuyerInstrumentReconciliation(services.offerPaymentAuthorization.reconcile),
           "ordering.marketplace-listing-quantity-reaction": () => listingQuantityReactionHandlers,
           "inventory.marketplace-listing-quantity-reaction": () => listingQuantityReactionHandlers,
+          "inventory.marketplace-channel-sale-quantity-reaction": () =>
+            buildChannelSaleQuantityReactionHandlers(services.db, services.listings),
           "inventory.marketplace-listing-stock-reaction": () => listingStockReactionHandlers,
           "marketplace.marketplace-listing-stock-reaction": () => listingStockReactionHandlers,
           "pricing.marketplace-managed-offer-reaction": () =>

@@ -518,8 +518,12 @@ function assertListingCreationSafeNumbers(value: unknown): void {
   else if (value !== null && typeof value === "object") Object.values(value).forEach(assertListingCreationSafeNumbers);
 }
 
-/** The Order that took units from a Listing's typed quantity, or gave them back when it was cancelled. */
+/**
+ * The Order or channel sale that took units from a Listing's typed quantity, or the cancelled Order that gave them
+ * back.
+ */
 export type MarketplaceListingQuantityUsePayload = Readonly<{
+  /** The Order's id, or the stream of a sale Inventory recorded from a channel. */
   orderId: string;
   change: "sold" | "returned";
   units: number;
@@ -532,7 +536,7 @@ export type MarketplaceListingQuantityCapUpdatedPayload = MarketplaceListingPric
     quantityCap: number;
     /** Present only when this update starts or stops following stock. */
     followsStock?: boolean;
-    /** Present only when an Order, not the seller or stock, changed the cap. */
+    /** Present only when a sale or its cancellation, not the seller or stock, changed the cap. */
     quantityUse?: MarketplaceListingQuantityUsePayload;
     purchaseLimits?: MarketplacePurchaseLimitsPayload;
   }>;
