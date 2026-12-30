@@ -412,6 +412,7 @@ export async function endedMeanwhile(bench: Bench) {
 
 /** Five that went wrong are the last of a person, and of a place, for a while. */
 export async function tooMany(bench: Bench) {
+  const { compare, databases } = bench;
   const { plain, "tries often": often } = person;
   const { owner } = accounts;
   const tries = (body: object, headers = elsewhere()) => post(bench, signIn, body, "nobody", headers);
@@ -433,6 +434,40 @@ export async function tooMany(bench: Bench) {
   await refused(bench, "both are full", 429, who, tries({ email }, near));
   await refused(bench, "no JSON of a full place", 500, failed, post(bench, signIn, "{", "nobody", near));
   await session(bench, "the same person elsewhere", tries(right), owner);
+
+  // One limit for both hosts: a try at either is the next one of the same count.
+  const shared = (n: number) =>
+    post(bench, signIn, { email: "nobody-at-both@example.test", password: "x" }, "nobody", {
+      "x-forwarded-for": `2001:db8:4c::${n + 1}`,
+    });
+  for (let n = 0; n < 5; n += 1)
+    await compare.alone("a try at one of two hosts", "native", shared(n), doors[n % 2]!, 401);
+  for (const [n, door] of doors.entries())
+    await compare.alone(`a sixth try at the ${door}`, "native", shared(5 + n), door, 429);
+
+  // A password nobody can read is neither right nor wrong.
+  for (let n = 0; n < 6; n += 1)
+    await refused(
+      bench,
+      "no text for a password",
+      500,
+      failed,
+      tries({ email: plain.email, password: { toString: 1 } }),
+    );
+  await session(bench, "the same person after that", tries(right), owner);
+
+  const keys = [
+    ["identifier", `email:${email}`],
+    ["identifier", `email:${plain.email}`],
+    ["ip", "2001:db8:4b::1"],
+  ].map(([of, key]) => `'auth.sign-in.${of}-failures:${digest(key!)}'`);
+  const kept = await compare.rows(
+    "tries that are kept",
+    (side) => databases.on(side, "auth"),
+    `SELECT limit_key || ' ' || attempts || ' ' || (resets_at BETWEEN now() + interval '1 minute' AND now() + interval '5 minutes') AS row
+      FROM auth_attempt_counts WHERE limit_key IN (${keys.join(", ")}) ORDER BY limit_key`,
+  );
+  compare.note("tries that are kept", kept === keys.length ? null : `are ${kept}`);
 
   // What is refused for another reason is not counted.
   for (let n = 0; n < 6; n += 1)
@@ -498,14 +533,15 @@ export async function rushToSignIn(bench: Bench) {
   await counted(bench, "one choice, many times", "race of choices", [1, 0, 1]);
 
   const right = many(12, () => withPassword(bench, "race of one"));
-  const letIn = how(await atOnce(bench, "many sign-ins of one", [200, 503], right), 200);
+  // While five are looked at, nobody else is.
+  const letIn = how(await atOnce(bench, "many sign-ins of one", [200, 429, 503], right), 200);
   compare.note("many sign-ins of one", letIn > 0 ? null : "none came through");
   await counted(bench, "many sign-ins of one", "race of one", [letIn, 0, letIn]);
 
-  // Whoever waits for their turn while the last try is used up has none.
+  // Each is counted before any is answered, whichever host it is at.
   const { email } = person["race of tries"];
   const tries = many(12, () => post(bench, signIn, { email, password: "x" }));
-  const tried = await Promise.all(tries.map((ask) => compare.alone("many tries", "native", ask)));
+  const tried = await Promise.all(tries.map((ask, n) => compare.alone("many tries", "native", ask, doors[n % 2])));
   const told = `${how(tried, 401)} and ${how(tried, 429)}`;
   compare.note("many tries at once", told === "5 and 7" ? null : `are ${told}`);
 
@@ -514,7 +550,7 @@ export async function rushToSignIn(bench: Bench) {
   const beside = atOnce(
     bench,
     "beside a revocation",
-    [200, 409, 503],
+    [200, 409, 429, 503],
     many(16, () => withPassword(bench, name)),
   );
   for (const generation of many(5, (n) => n + 1)) {

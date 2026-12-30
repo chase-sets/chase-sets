@@ -26,6 +26,7 @@ export const auth: Subject = {
       "UPDATE (secret_hash, updated_at) ON identity_password_credentials",
       "SELECT, INSERT, UPDATE ON identity_account_selection_tokens",
       "INSERT, UPDATE ON identity_session_tokens",
+      "SELECT, INSERT, UPDATE, DELETE ON auth_attempt_counts",
       "UPDATE (revoked_at, updated_at) ON identity_guest_checkout_tokens",
       "SELECT (user_id, proven_at, ended_earlier) ON auth_first_contact_proofs",
       // Who asks for a link or a code, and what is kept and sent for it.

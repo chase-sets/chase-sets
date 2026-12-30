@@ -15,7 +15,7 @@
     "src/instant.rs": "c621ad1bc9046e4dec6036e71dc2f1b7d5c869dd0a5543d5847ccd5311404dbf",
     "src/job_events.rs": "dbb44946dff0e0659f19ddccff76fd9ab41a6bc75ea57e1da919e70bfd7360df",
     "src/lib.rs": "12dd3a55e6c68f6e08065036cf29db7d9aadfaa7380fcf771ec52d54a0a67a03",
-    "src/limits.rs": "061381613987e5c7834cc07c7d5356db6980260fdcf19bc0d234e7a0320a3b55",
+    "src/limits.rs": "628bfad1d4ff826686987fcf45abb76b9bd6dd4b6bfff9ec5c3d20536e698768",
     "src/money.rs": "214ddc4130a83a9c71b1c63f884e4ba705950df101feaa8036df0aaa8e68b892",
     "src/page.rs": "07d3ced3c35a851d4bc7b0c1ebc068db73c11e4f231bdb1160c83712e0536247",
     "src/query.rs": "3c75a866487591137bf61f9db00b3d907f60ebab2f109fde471f96d9ad55a3a3",

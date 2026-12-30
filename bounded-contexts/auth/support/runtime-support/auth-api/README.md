@@ -114,10 +114,13 @@ A sign-in is looked up for each request, so what one host ended lets nobody in a
 2. Only after the right password is somebody told that they cannot sign in now (403 `user_unavailable`), or that
    the password was set aside (403 `password_needs_confirmation`).
 3. Five wrong passwords in five minutes are the last for an address, and for the place they come from. After
-   that the answer is 429 `rate_limited` with `Retry-After`.
+   that the answer is 429 `rate_limited` with `Retry-After`. A try is counted before the password is looked at and
+   taken back unless it was wrong, so while five are looked at a sixth is refused, whatever its password. Both
+   runtimes count in `auth_attempt_counts`, so a limit is one for all their processes. A try whose caller leaves
+   before the answer stays counted.
 4. One password is compared at a time, because each takes 32 MiB. The next waits up to 5 seconds for its turn,
    and is 503 `unavailable` after that. So where many sign in at once, somebody with the right password may be told
-   to try again. When the turn comes, item 3 is looked at again.
+   to try again.
 5. A password that was hashed in an older way is hashed anew once it was right, unless it was changed
    meanwhile. Each runtime reads what the other one made. One that would take more than 32 MiB to compare is a
    failure (500). Nothing writes one. After a wrong one that takes less to compare, the host works on until it has
@@ -231,7 +234,8 @@ For the changes it needs:
    `credential_device_type`, `credential_backed_up` and `updated_at` are enough.
 5. To keep a link or a code, `INSERT` on `identity_magic_link_tokens`, `identity_phone_code_tokens` and
    `notification_outbox`, and `USAGE` on the sequence of the last one.
-6. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+6. To count tries, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `auth_attempt_counts`.
+7. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For

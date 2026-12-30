@@ -1,19 +1,62 @@
 //! How often somebody may try, by whom they say they are and by where they come from:
-//! `createAuthRateLimitPair` of `features/sign-in/api/rate-limits.ts`.
+//! `createAuthRateLimitPair` of `features/sign-in/api/rate-limits.ts` and `features/sign-in/read-model/attempt-counts.ts`.
 //!
-//! Only this file knows where tries are counted.
+//! Every process of either host counts in the same table, so a limit is one limit however many there are.
 
-use chase_sets_api_mounts::{Answer, Hosted, Limit, Limiter};
+use crate::secrets;
+use chase_sets_api_mounts::{Answer, Failed, Hosted, Limit};
+use chase_sets_event_store::{Param, Pool, ToSql, Type, column};
+use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::json;
 
 /// `rateLimitExceededJsonResponse`
 pub const TOO_MANY: &str = "Too many requests. Please retry after the rate-limit window.";
 
+/// `COUNT_ATTEMPTS_SQL`. Two that share both keys take them in one order.
+pub const COUNT: &str = "
+INSERT INTO auth_attempt_counts AS stored (limit_key, attempts, resets_at)
+SELECT attempt.limit_key, 1, now() + attempt.window_ms * interval '1 millisecond'
+FROM unnest($1::text[], $2::double precision[]) AS attempt (limit_key, window_ms)
+ORDER BY attempt.limit_key
+ON CONFLICT (limit_key) DO UPDATE SET
+  attempts = CASE WHEN stored.resets_at <= now() THEN 1 ELSE stored.attempts + 1 END,
+  resets_at = CASE WHEN stored.resets_at <= now() THEN excluded.resets_at ELSE stored.resets_at END
+RETURNING limit_key, attempts, greatest(ceil(extract(epoch FROM resets_at - now())), 1)::integer AS retry_after_seconds";
+/// `DELETE_ENDED_SQL`. Each new window clears a few that ended.
+pub const CLEAR: &str = "
+DELETE FROM auth_attempt_counts
+WHERE limit_key IN (
+  SELECT limit_key FROM auth_attempt_counts
+  WHERE resets_at <= now()
+  ORDER BY resets_at
+  LIMIT 20
+  FOR UPDATE SKIP LOCKED
+)";
+/// `uncountAttempts`
+pub const TAKE_BACK: &str = "
+UPDATE auth_attempt_counts AS stored
+SET attempts = greatest(least(stored.attempts, attempt.max) - 1, 0)::integer
+FROM (
+  SELECT held.limit_key, taken.max
+  FROM auth_attempt_counts AS held
+  JOIN unnest($1::text[], $2::double precision[]) AS taken (limit_key, max) ON taken.limit_key = held.limit_key
+  ORDER BY held.limit_key
+  FOR UPDATE OF held
+) AS attempt
+WHERE stored.limit_key = attempt.limit_key";
+
 /// What is counted: the name the TypeScript gives it, and that name as a setting has it.
 pub struct Surface {
     pub name: &'static str,
     pub key: &'static str,
+}
+
+/// What is counted by itself.
+#[derive(Clone, Copy)]
+struct Counted {
+    surface: &'static str,
+    limit: Limit,
 }
 
 /// Tries that count twice.
@@ -22,54 +65,135 @@ pub struct Attempts {
     from: Counted,
 }
 
-/// What is counted by itself.
-pub struct Counted {
-    surface: &'static str,
-    limiter: Limiter,
-}
-
-impl Counted {
-    pub fn new(hosted: &Hosted, Surface { name, key }: Surface, limit: Limit) -> Self {
-        let limit = limit.configured(key, |name| hosted.setting(name));
-        Self {
-            surface: name,
-            limiter: Limiter::new(name, limit),
-        }
-    }
+/// One try, by whom and from where.
+#[derive(Clone, Copy)]
+pub struct Try<'a> {
+    pub who: &'a str,
+    pub from: &'a str,
 }
 
 impl Attempts {
     pub fn new(hosted: &Hosted, [most, most_from]: [Limit; 2], [who, from]: [Surface; 2]) -> Self {
+        let counted = |Surface { name, key }: Surface, limit: Limit| Counted {
+            surface: name,
+            limit: limit.configured(key, |name| hosted.setting(name)),
+        };
         Self {
-            who: Counted::new(hosted, who, most),
-            from: Counted::new(hosted, from, most_from),
+            who: counted(who, most),
+            from: counted(from, most_from),
         }
+    }
+
+    /// What of a try is counted, and under which keys.
+    fn counted(&self, one: Try<'_>) -> Vec<(Counted, String)> {
+        let each = [(self.who, one.who), (self.from, one.from)];
+        let each = each
+            .into_iter()
+            .filter(|(counted, _)| !counted.limit.disabled);
+        each.map(|(counted, key)| (counted, stored_as(counted.surface, key)))
+            .collect()
     }
 
     /// Counts one more, whatever comes of it, and is what somebody is answered who had none left of either.
-    pub async fn one_more(&self, who: &str, from: &str) -> Option<Answer> {
-        let each = [(&self.who, who), (&self.from, from)].map(|(counted, key)| {
-            let seconds = counted.limiter.limited_as_made(key)?;
-            Some(too_many(counted.surface, seconds))
-        });
-        each.into_iter().flatten().next()
-    }
-
-    /// What somebody is answered who has no try left. Looking counts nothing.
-    pub async fn refused(&self, who: &str, from: &str) -> Option<Answer> {
-        let mut each = [(&self.who, who), (&self.from, from)].into_iter();
-        each.find_map(|(counted, key)| {
-            let seconds = counted.limiter.full_as_made(key)?;
-            Some(too_many(counted.surface, seconds))
-        })
-    }
-
-    /// One more that went wrong.
-    pub async fn count(&self, who: &str, from: &str) {
-        for (counted, key) in [(&self.who, who), (&self.from, from)] {
-            counted.limiter.limited_as_made(key);
+    pub async fn one_more(&self, db: &Pool, one: Try<'_>) -> Result<Option<Answer>, Failed> {
+        let counted = self.counted(one);
+        if counted.is_empty() {
+            return Ok(None);
         }
+        let windows = |limit: Limit| limit.window_ms as f64;
+        let rows = ask(db, COUNT, &counted, windows).await?;
+        if rows.iter().any(|(_, attempts, _)| *attempts == 1) {
+            // This one is counted by now. The next new window clears what is left here.
+            let _ = clear(db).await;
+        }
+        for (Counted { surface, limit }, key) in counted {
+            let row = rows.iter().find(|(stored, ..)| *stored == key);
+            let (_, attempts, seconds) =
+                row.ok_or_else(|| Failed("a try was not counted".into()))?;
+            if i64::from(*attempts) > i64::from(limit.max) {
+                return Ok(Some(too_many(surface, (*seconds).into())));
+            }
+        }
+        Ok(None)
     }
+
+    /// Does what a try that [`Self::one_more`] let through was for. It stays counted only if that shows
+    /// that it was wrong. A failure shows nothing.
+    pub async fn judge<T, E>(
+        &self,
+        db: &Pool,
+        one: Try<'_>,
+        work: impl Future<Output = Result<T, E>>,
+        is_wrong: impl FnOnce(&T) -> bool,
+    ) -> Result<T, E> {
+        let outcome = work.await;
+        if !outcome.as_ref().is_ok_and(is_wrong) {
+            // Whoever is answered by now is answered so all the same.
+            let _ = self.take_back(db, one).await;
+        }
+        outcome
+    }
+
+    async fn take_back(&self, db: &Pool, one: Try<'_>) -> Result<(), Failed> {
+        let counted = self.counted(one);
+        if counted.is_empty() {
+            return Ok(());
+        }
+        let (keys, most) = columns(&counted, |limit| limit.max.into());
+        db.session()
+            .await?
+            .execute(TAKE_BACK, &binds(&keys, &most))
+            .await?;
+        Ok(())
+    }
+}
+
+/// `attemptCountKey`: no address and no number is in the table.
+fn stored_as(surface: &str, key: &str) -> String {
+    let key = match js::trim(key) {
+        "" => "local",
+        key => key,
+    };
+    format!("{surface}:{}", secrets::hashed(key))
+}
+
+type Columns<'a> = (Vec<&'a str>, Vec<f64>);
+
+fn columns(counted: &[(Counted, String)], number: impl Fn(Limit) -> f64) -> Columns<'_> {
+    counted
+        .iter()
+        .map(|(counted, key)| (key.as_str(), number(counted.limit)))
+        .unzip()
+}
+
+fn binds<'a>(keys: &'a Vec<&'a str>, numbers: &'a Vec<f64>) -> [Param<'a>; 2] {
+    [
+        (keys as &(dyn ToSql + Sync), Type::TEXT_ARRAY),
+        (numbers, Type::FLOAT8_ARRAY),
+    ]
+}
+
+/// The key, the tries in its window and the seconds until that ends, for each.
+async fn ask(
+    db: &Pool,
+    sql: &str,
+    counted: &[(Counted, String)],
+    number: impl Fn(Limit) -> f64,
+) -> Result<Vec<(String, i32, i32)>, Failed> {
+    let (keys, numbers) = columns(counted, number);
+    let rows = db
+        .session()
+        .await?
+        .query(sql, &binds(&keys, &numbers))
+        .await?;
+    rows.iter()
+        .map(|row| Ok((column(row, 0)?, column(row, 1)?, column(row, 2)?)))
+        .collect()
+}
+
+async fn clear(db: &Pool) -> Result<(), Failed> {
+    db.session().await?.execute(CLEAR, &[]).await?;
+    Ok(())
 }
 
 fn too_many(surface: &str, seconds: i64) -> Answer {
@@ -86,65 +210,49 @@ fn too_many(surface: &str, seconds: i64) -> Answer {
 mod tests {
     use super::*;
 
-    fn attempts() -> Attempts {
-        let limit = Limit {
-            max: 2,
-            window_ms: 60_000,
-            disabled: false,
-        };
-        let counted = |surface| Counted {
-            surface,
-            limiter: Limiter::new(surface, limit),
-        };
+    const LIMIT: Limit = Limit {
+        max: 2,
+        window_ms: 60_000,
+        disabled: false,
+    };
+
+    fn attempts(who: Limit, from: Limit) -> Attempts {
+        let counted = |surface, limit| Counted { surface, limit };
         Attempts {
-            who: counted("who"),
-            from: counted("from"),
+            who: counted("who", who),
+            from: counted("from", from),
         }
     }
 
-    #[tokio::test]
-    async fn two_that_went_wrong_are_the_last_of_a_person_and_of_a_place() {
-        let attempts = attempts();
-        let surface = async |who: &str, from: &str| {
-            let refused = attempts.refused(who, from).await?;
-            assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
-            assert_eq!(refused.headers.len(), 1);
-            Some(
-                refused.body["error"]["surface"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned(),
-            )
-        };
-        attempts.count("a", "x").await;
-        for _ in 0..5 {
-            assert_eq!(surface("a", "x").await, None);
-        }
-        attempts.count("a", "y").await;
-        assert_eq!(surface("a", "z").await.as_deref(), Some("who"));
-        assert_eq!(surface("b", "x").await, None);
-        attempts.count("b", "x").await;
-        assert_eq!(surface("c", "x").await.as_deref(), Some("from"));
-        // Whoever has none left of either is told of the first.
-        assert_eq!(surface("a", "x").await.as_deref(), Some("who"));
-        assert_eq!(surface("c", "z").await, None);
+    #[test]
+    fn a_try_is_kept_under_a_digest_of_whose_it_is() {
+        // printf a@example.test | sha256sum
+        let key = "auth.sign-in:16cf3de9fd08355b5c5d128e2ab1051836fe3c6ce88c76de8d2ad17649c3e3a7";
+        let stored = stored_as("auth.sign-in", " a@example.test\u{3000}");
+        assert_eq!(stored, key);
+        assert_ne!(stored, stored_as("auth.sign-in", "b@example.test"));
+        assert_eq!(stored_as("x", " "), stored_as("x", "local"));
     }
 
-    #[tokio::test]
-    async fn whoever_has_none_left_is_counted_all_the_same() {
-        let attempts = attempts();
-        let surface = async |who: &str, from: &str| {
-            let refused = attempts.one_more(who, from).await?;
-            Some(refused.body["error"]["surface"].to_string())
+    #[test]
+    fn what_has_no_limit_is_not_counted() {
+        let one = Try {
+            who: "a",
+            from: "b",
         };
-        for place in ["w", "x"] {
-            assert_eq!(surface("a", place).await, None);
-        }
-        for _ in 0..2 {
-            assert_eq!(surface("a", "y").await.as_deref(), Some("\"who\""));
-        }
-        assert_eq!(surface("b", "y").await.as_deref(), Some("\"from\""));
-        assert_eq!(surface("a", "y").await.as_deref(), Some("\"who\""));
+        let off = Limit {
+            disabled: true,
+            ..LIMIT
+        };
+        let surfaces = |who, from| {
+            let counted = attempts(who, from).counted(one);
+            let counted = counted.iter().map(|(counted, _)| counted.surface);
+            counted.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(surfaces(LIMIT, LIMIT), "who from");
+        assert_eq!(surfaces(off, LIMIT), "from");
+        assert_eq!(surfaces(LIMIT, off), "who");
+        assert_eq!(surfaces(off, off), "");
     }
 
     #[test]

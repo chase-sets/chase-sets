@@ -10,7 +10,6 @@ import { ago, day } from "./times";
 
 const link = "/magic-link/request";
 const code = "/phone-code/request";
-const doors = ["front", "back"] as const satisfies readonly Door[];
 const uninvited = `"code":"registration_admission_required"`;
 const disposable = `"code":"disposable_email_domain"`;
 const failed = `"error"`;
@@ -348,7 +347,7 @@ export async function storedRequests({ compare, databases, hosts }: Bench) {
   }
 }
 
-/** Many ask for the same person at once, half of them at either host, which each count for themselves. */
+/** Many ask for the same person at once, half of them at either host, which count together. */
 export async function rushOfRequests(bench: Bench) {
   const { compare, databases } = bench;
   const name = "race of one";
@@ -359,7 +358,7 @@ export async function rushOfRequests(bench: Bench) {
   ] as const) {
     const answers = await atOnce(bench, `many ${what}`, [200, 429], Array.from({ length: 12 }, ask));
     const given = answers.filter(({ status }) => status === 200).length;
-    compare.note(`many ${what}`, given === 3 * doors.length ? null : `gives ${given}`);
+    compare.note(`many ${what}`, given === 3 ? null : `gives ${given}`);
     const sql = `SELECT count(*) FROM ${table} WHERE user_id = $1`;
     const { rows } = await databases.on("native", "auth").query<{ count: string }>(sql, [user]);
     compare.note(`many ${what}`, Number(rows[0]!.count) === given ? null : `keeps ${rows[0]!.count}`);
