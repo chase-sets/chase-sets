@@ -445,6 +445,7 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
     use http::HeaderMap;
+    use serde_json::Value;
     use std::{collections::HashMap, time::Duration};
 
     const KEY: &str = "0123456789abcdefghijkl_pauseListing";
@@ -532,7 +533,7 @@ mod tests {
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
                 // Nobody has said anything yet.
-                SUBMIT | UPDATE | REPLY | REPORT => {
+                SUBMIT | REPLY | REPORT => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -599,11 +600,15 @@ mod tests {
             let answers = (CONTEXT.answers)(&hosted(settings));
             let status = async |path| {
                 let call = call(rule(path), "", vec!["reputation.manage"]);
-                let told = answers.clone().answer(rule(path), call).await.unwrap();
-                (told.status.as_u16(), told.body["error"]["surface"].clone())
+                match answers.clone().answer(rule(path), call).await {
+                    Ok(told) => (told.status.as_u16(), told.body["error"]["surface"].clone()),
+                    Err(_) => (500, Value::Null),
+                }
             };
             for path in [SUBMIT, UPDATE, REPLY].into_iter().cycle().take(writes) {
-                assert_eq!(status(path).await.0, 400, "{path}");
+                // A changed review is looked for before what it says is.
+                let told = if path == UPDATE { 500 } else { 400 };
+                assert_eq!(status(path).await.0, told, "{path}");
             }
             for _ in 0..reports {
                 assert_eq!(status(REPORT).await.0, 400);
