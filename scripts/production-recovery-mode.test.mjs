@@ -273,7 +273,7 @@ describe("production-recovery-mode", () => {
     expect(result.record.matchedRules[0]).toMatchObject({ ruleId: "event-store-contract" });
   });
 
-  it("treats an empty changed-files file as no changed files", () => {
+  it("reads the release's own changes when the changed-files file is empty", () => {
     const filePath = writeTempFile("release-changed-files.json", "\n");
     const options = parseProductionRecoveryModeArgs([
       "--release-commit",
@@ -287,9 +287,15 @@ describe("production-recovery-mode", () => {
     ]);
 
     expect(options.changedFilesJson).toBe("[]");
-    const result = classifyProductionRecoveryMode(options);
-    expect(result.passesRecoveryModeGate).toBe(true);
-    expect(result.record.mode).toBe("pitr");
+    const modeAfter = (addedLines) => {
+      const result = classifyProductionRecoveryMode(options, { readAddedLines: () => addedLines });
+      expect(result.passesRecoveryModeGate).toBe(true);
+      return result.record.mode;
+    };
+    expect(modeAfter([])).toBe("pitr");
+    expect(modeAfter([{ filePath: "bounded-contexts/orders/schema.ts", line: "DROP TABLE orders;" }])).toBe(
+      "precreated-fork",
+    );
   });
 
   it("prefers an explicit inline changed-files argument over the file", () => {

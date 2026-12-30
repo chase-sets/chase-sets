@@ -160,8 +160,8 @@ export function classifyProductionRecoveryMode(options, dependencies = {}) {
     })),
   );
 
-  // An empty list proves nothing when there was no base to compare with.
-  if (runtimeFiles.length > 0 || !isCommitSha(options.baseCommit))
+  // Only a list of nothing but tests and documents needs no look. An empty one proves nothing by itself.
+  if (runtimeFiles.length > 0 || changedFiles.length === 0)
     matches.push(...releaseStoredDataMatches(options, dependencies));
 
   let mode = "pitr";
