@@ -21,6 +21,8 @@ use http::{Method, StatusCode};
 use serde_json::Value;
 use std::sync::Arc;
 
+const MARKETPLACE: &str = "marketplace";
+
 const REFUSALS: Refusals = Refusals {
     signed_out: Some("Authentication required."),
     forbidden: Some("Forbidden."),
@@ -316,17 +318,20 @@ pub static CONTEXT: Context = Context {
             "catalog-product-measure-resolution" "v2"
         },
     },
-    reads: &[],
+    // Where the requests are that rest on what an item is in.
+    reads: &[MARKETPLACE],
     settings: &[],
     answers: |hosted| {
         Arc::new(Routes {
             catalog: hosted.database(NAME),
+            marketplace: hosted.database(MARKETPLACE),
         })
     },
 };
 
 struct Routes {
     catalog: Pool,
+    marketplace: Pool,
 }
 
 impl Answers for Routes {
@@ -481,6 +486,7 @@ impl Routes {
         let caller = call.signed_in()?.clone();
         let commands = Commands {
             db: &self.catalog,
+            requests: &self.marketplace,
             context: store::Context {
                 tenant_id: caller.tenant_id.clone(),
                 performed_by_user_id: caller.user_id.clone(),

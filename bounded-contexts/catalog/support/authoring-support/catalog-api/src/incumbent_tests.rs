@@ -12,6 +12,7 @@ use serde_json::Value;
 
 const API: &str = include_str!("../../api.ts");
 const RESPONSE: &str = include_str!("../../api-command-response.ts");
+const SERVICES: &str = include_str!("../../services.ts");
 const DRAFTS: &str = include_str!("../../draft-archive.ts");
 const DIMENSIONS: &str = include_str!("../../../../features/dimensions/domain/domain.ts");
 const DIMENSION_ROUTES: &str = include_str!("../../../../features/dimensions/api/route.ts");
@@ -594,6 +595,12 @@ fn the_typescript_is_the_one_this_follows() {
             "function withOperatorReferenceRecords(",
             "\n}\n",
             0x523a_8f2e_da1f_6910,
+        ),
+        (
+            SERVICES,
+            "export function createCatalogAuthoringPersistence(",
+            "\n}\n",
+            0x0c1a_63d9_bf40_435f,
         ),
         (DRAFTS, "const publishedUses", "", 0x7938_db34_6e98_0127),
         (
