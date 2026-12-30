@@ -37,7 +37,7 @@ SELECT
   confirmed_at,
   handoff_summary
 FROM checkout_sell_list_confirmation_pages
-WHERE confirmation_id = $1
+WHERE confirmation_id = ANY($1::text[])
 ORDER BY confirmed_at DESC
 LIMIT 1";
 
@@ -70,10 +70,12 @@ pub async fn lookup(db: &Pool, reference: &str) -> Result<Answer, Failed> {
     if let Some(row) = all(db, SESSION, &[Bind::Text(reference)]).await?.first() {
         return Ok(Answer::ok(json!({ "result": session(row, reference) })));
     }
-    if let Some(id) = confirmation_id(reference)
-        && let Some(row) = all(db, CONFIRMATION, &[Bind::Text(&id)]).await?.first()
-    {
-        return Ok(Answer::ok(json!({ "result": confirmation(row) })));
+    let ids = confirmation_ids(reference);
+    if !ids.is_empty() {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        if let Some(row) = all(db, CONFIRMATION, &[Bind::Texts(&ids)]).await?.first() {
+            return Ok(Answer::ok(json!({ "result": confirmation(row) })));
+        }
     }
     let code = "support_reference_not_found";
     Ok(Answer::error(StatusCode::NOT_FOUND, code, NOT_FOUND))
@@ -297,16 +299,33 @@ fn reference(confirmation: &str) -> String {
     format!("{PREFIX}{}", part(id))
 }
 
-/// `confirmationIdFromSellListSupportReference`
-fn confirmation_id(reference: &str) -> Option<String> {
+/// `confirmationIdsFromSellListSupportReference`: the ids a reference can stand for, as it doesn't
+/// tell whether a ULID at its end was written in capitals.
+fn confirmation_ids(reference: &str) -> Vec<String> {
     if !reference.to_uppercase().starts_with(PREFIX) {
-        return None;
+        return Vec::new();
     }
     let rest: String = reference.chars().skip(PREFIX.len()).collect();
     let rest = js::trim(&rest);
     let id = part(rest);
-    let is_one = !rest.is_empty() && id == rest.to_uppercase();
-    is_one.then(|| format!("slc_{}", id.to_ascii_lowercase()))
+    if rest.is_empty() || id != rest.to_uppercase() {
+        return Vec::new();
+    }
+    let mut ids = vec![format!("slc_{}", id.to_ascii_lowercase())];
+    if let Some((kind, ulid)) = ends_with_ulid(&id) {
+        ids.push(format!("slc_{}{ulid}", kind.to_ascii_lowercase()));
+    }
+    ids
+}
+
+/// `ENDS_WITH_ULID`: what names its kind, up to the last `_`, and the ULID.
+fn ends_with_ulid(id: &str) -> Option<(&str, &str)> {
+    let (kind, ulid) = id.split_at_checked(id.len().checked_sub(26)?)?;
+    let is_ulid = ulid.starts_with(|first| matches!(first, '0'..='7'))
+        && ulid.bytes().all(|sign| {
+            matches!(sign, b'0'..=b'9' | b'A'..=b'Z') && !matches!(sign, b'I' | b'L' | b'O' | b'U')
+        });
+    (is_ulid && (kind.is_empty() || kind.ends_with('_'))).then_some((kind, ulid))
 }
 
 #[cfg(test)]
@@ -314,9 +333,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_reference_names_one_confirmation() {
+    fn a_reference_names_the_ids_it_can_stand_for() {
+        let ulid = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        let small = ulid.to_ascii_lowercase();
+        for (told, ids) in [
+            ("CS-SL-01ABC".to_owned(), vec!["slc_01abc".to_owned()]),
+            (
+                format!("CS-SL-CHK_{ulid}"),
+                vec![format!("slc_chk_{small}"), format!("slc_chk_{ulid}")],
+            ),
+            (
+                format!("cs-sl-a_chk_{small}"),
+                vec![format!("slc_a_chk_{small}"), format!("slc_a_chk_{ulid}")],
+            ),
+            (
+                format!("CS-SL-{ulid}"),
+                vec![format!("slc_{small}"), format!("slc_{ulid}")],
+            ),
+            // No ULID: after no `_`, too large, too short, and with a letter none has.
+            (format!("CS-SL-CHK{ulid}"), vec![format!("slc_chk{small}")]),
+            (
+                format!("CS-SL-CHK-{ulid}"),
+                vec![format!("slc_chk-{small}")],
+            ),
+            (
+                format!("CS-SL-CHK_8{}", &ulid[1..]),
+                vec![format!("slc_chk_8{}", &small[1..])],
+            ),
+            (
+                format!("CS-SL-CHK_{}", &ulid[1..]),
+                vec![format!("slc_chk_{}", &small[1..])],
+            ),
+            (
+                format!("CS-SL-CHK_{}U", &ulid[..25]),
+                vec![format!("slc_chk_{}u", &small[..25])],
+            ),
+        ] {
+            assert_eq!(confirmation_ids(&told), ids, "{told}");
+        }
         for (told, id) in [
-            ("CS-SL-01ABC", Some("slc_01abc")),
             ("cs-sl- 01-a_c", Some("slc_01-a_c")),
             // Two letters that become an S and a K.
             ("c\u{17f}-\u{17f}l-01", Some("slc_01")),
@@ -326,11 +381,12 @@ mod tests {
             ("CS-SL-\u{17f}", None),
             ("CSG-01ABC", None),
         ] {
-            assert_eq!(confirmation_id(told).as_deref(), id, "{told}");
+            let ids: Vec<&str> = id.into_iter().collect();
+            assert_eq!(confirmation_ids(told), ids, "{told}");
         }
         let long = format!("CS-SL-{}", "x".repeat(81));
-        assert_eq!(confirmation_id(&long), None);
-        assert!(confirmation_id(&long[..86]).is_some());
+        assert!(confirmation_ids(&long).is_empty());
+        assert_eq!(confirmation_ids(&long[..86]).len(), 1);
         for (id, told) in [
             ("slc_01abc", "CS-SL-01ABC"),
             ("SLC-01abc", "CS-SL-01ABC"),

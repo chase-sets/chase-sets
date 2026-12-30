@@ -6,6 +6,7 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
+import { eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
@@ -51,6 +52,7 @@ describeDb("manual-sync-dark-inbound-clamp and recovery", () => {
   beforeEach(async () => {
     await resetMultiContextTestSchemas(pools);
     await pools.marketplace.query(marketplaceModule.schemaSql);
+    await pools.marketplace.query(eventSubscriptionSchemaSql);
   });
   afterAll(async () => closeMultiContextTestPools(pools));
 

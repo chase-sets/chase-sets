@@ -1,15 +1,13 @@
 {
   "dir": "bounded-contexts/inventory/features/inventory-items/api/inventory-api",
   "holds": "The native Inventory routes read stock, places, cards, returns, imports, the seller's own record, channel links, turnaround and the results of changes, put new items in stock and say what they cost, change storage locations and how much there is in stock, record sales outside Chase Sets, set stock aside, keep it for a buyer's checkout, share it among channels, keep what the seller answers about a channel's listings, and decide what becomes of what came back.",
-  "manifest": "33de61f8c33a6b2cc572f33f755193419ed00843bf015ce1aec7fc25d2d89afc",
+  "manifest": "04eea0192af975c30733458f3978c6fa2e7dcb9590eb25f0b84e8436c58bc6a5",
   "through": [
     "chase-sets-api-mounts",
     "chase-sets-event-store",
     "chase-sets-inventory-channel-sku-rematch-runner",
-    "chase-sets-inventory-current-item",
     "chase-sets-inventory-order-reservation-runner",
     "chase-sets-owner-writes",
-    "chase-sets-product-selection",
     "chase-sets-projection-runner"
   ],
   "consumers": {
@@ -27,7 +25,7 @@
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
     "src/holds.rs": "cf576e9ba26f4fac8479a1a475f3d70bb52de133c901257454cedf382430b6c7",
     "src/imports.rs": "2e63d7dfacc029a098e89f9cb8163a2e160cc8fec74e0c2ad8ab1e386a50e665",
-    "src/incumbent_tests.rs": "3aafa5479ea00fc1ae4320be5bcfb466be5adf8d1be23fee81153f666c03aae1",
+    "src/incumbent_tests.rs": "2da040f23d7f122e3ea13b368176cce99f3affb83097b0e805b55d3d4cf6c555",
     "src/items.rs": "a3087aa3ec305670378a3d6ae611a6523ea60ef3be9c1324cb9c6700fdee43ae",
     "src/ledger.rs": "f5445d83da32f25779fbd0fec519c6bc88adb20c36616170c8c29b4b76b93c9f",
     "src/lib.rs": "ef6b6a1bcc506c107c8a068afe0684e1b5d85db29c970df756ae7bfd08e82f00",
@@ -46,9 +44,9 @@
     "src/returned.rs": "5614cb4fb59ab3f6107e80845be5db14247d1b49317141b70342a3f24a2ba893",
     "src/review_looks.rs": "471f82a4ee08328a0d7d8b35515d9366c48ed305efb0a183a4ccc07a0fb73614",
     "src/routes.rs": "f944054cb43b7dd3a3671fe3674a4e5baf6d2d4772ae0f4c3d27d41f1818d919",
-    "src/selection.rs": "aab447f8c9f60a93a7fc6971ddbb23ea54d763785f846824fd87260143045b58",
+    "src/selection.rs": "9d3959028f0d6275abac781a92b0ecb46ac2b6b5b48262f502fbee4bcb606c50",
     "src/seller_skus.rs": "6cee773be50839903c5fa6d769e442cf05f38a7d0b3dad3a209e125dde71b38c",
-    "src/stock.rs": "09cad92056eb757a99432553e4c8c9d496f6e5005b69668f09cd73487f324fb8",
+    "src/stock.rs": "3db1a3483b1f98edf7bdf1f596511a3e360e9292b2c005383816a99630eedad6",
     "src/stock_intake.rs": "e904806642896e99b44983b8b0930d92029cab9e1150e75ecace0cf20b34ca1e",
     "src/switching.rs": "d19c4b5e5aa528e1289be873c4045f2937929ebaf94cee52385e7fac28b4baa9",
     "src/switching_changes.rs": "2a23e7895c1cda84b513cb4957776198be83255599b450a950b8cb69515a9bb7",

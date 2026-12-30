@@ -526,7 +526,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function resolveEvidenceRequirementsForListing(",
             "\n  }\n",
-            0x8f35_840e_2eec_5f63,
+            0xdb81_49d5_446f_9edd,
         ),
         (
             RUNTIME,
@@ -570,7 +570,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    getInventoryItemSupply:",
             0xc0fe_be8f_1d40_aec1,
         ),
-        (RESOLVER, "function stringList(", "", 0x81c7_7259_441a_4dc8),
+        (RESOLVER, "function stringList(", "", 0xe7e4_529d_e382_4295),
         (
             TOLD,
             "function readinessLocaleKey(",
@@ -756,7 +756,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0x08f1_81d2_3fc9_6a85,
+            0xa30c_bff5_c4e4_dd58,
         ),
         (
             POLICIES,
@@ -1658,7 +1658,7 @@ fn the_typescript_is_the_one_this_follows() {
             ERRORS,
             "function classifyListingError(",
             "\n}\n",
-            0x9147_1f68_3372_38a3,
+            0x823d_8b42_de77_189a,
         ),
         (
             RUNTIME,
@@ -2170,7 +2170,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "export class MarketplaceOfferAcceptanceReadinessError",
             "\nexport class MarketplaceOfferLifecycleError",
-            0x9f22_0166_b198_adc9,
+            0xbbdb_3bce_85db_27ee,
         ),
         (
             OFFER_RUNTIME,
@@ -2194,7 +2194,7 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_RUNTIME,
             "    previewOfferAcceptanceTerms: async (",
             "\n    listSubmittedOffers:",
-            0x3b79_c5a9_af9f_a8cc,
+            0x449b_ab7c_1f70_40b5,
         ),
         (
             OFFER_DOMAIN,
@@ -2462,7 +2462,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/certification-number\", async (c) => {",
             "\n  });\n",
-            0x3d51_9f47_62a6_e5b9,
+            0x2ad7_da5e_1970_a048,
         ),
         (
             ROUTES,
@@ -2516,7 +2516,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    setListingCertificationNumber: async (",
             "\n    },\n",
-            0xe517_0922_c87d_fe73,
+            0xb8dd_c2bf_2e72_992c,
         ),
         (
             RUNTIME,
@@ -2642,7 +2642,7 @@ fn the_typescript_is_the_one_this_follows() {
             ROUTES,
             "app.post(\"/listings/:id/publish\", async (c) => {",
             "\n  });\n",
-            0x9b16_85db_8ea3_ed62,
+            0x5609_8637_5a84_b893,
         ),
         (
             RUNTIME,
@@ -2672,7 +2672,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function inventoryCapacityRecoveryEvents(",
             "\n  }\n",
-            0x8c3d_3cca_78ad_a6ae,
+            0xe26b_f96c_eb7b_fd43,
         ),
         (
             RUNTIME,
@@ -2690,7 +2690,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    publishListing: async (",
             "\n    },\n",
-            0x7e62_737f_03f2_fd8b,
+            0xbdb7_e51a_e288_5cda,
         ),
         (
             DOMAIN,
@@ -2949,7 +2949,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function upsertBatchInventorySnapshot(",
             "\n  }\n",
-            0xf185_f423_8047_2004,
+            0x00d1_7a2d_9d43_9803,
         ),
         (
             RUNTIME,

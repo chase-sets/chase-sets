@@ -56,6 +56,7 @@ async fn a_task_is_worked_with_the_incumbent_requests() {
         let mut headers: Vec<_> = headers.lines().filter(kept).collect();
         let mut expected = more;
         expected.push("authorization: Bearer synthetic");
+        expected.push("accept-language: en-US");
         headers.sort_unstable();
         expected.sort_unstable();
         assert_eq!(headers, expected, "{first}");

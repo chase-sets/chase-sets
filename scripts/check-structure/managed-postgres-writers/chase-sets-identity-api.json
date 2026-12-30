@@ -23,7 +23,7 @@
     "src/names.rs": "798c9f4c486c920f84a7ed607918b154df15fc08a9332408b45892b2165c099e",
     "src/owners.rs": "eb4979fac73ff49452d3dc79afb57988d1ce72172246a15cf48573246e81a20b",
     "src/preferences.rs": "aac094515350cb4ef62e7a25c1e7c37a2fd39f88cea46dccc347f890292b9771",
-    "src/routes.rs": "5536abe67304f5eea95e91aff025f2d8dd5dc710b2171d4d701fe515ec70c4ca",
+    "src/routes.rs": "a6fcd807ba3cd799412b4342f3522442bea10cd12ea79da3680a24771151a272",
     "src/shapes.rs": "818acf521cccdf4c66eb06afa702b13dad340f77d3961e32694a62225e15d618",
     "src/users.rs": "e2874fb52442ad10b3680b9a5f250e3c12a5f3c0fc2b4d343aa682cefd58c84d"
   }
