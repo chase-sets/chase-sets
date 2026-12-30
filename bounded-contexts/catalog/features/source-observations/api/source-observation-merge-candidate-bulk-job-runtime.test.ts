@@ -14,7 +14,9 @@ import {
 import type { CatalogMergeCandidateAppliedMode } from "../domain/catalog-merge-candidate";
 import { CatalogMergeCandidateApplicationError } from "./promotion/catalog-merge-candidate-application";
 import { CatalogPromotionReferenceTargetUnresolvedError } from "./promotion/provider-reference-hierarchy-provisioner";
+import { BoundedHttpObjectError } from "./providers/bounded-http-object";
 import { context } from "./seeding/runtime-test-harness";
+import { CatalogAssetStorageError } from "./source-observation-promotion-execution";
 import {
   OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
   type CatalogMergeCandidateBulkJobStore,
@@ -614,6 +616,46 @@ describe("candidate promotion application versioning", () => {
         record(catalogMergeCandidatePromotionApplicationJobKind, { promotionApplicationVersion: 1 }, outcomes),
       ).result,
     ).toEqual({ requested: 2, promoted: 0, deferred: 0, skippedNotEligible: 2, failed: 0, outcomes });
+  });
+
+  it.each([
+    { name: "could not answer", code: "transport-failed", attemptCount: 1, retried: true },
+    { name: "could not answer on the last attempt", code: "transport-failed", attemptCount: 5, retried: false },
+    { name: "answered something else", code: "response-invalid", attemptCount: 1, retried: false },
+  ] as const)("tries a card again only while its picture's host $name", async ({ code, attemptCount, retried }) => {
+    const candidateId = "cand_synthetic";
+    const job = {
+      ...record(catalogMergeCandidatePromotionApplicationJobKind, { promotionApplicationVersion: 1 }, []),
+      eventContext: context,
+      status: "running",
+    };
+    const releaseClaim = vi.fn(async () => true);
+    const recordTerminal = vi.fn(async () => "recorded" as const);
+    const failure = new CatalogMergeCandidateApplicationError("asset-processing-failed", "Synthetic.", undefined, {
+      cause: new CatalogAssetStorageError("Synthetic.", {
+        cause: new Error("Synthetic.", { cause: new BoundedHttpObjectError(code) }),
+      }),
+    });
+    const claim = {
+      job,
+      unit: { unitId: candidateId, attemptCount, payload: { candidateId } },
+      claimOwnerId: "worker",
+      claimToken: "token",
+    };
+    const runtime = createSourceObservationMergeCandidateBulkJobRuntime({
+      deps: { eventStore: { readStream: vi.fn().mockRejectedValue(failure) } },
+      workUnitStore: { claimNext: async () => ({ claim }), releaseClaim, recordTerminal },
+      mergeCandidates: {},
+    } as unknown as SourceObservationMergeCandidateBulkJobRuntimeDeps).services;
+
+    await runtime.processNextCatalogMergeCandidateBulkJob({ claimOwnerId: "worker", claimTtlMs: 60_000 });
+
+    expect(releaseClaim).toHaveBeenCalledTimes(retried ? 1 : 0);
+    expect(recordTerminal).toHaveBeenCalledTimes(retried ? 0 : 1);
+    if (!retried) {
+      const unitResult = expect.objectContaining({ status: "failed", diagnosticCode: "asset-processing-failed" });
+      expect(recordTerminal).toHaveBeenCalledWith(expect.objectContaining({ state: "failed", unitResult }));
+    }
   });
 
   it("counts a completed application with a picture diagnostic as promoted, not failed", () => {

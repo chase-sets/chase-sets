@@ -13353,6 +13353,7 @@ export const englishTranslations = {
   "support.features.supportRequests.api.deadlinePolicyRoute.document.not.found": "Support deadline policy document not found.",
   "support.features.supportRequests.api.deadlinePolicyRoute.forbidden": "You do not have permission to manage the support deadline policy.",
   "support.features.supportRequests.api.deadlinePolicyRoute.request.failed": "Support deadline policy request failed.",
+  "support.features.supportRequests.api.runtime.refund.unknown": "We're still working out what was paid for this order. Try again in a minute.",
   "support.features.supportRequests.ui.attachments.add": "Evidence photos (at least one)",
   "support.features.supportRequests.ui.attachments.browse": "or choose photos from your device",
   "support.features.supportRequests.ui.attachments.convertedTooLarge": "A photo is over 10 MB once we convert it to store it. Save a smaller copy of it, or choose another photo.",

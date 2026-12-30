@@ -70,8 +70,9 @@ export class ParticipantAttemptError extends Error {
   constructor(
     public readonly status: 400 | 403 | 409 | 503,
     public readonly code: string,
+    message = code,
   ) {
-    super(code);
+    super(message);
   }
 }
 

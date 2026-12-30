@@ -2809,8 +2809,8 @@ jobs:
         run: |
           set -euo pipefail
           # The script refuses the release when the cluster is unknown, or when there is neither a marker nor a fixed key.
-          git fetch origin production || true
-          production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
+          git fetch origin refs/heads/production || true
+          production_marker_commit="$(git rev-parse --verify refs/remotes/origin/production 2>/dev/null || true)"
           # This step gets no Terraform state credentials. The saved plan names the cluster without them.
           source_cluster_id="$(node ../../../scripts/terraform-plan-inspection.mjs postgres-cluster-id tfplan 2>/dev/null || true)"
           [ -n "$source_cluster_id" ] || echo "::warning::The saved plan did not name the production database cluster."
