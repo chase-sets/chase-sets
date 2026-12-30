@@ -494,6 +494,14 @@ export async function listRecordedProviderEvents(
   return new Set(result.rows.map((row) => row.provider_event_id));
 }
 
+export async function hasReconciliationRunSince(db: PgQueryable, kind: string, since: Date): Promise<boolean> {
+  const result = await db.query(
+    "SELECT 1 FROM payments_reconciliation_runs WHERE kind = $1 AND completed_at > $2 LIMIT 1",
+    [kind, since.toISOString()],
+  );
+  return result.rows.length > 0;
+}
+
 export async function getPaymentBySource(
   db: PgQueryable,
   sourceContext: string,
@@ -2227,14 +2235,6 @@ export async function listPaymentsNeedingReconciliation(
   );
 
   return result.rows.map(mapPaymentRow);
-}
-
-export async function hasReconciliationRunSince(db: PgQueryable, kind: string, since: Date): Promise<boolean> {
-  const result = await db.query(
-    "SELECT 1 FROM payments_reconciliation_runs WHERE kind = $1 AND completed_at > $2 LIMIT 1",
-    [kind, since.toISOString()],
-  );
-  return result.rows.length > 0;
 }
 
 export async function recordPaymentReconciliationRun(
