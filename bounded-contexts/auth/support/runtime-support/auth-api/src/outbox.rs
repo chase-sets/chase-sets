@@ -3,7 +3,7 @@
 
 use crate::changes::{Ended, late};
 use chase_sets_api_mounts::coerce;
-use chase_sets_event_store::{Session, Type, now};
+use chase_sets_event_store::{Session, ToSql, Type, now};
 use serde_json::Value;
 
 const SEND: &str = "INSERT INTO notification_outbox \
@@ -54,7 +54,10 @@ pub async fn send(
             source.projection,
             &at,
         ];
-        let mut params = params.each_ref().map(|it| (it as _, Type::TEXT)).to_vec();
+        let texts = params
+            .iter()
+            .map(|it| (it as &(dyn ToSql + Sync), Type::TEXT));
+        let mut params = texts.collect::<Vec<_>>();
         params.push((&source.tries, Type::INT4));
         session.execute(SEND, &params).await.map_err(late)?;
     }
