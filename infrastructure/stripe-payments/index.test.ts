@@ -224,6 +224,63 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it.each([
+    ["two amounts", {}, { depositType: "amounts" }],
+    ["one deposit with a code", { microdeposit_type: "descriptor_code" }, { depositType: "descriptor-code" }],
+    ["no arrival date", { arrival_date: null }, { arrivesAt: null }],
+    ["no page to confirm them on", { hosted_verification_url: null }, null],
+    ["a page without https", { hosted_verification_url: "http://payments.stripe.test/m" }, null],
+    ["deposits that were confirmed", { status: "processing" }, null],
+  ] as const)("says that a typed-in bank account waits for its deposits: %s", async (_, change, expected) => {
+    const { status = "requires_action", ...deposits }: Record<string, unknown> = change;
+    const url = "https://payments.stripe.test/microdeposit/synthetic";
+    const intent = {
+      id: "pi_bank",
+      status,
+      amount: 2606,
+      currency: "usd",
+      next_action: {
+        type: "verify_with_microdeposits",
+        verify_with_microdeposits: {
+          arrival_date: 1_767_600_000,
+          hosted_verification_url: url,
+          microdeposit_type: "amounts",
+          ...deposits,
+        },
+      },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (address: string) =>
+        Response.json(
+          address.includes("/checkout/sessions/")
+            ? {
+                id: "cs_bank",
+                object: "checkout.session",
+                status: "complete",
+                payment_status: "unpaid",
+                payment_intent: "pi_bank",
+              }
+            : intent,
+        ),
+      ),
+    );
+    for (const reference of ["pi_bank", "cs_bank"]) {
+      const result = await stripeGateway().retrievePaymentResult(reference);
+      expect(result?.buyerAction).toEqual(
+        expected
+          ? {
+              kind: "confirm-bank-deposits",
+              depositType: "amounts",
+              arrivesAt: new Date(1_767_600_000_000).toISOString(),
+              url,
+              ...expected,
+            }
+          : undefined,
+      );
+    }
+  });
+
+  it.each([
     ["data_share_only", "not-shifted"],
     ["authenticated", "shifted"],
     ["attempt_acknowledged", "attempted"],
@@ -586,6 +643,7 @@ describe("Stripe payment processor gateway", () => {
       "allowed_payment_method_types[0]": "card",
       "allowed_payment_method_types[1]": "link",
     });
+    expect(Object.keys(formSnapshot(init.body)).join()).not.toContain("us_bank_account");
     expect(formSnapshot(init.body)).not.toHaveProperty("customer");
 
     vi.unstubAllGlobals();
@@ -631,6 +689,10 @@ describe("Stripe payment processor gateway", () => {
       "allowed_payment_method_types[0]": "us_bank_account",
     });
     expect(formSnapshot(init.body)).not.toHaveProperty("allowed_payment_method_types[1]");
+    // An order never waits for the small deposits of a typed-in account.
+    expect(formSnapshot(init.body)).toMatchObject({
+      "payment_method_options[us_bank_account][verification_method]": "instant",
+    });
 
     vi.unstubAllGlobals();
   });
@@ -2230,9 +2292,13 @@ describe("Stripe payment processor gateway", () => {
     },
   );
 
-  it.each([404, 503, 200])(
-    "does not turn a token lookup miss or error (%s) into positive no-send proof",
-    async (status) => {
+  it.each([
+    [404, 1],
+    [503, 2],
+    [200, 1],
+  ])(
+    "does not turn a token lookup miss or error (%s) into positive no-send proof, and reads it %s time(s)",
+    async (status, reads) => {
       const fetchMock = vi.fn(async () => stripeResponse({}, status));
       vi.stubGlobal("fetch", fetchMock);
       const claim = vi.fn(async () => Infinity);
@@ -2240,7 +2306,36 @@ describe("Stripe payment processor gateway", () => {
         stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
       ).rejects.not.toBeInstanceOf(DeferredPaymentNotSent);
       expect(claim).not.toHaveBeenCalled();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(reads);
+    },
+  );
+
+  it.each(["dropped connection", "server error"])(
+    "reads the card token again after one %s, then sends once",
+    async (fault) => {
+      const paths: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          paths.push(new URL(url).pathname);
+          if (paths.length === 1) {
+            if (fault === "dropped connection") throw new TypeError("synthetic dropped connection");
+            return stripeResponse({}, 503);
+          }
+          return stripeResponse(
+            url.includes("/confirmation_tokens/")
+              ? { payment_method_preview: { type: "card" } }
+              : { id: "pi_synthetic_inline", status: "processing", metadata: { payment_id: inlineCreation.paymentId } },
+          );
+        }),
+      );
+      const claim = vi.fn(async () => Infinity);
+      await expect(
+        stripeGateway().createPaymentSession({ ...inlineCreation, creationDispatch: { claim } }),
+      ).resolves.toMatchObject({ processorPaymentReference: "pi_synthetic_inline" });
+      const tokenPath = "/v1/confirmation_tokens/ctoken_synthetic_inline";
+      expect(paths).toEqual([tokenPath, tokenPath, "/v1/payment_intents"]);
+      expect(claim).toHaveBeenCalledTimes(1);
     },
   );
 

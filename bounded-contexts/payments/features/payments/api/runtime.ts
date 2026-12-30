@@ -1297,7 +1297,16 @@ type PaymentAnswerFields = Readonly<{
 
 export type StartedPaymentRow = Omit<PaymentDetailRow, (typeof riskPaymentFields)[number]> & PaymentAnswerFields;
 
-export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]>;
+/** What the processor waits for the buyer to do. Only in a read that asked the processor, and only while it waits. */
+export type BuyerPaymentAction = Readonly<{
+  kind: "confirm-bank-deposits";
+  deposit_type: "amounts" | "descriptor-code";
+  arrives_at: string | null;
+  url: string;
+}>;
+
+export type BuyerPaymentRow = Omit<StartedPaymentRow, (typeof sellerPaymentFields)[number]> &
+  Readonly<{ buyer_action?: BuyerPaymentAction }>;
 
 function withoutFields(payment: object, fields: readonly string[]) {
   return Object.fromEntries(Object.entries(payment).filter(([field]) => !fields.includes(field)));
@@ -1645,6 +1654,26 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return { reference, payment: payment ?? null };
       }
       reference = `${firstReference}:after:${payment.payment_id}`;
+    }
+  }
+
+  /**
+   * The name a checkout's next payment takes. A payment that was never sent to the processor is followed by one named
+   * after it, so the buyer can press Pay again in the same checkout. Any other payment keeps the checkout's name.
+   */
+  async function checkoutPaymentReference(sessionId: string, accountId: AccountId) {
+    let reference = sessionId;
+    for (;;) {
+      const named =
+        (await getPaymentBySource(deps.db, "checkout", reference, accountId)) ??
+        (await getActivePaymentCreationReservationBySource(deps.db, "checkout", reference, true));
+      const payment =
+        named?.buyer_account_id === accountId
+          ? await loadExistingPaymentSnapshot(named.payment_id as PaymentId, accountId)
+          : null;
+      if (payment?.failure_code !== "payment_creation_rejected" || payment.processor_payment_reference)
+        return reference;
+      reference = `${sessionId}:after:${payment.payment_id}`;
     }
   }
 
@@ -2624,19 +2653,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     async createAccountPayment(params, context) {
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       const sourceContext = params.sourceContext?.trim() || null;
-      const sourceReferenceId = params.sourceReferenceId?.trim() || null;
+      const requestedReferenceId = params.sourceReferenceId?.trim() || null;
       const confirmationTokenId = params.confirmationTokenId ?? null;
       if (
         confirmationTokenId !== null &&
         (!isPaymentConfirmationTokenId(confirmationTokenId) ||
           sourceContext !== "checkout" ||
-          !sourceReferenceId ||
+          !requestedReferenceId ||
           params.savedCheckoutInstrumentId ||
           params.agenticPayment ||
           params.paymentMethodCategory !== "card")
       ) {
         throw new PaymentsDomainError("Invalid new-card confirmation.", "invalid_payment_confirmation");
       }
+      const sourceReferenceId =
+        sourceContext === "checkout" && requestedReferenceId
+          ? await checkoutPaymentReference(requestedReferenceId, accountId)
+          : requestedReferenceId;
       const orderIds = normalizeOrderIds(params.orderIds);
       const orderSetKey = paymentCreationOrderSetKey(orderIds);
       const requestedCurrencyCode = (params.currencyCode ?? "usd").trim().toLowerCase();
@@ -3147,10 +3180,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       };
     },
     async getCheckoutPaymentStart(sessionId, accountId) {
-      const recorded = await getPaymentBySource(deps.db, "checkout", sessionId, accountId);
+      const reference = await checkoutPaymentReference(sessionId, accountId);
+      const recorded = await getPaymentBySource(deps.db, "checkout", reference, accountId);
       const reservation = recorded
         ? null
-        : await getActivePaymentCreationReservationBySource(deps.db, "checkout", sessionId, true);
+        : await getActivePaymentCreationReservationBySource(deps.db, "checkout", reference, true);
       const paymentId =
         recorded?.payment_id ?? (reservation?.buyer_account_id === accountId ? reservation.payment_id : null);
       if (!paymentId) return { state: "not-started" };
@@ -3174,7 +3208,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         internalPaymentId: payment.payment_id,
       });
       let shown = payment;
-      if (readProcessorStatus && payment.processor_payment_reference && isDeferredCheckoutPayment(payment)) {
+      let action: { buyer_action?: BuyerPaymentAction } = {};
+      const deferred = isDeferredCheckoutPayment(payment);
+      const openBankPayment =
+        payment.payment_method_category === "bank-account" && payment.status === "pending-confirmation";
+      if (readProcessorStatus && payment.processor_payment_reference && (deferred || openBankPayment)) {
         const current = await deps.processorGateway
           .retrievePaymentResult(payment.processor_payment_reference)
           .catch(() => null);
@@ -3183,14 +3221,19 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         const matched =
           current?.internalPaymentId === payment.payment_id &&
           current.processorPaymentReference === payment.processor_payment_reference;
-        shown = {
-          ...payment,
-          processor_status: matched ? current.processorStatus : payment.processor_status,
-          processor_redirect_url:
-            matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
-        };
+        if (deferred)
+          shown = {
+            ...payment,
+            processor_status: matched ? current.processorStatus : payment.processor_status,
+            processor_redirect_url:
+              matched && current.processorStatus === "requires_action" ? (current.processorRedirectUrl ?? null) : null,
+          };
+        if (openBankPayment && matched && current.buyerAction) {
+          const { kind, depositType, arrivesAt, url } = current.buyerAction;
+          action = { buyer_action: { kind, deposit_type: depositType, arrives_at: arrivesAt, url } };
+        }
       }
-      return buyerPayment(exposePayment(shown, providerEvents));
+      return { ...buyerPayment(exposePayment(shown, providerEvents)), ...action };
     },
     async getPaymentMoneyTimeline(params) {
       const payment = await getAccountPayment(deps.db, params.paymentId, params.accountId);

@@ -1543,7 +1543,7 @@ export function createStripePaymentProcessorGateway(
         "payment_intent_data[transfer_group]": `payment:${input.paymentId}`,
         "payment_intent_data[statement_descriptor_suffix]": statementDescriptorSuffix,
         ...stripeCustomerEntry(input.providerCustomerReference ?? input.savePaymentMethod?.providerCustomerReference),
-        ...cardAuthenticationEntries(input),
+        ...orderMethodOptions(input),
         ...paymentMetadataEntries(input, {}, "payment_intent_data[metadata]"),
         ...cardAuthenticationMetadataEntries(input, "payment_intent_data[metadata]"),
         ...(input.savedCheckoutInstrument
@@ -1972,10 +1972,10 @@ export function createStripePaymentProcessorGateway(
         if (!input.creationDispatch) throw new ProviderWriteRefused("invalid-identity");
         // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
         // Stripe account enables unrelated methods for another integration.
-        const token = await stripeRequest<{
-          payment_method_preview?: { type?: string };
-          setup_future_usage?: string | null;
-        }>(`/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`, { method: "GET" });
+        // The claim is taken after this read. Payments ends a payment whose claim was never taken, so
+        // the buyer can pay again if the second read fails too.
+        const tokenPath = `/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`;
+        const token = await readTwice(() => stripeRequest<ConfirmationTokenResponse>(tokenPath, { method: "GET" }));
         const method = token?.payment_method_preview?.type;
         if (!method) throw new ProviderWriteRefused("write-unresolved");
         if ((method !== "card" && method !== "link") || (token.setup_future_usage && !input.savePaymentMethod)) {
@@ -2175,7 +2175,9 @@ export function createStripePaymentProcessorGateway(
             )
           : null;
         const result = mapCheckoutSessionReconciliationResult(session, paymentIntent);
-        return result && paymentIntent ? { ...result, ...(await retrieveChargeFactsForIntent(paymentIntent)) } : result;
+        return result && paymentIntent
+          ? { ...result, ...bankDepositAction(paymentIntent), ...(await retrieveChargeFactsForIntent(paymentIntent)) }
+          : result;
       }
 
       const intent = await stripeRequest<StripePaymentIntentResponse>(
@@ -2183,7 +2185,9 @@ export function createStripePaymentProcessorGateway(
         { method: "GET" },
       );
       const result = mapPaymentIntentReconciliationResult(intent);
-      return result ? { ...result, ...(await retrieveChargeFactsForIntent(intent)) } : null;
+      return result
+        ? { ...result, ...bankDepositAction(intent), ...(await retrieveChargeFactsForIntent(intent)) }
+        : null;
     },
     async cancelPayment(processorPaymentReference: string, governance: ProviderCancelGovernance) {
       const reference = normalizeOptionalText(processorPaymentReference);
@@ -2995,4 +2999,60 @@ function methodToSave(
 // setup, and only then is it a way to pay.
 function setupFinished(setup: StripeSetupIntentResponse): boolean {
   return setup.status === "succeeded";
+}
+
+/**
+ * An order holds stock while it waits for its money, so it only takes a bank account that is confirmed at once. A typed-in
+ * account waits days for small deposits. Saving a bank account keeps both ways, because no order waits there.
+ */
+function orderMethodOptions(
+  input: Pick<CreateProcessorPaymentInput, "cardAuthentication" | "paymentMethodCategory">,
+): Record<string, string> {
+  return input.paymentMethodCategory === "bank-account"
+    ? { "payment_method_options[us_bank_account][verification_method]": "instant" }
+    : cardAuthenticationEntries(input);
+}
+
+type MicrodepositNextAction = Readonly<{
+  type?: string | null;
+  verify_with_microdeposits?: Readonly<{
+    arrival_date?: number | null;
+    hosted_verification_url?: string | null;
+    microdeposit_type?: string | null;
+  }> | null;
+}>;
+
+/** The small deposits a buyer has to confirm because they typed the bank account in, while Stripe waits for that. */
+function bankDepositAction(
+  intent: StripePaymentIntentResponse,
+): Pick<ProcessorPaymentReconciliationResult, "buyerAction"> {
+  const action: MicrodepositNextAction | null | undefined = intent.next_action;
+  if (intent.status !== "requires_action" || action?.type !== "verify_with_microdeposits") return {};
+  const deposits = action.verify_with_microdeposits;
+  const url = normalizeOptionalText(deposits?.hosted_verification_url ?? null);
+  if (!url || !/^https:\/\//i.test(url)) return {};
+  const arrival = deposits?.arrival_date;
+  return {
+    buyerAction: {
+      kind: "confirm-bank-deposits",
+      depositType: deposits?.microdeposit_type === "descriptor_code" ? "descriptor-code" : "amounts",
+      arrivesAt: typeof arrival === "number" && arrival > 0 ? new Date(arrival * 1000).toISOString() : null,
+      url,
+    },
+  };
+}
+
+type ConfirmationTokenResponse = Readonly<{
+  payment_method_preview?: { type?: string };
+  setup_future_usage?: string | null;
+}>;
+
+/** Asks once more after a lost answer or a server error. Only for reads: they change nothing at Stripe. */
+async function readTwice<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof ProviderAdapterError && (error.providerStatus ?? 500) < 500) throw error;
+    return read();
+  }
 }
