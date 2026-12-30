@@ -947,7 +947,7 @@ function summarizeFailureSignatures(circuits, currentCircuits, detectedCircuits)
     .filter(Number.isFinite);
   return {
     sourceCount: circuits.length,
-    activeCount: circuits.filter((circuit) => ["observed", "holding", "repairing"].includes(circuit.state)).length,
+    activeCount: circuits.filter((circuit) => ACTIVE_CIRCUIT_STATES.includes(circuit.state)).length,
     // An unresolved hold is current state, even if its last observation predates this window.
     currentCircuitCount: currentCircuits.length,
     openMutationCircuitCount: currentCircuits.filter(isOpenMutationCircuit).length,
@@ -979,7 +979,7 @@ function summarizeFailureSignatures(circuits, currentCircuits, detectedCircuits)
 }
 
 function isOpenMutationCircuit(circuit) {
-  return ["holding", "repairing"].includes(circuit.state) && ["staging", "production"].includes(circuit.lane);
+  return circuit.state === "holding" && ["staging", "production"].includes(circuit.lane);
 }
 
 export function evaluateSlis(record, policy) {

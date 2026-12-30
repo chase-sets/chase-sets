@@ -586,11 +586,7 @@ export const markerOnlyLockRefusal =
   "Make Helm match the marker, or have the incident owner lift the lock and dispatch this first " +
   "(Production Marker Recovery in docs/runbooks/doks-platform-operations.md)";
 
-export async function admitMarkerOnlyPolicy(
-  sourceIdentity,
-  env,
-  { checkLock = runReleaseLockCheck, run = command } = {},
-) {
+export async function admitMarkerOnlyPolicy(sourceIdentity, env, { checkLock = runReleaseLockCheck } = {}) {
   const lock = await checkLock({
     environmentName: "production",
     releaseCommit: sourceIdentity.commit,
@@ -605,37 +601,6 @@ export async function admitMarkerOnlyPolicy(
     githubToken: env.GITHUB_TOKEN,
   });
   requireThat(lock.deploymentAllowed === true && !lock.errors?.length, markerOnlyLockRefusal);
-  await run(
-    process.execPath,
-    [
-      "./scripts/release-health-merge-group-failure-signatures.mjs",
-      "--command",
-      "guard",
-      "--lane",
-      "release-dispatch",
-      "--lane",
-      "staging",
-      "--lane",
-      "production",
-      "--base-sha",
-      sourceIdentity.commit,
-      "--candidate-sha",
-      sourceIdentity.commit,
-      "--actor",
-      env.GITHUB_ACTOR ?? "github-actions",
-      "--automatic",
-      "false",
-      "--circuit-issue-number",
-      env.CIRCUIT_ISSUE_NUMBER ?? "",
-      "--circuit-reason",
-      env.CIRCUIT_REASON ?? "",
-      "--enforcement",
-      env.DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT ?? "false",
-      "--github-summary",
-      env.GITHUB_STEP_SUMMARY ?? "",
-    ],
-    { env },
-  );
   return lock;
 }
 
@@ -1205,10 +1170,6 @@ export async function main(action, env, authorityRead = {}) {
       requireThat(
         typeof env.MARKER_RECOVERY_REASON === "string" && env.MARKER_RECOVERY_REASON.trim().length > 0,
         "marker recovery reason is required",
-      );
-      requireThat(
-        !(env.CIRCUIT_ISSUE_NUMBER ?? "") && !(env.CIRCUIT_REASON ?? ""),
-        "marker-only recovery rejects circuit inputs",
       );
       const { sourceRun, latestRun } = await admitMarkerSourceRun(api, sourceRunId, sourceAttempt);
       const sourceJob = await productionJob(api, sourceRunId, sourceAttempt);

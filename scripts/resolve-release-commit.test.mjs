@@ -318,16 +318,10 @@ describe("resolve release commit", () => {
 
   it("dispatches the admitted SHA across new merges, never a stale start or an unverified lineage", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8"));
-    const [, admission, guard, , dispatch] = workflow.jobs["dispatch-release-candidate"].steps;
+    const [, admission, , dispatch] = workflow.jobs["dispatch-release-candidate"].steps;
     expect(admission).toMatchObject({ id: "candidate", env: { RELEASE_COMMIT: "${{ github.sha }}" } });
-    expect(guard).toMatchObject({
-      id: "guard",
-      name: "Known Failure Guard",
-      if: "steps.candidate.outputs.admitted == 'true'",
-    });
-    expect(guard.run).toContain('--candidate-sha "${{ github.sha }}"');
     expect(dispatch).toMatchObject({
-      if: "steps.guard.outcome == 'success'",
+      if: "steps.candidate.outputs.admitted == 'true'",
       env: { RELEASE_COMMIT: "${{ github.sha }}" },
     });
 

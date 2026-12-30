@@ -9,7 +9,6 @@ import { checkWorkflowSpacesEvidenceCredentials } from "./workflow-provider-cred
 
 const verification = readFileSync(path.join(repoRoot, ".github/workflows/platform-ephemeral-verification.yml"), "utf8");
 const production = readFileSync(path.join(repoRoot, ".github/workflows/platform-production.yml"), "utf8");
-const releaseCandidate = readFileSync(path.join(repoRoot, ".github/workflows/platform-release-candidate.yml"), "utf8");
 const cleanup = readFileSync(path.join(repoRoot, ".github/workflows/platform-preview-cleanup.yml"), "utf8");
 
 function step(workflow, name) {
@@ -292,13 +291,8 @@ describe("platform ephemeral verification workflow", () => {
     expect(() => expectAutomaticDispatchContract(regressed)).toThrow();
   });
 
-  it("keeps advisory dispatch outside the release conclusion and known-failure lanes", () => {
+  it("keeps advisory dispatch outside the release conclusion", () => {
     expectAutomaticDispatchContract(production);
-    const guard = step(releaseCandidate, "Known Failure Guard");
-    expect(guard).toContain("--lane release-dispatch");
-    expect(guard).toContain("--lane staging");
-    expect(guard).toContain("--lane production");
-    expect(guard).not.toContain("ephemeral-verification");
     expect(
       producerDisposition({ deployProductionResult: "success", handoff: true, dispatchResult: "failure" }),
     ).toMatchObject({ verification: "dispatch-failed-release-unchanged" });

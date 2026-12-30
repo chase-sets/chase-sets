@@ -11,8 +11,8 @@ permissions:
 jobs:
   dispatch-release-candidate:
     name: Dispatch Latest Release Candidate
-    # Coalesce waiting pushes, not a guard already checking an admitted main tip.
-    # Otherwise a stream of merges faster than the guard can starve deployment.
+    # Coalesce waiting pushes, not an admitted main tip that waits to be dispatched.
+    # Otherwise a stream of merges can starve deployment.
     concurrency:
       group: platform-release-candidate
       cancel-in-progress: false
@@ -22,8 +22,6 @@ jobs:
     permissions:
       actions: write
       contents: read
-      issues: write
-      pull-requests: read
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         timeout-minutes: 5
@@ -45,30 +43,10 @@ jobs:
           fi
           echo "admitted=true" >> "$GITHUB_OUTPUT"
 
-      - name: Known Failure Guard
-        id: guard
-        if: steps.candidate.outputs.admitted == 'true'
-        timeout-minutes: 5
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT: ${{ vars.DELIVERY_FAILURE_RELEASE_CIRCUIT_ENFORCEMENT == 'true' && 'true' || 'false' }}
-        run: |
-          node ./scripts/release-health-merge-group-failure-signatures.mjs \
-            --command guard \
-            --lane release-dispatch \
-            --lane staging \
-            --lane production \
-            --base-sha "${{ github.sha }}" \
-            --candidate-sha "${{ github.sha }}" \
-            --actor "${{ github.triggering_actor }}" \
-            --automatic true \
-            --enforcement "$DELIVERY_FAILURE_CIRCUIT_ENFORCEMENT" \
-            --github-summary "$GITHUB_STEP_SUMMARY"
-
       # Platform Deploy keeps one waiting run, so dispatching now would cancel a
       # recovery that an operator queued. Newer pushes coalesce behind this job.
       - name: Let a waiting operator run start first
-        if: steps.guard.outcome == 'success'
+        if: steps.candidate.outputs.admitted == 'true'
         # This step may delay a release, never stop one.
         continue-on-error: true
         timeout-minutes: 100
@@ -77,7 +55,7 @@ jobs:
         run: node ./scripts/wait-for-operator-release.mjs
 
       - name: Dispatch automatic release
-        if: steps.guard.outcome == 'success'
+        if: steps.candidate.outputs.admitted == 'true'
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ github.token }}

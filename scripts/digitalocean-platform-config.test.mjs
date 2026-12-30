@@ -2275,9 +2275,6 @@ describe("Platform Deploy staging recovery", () => {
     expect(resolve.steps.find((step) => step.name === "Validate release checks").run).toContain(
       "node ./scripts/wait-for-release-checks.mjs",
     );
-    expect(resolve.steps.find((step) => step.name === "Known Failure Guard").run).toContain(
-      '--circuit-reason "$DELIVERY_CIRCUIT_REASON"',
-    );
     expect(evalExpression(resolve.steps.find((step) => step.id === "recovery_mode").if, recovery)).toBe(false);
     expect(
       Object.entries(jobs)
@@ -3402,7 +3399,6 @@ describe("DigitalOcean platform configuration", () => {
     const recoveryJob = workflowJob(platformProductionWorkflow, "reconcile-production-marker");
     const admission = workflowStep(recoveryJob, "Validate marker-only admission");
     expect(admission).toContain('[ "$GITHUB_REF" = refs/heads/main ]');
-    expect(admission).toContain("marker-only recovery rejects circuit inputs");
     expect(recoveryJob).toContain("ref: ${{ github.sha }}");
     expect(recoveryJob).not.toContain("ref: main");
     expect(recoveryJob).not.toContain("Initialize read-only production Kubernetes state");
@@ -3427,7 +3423,6 @@ describe("DigitalOcean platform configuration", () => {
       'DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT"',
       'FORCE_DEPLOY" = false',
       'FORCE_RESTORE_POINT" = false',
-      'CIRCUIT_ISSUE_NUMBER" ] && [ -z "$CIRCUIT_REASON"',
       '-n "$MARKER_RECOVERY_REASON"',
     ]) {
       expect(admission).toContain(fragment);
@@ -5497,7 +5492,6 @@ cat "$GITHUB_OUTPUT"`,
     const e2ePrerequisite = workflowPrerequisite(previewCondition, "e2e_tests_required", "e2e-tests");
     const expectedPreviewCondition = `
       always() &&
-      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
@@ -5595,7 +5589,6 @@ cat "$GITHUB_OUTPUT"`,
             fi
           }`);
     const expectedRequiredCalls = [
-      'require_job "Known Failure Guard" "${{ needs[\'known-failure-guard\'].result }}" "${{ needs[\'change-scope\'].outputs.known_failure_guard_required }}"',
       'require_job "Change Scope" "${{ needs[\'change-scope\'].result }}" "${{ needs[\'change-scope\'].outputs.change_scope_required }}"',
       'require_job "Static Source Checks" "${{ needs[\'static-source\'].result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',
       'require_job "Static Checks" "${{ needs.static.result }}" "${{ needs[\'change-scope\'].outputs.static_required }}"',

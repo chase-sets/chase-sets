@@ -2652,7 +2652,7 @@ describe("canonical SLI issues", () => {
 
   it.each([
     ["holding", "production", [], "breaching", "updated"],
-    ["repairing", "staging", [], "breaching", "updated"],
+    ["holding", "staging", [], "breaching", "updated"],
     ["recovered", "production", [], "passing", "closed"],
     ["holding", "merge-group", [], "passing", "closed"],
     ["holding", "production", ["pull-files:9904"], "breaching", "updated"],

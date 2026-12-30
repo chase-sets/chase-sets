@@ -322,7 +322,7 @@ describe("verify-ci-local", () => {
     const receipt = validateCiLocalReceipt(JSON.parse(result.stdout));
     expect(receipt.disposition).toBe("FAIL");
     expect(receipt.errors).toEqual([]);
-    expect(receipt.gates).toHaveLength(22);
+    expect(receipt.gates).toHaveLength(21);
     expect(
       receipt.gates
         .filter(({ id }) => ["change-scope", "static", "typecheck"].includes(id))
@@ -864,12 +864,7 @@ describe("verify-ci-local", () => {
         disposition: "PLAN_ONLY",
         hostedAuthorityOutstanding: true,
       });
-      expect(receipt.gates).toHaveLength(22);
-      expect(receipt.gates.find(({ id }) => id === "known-failure-guard")).toMatchObject(
-        options.mode === "merge-group"
-          ? { selection: "REQUIRED", evidence: "NOT_RUN_HOSTED_ONLY" }
-          : { selection: "NOT_REQUIRED", evidence: "NOT_RUN_NOT_REQUIRED" },
-      );
+      expect(receipt.gates).toHaveLength(21);
       expect(
         receipt.gates.filter(
           ({ selection, executability }) => selection === "REQUIRED" && executability === "HOSTED_ONLY",
