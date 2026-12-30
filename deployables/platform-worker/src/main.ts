@@ -164,12 +164,8 @@ import {
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
 import { createAgentWebhookOrderResolvers, createMountedConnectorPairingRevocation } from "@chase-sets/auth/server";
-import {
-  createTaxQuoteHostPort,
-  getActivePolicy,
-  resolveOrderRecipient,
-  resolveShipmentOrderId,
-} from "@chase-sets/ordering/server";
+import { createTaxQuoteHostPort, getActivePolicy } from "@chase-sets/ordering/server";
+import { createAgentWebhookOrderLookups } from "./agent-webhook-orders";
 import {
   closePlatformWorkerPools,
   createPlatformWorkerPools,
@@ -437,10 +433,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(balanceCreditResolver ? { balanceCreditResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
       agentWebhookOrderResolvers: createAgentWebhookOrderResolvers({
-        ordering: {
-          resolveOrderRecipient: (orderId) => resolveOrderRecipient(pools.ordering, orderId),
-          resolveShipmentOrderId: (shipmentId) => resolveShipmentOrderId(pools.ordering, shipmentId),
-        },
+        ordering: createAgentWebhookOrderLookups(pools),
         linkedAuthorizations: pools.identity,
         oauthClients: pools.auth,
       }),

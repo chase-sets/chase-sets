@@ -1,10 +1,15 @@
-//! The reads of an account's purchases and sales, and of the postage policies an operator keeps, for
-//! the platform API's native host. README.md lists them and the database access they need.
+//! What an account reads of its purchases and sales, how either side cancels one, and the postage
+//! policies an operator keeps, for the platform API's native host. README.md lists the routes and the
+//! database access they need.
 
+mod cancel;
+mod changes;
+mod checkout;
 #[cfg(test)]
 mod incumbent_tests;
 mod orders;
 mod postage;
+mod postage_changes;
 mod review;
 mod routes;
 

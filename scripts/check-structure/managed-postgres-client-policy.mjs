@@ -119,7 +119,7 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "18fe91d4c8b04a5b8f3c9b9ea810af0beb9a51a8f4bef3f1dffcfb3e62ab0ad4",
         "../search-paging/src/cursor.rs": "8645bc2b4f79e2c0b888d8f029af54b3800b6482e7134cae5d69a307edb53e1b",
         "../search-paging/src/bulk_cart.rs": "fce2d7daf7918dd5cecaa244266171f7364005be14c0c526a571e371624401a0",
-        "../search-paging/src/lexical.rs": "bcf073f9d3c0e0133ddabe738a831a5c58dd3465942cf1c2ef1e45fe8b7f526a",
+        "../search-paging/src/lexical.rs": "13ddde0e74de92d9a827ac852127faa8b0f3a48f9ffe6a5dfb3b963a75886c45",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "270be91c206b8139e525e576556aa9b9f4d7873223238ab700c1ea83e650c500",
@@ -174,7 +174,7 @@ const nativeProof = {
     {
       manifest: "34fd7c33f1280de8e2c6f5507e36dc5a5039e64613a5b34be5d3c60e4610db84",
       statements: {
-        "src/lib.rs": "a53fd8c2328edeeb3f246f6fdcb9bceb943d21c77498f4d99c2f5ecf4fd7bb2e",
+        "src/lib.rs": "1c2f99d52c72b2e956658a58455808a69e052d31004d5517f03f90bf09752466",
       },
       consumers: {
         "src/postgres.rs": "9a1d276ea5f4e7a891108993c526f18894508a6d96cd68974a26dab2e88597b3",
@@ -222,9 +222,9 @@ const projectionRunner = {
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
     // Decides stored realtime payload text and topic normalization.
-    "src/js.rs": "cfff26e3e7de321a782f2efcf95593ea810ebe404a1edd03d16ec4f2f9678d19",
+    "src/js.rs": "d130e2bfcc4a3179299525eef92b084b57c4761ea4a53fbbd9210a96b822d365",
     // Decides the package plan an order or a shipment stores.
-    "src/package_plan.rs": "e952cd03013c28166cb00cb0cbe8a35d0fbd85d1a08676cff181f2d3bf8df73d",
+    "src/package_plan.rs": "60a64a2d0db83ada59491cc14d61e245d1b00fb53d37ba47b334295a5f587d2b",
     // Reads and renders stored times as JavaScript does.
     "src/time.rs": "ac5d1091c6b4a435a8ec1d7eade888f885beb036a8e7a80c7c99845943965f8c",
     "../../event-core-postgres/native-read-model/Cargo.toml":
@@ -358,7 +358,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "d985e780d1f1b12581381478f9299741d4194cbb15e2ae93aba19290b9909add",
+  manifest: "1a701f593a360ee6b5df98653406d3e5724daaf3f95b63e6d147183ff392a3e4",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "6b51147b660c79f5dbedb3d5552424599a9fb8d96b382c43b3be59b84c342ea6",
@@ -375,7 +375,7 @@ const categoryHost = {
     "src/projections/reach.rs": "4462ee410613eeffd1bbc50e56bda957d56a40a3a00cef8acd33777aac44eefb",
     "src/projections/reach_tests.rs": "e56dbedd6e4296b1e3594711f6f51c8d30523c0d1245bd6150a34c648ebc5254",
     // The registry of groups served through the shared runner's endpoints.
-    "src/projections/shared.rs": "c5386e8ce08d881e61298c1e530f6379ea734364a2c1d954a35303de0db8c4b7",
+    "src/projections/shared.rs": "90b645873ce4c6b9c9fa0ddeb2fac7e45ded798975fd8f443aee589d2a94281f",
     // The registry of scheduled jobs served through the shared runner's job pass.
     "src/projections/jobs.rs": "f51b19cfde74e8524a6530b5bef266d718b9d8eebe1e5565edecf929806b9b4f",
     // Every retention sweep, run by the one job that crosses contexts.
@@ -395,9 +395,9 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "42ea55cf1e727d12fd7f2825fe402a67d9179a431500712bce1a25b8a713906e",
+    "src/projections/tests.rs": "d05a9fa2ab39765a3480894ea5c37ebd19f7109a77cbe24b442b39f9cc2eb037",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
-    "src/bin/native-group-census.rs": "bbcc786b21bfe0dc08651aff27fedf961c5527a7824e2afdfba6f4ea776fb9f4",
+    "src/bin/native-group-census.rs": "cdc7755820acf9ab3a948da6f6903e102dc90c96623c8e206f5a8ad8933776b3",
   },
 };
 const searchWriter = {
@@ -412,7 +412,7 @@ const searchWriter = {
     "../search-projection-backend/src/apply/mirrors.rs":
       "9d1faedb3c4aa7937bf844e6593e71bc62c41379794d1f5a656b604818440bb1",
     "../search-projection-backend/src/apply/rebuild.rs":
-      "95352a88a762b0323d006a6cdf79819ba94064dd4c7168b855834f8c3a25f2da",
+      "de812361beff7b6b68ca5b0cc112712aea32c65c1a379f62cf3307059cf3b18f",
     "../search-projection-backend/src/apply/refresh.rs":
       "ecbd6bb3fa5dce81060e421d48dcdb9a687ccb5549fc9ef77ca56f82d5852a52",
     "../search-projection-backend/src/apply/sql.rs": "e492908611f55b10ae87e413c9a467361fb13862fd6a21c01461a981233728b9",

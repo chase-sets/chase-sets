@@ -276,7 +276,6 @@ const imageAssetPatterns = [
   // Not in the image, but it checks one: a change to it must run against a real image before a release uses it.
   /^scripts\/platform-image-boot-smoke\.mjs$/,
   /^scripts\/discovery-search-identity-terms-populate\.mjs$/,
-  /^scripts\/typescript-resolver-caller-manifests\/discovery-search-identity-terms-populate\.manifest$/,
 ];
 const rootRuntimePatterns = [
   /^package\.json$/,

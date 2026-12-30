@@ -173,9 +173,9 @@ export async function variants(bench: Bench) {
   const asked = [odd, pikachu, reversed, box, charizard, hidden].map((n) => (typeof n === "string" ? n : item(n)));
   const ids = (count: number) => Array.from({ length: count }, (_, n) => `cit_${n}`);
   for (const [name, path, count] of [
-    ["the printings of a page's items", printings(...asked), 3],
+    ["the printings of a page's items", printings(...asked), 4],
     ["the printings of the same items", printings(`%20${pikachu}`, "", pikachu, "%EF%BB%BF"), 1],
-    ["the printings of an item without one", printings(item(box)), 0],
+    ["the printings of an item without one", printings(item(searched.native)), 0],
     ["the printings of nobody's items", printings("nothing", "%27"), 0],
     ["the printings of the first ones named", `${printings(pikachu)}&catalogItemIds=${item(reversed)}`, 1],
     [
