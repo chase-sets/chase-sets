@@ -2,6 +2,9 @@
 //! recorded authorization. Amounts are cents.
 use crate::{Stop, unsigned};
 use chase_sets_projection_runner::js;
+use chase_sets_settlement_coverage_command_runner::{
+    self as reserve, Held, REJECTED, RESERVED, Reserve,
+};
 use chase_sets_settlement_fulfillment_source_runner::wallet::amount;
 use serde_json::{Map, Value};
 
@@ -51,6 +54,30 @@ impl Reservation {
             refund: nullable(row, "refund_id")?,
             policy: column(row, "policy_version")?,
         })
+    }
+
+    /// What the reserve's events say of one coverage (`readCoverageReservationFromStream`):
+    /// `None` when they neither reserve nor refuse it, and its reservation otherwise, which
+    /// a refused coverage does not have.
+    pub fn told(
+        coverage: &str,
+        events: &[(String, Value)],
+    ) -> Result<Option<Option<Self>>, reserve::Stop> {
+        let events = || events.iter().map(|(kind, data)| (kind.as_str(), data));
+        let held = Reserve::of(events())?.held(coverage)?;
+        let answered = events().any(|(kind, _)| [RESERVED, REJECTED].contains(&kind));
+        Ok(answered.then(|| held.map(Self::from)))
+    }
+}
+
+impl From<Held<'_>> for Reservation {
+    fn from(held: Held<'_>) -> Self {
+        Self {
+            reserved: held.reserved.into(),
+            status: held.status.into(),
+            refund: held.refund.map(Into::into),
+            policy: held.policy.into(),
+        }
     }
 }
 

@@ -153,6 +153,7 @@ export type ProviderSignatureRefusal =
 export type ProviderWebhookCauseCode =
   | "postgres_idle_transaction_timeout"
   | "payment_webhook_target_not_ready"
+  | "payment_webhook_reference_mismatch"
   | "PaymentsDomainError"
   | "ProviderAdapterError"
   | "TypeError"

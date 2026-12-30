@@ -339,7 +339,7 @@ describeDb("removing a passkey against the real Auth store", () => {
       id: external,
       rawId: external,
       type: "public-key",
-      response: { clientDataJSON: "client", authenticatorData: "data", signature: "signature" },
+      response: { clientDataJSON: "e30", authenticatorData: "data", signature: "signature" },
       clientExtensionResults: {},
     });
     return post("/passkeys/sign-in", { challengeId, challenge: "challenge", webauthnResponse }, {}, using);
