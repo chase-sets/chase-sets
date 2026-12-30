@@ -962,7 +962,8 @@ describe("render platform Helm values", () => {
     expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
       { name: "MALLOC_ARENA_MAX", value: "2" },
     ]);
-    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything.
+    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything
+    // itself; one queues review reminders for the notification dispatcher.
     expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
