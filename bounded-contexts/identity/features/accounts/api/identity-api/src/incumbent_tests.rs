@@ -137,6 +137,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             API,
+            "async function enablePasswordCredentialForAuth(",
+            "\n}\n",
+            0xdae2_b39f_9f2c_72a1,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/users/:id/password-credential\", async (c) => {",
+            "\n  });\n",
+            0x46a9_bc8d_92f8_6fb8,
+        ),
+        (
+            API,
             "  app.get(\"/founders-cohort\", ",
             "\n",
             0x3ba1_2325_083c_4c81,

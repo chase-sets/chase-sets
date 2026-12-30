@@ -14,8 +14,12 @@ mod destinations;
 mod guests;
 #[cfg(test)]
 mod incumbent_tests;
+mod notice;
+mod others;
+mod outbox;
 mod passkey_sign_in;
 mod passkeys;
+mod password_change;
 mod passwords;
 mod providers;
 mod requests;
@@ -24,6 +28,7 @@ mod secrets;
 mod sessions;
 mod sites;
 mod starting;
+mod strength;
 mod webauthn;
 
 pub use routes::CONTEXT;

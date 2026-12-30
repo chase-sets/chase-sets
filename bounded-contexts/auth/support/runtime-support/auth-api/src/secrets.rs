@@ -118,6 +118,19 @@ impl Turn {
     }
 }
 
+impl Turn {
+    /// `hashPassword`. It ends the turn.
+    pub async fn hash(self, password: String) -> Result<String, Failed> {
+        let hashed = tokio::task::spawn_blocking(move || {
+            let hashed = hash(password.as_bytes());
+            drop(self);
+            hashed
+        });
+        let hashed = hashed.await;
+        hashed.map_err(|_| Failed("a password could not be hashed".into()))?
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Cost {
     n: u64,

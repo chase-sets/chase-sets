@@ -17,6 +17,7 @@ mod commands;
 mod consents;
 mod display;
 mod fences;
+pub mod for_auth;
 mod history;
 mod hub;
 #[cfg(test)]

@@ -122,8 +122,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["removing a passkey, by nobody", 401, at(`${passkeys}/${id("pky", 1)}/remove`, "nobody", post)],
     ["registering a passkey, by nobody", 401, at(`${passkeys}/register`, "nobody", post)],
-    ["changing a password, by nobody", 401, at(password, "nobody", post)],
-    ["confirming a password, by nobody", 401, at(`${password}/confirm`, "nobody", post)],
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
     ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],

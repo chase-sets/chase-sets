@@ -4,7 +4,8 @@
 
 use crate::{
     CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, passkey_sign_in,
-    passkeys, passwords, providers, requests, routes, sessions, starting,
+    passkeys, password_change, passwords, providers, requests, routes, sessions, starting,
+    strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -51,6 +52,13 @@ const GUESTS: &str = include_str!("../../../api-support/guest-checkout-routes.ts
 const INVITATIONS: &str = include_str!("../../../api-support/invitation-routes.ts");
 const LINKS: &str = include_str!("../../../api-support/magic-link-routes.ts");
 const PASSKEYS: &str = include_str!("../../../api-support/passkey-routes.ts");
+const CHANGE: &str = include_str!("../../../../features/sign-in/api/password-change.ts");
+const STRENGTH: &str = include_str!("../../../../features/sign-in/domain/password-strength.ts");
+const COMMON: &str = include_str!("../../../../features/sign-in/domain/common-passwords.ts");
+const NOTICE: &str = include_str!("../../../../features/sign-in/api/sign-in-method-notice.ts");
+const NOTICE_TEXT: &str =
+    include_str!("../../../../features/sign-in/integrations/notifications/notification-intents.ts");
+const IDENTITY: &str = include_str!("../../../../../identity/server.ts");
 const PASSWORDS: &str = include_str!("../../../api-support/password-routes.ts");
 const PHONES: &str = include_str!("../../../api-support/phone-code-routes.ts");
 const REGISTRATION: &str = include_str!("../../../api-support/register-routes.ts");
@@ -925,6 +933,126 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x22d3_17dd_cb78_c98a,
         ),
+        (
+            PASSWORDS,
+            "const passwordChangeFailureRateLimits = ",
+            "\n});\n",
+            0xeb50_9ca0_08ae_142a,
+        ),
+        (
+            PASSWORDS,
+            "  app.post(\"/password/confirm\", async (c) => {",
+            "\n  });\n",
+            0x898c_8e8f_6c03_dc3b,
+        ),
+        (
+            PASSWORDS,
+            "  app.post(\"/password\", async (c) => {",
+            "\n  });\n",
+            0xe318_bf09_d546_e5ec,
+        ),
+        (
+            CHANGE,
+            "export const PASSWORD_CHANGE_RECENT_SIGN_IN_MAX_AGE_MINUTES = ",
+            "",
+            0x2417_6cb7_6b4f_cb2d,
+        ),
+        (
+            STRENGTH,
+            "export const PASSWORD_MIN_LENGTH = ",
+            "",
+            0xa0e8_511a_fe39_13db,
+        ),
+        (
+            OTHER_SIGN_INS,
+            "export async function endOtherSignIns(",
+            "\n}\n",
+            0xe2d8_eb59_073d_8304,
+        ),
+        (
+            NOTICE,
+            "const SIGN_IN_METHOD_CHANGED_NOTIFICATION_PROJECTION = ",
+            "",
+            0x4996_306a_76a3_5348,
+        ),
+        (
+            NOTICE_TEXT,
+            "export type SignInMethodChange = ",
+            "",
+            0xce3b_207b_58e6_6895,
+        ),
+        (
+            STORE,
+            "export async function readPasswordCredentialForChange(",
+            "\n}\n",
+            0xe8a9_8921_0805_3a58,
+        ),
+        (
+            STORE,
+            "export async function replacePasswordCredential(",
+            "\n}\n",
+            0x86b2_aff9_0a03_6c1d,
+        ),
+        (
+            STORE,
+            "export async function confirmPasswordCredential(",
+            "\n}\n",
+            0x1d38_a80f_bd87_95da,
+        ),
+        (
+            STORE,
+            "export async function listOtherLiveSessionIds(",
+            "\n}\n",
+            0xcf3b_9aa9_6b5a_5271,
+        ),
+        (
+            STORE,
+            "export async function listSecurityNoticeEmails(",
+            "\n}\n",
+            0x1a7e_6997_6013_eb7e,
+        ),
+        (
+            STORE,
+            "export async function consumeAccountSelectionTokensForUser(",
+            "\n}\n",
+            0x7778_f953_d905_74af,
+        ),
+        (
+            SUPPORT,
+            "export function isFromOwnOrigin(",
+            "\n}\n",
+            0xb961_be39_2820_4afb,
+        ),
+        (
+            SUPPORT,
+            "export function weakPassword(",
+            "\n}\n",
+            0x3e54_5974_8b9c_e5a5,
+        ),
+        (
+            SUPPORT,
+            "export function marketplacePageOrigin(",
+            "\n}\n",
+            0xcb7e_f35a_607b_0d9a,
+        ),
+        (
+            SUPPORT,
+            "export function mutationReceiptHeadersFromSources(",
+            "\n}\n",
+            0x536d_7eaf_3eea_2b2b,
+        ),
+        (
+            IDENTITY,
+            "export function createIdentityAuthRequestClient(",
+            "\n}\n",
+            0x383f_3421_47ac_641c,
+        ),
+        (
+            ACTOR,
+            "export function resolveRecentAuthenticationStatus(",
+            "\n}\n",
+            0x2bd0_be97_19b4_167a,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -949,7 +1077,7 @@ const LEFT: [&str; 6] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 19] = [
+const LEFT_WRITES: [&str; 17] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -964,8 +1092,6 @@ const LEFT_WRITES: [&str; 19] = [
     "/api/auth/magic-link/consume",
     "/api/auth/passkeys/register",
     "/api/auth/passkeys/{id}/remove",
-    "/api/auth/password",
-    "/api/auth/password/confirm",
     "/api/auth/phone-code/consume",
     "/api/auth/register",
     "/api/auth/staging-persona-sign-in",
@@ -1132,6 +1258,8 @@ fn what_another_guard_keeps_is_left_to_it() {
             "/api/auth/password/confirm",
         ]
     );
+    // Two of them are here, and ask the same: see the tests of the routes.
+    pages.retain(|path| !path.starts_with("/api/auth/password"));
     let left = |path: &str| LEFT.contains(&path) || LEFT_WRITES.contains(&path);
     let kept = named
         .iter()
@@ -1195,8 +1323,9 @@ fn only_these_tables_are_read() {
         // Two locks, and no tables.
         "auth_passkey_removal",
         "auth_password_change",
-        // The name of a message, and no table.
+        // The names of two messages, and no tables.
         "auth_phone_code",
+        "auth_sign_in_method_changed",
         "identity_account_selection_tokens",
         "identity_auth_challenges",
         "identity_guest_checkout_tokens",
@@ -1263,10 +1392,10 @@ fn only_these_tables_are_read() {
             };
             let named = crate_text.iter().filter(|(_, text)| is_named(text));
             let named: BTreeSet<&str> = named.map(|(file, _)| file.as_str()).collect();
-            // A password and a passkey are compared in one place each, and nothing else looks at what is
-            // stored of them.
+            // A password is compared where somebody signs in with it or changes it, and a passkey in one place.
+            // Nothing else looks at what is stored of them.
             let allowed = match column {
-                "secret_hash" => &["passwords.rs"][..],
+                "secret_hash" => &["password_change.rs", "passwords.rs"][..],
                 "label" => &[],
                 "public_key" | "sign_count" => &["passkey_sign_in.rs", "webauthn.rs"],
                 _ => &["passkey_sign_in.rs"],
@@ -1461,6 +1590,42 @@ fn a_caller_reads_the_same_words() {
             passwords::OWN_SESSION,
         ),
         (
+            "support.apiSupport.passwordRoutes.change.newRequired",
+            password_change::NEW_REQUIRED,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.recentRequired",
+            password_change::RECENT_REQUIRED,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.currentRequired",
+            password_change::CURRENT_REQUIRED,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.currentIncorrect",
+            password_change::INCORRECT,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.unchanged",
+            password_change::UNCHANGED,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.conflict",
+            password_change::CONFLICT,
+        ),
+        (
+            "support.apiSupport.passwordRoutes.change.crossSite",
+            password_change::CROSS_SITE,
+        ),
+        (
+            "support.apiSupport.passwordRules.tooShort",
+            password_change::TOO_SHORT,
+        ),
+        (
+            "support.apiSupport.passwordRules.tooCommon",
+            password_change::TOO_COMMON,
+        ),
+        (
             "support.apiSupport.passkeyRoutes.passkey.challenge.is.invalid.or.expired.2",
             passkey_sign_in::EXPIRED,
         ),
@@ -1582,11 +1747,18 @@ fn tries_are_counted_as_the_typescript_counts_them() {
     );
     let rule = "rule: { max: 5, windowMs: 5 * 60 * 1000 }";
     assert_eq!(pair.matches(rule).count(), 2);
-    let limit = routes::WRONG_PASSWORDS;
-    assert_eq!(
-        (limit.max, limit.window_ms, limit.disabled),
-        (5, 300_000, false)
+    let changes = part(
+        PASSWORDS,
+        "const passwordChangeFailureRateLimits = ",
+        "\n});\n",
     );
+    assert_eq!(changes.matches(rule).count(), 2);
+    for limit in [routes::WRONG_PASSWORDS, password_change::WRONG] {
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (5, 300_000, false)
+        );
+    }
     let domains = part(
         GATES,
         "export const DEFAULT_DISPOSABLE_EMAIL_DOMAINS = [",
@@ -1610,9 +1782,12 @@ fn tries_are_counted_as_the_typescript_counts_them() {
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
     let [link, link_from] = requests::LINKS;
     let [code, code_from] = requests::CODES;
+    let [change, change_from] = password_change::TRIES;
     for (surface, made) in [
         (routes::BY_WHOM, &pair),
         (routes::BY_PLACE, &pair),
+        (change, &changes),
+        (change_from, &changes),
         (link, &links),
         (link_from, &links),
         (code, &codes),
@@ -1627,4 +1802,19 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             assert!(is_set(&name), "{name}");
         }
     }
+}
+
+/// Nobody may choose a password that the TypeScript refuses, nor the other way round.
+#[test]
+fn the_passwords_nobody_may_choose_are_the_same() {
+    let words = COMMON.split('`').nth(1).unwrap().split_whitespace();
+    assert!(words.eq(strength::WORDS.split_whitespace()));
+    let runs = part(STRENGTH, "const RUNS = [\n", "\n].flatMap(");
+    let runs = runs
+        .lines()
+        .skip(1)
+        .map(|line| line.split('"').nth(1).unwrap());
+    assert!(runs.eq(strength::RUNS));
+    let fewest = format!("export const PASSWORD_MIN_LENGTH = {};", strength::FEWEST);
+    assert_eq!(STRENGTH.matches(&fewest).count(), 1);
 }

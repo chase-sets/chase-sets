@@ -22,8 +22,9 @@ export const auth: Subject = {
         ON identity_passkey_credentials`,
       "SELECT, INSERT, UPDATE (consumed_at) ON identity_auth_challenges",
       // What signing in with a password compares, and what it hashes anew.
-      "SELECT (credential_id, user_id, secret_hash, set_aside_at) ON identity_password_credentials",
-      "UPDATE (secret_hash, updated_at) ON identity_password_credentials",
+      "SELECT (credential_id, user_id, secret_hash, set_aside_at, updated_at) ON identity_password_credentials",
+      // What setting and changing one stores.
+      "INSERT, UPDATE (secret_hash, set_aside_at, updated_at) ON identity_password_credentials",
       "SELECT, INSERT, UPDATE ON identity_account_selection_tokens",
       "INSERT, UPDATE ON identity_session_tokens",
       "UPDATE (revoked_at, updated_at) ON identity_guest_checkout_tokens",
@@ -40,6 +41,12 @@ export const auth: Subject = {
       "SELECT, INSERT, UPDATE ON event_store_streams",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
       ...closing,
+    ],
+    // What Auth has recorded there of how somebody signs in.
+    identity: [
+      "SELECT, INSERT ON event_store_events",
+      "SELECT, INSERT, UPDATE ON event_store_streams",
+      "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
     marketplace: closing,
     "public-presence": ["SELECT (email, admitted_wave, beta_invitation_id) ON public_presence_waitlist_signups"],

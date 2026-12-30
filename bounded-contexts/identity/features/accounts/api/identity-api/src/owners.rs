@@ -331,6 +331,8 @@ pub struct User {
     pub contacts: Vec<Contact>,
     /// How they may sign in.
     pub ways: BTreeSet<String>,
+    /// Auth's id of their password.
+    pub password: Option<String>,
     display_name: String,
     given_name: String,
     family_name: String,
@@ -385,6 +387,7 @@ impl User {
             "auth-method-disabled" => {
                 self.ways.remove(&text(payload, "authMethod"));
             }
+            "password-credential-attached" => self.password = Some(text(payload, "credentialId")),
             "suspended" => self.is_suspended = true,
             "reactivated" => self.is_suspended = false,
             _ => {}

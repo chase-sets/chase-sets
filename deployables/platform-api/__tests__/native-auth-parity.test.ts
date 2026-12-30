@@ -8,6 +8,7 @@ const signingIn = () => import("./native-parity/auth-signing-in");
 const passkeys = () => import("./native-parity/auth-passkeys");
 const requests = () => import("./native-parity/auth-requests");
 const guests = () => import("./native-parity/auth-guests");
+const passwords = () => import("./native-parity/auth-password-change");
 const guards = () => import("./native-parity/auth-guards");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
@@ -46,13 +47,20 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "too many that are asked for": async () => (await requests()).askingOften,
   "who may register": async () => (await requests()).whoMayRegister,
   "links and codes that are lost": async () => (await requests()).lostRequests,
+  "a password that is changed": async () => (await passwords()).changing,
+  "a password that is not changed": async () => (await passwords()).refusing,
+  "a password that is put back": async () => (await passwords()).putBack,
+  "too many wrong ones at a change": async () => (await passwords()).often,
+  "changes that are lost": async () => (await passwords()).lostChanges,
   "routes with a guard of their own": async () => (await guards()).guarded,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
+  "changes of passwords stored": async () => (await passwords()).storedChanges,
   "links and codes stored": async () => (await requests()).storedRequests,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
   "one signature many times": async () => (await passkeys()).rushOfPasskeys,
   "many who ask at once": async () => (await requests()).rushOfRequests,
+  "many changes at once": async () => (await passwords()).rushOfChanges,
   "many who leave at once": async () => (await guests()).rushOfGuests,
 });

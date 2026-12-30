@@ -294,7 +294,7 @@ impl Work<'_> {
 }
 
 /// A step that the server cut off settles nothing, as one that this host cut off.
-fn late(error: DbError) -> Ended {
+pub fn late(error: DbError) -> Ended {
     match error {
         DbError::Refused(code) if code == "57014" || code == "55P03" => {
             Failure::TimedOut(Step::Query).into()

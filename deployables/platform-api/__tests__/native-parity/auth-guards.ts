@@ -2,7 +2,7 @@ import { PLATFORM_INTERNAL_AUTH_HEADER, resolvePlatformInternalAuthSecret } from
 import { elsewhere } from "./auth-signing-in";
 import type { Bench } from "./bench";
 import { id, type CallerName } from "./callers";
-import type { Ask } from "./compare";
+import type { Ask, Door } from "./compare";
 import { sides } from "./databases";
 import { publicHost } from "./hosts";
 
@@ -33,9 +33,9 @@ const notOurOwn: Readonly<Record<string, Headers>> = {
 };
 
 /** What changes how somebody signs in, and is taken from a page of ours alone. The route looks at it first. */
-const ofOurOwnPages: readonly (Guarded & Readonly<{ mayNameNone?: true }>)[] = [
-  { path: "/password" },
-  { path: "/password/confirm" },
+const ofOurOwnPages: readonly (Guarded & Readonly<{ mayNameNone?: true; isNative?: true }>)[] = [
+  { path: "/password", isNative: true },
+  { path: "/password/confirm", isNative: true },
   { path: `/passkeys/${id("pky", 1)}/remove` },
   // Told of another site it refuses, and takes a request that names none.
   { path: "/passkeys/register", body: { addToSignedInUser: true }, mayNameNone: true },
@@ -50,10 +50,11 @@ const notOurPage: Readonly<Record<string, Headers>> = {
   "from our page by another site": { origin: page, "sec-fetch-site": "cross-site" },
 };
 
-const relay = { relayed: true };
+type Relay = Readonly<{ relayed?: boolean; door?: Door }>;
+const relay: Relay = { relayed: true };
 
 /** Both sides refuse in the guard's words. */
-async function refused(bench: Bench, name: string, status: number, words: string, ask: Ask, own = relay) {
+async function refused(bench: Bench, name: string, status: number, words: string, ask: Ask, own: Relay = relay) {
   const { typescript, native } = await bench.compare.same(name, status, ask, own);
   for (const { text } of [typescript, native]) bench.compare.note(name, text.includes(words) ? null : "says otherwise");
 }
@@ -86,11 +87,24 @@ export async function guarded(bench: Bench) {
   }
 
   const crossSite = `"code":"cross_site_request"`;
-  for (const { mayNameNone, ...route } of ofOurOwnPages) {
+  // What names another host than the one it asks is refused by the native host itself, in words of its own.
+  const byTheHost = `"code":"forbidden"`;
+  for (const { mayNameNone, isNative, ...route } of ofOurOwnPages) {
     for (const [how, headers] of Object.entries(notOurPage)) {
       if (mayNameNone && !("origin" in headers)) continue;
-      for (const by of ["owner", "checkout guest", "agent"] as const)
-        await refused(bench, `${route.path} ${how}, by ${by}`, 403, crossSite, asking(bench, by, route, headers));
+      for (const by of ["owner", "checkout guest", "agent"] as const) {
+        const name = `${route.path} ${how}, by ${by}`;
+        const ask = asking(bench, by, route, headers);
+        if (!isNative) await refused(bench, name, 403, crossSite, ask);
+        else {
+          const isHost = ["null", "https://elsewhere.example"].includes(headers.origin ?? "");
+          if (isHost) {
+            const own = await compare.alone(name, "native", ask, "front", 403);
+            compare.note(name, own.text.includes(byTheHost) ? null : "says otherwise");
+          }
+          await refused(bench, name, 403, crossSite, ask, isHost ? { door: "back" } : {});
+        }
+      }
     }
     // A guest has no sign-in of their own, so nothing is changed behind the guard.
     const own = { origin: page, "sec-fetch-site": "same-origin" };

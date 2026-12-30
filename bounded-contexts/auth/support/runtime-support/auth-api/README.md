@@ -3,7 +3,7 @@
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
-code to sign in with, and chooses the account. And how a sign-in ends or goes over to another account. The routes are for the
+code to sign in with, chooses the account, and sets or changes their password. And how a sign-in ends or goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
 write the same tables, so requests may be split between them.
@@ -27,12 +27,14 @@ write the same tables, so requests may be split between them.
 | `GET /api/auth/admin/session` | `current.rs` |
 | `GET /api/auth/passkeys` | `passkeys.rs` |
 | `GET /api/auth/password` | `passwords.rs` |
+| `POST /api/auth/password` | `password_change.rs`, `others.rs` |
+| `POST /api/auth/password/confirm` | `password_change.rs` |
 | `GET /api/auth/social/providers` | `providers.rs` |
 
 The host relays the rest:
 
 1. Every other write: signing in in another way, registering, using a one-time link or code, adding and removing
-   a passkey, invitations, changing a password, and the rest of a checkout as a guest.
+   a passkey, invitations, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
    only our own services may ask for.
@@ -65,6 +67,9 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    was one.
 10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the events name.
 
+11. Whoever is signed in with a session of their own may set, change and confirm their own password, whatever their
+    role. A guest and an agent are 403 `session_required`.
+
 ## Secrets and personal data
 
 1. The crate names sixteen tables of Auth and names each column. A test fails when its code names another
@@ -73,7 +78,7 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    its hash.
 2. Of a passkey the crate tells Auth's own id and its two times. Its public key, its count and the id that the
    browser knows it by are read in `passkey_sign_in.rs` alone, to check a signature, and the hash of a password
-   in `passwords.rs` alone, to compare it. No answer, failure or log holds any of them. A test fails when
+   in `passwords.rs` and `password_change.rs` alone, to compare it. No answer, failure or log holds any of them. A test fails when
    another file names one of these columns, or when one of the two tables gains a column.
    What lets somebody in, or lets them choose an account, is made of 18 random bytes, told once, and kept as
    its SHA-256 alone.
@@ -176,6 +181,31 @@ sends them:
 8. Text of the browser that JavaScript reads as JSON and this host does not: half of a surrogate pair, a number no
    double holds, or more than 128 levels.
 
+## Setting and changing a password
+
+1. Only a page of ours may ask: `Origin` has to be there and to be the site the request was for, and
+   `Sec-Fetch-Site` must not be `cross-site`. Everybody else is 403 `cross_site_request`.
+2. Somebody who signed in within the last ten minutes need not know the current password. Whoever sends one has to
+   send the right one all the same. Somebody without a password can set the first one only that soon after signing in.
+3. A new password has at least twelve characters and is neither a common word, a repeated piece nor a run along the
+   keyboard. `strength.rs` has the TypeScript's lists, and a test compares them. One that is stored already is never
+   judged.
+4. The new password is stored only where the one that was compared is still there, in one transaction with an email to
+   each of the person's confirmed addresses. Whoever comes second is 409 `password_change_conflict`. So is somebody
+   who proved an address or a number for the first time after this sign-in began.
+5. Then every other sign-in of theirs ends, with the choices of an account that are still open, and Identity's record
+   says that they sign in with a password. These are transactions of their own, in this order. Each can be done again,
+   so where one of them fails the same request finishes the rest: for ten minutes the new password counts as the
+   current one of a request that names it as the new one too.
+6. A password that a first proof set aside is confirmed by whoever still knows it. Nothing else changes then.
+7. Five wrong passwords in five minutes are the last for a person, and for the place they come from. Both routes count
+   together.
+8. A password takes its turn as in item 4 of "Signing in", and the answer is 503 `unavailable` where the turn does
+   not come within 5 seconds. A body over 64 KiB is 413 `payload_too_large`.
+9. Identity's record is changed by [its own code](../../../../identity/features/accounts/api/identity-api/README.md),
+   `for_auth.rs`, on Identity's database, with the events the TypeScript stores by its internal route. No transaction
+   of Auth is open meanwhile, so a change holds one connection at a time.
+
 ## Asking for a link or a code
 
 1. A link is kept for its address and told by one event, and the worker sends it. A code is kept for its number and
@@ -204,7 +234,7 @@ also needs `SELECT` on:
 1. `identity_sessions` and `auth_identity_user_emails`.
 2. `identity_passkey_credentials`, of which the columns `credential_id`, `user_id`, `created_at`, `updated_at`,
    `external_credential_id`, `public_key` and `sign_count` are enough, and `identity_password_credentials`, of which `credential_id`, `user_id`,
-   `secret_hash` and `set_aside_at` are. The parity spec runs with these columns alone.
+   `secret_hash`, `set_aside_at` and `updated_at` are. The parity spec runs with these columns alone.
 3. `auth_first_contact_proofs`, of which `user_id`, `proven_at` and `ended_earlier` are enough.
 4. `auth_identity_user_phones`, of which `phone` and `user_id` are enough, and `auth_identity_invitations`, of
    which `invitation_id`, `email`, `status` and `expires_at` are.
@@ -231,7 +261,12 @@ For the changes it needs:
    `credential_device_type`, `credential_backed_up` and `updated_at` are enough.
 5. To keep a link or a code, `INSERT` on `identity_magic_link_tokens`, `identity_phone_code_tokens` and
    `notification_outbox`, and `USAGE` on the sequence of the last one.
-6. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+6. To change a password, `INSERT` on `identity_password_credentials` and `UPDATE` of its `set_aside_at` too, and
+   `SELECT` on `identity_session_tokens` for the other sign-ins.
+7. In Identity's database, what a change of a user takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
+   `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the sequence of the events' positions. The host
+   reads `DATABASE_URL_IDENTITY`, which every context needs.
+8. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
    `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
@@ -253,7 +288,11 @@ and 15 minutes where they are not set. The TypeScript API does not start with a 
 Here such a time counts as none.
 
 `CHASE_SETS_TRUST_FORWARDED_HEADERS` is the TypeScript API's too. Where the two differ, a passkey that signs somebody in
-at one of them is refused by the other, and a link leads elsewhere.
+at one of them is refused by the other, a link leads elsewhere, and a password cannot be changed at the one that takes
+our pages for others.
+
+`CHASE_SETS_MARKETPLACE_ORIGIN` is where the email about a changed password leads, as there. Without it, it leads to the
+site the request was for.
 
 `REGISTRATION_ADMISSION_MODE`, `REGISTRATION_DISPOSABLE_EMAIL_MODE`, `REGISTRATION_DISPOSABLE_EMAIL_DOMAINS` and
 `DEPLOYMENT_ENVIRONMENT` are the TypeScript API's too, and mean the same. With a mode nobody knows that API does not
@@ -262,7 +301,8 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 
 `CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
-passwords, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
+passwords at signing in, `AUTH_PASSWORD_CHANGE_USER_FAILURES` and `AUTH_PASSWORD_CHANGE_IP_FAILURES` for wrong ones at a
+change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
 `AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the

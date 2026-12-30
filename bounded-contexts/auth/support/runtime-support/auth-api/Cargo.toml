@@ -9,11 +9,14 @@ base64 = "0.22"
 chase-sets-api-mounts = { path = "../../../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-request-actor = { path = "../../auth-support/request-actor" }
 chase-sets-event-store = { path = "../../../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-identity-api = { path = "../../../../identity/features/accounts/api/identity-api" }
 chase-sets-owner-writes = { path = "../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-projection-runner = { path = "../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 ciborium = "0.2"
 getrandom = "0.4"
 http = "1"
+icu_normalizer = "2"
+icu_properties = "2"
 ring = "0.17"
 scrypt = { version = "0.12", default-features = false }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }

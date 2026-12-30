@@ -47,14 +47,15 @@ pub async fn stands(db: &Pool, user: &str) -> Result<Value, Failed> {
     Ok(json!({ "status": status.cloned().unwrap_or_else(|| "none".into()) }))
 }
 
-struct Stored {
+/// The password of a person as it is stored.
+pub struct Stored {
     id: String,
-    hash: String,
-    is_set_aside: bool,
+    pub hash: String,
+    pub is_set_aside: bool,
 }
 
 impl Stored {
-    async fn of(db: &Pool, user: &str) -> Result<Option<Self>, Failed> {
+    pub async fn of(db: &Pool, user: &str) -> Result<Option<Self>, Failed> {
         let row = rows::all(db, STORED, &[Bind::Text(user)]).await?;
         let row = row.into_iter().next();
         row.map(|row| {

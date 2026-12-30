@@ -128,11 +128,14 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-auth-request-actor",
  "chase-sets-event-store",
+ "chase-sets-identity-api",
  "chase-sets-owner-writes",
  "chase-sets-projection-runner",
  "ciborium",
  "getrandom 0.4.4",
  "http",
+ "icu_normalizer",
+ "icu_properties",
  "ring",
  "scrypt",
  "serde_json",
@@ -188,6 +191,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-identity-account-state"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-reported-content-facts",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-identity-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-core-postgres-read-model",
+ "chase-sets-event-store",
+ "chase-sets-identity-account-state",
+ "chase-sets-owner-writes",
+ "chase-sets-projection-runner",
+ "chase-sets-reported-content-facts",
+ "http",
+ "icu_normalizer",
+ "icu_properties",
+ "serde_json",
+ "sha2",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-managed-postgres"
 version = "0.1.0"
 dependencies = [
@@ -232,6 +262,13 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-reported-content-facts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -602,6 +639,9 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "write16",
  "zerovec",
 ]
 
@@ -1436,6 +1476,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "utf16_iter"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
+dependencies = [
+ "utf_types",
+]
+
+[[package]]
 name = "utf8_iter"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1702,6 +1751,12 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "write16"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
 
 [[package]]
 name = "writeable"

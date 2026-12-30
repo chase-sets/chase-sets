@@ -8,9 +8,13 @@ use url::Url;
 /// Whether the proxy in front says what the browser asked for.
 pub const TRUSTS_PROXY: &str = "CHASE_SETS_TRUST_FORWARDED_HEADERS";
 
-#[derive(Clone, Copy, Debug)]
+/// Where the marketplace's pages are.
+pub const MARKETPLACE: &str = "CHASE_SETS_MARKETPLACE_ORIGIN";
+
+#[derive(Clone, Debug)]
 pub struct Sites {
     trusts_proxy: bool,
+    marketplace: Option<String>,
 }
 
 /// The site a passkey was used on.
@@ -25,11 +29,29 @@ impl Sites {
         let set = hosted.setting(TRUSTS_PROXY);
         Self {
             trusts_proxy: set.is_some_and(|set| js::trim(set).to_lowercase() == "true"),
+            marketplace: hosted.setting(MARKETPLACE).and_then(marketplace),
         }
     }
 
+    /// `marketplacePageOrigin`: for a link in an email. Without a marketplace that can be named it leads to the site
+    /// that was asked.
+    pub fn pages(&self, call: &Call) -> Option<String> {
+        if let Some(marketplace) = &self.marketplace {
+            return Some(marketplace.clone());
+        }
+        let public = Url::parse(&self.public(call)).ok()?;
+        Some(public.origin().ascii_serialization())
+    }
+
+    /// `isFromOwnOrigin`: whether a page of ours says that it sent this. One that says nothing does not.
+    pub fn is_ours(&self, call: &Call) -> bool {
+        let sent = call.header("origin");
+        let is_ours = sent.is_some_and(|sent| *sent == *self.public(call));
+        is_ours && call.header("sec-fetch-site").as_deref() != Some("cross-site")
+    }
+
     /// `resolvePublicRequestOrigin`: as text, and not yet looked at.
-    pub fn public(self, call: &Call) -> String {
+    pub fn public(&self, call: &Call) -> String {
         let forwarded = |name| {
             let sent = call.header(name).filter(|_| self.trusts_proxy)?;
             let first = sent.split(',').next().unwrap_or_default();
@@ -47,7 +69,7 @@ impl Sites {
     }
 
     /// None where the page that sent the request is of another site.
-    pub fn asked(self, call: &Call) -> Option<Site> {
+    pub fn asked(&self, call: &Call) -> Option<Site> {
         let public = Url::parse(&self.public(call)).ok()?;
         let sent = call.header("origin");
         let sent = sent
@@ -75,6 +97,16 @@ impl Sites {
     }
 }
 
+fn marketplace(set: &str) -> Option<String> {
+    let url = Url::parse(js::trim(set)).ok()?;
+    let is_usable = match url.scheme() {
+        "https" => true,
+        "http" => ["localhost", "127.0.0.1"].contains(&url.host_str()?),
+        _ => false,
+    };
+    is_usable.then(|| url.origin().ascii_serialization())
+}
+
 /// `isLocalHost`
 fn is_local(host: &str) -> bool {
     let name = match host.strip_prefix('[') {
@@ -94,13 +126,24 @@ mod tests {
     use http::{HeaderMap, HeaderName, HeaderValue};
 
     fn asked(trusts_proxy: bool, headers: &[(&'static str, &'static str)]) -> Option<Site> {
+        sites(trusts_proxy, None).asked(&call(headers))
+    }
+
+    fn sites(trusts_proxy: bool, set: Option<&str>) -> Sites {
+        Sites {
+            trusts_proxy,
+            marketplace: set.and_then(marketplace),
+        }
+    }
+
+    fn call(headers: &[(&'static str, &'static str)]) -> Call {
         let headers = headers.iter().map(|(name, value)| {
             (
                 HeaderName::from_static(name),
                 HeaderValue::from_static(value),
             )
         });
-        let call = Call {
+        Call {
             caller: None,
             params: Params::default(),
             query: Query::parse(None),
@@ -108,8 +151,7 @@ mod tests {
             body: Body::empty(),
             trace: None,
             commits: Commits::default(),
-        };
-        Sites { trusts_proxy }.asked(&call)
+        }
     }
 
     fn site(origin: &str, host: &str) -> Option<Site> {
@@ -176,6 +218,46 @@ mod tests {
             "shop.example",
         ] {
             assert_eq!(from(origin), None, "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_link_leads_to_the_marketplace() {
+        let call = call(&[("host", "admin.example")]);
+        let admin = "https://admin.example";
+        for (set, leads) in [
+            (" https://shop.example/sell?x=1 ", "https://shop.example"),
+            ("http://localhost:3000", "http://localhost:3000"),
+            ("http://127.0.0.1", "http://127.0.0.1"),
+            ("http://shop.example", admin),
+            ("ftp://shop.example", admin),
+            ("shop.example", admin),
+            ("", admin),
+        ] {
+            let pages = sites(false, Some(set)).pages(&call);
+            assert_eq!(pages.as_deref(), Some(leads), "{set:?}");
+        }
+        assert_eq!(sites(false, None).pages(&call).as_deref(), Some(admin));
+    }
+
+    #[test]
+    fn a_page_has_to_say_that_it_is_ours() {
+        let is_ours = |headers: &[(&'static str, &'static str)]| {
+            let host = [("host", "shop.example")];
+            sites(false, None).is_ours(&call(&[&host[..], headers].concat()))
+        };
+        let own = ("origin", "https://shop.example");
+        assert!(is_ours(&[own]));
+        assert!(is_ours(&[own, ("sec-fetch-site", "same-origin")]));
+        assert!(!is_ours(&[own, ("sec-fetch-site", "cross-site")]));
+        assert!(!is_ours(&[]));
+        for other in [
+            "null",
+            "https://shop.example/",
+            "https://SHOP.example",
+            "http://shop.example",
+        ] {
+            assert!(!is_ours(&[("origin", other)]), "{other}");
         }
     }
 }

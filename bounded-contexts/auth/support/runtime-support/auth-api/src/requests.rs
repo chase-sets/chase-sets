@@ -8,7 +8,9 @@ use crate::{
     admission::Admission,
     attempts::{Attempts, Surface},
     changes::{Changes, Ended},
-    member, secrets,
+    member,
+    outbox::{self, Source},
+    secrets,
     starting::Lifetimes,
 };
 use chase_sets_api_mounts::{
@@ -39,13 +41,6 @@ const KEEP_LINK: &str = "INSERT INTO identity_magic_link_tokens \
 const KEEP_CODE: &str = "INSERT INTO identity_phone_code_tokens \
         (token_id, user_id, phone, code_hash, delivery_code, expires_at, created_at) \
     VALUES ($1, $2, $3, $4, $5, $6::text::timestamptz, now())";
-/// `enqueueNotification` of `infrastructure/notification-outbox`, for a delivery that nobody has asked for before.
-const SEND: &str = "INSERT INTO notification_outbox \
-        (delivery_id, idempotency_key, channel, message_type, criticality, correlation_id, message_json, \
-        channel_json, source_event_id, source_global_position, source_occurred_at, projection_name, status, \
-        attempt_count, max_attempts, next_attempt_at, created_at, updated_at) \
-    VALUES ($1, $2, 'sms', $3, 'security', $4, $5, $6, $7, 0, $8::text::timestamptz, $9, 'pending', 0, 3, \
-        $8::text::timestamptz, $8::text::timestamptz, $8::text::timestamptz)";
 const PROJECTION: &str = "auth-phone-code-notification-intent";
 const MESSAGE: &str = "auth.phone-code.requested";
 
@@ -213,22 +208,13 @@ impl Requests {
         let trace = changes.context.trace.as_ref();
         let request = trace.map_or(id.as_str(), |trace| &trace.trace_id);
         let key = format!("auth:phone-code:{id}");
-        let (message, channel) = message(&phone, &code, &key, request);
-        let (message, channel) = (message.to_string(), channel.to_string());
-        // A channel other than an email is named in the delivery's id.
-        let delivery = format!("notification-delivery:v1:auth%3Aphone-code%3A{id}:sms:1");
-        let binds = [
-            &delivery,
-            &key,
-            MESSAGE,
-            request,
-            &message,
-            &channel,
-            &id,
-            &now(),
-            PROJECTION,
-        ];
-        rows::all(changes.db, SEND, &binds.map(Bind::Text)).await?;
+        let message = message(&phone, &code, &key, request);
+        let source = Source {
+            id: &id,
+            projection: PROJECTION,
+            at: &now(),
+        };
+        outbox::send(&mut changes.db.session().await?, &message, &source).await?;
         Ok(Answer::ok(
             json!({ "tokenId": id, "phone": phone, "expiresAt": expires_at }),
         ))
@@ -236,10 +222,10 @@ impl Requests {
 }
 
 /// `mapPhoneCodeRequestedToNotification`, with the one channel it has.
-fn message(phone: &str, code: &str, key: &str, request: &str) -> (Value, Value) {
+fn message(phone: &str, code: &str, key: &str, request: &str) -> Value {
     let text = format!("Your Chase Sets code is {code}. It expires soon.");
     let channel = json!({ "channel": "sms", "to": { "e164": phone }, "body": text });
-    let message = json!({
+    json!({
         "messageType": MESSAGE,
         "criticality": "security",
         "title": "Your Chase Sets sign-in code",
@@ -252,8 +238,7 @@ fn message(phone: &str, code: &str, key: &str, request: &str) -> (Value, Value) 
         "idempotencyKey": key,
         "correlationId": request,
         "actor": { "userId": null, "accountId": null },
-    });
-    (message, channel)
+    })
 }
 
 /// `getSafeSameSitePath` with `trim`. One that begins with a single slash and has no backslash stays on the site.
@@ -330,14 +315,13 @@ mod tests {
 
     #[test]
     fn a_code_is_told_in_the_message_and_in_its_channel() {
-        let (message, channel) =
-            message("+15550100199", "123456", "auth:phone-code:cmd_1", "trace");
+        let message = message("+15550100199", "123456", "auth:phone-code:cmd_1", "trace");
+        let channel = &message["channels"][0];
         let body = "Your Chase Sets code is 123456. It expires soon.";
         assert_eq!(
             channel.to_string(),
             format!(r#"{{"channel":"sms","to":{{"e164":"+15550100199"}},"body":"{body}"}}"#)
         );
-        assert_eq!(message["channels"], json!([channel]));
         assert_eq!(message["body"], body);
         assert_eq!(message["templateData"]["code"], "123456");
     }

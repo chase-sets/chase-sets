@@ -308,6 +308,20 @@ Where this differs from the TypeScript:
 6. Whoever waited over 2 seconds for a history is told as anybody who was second. The TypeScript says that a retry may
    help.
 
+## What Auth records here
+
+`for_auth.rs` is for the routes of
+[Auth's API](../../../../../auth/support/runtime-support/auth-api/README.md) alone, which run in the same host. They
+call it where Auth's TypeScript asks `/api/identity/internal/auth` with a secret between services. No route leads to
+it, and it does not ask who somebody is: whoever calls it has shown that the person may do this, and has stored what
+Auth keeps of it.
+
+1. The events, their order and their context are those of the internal route: they are the system's, not the
+   person's.
+2. The first password of a person is two events, each in a transaction of its own: that they may sign in with one, and
+   Auth's id of it. What is so already is not stored again, so the same call finishes one that stopped in between.
+3. A change that cannot be made is a failure (500), as Auth's TypeScript has no answer of its own for one either.
+
 ## Personal data
 
 Names, e-mail addresses and postal addresses are in the answers and in the events a change stores, and nowhere

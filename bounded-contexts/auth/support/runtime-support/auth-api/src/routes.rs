@@ -7,6 +7,7 @@ use crate::{
     attempts::{Attempts, Surface},
     changes::{self, Changes, Command, Ended, Refused},
     choosing, current, guests, passkey_sign_in, passkeys,
+    password_change::{self, Asker, PasswordChange},
     passwords::{self, SignIn},
     providers::{self, Providers},
     requests::Requests,
@@ -23,7 +24,10 @@ use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{Context as EventContext, Pool};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub const CURRENT: &str = "/api/auth/session";
 pub const CURRENT_STAFF: &str = "/api/auth/admin/session";
@@ -38,6 +42,7 @@ pub const CHOOSE: &str = "/api/auth/account-selection/complete";
 const EXIT: &str = "/api/auth/guest-checkout/exit";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
+const CONFIRM: &str = "/api/auth/password/confirm";
 pub const CHALLENGE: &str = "/api/auth/passkeys/challenge";
 pub const PASSKEY_SIGN_IN: &str = "/api/auth/passkeys/sign-in";
 pub const LINK: &str = "/api/auth/magic-link/request";
@@ -143,6 +148,7 @@ pub const SETTINGS: &[Setting] = &[
     optional(admission::SCREEN),
     optional(admission::MORE_DOMAINS),
     optional(sites::TRUSTS_PROXY),
+    optional(sites::MARKETPLACE),
     optional("CHASE_SETS_RATE_LIMITS_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IDENTIFIER_FAILURES_WINDOW_MS"),
@@ -150,6 +156,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_USER_FAILURES_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_USER_FAILURES_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_USER_FAILURES_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_IP_FAILURES_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_IP_FAILURES_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_PASSWORD_CHANGE_IP_FAILURES_DISABLED"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_MAGIC_LINK_REQUEST_IDENTIFIER_DISABLED"),
@@ -262,6 +274,8 @@ pub static CONTEXT: Context = Context {
             write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
+            write(PASSWORD),
+            write(CONFIRM),
             open(CURRENT, WHO),
             open(CURRENT_STAFF, WHO),
             open(PROVIDERS, Waits::All),
@@ -276,10 +290,12 @@ pub static CONTEXT: Context = Context {
 
 struct Routes {
     db: Pool,
+    identity: Pool,
     actors: Actors,
     marketplace: Pool,
     providers: Providers,
     password: SignIn,
+    password_change: PasswordChange,
     requests: Requests,
     sites: Sites,
 }
@@ -288,6 +304,7 @@ impl Routes {
     fn new(hosted: &Hosted) -> Self {
         Self {
             db: hosted.database(NAME),
+            identity: hosted.database(IDENTITY),
             actors: Actors::new(hosted.database(NAME), hosted.database(IDENTITY)),
             marketplace: hosted.database(changes::MARKETPLACE),
             providers: Providers::of(hosted),
@@ -296,6 +313,7 @@ impl Routes {
                 attempts: Attempts::new(hosted, [WRONG_PASSWORDS; 2], [BY_WHOM, BY_PLACE]),
                 lifetimes: Lifetimes::of(hosted),
             },
+            password_change: PasswordChange::new(hosted),
             requests: Requests::new(hosted),
             sites: Sites::of(hosted),
         }
@@ -342,6 +360,9 @@ impl Routes {
         let acting = acting.ok_or_else(|| Failed("a caller acts in no role".into()))?;
         let (db, user) = (&self.db, &caller.user_id);
         let is_own = acting.session_id.is_some();
+        if rule.method == Method::POST && [PASSWORD, CONFIRM].contains(&rule.path) {
+            return self.change_password(rule.path, call, &acting).await;
+        }
         match rule.path {
             PASSKEYS if !is_own => return Ok(not_theirs(passkeys::OWN_SESSION)),
             PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
@@ -429,6 +450,58 @@ impl Routes {
             }
             _ => self.password.with(&changes, &body, &call.address()).await,
         }
+    }
+
+    /// Only a page of ours may ask for it. No cache keeps an answer, but for the one to somebody without a try left.
+    async fn change_password(
+        &self,
+        path: &str,
+        mut call: Call,
+        acting: &Acting,
+    ) -> Result<Answer, Failed> {
+        if !self.sites.is_ours(&call) {
+            return Ok(unkept(password_change::cross_site()));
+        }
+        let from = call.address();
+        let user = call.signed_in()?.user_id.clone();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |since| since.as_millis() as i64);
+        let own = acting.session_id.as_deref();
+        let asker = Asker {
+            user: &user,
+            // An agent's grant is no sign-in, whatever it names.
+            session: own.filter(|_| acting.grant_id.is_none()),
+            signed_in_at: acting.signed_in_at.as_deref(),
+            is_recent: acting.signed_in_within(password_change::RECENT_MINUTES, now),
+            from: &from,
+        };
+        if let Some(refused) = self.password_change.refused(asker).await {
+            return Ok(refused);
+        }
+        let body = std::mem::replace(&mut call.body, Body::empty());
+        let body = match body.read_up_to(MOST_PROOF).await {
+            Ok(body) => coerce::parse(&body).unwrap_or_default(),
+            Err(unread) => return Ok(unread),
+        };
+        let context = changes::context(call.signed_in()?, call.trace.clone());
+        let changes = self.changes(&call, context);
+        let (tries, passwords) = (&self.password_change, &self.password.passwords);
+        let done = if path == CONFIRM {
+            tries.confirm(passwords, &changes, asker, &body).await
+        } else {
+            let site = self.sites.pages(&call);
+            let site = site.ok_or_else(|| Failed("a request for no site".into()))?;
+            let asked = (&body, site.as_str());
+            let identity = &self.identity;
+            tries
+                .change(passwords, &changes, identity, asker, asked)
+                .await
+        };
+        let answer = answered(done)?;
+        Ok(match answer.status {
+            StatusCode::TOO_MANY_REQUESTS => answer,
+            _ => unkept(answer),
+        })
     }
 
     /// The body is read after whose sign-in it is.
@@ -571,7 +644,9 @@ mod tests {
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
             // Which providers there are is no secret and in no table, and an owner is no guest.
             let is_told = [PROVIDERS, EXIT].contains(&rule.path);
-            assert_eq!(told.is_ok(), is_told, "{}", rule.path);
+            // Nothing says that these come from a page of ours.
+            let is_change = rule.method == Method::POST && [PASSWORD, CONFIRM].contains(&rule.path);
+            assert_eq!(told.is_ok(), is_told || is_change, "{}", rule.path);
         }
     }
 
