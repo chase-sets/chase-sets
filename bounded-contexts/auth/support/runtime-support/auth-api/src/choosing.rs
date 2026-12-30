@@ -149,10 +149,12 @@ pub async fn complete(
         evidence: Evidence {
             user: &waiting.user,
             since: waiting.since.as_deref(),
+            settles: false,
         },
         method: &waiting.method,
         account,
         destination: destination.as_ref(),
+        memberships: None,
     };
     let Given::Session { mut told, .. } = changes.sign_in(lifetimes, proven).await? else {
         let told = json!({ "error": INCOMPLETE });

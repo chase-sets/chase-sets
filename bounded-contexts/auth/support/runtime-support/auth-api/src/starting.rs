@@ -34,6 +34,9 @@ const MEMBERSHIPS: &str = "SELECT memberships.membership_id AS \"membershipId\",
     INNER JOIN auth_identity_accounts AS accounts ON accounts.account_id = memberships.account_id \
     WHERE memberships.user_id = $1 AND memberships.status = 'active' AND accounts.status = 'active' \
     ORDER BY memberships.updated_at DESC";
+/// `listActiveAuthAccountIds`
+const IS_ACTIVE: &str =
+    "SELECT 1 FROM auth_identity_accounts WHERE account_id = $1 AND status = 'active'";
 /// `insertAccountSelectionToken`
 const KEEP_CHOICE: &str = "INSERT INTO identity_account_selection_tokens \
         (token_id, user_id, authentication_method, token_hash, expires_at, created_at) \
@@ -101,6 +104,8 @@ pub struct Proven<'a> {
     pub account: Option<&'a str>,
     /// The page of the admin site they signed in for.
     pub destination: Option<&'a Destination>,
+    /// Those of somebody who has just been made. Auth may not have read of them yet.
+    pub memberships: Option<&'a [Membership]>,
 }
 
 /// What they are given, with what names it to this host when it has to be taken back.
@@ -117,7 +122,7 @@ impl Given {
     }
 }
 
-type Membership = Map<String, Value>;
+pub type Membership = Map<String, Value>;
 
 /// `isUserUnavailable` of a person's status. Somebody Auth has no row of yet may have just been made.
 pub fn is_unavailable(status: Option<&str>) -> bool {
@@ -157,6 +162,22 @@ impl Changes<'_> {
         Ok(memberships)
     }
 
+    /// Of those they were just given, the ones to an account that is still active.
+    async fn given(&self, user: &str, given: &[Membership]) -> Result<Vec<Membership>, Failed> {
+        if is_unavailable(self.status(user).await?.as_deref()) {
+            return Err(Failed("a person who is not active was to sign in".into()));
+        }
+        let mut memberships = given.to_vec();
+        for (n, one) in given.iter().enumerate().rev() {
+            let account = text(one, "accountId")?;
+            let active = rows::all(self.db, IS_ACTIVE, &[Bind::Text(account)]).await?;
+            if active.is_empty() {
+                memberships.remove(n);
+            }
+        }
+        Ok(memberships)
+    }
+
     pub async fn sign_in(&self, lifetimes: Lifetimes, proven: Proven<'_>) -> Result<Given, Ended> {
         let Proven {
             evidence,
@@ -164,7 +185,10 @@ impl Changes<'_> {
             ..
         } = proven;
         // Looked up here, and not before, so that they are what is so now.
-        let memberships = self.memberships(evidence.user, destination).await?;
+        let memberships = match proven.memberships {
+            Some(given) => self.given(evidence.user, given).await?,
+            None => self.memberships(evidence.user, destination).await?,
+        };
         let not_theirs = |why: &'static str| match destination {
             Some(_) => Ended::NotEligible,
             None => Failed(why.into()).into(),

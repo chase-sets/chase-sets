@@ -130,10 +130,12 @@ impl SignIn {
             evidence: Evidence {
                 user,
                 since: Some(since.as_str()),
+                settles: false,
             },
             method: "password",
             account: body["accountId"].as_str(),
             destination: None,
+            memberships: None,
         };
         let given = changes.sign_in(self.lifetimes, proven).await?;
 

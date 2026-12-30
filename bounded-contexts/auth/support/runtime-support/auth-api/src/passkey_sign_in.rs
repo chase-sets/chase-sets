@@ -164,10 +164,12 @@ pub async fn sign_in(
         evidence: Evidence {
             user: &passkey.user,
             since: asked["since"].as_str(),
+            settles: false,
         },
         method: "passkey",
         account: body["accountId"].as_str(),
         destination: None,
+        memberships: None,
     };
     let given = changes.sign_in(lifetimes, proven).await?;
 

@@ -40,6 +40,8 @@ const LOCKS: [&str; 2] = ["auth_password_change:", REMOVAL];
 /// `isEndedByFirstProof`
 const PROVEN_SINCE: &str = "SELECT 1 FROM auth_first_contact_proofs WHERE user_id = $1 \
     AND ended_earlier AND ($2::text::timestamptz IS NULL OR proven_at >= $2::text::timestamptz)";
+const SETTLE: &str = "UPDATE auth_first_contact_proofs SET settled_at = now() \
+    WHERE user_id = $1 AND settled_at IS NULL";
 /// `SESSION_TOKEN_UPSERT_SQL`
 const KEEP_TOKEN: &str = "INSERT INTO identity_session_tokens \
         (session_id, token_hash, expires_at, created_at, updated_at) \
@@ -248,23 +250,27 @@ impl State {
 pub struct Evidence<'a> {
     pub user: &'a str,
     pub since: Option<&'a str>,
+    /// Whether it is that of the first proof itself, once all from before it has ended.
+    pub settles: bool,
 }
 
 impl Evidence<'_> {
     /// `requireStandingEvidence`, in the transaction that writes what rests on it.
     pub async fn stands(self, session: &mut Session) -> Result<(), Ended> {
-        for lock in LOCKS {
-            hold(session, lock, self.user).await?;
-        }
+        hold_all(session, self.user).await?;
         let of = [
             (&self.user as _, Type::TEXT),
             (&self.since as _, Type::TEXT),
         ];
         let proven = session.query(PROVEN_SINCE, &of).await.map_err(late)?;
-        match proven.is_empty() {
-            true => Ok(()),
-            false => Err(Ended::Over),
+        if !proven.is_empty() {
+            return Err(Ended::Over);
         }
+        if self.settles {
+            let settled = session.execute(SETTLE, &[(&self.user, Type::TEXT)]).await;
+            settled.map_err(late)?;
+        }
+        Ok(())
     }
 }
 
@@ -308,6 +314,14 @@ pub fn late(error: DbError) -> Ended {
 pub async fn hold(session: &mut Session, lock: &str, user: &str) -> Result<(), Ended> {
     let of = [(&lock as _, Type::TEXT), (&user as _, Type::TEXT)];
     session.query(LOCK, &of).await.map_err(late)?;
+    Ok(())
+}
+
+/// `lockSignInCredentials`
+pub async fn hold_all(session: &mut Session, user: &str) -> Result<(), Ended> {
+    for lock in LOCKS {
+        hold(session, lock, user).await?;
+    }
     Ok(())
 }
 

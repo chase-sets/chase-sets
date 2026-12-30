@@ -4,7 +4,8 @@
 use crate::{
     changes::{self, Changes, Ended, late},
     notice::{self, Notice},
-    others, passkeys,
+    others::{self, Which},
+    passkeys,
     password_change::Asker,
     providers::Providers,
 };
@@ -75,7 +76,7 @@ pub async fn remove(
         ));
     }
 
-    let ended = others::end(changes, user, session).await?;
+    let ended = others::end(changes, user, Which::But(session)).await?;
     settle(changes.db, &known, user).await?;
     changes.commits.put_first(&theirs);
     Ok(Answer::ok(json!({ "endedSessionCount": ended })))
@@ -133,7 +134,7 @@ async fn settle(db: &Pool, known: &ForAuth<'_>, user: &str) -> Result<(), Failed
     }
 }
 
-async fn newest(db: &Pool, user: &str) -> Result<Option<String>, Failed> {
+pub async fn newest(db: &Pool, user: &str) -> Result<Option<String>, Failed> {
     let row = rows::all(db, NEWEST, &[Bind::Text(user)]).await?.pop();
     let id = row.map(|row| Some(row.get("credential_id")?.as_str()?.to_owned()));
     id.map(|id| id.ok_or_else(rows::unread)).transpose()

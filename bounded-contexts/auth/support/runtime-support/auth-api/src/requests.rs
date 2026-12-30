@@ -177,13 +177,7 @@ impl Requests {
     ) -> Result<Answer, Ended> {
         let phone = phone(&member(body, "phone")?);
         if phone.is_empty() {
-            let error = json!({
-                "code": "validation_failed",
-                "message": NO_PHONE,
-                "details": [{ "field": "phone", "code": "phone_required", "message": NO_PHONE }],
-            });
-            let body = json!({ "error": error });
-            return Ok(Answer::new(StatusCode::BAD_REQUEST, body));
+            return Ok(no_phone());
         }
         let who = format!("phone:{phone}");
         if let Some(refused) = self
@@ -260,8 +254,18 @@ pub fn page(path: &Value) -> Option<&str> {
     (path.starts_with('/') && !path.starts_with("//")).then_some(path)
 }
 
+/// `missingPhoneResponse`
+pub fn no_phone() -> Answer {
+    let error = json!({
+        "code": "validation_failed",
+        "message": NO_PHONE,
+        "details": [{ "field": "phone", "code": "phone_required", "message": NO_PHONE }],
+    });
+    Answer::new(StatusCode::BAD_REQUEST, json!({ "error": error }))
+}
+
 /// `normalizeAuthPhoneNumber`
-fn phone(written: &str) -> String {
+pub fn phone(written: &str) -> String {
     let written = js::trim(written);
     let is_kept = |it: &char| {
         !matches!(it, '(' | ')' | '-' | '.') && !js::trim(it.encode_utf8(&mut [0; 4])).is_empty()

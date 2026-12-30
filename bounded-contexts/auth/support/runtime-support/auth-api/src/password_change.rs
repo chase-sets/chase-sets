@@ -243,7 +243,7 @@ pub async fn change(
     }
     drop(turn);
 
-    let ended = others::end(changes, asker.user, session).await?;
+    let ended = others::end(changes, asker.user, Which::But(session)).await?;
     let (trace, theirs) = (changes.context.trace.clone(), Commits::default());
     let known = ForAuth::new(identity, changes.marketplace, trace, &theirs);
     known.attach_password(asker.user, &id).await?;
@@ -327,6 +327,7 @@ fn evidence(asker: Asker<'_>) -> Evidence<'_> {
     Evidence {
         user: asker.user,
         since: asker.signed_in_at,
+        settles: false,
     }
 }
 
