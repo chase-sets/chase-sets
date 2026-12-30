@@ -19,6 +19,7 @@ import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import { toTransportEvent, type TransportEvent } from "@chase-sets/event-core/transport";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
+import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { module as settlementModule } from "../../../../index";
 import { buildProtectionCoverageProjectionHandlers } from "../../../protection-coverage/read-model/protection-coverage-projection";
 import type { WalletServices } from "../../api/runtime";
@@ -454,7 +455,27 @@ describe("seller capture credit real event store", () => {
         context,
         events: [{ eventId: `evt_funds_${++facts}` as never, eventType, payload: payload as never }],
       });
-      return toTransportEvent(events[0]!);
+      await pools.payments.query("UPDATE event_store_events SET recorded_at = occurred_at WHERE event_id = $1", [
+        events[0]!.eventId,
+      ]);
+      const event = toTransportEvent(events[0]!);
+      const sourceTime = [
+        payload.refundedAt,
+        payload.capturedAt,
+        payload.createdAt,
+        payload.requestedAt,
+        payload.receivedAt,
+      ].find((value): value is string => typeof value === "string");
+      return sourceTime
+        ? {
+            ...event,
+            timing: {
+              ...event.timing,
+              occurredAt: parseIsoUtcTimestamp(sourceTime),
+              recordedAt: parseIsoUtcTimestamp(sourceTime),
+            },
+          }
+        : event;
     }
     async function deliver(paymentId: string, eventType: string, payload: Record<string, unknown>) {
       const event = await append(`payments.payment-${paymentId}`, eventType, payload);

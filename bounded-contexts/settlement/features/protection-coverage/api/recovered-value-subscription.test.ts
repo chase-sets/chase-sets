@@ -18,16 +18,20 @@ describe("settlement recovered value subscription", () => {
     const recent = new Date(Date.now() - 1_000).toISOString();
     await expect(
       subscription!.handlers["inventory.recovered-item.value-reported.v1"]!(
-        buildTransportEvent("inventory.recovered-item.value-reported.v1", { remedyId: "rmd_1" }, {
-          id: "evt_wait_1",
-          tenantId: "tnt_1",
-          streamId: "inventory.recovered-item-rcv_1",
-          streamVersion: 1,
-          globalPosition: "1",
-          audit: { performedByUserId: "usr_operator", forAccountId: null },
-          trace: {},
-          timing: { occurredAt: recent, recordedAt: recent },
-        }),
+        buildTransportEvent(
+          "inventory.recovered-item.value-reported.v1",
+          { remedyId: "rmd_1" },
+          {
+            id: "evt_wait_1",
+            tenantId: "tnt_1",
+            streamId: "inventory.recovered-item-rcv_1",
+            streamVersion: 1,
+            globalPosition: "1",
+            audit: { performedByUserId: "usr_operator", forAccountId: null },
+            trace: {},
+            timing: { occurredAt: recent, recordedAt: recent },
+          },
+        ),
       ),
     ).rejects.toSatisfy(isTransientProjectionError);
     expect(recordRecovery).not.toHaveBeenCalled();

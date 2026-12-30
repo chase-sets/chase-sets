@@ -16,6 +16,7 @@ import {
 import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { InventoryRecoveredItemValueReportedPayload } from "@chase-sets/event-core/public-event-payloads";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isProjectionInputWithinWaitWindow } from "@chase-sets/primitives/projection-input-wait";
 import contextManifest from "./context.json" with { type: "json" };
 import {
   settlementRetentionExemptions,
@@ -37,7 +38,6 @@ import { buildSettlementPaymentInputProjectionHandlers } from "./features/wallet
 import { buildSettlementSupportHoldProjectionHandlers } from "./features/wallets/integrations/support-source/support-source-projection";
 import { buildSettlementSupportHoldReleaseProjectionHandlers } from "./features/wallets/integrations/support-source/support-hold-release-projection";
 import { buildSettlementCoverageReservationHandlers } from "./features/liability-allocation/integrations/coverage-request/coverage-reservation-projection";
-
 import { buildSupportHoldLifecycleReactionHandlers } from "./features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-reaction";
 import { buildSettlementFulfillmentSourceProjectionHandlers } from "./features/wallets/integrations/fulfillment-source/fulfillment-source-projection";
 import {
@@ -57,13 +57,6 @@ import { createSettlementWalletMcpHandlers } from "./features/wallets/api/mcp";
 import { createSupportHoldOperatorReleaseMcpHandlers } from "./features/wallets/api/support-hold-operator-release-mcp";
 import { getProtectionCoverageByRemedy } from "./features/protection-coverage/read-model/protection-coverage-queries";
 import { SettlementDomainError } from "./support/runtime-support/common";
-
-const COVERAGE_INPUT_WAIT_MS = 15 * 60 * 1000;
-
-function coverageInputIsStillWithinWaitWindow(recordedAt: string): boolean {
-  const recordedAtMs = Date.parse(recordedAt);
-  return Number.isFinite(recordedAtMs) && Date.now() - recordedAtMs <= COVERAGE_INPUT_WAIT_MS;
-}
 import { buildPayoutReviewHoldMigrationHandlers } from "./features/wallets/integrations/account-risk-source/payout-review-hold-migration";
 
 const contextModule = defineBoundedContextModule<SettlementServices, PgTransactionalPool, SettlementHostPorts>({
@@ -162,7 +155,7 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
                 [data.remedyId],
               );
               if (rejection.rows.length === 0) {
-                if (coverageInputIsStillWithinWaitWindow(event.timing.recordedAt)) {
+                if (isProjectionInputWithinWaitWindow(event.timing.recordedAt)) {
                   throw createProjectionDependencyWaitError(
                     `Protection coverage for remedy ${data.remedyId} has not been projected yet.`,
                     String(event.id),
@@ -171,7 +164,7 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
               }
             }
             if (coverage?.status === "reserved") {
-              if (coverageInputIsStillWithinWaitWindow(event.timing.recordedAt)) {
+              if (isProjectionInputWithinWaitWindow(event.timing.recordedAt)) {
                 throw createProjectionDependencyWaitError(
                   `Protection coverage for remedy ${data.remedyId} is not settled yet.`,
                   String(event.id),

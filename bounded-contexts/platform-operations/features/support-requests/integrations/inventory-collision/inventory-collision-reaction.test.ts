@@ -57,9 +57,9 @@ describe("inventory collision support reaction", () => {
     const handlers = buildInventoryCollisionSupportReactionHandlers({ openAutomatedSellerCannotFulfillRequest });
     const context = { db: { query: vi.fn(async () => ({ rows: [] })) } };
 
-    await expect(handlers["inventory.reservation.released"]?.(releasedEvent("hold-collision"), context as never)).rejects.toSatisfy(
-      isTransientProjectionError,
-    );
+    await expect(
+      handlers["inventory.reservation.released"]?.(releasedEvent("hold-collision"), context as never),
+    ).rejects.toSatisfy(isTransientProjectionError);
     expect(openAutomatedSellerCannotFulfillRequest).not.toHaveBeenCalled();
   });
 });

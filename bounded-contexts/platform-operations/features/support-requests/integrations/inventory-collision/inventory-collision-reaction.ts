@@ -2,14 +2,8 @@ import type { InventoryReservationReleasedPayload } from "@chase-sets/event-core
 import type { ProjectorHandlerContext, ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
+import { isProjectionInputWithinWaitWindow } from "@chase-sets/primitives/projection-input-wait";
 import type { SupportRequestServices } from "../../api/runtime";
-
-const SUPPORT_ORDER_SOURCE_WAIT_MS = 15 * 60 * 1000;
-
-function supportOrderSourceIsStillWithinWaitWindow(recordedAt: string): boolean {
-  const recordedAtMs = Date.parse(recordedAt);
-  return Number.isFinite(recordedAtMs) && Date.now() - recordedAtMs <= SUPPORT_ORDER_SOURCE_WAIT_MS;
-}
 
 /**
  * Inventory owns the decision to displace a reservation. Support owns the
@@ -35,7 +29,7 @@ export function buildInventoryCollisionSupportReactionHandlers(
            LIMIT 1`,
           [data.orderId],
         );
-        if (source.rows.length === 0 && supportOrderSourceIsStillWithinWaitWindow(event.timing.recordedAt)) {
+        if (source.rows.length === 0 && isProjectionInputWithinWaitWindow(event.timing.recordedAt)) {
           throw createProjectionDependencyWaitError(
             `Support order source ${data.orderId} has not been projected yet.`,
             String(event.id),
