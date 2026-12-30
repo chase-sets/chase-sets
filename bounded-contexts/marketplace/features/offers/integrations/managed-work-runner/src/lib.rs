@@ -101,8 +101,10 @@ impl Work {
     }
 }
 
-/// What one offer's turn writes to its stream: nothing when it is at its price
-/// already or still held for the same reason under the same consent.
+/// What one offer's turn writes to its stream: nothing when its policy's price is
+/// confirmed already or it is still held for the same reason under the same consent.
+/// An offer that is at the price without a current record of it gets that record
+/// alone, because sellers cannot accept it before.
 ///
 /// `selection` is the offer's own in the policy, which `Policy::admits` returned.
 pub fn decide(
@@ -113,15 +115,24 @@ pub fn decide(
     price: Option<&Price>,
     now: &str,
 ) -> Result<Vec<(&'static str, Value)>, Refused> {
+    let Parsed::Ms(at) = time::parse(now) else {
+        return Err(Refused);
+    };
     let target = target::evaluate(offer, policy, selection, price, now)?;
     let (status, reason) = match &target.amount {
-        Ok(amount) if *amount == offer.price => return Ok(Vec::new()),
+        // The incumbent also asks that the target's own price is still current. Here
+        // it is: a price that has ended by `now` holds the offer.
+        Ok(amount) if *amount == offer.price && policy.confirms(offer, at) => {
+            return Ok(Vec::new());
+        }
         Ok(_) => ("applied", "market-price-target"),
         Err(reason) if policy.still_holds(offer, reason) => return Ok(Vec::new()),
         Err(reason) => ("held", *reason),
     };
     let mut events = Vec::with_capacity(2);
-    if let Ok(amount) = &target.amount {
+    if let Ok(amount) = &target.amount
+        && *amount != offer.price
+    {
         events.push((
             offer::PRICE_UPDATED,
             json!({

@@ -751,6 +751,31 @@ describe("marketplace offer routes", () => {
     );
   });
 
+  it("takes a batch name and size sent as null for no batch", async () => {
+    const services = createServices();
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_1",
+        tenantId: "tnt_identity",
+        userId: "usr_1",
+        accountId: "acc_seller",
+        membershipId: "mbr_1",
+        roleKey: "owner",
+        permissions: ["offers.view", "offers.manage", "listings.view"],
+      },
+      services,
+    });
+    await app.request("/account/offers/matches/off_1/accept", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listingId: "lst_1", acceptanceBatchId: null, acceptanceBatchSize: null }),
+    });
+    expect(services.acceptOffer).toHaveBeenCalledWith(
+      expect.objectContaining({ acceptanceBatchId: null, acceptanceBatchSize: null }),
+      expect.any(Object),
+    );
+  });
+
   it.each([
     ["names the batch's Offers", [{ offerId: "off_2", listingId: "lst_1", extra: true }], 201],
     ["refuses an entry that is not an Offer and its Listing", [{ offerId: "ord_2", listingId: "lst_1" }], 400],

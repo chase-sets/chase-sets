@@ -1,14 +1,11 @@
-import {
-  createConfiguredInMemoryRateLimiter,
-  publicClientRequestKey,
-  rateLimitExceededJsonResponse,
-} from "@chase-sets/http/rate-limit";
+import { publicClientRequestKey } from "@chase-sets/http/rate-limit";
 import { CHASE_SETS_READ_AFTER_WRITE_HEADER, decodeFreshWriteReceipt } from "@chase-sets/http/responses";
 import { t } from "@chase-sets/localization";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { authSecurityLifetimesOf } from "../../features/sessions/domain/auth-flow";
 import { mapInvitationAcceptanceLinkRequestedToNotification } from "../../features/invitation-acceptance/integrations/notifications/notification-intents";
+import { createAuthRateLimit } from "../../features/sign-in/api/rate-limits";
 import {
   hasInvitationAttempt,
   readInvitationAttemptId,
@@ -119,15 +116,12 @@ function buildInvitationAcceptanceLink(
   return url.toString();
 }
 
-const invitationAcceptanceLinkIpRateLimiter = createConfiguredInMemoryRateLimiter(
-  "auth.invitation.acceptance-link.ip",
-  {
-    max: 10,
-    windowMs: 60 * 60 * 1000,
-  },
-);
+const invitationAcceptanceLinkIpRateLimiter = createAuthRateLimit("auth.invitation.acceptance-link.ip", {
+  max: 10,
+  windowMs: 60 * 60 * 1000,
+});
 
-const invitationAcceptanceLinkIdentifierRateLimiter = createConfiguredInMemoryRateLimiter(
+const invitationAcceptanceLinkIdentifierRateLimiter = createAuthRateLimit(
   "auth.invitation.acceptance-link.identifier",
   {
     max: 3,
@@ -135,12 +129,12 @@ const invitationAcceptanceLinkIdentifierRateLimiter = createConfiguredInMemoryRa
   },
 );
 
-const invitationAcceptIpRateLimiter = createConfiguredInMemoryRateLimiter("auth.invitation.accept.ip", {
+const invitationAcceptIpRateLimiter = createAuthRateLimit("auth.invitation.accept.ip", {
   max: 10,
   windowMs: 60 * 60 * 1000,
 });
 
-const invitationAcceptIdentifierRateLimiter = createConfiguredInMemoryRateLimiter("auth.invitation.accept.identifier", {
+const invitationAcceptIdentifierRateLimiter = createAuthRateLimit("auth.invitation.accept.identifier", {
   max: 5,
   windowMs: 60 * 60 * 1000,
 });
@@ -187,16 +181,13 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
     const body = await c.req.json();
     const identityMutations = createIdentityMutations(c);
     const invitationId = String(body.invitationId ?? "");
-    const ipDecision = invitationAcceptanceLinkIpRateLimiter.check(publicClientRequestKey(c.req.raw));
-    if (ipDecision.limited) {
-      return rateLimitExceededJsonResponse("auth.invitation.acceptance-link.ip", ipDecision);
-    }
-    const invitationDecision = invitationAcceptanceLinkIdentifierRateLimiter.check(
+    const ipLimited = await invitationAcceptanceLinkIpRateLimiter.check(services.db, publicClientRequestKey(c.req.raw));
+    if (ipLimited) return ipLimited;
+    const invitationLimited = await invitationAcceptanceLinkIdentifierRateLimiter.check(
+      services.db,
       `invitation:${invitationId || "unknown"}`,
     );
-    if (invitationDecision.limited) {
-      return rateLimitExceededJsonResponse("auth.invitation.acceptance-link.identifier", invitationDecision);
-    }
+    if (invitationLimited) return invitationLimited;
 
     // The caller (Identity's invitation command) forwards a fresh-write receipt
     // so Auth's invitation projection can catch up before this read. The wait is
@@ -279,20 +270,19 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
       );
     }
     const invitationId = String(body.invitationId ?? "");
-    const ipDecision = invitationAcceptIpRateLimiter.check(publicClientRequestKey(c.req.raw));
-    if (ipDecision.limited) {
-      return rateLimitExceededJsonResponse("auth.invitation.accept.ip", ipDecision);
-    }
-    const invitationDecision = invitationAcceptIdentifierRateLimiter.check(`invitation:${invitationId || "unknown"}`);
-    if (invitationDecision.limited) {
-      return rateLimitExceededJsonResponse("auth.invitation.accept.identifier", invitationDecision);
-    }
+    const ipLimited = await invitationAcceptIpRateLimiter.check(services.db, publicClientRequestKey(c.req.raw));
+    if (ipLimited) return ipLimited;
+    const invitationLimited = await invitationAcceptIdentifierRateLimiter.check(
+      services.db,
+      `invitation:${invitationId || "unknown"}`,
+    );
+    if (invitationLimited) return invitationLimited;
     // Only somebody with a good invitation gets this far, and choosing a better password is no guess at anything
     // unless it was compared with the one a first proof set aside.
-    const refuseWeakPassword = (weakness: PasswordWeakness, guessed = false) => {
+    const refuseWeakPassword = async (weakness: PasswordWeakness, guessed = false) => {
       if (!guessed) {
-        invitationAcceptIpRateLimiter.uncount(publicClientRequestKey(c.req.raw));
-        invitationAcceptIdentifierRateLimiter.uncount(`invitation:${invitationId || "unknown"}`);
+        await invitationAcceptIpRateLimiter.uncount(services.db, publicClientRequestKey(c.req.raw));
+        await invitationAcceptIdentifierRateLimiter.uncount(services.db, `invitation:${invitationId || "unknown"}`);
       }
       return c.json(weakPassword(weakness), 400);
     };
@@ -555,11 +545,13 @@ export function registerInvitationRoutes(app: AuthApiApp, services: AuthServices
   app.post("/invitations/acceptance-status", async (c) => {
     try {
       const input = parseJourneyInput(await c.req.json(), c.req.header("Idempotency-Key"));
-      const ipDecision = invitationAcceptIpRateLimiter.check(publicClientRequestKey(c.req.raw));
-      if (ipDecision.limited) return rateLimitExceededJsonResponse("auth.invitation.accept.ip", ipDecision);
-      const invitationDecision = invitationAcceptIdentifierRateLimiter.check(`invitation:${input.invitationId}`);
-      if (invitationDecision.limited)
-        return rateLimitExceededJsonResponse("auth.invitation.accept.identifier", invitationDecision);
+      const ipLimited = await invitationAcceptIpRateLimiter.check(services.db, publicClientRequestKey(c.req.raw));
+      if (ipLimited) return ipLimited;
+      const invitationLimited = await invitationAcceptIdentifierRateLimiter.check(
+        services.db,
+        `invitation:${input.invitationId}`,
+      );
+      if (invitationLimited) return invitationLimited;
       return c.json(await lookupInvitationAttempt(services, createIdentityMutations(c), input, getBootstrapContext(c)));
     } catch (error) {
       if (error instanceof InvitationAttemptError || [403, 404].includes(identityMutationStatus(error) ?? 0))

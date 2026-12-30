@@ -2,6 +2,7 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import { eventCorePostgresSchemaSql } from "@chase-sets/event-core-postgres";
 import { SESSION_GENERATION_SCHEMA_MIGRATION_ID } from "../../features/sessions/domain/session-generation";
 import { invitationAttemptSchemaSql } from "../../features/invitation-acceptance/read-model/schema";
+import { attemptCountSchemaStatements } from "../../features/sign-in/read-model/schema";
 import { notificationOutboxSchemaSql } from "@chase-sets/notification-outbox";
 import { authIdentityProjectionSchemaSql } from "../auth-support/identity-projection";
 import { authUcpOAuthSchemaSql } from "../ucp-support/oauth";
@@ -294,4 +295,5 @@ export const authSchemaSql = [
   authCredentialSchemaSql,
   ...firstProofStatements,
   invitationAttemptSchemaSql,
+  ...attemptCountSchemaStatements,
 ].join("\n\n");

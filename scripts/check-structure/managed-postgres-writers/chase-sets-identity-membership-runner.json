@@ -4,7 +4,7 @@
   "manifest": "61a4607ebab593d9b5d94d7ba15ce0eb32e3191616d6b42b9bbda8a95dfa0cf8",
   "consumers": {
     "examples/membership_runner_parity.rs": "0014ac4fb588468eff7eac8847d80bc4ff6699bbaebc8aca825a4b0cdbab7d7c",
-    "src/lib.rs": "88a7587042224275e5e8f57592da15b133c297b3b62b4e4df08404983e532b5c",
+    "src/lib.rs": "4e58f7295f7dd70bfaa687363cfa958e5934d1d18994d2cb0efe0acc136037bc",
     "src/postgres.rs": "38e8d73b42f8c7f9966e54066eb2eb5e382869fdfc970d39eada9188e78749ab",
     "src/tests.rs": "44276a1538d6be419b6d4336f94e06fbe77b7b85c9252ecc46e031ad99591428"
   }

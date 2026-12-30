@@ -96,6 +96,7 @@ const snsRequestTimeoutMs = 5_000;
 const maxCertificateBytes = 64 * 1024;
 const certificateKeptMs = 24 * 60 * 60 * 1000;
 const maxKeptCertificates = 4;
+const maxCertificateRequests = 4;
 const maxReportedTopics = 20;
 const refusedTopicReportIntervalMs = 60 * 60 * 1000;
 
@@ -312,12 +313,19 @@ function createTopicCheck(options: SesEmailWebhookGatewayOptions, now: () => Dat
 /** Certificates that verified a notice in the last day. One that verified nothing is never kept. */
 function createSigningCertificates(fetchCertificate: (url: string) => Promise<string>, now: () => Date) {
   const kept = new Map<string, Readonly<{ certificate: string; until: number }>>();
+  const asked = new Map<string, Promise<string>>();
   return {
     async read(url: string) {
       const found = kept.get(url);
       if (found && found.until > now().getTime()) return found.certificate;
       kept.delete(url);
-      return fetchCertificate(url);
+      const waiting = asked.get(url);
+      if (waiting) return waiting;
+      // Answered as our failure, so SNS sends the notice again.
+      if (asked.size >= maxCertificateRequests) throw new Error("Too many SNS signing certificates are being fetched.");
+      const request = fetchCertificate(url).finally(() => asked.delete(url));
+      asked.set(url, request);
+      return request;
     },
     keep(url: string, certificate: string) {
       if (kept.has(url)) return;
