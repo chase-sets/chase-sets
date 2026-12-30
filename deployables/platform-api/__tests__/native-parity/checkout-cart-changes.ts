@@ -553,6 +553,17 @@ export async function merged(bench: Bench) {
 
   // The first line is in both, and none is as a request would leave it.
   const account = accounts.recovery;
+  const chosen = (line: number, sellerAccountId: string, availabilityState = "available") =>
+    [
+      "checkout.cart.line-fulfillment-set",
+      {
+        ...seen({ sellerAccountId }),
+        lineId: lineId(line),
+        fulfillmentMode: "locked-listing",
+        sellerPreferenceId: null,
+        availabilityState,
+      },
+    ] as const;
   const seeds: readonly (readonly [string, Parameters<typeof noted>[2]])[] = [
     [
       "anon_in-both",
@@ -577,6 +588,20 @@ export async function merged(bench: Bench) {
       "anon_no-title",
       [lineAdded("anon_no-title", 306, "sold"), lineAdded("anon_no-title", 307, "sold", { itemTitle: " " })],
     ],
+    // What was chosen last counts: the seller of the one is another's by then, and that of the other the account.
+    [
+      "anon_decided",
+      [
+        lineAdded("anon_decided", 312, "sold"),
+        lineAdded("anon_decided", 313, "sold"),
+        ["checkout.cart.line-quantity-set", { lineId: lineId(312), quantity: 3 }],
+        ["checkout.cart.line-quantity-set", { lineId: lineId(312), quantity: 5 }],
+        chosen(312, accounts.owner),
+        chosen(312, id("acc", 81), "changed"),
+        chosen(313, id("acc", 81)),
+        chosen(313, accounts.owner),
+      ],
+    ],
     ["anon_no-options", [lineAdded("anon_no-options", 308, "sold", { selectedOptions: null })]],
     ["anon_none-of-it", [lineAdded("anon_none-of-it", 309, "sold", { quantity: 0 })]],
     [
@@ -599,6 +624,7 @@ export async function merged(bench: Bench) {
   await take("only a line the account has too", 200, "anon_all-in-both", 1, "recovery");
   await take("a cart the account has claimed", 200, "anon_mine", 1);
   await take("a claimed cart with a Listing of the account", 200, "anon_mine-in-part", 1);
+  await take("a cart that was changed since", 200, "anon_decided", 1);
   for (const [name, owner] of [
     ["another's", carts.ofAnother],
     ["not readable", carts.odd],
@@ -625,9 +651,8 @@ export async function merged(bench: Bench) {
   type Item = Readonly<{ line_id: string }>;
   const place = ({ line_id }: Item) => places.get(line_id) ?? places.size;
   const lines = (answer: Answer) =>
-    answer
-      .json<{ items: readonly Item[] }>()
-      .items.toSorted((left, right) => place(left) - place(right))
+    [...answer.json<{ items: readonly Item[] }>().items]
+      .sort((left, right) => place(left) - place(right))
       .map((item) => told({ ...answer, text: JSON.stringify(item) }))
       .join("\n");
   await compare.same("the cart that took them", 200, bench.at(cart, "owner"), { told: lines });

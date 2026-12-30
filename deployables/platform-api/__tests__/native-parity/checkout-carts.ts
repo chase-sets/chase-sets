@@ -331,7 +331,7 @@ export async function appliedInline(bench: Bench) {
     const cartAt = (n: number) => `anon_parity-inline-${isInline}-${n}`;
     /** Adds an item to one cart after another, until the API has applied it within the time it gives itself. */
     const add = async (side: Side) => {
-      const api = await startTypeScriptApi(databases.urls[side], false, isInline);
+      const api = await startTypeScriptApi(databases.urls[side], false, false, isInline);
       try {
         for (let n = 0; ; n += 1) {
           const { status, headers } = await send(

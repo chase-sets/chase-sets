@@ -165,7 +165,7 @@ pub fn told(lines: usize) -> Answer {
     Answer::ok(json!({ "mergedLineCount": lines }))
 }
 
-/// Whatever went wrong, nothing is stored, and the buyer goes on with both carts.
+/// The buyer goes on with both carts. Nothing is stored, unless only the answer to the commit was lost.
 pub fn failed(why: &Failed) -> Answer {
     tracing::warn!(
         r#type = "checkout.cart.merge-failed",

@@ -58,7 +58,7 @@ and the lookup for support.
 
 1. A cart is a stream, `checkout.cart-{owner}`, and each command on a line is one event. A request
    carries one command, or up to 250. Those that are refused store nothing, and the others go on.
-2. Every request names an `attemptId`. What became of it is one event of a stream of its own,
+2. Every request but `merge-to-account` names an `attemptId`. What became of it is one event of a stream of its own,
    `checkout.command-attempt-v1-{fingerprint}`, stored in one transaction with the events of the carts.
    Sent again, to either host, it is answered from that event. With other details it is 409.
 3. A cart that changed meanwhile is read and decided again, three times in all. After that the attempt is
@@ -72,8 +72,9 @@ and the lookup for support.
 7. A guest's cart is taken into that of the account it signed in to, under `merge-to-account`: both are read
    from their events, and what one gains and the other loses is one transaction. A line that is of a
    Listing of the account stays where it is, and one the account has already is only taken out. Where a cart
-   changed meanwhile both are read again, four times in all. Whatever goes wrong is 500 `cart_merge_failed`,
-   stores nothing and is counted, and the buyer goes on with both carts.
+   changed meanwhile both are read again, four times in all. Whatever goes wrong is 500 `cart_merge_failed`
+   and is counted, and the buyer goes on with both carts. Nothing is stored then, unless it was the answer to
+   the commit that was lost. To ask again is safe either way: what was taken already is not there any more.
 
 ## Settings
 
