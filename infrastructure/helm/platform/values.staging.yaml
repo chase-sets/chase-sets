@@ -183,6 +183,7 @@ components:
     envOverrides:
       PROJECTION_INLINE_APPLY_ENABLED: "true"
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"staging\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     resources:
       requests:
         cpu: "250m"

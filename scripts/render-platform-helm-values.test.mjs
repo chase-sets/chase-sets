@@ -36,6 +36,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
 import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
@@ -323,6 +324,29 @@ describe("render platform Helm values", () => {
     }))
       expect(JSON.stringify(values), name).not.toContain(setting);
   });
+  it("lists who may give access to support photos on staging only, for that release", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
+    const raw = buildPlatformHelmStagingValues({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const scope = {
+      environment: "staging",
+      deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
+      implementationSha: "a".repeat(40),
+    };
+    expect(parseCapabilityAdministrationAuthority(raw, scope)).toMatchObject({
+      kind: "configured",
+      revision: 1,
+      adminUserIds: ["usr_platform_admin"],
+    });
+    const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: "production" })).toEqual(denied);
+    const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
+    expect(componentEnvValue(values, setting)).toBe("");
+    for (const other of [buildPlatformHelmPreviewValues(), buildPlatformHelmProductionValues({ repoRoot })]) {
+      expect(other.global?.envOverrides?.[setting]).toBeUndefined();
+      expect(other.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+    }
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
