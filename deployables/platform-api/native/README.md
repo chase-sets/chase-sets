@@ -226,7 +226,7 @@ there are for it. No environment names it, so the TypeScript API goes on answeri
 | `POST /mcp`: `server/discover`, `initialize`                                | The versions of the protocol, and what is spoken |
 
 1. **The catalog** is `mcpServiceCatalog`, written to `src/agent_tools/services.json` by
-   `deployables/platform-api/__tests__/native-agent-tools.test.ts`. Run that file with `-u` after a change of a tool,
+   `deployables/platform-api/__tests__/native-agent-tools.test.ts`. Run that file with `--update=all` after a change of a tool,
    a resource or a service. In CI a difference fails.
 2. **Who sees what.** Without a session: what is public and available. A person sees everything but the operators'
    tools, also what they may not use. An agent sees what its scopes and its member's permissions allow.

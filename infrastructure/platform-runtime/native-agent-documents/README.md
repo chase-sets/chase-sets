@@ -13,7 +13,7 @@ names it in `PLATFORM_API_NATIVE_CONTEXTS`, so the TypeScript API goes on answer
 ## What it is made of
 
 1. **The documents** in `src/documents.json` are the TypeScript API's own answers, written by
-   `deployables/platform-api/__tests__/native-agent-documents.test.ts`. Run that file with `-u` after a change of
+   `deployables/platform-api/__tests__/native-agent-documents.test.ts`. Run that file with `--update=all` after a change of
    a capability, scope or endpoint. In CI a difference fails.
 2. **The origin** in them is the one the caller used, as `resolvePublicRequestOrigin` finds it: the `Host`, or with
    `CHASE_SETS_TRUST_FORWARDED_HEADERS=true` the first `X-Forwarded-Host` and `X-Forwarded-Proto`. Only a local host
