@@ -1,9 +1,10 @@
 # Customer Feedback API
 
-Two reads for the staff who look after what customers said, and the two changes they make to a case, for the
+What the staff who look after what customers said read, the files they take away, and the two changes they make to
+a case, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `customer-feedback`. Both read the
-same tables and write the same events, so requests may be split between them.
+routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `customer-feedback`. Both read and write
+the same tables and events, so requests may be split between them.
 `PLATFORM_API_NATIVE_EXCEPT` hands single routes back, such as
 `POST /api/customer-feedback/cases/{caseId}/reopen`.
 
@@ -11,6 +12,9 @@ same tables and write the same events, so requests may be split between them.
 | --- | --- | --- |
 | `GET /api/customer-feedback` | `platform-feedback.view` | `dashboard.rs`, with `analytics.rs` and `queue.rs` |
 | `GET /api/customer-feedback/attention` | any of `support.platform.view`, `support.platform.manage`, `support.notify` and `customer-feedback.privacy.export-sensitive-feedback` | `attention.rs` |
+| `GET /api/customer-feedback/export` | `customer-feedback.privacy.export-sensitive-feedback` | `exports.rs`, with `queue.rs` |
+| `GET /api/customer-feedback/export/{exportId}` | `customer-feedback.privacy.export-sensitive-feedback` | `exports.rs` |
+| `GET /api/customer-feedback/attention/export` | `customer-feedback.privacy.export-sensitive-feedback` | `exports.rs`, with `attention.rs` |
 | `POST /api/customer-feedback/cases/{caseId}/follow-up` | `support.notify` or `support.platform.manage` | `cases.rs` |
 | `POST /api/customer-feedback/cases/{caseId}/reopen` | `support.platform.manage` | `cases.rs` |
 
@@ -18,13 +22,31 @@ All are for the cases and customers of every account. None tells what a customer
 
 ## What the host relays
 
-1. `GET /export` and `GET /attention/export` store a file and who asked for it, and
-   `GET /export/{exportId}` stores that it was fetched.
-2. `GET /privacy/responses/{invitationId}` reads the events of one invitation and stores who read it.
-   `GET /privacy/audit` tells of such reads, and stays with it.
-3. The other `POST`s: redactions, holds, their release and runs of the retention.
+Everything under `/privacy`: what one customer wrote, the audit, redactions, holds, their release and runs of
+the retention. No role has a permission for any of them, so nobody can use them yet. A test fails when one
+gets it.
 
 A test reads the TypeScript routes and fails when one is neither served nor in this list.
+
+## How a file is made
+
+1. Both exports are `GET`s that store something: who asked for the file, when, by which filters and why, and the
+   file itself. The `reason` is a code of 3 to 64 small letters, digits and hyphens that begins with a letter.
+   Capitals and spaces around it are passed over. Without one the answer is 400 `export_reason_code_required`, and
+   nothing is stored.
+2. The invitations are those the dashboard's filters leave, without its cursor, limit and `asOf`. They are read
+   100 at a time, so one that changes meanwhile is told as it was on its page. The cases are all that someone has
+   to look at, whatever the query says.
+3. The answer is 201 with the id and where the file is. Only who asked for it can fetch it, until
+   `artifactExpiresAt`. That is 24 hours later unless the policy `customer-feedback.retention-schedule` in force
+   says otherwise. A policy that cannot be read is 500, and nothing is stored. The first time a file is fetched is
+   stored too.
+4. The file and the note of it are stored in one statement. If that fails, or the invitations or cases cannot be
+   read, a note without a file is stored before the caller is told.
+5. A cell that begins with `=`, `+`, `-` or `@` gets an apostrophe before it, so that a spreadsheet shows it as it is.
+6. An export that needs more memory than one answer may have is left to the TypeScript, as any read is. Nothing is
+   stored before. By an estimate of 4 KB for a row that is at about 6,000 invitations.
+7. If a caller leaves before the answer, the export ends where it is. The TypeScript goes on and stores it.
 
 ## How a case is changed
 
@@ -51,6 +73,12 @@ The host reads `DATABASE_URL_CUSTOMER_FEEDBACK`, besides what every context need
 2. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
+For the files it needs besides:
+
+1. `SELECT` on `platform_policy_documents`.
+2. `SELECT`, `INSERT` and `UPDATE` on `customer_feedback_csat_export_audits`, and `SELECT` and `INSERT` on
+   `customer_feedback_csat_export_artifacts`.
+
 For the changes it needs besides:
 
 1. `SELECT` and `INSERT` on `event_store_events`, and `SELECT`, `INSERT` and `UPDATE` on
@@ -62,6 +90,7 @@ For the changes it needs besides:
 1. A page has 1 to 100 invitations, 50 unless asked, and 1 to 500 cases, 100 unless asked. A limit out of
    range is held within it. One that is no whole number is 400 `invalid_query`, where the TypeScript
    answers 500. So is a rating from 1 to 5 that is no whole number.
+   An export by such a rating is noted as one that failed, by both.
 2. `from`, `to` and `asOf` are a day, a day and a time with or without seconds and an offset, or a time as
    PostgreSQL writes it. One without an offset is in UTC. Anything else is 400 `timestamp-invalid`. The
    TypeScript also takes what else JavaScript reads as a time, such as `2026`, `12/1/2026`, the 31st of
@@ -81,8 +110,9 @@ For the changes it needs besides:
    in the TypeScript. Nothing writes any of these.
 8. A read that names the writes it must see waits for every projection of the context. The permission is
    checked first, where the TypeScript waits first.
-9. Without a caller, `GET /api/customer-feedback` is 401 with the TypeScript's text as `application/json`.
-   The TypeScript sends it as `text/plain`.
+9. Without a caller, `GET /api/customer-feedback`, `/export` and `/export/{exportId}` are 401 with the TypeScript's
+   text as `application/json`. The TypeScript sends it as `text/plain`.
+10. A policy counts from the moment it is stored. The TypeScript may use the one before for a second longer.
 
 Of a change:
 

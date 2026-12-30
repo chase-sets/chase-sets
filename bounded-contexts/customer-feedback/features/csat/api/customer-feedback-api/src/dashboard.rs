@@ -1,6 +1,9 @@
 //! The one read of the satisfaction dashboard: `csat/api/admin-http.ts`.
 
-use crate::{analytics, queue, times};
+use crate::{
+    analytics::{self, COLLATOR},
+    queue, times,
+};
 use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce};
 use chase_sets_event_store::{Pool, now};
 use chase_sets_projection_runner::js;
@@ -64,8 +67,40 @@ impl<'a> Filters<'a> {
         }
     }
 
+    /// `normalizeFilters`: each value of a list once, in order.
+    pub fn normalized(self) -> Self {
+        let sorted =
+            |values: Option<Vec<&'a str>>| values.map(|values| analytics::sorted(Some(&values)));
+        let ratings = self.ratings.map(|mut ratings| {
+            let text = |rating: &f64| js::stringify(&Value::from(*rating));
+            ratings.sort_by(|left, right| COLLATOR.compare(&text(left), &text(right)));
+            ratings.dedup();
+            ratings
+        });
+        Self {
+            outcomes: sorted(self.outcomes),
+            roles: sorted(self.roles),
+            states: sorted(self.states),
+            ratings,
+            ..self
+        }
+    }
+
+    /// Refuses a rating that is between two.
+    pub fn check_ratings(&self) -> Result<(), Answer> {
+        let mut ratings = self.ratings.iter().flatten();
+        if ratings.all(|rating| rating.fract() == 0.0) {
+            return Ok(());
+        }
+        Err(Answer::error(
+            StatusCode::BAD_REQUEST,
+            "invalid_query",
+            "The ratings must be whole numbers.",
+        ))
+    }
+
     /// As the caller gave them, without those that were not.
-    fn told(&self) -> Value {
+    pub fn told(&self) -> Value {
         let given = [
             ("from", self.from.map(Value::from)),
             ("to", self.to.map(Value::from)),
@@ -113,14 +148,7 @@ fn asked<'a>(
     let (from, to) = (time(filters.from, "from")?, time(filters.to, "to")?);
     let figures = analytics::Asked::new(query, filters, (from, to), at)?;
     let limit = Page::limit(query, 50.0, 100.0)?;
-    let ratings = filters.ratings.iter().flatten();
-    if ratings.clone().any(|rating| rating.fract() != 0.0) {
-        return Err(Answer::error(
-            StatusCode::BAD_REQUEST,
-            "invalid_query",
-            "The ratings must be whole numbers.",
-        ));
-    }
+    filters.check_ratings()?;
     let page = queue::Asked {
         filters,
         from,
