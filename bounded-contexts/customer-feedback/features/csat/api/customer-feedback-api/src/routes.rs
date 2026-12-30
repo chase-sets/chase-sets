@@ -231,9 +231,9 @@ impl Routes {
         }
     }
 
-    /// What staff decide about what a customer wrote.
+    /// What staff decide about what a customer wrote. Its events name no trace, as in the TypeScript.
     async fn decide(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
-        let maker = Maker::new(call.signed_in()?, call.trace.clone(), call.commits.clone());
+        let maker = Maker::new(call.signed_in()?, None, call.commits.clone());
         let (db, body) = (&self.db, call.body);
         let of = call.params.get("invitationId");
         match rule.path {
