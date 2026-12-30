@@ -160,6 +160,8 @@ metadata[tier]=false
     let bank = NewPayment {
         order_ids: &ids,
         method: "bank-account",
+        // Nothing is asked of a card.
+        three_d_secure: Some(("any", &[])),
         return_url: None,
         customer: None,
         saved: Some(Saved {
@@ -175,6 +177,10 @@ metadata[tier]=false
     for field in [
         "return_url=http://localhost/account/payments",
         "allowed_payment_method_types[0]=us_bank_account",
+        // In the place a card's options have.
+        "payment_intent_data[statement_descriptor_suffix]=CHASESETS\n\
+         payment_method_options[us_bank_account][verification_method]=instant\n\
+         payment_intent_data[metadata][payment_id]=pay_1",
         &format!("metadata[order_ids]={named}"),
         "metadata[order_count]=20",
         "metadata[order_ids_truncated]=true",
@@ -186,6 +192,7 @@ metadata[tier]=false
     }
     assert!(!fields.contains("customer="));
     assert!(!fields.contains("types[1]"));
+    assert!(!fields.contains("[card]"));
 }
 
 #[tokio::test]
@@ -272,12 +279,17 @@ fn the_creation_requests_are_the_incumbent_s() {
         "  function replayablePaymentRequest(",
         "  async function sendReplayablePayment(",
     );
-    assert_eq!(request, 0xde44_5d34_3b16_30be);
+    assert_eq!(request, 0x9705_f728_b948_5593);
     let metadata = written(
         "function boundedOrderIdsMetadataValue(",
         "function disputeEvidenceEntries(",
     );
     assert_eq!(metadata, 0x13e9_9ba9_94eb_8e76);
+    let options = written(
+        "function orderMethodOptions(",
+        "type MicrodepositNextAction = ",
+    );
+    assert_eq!(options, 0x98f0_d25c_cce7_af19);
     for text in [
         "DEFAULT_STRIPE_STATEMENT_DESCRIPTOR_SUFFIX = \"CHASESETS\";",
         "const STRIPE_METADATA_VALUE_MAX_LENGTH = 500;",

@@ -150,7 +150,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "async getAccountPayment(paymentId, accountId, readProcessorStatus) {",
             "\n    },\n",
-            0xa9ee_5d82_d4d0_1e95,
+            0x7302_b51d_7b73_57c2,
         ),
         (
             RUNTIME,
