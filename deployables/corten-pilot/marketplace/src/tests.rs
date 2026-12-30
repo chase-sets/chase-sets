@@ -7535,7 +7535,8 @@ async fn anyone_reads_an_item_with_its_best_listing_and_its_market() {
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.starts_with(ITEMS)).cloned().unwrap();
     assert_eq!(call.headers["chase-sets-read-target-context"], "discovery");
     let page = text(&html);
-    assert!(page.contains("Pokemon Card Single Charizard Base Set 4/102"), "{page}");
+    assert!(page.contains("Pokemon TCG Charizard Base Set 4/102"), "{page}");
+    assert!(!page.contains("Pokemon Card Single"), "the template's own name is not for shoppers: {page}");
     // Nothing chosen and three buyable listings: the first is the best available one.
     // The market in one strip, because the card under it leads with the best listing's price.
     assert!(page.contains("Lowest price $389.00 Available 4 Listings 3 Sellers 2"), "{page}");
@@ -7624,6 +7625,7 @@ async fn an_items_breadcrumbs_and_details_say_which_game_its_category_is_in() {
     let crumbs = html.split_once(r#"aria-label="Breadcrumb""#).and_then(|(_, rest)| rest.split_once("</nav>")).unwrap().0;
     let above = crumbs.find("/categories/pokemon-tcg").expect("the game is a crumb");
     assert!(above < crumbs.find("/categories/singles-x1").unwrap(), "{crumbs}");
+    assert!(text(&html).contains("Pokemon TCG Singles Charizard Base Set 4/102"), "the game and the category: {html}");
     assert!(text(&html).contains("Categories Pokemon TCG Singles, Fire"), "{html}");
     let live = pilot.events(get("/items/cat_charizard/live?book=details", None), 1).await;
     assert!(text(&live[0].2).contains("Categories Pokemon TCG Singles, Fire"), "a redraw keeps the game: {}", live[0].2);
