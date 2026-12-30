@@ -47,6 +47,19 @@ export async function claimOrderCase(
   };
 }
 
+/**
+ * Refuses while a case that the pages show as open really is. The pages also know the cases from before orders had
+ * a stream, but they follow a moment later, so each case they name is confirmed on its own stream.
+ */
+export async function refuseOpenCasesOnPages(
+  eventStore: EventStore,
+  shownAsOpen: readonly string[],
+  supportRequestId: string | null,
+): Promise<void> {
+  for (const shown of shownAsOpen)
+    if (shown !== supportRequestId && (await isOpen(eventStore, shown))) throw caseAlreadyOpen();
+}
+
 async function isOpen(eventStore: EventStore, supportRequestId: string): Promise<boolean> {
   const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
   const events = await readCompleteStream(eventStore, { streamId: `support.support-request-${supportRequestId}` });

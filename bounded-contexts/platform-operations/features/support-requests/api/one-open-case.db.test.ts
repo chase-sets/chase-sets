@@ -86,6 +86,28 @@ describeDb("an order's open support case", () => {
     expect(second.id).not.toBe(first.id);
   });
 
+  it.each(["participant", "service"] as const)(
+    "opens a new case while the pages still show the ended one as open (%s)",
+    async (path) => {
+      const openAgain = () =>
+        path === "participant"
+          ? open("ord_1", responseSeller)
+          : fixture().runtime.openSupportRequest(
+              { orderId: "ord_1", flowType: "seller-cannot-fulfill", accountId: responseSeller.accountId },
+              actorContext(responseSeller),
+            );
+      const first = await open("ord_1", buyer);
+      await project();
+      await expect(openAgain()).rejects.toThrow(alreadyOpen);
+      await fixture().executeParticipant("cancel", { reason: "Solved." }, first.id, "cancel_attempt_0123456789", buyer);
+      const pages = await db().query("SELECT status FROM support_request_pages WHERE order_id = 'ord_1'");
+      expect(pages.rows).not.toContainEqual({ status: "cancelled" });
+      await openAgain();
+      await expect(open("ord_1", buyer, "third")).rejects.toThrow(alreadyOpen);
+      expect(await casesPerOrder()).toEqual({ ord_1: 2 });
+    },
+  );
+
   it("lets two cases that were both open before this rule be ended, and opens no third", async () => {
     const cases = ["sup_before_1", "sup_before_2"] as SupportRequestId[];
     const codec = createPassthroughDomainEventCodec<SupportRequestEvent>();
@@ -118,8 +140,8 @@ describeDb("an order's open support case", () => {
         `cancel_attempt_012345678${index}`,
         buyer,
       );
-      await project();
     }
+    // The pages show both as open until they follow.
     await open("ord_2", responseSeller);
   });
 

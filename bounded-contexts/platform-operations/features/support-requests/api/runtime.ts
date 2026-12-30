@@ -12,7 +12,7 @@ import {
   type ParticipantLookupInput,
   type PrepareSupportEvidence,
 } from "./participant-runtime";
-import { appendTogether, caseAlreadyOpen, claimOrderCase } from "./open-case-claim";
+import { appendTogether, claimOrderCase, refuseOpenCasesOnPages } from "./open-case-claim";
 import type { ParticipantLookup, ParticipantResult } from "../domain/participant-attempt";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
@@ -130,6 +130,7 @@ import {
 } from "../domain/attachment-operation";
 import {
   findOpenSupportRequestForOrder,
+  listOpenSupportRequestIdsForOrder,
   findAccountSupportRequestRecord,
   getAccountSupportRequest,
   getSupportOperationsRequest,
@@ -1255,9 +1256,9 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
         )
           throw new SupportDomainError("attachment_reference_unknown");
       }
-      const existing = await findOpenSupportRequestForOrder(deps.db, { orderId: order.order_id });
       // Its own case can reach the page while the same attempt runs twice; that one is answered from its receipt.
-      if (existing && existing.support_request_id !== supportRequestId) throw caseAlreadyOpen();
+      const shownAsOpen = await listOpenSupportRequestIdsForOrder(deps.db, { orderId: order.order_id });
+      await refuseOpenCasesOnPages(deps.eventStore, shownAsOpen, supportRequestId);
       const deliveredAt = await deliveredAtForOpen(order, flow);
       const affectedLineItems = selectAffectedLineItems(order, body.affectedLineIds);
       const deadlineHours = deps.policies
@@ -1465,8 +1466,8 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
       assertParticipantRole(order, params.accountId, openedByRole);
       const affectedLineItems = selectAffectedLineItems(order, params.affectedLineIds);
 
-      const existing = await findOpenSupportRequestForOrder(deps.db, { orderId });
-      if (existing) throw caseAlreadyOpen();
+      const shownAsOpen = await listOpenSupportRequestIdsForOrder(deps.db, { orderId });
+      await refuseOpenCasesOnPages(deps.eventStore, shownAsOpen, null);
       const deliveredAt = await deliveredAtForOpen(order, flow);
 
       // Resolve the support-deadline policy's current value once, here, at
