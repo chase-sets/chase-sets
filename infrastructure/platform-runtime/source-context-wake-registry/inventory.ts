@@ -33,6 +33,7 @@ export const inventoryWakeRegistryEntry = registryEntry({
     "inventory:inventory-storage-location-projection",
     "notifications:notifications-source-facts-outbox-projection",
     "marketplace:marketplace-inventory-supply-projection",
+    "marketplace:marketplace-channel-sale-quantity-reaction",
     "marketplace:marketplace-listing-quantity-reaction",
     "marketplace:marketplace-listing-stock-reaction",
     "notifications:notifications-source-facts-outbox-projection",

@@ -27,6 +27,7 @@ import {
   buildListingStockReactionHandlers,
   marketplaceSupplyCheckpointKey,
 } from "../integrations/supply/listing-stock-reaction";
+import { buildChannelSaleQuantityReactionHandlers } from "../integrations/supply/channel-sale-quantity-reaction";
 import { buildListingQuantityReactionHandlers } from "../integrations/supply/listing-quantity-reaction";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
 import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
@@ -474,6 +475,100 @@ describeDb("inventory capacity recovery through stored events and projections", 
         ["active", null, 3, 3],
         ["active", null, 3, 3],
       ]);
+    });
+
+    it("counts down as TCGplayer or eBay sells units, and goes off sale at zero with stock left", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      await f.sell("ord_a", { lst_typed: 1 });
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.sellOnChannel("sale_b", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      // The cancelled Order's unit is the only one that comes back.
+      await f.cancel("ord_a");
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      await f.replay();
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+    });
+
+    it("counts each channel sale once, however often its event is applied", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 4);
+      const sale = await f.sellOnChannel("sale_a", "lst_typed", 2);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      const sold = await f.count();
+      await Promise.all([sale.again(), sale.again()]);
+      await f.replay();
+      await sale.again();
+      expect(await f.count()).toBe(sold);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("takes a channel sale off the Listing it was sold from, and leaves the one beside it on sale", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 3);
+      await f.create("lst_other", 2);
+      await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["active", null, 2, 2],
+      ]);
+      await f.sellOnChannel("sale_b", "lst_other", 2);
+      expect([await f.shown(), await f.shown("lst_other")]).toEqual([
+        ["active", null, 2, 2],
+        ["paused", "quantity-sold", 2, 0],
+      ]);
+    });
+
+    it("lets stock alone limit a Listing that offers everything when a channel sells from it", async () => {
+      const f = await selling(5);
+      await f.create("lst_all", null);
+      const before = await f.count();
+      await f.sellOnChannel("sale_all", "lst_all", 1);
+      expect(await f.shown("lst_all")).toEqual(["active", null, 5, 4]);
+      expect((await f.listings.loadListingState("lst_all")).followsStock).toBe(true);
+      expect(await f.count()).toBe(before);
+    });
+
+    it("leaves a typed quantity alone when the channel sale names no Listing", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 2);
+      const before = await f.count();
+      await f.sellOnChannel("sale_unnamed", null, 1);
+      expect(await f.count()).toBe(before);
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+    });
+
+    it("leaves out a channel sale from before the seller last set the quantity, however late it arrives", async () => {
+      const f = await selling(9);
+      const minutes = (count: number) => new Date(Date.now() + count * 60_000).toISOString();
+      await f.create("lst_typed", 3);
+      const early = await f.sellOnChannel("sale_early", "lst_typed", 1, minutes(-5));
+      expect(await f.shown()).toEqual(["active", null, 3, 3]);
+      await f.sellOnChannel("sale_later", "lst_typed", 1, minutes(5));
+      expect(await f.shown()).toEqual(["active", null, 2, 2]);
+      // What a sale left over is not a quantity the seller set.
+      await f.sellOnChannel("sale_between", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["active", null, 1, 1]);
+      const beforeSet = new Date().toISOString();
+      await f.setQuantity(5);
+      await f.sellOnChannel("sale_known", "lst_typed", 1, beforeSet);
+      await early.again();
+      expect(await f.shown()).toEqual(["active", null, 5, 5]);
+    });
+
+    it("keeps a seller's pause when a channel sells the last units", async () => {
+      const f = await selling(5);
+      await f.create("lst_typed", 1);
+      await f.listings.pauseListing(
+        listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
+        context,
+      );
+      await f.sellOnChannel("sale_a", "lst_typed", 1);
+      expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(await f.listings.loadListingState("lst_typed")).toMatchObject({ pauseReasonBeforeSold: "seller" });
     });
   });
 
@@ -936,6 +1031,7 @@ async function fixture(pool: PgTransactionalPool, total: number) {
     const event = toTransportEvent(appended[0]!);
     const reaction = buildListingStockReactionHandlers(pool, runtime)[type];
     if (reaction) await expect(reaction(event)).rejects.toThrow("has not applied");
+    if (payload.channelSale) await expect(channelSales[type]!(event)).rejects.toThrow("is not projected yet");
     await supply[type]!(event);
     await pool.query(
       `WITH reached AS (
@@ -951,9 +1047,12 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       [marketplaceSupplyCheckpointKey, String(event.globalPosition)],
     );
     await reaction?.(event);
+    await channelSales[type]?.(event);
     await project();
+    return event;
   }
   const quantity = buildListingQuantityReactionHandlers(pool, listings);
+  const channelSales = buildChannelSaleQuantityReactionHandlers(pool, listings);
   async function append(type: string, payload: JsonObject, streamId: string) {
     const previous = await store.readStream({ streamId });
     const [stored] = await store.appendToStream({
@@ -1134,6 +1233,32 @@ async function fixture(pool: PgTransactionalPool, total: number) {
         { itemId: "inv_shared", quantityDelta: totalQuantity - current.rows[0]!.total_quantity },
         "inventory.item-inv_shared",
       );
+    },
+    /** A sale Inventory recorded from TCGplayer or eBay: one stock change, which names the Listing if it is known. */
+    sellOnChannel: async (
+      saleId: string,
+      listingId: string | null,
+      units: number,
+      soldAt = new Date().toISOString(),
+    ) => {
+      const event = await emit(
+        "inventory.item.adjusted",
+        {
+          itemId: "inv_shared",
+          quantityDelta: -units,
+          reason: "External channel sale",
+          reasonCode: "sold-external-channel",
+          sourceRef: null,
+          ...(listingId ? { channelSale: { saleId, listingId, soldAt } } : {}),
+        },
+        "inventory.item-inv_shared",
+      );
+      return {
+        again: async () => {
+          await channelSales["inventory.item.adjusted"]!(event);
+          await project();
+        },
+      };
     },
     recordOrder,
     confirm: async (orderId: string, holdId: string) => (await reserve(orderId, holdId)).again(),
