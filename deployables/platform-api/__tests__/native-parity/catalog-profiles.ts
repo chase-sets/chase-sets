@@ -10,7 +10,7 @@ type Row = Readonly<Record<string, unknown>>;
 type Action = "clone" | "rollback" | "retire" | "deprecate";
 /** The provider and the version in an address, and the query that tells versions of one name apart. */
 type Named = readonly [provider: string, version: string, query?: string];
-type Json = null | boolean | number | string | Json[] | { [name: string]: Json };
+type Json = null | boolean | number | string | readonly Json[] | { readonly [name: string]: Json };
 
 const admin = "platform admin";
 const all = "/source-observations/provider-profiles";
@@ -167,7 +167,12 @@ export async function versions(bench: Bench) {
   const twice = built.find((row, n) => names.indexOf(`${row.provider}@${row.version}`) !== n);
   compare.note("a version of two profiles", twice ? null : "is none");
   for (const action of ["clone", "rollback", "retire", "deprecate"] as const)
-    for (const one of ["", "?profileKey=%20&unitKey=", `?profileKey=%20${twice!.profile}%20`, `?unitKey=${twice!.unit}`])
+    for (const one of [
+      "",
+      "?profileKey=%20&unitKey=",
+      `?profileKey=%20${twice!.profile}%20`,
+      `?unitKey=${twice!.unit}`,
+    ])
       await alike(
         `${action} of a version of two profiles ${one}`,
         at(address([twice!.provider, twice!.version, one], action), admin, {
@@ -313,7 +318,9 @@ function* altered(value: Json, more: readonly (Json | undefined)[]): Generator<r
   for (const name of names) {
     const with_ = (other: Json | undefined): Json => {
       if (Array.isArray(value))
-        return other === undefined ? value.filter((_, n) => n !== name) : value.map((one, n) => (n === name ? other : one));
+        return other === undefined
+          ? value.filter((_, n) => n !== name)
+          : value.map((one, n) => (n === name ? other : one));
       const rest = Object.fromEntries(Object.entries(value).filter(([one]) => one !== name));
       return other === undefined ? rest : { ...rest, [name]: other };
     };
@@ -366,7 +373,11 @@ export async function odd(bench: Bench) {
       }
       await write(whole);
     }
-    await onBoth(bench, `DELETE FROM ${table} WHERE provider_key = $1 AND profile_key = $2 AND profile_version LIKE 'odd%'`, at_);
+    await onBoth(
+      bench,
+      `DELETE FROM ${table} WHERE provider_key = $1 AND profile_key = $2 AND profile_version LIKE 'odd%'`,
+      at_,
+    );
   }
   compare.note("odd versions", (outcomes.get(201) ?? 0) > 100 ? null : `are few: ${JSON.stringify([...outcomes])}`);
 
@@ -388,8 +399,7 @@ export async function atTheSameTime(bench: Bench) {
   const card = await cards(bench, "tcgdex");
   const query = exactly(card.profile, card.unit);
   const several = ["race-1", "race-2", "race-3", "race-4"].map((version) => ["tcgdex", version, query] as Named);
-  for (const [, version] of several)
-    await does("clone", 201, [card.provider, card.version, query], copied(version));
+  for (const [, version] of several) await does("clone", 201, [card.provider, card.version, query], copied(version));
   await atOnce(
     bench,
     "activated at once",
@@ -398,10 +408,9 @@ export async function atTheSameTime(bench: Bench) {
   );
   const { rows } = await databases
     .on("native", "catalog")
-    .query<{ count: string }>(
-      `SELECT count(*)::text AS count FROM ${table} WHERE provider_key = $1 AND ingestion_unit_key = $2 AND active`,
-      [card.provider, card.unit],
-    );
+    .query<{
+      count: string;
+    }>(`SELECT count(*)::text AS count FROM ${table} WHERE provider_key = $1 AND ingestion_unit_key = $2 AND active`, [card.provider, card.unit]);
   compare.note("active after changes at once", rows[0]!.count === "1" ? null : rows[0]!.count);
   for (const named of several) await does("rollback", 200, named);
   await does("rollback", 200, [card.provider, card.version, query]);
