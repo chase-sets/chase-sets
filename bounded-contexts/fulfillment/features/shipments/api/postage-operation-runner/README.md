@@ -202,7 +202,7 @@ names the void if it could not be settled.
 ## Evidence and cutover
 
 `deployables/platform-worker/__tests__/native-label-void-job-parity.db.test.ts` runs the
-job against the incumbent over two copies of the deployed Fulfillment and Settlement
+label void and label purchase jobs against the incumbent over two copies of the deployed Fulfillment and Settlement
 schemas, with one stand-in for EasyPost on the same machine. It compares what each asks,
 the operations and wallet facts they record, the row count of every table and the
 schedule. `native-postage-operation-job-parity.db.test.ts` does the same for shipments'
@@ -212,8 +212,11 @@ or sold without their insurance, stored answers, contradicting records, lapsed c
 a handover and handback. They are the worker's tests because only a deployable may use the
 EasyPost adapter.
 
-For the label voids the host binds Fulfillment, Settlement and the control plane. The
-Fulfillment role needs SELECT and UPDATE on `fulfillment_postage_label_operations`. The Settlement role needs:
+For the label voids and the label purchases the host binds Fulfillment, Settlement and the
+control plane. The Fulfillment role needs SELECT and UPDATE on
+`fulfillment_postage_label_operations`. For the purchases it also needs INSERT there, and
+SELECT on `event_store_events` and
+`fulfillment_channel_fulfillment_record_tenant_resolutions`. The Settlement role needs:
 
 - SELECT, INSERT and UPDATE on `event_store_streams`
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
