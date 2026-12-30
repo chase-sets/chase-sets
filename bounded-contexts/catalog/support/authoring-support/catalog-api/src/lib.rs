@@ -27,6 +27,7 @@ mod mappings;
 mod observations;
 mod order;
 mod publishing;
+mod queue;
 mod references;
 mod repointing;
 mod reviews;

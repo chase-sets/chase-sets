@@ -537,23 +537,12 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["the dimensions that are to change", 400, at("/dimensions/bulk-lifecycle/confirm", admin, post)],
-    ["the fields that are to change", 400, at("/fields/bulk-lifecycle/confirm", admin, post)],
-    ["the components that are to change", 400, at("/components/bulk-lifecycle/confirm", admin, post)],
-    ["the blueprints that are to change", 400, at("/blueprints/bulk-lifecycle/confirm", admin, post)],
-    ["the categories that are to change", 400, at("/categories/bulk-lifecycle/confirm", admin, post)],
-    ["the types that are to change", 400, at("/reference-types/bulk-lifecycle/confirm", admin, post)],
-    ["the records that are to change", 400, at("/reference-records/bulk-lifecycle/confirm", admin, post)],
     [
       "the templates that are to change, which nobody offers",
       404,
       at("/display-templates/bulk-lifecycle/preview", admin, post),
     ],
     ["a template that is activated", 404, at(`/display-templates/${template.draft}/activate`, admin, post)],
-    ["the items that are to change", 400, at("/items/bulk-lifecycle/confirm", admin, post)],
-    ["the items that are to be edited", 400, at("/items/bulk-edit/confirm", admin, post)],
-    ["the items that are to be removed", 400, at("/items/bulk-remove-drafts/confirm", admin, post)],
-    ["the items without a session", 401, at("/items/bulk-publish/confirm", "nobody", post)],
     ["an item that gets a Category", 400, at(`/items/${item.missing}/categories/${category.active}`, admin, post)],
     [
       "an item that loses a Category",

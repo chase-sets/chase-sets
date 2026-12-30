@@ -19,6 +19,7 @@ pub mod types {
 
     paths!("/api/catalog/reference-types");
     pub const PREVIEW: &str = "/api/catalog/reference-types/bulk-lifecycle/preview";
+    pub const CONFIRM: &str = "/api/catalog/reference-types/bulk-lifecycle/confirm";
     pub const NOT_FOUND: &str = "Reference type not found.";
 
     pub static TABLE: Table = Table {
@@ -45,6 +46,7 @@ pub mod records {
 
     paths!("/api/catalog/reference-records");
     pub const PREVIEW: &str = "/api/catalog/reference-records/bulk-lifecycle/preview";
+    pub const CONFIRM: &str = "/api/catalog/reference-records/bulk-lifecycle/confirm";
     pub const NOT_FOUND: &str = "Reference record not found.";
 
     pub static TABLE: Table = Table {

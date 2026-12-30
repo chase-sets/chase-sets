@@ -3,10 +3,12 @@
 
 use crate::{
     Refused, Stop,
-    bulk::{Action, chosen},
+    bulk::{Action, chosen, confirmed_ids},
     command::Commands,
     item::{About, Command, Fallback, Item, Key, Target, gtin, is_truthy},
-    lines, sent,
+    lines,
+    queue::{Done, Work},
+    sent,
     table::{Filter, Row, Table, containing, iso_utc},
     uses,
 };
@@ -16,18 +18,22 @@ use chase_sets_api_mounts::{
 };
 use chase_sets_catalog_authoring_jobs_runner::{
     Candidate, Refusal,
-    edit::{self, EDIT_NONE, INVALID, Operation},
+    edit::{self, EDIT_NONE, Operation},
     item::{REMOVE_NONE, STREAM, removal},
 };
 use chase_sets_event_store::Pool;
+use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::LazyLock};
 
 pub const ALL: &str = "/api/catalog/items";
 pub const PREVIEW: &str = "/api/catalog/items/bulk-lifecycle/preview";
+pub const CONFIRM: &str = "/api/catalog/items/bulk-lifecycle/confirm";
 pub const EDIT_PREVIEW: &str = "/api/catalog/items/bulk-edit/preview";
+pub const EDIT_CONFIRM: &str = "/api/catalog/items/bulk-edit/confirm";
 pub const REMOVAL_PREVIEW: &str = "/api/catalog/items/bulk-remove-drafts/preview";
+pub const REMOVAL_CONFIRM: &str = "/api/catalog/items/bulk-remove-drafts/confirm";
 pub const BY_GTIN: &str = "/api/catalog/items/gtin-lookup/{gtin}";
 pub const ONE: &str = "/api/catalog/items/{id}";
 pub const BLUEPRINT: &str = "/api/catalog/items/{id}/blueprint";
@@ -44,6 +50,7 @@ pub const GTIN: &str = "/api/catalog/items/{id}/gtins/{gtin}";
 pub const ARCHIVE: &str = "/api/catalog/items/{id}/archive";
 pub const PUBLISH: &str = "/api/catalog/items/{id}/publish";
 pub const PUBLISH_PREVIEW: &str = "/api/catalog/items/bulk-publish/preview";
+pub const PUBLISH_CONFIRM: &str = "/api/catalog/items/bulk-publish/confirm";
 
 pub const GTIN_NOT_FOUND: &str = "GTIN was not found.";
 
@@ -187,22 +194,50 @@ fn by_id<'a, T>(
     rows.collect::<Option<_>>().ok_or_else(unread)
 }
 
-/// `toBulkEditOperation`
 fn operation(sent: Option<&Value>) -> Result<Operation, Refused> {
+    let edit = edit_of(sent)?;
+    Operation::read(Some(&edit)).map_err(|Refusal(told)| Refused(told))
+}
+
+/// `toBulkEditOperation`: what an edit does, with only what its action needs. An id or a tag that is
+/// no text is left out.
+fn edit_of(sent: Option<&Value>) -> Result<Value, Refused> {
     let member = |name: &str| sent?.get(name);
-    let id = |name| member(name).and_then(Value::as_str).unwrap_or_default();
-    let tags = member("tags").and_then(Value::as_array).into_iter();
-    let tags: Vec<_> = tags.flatten().filter(|tag| tag.is_string()).collect();
-    let operation = json!({
-        "action": coerce::text(member("action")),
-        "blueprintId": id("blueprintId"),
-        "categoryId": id("categoryId"),
-        "tags": tags,
-    });
-    // Every other member is of its kind now, so only the action can be an unknown one.
-    Operation::read(Some(&operation)).map_err(|Refusal(told)| match told.as_str() {
-        INVALID => Refused("Unknown Catalog Item bulk edit action.".into()),
-        _ => Refused(told),
+    let id = |name| js::trim(member(name).and_then(Value::as_str).unwrap_or_default());
+    let action = coerce::text(member("action")).unwrap_or_default();
+    Ok(match action.as_str() {
+        "assignBlueprint" => json!({ "action": action, "blueprintId": id("blueprintId") }),
+        "assignCategory" | "removeCategory" => {
+            json!({ "action": action, "categoryId": id("categoryId") })
+        }
+        "setTags" | "mergeTags" => {
+            let tags = member("tags").and_then(Value::as_array).into_iter();
+            let tags: Vec<_> = tags.flatten().filter(|tag| tag.is_string()).collect();
+            json!({ "action": action, "tags": tags })
+        }
+        "clearTags" => json!({ "action": action }),
+        _ => return Err(Refused("Unknown Catalog Item bulk edit action.".into())),
+    })
+}
+
+/// An edit of many items. Whether its id or its tags will do is for the job to find out.
+pub async fn edit_confirmed(db: &Pool, sent: &Value) -> Result<Work, Stop> {
+    let edit = edit_of(sent.get("operation"))?;
+    Ok(Work {
+        kind: "catalog.authoring.items.edit".into(),
+        action: coerce::text(edit.get("action")).unwrap_or_default(),
+        ids: confirmed_ids(db, &TABLE, sent).await?,
+        done: Done::Edit(edit),
+    })
+}
+
+/// The removal of many drafts. The job tells which of them is none.
+pub async fn removal_confirmed(db: &Pool, sent: &Value) -> Result<Work, Stop> {
+    Ok(Work {
+        kind: "catalog.authoring.items.remove-drafts".into(),
+        action: "remove-drafts".into(),
+        ids: chosen(db, &TABLE, sent, REMOVE_NONE).await?.1,
+        done: Done::Each,
     })
 }
 

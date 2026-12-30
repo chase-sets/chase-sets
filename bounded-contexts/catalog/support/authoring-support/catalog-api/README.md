@@ -1,6 +1,6 @@
 # Catalog API
 
-The 130 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 141 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, and decide about other names, mappings and proposed sets with, under
 `/api/catalog`, for the [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
@@ -43,8 +43,8 @@ so requests may be split between them.
 | `PUT` and `DELETE /items/{id}/external-product-references/{providerKey}/{externalKey}` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/external-catalog-item-references/{providerKey}/{externalKey}` | `items.rs` |
 | `PUT` and `DELETE /items/{id}/gtins/{gtin}` | `items.rs` |
-| `POST /items/bulk-edit/preview` and `/bulk-remove-drafts/preview` | `items.rs` |
-| `POST /items/bulk-publish/preview` | `publishing.rs` |
+| `POST /items/bulk-edit/preview` and `/confirm`, `/items/bulk-remove-drafts/preview` and `/confirm` | `items.rs` |
+| `POST /items/bulk-publish/preview` and `/confirm` | `publishing.rs` |
 | `GET /product-contents/content-types` and `/inclusion-policies` | `contents.rs` |
 | `GET`, `PUT` and `DELETE /product-contents/containers/{id}` | `contents.rs` |
 | `GET /product-contents/containers/{id}/authoring` | `contents.rs` |
@@ -56,7 +56,7 @@ so requests may be split between them.
 | `GET` and `PUT /reference-types/{id}`, `/reference-records/{id}` | `references.rs` |
 | `POST /reference-types/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
 | `POST /reference-records/{id}/publish`, `/deprecate` and `/archive` | `references.rs` |
-| `POST /{kind}/bulk-lifecycle/preview`, for each kind but display templates | `bulk.rs` |
+| `POST /{kind}/bulk-lifecycle/preview` and `/confirm`, for each kind but display templates | `bulk.rs` |
 | `GET /scope-records`, `/scope-records/{id}` and `/scope-records/{id}/journey` | `scopes.rs` |
 | `GET /alias-review` | `aliases.rs` |
 | `POST /alias-review/commands` | `reviews.rs` |
@@ -71,9 +71,8 @@ so requests may be split between them.
 | `GET /source-observations/merge-candidate-bulk-jobs/failed` | `observations.rs` |
 | `GET /source-observations/bulk-jobs/active`, `/bulk-jobs/{jobId}` and `/bulk-jobs/{jobId}/outcome` | `observations.rs` |
 
-The host relays everything else under `/api/catalog`. That includes every `/confirm`, which queues a
-job for the workers, the events of such a job, and of an item its Categories and
-`/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
+The host relays everything else under `/api/catalog`. That includes the events of a job, and of an
+item its Categories and `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, when providers are read, the attention queue and the synchronization of sets.
 Of source observations it includes every change, the imports, the events of jobs, the profiles and
 options of providers, and the pages of the workbench.
@@ -122,6 +121,11 @@ is proposed for the record before the old one is retired. Asking again answers t
 what an earlier request did not. When someone else writes to one of the streams meanwhile, all of it is
 looked at once more before the answer is 409 `conflict`.
 
+A change of many records that is confirmed is a job for the workers (`queue.rs`). The job, its first
+event and, where each item is a unit of work of its own, its units are stored in one transaction, which
+also tells whoever listens on `durable_job_events`.
+[The runner](../bulk-authoring-jobs-runner/README.md) or the TypeScript worker carries it out.
+
 What providers said is read with two crates that have the statements and the shapes of the answers:
 [one for observations and what they were joined to](../../../features/source-observations/read-model/source-observation-list-native/src/lib.rs),
 and [one for the jobs about many of them](../../../features/source-observations/read-model/bulk-review-status-native/src/lib.rs).
@@ -144,15 +148,17 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
    `catalog_provider_scope_observations`, `catalog_provider_integration_profile_versions`,
-   `catalog_authoring_bulk_jobs`, `catalog_source_observation_bulk_review_jobs`,
+   `catalog_source_observation_bulk_review_jobs`,
    `catalog_source_observation_bulk_review_job_events`, `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
-2. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
-3. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
+2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events` and
+   `catalog_authoring_bulk_work_units`.
+3. `SELECT, UPDATE` on `catalog_item_display_identities` and `catalog_scope_record_proposals`.
+4. `SELECT, INSERT, UPDATE, DELETE` on `catalog_resolved_product_contents` and
    `catalog_sync_fanout_leases`.
-4. `SELECT, INSERT, UPDATE` on `event_store_streams`.
-5. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
+5. `SELECT, INSERT, UPDATE` on `event_store_streams`.
+6. `SELECT, INSERT` on `event_store_events`, and `USAGE` on `event_store_events_global_position_seq`.
 
 ## What it refuses and what it keeps
 
@@ -335,6 +341,15 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
     the answer is 202 with a null `outcome`.
 50. The evidence of an observation without a `kind` or a `name` is 500, and so is a job whose payload is no
     object. The TypeScript API answers some of these without what is missing.
+51. A confirmed change of many is 202 with the job, once it is stored. Its records are those that are
+    named, or those a list holds just then, each once. It needs at least one. A record that is not there,
+    or cannot be changed so, is for the job to tell, and so are an action there is none of and an edit
+    without its id or its tags. Only an edit whose `action` is unknown is 400.
+52. Confirming the same again queues it again. When the answer is 500 because the outcome of storing the
+    job is unknown, `active` tells whether there is one.
+53. Publishing names its items in `itemIds`, and only texts count. Without one it is 400, and so is a
+    body for it that is no JSON. An `action` that JavaScript cannot write as text, a text with the
+    character NUL and a body that is null are 400 for every change of many. The TypeScript API answers 500.
 
 ## Proof
 

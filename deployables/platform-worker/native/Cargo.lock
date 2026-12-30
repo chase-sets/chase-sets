@@ -411,6 +411,7 @@ dependencies = [
  "chase-sets-catalog-provider-scope-refresh-runner",
  "chase-sets-catalog-set-keys",
  "chase-sets-event-store",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "http",
  "icu_collator",

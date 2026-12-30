@@ -11,6 +11,7 @@ const publishing = () => import("./native-parity/catalog-publishing");
 const queues = () => import("./native-parity/catalog-queues");
 const decisions = () => import("./native-parity/catalog-decisions");
 const acceptance = () => import("./native-parity/catalog-acceptance");
+const confirm = () => import("./native-parity/catalog-confirm");
 const observations = () => import("./native-parity/catalog-observations");
 
 describeParity(
@@ -57,6 +58,7 @@ describeParity(
     "what providers call an accepted set": async () => (await acceptance()).repointed,
     "an acceptance that is overtaken": async () => (await acceptance()).overtaken,
     "changes of many that are under way": async () => (await queues()).jobs,
+    "changes of many that are confirmed": async () => (await confirm()).confirmed,
     "what providers said": async () => (await observations()).seen,
     "what sayings were joined to": async () => (await observations()).joined,
     "decisions about many sayings": async () => (await observations()).decisions,

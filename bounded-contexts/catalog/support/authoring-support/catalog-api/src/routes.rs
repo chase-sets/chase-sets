@@ -6,7 +6,7 @@ use crate::{
     categories::{self, Category},
     command::Commands,
     components, contents, dimensions, discoveries, fields, items, jobs, mappings, observations,
-    publishing,
+    publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
     reviews, scopes, sent,
     table::Table,
@@ -123,6 +123,7 @@ pub static CONTEXT: Context = Context {
             read(dimensions::ALL),
             post(dimensions::ALL),
             post(dimensions::PREVIEW),
+            post(dimensions::CONFIRM),
             read(dimensions::ONE),
             put(dimensions::ONE),
             post(dimensions::OPTIONS),
@@ -136,6 +137,7 @@ pub static CONTEXT: Context = Context {
             read(fields::ALL),
             post(fields::ALL),
             post(fields::PREVIEW),
+            post(fields::CONFIRM),
             read(fields::ONE),
             put(fields::ONE),
             post(fields::ACTIVATE),
@@ -144,6 +146,7 @@ pub static CONTEXT: Context = Context {
             read(components::ALL),
             post(components::ALL),
             post(components::PREVIEW),
+            post(components::CONFIRM),
             read(components::ONE),
             put(components::ONE),
             post(components::FIELD_RULES),
@@ -156,6 +159,7 @@ pub static CONTEXT: Context = Context {
             read(blueprints::ALL),
             post(blueprints::ALL),
             post(blueprints::PREVIEW),
+            post(blueprints::CONFIRM),
             read(blueprints::ONE),
             put(blueprints::ONE),
             post(blueprints::COMPONENT),
@@ -169,6 +173,7 @@ pub static CONTEXT: Context = Context {
             read(categories::ALL),
             post(categories::ALL),
             post(categories::PREVIEW),
+            post(categories::CONFIRM),
             read(categories::ONE),
             put(categories::ONE),
             post(categories::PUBLISH),
@@ -177,9 +182,13 @@ pub static CONTEXT: Context = Context {
             read_items(items::ALL),
             post(items::ALL),
             post(items::PREVIEW),
+            post(items::CONFIRM),
             post(items::EDIT_PREVIEW),
+            post(items::EDIT_CONFIRM),
             post(items::REMOVAL_PREVIEW),
+            post(items::REMOVAL_CONFIRM),
             post(items::PUBLISH_PREVIEW),
+            post(items::PUBLISH_CONFIRM),
             read(items::BY_GTIN),
             read_item(items::ONE),
             delete(items::ONE),
@@ -216,6 +225,7 @@ pub static CONTEXT: Context = Context {
             read(references::types::ALL),
             post(references::types::ALL),
             post(references::types::PREVIEW),
+            post(references::types::CONFIRM),
             read(references::types::ONE),
             put(references::types::ONE),
             post(references::types::PUBLISH),
@@ -224,6 +234,7 @@ pub static CONTEXT: Context = Context {
             read(references::records::ALL),
             post(references::records::ALL),
             post(references::records::PREVIEW),
+            post(references::records::CONFIRM),
             read(references::records::ONE),
             put(references::records::ONE),
             post(references::records::PUBLISH),
@@ -393,8 +404,46 @@ impl Routes {
             ("POST", items::PUBLISH_PREVIEW) => {
                 Answer::ok(publishing::preview(db, &sent::json(call.body).await?).await?)
             }
+            ("POST", path) if path.ends_with("/confirm") => return self.confirm(path, call).await,
             _ => return self.command(rule, call).await,
         })
+    }
+
+    /// Leaves a change of many records to the workers.
+    async fn confirm(&self, path: &str, call: Call) -> Result<Answer, Stop> {
+        use bulk::confirmed;
+        use references::{records, types};
+        let db = &self.catalog;
+        let caller = call.signed_in()?.clone();
+        let work = if path == items::PUBLISH_CONFIRM {
+            publishing::confirmed(&sent::json(call.body).await?)?
+        } else {
+            let sent = &said(call.body).await?;
+            match path {
+                dimensions::CONFIRM => {
+                    confirmed(db, &dimensions::TABLE, "dimensions", sent).await?
+                }
+                fields::CONFIRM => confirmed(db, &fields::TABLE, "fields", sent).await?,
+                components::CONFIRM => {
+                    confirmed(db, &components::TABLE, "components", sent).await?
+                }
+                blueprints::CONFIRM => {
+                    confirmed(db, &blueprints::TABLE, "blueprints", sent).await?
+                }
+                categories::CONFIRM => {
+                    confirmed(db, &categories::TABLE, "categories", sent).await?
+                }
+                types::CONFIRM => confirmed(db, &types::TABLE, "reference-types", sent).await?,
+                records::CONFIRM => {
+                    confirmed(db, &records::TABLE, "reference-records", sent).await?
+                }
+                items::CONFIRM => confirmed(db, &items::TABLE, "items", sent).await?,
+                items::EDIT_CONFIRM => items::edit_confirmed(db, sent).await?,
+                items::REMOVAL_CONFIRM => items::removal_confirmed(db, sent).await?,
+                _ => return Err(unhandled().into()),
+            }
+        };
+        queue::add(db, &caller, call.trace.as_ref(), &work).await
     }
 
     async fn command(&self, rule: (&str, &str), call: Call) -> Result<Answer, Stop> {
@@ -567,7 +616,7 @@ mod tests {
         "itemId": "cat_1", "title": "A", "value": 1, "tags": [], "imageUrls": [],
         "url": "a", "alt": "a", "operation": { "action": "clearTags" },
         "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
-        "mappingIds": ["a"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
+        "mappingIds": ["a"], "itemIds": ["cat_1"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
         "coordinates": { "setId": "a" }
     }"#;
 
@@ -876,6 +925,56 @@ mod tests {
                 items::REMOVAL_PREVIEW,
                 "",
                 "Choose at least one Catalog Item to remove.",
+            ),
+            // Whether there is such an action is for the job to find out.
+            (
+                "POST",
+                d::CONFIRM,
+                d::CONFIRM,
+                r#"{"action":"none"}"#,
+                "Choose at least one record.",
+            ),
+            (
+                "POST",
+                d::CONFIRM,
+                d::CONFIRM,
+                r#"{"action":{"toString":1},"selection":{"ids":["dim_1"]}}"#,
+                "action must be text.",
+            ),
+            (
+                "POST",
+                items::EDIT_CONFIRM,
+                items::EDIT_CONFIRM,
+                "{",
+                "Unknown Catalog Item bulk edit action.",
+            ),
+            (
+                "POST",
+                items::EDIT_CONFIRM,
+                items::EDIT_CONFIRM,
+                r#"{"operation":{"action":"setTags"}}"#,
+                "Choose at least one record.",
+            ),
+            (
+                "POST",
+                items::REMOVAL_CONFIRM,
+                items::REMOVAL_CONFIRM,
+                "",
+                "Choose at least one Catalog Item to remove.",
+            ),
+            (
+                "POST",
+                items::PUBLISH_CONFIRM,
+                items::PUBLISH_CONFIRM,
+                "",
+                json,
+            ),
+            (
+                "POST",
+                items::PUBLISH_CONFIRM,
+                items::PUBLISH_CONFIRM,
+                "null",
+                "Choose at least one draft Catalog Item to publish.",
             ),
             // Reference data is published, and nothing of it is activated.
             (

@@ -26,7 +26,7 @@ fn read(value: &Value) -> Result<Cow<'_, Value>, Failed> {
 }
 
 /// A job as its caller sees it, when it is theirs.
-fn told(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
+pub fn told(row: &Row, caller: &Caller) -> Result<Option<Value>, Failed> {
     let (payload, progress) = (read(&row["payload"])?, read(&row["progress"])?);
     let (result, context) = (read(&row["result"])?, read(&row["event_context"])?);
     let audit = &context["audit"];

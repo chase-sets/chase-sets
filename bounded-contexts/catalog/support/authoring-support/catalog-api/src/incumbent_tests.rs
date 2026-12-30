@@ -156,6 +156,8 @@ const DISCOVERY_WORDS: &str =
 const JOBS: &str = include_str!("../../bulk-authoring-jobs.ts");
 const JOB_STORE: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/durable-job-store.ts");
+const JOB_UNITS: &str =
+    include_str!("../../../../../../infrastructure/platform-runtime/durable-job-work-units.ts");
 const OWN_WORDS: &str = include_str!("../../localization/locales/en.ts");
 const OBSERVATION_ROUTES: &str =
     include_str!("../../../../features/source-observations/api/route.ts");
@@ -1006,6 +1008,60 @@ fn the_typescript_is_the_one_this_follows() {
             0xf8d8_b4ed_bb88_7daa,
         ),
         (
+            BULK,
+            "    resolveSelection: async (selection) => ({",
+            "\n    execute,",
+            0xdbd6_a529_6938_711e,
+        ),
+        (
+            JOBS,
+            "const CATALOG_AUTHORING_WORK_UNIT_KINDS:",
+            "\n];",
+            0x7f2a_9b0c_1c0a_b067,
+        ),
+        (
+            JOBS,
+            "    enqueue: async (input) => {",
+            "\n    get: async (jobId, context) =>",
+            0xdf01_1d8d_2da4_8b4f,
+        ),
+        (
+            JOBS,
+            "function selectedTotal(",
+            "\nfunction requireSelection(",
+            0xa29c_3d7f_1c44_dba7,
+        ),
+        (
+            JOBS,
+            "function progress(",
+            "\nfunction catalogAuthoringProgressOptions(",
+            0xed12_d3ff_6967_9879,
+        ),
+        (
+            JOBS,
+            "function uniqueStrings(",
+            "\nfunction readJsonValue<",
+            0x458f_ce11_3829_18fe,
+        ),
+        (
+            JOB_STORE,
+            "  async function appendEvent(",
+            "\n    claimNext: async (input) =>",
+            0xb6b5_5e5f_55f4_b618,
+        ),
+        (
+            JOB_STORE,
+            "export async function emitDurableJobWorkSignal(",
+            "\n}\n",
+            0x2c11_2d8a_9573_7616,
+        ),
+        (
+            JOB_UNITS,
+            "    enqueue: async (input) => {",
+            "\n    claimNext: async (input) =>",
+            0xb5a1_c543_6c5b_8e25,
+        ),
+        (
             JOBS,
             "export function toCatalogAuthoringBulkJob(",
             "\nasync function executeCatalogAuthoringBulkJob(",
@@ -1254,77 +1310,38 @@ fn the_names_and_the_cards_of_a_set_are_read_as_the_typescript_reads_them() {
 
 const BASE: &str = "/api/catalog";
 
-/// The features whose routes are here: where they are mounted, the function that registers them, the
-/// file that has it, and what of theirs many records can be changed of at once.
-const FEATURES: [(&str, &str, &str, &[&str]); 14] = [
-    (
-        "/dimensions",
-        "dimensionRoutes",
-        DIMENSION_ROUTES,
-        &["/dimensions"],
-    ),
-    ("/fields", "fieldRoutes", FIELD_ROUTES, &["/fields"]),
-    (
-        "/components",
-        "componentRoutes",
-        COMPONENT_ROUTES,
-        &["/components"],
-    ),
-    (
-        "/blueprints",
-        "blueprintRoutes",
-        BLUEPRINT_ROUTES,
-        &["/blueprints"],
-    ),
-    (
-        "/categories",
-        "categoryRoutes",
-        CATEGORY_ROUTES,
-        &["/categories"],
-    ),
-    ("/items", "catalogItemRoutes", ITEM_ROUTES, &["/items"]),
-    (
-        "/product-contents",
-        "productContentRoutes",
-        CONTENT_ROUTES,
-        &[],
-    ),
+/// The features whose routes are here: where they are mounted, the function that registers them, and
+/// the file that has it.
+const FEATURES: [(&str, &str, &str); 14] = [
+    ("/dimensions", "dimensionRoutes", DIMENSION_ROUTES),
+    ("/fields", "fieldRoutes", FIELD_ROUTES),
+    ("/components", "componentRoutes", COMPONENT_ROUTES),
+    ("/blueprints", "blueprintRoutes", BLUEPRINT_ROUTES),
+    ("/categories", "categoryRoutes", CATEGORY_ROUTES),
+    ("/items", "catalogItemRoutes", ITEM_ROUTES),
+    ("/product-contents", "productContentRoutes", CONTENT_ROUTES),
     (
         "/display-templates",
         "displayTemplateRoutes",
         TEMPLATE_ROUTES,
-        &[],
     ),
-    (
-        "/",
-        "referenceDataRoutes",
-        REFERENCE_ROUTES,
-        &["/reference-types", "/reference-records"],
-    ),
-    ("/alias-review", "catalogAliasRoutes", ALIAS_ROUTES, &[]),
+    ("/", "referenceDataRoutes", REFERENCE_ROUTES),
+    ("/alias-review", "catalogAliasRoutes", ALIAS_ROUTES),
     (
         "/provider-scope-mappings",
         "providerScopeMappingRoutes",
         MAPPING_ROUTES,
-        &[],
     ),
-    (
-        "/scope-records",
-        "catalogScopeRegistryRoutes",
-        SCOPE_ROUTES,
-        &[],
-    ),
+    ("/scope-records", "catalogScopeRegistryRoutes", SCOPE_ROUTES),
     (
         "/provider-scope-discovery",
         "providerScopeDiscoveryRoutes",
         DISCOVERY_ROUTES,
-        &[],
     ),
     (
         "/source-observations",
         "sourceObservationRoutes",
         OBSERVATION_ROUTES,
-        &[],
     ),
 ];
 
@@ -1365,11 +1382,8 @@ const OBSERVATION_READS_LEFT: [&str; 16] = [
     "/integration-control-plane/overview",
 ];
 
-/// What the TypeScript API still answers of these features, besides the jobs of a lifecycle.
-const LEFT: [(&str, &str); 13] = [
-    ("POST", "/api/catalog/items/bulk-edit/confirm"),
-    ("POST", "/api/catalog/items/bulk-publish/confirm"),
-    ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
+/// What the TypeScript API still answers of these features.
+const LEFT: [(&str, &str); 10] = [
     ("DELETE", "/api/catalog/items/{id}/categories/{categoryId}"),
     ("POST", "/api/catalog/items/{id}/categories/{categoryId}"),
     (
@@ -1452,21 +1466,12 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
         .collect()
 }
 
-/// A route the TypeScript gains must be moved here, or be left to it on purpose. A confirmed change
-/// of many records is a job the TypeScript API queues.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
 fn every_route_is_here_but_the_ones_that_are_left() {
     let mut expected = registered("", "buildCatalogAuthoringApi", API);
-    for (mount, function, source, many) in FEATURES {
-        let mut routes = offered(mount, function, source);
-        for many in many {
-            let job = format!("{BASE}{many}/bulk-lifecycle/confirm");
-            let count = routes.len();
-            routes.retain(|(method, path)| method != "POST" || *path != job);
-            assert_eq!(routes.len(), count - 1, "{many}");
-            assert!(!is_taken("POST", &job), "{many}");
-        }
-        expected.extend(routes);
+    for (mount, function, source) in FEATURES {
+        expected.extend(offered(mount, function, source));
     }
     for (function, source) in OBSERVATION_PARTS {
         let named = format!("app.route(\"/\",{function}(");
@@ -1491,10 +1496,6 @@ fn every_route_is_here_but_the_ones_that_are_left() {
         assert_eq!(expected.len(), count - 1, "{method} {path}");
         assert!(!is_taken(method, path), "{method} {path}");
     }
-    let queued = expected
-        .iter()
-        .filter(|(_, path)| path.ends_with("/confirm"));
-    assert_eq!(queued.count(), 0);
     let rules = CONTEXT.mount.rules.iter();
     let mut here: Vec<(String, String)> = rules
         .map(|rule| (rule.method.to_string(), rule.path.to_owned()))

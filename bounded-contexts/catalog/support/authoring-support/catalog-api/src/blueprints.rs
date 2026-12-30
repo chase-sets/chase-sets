@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const ALL: &str = "/api/catalog/blueprints";
 pub const PREVIEW: &str = "/api/catalog/blueprints/bulk-lifecycle/preview";
+pub const CONFIRM: &str = "/api/catalog/blueprints/bulk-lifecycle/confirm";
 pub const ONE: &str = "/api/catalog/blueprints/{id}";
 pub const COMPONENT: &str = "/api/catalog/blueprints/{id}/components/{componentId}";
 pub const FIELDS: &str = "/api/catalog/blueprints/{id}/fields";
