@@ -150,12 +150,20 @@ pub(crate) fn types(sql: &str) -> Option<&'static [Type]> {
         Type::TIMESTAMPTZ,
         Type::INT8,
     ];
+    const RETURN_DECIDED: &[Type] = &[
+        Type::TEXT,
+        Type::NUMERIC,
+        Type::BOOL,
+        Type::TIMESTAMPTZ,
+        Type::INT8,
+    ];
     const KEY_TIME_VERSION: &[Type] = &[Type::TEXT, Type::TIMESTAMPTZ, Type::INT8];
     match sql {
         REQUESTED_SQL => Some(REQUESTED),
         REFUNDED_SQL => Some(REFUNDED),
         OPENED_SQL => Some(OPENED),
         RESOLVED_SQL => Some(RESOLVED),
+        RETURN_DECIDED_SQL => Some(RETURN_DECIDED),
         ISSUED_SQL | FAILED_SQL | CLOSED_SQL | CANCELLED_SQL | COVERAGE_SQL => {
             Some(KEY_TIME_VERSION)
         }

@@ -32,11 +32,12 @@ const EVIDENCE_SUBMITTED: &str = "support.support-request.evidence-submitted";
 const RESOLVED: &str = "support.support-request.resolved";
 /// The case events that change nothing these commands read. A remedy needs a
 /// refund resolution, which a case these commands accept does not have.
-const QUIET: [&str; 16] = [
+const QUIET: [&str; 17] = [
     "support.support-request.response-reminder-emitted",
     "support.support-request.review-reminder-emitted",
     "support.support-request.return-delivered",
     "support.support-request.return-condition-disputed",
+    "support.support-request.return-decided",
     "support.support-request.return-refund-released",
     "support.support-request.remedy-proposed",
     "support.support-request.remedy-approved",

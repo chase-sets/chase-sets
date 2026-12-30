@@ -32,6 +32,7 @@ pub const CAPTURED: &str = "payments.payment-captured";
 pub const RESOLVED: &str = "support.support-request.resolved";
 pub const RETURN_DELIVERED: &str = "support.support-request.return-delivered";
 pub const RETURN_DISPUTED: &str = "support.support-request.return-condition-disputed";
+pub const RETURN_DECIDED: &str = "support.support-request.return-decided";
 pub const RETURN_RELEASED: &str = "support.support-request.return-refund-released";
 pub const REMEDY_RELEASED: &str = "support.support-request.refund-released.v1";
 pub const LABEL_REQUESTED: &str = "fulfillment.return-shipment.requested.v2";
@@ -107,6 +108,7 @@ pub const REQUESTS_REPLAY: Replay = replay(
         RESOLVED,
         RETURN_DELIVERED,
         RETURN_DISPUTED,
+        RETURN_DECIDED,
         RETURN_RELEASED,
         REMEDY_RELEASED,
     ],
