@@ -394,6 +394,12 @@ impl<'a> Handler<'a> {
         self.clock.map_or(most, |clock| clock.rest().min(most))
     }
 
+    /// Refuses work outside the database that can take `needed` when less than that is
+    /// left of the pass. The fact then rolls back, and the next pass begins with it.
+    pub fn time_for(&self, needed: std::time::Duration) -> Result<(), Error> {
+        self.clock.map_or(Ok(()), |clock| clock.time_for(needed))
+    }
+
     pub async fn prepare(&self, sql: &'static str) -> Result<Statement, Error> {
         self.ready().await?;
         let client = self.db.client()?;

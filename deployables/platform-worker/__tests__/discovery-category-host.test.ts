@@ -74,6 +74,7 @@ import {
   sharedGroupIndexingVariable,
   sharedGroupMemberCascadeBudget,
   sharedGroupAppends,
+  sharedGroupAsksStripe,
   sharedGroupFurtherContexts,
   sharedGroupReacts,
   sharedGroupReadsIndexing,
@@ -1389,6 +1390,7 @@ describe("Discovery category host configuration", () => {
       "buyer-instrument",
       "instrument-check",
       "account-closure",
+      "dispute-submit",
       "listing-supply",
       "repricing-signal",
       "observe-retry",
@@ -4071,6 +4073,98 @@ describe("Discovery category host supervisor", () => {
     children[0]!.exit(0);
     await expect(stopping).resolves.toBe(true);
   });
+
+  it("gives the host the Stripe account with a group that asks Stripe, and never without one", () => {
+    const secretKey = "sk_test_fixture";
+    const environment = (name: NativeSharedGroupName, contexts: string[], stripe?: { secretKey: string }) => {
+      const own = Object.fromEntries(
+        contexts.map((context) => [context, url(`cs_production_${context}`, `chase_sets_production_${context}`)]),
+      );
+      return categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, ...own }, false, [name]),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        { [name]: "/tmp/x/group-0.sock" },
+        undefined,
+        () => false,
+        [],
+        stripe,
+      );
+    };
+    expect(environment("dispute-submit", ["payments"], { secretKey }).NATIVE_STRIPE_SECRET_KEY).toBe(secretKey);
+    for (const missing of [undefined, { secretKey: "" }])
+      expect(() => environment("dispute-submit", ["payments"], missing)).toThrow("refused");
+    expect(Object.keys(environment("payment-email", ["payments"], { secretKey }))).not.toContain(
+      "NATIVE_STRIPE_SECRET_KEY",
+    );
+    // The host's own list of the groups that ask Stripe.
+    const registry = readFileSync(new URL("../native/src/projections/shared.rs", import.meta.url), "utf8");
+    const paid = /pub const PAID: &\[&str\] = &\[([^\]]*)\];/u.exec(registry)?.[1];
+    expect([...paid!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
+      (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(sharedGroupAsksStripe),
+    );
+  });
+
+  it.each([undefined, "http://stripe.example.test", "https://stripe.example.test"])(
+    "hosts the group that sends dispute evidence only beside an account the host takes: %s",
+    async (apiBaseUrl) => {
+      if (process.platform === "win32") return;
+      const taken = apiBaseUrl === "https://stripe.example.test";
+      const root = await socketRoot();
+      const { children, spawnProcess } = fakeSpawn();
+      const errors: unknown[][] = [];
+      const recording = { ...logger, error: (...args: unknown[]) => void errors.push(args) };
+      const { createServer } = await import("node:net");
+      const { startup } = await nativeStartup();
+      const starting = startDiscoveryCategoryNative({
+        startup,
+        projectionGroups: [categoryGroup()],
+        urls: { ...urls, payments: url("cs_production_payments", "chase_sets_production_payments") },
+        control: { query: async () => ({ rows: [] }) } as never,
+        logger: recording,
+        shared: ["dispute-submit"],
+        commitWakes: () => false,
+        ...(apiBaseUrl ? { stripe: { secretKey: "sk_test_fixture", apiBaseUrl } } : {}),
+        launch: {
+          spawnProcess,
+          socketRoot: root,
+          buildFile: await buildFile(root),
+          readyTimeoutMs: 5_000,
+          sharedAttest: { attemptMs: 250, budgetMs: 1_000, leastMs: 50, retryMs: 10 },
+        },
+      });
+      await waitFor(() => children.length === 1, 5_000);
+      const { env } = children[0]!;
+      const disputes = env.NATIVE_HOST_DISPUTE_SUBMIT_SOCKET;
+      expect(disputes !== undefined).toBe(taken);
+      expect(env.NATIVE_STRIPE_SECRET_KEY).toBe(taken ? "sk_test_fixture" : undefined);
+      const servers = [env.DISCOVERY_CATEGORY_SOCKET, ...(disputes ? [disputes] : [])].map((socket) => {
+        const server = createServer((client) => client.on("error", () => {}).end());
+        return { server, listening: new Promise<void>((resolve) => server.listen(socket, resolve)) };
+      });
+      await Promise.all(servers.map(({ listening }) => listening));
+      const native = await starting;
+      if (native.state !== "native") throw new Error("expected native");
+      expect(Object.keys(native.sharedDispatches)).toEqual([]);
+      // With an account the host is given the group, and only this fixture's silent socket refuses it.
+      expect(errors).toEqual([
+        [
+          expect.stringContaining("TypeScript runner keeps the group"),
+          expect.objectContaining({
+            type: "discovery-dispute-submit-host.boot_refused",
+            stage: taken ? "dispatcher" : "host",
+          }),
+        ],
+      ]);
+      for (const { server } of servers) await new Promise((resolve) => server.close(resolve));
+      const stopping = native.host.stop();
+      children[0]!.exit(0);
+      await expect(stopping).resolves.toBe(true);
+    },
+  );
 
   it("keeps category native without the market group when the worker gives no indexing decision", async () => {
     if (process.platform === "win32") return;

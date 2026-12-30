@@ -587,7 +587,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = inputs();
     // Staging hands the host nine long jobs and production one, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment-deadline|payments\.reconciliation|wallet-funding/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping|provider-scope|webhook-dispatcher|evidence-operation|import-batch|recommendation-jobs|evaluation-jobs|bulk-reprice-jobs|unlisted-stock|payment-deadline|payments\.reconciliation|wallet-funding|payout-/u,
     );
     expect(input.nativeJobs.split(",").filter((name) => nativeDispatchPassSessions(name, true) > 0)).toHaveLength(9);
     // They pass one at a time, and the widest is the lane that previews repricing policies.
@@ -595,7 +595,7 @@ describe("staging aggregate direct backend envelope", () => {
     // Production's works in Pricing alone.
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
-    expect(nativeDispatchPassSessions("retention-sweeps", true)).toBe(0);
+    expect(nativeDispatchPassSessions("retention-sweeps,settlement.liability-reconciliation", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
     expect(nativeDispatchPassSessions("auth.notification-dispatcher,retention-sweeps", true)).toBe(4);
     expect(nativeDispatchPassSessions("notifications.notification-dispatcher", true)).toBe(3);
@@ -603,6 +603,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("pricing.market-rollups-closer", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-label-purchase-reconciliation", true)).toBe(2);
+    expect(nativeDispatchPassSessions("settlement.payout-reconciliation", true)).toBe(2);
+    expect(nativeDispatchPassSessions("job:settlement.payout-reconciliation-jobs.lane-1", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.support-return-labels", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.postage-operation-reconciliation", true)).toBe(2);
     expect(nativeDispatchPassSessions("discovery.search-embedding-enrichment", true)).toBe(2);

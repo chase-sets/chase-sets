@@ -1657,7 +1657,8 @@ fn a_reaction_comes_with_its_wake_decision_and_attests_that_it_is_one() {
             "collision-case",
             "measure-publish",
             "instrument-check",
-            "account-closure"
+            "account-closure",
+            "dispute-submit"
         ]
     );
     let group = shared::GROUPS.iter().find(|g| g.reaction).unwrap();
@@ -1735,6 +1736,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     use chase_sets_marketplace_review_support_runner as runner;
     use chase_sets_ordering_offer_acceptance_runner as accepted;
     use chase_sets_ordering_order_outcome_runner as orders;
+    use chase_sets_payments_dispute_submission_runner as disputes;
     use chase_sets_support_hold_collision_runner as collisions;
     const OPERATIONS: &str = "PLATFORM_OPERATIONS";
     for (name, source, target, replay) in [
@@ -1827,6 +1829,7 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
             &instruments::CHECK_REPLAY,
         ),
         ("account-closure", "IDENTITY", "channels", &closures::REPLAY),
+        ("dispute-submit", "PAYMENTS", "payments", &disputes::REPLAY),
     ] {
         let group = shared::GROUPS.iter().find(|g| g.name == name).unwrap();
         let variable = |context: &str| context.to_ascii_uppercase().replace('-', "_");
@@ -1857,8 +1860,35 @@ fn each_reaction_selects_its_own_subscription_and_wakes_its_target() {
     }
 }
 
+/// A group that asks Stripe comes with the worker's account, and no other does.
+#[test]
+fn a_group_that_asks_stripe_comes_with_its_account() {
+    let host = |name: &str, contexts: &[&str], key: Option<&str>| {
+        appending_config(name, contexts, Some("on"), key).map(|config| config.stripe.is_some())
+    };
+    assert_eq!(shared::PAID, ["dispute-submit"]);
+    let disputes = |key| host("dispute-submit", &["PAYMENTS"], key);
+    assert_eq!(disputes(Some("fixture-key")), Some(true));
+    for bad in [None, Some(""), Some("sk test")] {
+        assert_eq!(disputes(bad), None, "{bad:?}");
+    }
+    let other = |key| host("support-cancel", &["PLATFORM_OPERATIONS", "ORDERING"], key);
+    assert_eq!(other(None), Some(false));
+    assert_eq!(other(Some("fixture-key")), None);
+}
+
 /// A host with one group that appends on, given its contexts.
 fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Option<config::Config> {
+    let key = shared::PAID.contains(&name).then_some("fixture-key");
+    appending_config(name, contexts, wakes, key)
+}
+
+fn appending_config(
+    name: &str,
+    contexts: &[&str],
+    wakes: Option<&str>,
+    stripe: Option<&str>,
+) -> Option<config::Config> {
     let (socket, decision) = (shared::socket_variable(name), shared::wakes_variable(name));
     config::Config::load(|s| {
         match s {
@@ -1866,6 +1896,7 @@ fn signalling_config(name: &str, contexts: &[&str], wakes: Option<&str>) -> Opti
             _ if s == socket => return Some(SUPPORT_CANCEL_SOCKET.into()),
             _ if s == decision => return wakes.map(String::from),
             jobs::PREPAID_BALANCE if name == jobs::FUNDING_GROUP => return Some("off".into()),
+            jobs::STRIPE_KEY => return stripe.map(String::from),
             _ => {}
         }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
@@ -2369,7 +2400,10 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         reading,
         [
             ("listing-stock", &["commercial-terms"][..]),
-            ("order-webhook", &["ordering", "fulfillment", "identity"][..]),
+            (
+                "order-webhook",
+                &["ordering", "fulfillment", "identity"][..]
+            ),
             ("seller-evidence", &["channels"][..])
         ]
     );
@@ -3279,6 +3313,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
+    use chase_sets_settlement_payout_check_runner::postgres as payouts;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -3340,6 +3375,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
                 "settlement.liability-reconciliation.run"
+            ),
+            (
+                payouts::PayoutReconciliation::SCHEDULE.name,
+                "settlement.payout-reconciliation.run"
+            ),
+            (
+                <payouts::RequestedPayouts as Lane>::SCHEDULE.name,
+                "job:settlement.payout-reconciliation-jobs.lane-1.run"
             ),
             (
                 payment_deadlines::PaymentDeadlines::SCHEDULE.name,

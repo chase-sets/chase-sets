@@ -58,6 +58,7 @@ use chase_sets_projection_runner::postgres::{
     sweeps::Done,
 };
 use chase_sets_settlement_liability_runner::postgres as liability;
+use chase_sets_settlement_payout_check_runner::postgres as payouts;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_evidence_cleanup_runner::postgres as evidence;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -128,6 +129,8 @@ jobs! {
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds, FURTHER;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
     "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
+    "settlement.payout-reconciliation" => payouts::run_payout_reconciliation, PayoutReconciliation;
+    "job:settlement.payout-reconciliation-jobs.lane-1" => payouts::run_requested_payouts, RequestedPayouts;
     "ordering.payment-deadline-sweep" => payment_deadlines::run_payment_deadlines, PaymentDeadlines, FURTHER;
     "payments.refund-decisions" => refund_effects::run_refund_decisions, RefundDecisions;
     "payments.reconciliation" => payments::run_payment_reconciliation, PaymentReconciliation, FURTHER;
@@ -208,6 +211,8 @@ pub use feedback::address_team;
 /// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.
 pub const PAID: &[&str] = &[
     "settlement.liability-reconciliation",
+    "settlement.payout-reconciliation",
+    "job:settlement.payout-reconciliation-jobs.lane-1",
     "ordering.payment-deadline-sweep",
     "payments.reconciliation",
     "payments.wallet-funding-reconciliation",

@@ -139,6 +139,26 @@ impl Handler<'_> {
         account: &str,
         writes: Vec<Write>,
     ) -> Result<bool, Error> {
+        let context = Context {
+            audit: Audit {
+                performed_by_user_id: user.into(),
+                for_account_id: account.into(),
+                tenant_id: "tnt_identity".into(),
+            },
+            trace_id: None,
+            span_id: None,
+            parent_span_id: None,
+            trace_state: None,
+        };
+        self.append_for(&context, writes).await
+    }
+
+    /// `append_as_system` for work that someone asked for, in the context they asked in.
+    pub async fn append_for(
+        &mut self,
+        context: &Context,
+        writes: Vec<Write>,
+    ) -> Result<bool, Error> {
         let mut decided = Vec::new();
         for write in writes {
             let loaded = i64::try_from(write.length).map_err(|_| Error::State)?;
@@ -154,17 +174,6 @@ impl Handler<'_> {
         if decided.is_empty() {
             return Ok(false);
         }
-        let context = Context {
-            audit: Audit {
-                performed_by_user_id: user.into(),
-                for_account_id: account.into(),
-                tenant_id: "tnt_identity".into(),
-            },
-            trace_id: None,
-            span_id: None,
-            parent_span_id: None,
-            trace_state: None,
-        };
         let writes: Vec<_> = decided
             .iter()
             .map(|(stream, loaded, events)| Append {
@@ -173,7 +182,7 @@ impl Handler<'_> {
                 events,
             })
             .collect();
-        self.append_all(&context, &writes).await?;
+        self.append_all(context, &writes).await?;
         Ok(true)
     }
 }

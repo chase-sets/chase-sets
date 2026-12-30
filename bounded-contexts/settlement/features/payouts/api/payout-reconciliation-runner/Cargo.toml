@@ -1,0 +1,27 @@
+[package]
+name = "chase-sets-settlement-payout-check-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-stripe",
+]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+chase-sets-settlement-fulfillment-source-runner = { path = "../../../wallets/integrations/fulfillment-source/fulfillment-source-runner" }
+chase-sets-settlement-payout-runner = { path = "../../read-model/payout-runner" }
+chase-sets-stripe = { path = "../../../../../../infrastructure/stripe-connect/native", optional = true }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "settlement_payout_reconciliation_runner_parity"
+required-features = ["native-postgres"]

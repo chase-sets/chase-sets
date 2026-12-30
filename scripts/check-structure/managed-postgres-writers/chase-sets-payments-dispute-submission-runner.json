@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/payments/features/payments/integrations/dispute-evidence/dispute-submission-runner",
+  "holds": "The Payments dispute submission runner holds the provider operation and idempotency key writes of the evidence Payments sends for a dispute, reads the orders and shipments it is made of, and reads the shared Fact.",
+  "manifest": "a40a768989e58d3b139b9a84f3fc7937994bbc07007bbd9b0115959e4fcd10c6",
+  "consumers": {
+    "examples/payments_dispute_submission_runner_parity.rs": "fd09598c1ae32ed7a47aba3c3152337f5ec67ce309d32414da88bb82cf2af74d",
+    "src/lib.rs": "cf9245196b10550e6e5b4204ef524539e44b53abbe3e38b8d648ef3bc7d0756c",
+    "src/postgres.rs": "277e4920cbf608662180beb13748c7813a51bf01158ba016829a96bee28f4e9c",
+    "src/tests.rs": "82d0597c7a7aa178960c1e3abea957e907bf8190802f583a9430fa5be25798bf"
+  }
+}

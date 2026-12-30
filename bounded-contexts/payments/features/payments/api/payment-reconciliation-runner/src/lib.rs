@@ -338,6 +338,10 @@ impl Payment {
         self.field("buyerAccountId")
     }
 
+    pub fn processor(&self) -> &str {
+        self.field("processorName")
+    }
+
     pub fn orders(&self) -> Vec<&str> {
         let orders = self.root.get("orderIds").and_then(Value::as_array);
         let orders = orders.into_iter().flatten();

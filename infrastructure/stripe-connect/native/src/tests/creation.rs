@@ -290,7 +290,7 @@ fn the_creation_requests_are_the_incumbent_s() {
 }
 
 /// FNV-1a, to notice when a text these requests were written from changes.
-fn fnv(text: &str) -> u64 {
+pub(super) fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     })

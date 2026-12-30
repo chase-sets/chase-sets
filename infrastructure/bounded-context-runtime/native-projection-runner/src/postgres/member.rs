@@ -43,6 +43,7 @@ pub struct Member<'a> {
     pub(crate) unhandled: &'static [&'static str],
     pub(super) reaction: bool,
     pub(super) signals: bool,
+    pub(crate) asks: bool,
     pub(super) terminals: Terminals,
     handlers: &'a dyn Handles,
 }
@@ -56,6 +57,7 @@ impl<'a> Member<'a> {
             unhandled: P::UNHANDLED,
             reaction: P::REACTION,
             signals: P::SIGNALS,
+            asks: P::ASKS,
             terminals: P::TERMINALS,
             handlers: projection,
         }

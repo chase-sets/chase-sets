@@ -28,6 +28,8 @@ import { NATIVE_JOBS, nativeJobFurtherContexts, type NativeJobName } from "./nat
  * handler for lists them in `unhandledEventTypes`; its runner passes over them too.
  * A group whose runner creates orders with the zero-tax quote declares
  * `zeroTaxOrders`; it stays on TypeScript while the worker refuses such orders.
+ * A group whose handlers ask Stripe declares `asksStripe`; its host is given the
+ * worker's account, and without one the group stays on TypeScript.
  */
 export const NATIVE_SHARED_GROUPS = Object.freeze({
   allocation: Object.freeze({
@@ -529,6 +531,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     sourceContextName: "identity",
     furtherContextNames: Object.freeze(["marketplace", "auth"] as const),
     reaction: true,
+  }),
+  // A reaction: a payment's dispute has its evidence sent to Stripe, and the payment records what became of it.
+  "dispute-submit": Object.freeze({
+    targetContextName: "payments",
+    projectionName: "payments-dispute-evidence-submission",
+    sourceContextName: "payments",
+    reaction: true,
+    asksStripe: true,
   }),
   economics: Object.freeze({
     targetContextName: "pricing",
@@ -1354,6 +1364,11 @@ export function sharedGroupReadsPrepaidSetting(name: NativeSharedGroupName) {
 /** Whether a registered group's runner creates orders that carry no sales tax. */
 export function sharedGroupCreatesZeroTaxOrders(name: NativeSharedGroupName) {
   return "zeroTaxOrders" in NATIVE_SHARED_GROUPS[name];
+}
+
+/** Whether a registered group's handlers ask Stripe. Its host takes the worker's account. */
+export function sharedGroupAsksStripe(name: NativeSharedGroupName) {
+  return "asksStripe" in NATIVE_SHARED_GROUPS[name];
 }
 
 /** Whether the API also applies a registered group's facts as it commits them. */
