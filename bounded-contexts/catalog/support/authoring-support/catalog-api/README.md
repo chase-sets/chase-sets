@@ -1,6 +1,6 @@
 # Catalog API
 
-The 181 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 182 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
 and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
@@ -65,6 +65,7 @@ so requests may be split between them.
 | `GET /alias-review` | `aliases.rs` |
 | `POST /alias-review/commands` | `reviews.rs` |
 | `GET /provider-scope-mappings/inbox` | `mappings.rs` |
+| `GET /provider-scope-mappings/coverage/{scopeRecordId}` | `coverage.rs` |
 | `POST /provider-scope-mappings/commands` and `/propose` | `reviews.rs` |
 | `GET /provider-scope-discovery/scope-observations` | `discoveries.rs` |
 | `GET /provider-scope-discovery/canonical-scope-record-proposals` | `discoveries.rs` |
@@ -198,7 +199,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_scope_records`, `catalog_source_observation_alias_candidates`,
    `catalog_merge_candidates`, `catalog_merge_candidate_observations`,
    `catalog_source_observations`, `catalog_provider_scope_mappings`,
-   `catalog_provider_scope_observations`, `event_projection_blocked_streams`,
+   `catalog_provider_scope_observations`,
+   `catalog_source_observation_integration_scope_summaries`, `event_projection_blocked_streams`,
    `event_projection_group_generations`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 2. `SELECT, INSERT` on `catalog_authoring_bulk_jobs`, `catalog_authoring_bulk_job_events`,
@@ -507,15 +509,24 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 81. `deferredUntil` is a time in ISO 8601. The seconds may be left out, the zone too, which is UTC then,
     or all but the day. Without one, `deferHours` counts from now. A time written in another way is 400
     `attention_queue_defer_time_required`, where TypeScript reads some of them, and so is one after the
-    year 9999.. A batch of sets that are imported together is told to the user who started it, for the account it was
+    year 9999.
+82. A batch of sets that are imported together is told to the user who started it, for the account it was
     started for, with how far each set is. Another one is 404. `circuitOpenProviders` names the providers
-    that failed for as many of its sets as its budget allows.. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
+    that failed for as many of its sets as its budget allows.
+83. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
     the sets that have not ended and the batch, in one transaction. An import that cannot be cancelled does
     not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
     failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
-    read.. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
+    read.
+84. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
     the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
     404 here.
+85. What providers have of a set is told by provider. One it is to be read from is there even when nothing
+    of it was ever proposed: one whose active profile imports sayings, promotes them to items and serves
+    the set's game and kind, unless an operator said for that unit that the provider has no such set. A
+    provider is as far as its accepted name for the set, or else as its first name. What it was read and
+    published of is counted by the cards that wait for the set, or by what was imported under its accepted
+    names where that is more. Only the versions that are active are read. Another set is 404.
 
 ## Proof
 

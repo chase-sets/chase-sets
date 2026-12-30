@@ -5,8 +5,8 @@ use crate::{
     NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
-    components, contents, dimensions, discoveries, fields, import_changes, imports, items, jobs,
-    mappings, measures, observation, observations, profiles, publishing, queue,
+    components, contents, coverage, dimensions, discoveries, fields, import_changes, imports,
+    items, jobs, mappings, measures, observation, observations, profiles, publishing, queue,
     references::{self, ReferenceRecord, ReferenceType},
     review_jobs, reviewing, reviews, schedule, scopes, sent,
     table::Table,
@@ -257,6 +257,7 @@ pub static CONTEXT: Context = Context {
             read(aliases::REVIEW),
             post(reviews::ALIASES),
             read(mappings::INBOX),
+            read(coverage::ONE),
             post(reviews::MAPPINGS),
             post(reviews::PROPOSE),
             read(schedule::ALL),
@@ -426,6 +427,10 @@ impl Routes {
             ("GET", scopes::JOURNEY) => found(scopes::journey(db, id).await?, scopes::NOT_FOUND),
             ("GET", aliases::REVIEW) => Answer::ok(aliases::review(db, &call.query).await?),
             ("GET", mappings::INBOX) => Answer::ok(mappings::inbox(db, &call.query).await?),
+            ("GET", coverage::ONE) => {
+                let set = call.params.get("scopeRecordId");
+                found(coverage::one(db, set).await?, coverage::NOT_FOUND)
+            }
             ("GET", measures::ALL) => Answer::ok(measures::list(db).await?),
             ("GET", profiles::ALL) => Answer::ok(profiles::all(db).await?),
             ("GET", schedule::ALL) => Answer::ok(schedule::list(db).await?),

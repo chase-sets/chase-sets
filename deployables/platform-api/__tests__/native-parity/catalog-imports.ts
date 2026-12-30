@@ -56,7 +56,12 @@ export const whole = { ...mixed, failed: 0, outcomes: [mixed.outcomes[0], mixed.
 export const waits = { status: "queued", progress: progress("queued", { completed: 0 }) };
 export const live = { claim_owner_id: "worker", claimed_until: farAhead, attempt_count: 3, started_at: after(500) };
 const lost = { ...live, claimed_until: longAgo };
-export const done = { status: "completed", progress: progress("completed"), started_at: after(500), completed_at: after(501) };
+export const done = {
+  status: "completed",
+  progress: progress("completed"),
+  started_at: after(500),
+  completed_at: after(501),
+};
 export const failed = {
   ...done,
   status: "failed",
@@ -109,7 +114,13 @@ export const link = (key: string, childJobId: string | null, state: string, more
   errorMessage: null,
   ...more,
 });
-export const sync = (name: string, n: number, links: readonly unknown[] | null, more: Row = {}, said: Row = {}): Row => ({
+export const sync = (
+  name: string,
+  n: number,
+  links: readonly unknown[] | null,
+  more: Row = {},
+  said: Row = {},
+): Row => ({
   job_id: named(name),
   job_kind: "catalog-sync-scope",
   status: "completed",
@@ -172,10 +183,7 @@ const seen: readonly (readonly [status: number, row: Row])[] = [
   ...others.map(([whose, event_context], n) => [404, job(`of_${whose}`, 30 + n, { event_context })] as const),
 ];
 
-const links = [
-  link("cards", named("done"), attached),
-  link("more", named("live"), attached, { errorMessage: words }),
-];
+const links = [link("cards", named("done"), attached), link("more", named("live"), attached, { errorMessage: words })];
 const runs: readonly (readonly [status: number, row: Row])[] = [
   [200, sync("run", 40, links)],
   [200, sync("run_waits", 41, null, { status: "queued" })],
@@ -207,7 +215,9 @@ const runs: readonly (readonly [status: number, row: Row])[] = [
     ]),
   ],
   [200, sync("run_text", 50, null, { result: twice({ childJobs: links }), event_context: twice(own) })],
-  ...others.map(([whose, event_context], n) => [404, sync(`run_of_${whose}`, 60 + n, links, { event_context })] as const),
+  ...others.map(
+    ([whose, event_context], n) => [404, sync(`run_of_${whose}`, 60 + n, links, { event_context })] as const,
+  ),
   [404, job("done", 9)],
 ];
 
@@ -243,7 +253,8 @@ export async function told(bench: Bench) {
 }
 
 const forget = async ({ databases }: Bench, like: string) => {
-  for (const side of sides) await databases.on(side, "catalog").query(`DELETE FROM ${jobs} WHERE job_id LIKE $1`, [like]);
+  for (const side of sides)
+    await databases.on(side, "catalog").query(`DELETE FROM ${jobs} WHERE job_id LIKE $1`, [like]);
 };
 const forgotten = (table: string): Store["beside"] => ({
   begin: async () => undefined,
@@ -347,11 +358,7 @@ const changed: readonly (readonly [row: Row, ...steps: Step[]])[] = [
     [retry, 202],
     [cancel, 202],
   ],
-  [
-    extension("e_sealed", 22, { ...waits, job_kind: "extension-sealed-products" }, sealed),
-    [cancel, 202],
-    [retry, 202],
-  ],
+  [extension("e_sealed", 22, { ...waits, job_kind: "extension-sealed-products" }, sealed), [cancel, 202], [retry, 202]],
   [extension("e_failed", 23, { ...failed, error_message: "extension-unavailable" }), [cancel, 409], [retry, 202]],
   [extension("e_done", 24, { ...done, result: whole }), [cancel, 409], [retry, 409], [resume, 409]],
   [extension("e_same", 25, failed), [retry, 409]],
@@ -444,9 +451,14 @@ async function changing(bench: Bench) {
     state("c_live", "one"),
   ]);
   const ask = (name: string, status: number, path: string, more: Row = {}, door: "front" | "back" = "front") =>
-    compare.same(`${path}: ${name}`, status, at(`${all}/integration-jobs/${path}`, admin, { method: "POST", ...more }), {
-      door,
-    });
+    compare.same(
+      `${path}: ${name}`,
+      status,
+      at(`${all}/integration-jobs/${path}`, admin, { method: "POST", ...more }),
+      {
+        door,
+      },
+    );
   for (const [row, ...steps] of changed) {
     // Its first event, which the others follow.
     if (row.job_kind === "import")
@@ -459,7 +471,8 @@ async function changing(bench: Bench) {
   for (const command of [cancel, retry, resume]) await ask("nothing", 404, `job_nothing/${command}`);
   // The body is not read, and either API goes on from what the other stored.
   const before = "job_import_c_waits";
-  for (const body of ["{", "null", "", { a: 1 }]) await ask(`body ${JSON.stringify(body)}`, 202, `${before}/resume`, { body });
+  for (const body of ["{", "null", "", { a: 1 }])
+    await ask(`body ${JSON.stringify(body)}`, 202, `${before}/resume`, { body });
   await ask("by TypeScript", 202, `${before}/cancel`, {}, "back");
   await ask("after TypeScript", 202, `${before}/retry`);
   // A sync counts what was done anew.
@@ -468,6 +481,10 @@ async function changing(bench: Bench) {
   await bench.restart({ DATABASE_POOL_MAX: "1", DATABASE_POOL_CONNECTION_TIMEOUT_MS: "5000" });
   await ask("with one connection", 202, `${before}/cancel`);
   await ask("with one connection", 202, `${named("e_failed")}/cancel`);
-  await compare.same("a sync with one connection", 200, at(`${all}/catalog-sync-scope/runs/${named("sync_of")}`, admin));
+  await compare.same(
+    "a sync with one connection",
+    200,
+    at(`${all}/catalog-sync-scope/runs/${named("sync_of")}`, admin),
+  );
   await bench.restart();
 }

@@ -201,7 +201,7 @@ impl Version {
 }
 
 /// A column of JSON. One that holds a text holds JSON in it.
-fn stored(value: &Value) -> Result<Value, Failed> {
+pub fn stored(value: &Value) -> Result<Value, Failed> {
     let value = match value {
         Value::String(text) => Cow::Owned(serde_json::from_str(text).map_err(|_| unread())?),
         value => Cow::Borrowed(value),

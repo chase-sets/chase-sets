@@ -3,7 +3,7 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components,
+    CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components, coverage,
     dimensions, fields, import_changes, imports, items, jobs, mappings, observations, publishing,
     references, scopes, templates, uses,
 };
@@ -133,6 +133,15 @@ const MAPPING_REVIEW: &str = include_str!(
 const MAPPING_QUERIES: &str = include_str!(
     "../../../../features/provider-scope-mapping/read-model/scope-coverage-queries.ts"
 );
+const MAPPING_ROWS: &str =
+    include_str!("../../../../features/provider-scope-mapping/read-model/queries.ts");
+const MAPPING_RUNTIME: &str =
+    include_str!("../../../../features/provider-scope-mapping/api/runtime.ts");
+const SYNC_PLANNER: &str = include_str!(
+    "../../../../features/source-observations/api/providers/catalog-sync-scope-planner.ts"
+);
+const SET_NAMES: &str =
+    include_str!("../../../../features/operator-session/domain/extension/set-names/contract.ts");
 const DISCOVERY_ROUTES: &str =
     include_str!("../../../../features/provider-scope-discovery/api/route.ts");
 const DISCOVERY_STORE: &str =
@@ -931,6 +940,78 @@ fn the_typescript_is_the_one_this_follows() {
             "export const scopeCoverageContractVersion =",
             "\nexport const scopeCoverageStates =",
             0x4900_0a5b_2230_86c2,
+        ),
+        (
+            MAPPING_ROUTES,
+            "  app.get(\"/coverage/:scopeRecordId\"",
+            "\n  });",
+            0x4640_554b_c9b5_6dd9,
+        ),
+        (
+            MAPPING_REVIEW,
+            "export const scopeCoverageStates =",
+            "\nfunction readLanguageCoordinates(",
+            0x2f86_c1ad_982a_bd96,
+        ),
+        (
+            MAPPING_QUERIES,
+            "export async function getScopeRecordSummary(",
+            "\nfunction normalizePositiveInt(",
+            0xdc97_ca94_9503_495d,
+        ),
+        (
+            MAPPING_ROWS,
+            "export async function listProviderScopeMappingsByScopeRecord(",
+            "\n}\n",
+            0xbb04_867a_f7cc_177e,
+        ),
+        (
+            MAPPING_RUNTIME,
+            "    getScopeCoverageMatrix: async (scopeRecordId) => {",
+            "\n    projectors: [",
+            0x326a_56ef_023e_daf1,
+        ),
+        (
+            MAPPING_RUNTIME,
+            "async function coverageRequiredProviderUnits(",
+            "",
+            0xdc6a_76d5_db05_ccc1,
+        ),
+        (
+            SYNC_PLANNER,
+            "export function catalogSyncProviderProfileUnits(",
+            "\nexport type CatalogSyncScopeReferenceKind =",
+            0xf2be_f41d_54e1_d739,
+        ),
+        (
+            SYNC_PLANNER,
+            "function isActiveProviderProfileVersion(",
+            "\n}\n",
+            0x35cb_2303_742d_0329,
+        ),
+        (
+            SYNC_PLANNER,
+            "function unitMatchesCatalogSyncScope(",
+            "\nfunction unitExplanation(",
+            0x0321_beef_1577_a6cf,
+        ),
+        (
+            SYNC_PLANNER,
+            "function unitSupportsReferenceScope(",
+            "\n}\n",
+            0x31be_3d29_8355_d49e,
+        ),
+        (
+            SYNC_PLANNER,
+            "function unitMatchesProductDomain(",
+            "\n}\n",
+            0x566d_b773_9fad_c8d0,
+        ),
+        (
+            SET_NAMES,
+            "export const tcgplayerSetNameUnits:",
+            "\n]);",
+            0x7675_89fd_e8d7_ba28,
         ),
         (
             MAPPING_REVIEW,
@@ -2222,7 +2303,7 @@ const BASE: &str = "/api/catalog";
 
 /// The features whose routes are here: where they are mounted, the function that registers them, and
 /// the file that has it.
-const FEATURES: [(&str, &str, &str); 16] = [
+const FEATURES: [(&str, &str, &str); 17] = [
     ("/dimensions", "dimensionRoutes", DIMENSION_ROUTES),
     ("/fields", "fieldRoutes", FIELD_ROUTES),
     ("/components", "componentRoutes", COMPONENT_ROUTES),
@@ -2329,15 +2410,11 @@ const OBSERVATION_CHANGES_LEFT: [(&str, &str); 18] = [
 ];
 
 /// What the TypeScript API still answers of these features.
-const LEFT: [(&str, &str); 5] = [
+const LEFT: [(&str, &str); 4] = [
     ("GET", "/api/catalog/attention-queue"),
     (
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
-    ),
-    (
-        "GET",
-        "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",
     ),
     (
         "POST",
@@ -2663,6 +2740,13 @@ fn a_caller_reads_the_same_words() {
         &format!(
             "\"catalog.features.scopeRegistry.api.route.scope.record.not.found\": \"{}\"",
             scopes::NOT_FOUND
+        ),
+    );
+    said(
+        MAPPING_WORDS,
+        &format!(
+            "\"catalog.features.providerScopeMapping.api.route.scope.record.not.found\": \"{}\"",
+            coverage::NOT_FOUND
         ),
     );
     said(

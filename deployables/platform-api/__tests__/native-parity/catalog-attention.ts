@@ -74,28 +74,37 @@ export async function parked(bench: Bench) {
   for (const at of ["2090-01-05T10:00:00+02:00", "2090-01-05T10:00:00.1239Z", "2090-01-05T10:00", "2090-01-05"])
     await does(`put off until ${at}`, parks("defer", "parity:1", { reason: "a", deferredUntil: at, deferHours: 1 }));
   for (const hours of [4, 48, " 4 ", [4], "0x30"])
-    await does(`put off for ${JSON.stringify(hours)} hours`, parks("defer", "parity:1", { reason: "a", deferHours: hours }));
-  await does("put off for hours, by a time that is none", parks("defer", "parity:1", { reason: 7, deferredUntil: "soon", deferHours: 4 }));
+    await does(
+      `put off for ${JSON.stringify(hours)} hours`,
+      parks("defer", "parity:1", { reason: "a", deferHours: hours }),
+    );
+  await does(
+    "put off for hours, by a time that is none",
+    parks("defer", "parity:1", { reason: 7, deferredUntil: "soon", deferHours: 4 }),
+  );
   await does("restored", { intent: "restore", itemKey: "parity:1" });
   await does("restored again", { intent: "restore", itemKey: "parity:1" });
   for (const itemKey of [7, true, ["a", "b"], "a/b?c=\u00e9", "x".repeat(300)])
-    await does(`dismissed: ${JSON.stringify(itemKey).slice(0, 20)}`, { ...parks("dismiss", "", { reason: "a" }), itemKey });
+    await does(`dismissed: ${JSON.stringify(itemKey).slice(0, 20)}`, {
+      ...parks("dismiss", "", { reason: "a" }),
+      itemKey,
+    });
 
   // What only TypeScript reads as a time, and what no request ought to say.
   const alone = (name: string, side: "typescript" | "native", status: number, more: Body) =>
     bench.compare.alone(
       `attention: ${name}`,
       side,
-      bench.at(commands, "platform admin", { method: "POST", body: parks("defer", "parity:odd", { reason: "a", ...more }) }),
+      bench.at(commands, "platform admin", {
+        method: "POST",
+        body: parks("defer", "parity:odd", { reason: "a", ...more }),
+      }),
       "front",
       status,
     );
   await alone("a day in words", "native", 400, { deferredUntil: "5 Jan 2090", deferHours: 1 });
   await alone("hours without an end", "native", 400, { deferHours: 1e9 });
-  await bench.compare.same(
-    "attention: a command that is read",
-    404,
-    bench.at(commands, "platform admin"),
-    { relayed: true },
-  );
+  await bench.compare.same("attention: a command that is read", 404, bench.at(commands, "platform admin"), {
+    relayed: true,
+  });
 }

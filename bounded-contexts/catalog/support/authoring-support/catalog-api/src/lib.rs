@@ -17,6 +17,7 @@ mod command;
 mod components;
 mod contents;
 pub mod counts;
+mod coverage;
 pub mod dates;
 mod dimensions;
 mod discoveries;

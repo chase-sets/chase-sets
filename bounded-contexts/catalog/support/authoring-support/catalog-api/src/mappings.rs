@@ -33,8 +33,12 @@ fn part(row: &Row, name: &str) -> Map<String, Value> {
     row[name].as_object().cloned().unwrap_or_default()
 }
 
+pub fn is_likely(row: &Row) -> bool {
+    LIKELY.iter().any(|tier| row["confidence"] == *tier)
+}
+
 /// `mapProviderScopeMappingCandidate`
-fn candidate(row: &Row, is_likely: bool) -> Value {
+pub fn candidate(row: &Row, is_likely: bool) -> Value {
     let language = Value::Object(part(row, "language_coordinates"));
     let provenance = Value::Object(part(row, "provenance"));
     json!({
@@ -118,7 +122,7 @@ fn groups(rows: &[Row]) -> Vec<Group<'_>> {
             });
             groups.len() - 1
         });
-        let is_likely = LIKELY.iter().any(|tier| row["confidence"] == *tier);
+        let is_likely = is_likely(row);
         groups[at].candidates.push(candidate(row, is_likely));
         groups[at].likely += usize::from(is_likely);
     }

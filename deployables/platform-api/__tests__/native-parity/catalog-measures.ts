@@ -94,7 +94,13 @@ const wrong: readonly unknown[] = [
   { ...shirt, matchSelectedOptions: [size("chc_s"), "chc_m", null, [], { dimensionId: "dim_shirt" }] },
   { ...shirt, matchSelectedOptions: [{ ...size("chc_s"), more: 1, "2": 1, "10": 1 }] },
   { ...shirt, matchSelectedOptions: [size("dim_shirt", "chc_s")] },
-  { ...shirt, matchFieldValues: [{ fieldId: "fld_shirt", value: 7 }, { value: "wool", more: { a: 1 } }] },
+  {
+    ...shirt,
+    matchFieldValues: [
+      { fieldId: "fld_shirt", value: 7 },
+      { value: "wool", more: { a: 1 } },
+    ],
+  },
   { ...shirt, precedence: 1.5 },
   { ...shirt, precedence: "1" },
   { ...shirt, precedence: 1e16 },
@@ -195,7 +201,10 @@ export async function sizes(bench: Bench) {
     ["with blanks", { profileId: " pmp_shirt\n", key: " shirt ", name: " Shirt ", matchBlueprintId: " bpr_shirt " }],
     ["one size", { matchSelectedOptions: [size("chc_m")] }],
     ["one fit, which only one size has", { matchSelectedOptions: [size("chc_wide", "dim_fit"), size("chc_m")] }],
-    ["one fit with a size that does not have it", { matchSelectedOptions: [size("chc_wide", "dim_fit"), size("chc_s")] }],
+    [
+      "one fit with a size that does not have it",
+      { matchSelectedOptions: [size("chc_wide", "dim_fit"), size("chc_s")] },
+    ],
     ["wool", { matchFieldValues: [fabric("wool")] }],
     ["wool of anything", { matchBlueprintId: null, matchFieldValues: [fabric("wool")] }],
     ["a value with a blank", { matchFieldValues: [fabric(" wool")] }],
@@ -236,7 +245,12 @@ export async function sizes(bench: Bench) {
   await revise("its key", 400, { key: "other" });
   await revise("an id of its own", 200, { profileId: "bpr_other", name: "Shirt", acceptedProfileIds: [] });
   await revise("nothing it can match", 400, { matchBlueprintId: null });
-  await preview("of a size", 200, { action: "revise", profileId: "pmp_shirt", unitWidthInches: 9, confidence: "measured" });
+  await preview("of a size", 200, {
+    action: "revise",
+    profileId: "pmp_shirt",
+    unitWidthInches: 9,
+    confidence: "measured",
+  });
   await preview("of an end", 200, { action: "archive", profileId: "pmp_shirt" });
   await preview("of an end with more", 400, { action: "archive", profileId: "pmp_shirt", name: "Shirt" });
 
