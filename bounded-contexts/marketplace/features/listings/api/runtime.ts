@@ -231,7 +231,7 @@ function createMarketplaceSystemContext(accountId: string): EventStoreContext {
 }
 
 /** A check made before any write that says why the command cannot go ahead. */
-class ListingPreconditionError extends Error {
+export class ListingPreconditionError extends Error {
   public constructor(message: string) {
     super(message);
     this.name = "ListingPreconditionError";
@@ -1651,6 +1651,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   async function quoteListingTerms(accountId: string, priceAmount: string) {
+    // Commercial Terms refuses a bad price and missing terms alike; only the price is the seller's to put right.
+    normalizePriceAmount(priceAmount);
     return quoteMarketplaceTerms(deps.commercialTermsResolver, {
       accountId,
       priceAmount,
@@ -1658,6 +1660,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
   }
 
   async function quotePublicStandardListingTerms(priceAmount: string) {
+    normalizePriceAmount(priceAmount);
     return quotePublicStandardMarketplaceTerms(deps.commercialTermsResolver, {
       priceAmount,
     });
@@ -3026,6 +3029,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         async () => {
           const listing = await loadOwnedListingState(params.listingId, params.accountId);
           assertNativeListingCommand(listing);
+          normalizePriceAmount(params.priceAmount);
           const feeLocks = listing.feeLocks.map((lock) => requoteMarketplaceListingFeeLock(lock, params.priceAmount));
           const result = await appendAttemptCommand(
             listingOwner,
