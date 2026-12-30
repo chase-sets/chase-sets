@@ -881,13 +881,70 @@ it.skipIf(!config)(
           card: { ...tcgdexCard.card, localId: "381" },
           catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, id: "sv01-381", revision: "later" },
         });
-        for (const candidateId of Object.values(operated))
-          await services.items.commandHandler({
-            streamId: "catalog.item-" + catalogMergeCandidateTargetId(candidateId),
-            command: { type: "SetCatalogItemImageUrls", imageUrls: ["https://pictures.fixture.invalid/operator.webp"] },
+        const addressed = (catalogItemId: string, imageUrls: readonly string[]) =>
+          services.items.commandHandler({
+            streamId: "catalog.item-" + catalogItemId,
+            command: { type: "SetCatalogItemImageUrls", imageUrls },
             context: others,
           });
-        await pictured("p-operated", await submit());
+        const operators = ["https://pictures.fixture.invalid/operator.webp"];
+        // Neither is one that the operator took away since.
+        for (const [tag, imageUrls] of [
+          ["p-operated", operators],
+          ["p-operated-removed", []],
+        ] as const) {
+          for (const candidateId of Object.values(operated))
+            await addressed(catalogMergeCandidateTargetId(candidateId), imageUrls);
+          await pictured(tag, await submit());
+        }
+        // An Item that a candidate brings up to date keeps what an operator chose, and gets the next picture of another.
+        await scene("chosen");
+        const lastOf = async (catalogItemId: string) =>
+          (
+            await all(
+              inc,
+              "SELECT payload->'imageUrls' AS urls FROM event_store_events WHERE stream_id=$1 AND event_type='catalog.catalog-item.image-urls-set' ORDER BY stream_version DESC LIMIT 1",
+              ["catalog.item-" + catalogItemId],
+            )
+          )[0]!.urls as readonly string[];
+        for (const [at, label] of ["given", "removed", "restored", "earlier"].entries()) {
+          const id = "obs_chosen_" + label;
+          const number = "39" + at;
+          await pokemon(id, number, tcgdex("en/chosen-" + label, { ...webp, body: await drawn(87 + at, "webp") }));
+          const promoted = await picturing.sourceObservations.promoteObservation({
+            observationId: id,
+            context: others,
+          });
+          const catalogItemId = promoted.catalogItemId!;
+          const own = await lastOf(catalogItemId);
+          await addressed(catalogItemId, label === "removed" ? [] : operators);
+          if (label === "restored") await addressed(catalogItemId, own);
+          // An address that a record named is the provider's, also when the next one names another.
+          if (label === "earlier") {
+            const { normalized } = (await getSourceObservationDetail(inc, id))!;
+            await addressed(catalogItemId, (normalized as { imageUrls: readonly string[] }).imageUrls);
+          }
+          await pokemon(id, number, {
+            ...tcgdex("en/next-" + label, { ...webp, body: await drawn(97 + at, "webp") }),
+            card: { ...tcgdexCard.card, localId: number },
+            catalogHashMaterial: { ...tcgdexCard.catalogHashMaterial, id: "sv01-" + number, revision: "next" },
+          });
+          await matched(label, [id]);
+        }
+        await pictured("p-chosen", await submit());
+        // One that was giving an Item its next picture is finished with it, though only its address is there yet.
+        await scene("halfway");
+        const redrawn = scryfall("png/halfway.png", { ...png, body: await drawn(103) });
+        await magicCard("halfway", "295", redrawn);
+        const { observationId } = magicObservation("scryfall-card-print", { collectorNumber: "295" });
+        await picturing.sourceObservations.promoteObservation({ observationId, context: others });
+        answers.set(redrawn, { ...png, body: await drawn(107) });
+        const begun = await submit();
+        await interrupted({ commands: "SetCatalogItemImageUrls" }).processNextBulkReviewJob({
+          claimOwnerId: WORKER,
+          claimTtlMs: 120_000,
+        });
+        await pictured("p-halfway", begun);
         await scene("pictured_lorcana");
         const lorcanaImage = (name: string, given: Answer) => answer("images.scrydex.com", name + ".png", given);
         const plain = lorcanaImage("plain", { ...png, body: await drawn(23, "png", 734, 1024) });
@@ -908,6 +965,8 @@ it.skipIf(!config)(
           text: lorcanaImage("text", { type: "text/html", body: Buffer.from("<p>") }),
           broken: lorcanaImage("broken", { ...png, body: garbage }),
           absent: lorcanaImage("absent", { status: 410 }),
+          // One that never ends is given up after 15 seconds too, and not tried again.
+          stalled: lorcanaImage("stalled", { ...png, stalled: true }),
         }).entries())
           await matched(
             label,
@@ -1657,9 +1716,18 @@ const RECEIPTS: readonly string[] = [
   "p-operated=ran 2 2 0 0 | processed 2",
   "p-operated-says=operated magic: skipped-not-eligible Catalog Merge Candidate application is already complete.; operated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
   "p-operated-kept=0 asked, 0 kept",
-  "p-lorcana=ran 9 9 9 0 | processed 9",
-  "p-lorcana-says=absent: failed asset-processing-failed asset-processing-failed: Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; broken: failed asset-processing-failed asset-processing-failed: Input buffer contains unsupported image format; elsewhere: promoted create; moved away: promoted create; moved to its other host: promoted create; moved without end: failed asset-processing-failed asset-processing-failed: A picture address redirected too many times.; moved: promoted create; plain: promoted create; text: failed asset-processing-failed asset-processing-failed: Lorcana image asset response must be an image for https://images.scrydex.com/text.png.",
-  "p-lorcana-kept=13 asked, 21 kept",
+  "p-operated-removed=ran 2 2 0 0 | processed 2",
+  "p-operated-removed-says=operated magic: skipped-not-eligible Catalog Merge Candidate application is already complete.; operated: skipped-not-eligible Catalog Merge Candidate application is already complete.",
+  "p-operated-removed-kept=0 asked, 0 kept",
+  "p-chosen=ran 4 4 4 0 | processed 4",
+  "p-chosen-says=earlier: promoted refresh; given: promoted refresh; removed: promoted refresh; restored: promoted refresh",
+  "p-chosen-kept=2 asked, 14 kept",
+  "p-halfway=ran 1 1 1 0 | processed 1",
+  "p-halfway-says=halfway: promoted refresh",
+  "p-halfway-kept=0 asked, 0 kept",
+  "p-lorcana=ran 10 10 10 0 | processed 10",
+  "p-lorcana-says=absent: failed asset-processing-failed asset-processing-failed: Lorcana image asset request failed with 410 for https://images.scrydex.com/absent.png.; broken: failed asset-processing-failed asset-processing-failed: Input buffer contains unsupported image format; elsewhere: promoted create; moved away: promoted create; moved to its other host: promoted create; moved without end: failed asset-processing-failed asset-processing-failed: A picture address redirected too many times.; moved: promoted create; plain: promoted create; stalled: failed asset-processing-failed asset-processing-failed: The operation was aborted due to timeout; text: failed asset-processing-failed asset-processing-failed: Lorcana image asset response must be an image for https://images.scrydex.com/text.png.",
+  "p-lorcana-kept=14 asked, 21 kept",
   "q-unstored=ran 2 2 2 0 | processed 2",
   "q-unstored-says=magic: promoted create asset-processing-failed; pokemon: failed asset-processing-failed asset-processing-failed: Catalog asset storage is required to promote source observation image assets.",
   "q-denied=ran 1 1 1 0 | processed 1",

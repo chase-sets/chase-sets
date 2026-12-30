@@ -132,8 +132,7 @@ A route the TypeScript gains fails that test until it is added here or there.
     activating one is the TypeScript API's.
 15. How many open orders a seller takes at once, and when the seller is away, are changed with `listings.manage`,
     for the session's account alone. So is the review of the seller's stock that is not on sale.
-16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
-    begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
+16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
     that account's own stock. Another account's item is not found. What the standard terms leave a seller is

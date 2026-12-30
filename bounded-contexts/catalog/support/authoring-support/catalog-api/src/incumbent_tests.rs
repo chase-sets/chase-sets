@@ -487,7 +487,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x523a_8f2e_da1f_6910,
         ),
-        (DRAFTS, "const publishedUses", "", 0xea97_98b0_2629_dad9),
+        (DRAFTS, "const publishedUses", "", 0x7938_db34_6e98_0127),
         (
             RESPONSE,
             "export function commandSnapshotResponse<",
@@ -552,8 +552,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             API,
             "export function buildCatalogAuthoringApi(",
-            "\n  app.get(\"/bulk-authoring-jobs/:jobId/events\"",
-            0x83cd_1858_2c96_690d,
+            "\n  app.route(\"/dimensions\"",
+            0xda9b_0bf3_66a6_4cc6,
         ),
         (
             SCOPE_ROUTES,
@@ -954,6 +954,18 @@ fn the_typescript_is_the_one_this_follows() {
             0xf8d8_b4ed_bb88_7daa,
         ),
         (
+            API,
+            "function catalogAuthoringStreamLimitKey(",
+            "\n}\n",
+            0x469f_b1a3_a259_fa2c,
+        ),
+        (
+            JOBS,
+            "    get: async (jobId, context) => {",
+            "\n    pruneRetention: (input = {}) =>",
+            0xbb9e_037c_3e18_f738,
+        ),
+        (
             JOBS,
             "export function toCatalogAuthoringBulkJob(",
             "\nasync function executeCatalogAuthoringBulkJob(",
@@ -1115,7 +1127,7 @@ const FEATURES: [(&str, &str, &str, &[&str]); 13] = [
 ];
 
 /// What the TypeScript API still answers of these features, besides the jobs of a lifecycle.
-const LEFT: [(&str, &str); 13] = [
+const LEFT: [(&str, &str); 12] = [
     ("POST", "/api/catalog/items/bulk-edit/confirm"),
     ("POST", "/api/catalog/items/bulk-publish/confirm"),
     ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
@@ -1125,7 +1137,6 @@ const LEFT: [(&str, &str); 13] = [
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
     ),
-    ("GET", "/api/catalog/bulk-authoring-jobs/{jobId}/events"),
     (
         "GET",
         "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",

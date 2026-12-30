@@ -103,8 +103,8 @@ LIMIT 1";
 /// `withPaymentLock`: held by who changes the payment.
 const LOCK: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-/// No payment has as many events.
-const MOST_EVENTS: usize = 10_000;
+/// No payment has as many events, and no wallet funding.
+pub(crate) const MOST_EVENTS: usize = 10_000;
 
 pub(crate) const NOT_FOUND: &str = "Payment not found.";
 
@@ -321,19 +321,32 @@ pub(crate) async fn named(
     Ok(id.transpose()?.map(|id| Named { id, page: None }))
 }
 
-/// How far the payment of a checkout session has come.
+/// How far the payment of a checkout session has come. One that Stripe never had is followed by one that is named
+/// after it (`checkoutPaymentReference`), and the last of them counts.
 pub async fn start(db: &Pool, account: &str, session: &str) -> Result<Answer, Failed> {
-    let state = match named(db, account, "checkout", session).await? {
-        None => NOT_STARTED,
-        Some(Named { id, page }) => {
-            let payment = recorded(db, account, &id).await?;
-            match progress(page.as_ref(), payment.as_ref()) {
-                RECORDED => return Ok(Answer::ok(json!({ "state": RECORDED, "paymentId": id }))),
-                state => state,
-            }
+    let mut reference = session.to_owned();
+    let state = loop {
+        let Some(Named { id, page }) = named(db, account, "checkout", &reference).await? else {
+            break NOT_STARTED;
+        };
+        let payment = recorded(db, account, &id).await?;
+        if payment.as_ref().is_some_and(is_followed) {
+            reference = format!("{session}:after:{id}");
+            continue;
+        }
+        match progress(page.as_ref(), payment.as_ref()) {
+            RECORDED => return Ok(Answer::ok(json!({ "state": RECORDED, "paymentId": id }))),
+            state => break state,
         }
     };
     Ok(Answer::ok(json!({ "state": state })))
+}
+
+/// Whether the next payment of its checkout has a name of its own: this one was rejected, and Stripe has nothing of
+/// it.
+fn is_followed(payment: &Row) -> bool {
+    let reference = payment["processor_payment_reference"].as_str();
+    payment["failure_code"] == fold::REJECTED && reference.is_none_or(str::is_empty)
 }
 
 const NOT_STARTED: &str = "not-started";

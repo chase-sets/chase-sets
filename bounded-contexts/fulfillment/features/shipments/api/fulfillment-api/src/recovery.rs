@@ -3,7 +3,7 @@
 
 use crate::{Row, text};
 use chase_sets_api_mounts::{
-    Answer, Caller,
+    Answer, Caller, Failed,
     rows::{Bind, all},
 };
 use chase_sets_event_store::Pool;
@@ -12,8 +12,8 @@ use http::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const HISTORY: &str = "\
-SELECT event_id, stream_version, global_position, event_type, tenant_id, payload
+pub(crate) const HISTORY: &str = "\
+SELECT event_id, stream_version, global_position, event_type, tenant_id, for_account_id, payload
 FROM event_store_events
 WHERE stream_id = $1
 ORDER BY stream_version";
@@ -82,9 +82,7 @@ async fn found(db: &Pool, caller: &Caller, shipment: &str, key: &str) -> Result<
     if !are_of(&events, tenant) || seller_of(&events) != Some(seller) {
         return Err(UNAVAILABLE);
     }
-    let digest = digest(tenant, seller, key);
-    let attempt = format!("fulfillment.shipment-mutation-attempt-{tenant}-{seller}-{digest}");
-    let attempt = history(db, &attempt).await?;
+    let attempt = history(db, &attempt_stream(tenant, seller, key)).await?;
     let (status, receipt, command, result, actions) =
         if let Some(receipt) = receipt(&attempt, tenant, shipment)? {
             let status = receipt["resultClass"].clone();
@@ -96,6 +94,7 @@ async fn found(db: &Pool, caller: &Caller, shipment: &str, key: &str) -> Result<
             let (command, response) = (command.clone(), response.clone());
             (status, "shipment-attempt", command, response, actions)
         } else {
+            let digest = digest(tenant, seller, key);
             let work = [tenant, seller, &digest, shipment].map(Bind::Text);
             let work = all(db, LABEL_WORK, &work).await.map_err(|_| FAILED)?;
             match work.first() {
@@ -149,33 +148,43 @@ async fn found(db: &Pool, caller: &Caller, shipment: &str, key: &str) -> Result<
 
 /// Every event of a stream, which begins at 1 and has no gap.
 async fn history(db: &Pool, stream: &str) -> Result<Vec<Row>, Said> {
-    let events = all(db, HISTORY, &[Bind::Text(stream)]).await;
-    let events = events.map_err(|_| FAILED)?;
-    for (at, event) in events.iter().enumerate() {
-        if said(event, "stream_version")? != (at + 1).to_string() {
-            return Err(FAILED);
-        }
+    let events = stored(db, stream).await.map_err(|_| FAILED)?;
+    if has_gap(&events) {
+        return Err(FAILED);
     }
     Ok(events)
 }
 
-fn said<'a>(row: &'a Row, column: &str) -> Result<&'a str, Said> {
+/// What is stored of a stream, in order.
+pub(crate) async fn stored(db: &Pool, stream: &str) -> Result<Vec<Row>, Failed> {
+    all(db, HISTORY, &[Bind::Text(stream)]).await
+}
+
+/// Whether an event is missing from a history before its last one.
+pub(crate) fn has_gap(events: &[Row]) -> bool {
+    let versions = events.iter().map(|event| said(event, "stream_version"));
+    (1..)
+        .zip(versions)
+        .any(|(at, version): (usize, _)| version != Ok(at.to_string().as_str()))
+}
+
+pub(crate) fn said<'a>(row: &'a Row, column: &str) -> Result<&'a str, Said> {
     text(row, column).map_err(|_| FAILED)
 }
 
-fn payload(event: &Row) -> &Value {
+pub(crate) fn payload(event: &Row) -> &Value {
     event.get("payload").unwrap_or(&Value::Null)
 }
 
 /// `assertCompleteHistoryTenant`
-fn are_of(events: &[Row], tenant: &str) -> bool {
+pub(crate) fn are_of(events: &[Row], tenant: &str) -> bool {
     let mut events = events.iter().peekable();
     events.peek().is_some() && events.all(|event| said(event, "tenant_id") == Ok(tenant))
 }
 
 /// Who sells what a history is of, by its first event. It is read before the rest, so that a shipment of
 /// somebody else is refused alike whatever is stored for it.
-fn seller_of(events: &[Row]) -> Option<&str> {
+pub(crate) fn seller_of(events: &[Row]) -> Option<&str> {
     payload(events.first()?)["sellerAccountId"].as_str()
 }
 
@@ -190,9 +199,21 @@ fn folded(events: &[Row]) -> Result<Shipment, Said> {
 
 /// `fulfillmentMutationKeyDigest` of a shipment's change.
 fn digest(tenant: &str, seller: &str, key: &str) -> String {
-    let scope = format!("shipment-mutation-key/v1\n{tenant}\n{seller}\n{key}");
-    let digest = Sha256::digest(scope);
+    hex(format!(
+        "shipment-mutation-key/v1\n{tenant}\n{seller}\n{key}"
+    ))
+}
+
+/// The SHA-256 of a text or of bytes.
+pub(crate) fn hex(of: impl AsRef<[u8]>) -> String {
+    let digest = Sha256::digest(of);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `fulfillmentMutationAttemptStreamId` of a shipment's change.
+pub(crate) fn attempt_stream(tenant: &str, seller: &str, key: &str) -> String {
+    let digest = digest(tenant, seller, key);
+    format!("fulfillment.shipment-mutation-attempt-{tenant}-{seller}-{digest}")
 }
 
 /// `readFulfillmentMutationAttempt`: what the attempt with this key came to, if it was finished.

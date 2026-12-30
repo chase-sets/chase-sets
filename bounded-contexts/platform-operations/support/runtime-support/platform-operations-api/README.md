@@ -1,8 +1,9 @@
 # Platform Operations API
 
-Twenty-one reads, for the staff who work through what waits for them and set the limits of the site, and
-for the buyer and the seller of a support request. Thirteen changes: what people say of the site, what staff
-make of it, what they do about something that was reported, and the limits themselves. They are for the
+Twenty-two reads, for the staff who work through what waits for them and set the limits of the site, and
+for the buyer and the seller of a support request. Twenty-three changes: what people say of the site, what staff
+make of it, what they do about something that was reported, the limits themselves, and what a support
+request becomes that needs no amount worked out. They are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `platform-operations`. Both read the same
 tables and write the same events, so requests may be split between them. `PLATFORM_API_NATIVE_EXCEPT` hands
@@ -14,6 +15,7 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `POST /api/experience/reported-content/{targetType}/{targetId}/actions` and `/acknowledge` | `reported-content.view` | `moderation.rs` |
 | `GET /api/experience/risk-alerts`, `/metrics` and `/{alertId}` | `reported-content.view` | `alerts.rs` |
 | `GET /api/experience/platform-feedback`, `/metrics` and `/{id}` | `platform-feedback.view` | `feedback.rs` |
+| `GET /api/experience/platform-feedback/export` | `platform-feedback.export` | `feedback.rs` |
 | `GET /api/experience/platform-feedback/prompt` | a caller | `feedback.rs` |
 | `POST /api/experience/platform-feedback` and `/dismiss` | a caller | `saying.rs` |
 | `POST /api/experience/platform-feedback/{id}/review`, `/{id}/archive` and `/{id}/notes` | `platform-feedback.manage` | `saying.rs` |
@@ -27,6 +29,9 @@ single routes back, such as `POST /api/experience/platform-feedback/{id}/archive
 | `GET /api/marketplace/support-requests/ops` | `support.platform.view` | `queue.rs` |
 | `GET /api/marketplace/support-requests/purchases`, `/sales` and `/{id}` | `support.view` | `parties.rs` |
 | `GET /api/marketplace/support-requests/flows` | `support.view` | `parties.rs` |
+| `POST /api/marketplace/support-requests/{id}/escalate`, `/cancel`, `/close`, `/return-condition-dispute` and `/offers/{offerId}/decline` | `support.manage` | `participants.rs` |
+| `POST /api/marketplace/support-requests/ops/{id}/escalate`, `/cancel`, `/close` and `/return-delivery` | `support.platform.manage` | `operators.rs` |
+| `POST /api/marketplace/support-requests/ops/escalate-overdue` | `support.platform.manage` | `operators.rs` |
 
 `/prompt` tells a caller of their own account, `POST /platform-feedback` and `/dismiss` speak for it, and `/purchases`, `/sales` and `/{id}` of the support
 requests their account bought or sold. `/flows` tells everyone the same. The others tell staff of every
@@ -35,25 +40,27 @@ account.
 [`native-rate-limit-window`](../../../features/rate-limit-policy/read-model/native-rate-limit-window) and
 [`native-deadline-window`](../../../features/support-requests/read-model/native-deadline-window) read the
 stored text of the two policies and hold what each was at launch.
-[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) stores a
-document that is made or changed. The responsibility a decision names is
+[`native-policy-documents`](../../../../../infrastructure/platform-policy/native-policy-documents) reads the
+documents, and stores one that is made or changed. The responsibility a decision names is
 checked by the same code that
-[projects support requests](../../../features/support-requests/read-model/support-request-page-runner).
+[projects support requests](../../../features/support-requests/read-model/support-request-page-runner),
+which also tells from its events what a request is by now. `steps.rs` holds the rules of each step.
 Which action fits what was reported, and what an id looks like, comes from
 [`native-reported-content`](../../../../../infrastructure/event-core-postgres/native-reported-content),
 with which every consumer reads those events. `flows.rs` holds the kinds of case as text. A test compares it with `flow-catalog.ts`.
 
 ## What the host relays
 
-1. `GET /api/experience/platform-feedback/export` answers with a file.
-2. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
+1. Below `/api/marketplace/support-requests`: `/ops/{id}` and `/orders/{orderId}`, which wait for every
    context of `/api/marketplace` where a read names the writes it must see; what was attached and who
-   looked at it; and `/participant-attempts/{attemptId}`, there and below a request.
-3. `/api/platform/public-doc-reviews`, which refuses with an empty body.
-4. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
+   looked at it; `/participant-attempts/{attemptId}`, there and below a request; and `/return-decision`, below
+   `/ops/{id}` and below a request, which reads the case's stream.
+2. `/api/platform/public-doc-reviews`, which refuses with an empty body.
+3. What is put together from other contexts: `/api/platform/policy-console`, `/provider-connections`,
    `/support-reference-lookup/{reference}`, `/operations-attention`, `/insights/ops/summary`,
    `/insights/ops/series` and `/insights/offer-economics/summary`.
-5. The other `POST`s: what is done about an alert, and what changes a support request.
+4. The other `POST`s: what is done about an alert, and of a support request to open, answer and settle it:
+   evidence, responses, accepted offers, decisions, remedies and refunds.
 
 A test fails when the context has a `GET` that is neither served nor in this list, and when the feedback has a route
 or a permission this host does not know.
@@ -69,8 +76,8 @@ these routes its login also needs `SELECT` on:
    `platform_operations_gmv_reconciliation_runs`.
 2. `platform_policy_documents` and `platform_policy_document_history`.
 3. `support_request_pages`, `support_return_label_sources` and `support_shipment_sources`.
-4. `event_store_events`, for the actions that answer a report and for what was done with a feedback or a
-   report.
+4. `event_store_events`, for the actions that answer a report and for what was done with a feedback, a
+   report or a support request.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 
@@ -85,6 +92,11 @@ For the changes it also needs:
    reconciliation runs has 1 to 100, 24 unless asked, and takes no offset. A limit out of range is held
    within it, and an offset below 0 is 0. One that is no whole number is 400 `invalid_query`, where the
    TypeScript answers 500.
+   The file of feedback has all that the filters let through. Of more than 50,000 it has the newest, and
+   its name and last line say so. It is read 500 rows at a time, where the TypeScript reads all at once: what
+   is said after its first line is not in it, and one that is reviewed or archived meanwhile is told as it is
+   by then, or is missing from a file of one status. The name is sent first, so when the 50,001st comes after
+   they were counted, only the last line says that the file is cut, and when one of them goes, only the name.
 2. A filter that is empty or `all` lets everything through. One nobody knows lets nothing through, except
    in the queue of support requests, where it is as if it were absent.
 3. What was reported is told once a report of it is there. A row without its policy counts as critical and
@@ -183,6 +195,35 @@ Of a change:
     TypeScript, and so is one with half of a surrogate pair or with a number no double holds. A time is a day,
     or a day with a time and a zone; of the odd ones the TypeScript refuses some in other words. A connection
     or a commit that was lost is 500, where the TypeScript answers 400.
+21. A buyer or a seller sends each step on a support request as an attempt: `Idempotency-Key` names it, 22 to
+    128 letters, digits, `_` or `-`, and `X-Support-Request-Hash` is the SHA-256 of what it asks for. Its event
+    and a receipt of it are stored in one append. Sent again, to either host, it is answered from the
+    receipt, also after the request ended. The same name for another step is 409
+    `participant-attempt-conflict`.
+22. Before a step of theirs all events of the request are read, and every receipt is compared with the events
+    before it. Where they do not agree the answer is 503 `history-invalid`, and nothing is stored. A request
+    of others is 403. Only the account that opened a request cancels it, and only its seller disputes what
+    came back.
+23. When another writer was first, the step is not judged again: it is 409 `participant-concurrency-unknown`,
+    unless the other writer stored the same attempt. A step that was done already by another attempt is 409
+    `participant-command-not-recorded`. Any other failure is 503 `participant-authority-unavailable`, or
+    `authority-unavailable` where the events could not be read.
+24. A body of theirs that is no JSON, or that names half of a surrogate pair, is 400 in words of this host.
+    The TypeScript tells the first in the words of its parser, and answers 503 to the second.
+25. What support does with one request needs its page, and is judged by its events. What was done already is
+    answered with the version it has. When another writer was first the answer is 400 with the text of the
+    event store. There is no key: a step that was sent twice finds that it was done, or is refused by the
+    rules.
+26. A return is delivered at `deliveredAt`, or now where the body has no text there. The refund is due 120 hours
+    later. The `reason` of the other steps is made a text as JavaScript makes one.
+27. `escalate-overdue` looks at the first 100 requests of the queue, or at `limit` of them, 1 to 250, and takes
+    to support what is late and not there yet. The first one that the rules refuse ends it with 400, and one
+    that somebody else changed meanwhile with 409. Those before it stay with support. A `limit` that is no
+    whole number is 500, as in the TypeScript.
+28. A body of support's that is no JSON is 500 for `/escalate` and `/cancel`, and says nothing for the others.
+    With half of a surrogate pair it is 500 for `/return-delivery` too, where the TypeScript answers 400. A
+    text with a null character is 400 in words of this host. A stored event nobody writes, and a connection or
+    a commit that was lost, are 500 where the TypeScript answers 400.
 
 ## Proof
 

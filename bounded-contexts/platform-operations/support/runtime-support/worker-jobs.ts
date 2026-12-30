@@ -60,10 +60,15 @@ export function createPlatformOperationsSupportRequestDeadlineSweepRunners({
         controlPlane,
         async () => {
           const result = await sweepSupportRequestDeadlines({ limit: 100 }, SYSTEM_CONTEXT);
-          logger.info("Support request deadline sweep completed.", {
+          const log = result.failed ? logger.warn : logger.info;
+          log("Support request deadline sweep completed.", {
             type: "platform-operations.support-request-deadline-sweep",
             result,
           });
+          // One case with an error does not fail a pass that got through others. When every case errored, as when the
+          // database is down, the job fails.
+          if (result.failed > 0 && result.failed === result.examined)
+            throw new Error("support_request_deadline_sweep_all_cases_errored");
           return (
             result.autoResolved +
             result.fallbackEscalated +

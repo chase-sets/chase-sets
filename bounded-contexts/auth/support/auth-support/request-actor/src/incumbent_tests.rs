@@ -126,6 +126,14 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             part(
+                SESSION_RUNTIME,
+                "export function resolveSessionAuthenticatedAt(",
+                "\nexport function createSessionRuntime(",
+            ),
+            0x4a60_8721_dc81_d27e,
+        ),
+        (
+            part(
                 SERVICES,
                 "      getActiveMembershipForUserAccount: (userId, accountId) =>",
                 "\n      getInvitation:",

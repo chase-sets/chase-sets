@@ -5,7 +5,7 @@ import type { Side } from "./databases";
 import { everywhere, inForce } from "./marketplace-offer-changes";
 import { both, context, doors, refused, says, storing, whyNot, type Ids } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const drafts = "/guest/listing-draft-intents";
 const table = "marketplace_anonymous_listing_draft_intents";

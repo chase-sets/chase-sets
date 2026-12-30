@@ -246,7 +246,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides."
+              "value": "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough different signed-in accounts report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides."
             }
           ]
         },
@@ -2230,15 +2230,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A graded listing requires three photos — the "
-            },
-            {
-              "type": "strong",
-              "value": "slab"
-            },
-            {
-              "type": "text",
-              "value": ", the card "
+              "value": "A graded listing requires two photos — the "
             },
             {
               "type": "strong",
@@ -2246,7 +2238,7 @@
             },
             {
               "type": "text",
-              "value": ", and the card "
+              "value": " and the "
             },
             {
               "type": "strong",
@@ -2254,7 +2246,7 @@
             },
             {
               "type": "text",
-              "value": " — so a buyer can read the label and inspect both faces. As with raw conditions, you cannot publish a graded listing until all three views are attached."
+              "value": " of the slab — so a buyer can read the label and inspect both sides. As with raw conditions, you cannot publish a graded listing until both are attached."
             }
           ]
         },
@@ -2789,7 +2781,7 @@
           "content": [
             {
               "type": "text",
-              "value": "If someone reports your listing, it goes to Trust & Safety review; enough distinct reports unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why."
+              "value": "If someone reports your listing, it goes to Trust & Safety review; reports from enough different signed-in accounts unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why."
             }
           ]
         },
@@ -3816,7 +3808,7 @@
             [
               {
                 "type": "text",
-                "value": "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left."
+                "value": "Each one sold uses one up, whether it sells on Chase Sets, TCGplayer or eBay. If you typed 5 and 2 sell, 3 are left."
               }
             ],
             [
@@ -3828,7 +3820,7 @@
             [
               {
                 "type": "text",
-                "value": "If an order is cancelled before it ships, its units go back on sale."
+                "value": "If a Chase Sets order is cancelled before it ships, its units go back on sale."
               }
             ],
             [
@@ -3844,7 +3836,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock."
+              "value": "A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock."
             }
           ]
         },
@@ -4121,7 +4113,7 @@
             [
               {
                 "type": "text",
-                "value": "A graded listing needs slab, front, and back photos plus the grading company, grade, and certification number."
+                "value": "A graded listing needs photos of the front and back of the slab, plus the grading company, grade, and certification number."
               }
             ],
             [
@@ -4176,7 +4168,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough distinct reporters flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in "
+              "value": "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough different signed-in accounts flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in "
             },
             {
               "type": "link",
@@ -6267,7 +6259,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Graded listings require a certification number and photos of the slab, front, and back. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader."
+              "value": "Graded listings require a certification number and photos of the front and back of the slab. A number format check is not verification with the grading company. Chase Sets does not look up certificates with the grader."
             }
           ]
         },

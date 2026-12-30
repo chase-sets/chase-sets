@@ -45,6 +45,7 @@ Payments records processor disputes and owns dispute evidence submission. Settle
 
 - A processor dispute records the provider dispute id, lifecycle state, evidence deadline, charge reference, affected orders, dispute reason, dispute amount, and seller payout exposure.
 - Settlement consumes the dispute fact to hold pending seller funds, claw back released seller exposure, or release a chargeback hold when the processor dispute is won.
+- An inquiry (processor status `warning_*`) debits no wallet, because the processor withdraws nothing for it. The debit is posted once, when the inquiry becomes a real dispute. Releases before this rule debited the inquiry itself; when such an inquiry closes, Settlement gives back the amount it took.
 - Payments assembles evidence from Payments order inputs and the Payments-owned Fulfillment evidence projection.
 - Evidence submission requires tracking proof. When no tracking proof is available, Payments records dispute evidence unavailable with reason `tracking-unavailable`.
 - Evidence payloads can include buyer email, shipping name and address, product description, carrier, shipping date, tracking number, and an order/fulfillment narrative assembled from platform records.
@@ -64,12 +65,32 @@ Operator response:
 
 ### When Settlement Releases a Hold
 
-`settlement_support_holds` has one row per reason to hold a sale. A row holds the sale's funds while it is `active` and `settlement_support_hold_releases` has no row with the same `support_request_id`. An order waits for every one of its holds, and releasing one never releases another. A released sale still waits for its delivery and clearance window.
+`settlement_support_holds` has one row per reason to hold a sale. A row holds the sale's funds while it is `active` and neither release table ends it: `settlement_support_hold_releases` has no row with the same `support_request_id`, and `settlement_support_hold_operator_releases` has none with that id and the row's `last_stream_version`. An order waits for every one of its holds, and releasing one never releases another. A released sale still waits for its delivery and clearance window.
 
 - An early fraud warning is released (`stripe-dispute-won`) when a dispute on the same sale is decided for the seller, whichever arrived first. An inquiry that closes without a chargeback decides nothing, so the warning stays.
 - A dispute that is reopened, and any second dispute, holds the sale by its own row. The processor's first `created` fact arriving after the win looks the same as a reopened dispute, and holds the sale too.
 - A support hold is released when its own refund is in the wallet: `support-refund-posted` for a refund the seller paid, `coverage-reconciled` for a remedy the platform shared or paid. After a partial refund the rest of the sale is released with it. Another refund of the same order releases nothing.
-- These holds stay until someone acts, and there is no operator release for a single order yet: a warning with no dispute, a warning whose inquiry only closed, a lost dispute, a refund made outside the platform or without a refund id, and a refund that posted no debit to the wallet. Do not edit either table to release one. Escalate it to Settlement with the order and the hold's `support_request_id`.
+- These holds stay until an operator releases them: a warning with no dispute, a warning whose inquiry only closed, a lost dispute, a refund made outside the platform or without a refund id, and a refund that posted no debit to the wallet.
+
+#### Releasing One Hold
+
+A platform admin releases a hold in Admin > Commerce > Wallet Workbench, under "Holds on sales", or with the `settlement.release-support-hold` tool after `settlement.list-support-holds`. Both need `payout-review-holds.manage`. Never edit the hold or release tables.
+
+1. Check the payment in the processor: its warning, every dispute and its outcome, and every refund. For a support request, check that the seller's part of the refund was charged or that none is due.
+2. Release the hold with a reason that says what you checked. It is kept with your user id in the `settlement.support-hold-operator-release-<support_request_id>` stream. A release cannot be undone.
+
+What a release does and does not do:
+
+- It ends one hold, as it stood when you read it. The sale still waits for its other holds, its delivery and its clearance window, and nothing is paid out by the release.
+- If the hold's dispute or request changes afterwards, for example a lost dispute that reopens, the sale is held again and needs a new decision. A release of a hold that changed since you read it is refused; read it again.
+- A dispute can be released only once it is lost, and a support request's hold only once the request is closed. A resolved request closes by itself. Until then the dispute or request decides.
+- A processor review (`stripe-radar-review`) can never be released this way. Its hold ends when the review is approved. The row reads the same while a review is open and after it closed without approval, so escalate that one to Settlement.
+- An account that is the buyer or the seller of the sale cannot release its hold.
+- The release takes effect when the release group below has read it. If the hold is still listed after a few minutes, check that group first.
+
+A previous version of the workers does not read operator releases, so after a rollback those sales are held again until the newer version runs. Nothing is lost.
+
+#### Checking the Release Group
 
 The releases have a projection group of their own, `settlement-support-hold-release-projection`. While it is behind the group that places the holds, `settlement-support-hold-projection`, or while a release from before it existed is running after a rollback, new holds are still placed and sales stay held for longer. When it runs again, it catches up by itself.
 
@@ -78,7 +99,7 @@ The other way round, a sale can be released early. If the release group has read
 When a sale looks released too early or held too long, open Admin > Operations > Projection Operations and check both groups:
 
 - Both should be caught up, with no blocked stream.
-- A blocked stream in the release group fails safe, but it can delay other sellers. The group reads payments, then wallets and coverage, then support requests, and stops after the first of these that has a blocked stream. A blocked payment stream therefore stops every support refund release until it is retried. Won disputes on other payments are still released. The group reads `degraded`, not `error`. Fix the cause and retry the stream. A rebuild does not help while the cause remains, because it replays the same event and blocks again.
+- A blocked stream in the release group fails safe, but it can delay other sellers. The group reads payments, then wallets and coverage, then support requests, and stops after the first of these that has a blocked stream. A blocked payment stream therefore stops every support refund release and every operator release until it is retried. Won disputes on other payments are still released. The group reads `degraded`, not `error`. Fix the cause and retry the stream. A rebuild does not help while the cause remains, because it replays the same event and blocks again.
 - A blocked stream in the hold group does not fail safe. Later holds from that payment or support request are not placed. If the blocked stream is a payment or a coverage settlement, no new support request places a hold for any seller until it is retried. Fraud holds on other payments are still placed. Repair it first, as in [Poison Events](projection-operations.md#poison-events).
 
 Before the first release with this group, count the holds its first catch-up will end. Both queries only read, and return totals. Run each in a `READ ONLY` transaction. A sale whose hold ends still waits for its other holds, its delivery and its clearance window.

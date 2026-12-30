@@ -28,7 +28,7 @@ use chase_sets_projection_runner::{Fact, Stamped, js};
 use http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
-const CAPACITY_INVALID: &str = "Enter a whole-number order capacity of at least 1.";
+const CAPACITY_INVALID: &str = "Enter a whole number from 1 to 2,147,483,647.";
 const REASON_INVALID: &str = "Choose a valid availability reason.";
 const REASON_REQUIRED: &str = "Choose a reason for the away window.";
 const START_REQUIRED: &str = "Choose a start time for the away window.";

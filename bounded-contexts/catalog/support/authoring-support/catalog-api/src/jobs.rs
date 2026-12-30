@@ -3,15 +3,17 @@
 
 use crate::table::Row;
 use chase_sets_api_mounts::{
-    Caller, Failed,
+    Answer, Call, Caller, Failed, job_events,
     rows::{self, Bind},
 };
 use chase_sets_event_store::Pool;
+use http::StatusCode;
 use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 
 pub const ACTIVE: &str = "/api/catalog/bulk-authoring-jobs/active";
 pub const ONE: &str = "/api/catalog/bulk-authoring-jobs/{jobId}";
+pub const EVENTS: &str = "/api/catalog/bulk-authoring-jobs/{jobId}/events";
 pub const NOT_FOUND: &str = "Catalog authoring bulk job not found.";
 
 const SELECT: &str = "SELECT job_id, status, payload, progress, result, event_context, error_message, created_at, started_at, completed_at, updated_at FROM catalog_authoring_bulk_jobs";
@@ -84,6 +86,28 @@ pub async fn one(db: &Pool, id: &str, caller: &Caller) -> Result<Option<Value>, 
     let sql = format!("{SELECT} WHERE job_id = $1");
     let rows = rows::all(db, &sql, &[Bind::Text(id)]).await?;
     rows.first().map_or(Ok(None), |row| told(row, caller))
+}
+
+const JOB_EVENTS: &str = chase_sets_api_mounts::job_events!(
+    "catalog_authoring_bulk_jobs",
+    "catalog_authoring_bulk_job_events"
+);
+
+/// Where a job of the caller's stands, as it goes on.
+pub async fn watched(db: &Pool, call: Call) -> Result<Answer, Failed> {
+    let id = call.params.get("jobId").to_owned();
+    let caller = call.signed_in()?.clone();
+    if one(db, &id, &caller).await?.is_none() {
+        return Ok(Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND));
+    }
+    let key = format!("account:{}:user:{}", caller.account_id, caller.user_id);
+    let of = (db.clone(), id.clone(), caller);
+    let now = move || {
+        let (db, id, caller) = of.clone();
+        async move { one(&db, &id, &caller).await }
+    };
+    let job = job_events::Stored::new(db, JOB_EVENTS, &id, now);
+    Ok(Answer::feed(job_events::feed(&call, key, job)))
 }
 
 #[cfg(test)]

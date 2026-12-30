@@ -137,7 +137,11 @@ export declare function collectPrivacyProductTruthInventory(
   options: PrivacyProductTruthCollectOptions,
 ): PrivacyProductTruthInventoryResult;
 
-export declare function readCitedSourceSlice(repoRoot: string, ref: string): PrivacyCitedSourceSlice;
+export declare function readCitedSourceSlice(
+  repoRoot: string,
+  ref: string,
+  readText?: (repoRoot: string, relativePath: string) => string,
+): PrivacyCitedSourceSlice;
 
 export declare function computePrivacyCitedSourceDigest(
   repoRoot: string,

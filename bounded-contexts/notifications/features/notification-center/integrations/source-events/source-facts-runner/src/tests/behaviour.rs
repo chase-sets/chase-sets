@@ -683,6 +683,23 @@ fn each_later_fact_tells_who_it_concerns() {
         (CASE_REMINDER, json!({ "actingRole": "support" }), vec![]),
         (CASE_RETURN_DELIVERED, json!({}), vec![seller]),
         (CASE_RETURN_DISPUTED, json!({}), vec![buyer]),
+        (
+            CASE_RETURN_DECIDED,
+            json!({ "outcome": "full" }),
+            vec![seller],
+        ),
+        (
+            CASE_RETURN_DECIDED,
+            json!({ "outcome": "part" }),
+            vec![seller, buyer],
+        ),
+        (
+            CASE_RETURN_DECIDED,
+            json!({ "outcome": "none" }),
+            vec![seller, buyer],
+        ),
+        (CASE_RETURN_DECIDED, json!({ "outcome": "half" }), vec![]),
+        (CASE_RETURN_DECIDED, json!({}), vec![]),
         (CASE_RETURN_REFUNDED, json!({}), vec![buyer]),
     ] {
         let all = followed(kind, payload.clone()).unwrap();
@@ -709,6 +726,46 @@ fn each_later_fact_tells_who_it_concerns() {
         answered(json!({ "response": by_buyer, "offer": null }))["hasOffer"],
         json!(false)
     );
+}
+
+#[test]
+fn a_decided_return_says_what_it_means_for_each_party() {
+    let decided = |outcome: &str| {
+        let payload = json!({ "outcome": outcome, "refundAmount": "4.00", "decidedAt": NOW });
+        followed(CASE_RETURN_DECIDED, payload).unwrap()
+    };
+    for (outcome, bodies) in [
+        (
+            "full",
+            vec!["decided on a full refund for the buyer. The case shows why. No action"],
+        ),
+        (
+            "part",
+            vec![
+                "reviewed the return and decided on a refund of part of the price.",
+                "reviewed your return and decided on a refund of part of the price.",
+            ],
+        ),
+        (
+            "none",
+            vec![
+                "reviewed the return and decided against a refund.",
+                "reviewed your return and decided against a refund.",
+            ],
+        ),
+    ] {
+        let all = decided(outcome);
+        assert_eq!(all.len(), bodies.len(), "{outcome}");
+        for ((message, body), who) in all.iter().zip(bodies).zip(["acc_seller", "acc_buyer"]) {
+            assert!(message.body.contains(body), "{}", message.body);
+            assert_eq!(message.template_id, "support_dispute_return_decided");
+            assert_eq!(data(message)["outcome"], json!(outcome));
+            assert_eq!(
+                message.key,
+                format!("notifications:support:return-decided:sup_1:{NOW}:{who}")
+            );
+        }
+    }
 }
 
 #[test]

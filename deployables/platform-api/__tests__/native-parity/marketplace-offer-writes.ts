@@ -28,7 +28,7 @@ import {
   whyNot,
 } from "./marketplace-review-told";
 import { address, card, listing, odd, ownWords, product, words, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const buyer = "stranger";
 const bulk = `${submitted}/bulk`;
@@ -961,14 +961,14 @@ export async function offersBroken(bench: Bench) {
   ] as const)
     for (const [n, death] of strikes.deaths(`marketplace.offer.${kind}`).entries()) {
       const ask = await make();
-      await strikes.dies(bench, death, ask, 500, { of: context, status });
+      await strikes.dies(bench, death, ask, 500, status);
       // Without a name, what is stored already is told as unchanged on the side that lost its answer.
       if (kind === "paused" && n === 1) await compare.same("a pause that was stored", status, ask);
       else await again(`${name} after a death at ${death[0]}`, status, ask, n === 0 ? count : 0);
     }
   const [[, inserted]] = strikes.deaths("marketplace.offer.submitted");
   const left = submit(bench);
-  await strikes.leaves(bench, inserted, left, 2, { of: context, status: 201 });
+  await strikes.leaves(bench, inserted, left, 2, 201);
   await again("an offer of a caller who left", 201, left, 0);
   await caughtUp(bench);
 }
@@ -1033,7 +1033,7 @@ export async function offersStored(bench: Bench) {
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   // The seeds have a listing with one of its events gone.
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/offers/submitted/{id}/price"],
@@ -1048,7 +1048,7 @@ export async function offersStored(bench: Bench) {
 export async function offerRaces(bench: Bench) {
   await begin(bench);
   const crowd = (name: string, allowed: readonly number[], ask: (n: number) => Ask, events: (done: number) => number) =>
-    strikes.crowd(bench, name, allowed, strikes.times(ask), events, context);
+    strikes.crowd(bench, name, allowed, strikes.times(ask), events);
   const bound = offer(offers.asAllowed);
   for (let round = 0; round < 3; round += 1) {
     const same = submit(bench);
@@ -1103,5 +1103,5 @@ export async function offerRaces(bench: Bench) {
     );
     await caughtUp(bench);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
 }

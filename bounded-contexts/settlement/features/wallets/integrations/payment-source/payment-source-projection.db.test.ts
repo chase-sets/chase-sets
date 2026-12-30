@@ -388,7 +388,7 @@ describe("seller capture credit real event store", () => {
   const holdTables = {
     "settlement-support-hold-projection": "settlement_support_holds",
     "settlement-support-hold-release-projection":
-      "settlement_support_hold_releases, settlement_support_hold_release_waits, settlement_support_hold_release_facts",
+      "settlement_support_hold_releases, settlement_support_hold_operator_releases, settlement_support_hold_release_waits, settlement_support_hold_release_facts",
   } as const;
   type HoldGroup = keyof typeof holdTables;
   const holdGroups = Object.keys(holdTables) as HoldGroup[];
@@ -473,9 +473,17 @@ describe("seller capture credit real event store", () => {
     async function holds() {
       const { rows } = await pools.settlement.query<{ hold: string }>(
         `SELECT hold.flow_type || ': '
-                || COALESCE(ended.release_reason, CASE WHEN hold.active THEN 'held' ELSE hold.release_reason END) AS hold
+                || COALESCE(
+                  ended.release_reason,
+                  CASE WHEN NOT hold.active THEN hold.release_reason
+                       WHEN by_operator.release_reason IS NOT NULL THEN 'operator: ' || by_operator.release_reason
+                       ELSE 'held' END
+                ) AS hold
          FROM settlement_support_holds hold
-         LEFT JOIN settlement_support_hold_releases ended USING (support_request_id)`,
+         LEFT JOIN settlement_support_hold_releases ended USING (support_request_id)
+         LEFT JOIN settlement_support_hold_operator_releases by_operator
+           ON by_operator.support_request_id = hold.support_request_id
+           AND by_operator.hold_stream_version = hold.last_stream_version`,
       );
       return rows.map((row) => row.hold).sort();
     }
@@ -483,6 +491,11 @@ describe("seller capture credit real event store", () => {
       ...(await pools.settlement.query("SELECT * FROM settlement_support_holds ORDER BY support_request_id")).rows,
       ...(await pools.settlement.query("SELECT * FROM settlement_support_hold_releases ORDER BY support_request_id"))
         .rows,
+      ...(
+        await pools.settlement.query(
+          "SELECT * FROM settlement_support_hold_operator_releases ORDER BY support_request_id, hold_stream_version",
+        )
+      ).rows,
     ];
     const paid = (sale: Sale) => sale.orders.reduce((sum, order) => sum + Number(order.paid), 0).toFixed(2);
     const about = (sale: Sale) => ({
@@ -565,6 +578,25 @@ describe("seller capture credit real event store", () => {
       closeSupport: (supportRequestId: string) => support(supportRequestId, "closed", { closedAt: refundedAt }),
       holds,
       holdRows,
+      operatorHolds: async () => (await services.supportHoldOperatorRelease.list("acc_seller")).items,
+      /** An operator's release of a hold as they saw it, and what follows from its event. */
+      async operatorRelease(
+        seen: Readonly<{ support_request_id: string; hold_version: number }>,
+        reason = "checked",
+        forAccountId = "acc_platform",
+      ) {
+        const result = await services.supportHoldOperatorRelease.release(
+          {
+            accountId: "acc_seller",
+            supportRequestId: seen.support_request_id,
+            holdVersion: seen.hold_version,
+            reason,
+          },
+          { ...context, audit: { performedByUserId: "usr_operator" as never, forAccountId: forAccountId as never } },
+        );
+        await project();
+        return result;
+      },
       /**
        * The holds as they stand, which neither a second delivery of every fact nor a
        * rebuild of either group, reading the three sources in any order, changes.
@@ -673,6 +705,33 @@ describe("seller capture credit real event store", () => {
           .filter((event) => event.eventType === "settlement.wallet.ledger-entry-available-recorded")
           .map((event) => (event.payload as { ledgerEntryId: string }).ledgerEntryId)
           .sort();
+      },
+      /** What earlier releases already took for an inquiry. */
+      async debitDispute(sale: Sale, amount: string) {
+        const { orderId, seller } = sale.orders[0]!;
+        await services.wallets.postEntry(
+          {
+            accountId: seller as never,
+            ledgerEntryId: `led_chargeback_dp_${sale.paymentId}_${orderId}` as never,
+            kind: "adjustment",
+            direction: "debit",
+            amount,
+            currencyCode: "usd",
+            fundsStatus: "available",
+            orderId: orderId as never,
+            paymentId: sale.paymentId as never,
+            description: "Chargeback clawback",
+            postedAt: soldAt,
+            allowNegativeBalance: true,
+          },
+          context,
+        );
+      },
+      async disputeEntries(sale: Sale) {
+        const { entries } = await services.wallets.loadWalletState(sale.orders[0]!.seller as never);
+        return entries
+          .filter((entry) => entry.ledgerEntryId.startsWith("led_chargeback_"))
+          .map((entry) => `${entry.direction} ${entry.amount}`);
       },
       async balances(account = "acc_seller") {
         const { rows } = await pools.settlement.query<{ pending: string; available: string }>(
@@ -991,6 +1050,54 @@ describe("seller capture credit real event store", () => {
     }
   });
 
+  describe("an inquiry, for which the processor withdraws nothing", () => {
+    const sold = { pending: "50.00", available: "0.00" };
+    const taken = { pending: "50.00", available: "-50.00" };
+    const inquiry = ["warning_needs_response", "warning_under_review"];
+
+    it("moves no money while it is open or when it closes", async () => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      for (const status of [...inquiry, "warning_closed", "warning_needs_response"]) {
+        await funds.dispute(saleA, status);
+        expect(await funds.balances()).toEqual(sold);
+      }
+      expect(await funds.disputeEntries(saleA)).toEqual([]);
+    });
+
+    it.each([
+      ["won", sold],
+      ["lost", taken],
+    ])("is debited once when it becomes a real dispute, which is then %s", async (outcome, left) => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      for (const status of inquiry) await funds.dispute(saleA, status);
+      expect(await funds.balances()).toEqual(sold);
+      for (const status of ["needs_response", "warning_under_review", "under_review"]) {
+        await funds.dispute(saleA, status);
+        expect(await funds.balances()).toEqual(taken);
+      }
+      await funds.dispute(saleA, outcome);
+      await funds.dispute(saleA, outcome);
+      expect(await funds.balances()).toEqual(left);
+    });
+
+    it.each([
+      [["warning_closed", "warning_closed"], sold, ["debit 50.00", "credit 50.00"]],
+      [["needs_response", "lost"], taken, ["debit 50.00"]],
+      [["needs_response", "won"], sold, ["debit 50.00", "credit 50.00"]],
+    ])("still balances when an earlier release had debited it: %s", async (statuses, left, entries) => {
+      const funds = sellerFunds();
+      await funds.sell(saleA);
+      await funds.debitDispute(saleA, "50.00");
+      await funds.dispute(saleA, "warning_under_review");
+      expect(await funds.balances()).toEqual(taken);
+      for (const status of statuses) await funds.dispute(saleA, status);
+      expect(await funds.balances()).toEqual(left);
+      expect(await funds.disputeEntries(saleA)).toEqual(entries);
+    });
+  });
+
   it.each([
     ["is lost", "lost", "held"],
     ["was an inquiry that closed", "warning_closed", "stripe-chargeback-won"],
@@ -1110,6 +1217,190 @@ describe("seller capture credit real event store", () => {
     await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_a");
     expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
     expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+  });
+
+  type Funds = ReturnType<typeof sellerFunds>;
+  const released = (hold: string) => `${hold}: operator: checked`;
+
+  it.each<[string, (funds: Funds) => Promise<unknown>, string]>([
+    ["a fraud warning with no dispute", (funds) => funds.warnOfFraud(saleA), warningHold],
+    [
+      "a fraud warning whose inquiry only closed",
+      async (funds) => {
+        await funds.warnOfFraud(saleA);
+        await funds.dispute(saleA, "warning_closed");
+      },
+      warningHold,
+    ],
+    [
+      "a lost dispute",
+      async (funds) => {
+        await funds.dispute(saleA);
+        await funds.dispute(saleA, "lost");
+      },
+      disputeHold,
+    ],
+    [
+      "a request refunded without a refund id",
+      async (funds) => {
+        await funds.askSupport("sup_a", saleA);
+        await funds.resolveSupport("sup_a", "partial-refund");
+        await funds.refund(saleA, "ord_a", "22.00");
+        await funds.closeSupport("sup_a");
+      },
+      supportHold,
+    ],
+    [
+      "a request whose refund posted no debit",
+      async (funds) => {
+        await funds.askSupport(coveredRequest, saleA);
+        await funds.resolveSupport(coveredRequest, "partial-refund");
+        await funds.releaseRemedy(coveredRequest, "rmd_a", "cov_a");
+        await funds.authorize(saleA, "rfd_a", "20.00", "35.00", false);
+        await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_a");
+        await funds.closeSupport(coveredRequest);
+      },
+      supportHold,
+    ],
+  ])("an operator ends the hold of %s, which pays nothing out by itself", async (_case, place, hold) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await place(funds);
+    const [seen, ...others] = await funds.operatorHolds();
+    expect(others).toEqual([]);
+    expect(seen).toMatchObject({ order_id: "ord_a", releasable: true });
+    const before = await funds.balances();
+
+    expect(await funds.operatorRelease(seen!)).toMatchObject({ outcome: "released", hold_version: seen!.hold_version });
+    expect(await funds.settledHolds()).toContain(released(hold));
+    expect(await funds.operatorHolds()).toEqual([]);
+    // The sale is not delivered, so nothing moves yet.
+    expect(await funds.due(muchLater)).toEqual([]);
+    expect(await funds.balances()).toEqual(before);
+    await funds.deliverOrder("ord_a");
+    expect(await funds.due(soon)).toEqual([]);
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+  });
+
+  it("records an operator's release once, with who released it and why", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    const [seen] = await funds.operatorHolds();
+    const answers = await Promise.all([
+      funds.operatorRelease(seen!, "  checked  "),
+      funds.operatorRelease(seen!, "twice"),
+    ]);
+    expect(answers.map((answer) => answer.outcome).sort()).toEqual(["already-released", "released"]);
+    expect(await funds.operatorRelease(seen!, "later")).toMatchObject({ outcome: "already-released" });
+    const history = await funds.settlementStore.readStream({
+      streamId: `settlement.support-hold-operator-release-${seen!.support_request_id}`,
+    });
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      eventType: "settlement.support-hold-operator-release.recorded",
+      performedByUserId: "usr_operator",
+      payload: {
+        supportRequestId: seen!.support_request_id,
+        holdVersion: seen!.hold_version,
+        orderId: "ord_a",
+        sellerAccountId: "acc_seller",
+        flowType: warningHold,
+        holdStatus: "opened",
+      },
+    });
+    expect(["checked", "twice"]).toContain(history[0]!.payload.reason);
+  });
+
+  it("holds the sale again when a dispute an operator released changes, until they release it as it is then", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.deliverOrder("ord_a");
+    await funds.dispute(saleA);
+    await funds.dispute(saleA, "lost");
+    const [lost] = await funds.operatorHolds();
+    await funds.operatorRelease(lost!);
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+
+    for (const status of ["won", "under_review"]) await funds.dispute(saleA, status);
+    expect(await funds.settledHolds()).toEqual([`${disputeHold}: held`]);
+    expect(await funds.due(muchLater)).toEqual([]);
+    const [reopened] = await funds.operatorHolds();
+    expect(reopened).toMatchObject({ support_request_id: lost!.support_request_id, releasable: false });
+    expect(await funds.operatorRelease(lost!)).toEqual({ outcome: "refused", reason: "stale" });
+    expect(await funds.operatorRelease(reopened!)).toEqual({ outcome: "refused", reason: "in-progress" });
+
+    await funds.dispute(saleA, "lost");
+    expect(await funds.due(muchLater)).toEqual([]);
+    const [lostAgain] = await funds.operatorHolds();
+    expect(await funds.operatorRelease(lostAgain!)).toMatchObject({ outcome: "released" });
+    expect(await funds.settledHolds()).toEqual([released(disputeHold)]);
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+  });
+
+  it("does not let a release made before Settlement read a change outlive that change", async () => {
+    const funds = sellerFunds("their workers");
+    const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {});
+    const holds = buildSettlementSupportHoldProjectionHandlers(services.db)["payments.payment-disputed"]!;
+    const releases = buildSettlementSupportHoldReleaseProjectionHandlers(services.db);
+    await funds.sell(saleA);
+    await funds.deliverOrder("ord_a");
+    await funds.dispute(saleA, "lost");
+    await funds.dispute(saleA, "under_review");
+    const stream = await createPostgresEventStore({ pool: pools.payments }).readStream({
+      streamId: "payments.payment-pay_a",
+    });
+    const [lost, reopened] = stream.slice(-2).map(toTransportEvent);
+    await holds(lost!);
+    const [seen] = await funds.operatorHolds();
+    expect(await funds.operatorRelease(seen!)).toMatchObject({ outcome: "released" });
+    const recorded = await funds.settlementStore.readStream({
+      streamId: `settlement.support-hold-operator-release-${seen!.support_request_id}`,
+    });
+    for (const event of recorded.map(toTransportEvent)) await releases[event.type]!(event);
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+    await holds(reopened!);
+    expect(await funds.due(muchLater)).toEqual([]);
+  });
+
+  it("ends only the hold an operator names", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.deliverOrder("ord_a");
+    await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA);
+    await funds.askSupport("sup_a", saleA);
+    const seen = await funds.operatorHolds();
+    expect(seen.map((hold) => [hold.flow_type, hold.releasable]).sort()).toEqual([
+      [supportHold, false],
+      [disputeHold, false],
+      [warningHold, true],
+    ]);
+    for (const hold of seen)
+      expect((await funds.operatorRelease(hold)).outcome).toBe(hold.releasable ? "released" : "refused");
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`, `${disputeHold}: held`, released(warningHold)]);
+    expect(await funds.due(muchLater)).toEqual([]);
+  });
+
+  it("refuses an operator's release without a reason, of an ended hold, or by a party to the sale", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    const [seen] = await funds.operatorHolds();
+    for (const reason of ["", "   ", "x".repeat(501)])
+      await expect(funds.operatorRelease(seen!, reason)).rejects.toThrow(/reason/);
+    for (const account of ["acc_seller", "acc_buyer"])
+      expect(await funds.operatorRelease(seen!, "checked", account)).toEqual({
+        outcome: "refused",
+        reason: "own-sale",
+      });
+    expect(await funds.operatorRelease({ support_request_id: "sup_none", hold_version: 1 })).toEqual({
+      outcome: "refused",
+      reason: "not-found",
+    });
+    await funds.dispute(saleA, "won");
+    expect(await funds.operatorRelease(seen!)).toEqual({ outcome: "refused", reason: "not-held" });
+    expect(await funds.settledHolds()).toEqual([`${warningHold}: stripe-dispute-won`]);
   });
 
   it("keeps placing holds under a worker of the previous release, and loses and frees none", async () => {

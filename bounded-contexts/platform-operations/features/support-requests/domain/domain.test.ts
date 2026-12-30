@@ -8,6 +8,7 @@ import {
   type SupportRequestState,
 } from "./domain";
 import { ITEM_PROBLEM_OPEN_WINDOW_DAYS } from "./flow-catalog";
+import { normalizeRemedyAuthorization } from "./remedy";
 
 function fold(events: readonly SupportRequestEvent[]): SupportRequestState {
   return events.reduce(evolveSupportRequest, initialSupportRequestState);
@@ -1642,7 +1643,7 @@ describe("support request domain", () => {
     });
 
     it.each(["reservation-pending", "approval-pending", "approved", "authorized"])(
-      "leaves a return whose platform remedy is %s to the remedy, and to support",
+      "leaves the refund of a return whose platform remedy is %s to the remedy, also when support asks for it",
       (status) => {
         const withRemedy = (state: SupportRequestState): SupportRequestState => ({
           ...state,
@@ -1665,11 +1666,167 @@ describe("support request domain", () => {
         expect(() =>
           decideSupportRequest(inspecting, { type: "ReleaseReturnRefund", releasedAt, releasedByRole: null }),
         ).toThrow("The refund of this case goes with its platform remedy.");
-        expect(
+        expect(() =>
           decideSupportRequest(inspecting, { type: "ReleaseReturnRefund", releasedAt, releasedByRole: "support" }),
-        ).toHaveLength(1);
+        ).toThrow("The refund of this case goes with its platform remedy.");
       },
     );
+
+    describe("a case with both a return refund and a platform remedy", () => {
+      const releasedAt = "2026-05-25T00:00:00.000Z";
+      const reservationExpiresAt = "2026-05-22T00:00:00.000Z";
+      const account = "acc_support" as never;
+      const reviewed = {
+        reasonCode: "reviewed",
+        rationale: "Reviewed.",
+        evidenceReferences: ["evidence-1"],
+        requestedByAccountId: account,
+        approvedByAccountId: account,
+        requestedAt: "2026-05-21T00:00:00.000Z",
+        approvedAt: "2026-05-21T00:00:00.000Z",
+        idempotencyKey: "review-1",
+      };
+      const correct = {
+        type: "RequestSupportRemedyCorrection",
+        permissionUsed: "support.remedies.correct",
+        ...reviewed,
+      } as const;
+      const approve = {
+        type: "ApproveSupportRemedy",
+        permissionUsed: "support.remedies.approve",
+        ...reviewed,
+      } as const;
+      const propose = (expiresAt: string | null) =>
+        ({
+          type: "ProposeSupportRemedy",
+          terms: normalizeRemedyAuthorization("sup_1" as never, {
+            type: "AuthorizeSupportRemedy",
+            remedyId: "rmd_1" as never,
+            coverageId: null,
+            remedy: { kind: "full-refund", amount: "24.00", currencyCode: "usd" },
+            allocation: {
+              sellerFundedAmount: "24.00",
+              platformFundedAmount: "0.00",
+              currencyCode: "usd",
+              fundingKind: "seller-funded",
+            },
+            returnDirective: "return-to-seller",
+            refundTrigger: "facility-intake",
+            policyVersion: "coverage-2026-07",
+            reasonCode: "seller-fault",
+            idempotencyKey: "authorize-1",
+            authorizedAt: "2026-05-20T12:00:00.000Z",
+          }),
+          proposedByAccountId: account,
+          permissionUsed: "support.remedies.propose",
+          rationale: "The seller pays.",
+          evidenceReferences: ["evidence-1"],
+          reservationExpiresAt: expiresAt,
+          requiredApprovalCount: 1,
+          requiresElevatedApproval: false,
+          returnOverrideUsed: false,
+          returnExceptionReasonCode: null,
+        }) as const;
+      const release = (releasedByRole: "support" | null, at = releasedAt) =>
+        ({ type: "ReleaseReturnRefund", releasedAt: at, releasedByRole }) as const;
+      const delivery = {
+        type: "RecordReturnDelivery",
+        deliveredAt: "2026-05-20T00:00:00.000Z",
+        recordedByRole: "support",
+      } as const;
+      function after(...commands: readonly Parameters<typeof decideSupportRequest>[1][]) {
+        const resolved = fold(resolveReturnForRefund());
+        const start = {
+          ...resolved,
+          supportRequestId: "sup_1" as never,
+          resolution: { ...resolved.resolution!, refundAmount: "24.00" },
+        };
+        return commands.reduce(
+          (state: SupportRequestState, command) =>
+            decideSupportRequest(state, command).reduce(evolveSupportRequest, state),
+          start,
+        );
+      }
+
+      it("releases the return refund once the proposal can no longer be approved", () => {
+        const corrected = after(propose(null), correct, delivery);
+        expect(() => decideSupportRequest(corrected, { ...approve, idempotencyKey: "approve-1" })).toThrow();
+        expect(decideSupportRequest(corrected, release(null))).toHaveLength(1);
+        expect(decideSupportRequest(corrected, release("support"))).toHaveLength(1);
+
+        const expiring = after(propose(reservationExpiresAt), delivery);
+        expect(() => decideSupportRequest(expiring, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(
+          "The refund of this case goes with its platform remedy.",
+        );
+        expect(() => decideSupportRequest(expiring, { ...approve, approvedAt: reservationExpiresAt })).toThrow(
+          "expired before approval",
+        );
+        expect(decideSupportRequest(expiring, release("support", reservationExpiresAt))).toHaveLength(1);
+      });
+
+      it("keeps the refund with an approved remedy after its reservation's time, and frees it when approvals are missing", () => {
+        const waits = "The refund of this case goes with its platform remedy.";
+        // The last approval starts the remedy in the same step.
+        const approved = after(propose(reservationExpiresAt), approve, delivery);
+        expect(approved.remedyApproval?.status).toBe("authorized");
+        expect(approved.remedy).not.toBeNull();
+        expect(() => decideSupportRequest(approved, release("support"))).toThrow(waits);
+
+        const reviewer = { ...approve, approvedByAccountId: "acc_reviewer" as never };
+        const half = after({ ...propose(reservationExpiresAt), requiredApprovalCount: 2 }, reviewer, delivery);
+        expect(half.remedyApproval).toMatchObject({ status: "approval-pending", approvals: [{}] });
+        expect(() => decideSupportRequest(half, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(waits);
+        expect(decideSupportRequest(half, release("support", reservationExpiresAt))).toHaveLength(1);
+
+        // Never stored. If it were, nothing could pay the remedy any more, and the staff page offers the release.
+        const stuck = { ...half, remedyApproval: { ...half.remedyApproval!, status: "approved" as const } };
+        expect(() => decideSupportRequest(stuck, release("support", "2026-05-21T23:59:59.999Z"))).toThrow(waits);
+        expect(decideSupportRequest(stuck, release("support", reservationExpiresAt))).toHaveLength(1);
+      });
+
+      it("starts no remedy once the return refund was released", () => {
+        const released = after(delivery, release("support"));
+        expect(() => decideSupportRequest(released, propose(null))).toThrow(
+          "The return refund of this case was already released.",
+        );
+        // A proposal from before the release, as a case recorded before this rule can have.
+        const proposed = {
+          ...after(propose(null), delivery),
+          returnRefundGateStatus: "return-refund-released" as const,
+        };
+        expect(() => decideSupportRequest(proposed, approve)).toThrow(
+          "The return refund of this case was already released.",
+        );
+        expect(decideSupportRequest(proposed, propose(null))).toEqual([]);
+      });
+
+      it.each(["full-refund", "partial-refund"] as const)(
+        "starts no remedy on a %s, which is refunded with the decision",
+        (resolutionType) => {
+          const waiting = after();
+          const decided = {
+            ...waiting,
+            returnRefundGateStatus: null,
+            resolution: { ...waiting.resolution!, resolutionType },
+          };
+          const refused =
+            "This case's refund was already sent with the decision, so it can't be paid again through a remedy.";
+          expect(() => decideSupportRequest(decided, propose(null))).toThrow(refused);
+          // A proposal from before this rule can still be corrected, but not approved.
+          const proposed = { ...decided, remedyApproval: after(propose(null)).remedyApproval };
+          expect(() => decideSupportRequest(proposed, approve)).toThrow(refused);
+          expect(decideSupportRequest(proposed, propose(null))).toEqual([]);
+          expect(decideSupportRequest(proposed, correct)).toHaveLength(1);
+        },
+      );
+
+      it("does not move the remedy forward when support records the delivery by hand", () => {
+        const authorized = after(propose(null), approve);
+        const recorded = after(propose(null), approve, delivery);
+        expect(recorded.remedy).toEqual(authorized.remedy);
+        expect(recorded.returnRefundReleaseDueAt).toBe("2026-05-25T00:00:00.000Z");
+      });
+    });
 
     it("starts the window of a return whose platform remedy was turned down", () => {
       const state = { ...fold(resolveReturnForRefund()), remedyApproval: { status: "reservation-rejected" } as never };
@@ -1795,6 +1952,29 @@ describe("support request domain", () => {
       expect(fold([...events, ...delivered, ...disputed, ...released]).returnRefundGateStatus).toBe(
         "return-refund-released",
       );
+    });
+
+    it.each([
+      ["full", null, "return-refund-released"],
+      ["part", "7.50", "return-refund-released"],
+      ["none", null, "return-refund-declined"],
+    ] as const)("reads support's decision on a disputed return: %s", (outcome, refundAmount, gate) => {
+      const events = resolveReturnForRefund();
+      const decided = {
+        type: "support.support-request.return-decided",
+        data: {
+          supportRequestId: "sup_1" as never,
+          orderId: "ord_1" as never,
+          outcome,
+          refundAmount,
+          reason: "The photos show a new crease.",
+          decidedAt: "2026-05-23T00:00:00.000Z",
+          decidedByAccountId: "acc_support" as never,
+        },
+      } as const;
+      const state = fold([...events, decided]);
+      expect(state).toEqual({ ...fold(events), returnRefundGateStatus: gate });
+      expect(fold([...events, decided, decided])).toEqual(state);
     });
 
     it("lets support release early from awaiting-return-inspection without waiting for the deadline", () => {

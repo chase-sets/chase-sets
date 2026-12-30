@@ -405,7 +405,7 @@ async fn decided(
     let source = match step {
         Step::Preview(source) => {
             let authority = consent::authority(db).await?;
-            let version = authority.published().ok_or_else(|| conflict(UNAPPROVED))?;
+            let version = consent::published(&authority).ok_or_else(|| conflict(UNAPPROVED))?;
             let source = usable(db, buyer, source).await?;
             let of = json!([
                 stream(buyer),
@@ -442,7 +442,7 @@ async fn decided(
             if shown.is_some_and(is_other) {
                 return Err(stale());
             }
-            version = Some(authority.published().ok_or_else(|| conflict(UNAPPROVED))?);
+            version = Some(consent::published(&authority).ok_or_else(|| conflict(UNAPPROVED))?);
             let shown = shown.filter(|shown| shown["previewId"] == **preview);
             let shown = &shown.ok_or_else(stale)?["source"];
             let source = usable(db, buyer, shown).await?;

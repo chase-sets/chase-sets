@@ -37,6 +37,21 @@ impl Wallet {
         self.added.lot(funding).is_some()
     }
 
+    /// Whether it is credited here with these cents.
+    pub fn shows_funding(&self, funding: &str, requested: i64) -> bool {
+        let lot = self.added.lot(funding);
+        lot.is_some_and(|lot| lot.requested == requested)
+    }
+
+    /// Whether this lost dispute is recorded, with these figures.
+    pub fn shows_lost(&self, lost: &Lost<'_>) -> bool {
+        let mut recorded = self.added.disputes.iter();
+        let own = recorded.find(|own| own.id == lost.id);
+        own.is_some_and(|own| {
+            (own.funding.as_str(), own.cents, own.fee) == (lost.funding, lost.cents, lost.fee)
+        })
+    }
+
     /// Credits a funding as a lot of its own, once. A throw when it is credited
     /// already with another amount.
     pub fn credit_funding(
@@ -72,10 +87,8 @@ impl Wallet {
     /// its lot. A throw when it is recorded already with other figures.
     pub fn lose_dispute(&self, lost: &Lost<'_>, at: Option<&Value>) -> Result<Vec<Event>, Stop> {
         let account = self.dollars()?;
-        let mut recorded = self.added.disputes.iter();
-        if let Some(own) = recorded.find(|own| own.id == lost.id) {
-            let own = (own.funding.as_str(), own.cents, own.fee);
-            return if own == (lost.funding, lost.cents, lost.fee) {
+        if self.added.disputes.iter().any(|own| own.id == lost.id) {
+            return if self.shows_lost(lost) {
                 self.settled(Vec::new())
             } else {
                 Err(Stop::Poison)

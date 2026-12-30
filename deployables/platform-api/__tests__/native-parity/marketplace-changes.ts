@@ -255,6 +255,7 @@ const follows = {
   ],
   inventory: [
     ["marketplace-inventory-supply-projection", 1],
+    ["marketplace-channel-sale-quantity-reaction", 1],
     ["marketplace-listing-quantity-reaction", 1],
     ["marketplace-listing-stock-reaction", 1],
   ],

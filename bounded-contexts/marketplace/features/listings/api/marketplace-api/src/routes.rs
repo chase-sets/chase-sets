@@ -422,6 +422,7 @@ pub static CONTEXT: Context = Context {
             "marketplace-listing-stock-reaction": "inventory" "v1", "marketplace" "v1";
             "marketplace-seller-metrics-shipment-source-projection": "fulfillment" "v1";
             "marketplace-seller-metrics-support-source-projection": "platform-operations" "v2";
+            "marketplace-channel-sale-quantity-reaction": "inventory" "v1";
             "marketplace.buyer-payment-instrument-projection": "payments" "v1";
             "marketplace.offer-payment-authorization-projection": "marketplace" "v1";
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
@@ -695,7 +696,7 @@ impl Routes {
     async fn decide(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
         let maker = policies::Maker::new(caller, call.trace.clone(), call.commits.clone());
-        let (db, maker, id) = (&self.db, &maker.named(NAME), call.params.get("id"));
+        let (db, maker, id) = (&self.db, &maker, call.params.get("id"));
         match rule.path {
             GATE => gate::change(db, maker, None, call.body).await,
             GATE_ONE => gate::change(db, maker, Some(id), call.body).await,
@@ -986,6 +987,8 @@ mod tests {
             role_key: role.into(),
             session_id: session.map(str::to_owned),
             withheld: Vec::new(),
+            grant_id: None,
+            signed_in_at: None,
         }
     }
 

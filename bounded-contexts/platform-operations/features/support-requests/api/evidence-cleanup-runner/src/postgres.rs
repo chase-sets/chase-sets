@@ -18,6 +18,7 @@ use chase_sets_support_cleanup_locator_runner::operation::{
     CLEANUP_CLAIMED, CLEANUP_FAILED, CLEANUP_REQUIRED, DELETED_UNREFERENCED, Manifest, Operation,
     Owner,
 };
+use chase_sets_support_request_page_runner::postgres::place::{self, Next, Page, Place};
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, sync::OnceLock, time::Duration};
 
@@ -45,15 +46,16 @@ pub(crate) const STARTING: Duration = Duration::from_secs(15);
 /// How often a transaction that must succeed is tried.
 const TRIES: usize = 3;
 
-/// `listSupportEvidenceCleanupCandidates`, those first that nobody has touched for the longest:
-/// one that keeps failing must not take up the time of every pass.
-pub(crate) const LISTED: &str = "SELECT support_request_id, operation_id FROM (
-     SELECT operation_stream_id, support_request_id, operation_id, last_activity_at
+/// The name the job's place in its list is kept under.
+pub(crate) const SWEEP: &str = "evidence-cleanup";
+/// `listSupportEvidenceCleanupCandidates`
+pub(crate) const LISTED: &str = "SELECT operation_stream_id, support_request_id, operation_id,
+            eligible_at::text AS sweep_at, operation_stream_id AS sweep_id
        FROM support_evidence_cleanup_locators
       WHERE state IN ('open', 'cleanup-pending') AND eligible_at <= $1::text::timestamptz
+        AND ($3::text::timestamptz IS NULL OR (eligible_at, operation_stream_id) > ($3::text::timestamptz, $4::text))
       ORDER BY eligible_at, operation_stream_id
-      LIMIT $2) AS listed
-      ORDER BY last_activity_at, operation_stream_id";
+      LIMIT $2";
 /// Whose events a stream holds: one row when they are all one account's.
 const RECORDED_FOR: &str = "SELECT DISTINCT tenant_id, for_account_id FROM event_store_events
       WHERE stream_id = $1 LIMIT 2";
@@ -103,6 +105,7 @@ struct Cleanup<'a> {
 }
 
 struct Listed {
+    place: Place,
     request: String,
     operation: String,
 }
@@ -168,10 +171,12 @@ impl Cleanup<'_> {
                         list(handler, &now).await
                     })
                     .await?;
-                for listed in &listed {
+                let mut served = 0;
+                for listed in &listed.rows {
                     if steps.elapsed() >= STARTING {
                         break;
                     }
+                    served += 1;
                     match self.clean(steps, listed, receipts, &now).await {
                         Ok(deleted) => {
                             ran += 1;
@@ -186,7 +191,15 @@ impl Cleanup<'_> {
                         Err(Fault::Ends(error)) => return Err(error),
                     }
                 }
-                listed.len() as u64
+                let next = listed.next(served, MOST, |listed| &listed.place);
+                if next != Next::Same {
+                    steps
+                        .on(CONTEXT, async |handler: &mut Handler<'_>| {
+                            place::go_on(handler, SWEEP, &next, &now).await
+                        })
+                        .await?;
+                }
+                listed.rows.len() as u64
             }
         };
         Ok(Done {
@@ -371,23 +384,30 @@ pub(crate) const NOT_RECORDED: &str = "not-recorded";
 pub(crate) const REFUSED: &str = "record-refused";
 pub(crate) const UNAVAILABLE: &str = "record-unavailable";
 
-async fn list(handler: &Handler<'_>, now: &str) -> Result<Vec<Listed>, Error> {
+async fn list(handler: &Handler<'_>, now: &str) -> Result<Page<Listed>, Error> {
     let listed = handler.prepare(LISTED).await?;
-    let rows = handler.query(&listed, &[&now, &MOST]).await?;
-    rows.iter()
-        .map(|row| {
-            Ok(Listed {
-                request: stored(row.try_get(0))?,
-                operation: stored(row.try_get(1))?,
+    place::page(handler, SWEEP, async |after: Option<&Place>| {
+        let (at, id) = after.map(|place| (&*place.at, &*place.id)).unzip();
+        let rows = handler.query(&listed, &[&now, &MOST, &at, &id]).await?;
+        rows.iter()
+            .map(|row| {
+                Ok(Listed {
+                    place: Place::of(row)?,
+                    request: stored(row.try_get(1))?,
+                    operation: stored(row.try_get(2))?,
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
+    .await
 }
 
 /// Reads a listed operation and, if it is due only because nobody has touched it for a day,
 /// records that it is abandoned.
 async fn load(handler: &mut Handler<'_>, listed: &Listed, now: &str) -> Found {
-    let Listed { request, operation } = listed;
+    let Listed {
+        request, operation, ..
+    } = listed;
     let stream = format!("support.attachment-operation-{request}-{operation}");
     let Some(history) = history(handler, &stream).await? else {
         return unreadable(OPERATION);

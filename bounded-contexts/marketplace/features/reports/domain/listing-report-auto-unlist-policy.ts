@@ -2,13 +2,13 @@ import { definePolicy, type PolicyDefinition } from "@chase-sets/platform-policy
 import type { JsonValue } from "@chase-sets/primitives/json";
 
 /**
- * The Listing Report Auto-Unlist Policy: how many distinct reporters, inside
+ * The Listing Report Auto-Unlist Policy: how many distinct signed-in accounts, inside
  * how many days, automatically unlist an active Listing. Marketplace owns the
  * rule and is its only consumer (`../api/runtime.ts`); Trust and Safety revise
  * it through the Policy Console.
  */
 export type MarketplaceListingReportAutoUnlistPolicyValue = Readonly<{
-  /** Distinct reporters inside the window that unlist an active Listing. */
+  /** Distinct reporting accounts inside the window that unlist an active Listing. Visitors never count. */
   distinctReporterThreshold: number;
   /** Days before the evaluated Report inside which Listing Reports are counted. */
   windowDays: number;
@@ -19,7 +19,7 @@ const defaultListingReportAutoUnlistPolicyValue: MarketplaceListingReportAutoUnl
   windowDays: 7,
 };
 
-// A threshold of 1 would let a single visitor unlist any Listing.
+// A threshold of 1 would let a single account unlist any Listing.
 const MIN_DISTINCT_REPORTER_THRESHOLD = 2;
 const MAX_DISTINCT_REPORTER_THRESHOLD = 100;
 const MIN_WINDOW_DAYS = 1;

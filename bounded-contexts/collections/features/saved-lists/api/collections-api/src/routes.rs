@@ -14,7 +14,7 @@ use chase_sets_api_mounts::{
     Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit, Limiter,
     Limits, Mount, Projection, Refusals, Rule, Subscription, Waits, coerce,
 };
-use chase_sets_event_store::{self as store, now};
+use chase_sets_event_store::{self as store, now, room::changes_only_databases};
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -248,7 +248,9 @@ impl Routes {
             ("GET", LISTS) => {
                 Ok(reads::page(&mut lists.session().await?, account, &call.query).await?)
             }
-            ("GET", LIST) => Ok(reads::detail(&mut lists.session().await?, list, account).await?),
+            ("GET", LIST) => {
+                Ok(reads::detail(&mut lists.session().await?, list, account, &call.query).await?)
+            }
             ("GET", VALUATION) => self.value(list, account).await,
             ("GET", RECENT) => {
                 let items = reads::recent(&mut lists.session().await?, account).await?;
@@ -257,6 +259,7 @@ impl Routes {
             ("POST", ADDITIONS) => {
                 let body = sent(call.body).await?;
                 let wanted = Wanted::given(&body).ok_or_else(invalid)?;
+                changes_only_databases();
                 let (added, signals) = discovery.add(wanted, &context, &call.commits).await?;
                 for signal in signals {
                     self.analytics.record(signal);

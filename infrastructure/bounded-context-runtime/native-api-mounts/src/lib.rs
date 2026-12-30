@@ -4,11 +4,15 @@
 
 pub mod coerce;
 mod commits;
+pub mod csv;
+mod feed;
+mod file;
 mod freshness;
 mod handled;
 #[cfg(test)]
 mod incumbent_tests;
 pub mod instant;
+pub mod job_events;
 mod limits;
 pub mod money;
 mod page;
@@ -17,7 +21,10 @@ mod reaction;
 mod route_waits;
 pub mod rows;
 
+pub use bytes::Bytes;
 pub use commits::Commits;
+pub use feed::{Feed, Next, Readers, Steps};
+pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,
 };
@@ -27,9 +34,11 @@ pub use page::Page;
 pub use query::Query;
 pub use reaction::{Reaction, Reader};
 
-use bytes::Bytes;
 use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
-use chase_sets_projection_runner::js;
+use chase_sets_projection_runner::{
+    js,
+    time::{self, Parsed},
+};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
@@ -49,6 +58,22 @@ pub enum Access {
     Permission(&'static str),
     /// A signed-in caller whose current permissions include at least one of these.
     AnyOf(&'static [&'static str]),
+}
+
+impl Access {
+    /// Whether it lets this caller through.
+    pub fn is_for(&self, caller: Option<&Caller>) -> bool {
+        let needed = match self {
+            Self::Open | Self::Optional => return true,
+            Self::SignedIn => &[],
+            Self::Permission(permission) => std::slice::from_ref(permission),
+            Self::AnyOf(permissions) => *permissions,
+        };
+        caller.is_some_and(|caller| {
+            let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
+            !caller.account_id.is_empty() && may
+        })
+    }
 }
 
 /// What a caller who is turned away reads beside the code. It is not the same on every route.
@@ -202,27 +227,21 @@ impl Rule {
 
     /// Whether this caller may go on, and what is said if not.
     pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
-        let needed = match &self.access {
-            Access::Open | Access::Optional => return None,
-            Access::SignedIn => &[],
-            Access::Permission(permission) => std::slice::from_ref(permission),
-            Access::AnyOf(permissions) => *permissions,
-        };
-        let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
+        if self.access.is_for(caller) {
+            return None;
+        }
+        if caller.is_none_or(|caller| caller.account_id.is_empty()) {
             return Some(Answer::refused(
                 StatusCode::UNAUTHORIZED,
                 "authentication_required",
                 self.refusals.signed_out,
             ));
-        };
-        let may = needed.is_empty() || needed.iter().any(|permission| caller.may(permission));
-        (!may).then(|| {
-            Answer::refused(
-                StatusCode::FORBIDDEN,
-                "authorization_forbidden",
-                self.refusals.forbidden,
-            )
-        })
+        }
+        Some(Answer::refused(
+            StatusCode::FORBIDDEN,
+            "authorization_forbidden",
+            self.refusals.forbidden,
+        ))
     }
 }
 
@@ -254,12 +273,26 @@ pub struct Acting {
     pub session_id: Option<String>,
     /// What the role grants once the caller's primary email is verified.
     pub withheld: Vec<&'static str>,
+    /// The grant an agent acts under: `agentGrant.grantId`.
+    pub grant_id: Option<String>,
+    /// When that session began: `authenticatedAt`. A route that wants a recent sign-in refuses who has none.
+    pub signed_in_at: Option<String>,
 }
 
 impl Acting {
     /// Whether the caller is a platform administrator.
     pub fn is_platform_admin(&self) -> bool {
         self.role_key == PLATFORM_ADMIN && self.session_id.is_some()
+    }
+
+    /// `resolveRecentAuthenticationStatus`: whether the caller signed in no more than so many minutes before `now`,
+    /// in milliseconds. One whose sign-in has no time, or one that is still to come, did not.
+    pub fn signed_in_within(&self, minutes: f64, now: i64) -> bool {
+        let Some(Parsed::Ms(at)) = self.signed_in_at.as_deref().map(time::parse) else {
+            return false;
+        };
+        let most = minutes * 60_000.0;
+        minutes.is_finite() && minutes > 0.0 && (0.0..=most).contains(&((now - at) as f64))
     }
 }
 
@@ -269,6 +302,8 @@ pub enum Unread {
     TooLarge,
     /// The caller went away or sent something that is not a body.
     Broken,
+    /// The host holds as much as it can, or could never hold this body. None of it was read.
+    NoRoom,
 }
 
 type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
@@ -316,6 +351,7 @@ impl Body {
                 "invalid_request",
                 "The request body could not be read.",
             ),
+            Unread::NoRoom => Answer::busy(),
         })
     }
 }
@@ -377,12 +413,15 @@ fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(values.map(latin1).collect::<Vec<_>>().join(", "))
 }
 
-/// A JSON answer.
+/// A JSON answer, a file, or a stream.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     pub status: StatusCode,
     pub headers: Vec<(HeaderName, HeaderValue)>,
+    /// Null beside a file or a stream.
     pub body: Value,
+    file: Option<file::Attached>,
+    feed: Option<feed::Attached>,
     is_relayed: bool,
 }
 
@@ -392,6 +431,8 @@ impl Answer {
             status,
             headers: Vec::new(),
             body,
+            file: None,
+            feed: None,
             is_relayed: false,
         }
     }
@@ -409,6 +450,30 @@ impl Answer {
         self.is_relayed
     }
 
+    pub fn file(file: File) -> Self {
+        Self {
+            file: Some(file::Attached::new(file)),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The file, for whoever sends it. There is none for the next who asks.
+    pub fn take_file(&self) -> Option<File> {
+        self.file.as_ref()?.take()
+    }
+
+    pub fn feed(feed: Feed) -> Self {
+        Self {
+            feed: Some(feed::Attached::new(feed)),
+            ..Self::ok(Value::Null)
+        }
+    }
+
+    /// The stream, for whoever sends it. There is none for the next who asks.
+    pub fn take_feed(&self) -> Option<Feed> {
+        self.feed.as_ref()?.take()
+    }
+
     pub fn ok(body: Value) -> Self {
         Self::new(StatusCode::OK, body)
     }
@@ -424,6 +489,16 @@ impl Answer {
             error["message"] = message.into();
         }
         Self::new(status, json!({ "error": error }))
+    }
+
+    /// The host has no room, turn or connection for the request now, and did nothing of it.
+    pub fn busy() -> Self {
+        let told = Self::error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "The service is busy. Please try again.",
+        );
+        told.retry_after(5)
     }
 
     pub fn retry_after(mut self, seconds: i64) -> Self {
@@ -577,11 +652,43 @@ mod tests {
             role_key: role.into(),
             session_id: session.map(str::to_owned),
             withheld: Vec::new(),
+            grant_id: None,
+            signed_in_at: None,
         };
         assert!(acting(PLATFORM_ADMIN, Some("ses_1")).is_platform_admin());
         assert!(!acting(PLATFORM_ADMIN, None).is_platform_admin());
         for role in ["owner", "Platform-Admin", ""] {
             assert!(!acting(role, Some("ses_1")).is_platform_admin());
+        }
+    }
+
+    #[test]
+    fn a_sign_in_is_recent_up_to_the_last_minute() {
+        const NOW: i64 = 1_893_456_000_000;
+        let recent = |at: Option<&str>, minutes| {
+            let acting = Acting {
+                membership_id: "mbr_1".into(),
+                role_key: "owner".into(),
+                session_id: Some("ses_1".into()),
+                withheld: Vec::new(),
+                grant_id: None,
+                signed_in_at: at.map(str::to_owned),
+            };
+            acting.signed_in_within(minutes, NOW)
+        };
+        let now = Some("2030-01-01T00:00:00.000Z");
+        assert!(recent(now, 15.0));
+        assert!(recent(Some("2029-12-31T23:45:00.000Z"), 15.0));
+        for at in [
+            "2029-12-31T23:44:59.999Z",
+            "2030-01-01T00:00:00.001Z",
+            "soon",
+        ] {
+            assert!(!recent(Some(at), 15.0), "{at}");
+        }
+        assert!(!recent(None, 15.0));
+        for minutes in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!recent(now, minutes), "{minutes}");
         }
     }
 

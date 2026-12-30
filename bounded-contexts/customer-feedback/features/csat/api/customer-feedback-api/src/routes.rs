@@ -103,7 +103,6 @@ pub static CONTEXT: Context = Context {
                     "customer-feedback-csat-analytics-projection:customer-feedback:v1",
                 )],
             ),
-            projection("customer-feedback-csat-outcome-fact-projection", OUTCOMES),
             projection(
                 "customer-feedback-feedback-case-projection",
                 &[from(
@@ -145,46 +144,6 @@ pub static CONTEXT: Context = Context {
     settings: &[],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
-
-/// What an invitation can be about, from every context whose work ends in one.
-const OUTCOMES: &[Subscription] = &[
-    from(
-        "auth",
-        "customer-feedback-csat-outcome-fact-projection:auth:v1",
-    ),
-    from(
-        "identity",
-        "customer-feedback-csat-outcome-fact-projection:identity:v1",
-    ),
-    from(
-        "discovery",
-        "customer-feedback-csat-outcome-fact-projection:discovery:v1",
-    ),
-    from(
-        "fulfillment",
-        "customer-feedback-csat-outcome-fact-projection:fulfillment:v1",
-    ),
-    from(
-        "payments",
-        "customer-feedback-csat-outcome-fact-projection:payments:v1",
-    ),
-    from(
-        "settlement",
-        "customer-feedback-csat-outcome-fact-projection:settlement:v1",
-    ),
-    from(
-        "platform-operations",
-        "customer-feedback-csat-outcome-fact-projection:platform-operations:v1",
-    ),
-    from(
-        "marketplace",
-        "customer-feedback-csat-outcome-fact-projection:marketplace:v1",
-    ),
-    from(
-        "inventory",
-        "customer-feedback-csat-outcome-fact-projection:inventory:v1",
-    ),
-];
 
 struct Routes {
     db: Pool,

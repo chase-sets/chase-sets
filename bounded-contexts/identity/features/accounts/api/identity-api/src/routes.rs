@@ -436,6 +436,8 @@ mod tests {
             role_key: role.into(),
             session_id: Some("ses_1".into()),
             withheld: Vec::new(),
+            grant_id: None,
+            signed_in_at: None,
         })
     }
 

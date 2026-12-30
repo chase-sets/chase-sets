@@ -165,7 +165,6 @@ fn the_rules_are_the_incumbent_text() {
             ),
             pin(part(&domain, "export const evolveSupportRequest", "\n};\n")),
             pin(part(&runtime, sweep, "\n    listSupportOperationsQueue:")),
-            used(&runtime, &["fractionalPointIso"]),
             pin(part(
                 &runtime,
                 "  async function refundBasisFor(",
@@ -191,13 +190,12 @@ fn the_rules_are_the_incumbent_text() {
         [
             (7135, 16410351789887873106),
             (1148, 15548554362090589551),
-            (1362, 14156327567705551253),
+            (1454, 6620647242086226582),
             (476, 16107900242907260671),
             (270, 13632787796118450182),
             (4936, 11745171408308796739),
-            (9866, 12372315574525565356),
-            (12335, 4622079197874788146),
-            (199, 17167462370656586046),
+            (10013, 14449868434342839654),
+            (12762, 14814048764026720097),
             (562, 8914376557094744252),
             (1149, 891318701578848163),
             (824, 17118373385935244865),
@@ -281,7 +279,7 @@ fn affected_lines_cap_the_refund() {
     ] {
         assert_eq!(refund(refused).0, ESCALATED);
     }
-    // What throws a plain error ends the pass.
+    // What throws a plain error is no decision.
     for thrown in [
         json!([line("l1", "ten", "usd")]),
         json!([
@@ -482,8 +480,8 @@ fn a_silent_case_that_moved_on_is_escalated_or_left() {
         assert_eq!(decide(&[opened(json!({})), last], &step, NOW), Ok(None));
     }
     assert_eq!(decide(&[], &step, NOW), Ok(None));
-    // An unknown flow on the page ends the pass, and one in the stream alone is
-    // a refusal.
+    // An unknown flow on the page is an error, and one in the stream alone is a
+    // refusal.
     assert_eq!(
         decide(&[opened(json!({}))], &silent("other"), NOW),
         Err(Stop::Poison)
@@ -596,9 +594,15 @@ fn a_delivered_return_releases_its_refund_after_the_window() {
     history.push(delivered(DUE));
     history.push(fact(RETURN_DISPUTED, json!({})));
     assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
-    let released = fact(RETURN_RELEASED, json!({}));
-    let history = [opened(json!({})), delivered(DUE), released];
-    assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+    // Nor once it was released, or support decided on it.
+    for ended in [
+        fact(RETURN_RELEASED, json!({})),
+        fact(RETURN_DECIDED, json!({ "outcome": "none" })),
+        fact(RETURN_DECIDED, json!({ "outcome": "part" })),
+    ] {
+        let history = [opened(json!({})), delivered(DUE), ended];
+        assert_eq!(decide(&history, &Step::Release, NOW), Ok(None));
+    }
 }
 
 fn proposal(changes: Value) -> Fact {
@@ -759,7 +763,7 @@ fn a_return_s_refund_waits_while_a_remedy_is_proposed() {
 }
 
 #[test]
-fn a_proposal_the_domain_cannot_read_ends_the_pass() {
+fn a_proposal_the_domain_cannot_read_never_decides() {
     let bare = fact(
         REMEDY_PROPOSED,
         json!({ "workflow": { "status": "approved" } }),
@@ -787,12 +791,5 @@ fn a_page_time_is_read_as_the_worker_reads_it() {
     assert_eq!(hours(open, due), Ok(48));
     assert_eq!(hours(open, "2026-12-01 01:30:00+00"), Ok(2));
     assert_eq!(hours(open, "2026-12-01 01:29:59.999+00"), Ok(1));
-    let due = "2026-12-03 00:00:00+00";
-    assert_eq!(reached(open, due, 2, "2026-12-02T00:00:00.000Z"), Ok(true));
-    assert_eq!(reached(open, due, 2, "2026-12-01T23:59:59.999Z"), Ok(false));
-    assert_eq!(reached(open, due, 3, "2026-12-02T12:00:00.000Z"), Ok(true));
-    // Three quarters of 1 ms is no time at all.
-    let soon = "2026-12-01 00:00:00.001+00";
-    assert_eq!(reached(open, soon, 3, "2026-12-01T00:00:00.000Z"), Ok(true));
     assert_eq!(hours(open, "infinity"), Err(Stop::Time));
 }

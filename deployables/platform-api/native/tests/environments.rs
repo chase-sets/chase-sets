@@ -1,14 +1,16 @@
-//! What the chart gives this host in staging and in previews: every name in it is one the host knows, and a
-//! change that a context gains is answered there only once somebody decided so.
+//! What the chart gives this host in staging, in previews and in production: every name in it is one the host
+//! knows, and a change that a context gains is answered there only once somebody decided so.
 
-use chase_sets_api_mounts::Asked;
+use chase_sets_api_mounts::{Asked, Rule};
 use chase_sets_platform_api::{CONTEXTS, config::Config};
 use corten::http::{HeaderMap, HeaderName, HeaderValue, Method};
 
 const STAGING: &str = include_str!("../../../../infrastructure/helm/platform/values.staging.yaml");
 const PREVIEW: &str = include_str!("../../../../infrastructure/helm/platform/values.preview.yaml");
+const PRODUCTION: &str =
+    include_str!("../../../../infrastructure/helm/platform/values.production.yaml");
 
-/// The changes both make natively. Another one goes here, or to the previews' own while
+/// The changes staging and previews make natively. Another one goes here, or to the previews' own while
 /// `nativeApiStagingExcept` of `scripts/render-platform-helm-values.mjs` leaves it to the TypeScript API in
 /// staging, by its own name or by its context's.
 const CHANGES: &[&str] = &[
@@ -27,6 +29,13 @@ const CHANGES: &[&str] = &[
 
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
+    "DELETE /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/marketplace/account/payment-methods/{instrumentId}/default",
+    "POST /api/marketplace/account/product-alert-intents/{id}/claim",
+    "POST /api/marketplace/account/product-alerts",
+    "POST /api/marketplace/account/product-alerts/{id}/delete",
+    "POST /api/marketplace/account/product-alerts/{id}/pause",
+    "POST /api/marketplace/account/product-alerts/{id}/resume",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",
@@ -34,7 +43,84 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/admin/postage-policies/{id}/activate",
     "POST /api/marketplace/admin/postage-policies/{id}/clone",
     "POST /api/marketplace/admin/postage-policies/{id}/retire",
+    "POST /api/marketplace/google-shopping/diagnostics/refresh-jobs",
+    "POST /api/marketplace/google-shopping/maintenance/sync-jobs",
+    "POST /api/marketplace/google-shopping/sync-jobs",
+    "POST /api/marketplace/guest/product-alert-intents",
+    "POST /api/settlement/accounts/{accountId}/payout-review-hold",
+    "POST /api/settlement/clearance-policy",
+    "POST /api/settlement/payout-bounds-policy",
+    "POST /api/settlement/payouts/reconciliation/run",
+    "POST /api/settlement/wallet-adjustments",
+    "POST /api/settlement/wallet-adjustments/preview",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/approve",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reject",
+    "POST /api/settlement/wallet-adjustments/{adjustmentId}/reverse",
+    "POST /api/settlement/wallet/negative-balances/evaluate-collections",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/return",
+    "POST /api/settlement/wallet/prepaid/kept-facts/{eventId}/set-aside",
     "PUT /api/marketplace/admin/postage-policies/{id}",
+    "PUT /api/settlement/clearance-policy/{id}",
+    "PUT /api/settlement/payout-bounds-policy/{id}",
+];
+
+/// The reads production answers natively, by context. A context's next read reaches production with the
+/// release that has it, so it goes here, or into `nativeApiProductionExcept` of
+/// `scripts/render-platform-helm-values.mjs` until it was in staging for a while.
+const PRODUCTION_READS: &[(&str, &[&str])] = &[
+    (
+        "collections",
+        &[
+            "/api/collections/account/list-operations",
+            "/api/collections/account/list-operations/{id}",
+            "/api/collections/account/lists/recent",
+            "/api/collections/account/saved-list-intents/{id}",
+            "/api/collections/saved-lists",
+            "/api/collections/saved-lists/{listId}",
+            "/api/collections/saved-lists/{listId}/valuation",
+        ],
+    ),
+    (
+        "notifications",
+        &[
+            "/api/notifications/center",
+            "/api/notifications/center/unread-count",
+            "/api/notifications/preferences",
+        ],
+    ),
+    (
+        "settlement",
+        &[
+            "/api/settlement/account-status",
+            "/api/settlement/accounts/{accountId}/payout-review-hold",
+            "/api/settlement/clearance-policy",
+            "/api/settlement/clearance-policy/{id}",
+            "/api/settlement/payout-bounds-policy",
+            "/api/settlement/payout-bounds-policy/{id}",
+            "/api/settlement/payout-readiness",
+            "/api/settlement/payout-setup/progress",
+            "/api/settlement/payouts",
+            "/api/settlement/payouts/provider-idempotency",
+            "/api/settlement/payouts/quick-amounts",
+            "/api/settlement/payouts/reconciliation",
+            "/api/settlement/payouts/reconciliation/jobs/{jobId}",
+            "/api/settlement/payouts/reconciliation/runs",
+            "/api/settlement/payouts/{id}",
+            "/api/settlement/payouts/{id}/timeline",
+            "/api/settlement/wallet",
+            "/api/settlement/wallet-adjustments",
+            "/api/settlement/wallet-adjustments/accounts/{accountId}/adjustments",
+            "/api/settlement/wallet-adjustments/accounts/{accountId}/ledger",
+            "/api/settlement/wallet-adjustments/accounts/{accountId}/summary",
+            "/api/settlement/wallet-adjustments/reconciliation",
+            "/api/settlement/wallet-adjustments/{adjustmentId}",
+            "/api/settlement/wallet/adjustments/{reference}",
+            "/api/settlement/wallet/entries",
+            "/api/settlement/wallet/prepaid-funding-candidates",
+            "/api/settlement/wallet/prepaid-funding-candidates/{fundingId}",
+            "/api/settlement/wallet/prepaid/accounts/{accountId}",
+        ],
+    ),
 ];
 
 /// A setting as the chart writes it, or nothing.
@@ -48,8 +134,8 @@ fn setting(values: &str, name: &str) -> Option<String> {
     value
 }
 
-/// The routes that change something and that a host with these values answers.
-fn changes(values: &str) -> Vec<String> {
+/// The rules that a host with these values answers, by context.
+fn owned(values: &str) -> Vec<(&'static str, Vec<&'static Rule>)> {
     let var = |name: &str| match name {
         "PLATFORM_API_NATIVE_CONTEXTS" | "PLATFORM_API_NATIVE_EXCEPT" => setting(values, name),
         "PLATFORM_API_UPSTREAM" => Some("http://localhost:8081".into()),
@@ -66,8 +152,8 @@ fn changes(values: &str) -> Vec<String> {
     let config = Config::from(|name| var(name).or_else(|| settings(name)), CONTEXTS).unwrap();
     let contexts = config.ownership.contexts();
     assert_eq!(contexts.len(), named.split(',').count());
-    let mut changes = Vec::new();
-    for mount in contexts.iter().map(|context| context.mount) {
+    let rules = contexts.iter().map(|context| {
+        let mount = context.mount;
         let needed = mount.relayed.iter().filter_map(|one| match one.asked {
             Some(Asked::NoHeader(name)) => Some((
                 HeaderName::from_static(name),
@@ -76,17 +162,37 @@ fn changes(values: &str) -> Vec<String> {
             _ => None,
         });
         let headers: HeaderMap = needed.collect();
-        for rule in mount.rules.iter().filter(|rule| rule.method != Method::GET) {
-            let owned = config
-                .ownership
-                .route(&rule.method, rule.path, None, &headers);
-            if owned.is_some() {
-                changes.push(format!("{} {}", rule.method, rule.path));
-            }
-        }
-    }
+        let is_owned = |rule: &&Rule| {
+            let ownership = &config.ownership;
+            ownership
+                .route(&rule.method, rule.path, None, &headers)
+                .is_some()
+        };
+        (mount.name, mount.rules.iter().filter(is_owned).collect())
+    });
+    rules.collect()
+}
+
+/// The routes that change something and that a host with these values answers.
+fn changes(values: &str) -> Vec<String> {
+    let rules = owned(values).into_iter().flat_map(|(_, rules)| rules);
+    let changing = rules.filter(|rule| rule.method != Method::GET);
+    let mut changes: Vec<String> = changing
+        .map(|rule| format!("{} {}", rule.method, rule.path))
+        .collect();
     changes.sort();
     changes
+}
+
+/// The reads that a host with these values answers, by context.
+fn reads(values: &str) -> Vec<(&'static str, Vec<&'static str>)> {
+    let of = |(name, rules): (_, Vec<&'static Rule>)| {
+        let reading = rules.iter().filter(|rule| rule.method == Method::GET);
+        let mut paths: Vec<_> = reading.map(|rule| rule.path).collect();
+        paths.sort_unstable();
+        (name, paths)
+    };
+    owned(values).into_iter().map(of).collect()
 }
 
 #[test]
@@ -95,4 +201,18 @@ fn a_change_is_native_only_where_that_was_decided() {
     let mut in_previews = [CHANGES, IN_PREVIEWS].concat();
     in_previews.sort_unstable();
     assert_eq!(changes(PREVIEW), in_previews, "preview");
+}
+
+#[test]
+fn a_read_is_native_in_production_only_where_that_was_decided() {
+    let decided: Vec<_> = PRODUCTION_READS
+        .iter()
+        .map(|&(name, paths)| (name, paths.to_vec()))
+        .collect();
+    assert_eq!(reads(PRODUCTION), decided);
+}
+
+#[test]
+fn production_makes_no_change_natively() {
+    assert_eq!(changes(PRODUCTION), [""; 0]);
 }

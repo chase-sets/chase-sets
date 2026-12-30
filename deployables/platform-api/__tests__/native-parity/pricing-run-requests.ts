@@ -2,14 +2,15 @@ import type { JsonObject as Json } from "@chase-sets/primitives/json";
 import { atOnce, type Bench } from "./bench";
 import { id } from "./callers";
 import { callersTrace } from "./collections-additions";
-import type { Caught } from "./collections-failures";
+import { strike, type Caught } from "./collections-failures";
 import { sides, type Side } from "./databases";
 import { unread } from "./payments-reads";
 import { dryRuns } from "./pricing-dry-runs";
 import { health } from "./pricing-health";
 import { body, everyRule, policies, policy } from "./pricing-policies";
 import { words } from "./pricing-words";
-import { count, post, strike, type Woken } from "./pricing-writes";
+import { count, post } from "./pricing-writes";
+import type { Woken } from "./woken";
 
 const computeOf = (n: number) => `${health}/${id("rpp", n)}/compute`;
 const compareOf = (n: number) => `${health}/${id("rpp", n)}/compare`;
@@ -453,7 +454,7 @@ export async function failures(bench: Bench) {
     ["as the third of five goals is committed", post(bench, compareOf(20), { goals }), ofThird, true, 3, 5],
   ] as const) {
     const before = await counts(bench);
-    await strike(bench, name, ask, write, isStored);
+    await strike(bench, "pricing", name, ask, write, isStored);
     const after = await counts(bench);
     // All of a run is there, or nothing.
     const isWhole = after.every((count, n) => count - before[n]! === stored);
