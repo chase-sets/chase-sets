@@ -173,4 +173,9 @@ lanes use.
   events, an event no pass has time for, a locked row, a blocked stream's retry and a
   recovery. It ends the process in the middle of a page, and compares rows, ledger,
   quarantine and position with a clean TypeScript replay.
+- `../../platform-runtime/append-batch-native-runner-parity.db.test.ts` appends the same
+  batches (`examples/append_batch_runner_parity.rs`) as `event-store.ts` does, and compares
+  events, positions, heads and notifications. It checks that a batch with one refused part
+  leaves nothing, that the streams are locked in the order given with no append held up
+  meanwhile, and that both can write the same streams at once.
 - Each job and lane has a parity test of its own beside its crate.

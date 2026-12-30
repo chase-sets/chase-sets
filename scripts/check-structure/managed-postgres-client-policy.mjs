@@ -213,7 +213,7 @@ const nativeProof = {
 // projection. Each writer below must separately bind its handler and SQL.
 const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
-  manifest: "3095341ffc5953396a3e26c9852b99c495257880d0925a24f23cf75adf8340e3",
+  manifest: "a2d799be38a691c7373f41e8cdca6811bb541d725f64045c59f4a9805a013708",
   statements: {
     "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
     "src/lib.rs": "9175937a37ef8467a3e9aef8ea86af4b79077e246165d7ae5ca6a597fcfccf50",
@@ -315,12 +315,14 @@ const projectionRunner = {
     "examples/durable_job_lane_runner_parity.rs": "c45f11f2847f2d5fc0a20b1ec16f8307f5f681b31775753c08133f582d47b951",
     // Runs two groups into their time limit on the tables the parity test creates.
     "examples/pass_deadline_runner_parity.rs": "9ad1e41acfe5d9395726fc7fbb281878decbd815d82dcb9c860ac6486a357949",
+    // Appends the batches the parity test names to the event store it creates.
+    "examples/append_batch_runner_parity.rs": "d5b62a40867f1803734791a6fa44ba5b6523227e6c4028e11621d4d2a42edcd1",
     // Runs a group's member subscriptions under its one lease.
     "src/postgres/group.rs": "be5446dcb211a2e237e55feb09be8b2d2d8543e952d50d6b2150a4b1fdab5611",
     // Recovers and retries a group's member subscriptions under its one lease.
     "src/postgres/group_recovery.rs": "d024f871674ec97c9b348c84688ffe4626593b49b64c0af3ce6203fd2375eaf9",
     // A reaction's read of one target stream and its append to it.
-    "src/postgres/append.rs": "525812dc46a998d7f31c6c76d508da4d8f2664ca4d432a8ec1f637d3be9a3b3d",
+    "src/postgres/append.rs": "c03f839a12040dd2af9eb4992d2f58478343b1677c164cbce90842f981cee4d5",
     // A read-only session on each further database a runner reads or settles requests on.
     "src/postgres/contexts.rs": "4c5da68a750fb4414016a387ff74b1e6f1b6ac6a6b56d5c54cae05f64e597a41",
     // Reads and settles the reservation an append to a listing or to an item's categories must respect.
