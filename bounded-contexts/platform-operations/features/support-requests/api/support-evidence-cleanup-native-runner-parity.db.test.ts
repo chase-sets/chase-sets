@@ -58,6 +58,7 @@ const roles = contexts.map((context) => "evidence_cleanup_" + context);
 const MINUTE = 60_000;
 const SERVICE = "usr_support_evidence_cleanup";
 const LOCATORS = "support_evidence_cleanup_locators";
+const PLACES = "support_sweep_positions";
 
 function configuration() {
   const url = process.env.SUPPORT_EVIDENCE_CLEANUP_RUNNER_URL,
@@ -153,8 +154,9 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
     await bootstrapContextDatabase(platformOperations, target);
     await control.query(platformControlPlaneSchemaSql);
   }
-  // The job reads its list and appends to streams. It writes no projected row.
+  // The job reads its list, appends to streams and keeps its place. It writes no projected row.
   await native.target.query(`GRANT SELECT ON ${LOCATORS} TO evidence_cleanup_target;
+        GRANT SELECT,INSERT,UPDATE,DELETE ON ${PLACES} TO evidence_cleanup_target;
         GRANT SELECT,INSERT ON event_store_events TO evidence_cleanup_target;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO evidence_cleanup_target;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO evidence_cleanup_target`);
@@ -527,6 +529,7 @@ async function restOf({ target }: Side) {
       `SELECT to_jsonb(l)-'last_activity_at' AS row,l.last_activity_at=e.recorded_at AS active_with_event FROM ${LOCATORS} l
         LEFT JOIN event_store_events e ON e.stream_id=l.operation_stream_id AND e.stream_version=l.stream_version ORDER BY l.operation_stream_id`,
     ),
+    places: await all(target, `SELECT sweep_name,after_at::text AS after_at,after_id FROM ${PLACES}`),
   };
 }
 
@@ -705,7 +708,7 @@ it.skipIf(!config)(
       };
       /** What there is to be looked at, in place of what was. */
       const wait = async (cases: Record<string, Case>) => {
-        await change("DELETE FROM " + LOCATORS);
+        for (const table of [LOCATORS, PLACES]) await change("DELETE FROM " + table);
         await change("DELETE FROM event_store_streams WHERE stream_id<>$1", [RECEIPTS_STREAM]);
         storage.clear();
         waiting = {};
@@ -1226,6 +1229,8 @@ it.skipIf(!config)(
         await wait({ g_outcome: due(), g_not_begun: due() });
         await refusing(outcome, () => alone("g-outcome-first", () => probe()));
         await alone("g-outcome-rest", () => probe());
+        // Then the list is at its end, and the first one comes up again.
+        await alone("g-outcome-last", () => probe());
         // What is missing from a history may be what names the files.
         const gap = "DELETE FROM event_store_events WHERE stream_id=$1 AND stream_version=2";
         await wait({ g_gap: due() });
@@ -1322,6 +1327,14 @@ it.skipIf(!config)(
         await both("i-fifty");
         await project();
         await both("i-rest");
+        // So many that stay do not keep the one behind them from its turn, and then come up again.
+        await wait({
+          ...each(numbered("i_kept_", 50), () => due({ evidence: (references) => [submitted(references)] })),
+          i_behind: { then: (manifest) => [...complete(manifest, 9 * MINUTE), asked()] },
+        });
+        await both("i-kept");
+        await both("i-behind");
+        await both("i-front");
         console.info("i: batches");
 
         // Either ends what the other began, and one of them runs in each interval.
@@ -1403,7 +1416,8 @@ const RECEIPTS: string[] = [
   "g-outcome=ran 1 0 0 | not-recorded: g_outcome | failed, examined 1, errored 1, at g_outcome | 1 cleanup-claimed | 0 left after 1+2",
   "g-outcome-after=ran 1 1 1 | processed 1, examined 1, claimed 1, deleted 1 | 1 deleted-unreferenced | 0 left after 1+2",
   "g-outcome-first=ran 2 0 0 | not-recorded: g_outcome | 1 cleanup-claimed, 1 cleanup-required | 2 left after 1+2",
-  "g-outcome-rest=ran 2 2 2 | 2 deleted-unreferenced | 0 left after 2+4",
+  "g-outcome-rest=ran 1 1 1 | 1 cleanup-claimed, 1 deleted-unreferenced | 0 left after 1+2",
+  "g-outcome-last=ran 2 2 1 | 2 deleted-unreferenced | 0 left after 1+2",
   "g-gap=ran 1 0 0 | operation-unreadable: g_gap | failed, examined 1, errored 1, at g_gap | 1 cleanup-required | 2 left after 0+0",
   "g-case-gap=ran 1 0 0 | case-unreadable: g_case_gap | failed, examined 1, errored 1, at g_case_gap | 1 cleanup-required | 2 left after 0+0",
   "h-killed=killed | 1 cleanup-claimed | 0 left after 1+0",
@@ -1415,6 +1429,9 @@ const RECEIPTS: string[] = [
   "h-in-time=ran 2 2 0 | 1 deleted-unreferenced, 1 referenced | 2 left after 0+0",
   "i-fifty=ran 50 50 50 | processed 50, examined 50, claimed 50, deleted 50 | 1 cleanup-required, 50 deleted-unreferenced | 1 left after 50+50",
   "i-rest=ran 1 1 1 | processed 1, examined 1, claimed 1, deleted 1 | 51 deleted-unreferenced | 0 left after 1+1",
+  "i-kept=ran 50 50 0 | processed 0, examined 50, referenced 50 | 51 cleanup-required | 102 left after 0+0",
+  "i-behind=ran 1 1 1 | processed 1, examined 1, claimed 1, deleted 1 | 50 cleanup-required, 1 deleted-unreferenced | 100 left after 1+2",
+  "i-front=ran 50 50 0 | processed 0, examined 50, referenced 50 | 50 cleanup-required, 1 deleted-unreferenced | 100 left after 0+0",
   "j-native-began=ran 1 0 0 | delete-provider-error: j_native_began | 1 cleanup-failed | 2 left after 3+0",
   "j-incumbent-waits=processed 0",
   "j-incumbent-ended=processed 1, examined 1, claimed 1, deleted 1 | 1 deleted-unreferenced | 0 left after 1+2",
@@ -1422,5 +1439,5 @@ const RECEIPTS: string[] = [
   "j-native-waits=not due",
   "j-native-ended=ran 1 1 1 | 1 deleted-unreferenced | 0 left after 1+2",
   "k-silent=ran 4 0 0 | delete-deadline-exceeded: k_1 k_2 | 2 cleanup-failed, 2 cleanup-required | 8 left after 4+0",
-  "k-silent-again=ran 4 0 0 | delete-deadline-exceeded: k_3 k_4 | 4 cleanup-failed | 8 left after 4+0",
+  "k-silent-again=ran 2 0 0 | delete-deadline-exceeded: k_3 k_4 | 4 cleanup-failed | 8 left after 4+0",
 ];

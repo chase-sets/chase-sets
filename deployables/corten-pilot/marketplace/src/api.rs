@@ -1963,10 +1963,17 @@ pub trait Marketplace {
     async fn standard_terms(&self, price: &str) -> Result<StandardTerms, ApiError>;
     /// Report a listing (`POST /listings/{id}/report`): as the account signed in, else as the
     /// visitor `anonymous` (`anon_..`, marketplace's report cookie). A second report from the
-    /// same reporter is a 409 `report_already_submitted`; too many in ten minutes a 429. The
+    /// same reporter is a 409 `report_already_submitted`; too many in ten minutes, counted by the
+    /// visitor's address, a 429. The
     /// report's `attemptId` makes it one report however often it is sent (a 409
     /// `attempt_conflict` for the same attempt with other words).
-    async fn report_listing(&self, listing: &str, anonymous: &str, report: &ListingReport<'_>) -> Result<(), ApiError>;
+    async fn report_listing(
+        &self,
+        listing: &str,
+        anonymous: &str,
+        report: &ListingReport<'_>,
+        client: Option<corten::ClientIp>,
+    ) -> Result<(), ApiError>;
     /// Report a review (`POST /reviews/{id}/report`), as the account signed in only: a visitor is
     /// a 401. A second report from the same account is a 409 `report_already_submitted`. Its
     /// `attemptId` makes it one report, as a listing's.
@@ -1996,12 +2003,18 @@ impl Marketplace for Caller<'_> {
         Ok(self.write(req).await?.0)
     }
 
-    async fn report_listing(&self, listing: &str, anonymous: &str, report: &ListingReport<'_>) -> Result<(), ApiError> {
+    async fn report_listing(
+        &self,
+        listing: &str,
+        anonymous: &str,
+        report: &ListingReport<'_>,
+        client: Option<corten::ClientIp>,
+    ) -> Result<(), ApiError> {
         let req = self
             .request(Method::POST, &format!("/api/marketplace/listings/{}/report", segment(listing)), MARKETPLACE)
             .header(ANONYMOUS_REPORT_HEADER, anonymous)
             .json(report);
-        self.write::<serde_json::Value>(req).await.map(|_| ())
+        self.write::<serde_json::Value>(from_visitor(req, client)).await.map(|_| ())
     }
 
     async fn report_review(&self, review: &str, report: &ListingReport<'_>) -> Result<(), ApiError> {

@@ -1765,6 +1765,7 @@ async function recordSaleLine(
   const outcome = await recordMappedChannelSale(dependencies.channelSaleRecorder, {
     accountId: target.accountId,
     inventoryItemId: target.inventoryItemId,
+    listingId: target.listingId,
     storageLocationId: target.storageLocationId,
     saleKey: line.saleKey,
     requestedQuantity: line.requestedQuantity,

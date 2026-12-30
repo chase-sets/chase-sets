@@ -266,6 +266,41 @@ decoded (`killSwitch === null`), outbound work for every connection is held,
 not released. A malformed policy write is safe; a missing or corrupt policy
 read is not silently permissive.
 
+### Quantities That Wait To Go Up On TCGplayer
+
+An automatic upload never raises a quantity on TCGplayer while Chase Sets can't
+be sure that every sale there was taken out of stock. Lower quantities, delists
+and price changes go on. This is not a fault to clear by hand: a raise goes out
+by itself, usually within minutes of its cause ending and after 30 minutes at
+most while a paired extension checks in.
+
+Count what waits, with a read-only query:
+
+```sql
+SELECT o.connection_id, count(DISTINCT o.channel_listing_id) AS listings,
+       a.absorb_from IS NOT NULL AS automatic_sales_on,
+       COALESCE(s.new_orders_read AND s.new_orders_due_at > now() - interval '15 minutes', false) AS orders_read
+FROM channel_outbound_operations o
+LEFT JOIN channel_order_absorption a ON a.connection_id = o.connection_id
+LEFT JOIN channel_order_history_scans s
+  ON s.connection_id = a.connection_id AND s.account_id = a.account_id
+WHERE o.status = 'pending' AND o.last_rejection_code = 'staged-raise-held'
+GROUP BY o.connection_id, a.absorb_from, s.new_orders_read, s.new_orders_due_at
+ORDER BY listings DESC;
+```
+
+1. `automatic_sales_on` is false: the seller has to turn on automatic sales. The
+   sync page tells them. Don't turn it on for them.
+2. `orders_read` is false: the extension has not finished reading the orders
+   waiting to ship, or has not read them again for a while. It must be open,
+   signed in to TCGplayer and up to date. An older extension that can't list only
+   those orders holds raises until it is updated.
+3. Both are true: a sale is not recorded yet, or the details of an order are
+   still to be read. The seller finds the order under automatic sales. The hold
+   covers the listings of that sale's SKUs only, unless a line names no SKU.
+
+Don't edit these rows. To send a raise at once, the seller can prepare a file and
+upload it themselves: that path is not held.
 ### Degraded Manual Mode
 
 When the connector is absent or is paired but failing, Channel Health
@@ -635,15 +670,24 @@ the kind of error. That listing waits, and the seller can go on with it.
 ### Photos from a seller's eBay listings
 
 `EBAY_LISTING_PHOTOS_ENABLED` lets sellers bring the photos of their own eBay listings into the drafts of the
-graded cards they added from eBay. It is off everywhere. The cards come from `EBAY_LISTING_STOCK_ENABLED`, so
-that one must be on too. The API and the worker each have their own:
+graded cards they added from eBay. Staging and production set it to `"true"`; previews don't. The cards come from
+`EBAY_LISTING_STOCK_ENABLED`, so that one must be on too. Staging has it off, so nobody there has a card to get
+photos for: staging shows only that the API and the worker run with the switch on. The trial below is for
+production. The API and the worker each have their own:
 
 - The API's switch shows sellers the page and takes their requests.
 - The worker's switch lets the `channels.ebay-listing-photos` job read the listings and store the photos. With
   it off, a request waits.
 
-Turn it on only once the release that brings it runs everywhere, on every API and worker. To stop, set the
-API's to `"false"` first, then the worker's. A switch takes effect when its process restarts.
+Turn it on only once the release that brings it runs everywhere, on every API and worker. One release can turn on
+both: until the worker restarts, a request waits.
+
+To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
+`productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run
+`node scripts/render-platform-helm-values.mjs`, update the script tests that pin the switch, and release. Each list
+serves the API and the worker, so one release turns off both. A switch takes effect when its process restarts:
+sellers no longer see the page, and no photo is read once no worker with the old value runs. A request that waits
+stays, and goes on if the switch is turned on again.
 
 A graded card can be published with two photos since that release: the front and the back of the slab. This does
 not depend on the switch. A stored Listing Evidence Policy decides instead of the built-in one, and production
@@ -682,7 +726,7 @@ Limits:
 
 It has never run against eBay. With one seller who agreed to it:
 
-1. Turn on both switches and open **Photos from eBay** from the page that adds graded cards.
+1. On the page that adds graded cards, open **Get photos from eBay**.
 2. Press **Get photos from eBay** for one card. Within a few minutes the page must show the listing's photos in
    the order eBay has them, up to what the draft can hold.
 3. Open a photo in full. It must be as large and sharp as on eBay. If it is small, the size names above changed:

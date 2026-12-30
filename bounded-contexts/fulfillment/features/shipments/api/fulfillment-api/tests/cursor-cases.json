@@ -1,0 +1,26 @@
+[
+  {
+    "seller": "acc_1",
+    "session": "ses_1",
+    "record": "cfr_1",
+    "cursor": "bc03a7ea02babe9b948da1cd77045737f2b8007cab92ec945e44b3eaf33b4b244a474b82ec6761b429291a334c06c553937d175c01c9b97822ec0fe6a6c641ac"
+  },
+  {
+    "seller": "acc_1",
+    "session": "ses_2",
+    "record": "cfr_2",
+    "cursor": "2938b63a843a88b20374f3f21feb468a94ffea75c4a63ab31c504e3b53c1340394dc5c527e350c4b453a85a7841caba4914d078069563cf3d3b7025d56d69e71"
+  },
+  {
+    "seller": "acc_2",
+    "session": "ses_1",
+    "record": "cfr_1é",
+    "cursor": "1de6661b2768ef6e9e4015ce025929ab6c46f66d167cb4a96a4c5025f60987bd388715778a647e33ba2c54845ced96270fb8ef8d8885abc3c1a37cdbc7a7d08b"
+  },
+  {
+    "seller": "acc_\"2\"",
+    "session": "ses_é",
+    "record": "cfr_4",
+    "cursor": "215fea195e30139d0872c4c7364cb614de2dcebd4e7a1ab59cf5927f0d860066a3828fafc3577b00a4f127253c1cc3f4f1153a5faf0014dba3357f008449b0e8"
+  }
+]
