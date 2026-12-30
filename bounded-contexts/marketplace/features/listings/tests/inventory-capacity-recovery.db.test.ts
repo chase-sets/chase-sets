@@ -397,15 +397,25 @@ describeDb("inventory capacity recovery through stored events and projections", 
     it("keeps a seller's pause while units come back, and lets a new quantity start from zero", async () => {
       const f = await selling(5);
       await f.create("lst_typed", 1);
+      // Both reads a seller has say what a new quantity alone would not undo.
+      const pausedBeforeSold = async () => {
+        const listing = await f.listings.getSellerListing("lst_typed", "acc_seller");
+        const listed = await f.listings.listSellerListings({ accountId: "acc_seller" });
+        expect(listed.items.find((row) => row.listing_id === "lst_typed")).toEqual(listing);
+        return listing?.pause_reason_before_sold;
+      };
       await f.sell("ord_a", { lst_typed: 1 });
+      expect(await pausedBeforeSold()).toBeNull();
       await f.listings.pauseListing(
         listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
         context,
       );
       await f.project();
       expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(await pausedBeforeSold()).toBe("seller");
       await f.cancel("ord_a");
       expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+      expect(await pausedBeforeSold()).toBeNull();
       await f.reconcile();
       expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
 

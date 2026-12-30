@@ -210,6 +210,17 @@ const histories: Readonly<Record<number, readonly Told[]>> = {
     ],
   ],
   [listings.ofStranger]: [created(listings.ofStranger, { accountId: accounts.stranger })],
+  [listings.usedUp]: [
+    created(listings.usedUp, { accountId: accounts.recovery, inventoryItemId: item(listings.ofAway) }),
+    published(listings.usedUp),
+    ["paused", { reason: "quantity-sold", reasonBeforeSold: "policy-input-missing" }],
+    ["paused", { reason: "quantity-sold", reasonBeforeSold: "seller" }],
+    // The latest pause counts, and not the latest event.
+    [
+      "purchase-limits-updated",
+      { purchaseLimits: { maxUnitsPerOrder: 1, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null } },
+    ],
+  ],
 };
 
 const stored = (events: readonly Told[]): EventRecordToStore[] =>
@@ -230,12 +241,12 @@ export async function appendListing(pool: PgTransactionalPool, n: number, events
     } as Parameters<typeof store.appendToStream>[0]);
 }
 
+const others: Readonly<Record<number, string>> = {
+  [listings.ofStranger]: accounts.stranger,
+  [listings.usedUp]: accounts.recovery,
+};
+
 export async function seedHistories(pool: PgTransactionalPool) {
   for (const [n, events] of Object.entries(histories))
-    await appendListing(
-      pool,
-      Number(n),
-      events,
-      Number(n) === listings.ofStranger ? accounts.stranger : accounts.owner,
-    );
+    await appendListing(pool, Number(n), events, others[Number(n)] ?? accounts.owner);
 }
