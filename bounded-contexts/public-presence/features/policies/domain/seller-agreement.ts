@@ -95,10 +95,10 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           "Incorporate condition-standard and Listing Evidence Policy accuracy requirements by reference, state the closed-catalog listing rule, and state a physical-possession/no-drop-shipping representation as a seller warranty rather than a platform-verified control.",
         decisionRefs: [],
         productTruthRefs: [
-          "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts:535-646 (photo requirements for top raw conditions and graded listings; seller-trust price gating)",
+          "bounded-contexts/marketplace/features/listing-evidence-policy/domain/policy.ts:555-659 (photo requirements for top raw conditions and graded listings; seller-trust price gating)",
           "bounded-contexts/marketplace/features/listings/domain/listing-evidence-readiness.test.ts (publication blocked until evidence/seller-trust requirements are satisfied)",
-          'bounded-contexts/marketplace/features/listings/api/runtime.ts:2275-2278 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
-          "bounded-contexts/marketplace/features/listings/api/runtime.ts:2026-2055 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
+          'bounded-contexts/marketplace/features/listings/api/runtime.ts:2282-2285 (start with createListingOnce: missing account-owned Inventory supply raises MarketplaceListingDomainError with code inventory-item-not-found and message "Inventory item not found.")',
+          "bounded-contexts/marketplace/features/listings/api/runtime.ts:2033-2062 (Inventory supply row upsert persists catalog_catalog_item_id from params.catalogItemId)",
           "bounded-contexts/public-presence/features/help/domain/articles/condition-and-photo-standards.en.md",
         ],
         openQuestions: [],
@@ -106,7 +106,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           {
             assertion:
               "Listings can only be created against an existing catalog entry; there is no free-text or off-catalog listing path.",
-            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:2275-2278,2026-2055",
+            evidenceRef: "bounded-contexts/marketplace/features/listings/api/runtime.ts:2282-2285,2033-2062",
           },
           {
             assertion:

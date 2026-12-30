@@ -364,6 +364,7 @@ describe("Sell List acceptance of a managed Offer", () => {
 
   it.each([
     ["seller_order_capacity_reached", 409, "This would take you past your open order limit (5)."],
+    ["listing_quantity_reached", 409, "This listing has 0 left to sell."],
     ["offer_order_admission_unavailable", 503, "We can't accept offers right now."],
     ["listing_item_details_loading", 409, "We're still loading this item's details."],
   ])("stops at a %s refusal, says why, and reports what was accepted before it", async (code, status, message) => {

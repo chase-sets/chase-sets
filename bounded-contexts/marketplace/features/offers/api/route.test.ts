@@ -669,6 +669,12 @@ describe("marketplace offer routes", () => {
       { limit: 5, openOrders: 4, needed: 3, fits: 1 },
       "This sale needs 3 open orders. Your limit (5) leaves room for 1, counting sales still in progress. Ship orders or raise your limit, then try again.",
     ],
+    [
+      409,
+      "listing_quantity_reached",
+      { listingId: "lst_1", needed: 2, left: 1 },
+      "This listing has 1 left to sell, counting sales still in progress, and you're accepting 2. Raise the listing's quantity, then try again.",
+    ],
     [503, "offer_order_admission_unavailable", {}, "We can't accept offers right now. Try again in a few minutes."],
     [
       409,

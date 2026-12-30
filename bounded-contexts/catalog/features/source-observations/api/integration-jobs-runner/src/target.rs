@@ -1,6 +1,7 @@
 //! The sets a job asks for: `resolveProviderAdapterImportTargets`.
 use crate::job::Scope;
 use chase_sets_catalog_bulk_review_jobs_runner::promotion::{list, profile::Version};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// A set or a card of an import.
@@ -47,6 +48,16 @@ pub fn targets(scope: &Scope, version: &Version) -> Result<Vec<Target>, String> 
         });
     }
     let (set, name) = (scope.of("setId"), scope.of("setName"));
+    if lists_sets(version).is_some() {
+        let set =
+            set.ok_or("Imports of every set of a language or a series are not served here.")?;
+        let values = [
+            ("setId", set),
+            ("expansionId", set),
+            ("seriesId", scope.of("seriesId").unwrap_or_default()),
+        ];
+        return Ok(one(set.to_owned(), name.unwrap_or(set).to_owned(), &values));
+    }
     let code = set.or(name).ok_or_else(|| {
         let (provider, unit) = (&version.provider, &version.unit);
         format!(
@@ -60,4 +71,18 @@ pub fn targets(scope: &Scope, version: &Version) -> Result<Vec<Target>, String> 
         name.unwrap_or(code).to_owned(),
         &values,
     ))
+}
+
+/// The query of a profile that lists the sets of its provider by their ids.
+fn lists_sets(version: &Version) -> Option<&Value> {
+    let mut queries = list(&version.profile, "optionQueries").iter();
+    queries.find(|query| query["scope"] == "expansion")
+}
+
+/// The query that lists the sets an import means which names none.
+pub fn every_set<'a>(scope: &Scope, version: &'a Version) -> Option<&'a Value> {
+    let names_one = ["productId", "setId"]
+        .iter()
+        .any(|of| scope.of(of).is_some());
+    lists_sets(version).filter(|_| !names_one)
 }
