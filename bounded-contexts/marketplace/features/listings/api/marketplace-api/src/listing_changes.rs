@@ -233,30 +233,37 @@ async fn made(
             done => break done?,
         }
     };
-    let version = done.version();
-    if let Done::Earlier(last) = done {
-        maker.commits.record(NAME, &[last]);
-    }
+    maker.commits.record(NAME, done.earlier.as_slice());
     let status = asked.status();
     Ok(Answer::ok(
-        json!({ "id": id, "version": version, "status": status }),
+        json!({ "id": id, "version": done.version, "status": status }),
     ))
 }
 
-/// What came of a change that was not refused, with the version the listing has then.
-pub enum Done {
-    Stored(i64),
+/// What came of a change that was not refused.
+pub struct Done {
+    /// The version the listing has then.
+    pub version: i64,
     /// It was so already, and nothing was stored.
-    Already(i64),
-    /// An earlier send stored it, and this was its last event. Only an answer of the listing alone names it.
-    Earlier(Stored),
+    pub is_no_op: bool,
+    /// The last event of an earlier send that stored it. Only an answer of the listing alone names it.
+    earlier: Option<Stored>,
 }
 
 impl Done {
-    pub fn version(&self) -> i64 {
-        match self {
-            Self::Stored(version) | Self::Already(version) => *version,
-            Self::Earlier(last) => last.version,
+    fn at(version: i64) -> Self {
+        Self {
+            version,
+            is_no_op: false,
+            earlier: None,
+        }
+    }
+
+    fn earlier(last: Stored) -> Self {
+        let done = Self::at(last.version);
+        Self {
+            earlier: Some(last),
+            ..done
         }
     }
 }
@@ -297,7 +304,7 @@ async fn once(
     let (account, stream) = (maker.account(), format!("{STREAM}{id}"));
     let (history, earlier) = commands::begun(db, account, key, id, attempt, &stream).await?;
     if let Some(last) = earlier {
-        return Ok(Done::Earlier(last));
+        return Ok(Done::earlier(last));
     }
     let listing = listing::folded(&history.facts, id)?;
     let listing = listing.filter(|listing| listing.account == account);
@@ -308,15 +315,18 @@ async fn once(
     };
     let version = history.facts.len() as i64;
     let Some(event) = asked.decide(&history.facts, &listing, &formats)? else {
-        return Ok(Done::Already(version));
+        return Ok(Done {
+            is_no_op: true,
+            ..Done::at(version)
+        });
     };
     match stored(db, maker, id, &stream, version, attempt, event).await {
         Ok(stored) => {
             maker.commits.record(NAME, &stored);
-            Ok(Done::Stored(version + stored.len() as i64))
+            Ok(Done::at(version + stored.len() as i64))
         }
         Err(stop) => match commands::stored_after_all(db, &stream, attempt).await {
-            Some(last) => Ok(Done::Earlier(last)),
+            Some(last) => Ok(Done::earlier(last)),
             None => Err(stop),
         },
     }

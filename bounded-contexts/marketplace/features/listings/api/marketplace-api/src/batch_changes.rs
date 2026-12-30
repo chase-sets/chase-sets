@@ -10,7 +10,7 @@ use crate::{
     commands::{self, Misnamed},
     documents,
     listing::{self, unread},
-    listing_changes::{Done, Refused, Stop, answered, off_sale, stored, take_off_sale},
+    listing_changes::{Refused, Stop, answered, off_sale, stored, take_off_sale},
     previews::{Terms, quote},
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
@@ -359,8 +359,8 @@ impl Many {
             let taken = take_off_sale(db, maker, is_for_good, id, &self.name, attempt).await;
             done.push(match taken {
                 Ok(done) => Decided {
-                    is_no_op: matches!(done, Done::Already(_)),
-                    ..Decided::done(done.version())
+                    is_no_op: done.is_no_op,
+                    ..Decided::done(done.version)
                 },
                 Err(stop) => Decided::failed(id, &stop),
             });
