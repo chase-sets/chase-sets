@@ -28,10 +28,10 @@ mod tests;
 /// Who asks. The hosts of some providers refuse a client that does not say.
 const AGENT: &str = "ChaseSets/1.0 (+https://chasesets.com)";
 const LARGEST: usize = 10 << 20;
-/// How long one request may take, and `PICTURE_TIMEOUT_MS`.
+/// How long one request may take, `PICTURE_TIMEOUT_MS` and `LORCANA_PICTURE_TIMEOUT_MS`.
 const DEADLINE: Duration = Duration::from_secs(15);
 const LATE: &str = "deadline-exceeded";
-/// What the incumbent says when a picture of TCGdex takes longer.
+/// What the incumbent says when a picture takes longer than it waits for one.
 const ABORTED: &str = "The operation was aborted due to timeout";
 /// `MAX_REDIRECTS`
 const REDIRECTS: usize = 3;
@@ -59,7 +59,7 @@ pub struct Studio {
     bucket: Bucket,
     base: String,
     limit: Duration,
-    /// How long a picture of TCGdex may take to come, with every address it leads to.
+    /// How long a picture of TCGdex or of Lorcana may take to come, with every address it leads to.
     patience: Duration,
 }
 
@@ -311,8 +311,7 @@ impl Studio {
     async fn fetched(&self, way: Way, provider: &str, address: &str) -> Result<Vec<u8>, Miss> {
         match way {
             Way::Bounded => self.bounded(self.address(provider, address)?).await,
-            Way::Lorcana => self.asked(way, provider, address).await,
-            Way::Tcgdex => {
+            Way::Lorcana | Way::Tcgdex => {
                 let asked = timeout(self.patience, self.asked(way, provider, address)).await;
                 let asked = asked.unwrap_or_else(|_| Err(Miss::coded(LATE, None)));
                 asked.map_err(|miss| match miss.code {

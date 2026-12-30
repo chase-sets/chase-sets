@@ -18,6 +18,13 @@ consumes exactly the reserved protection amount exactly once, and cannot close u
 every required financial and physical effect reconciles. This is proven at the event and
 ledger-decision levels by the two automated proofs below.
 
+## What does not work end to end yet
+
+The matrix proves the ledger decisions and the closure gate from remedy facts that are already recorded. It does not prove
+that support can start each journey. A full or partial refund decision makes Payments refund the buyer at once, so no
+remedy can be proposed on it. J1 (no return, immediate refund) and every other remedy therefore need a "return for refund"
+decision whose refund has not been released, which cases about a parcel that never arrived or missing cards do not allow.
+
 ## Acceptance matrix
 
 | ID | Journey | Scenario type | Reconciliation invariant proven | Verification evidence |
