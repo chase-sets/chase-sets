@@ -23,6 +23,16 @@ changed desired state becomes the next operation of the listing's outbound lane.
 Everything commits with the fact's checkpoint and ledger row. Nothing here
 contacts a channel: the outbound worker claims the operations.
 
+A change of a listing, a seller's availability, a Catalog Item, an Inventory Item, a
+hold, an allocation, a connection or its publication settings is acted on only after
+the group that writes it down has applied it, as the incumbent's `facts-gate.ts` has
+it: `channel-marketplace-publication-facts`, `channel-catalog-publication-facts`,
+`channel-inventory-publication-facts` or `channel-owned-publication-state`. While that
+group is behind, the pass ends at the change and records nothing, and the subscriptions
+after it wait with it. When that group has stopped on the change's stream, the stream is
+quarantined here too and the others go on: retry it there first, then here. This group's
+own events and the two eBay listing facts wait for nothing.
+
 Both registered composition profiles (eBay and TCGplayer) keep the channel's own
 title, description, category, condition and attributes, so no mapping is read.
 
@@ -58,6 +68,8 @@ event context it gives them:
     `channels_external_catalog_item_reference_facts`,
     `channels_external_product_reference_facts`,
     `channels_channel_listing_links` and `platform_policy_documents`.
+  - SELECT on the four facts groups' rows of the checkpoint, marker, ledger and
+    blocked stream tables, where a role is limited to rows.
   - SELECT on three columns of `channels_ebay_seller_bindings` (`binding_id`,
     `account_id`, `current_connection_id`), of `channels_ebay_seller_setup`
     (`connection_id`, `account_id`, `setup_generation`) and four of
@@ -128,6 +140,8 @@ quarantine and the counts of every other table through:
   names needs a Catalog reference
 - a lane with operations that give way, one in flight and a newer one
 - runs of more than two pages, restarted runs and a run whose count is off
+- a facts group of each source that is behind, one that has stopped on the stream, one
+  that stopped only after the change, and this group's own events meanwhile
 - handback in both directions, the stalling payload, a replay, a refused fact of
   each source with its retry, and a reset with a blocked stream that leaves both
   rebuilds unfinished
@@ -136,7 +150,8 @@ The functions a calling job uses are proven by that job's own parity spec:
 `live-export-snapshots-native-runner-parity.db.test.ts` for all four. Commit wakes are
 proven by the shared runner's own tests, not by this spec.
 Cutover still needs the runbook's readiness fingerprint, a census of stored facts
-and a handback rehearsal, a check that no stream is blocked, and a timed pass over
+and a handback rehearsal, the four facts groups running on the same target (a census
+has to run them first, since every change waits for them), a check that no stream is blocked, and a timed pass over
 the largest seller's hundred listings while the outbound worker records outcomes
 on them. The census cannot judge an eBay listing: it stores no eBay binding or
 listing scan, so every linked one reports `provider-scope-not-current`.
