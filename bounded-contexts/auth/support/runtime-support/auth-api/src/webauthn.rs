@@ -116,14 +116,14 @@ pub fn verify(sent: Option<&Value>, asked: Asked<'_>, known: Known<'_>) -> Resul
     let (is_synced, is_backed_up) = (authenticator.has(SYNCED), authenticator.has(BACKED_UP));
     must(is_synced || !is_backed_up, Unfit::Backup)?;
 
-    let mut signed = authenticator_bytes;
-    signed.extend_from_slice(&Sha256::digest(&client_bytes));
-    must(key.signed(&signed, &signature), Unfit::Signed)?;
-    Ok(Used {
+    let used = Used {
         sign_count: authenticator.sign_count,
         device: authenticator.device(),
         is_backed_up,
-    })
+    };
+    let signed = [&authenticator_bytes[..], &Sha256::digest(&client_bytes)].concat();
+    must(key.signed(&signed, &signature), Unfit::Signed)?;
+    Ok(used)
 }
 
 pub(crate) fn must(is_so: bool, unfit: Unfit) -> Result<(), Unfit> {
@@ -648,9 +648,9 @@ mod tests {
 
     #[test]
     fn a_stored_key_is_of_a_kind_that_is_asked_for() {
-        let read = |bytes: &[u8]| Key::read(&URL_SAFE_NO_PAD.encode(bytes)).is_some();
+        let read = |bytes: &[u8]| Key::stored(&URL_SAFE_NO_PAD.encode(bytes)).is_some();
         let key = Passkey::new().key();
-        assert!(read(&key) && Key::read(RSA_KEY).is_some());
+        assert!(read(&key) && Key::stored(RSA_KEY).is_some());
         assert!(!read(&[&key[..], &[0]].concat()));
         assert!(!read(&key[..key.len() - 1]));
         // Another kind, another algorithm, another curve, and a point that is too short.
@@ -659,6 +659,6 @@ mod tests {
             other[at] = byte;
             assert!(!read(&other), "{at}");
         }
-        assert!(Key::read(&format!("{RSA_KEY}=")).is_none());
+        assert!(Key::stored(&format!("{RSA_KEY}=")).is_none());
     }
 }

@@ -244,9 +244,9 @@ async fn keep(
             (&new.device as _, Type::TEXT),
             (&new.is_backed_up as _, Type::BOOL),
         ];
+        session.execute(LOOK_UP, &whose).await.map_err(late)?;
         let all = [whose, what].concat();
         session.execute(KEEP, &all).await.map_err(late)?;
-        session.execute(LOOK_UP, &whose).await.map_err(late)?;
         let Some(pages) = pages else {
             return Ok(());
         };
