@@ -2663,6 +2663,35 @@ export function createStripePaymentProcessorGateway(
       }
       return disputes;
     },
+    async listDisputeReports(input) {
+      const types = ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"];
+      const maxPages = 5;
+      const reports: PaymentProcessorWebhookEvent[] = [];
+      let after: string | null = null;
+      for (let page = 0; page < maxPages; page += 1) {
+        const query = new URLSearchParams({
+          limit: "100",
+          "created[gte]": String(Math.floor(input.from.getTime() / 1000)),
+          "created[lte]": String(Math.floor(input.until.getTime() / 1000)),
+        });
+        for (const type of types) query.append("types[]", type);
+        if (after) query.set("starting_after", after);
+        const result: Readonly<{ data?: readonly StripeEventEnvelope[]; has_more?: boolean }> = await stripeRequest(
+          `/v1/events?${query}`,
+          { method: "GET" },
+        );
+        if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
+        for (const event of result.data as readonly StripeEventEnvelope[]) {
+          const report = mapWebhookEvent(event);
+          if (report?.kind === "payment-disputed") reports.push(report);
+        }
+        // Stripe lists the newest first.
+        if (!result.has_more) return { reports: reports.reverse(), complete: true };
+        after = normalizeOptionalText((result.data as readonly StripeEventEnvelope[]).at(-1)?.id);
+        if (!after) return null;
+      }
+      return { reports: reports.reverse(), complete: false };
+    },
     async submitDisputeEvidence(input) {
       const providerDisputeId = normalizeOptionalText(input.providerDisputeId);
       if (!providerDisputeId) {

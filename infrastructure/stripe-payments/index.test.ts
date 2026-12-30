@@ -3097,6 +3097,91 @@ describe("Stripe payment processor gateway", () => {
       ...patch,
     });
 
+    describe("dispute reports of a time range", () => {
+      const range = { from: new Date("2026-12-01T00:00:00Z"), until: new Date("2026-12-30T23:45:00Z") };
+      const reported = (id: string, change: string, status: string, created: number) => ({
+        id,
+        type: `charge.dispute.${change}`,
+        created,
+        data: { object: { ...dispute("dp_synthetic", status), object: "dispute", charge: "ch_synthetic" } },
+      });
+
+      it("reads every page and lists the oldest report first, as the webhook would read each one", async () => {
+        const { gateway, fetchMock } = gatewayAnswering(
+          Response.json({ has_more: true, data: [reported("evt_3", "closed", "won", 1_796_000_003)] }),
+          Response.json({
+            has_more: false,
+            data: [
+              reported("evt_2", "updated", "under_review", 1_796_000_002),
+              reported("evt_1", "created", "needs_response", 1_796_000_001),
+            ],
+          }),
+        );
+        try {
+          const listed = await gateway.listDisputeReports!(range);
+          expect(listed?.complete).toBe(true);
+          expect(listed?.reports).toEqual(
+            (
+              [
+                ["evt_1", "created", 1_796_000_001],
+                ["evt_2", "updated", 1_796_000_002],
+                ["evt_3", "won", 1_796_000_003],
+              ] as const
+            ).map(([eventId, disputeLifecycleState, created]) =>
+              expect.objectContaining({
+                eventId,
+                kind: "payment-disputed",
+                disputeLifecycleState,
+                occurredAt: new Date(created * 1000).toISOString(),
+                processorPaymentReference: "pi_synthetic",
+              }),
+            ),
+          );
+          const queries = fetchMock.mock.calls.map(([url]) => new URL(String(url)));
+          expect(queries.map(({ pathname }) => pathname)).toEqual(["/v1/events", "/v1/events"]);
+          expect(queries[0]!.searchParams.getAll("types[]")).toEqual([
+            "charge.dispute.created",
+            "charge.dispute.updated",
+            "charge.dispute.closed",
+          ]);
+          expect(queries[0]!.searchParams.get("created[gte]")).toBe(String(range.from.getTime() / 1000));
+          expect(queries[0]!.searchParams.get("created[lte]")).toBe(String(range.until.getTime() / 1000));
+          expect(queries.map(({ searchParams }) => searchParams.get("starting_after"))).toEqual([null, "evt_3"]);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it("stops after five pages and says that the list is not complete", async () => {
+        const { gateway, fetchMock } = gatewayAnswering(
+          ...[9, 8, 7, 6, 5, 4].map((n) =>
+            Response.json({ has_more: true, data: [reported(`evt_${n}`, "updated", "under_review", n)] }),
+          ),
+        );
+        try {
+          const listed = await gateway.listDisputeReports!(range);
+          expect(listed?.complete).toBe(false);
+          expect(listed?.reports.map(({ eventId }) => eventId)).toEqual(["evt_5", "evt_6", "evt_7", "evt_8", "evt_9"]);
+          expect(fetchMock).toHaveBeenCalledTimes(5);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it.each([
+        ["no list", { has_more: false }],
+        ["no word on more pages", { data: [] }],
+        ["a page that does not advance", { has_more: true, data: [] }],
+      ])("says it cannot tell when the processor returns %s", async (_case, body) => {
+        const { gateway } = gatewayAnswering(Response.json(body));
+        try {
+          await expect(gateway.listDisputeReports!(range)).resolves.toBeNull();
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+    });
+
     it("lists the disputes of a payment as the webhook would report each one", async () => {
       const disputes = [
         dispute("dp_open", "needs_response"),

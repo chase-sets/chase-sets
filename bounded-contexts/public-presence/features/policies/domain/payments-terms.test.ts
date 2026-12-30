@@ -219,8 +219,8 @@ describe("payments terms artifact", () => {
       (candidate) => candidate.id === "charge-timing-and-statement-descriptor",
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
-    expect(refs).not.toContain("runtime.ts:509-527");
-    expect(refs).toContain("runtime.ts:3034-3079");
+    expect(refs).not.toContain("runtime.ts:499-517");
+    expect(refs).toContain("runtime.ts:3027-3072");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {

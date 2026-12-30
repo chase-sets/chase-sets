@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { composeWorkerJobs } from "@chase-sets/platform-runtime/worker-jobs";
 import { contextManifest, module as payments } from "../../index";
 
+const notAsked = async () => ({ asked: false, missed: 0, recorded: [], waiting: [], attention: [] });
+
 describe("Payment reconciliation registration", () => {
   it("runs the owner scan only when registered for the profile and schedule", async () => {
     const entry = { contextName: "payments", manifest: contextManifest, module: payments };
@@ -10,7 +12,9 @@ describe("Payment reconciliation registration", () => {
     const recordScheduledRunnerCompleted = vi.fn(async () => undefined);
     type Input = Parameters<typeof payments.workerJobFactories.createPaymentsWalletFundingReconciliationRunners>[0];
     const input: Input = {
-      services: { payments: { payments: { scanPaymentsNeedingReconciliation: scan } } },
+      services: {
+        payments: { recordMissedDisputeReports: notAsked, payments: { scanPaymentsNeedingReconciliation: scan } },
+      },
       config: { paymentReconciliationIntervalMs: 1000, workerId: "synthetic-worker", leaseTtlMs: 20_000 },
       controlPlane: { claimScheduledRunner, recordScheduledRunnerCompleted } as unknown as Input["controlPlane"],
       logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -43,7 +47,11 @@ describe("Payment reconciliation registration", () => {
     const recordScheduledRunnerCompleted = vi.fn(async () => undefined);
     const input: Input = {
       services: {
-        payments: { takeUpWaitingRefundDecisions: takeUp, payments: { scanPaymentsNeedingReconciliation: scan } },
+        payments: {
+          takeUpWaitingRefundDecisions: takeUp,
+          recordMissedDisputeReports: notAsked,
+          payments: { scanPaymentsNeedingReconciliation: scan },
+        },
       },
       config: { paymentReconciliationIntervalMs: 1000, workerId: "synthetic-worker", leaseTtlMs: 20_000 },
       controlPlane: {
@@ -68,6 +76,43 @@ describe("Payment reconciliation registration", () => {
     expect(recordScheduledRunnerCompleted).not.toHaveBeenCalled();
     await scheduled.find(({ name }) => name === "payments.reconciliation")!.runOnce();
     expect(scan).toHaveBeenCalledTimes(1);
+  });
+
+  it("looks up missed dispute reports ahead of the scan and warns when one was not recorded", async () => {
+    const entry = { contextName: "payments", manifest: contextManifest, module: payments };
+    type Input = Parameters<typeof payments.workerJobFactories.createPaymentsWalletFundingReconciliationRunners>[0];
+    const found = { asked: true, missed: 1, recorded: ["evt_1"], waiting: [], attention: [] };
+    const recordMissedDisputeReports = vi.fn(async () => found);
+    const scan = vi.fn(async () => {
+      throw new Error("The scan failed.");
+    });
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const input: Input = {
+      services: { payments: { recordMissedDisputeReports, payments: { scanPaymentsNeedingReconciliation: scan } } },
+      config: { paymentReconciliationIntervalMs: 1000, workerId: "synthetic-worker", leaseTtlMs: 20_000 },
+      controlPlane: {
+        claimScheduledRunner: vi.fn(async () => true),
+        recordScheduledRunnerCompleted: vi.fn(async () => undefined),
+      } as unknown as Input["controlPlane"],
+      logger,
+    };
+    const runner = composeWorkerJobs([entry], input, "proof").scheduled.find(
+      ({ name }) => name === "payments.reconciliation",
+    )!;
+    await expect(runner.runOnce()).rejects.toThrow("The scan failed.");
+    expect(logger.info).toHaveBeenCalledWith(expect.any(String), {
+      type: "payments.missed-dispute-reports",
+      result: found,
+    });
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    const unclear = { ...found, attention: [{ provider_event_id: null, reason: "dispute-reports-not-listed" }] };
+    recordMissedDisputeReports.mockResolvedValueOnce(unclear as never);
+    await expect(runner.runOnce()).rejects.toThrow("The scan failed.");
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
+      type: "payments.missed-dispute-reports",
+      result: unclear,
+    });
   });
 
   it("warns when a wallet funding refund waits for a person or creations were refused", async () => {
