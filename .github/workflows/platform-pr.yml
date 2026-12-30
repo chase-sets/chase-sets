@@ -270,14 +270,6 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: native-crates-v1-${{ runner.os }}-${{ hashFiles('bounded-contexts/**/Cargo.lock', 'infrastructure/**/Cargo.lock') }}
-          restore-keys: native-crates-v1-${{ runner.os }}-
-
       - name: Test the selected native crates
         timeout-minutes: 40
         env:
@@ -326,7 +318,7 @@ jobs:
       fail-fast: false
       matrix:
         # Only an explicit negative selection omits the independent proof.
-        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other-1","other-2"]' || '["api","other-1","other-2","discovery-parity"]') }}
+        db-workspace-group: ${{ fromJSON(needs['change-scope'].outputs.discovery_parity == 'false' && '["api","other-1","other-2","other-3"]' || '["api","other-1","other-2","other-3","discovery-parity"]') }}
     services:
       postgres:
         image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
@@ -353,7 +345,7 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
       # API keeps two workers on its own database. Every other workspace runs
-      # on one of two shards, three at a time, each shard with its own database.
+      # on one of three shards, three at a time, each shard with its own database.
       DB_WORKSPACE_CONCURRENCY: ${{ matrix.db-workspace-group == 'api' && '2' || '3' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -411,8 +403,9 @@ jobs:
           set -euo pipefail
           case "$DB_WORKSPACE_GROUP" in
             api) selection=(--db-workspace-group=api --command-timeout-ms=600000) ;;
-            other-1) selection=(--db-workspace-group=other --shard=1/2 --command-timeout-ms=900000) ;;
-            other-2) selection=(--db-workspace-group=other --shard=2/2 --command-timeout-ms=900000) ;;
+            other-1) selection=(--db-workspace-group=other --shard=1/3 --command-timeout-ms=900000) ;;
+            other-2) selection=(--db-workspace-group=other --shard=2/3 --command-timeout-ms=900000) ;;
+            other-3) selection=(--db-workspace-group=other --shard=3/3 --command-timeout-ms=900000) ;;
             *)
               echo "Unknown DB workspace group: $DB_WORKSPACE_GROUP" >&2
               exit 1
@@ -607,16 +600,17 @@ jobs:
         run: cargo build --locked -p corten-pilot-marketplace
 
       # The worker runs the native Discovery category and search host, as staging and production do.
-      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
       - name: Rust version for the host cache key
         id: rust
         run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build the native Discovery host
         timeout-minutes: 25
@@ -728,16 +722,17 @@ jobs:
         run: cargo build --locked -p corten-pilot-admin
 
       # The worker runs the native Discovery category and search host, as staging and production do.
-      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
       - name: Rust version for the host cache key
         id: rust
         run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build the native Discovery host
         timeout-minutes: 25
@@ -863,16 +858,17 @@ jobs:
         run: cargo build --locked -p corten-pilot-public
 
       # The worker runs the native Discovery category and search host, as staging and production do.
-      # Main saves this key (native-discovery-host-cache.yml), so only a PR that changes the host's Cargo.lock builds it cold.
+      # Main saves this key (native-discovery-host-cache.yml). A PR that changes the host's Cargo.lock starts from main's newest.
       # The runner image's compiler is part of the key: a new rustc invalidates the whole target.
       - name: Rust version for the host cache key
         id: rust
         run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: deployables/platform-worker/native/target
           key: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('deployables/platform-worker/native/Cargo.lock') }}
+          restore-keys: native-discovery-host-v1-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Build the native Discovery host
         timeout-minutes: 25
