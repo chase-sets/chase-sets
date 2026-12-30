@@ -202,9 +202,12 @@ fn moment(text: &str) -> Parsed {
     if !text.contains(|c: char| c.is_ascii_digit()) {
         return Parsed::NaN;
     }
-    ["", "Z", ":00Z", "T00:00:00Z"]
-        .iter()
-        .map(|rest| time::parse(&format!("{text}{rest}")))
+    let whole = ["", "Z", ":00Z", "T00:00:00Z"].map(|rest| format!("{text}{rest}"));
+    // A zone behind the minutes.
+    let minutes = text.split_at_checked("2027-01-05T10:00".len());
+    let with_seconds = minutes.map(|(minutes, zone)| format!("{minutes}:00{zone}"));
+    (whole.iter().chain(&with_seconds))
+        .map(|text| time::parse(text))
         .find(|read| matches!(read, Parsed::Ms(_)))
         .unwrap_or(Parsed::Unknown)
 }
@@ -295,6 +298,8 @@ mod tests {
             ("2027-01-05T10:00:00.5+02:00", "2027-01-05T08:00:00.500Z"),
             ("2027-01-05T10:00:01", "2027-01-05T10:00:01.000Z"),
             ("2027-01-05T10:00", "2027-01-05T10:00:00.000Z"),
+            ("2027-01-05T10:00Z", "2027-01-05T10:00:00.000Z"),
+            ("2027-01-05T10:00+02:00", "2027-01-05T08:00:00.000Z"),
             ("2027-01-05", "2027-01-05T00:00:00.000Z"),
         ] {
             assert_eq!(defers("deferredUntil", json!(named)).as_deref(), Ok(told));

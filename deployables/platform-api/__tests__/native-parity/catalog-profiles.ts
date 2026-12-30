@@ -3,8 +3,8 @@ import { atOnce, everyCaller, type Bench } from "./bench";
 import { insert } from "./callers";
 import { words } from "./catalog-fixtures";
 import { others, own } from "./catalog-observations";
-import { readable, type Ask, type Door } from "./compare";
-import { sides } from "./databases";
+import { readable, type Answer, type Ask, type Door } from "./compare";
+import { sides, type Side } from "./databases";
 
 type Row = Readonly<Record<string, unknown>>;
 type Action = "clone" | "rollback" | "retire" | "deprecate";
@@ -67,6 +67,7 @@ const asking = (bench: Bench) => {
         ? null
         : `answered ${typescript.status} and ${native.status}: ${native.text.slice(0, 200)}`,
     );
+    pairSeen(bench, typescript, native);
     if (typescript.status === native.status && typescript.status < 500)
       compare.note(name, compare.twins.difference(readable(typescript.text), readable(native.text)));
     return typescript.status;
@@ -421,6 +422,17 @@ const kept: Readonly<Record<string, readonly [profile: readonly string[], contra
 };
 type Revisions = Readonly<Record<string, string>>;
 type Told = Readonly<{ sectionFingerprints: Revisions }>;
+/** What each side calls the state a part is in. */
+type Each = Readonly<Record<Side, string | undefined>>;
+
+/** The fingerprint of the part that keeps when it was written, which each side has a time of its own for. */
+const seen = (answer: Answer) =>
+  answer.status < 300 ? (answer.json<Partial<Told>>().sectionFingerprints?.["migration-evidence"] ?? null) : null;
+/** Says so of two answers, before they are compared. */
+function pairSeen({ compare }: Bench, typescript: Answer, native: Answer) {
+  const hashes = [seen(typescript), seen(native)] as const;
+  if (hashes[0] && hashes[1]) compare.twins.pair(...(hashes as readonly [string, string]));
+}
 
 const editing = (bench: Bench) => {
   const place = (named: Named, part: string) => address(named, "clone").replace("/clone", `/sections/${part}`);
@@ -443,41 +455,57 @@ export async function edited(bench: Bench) {
   const from: Named = [card.provider, card.version, query];
   const named: Named = [card.provider, "edit", query];
   const copy = async (version: string) => {
-    const { native } = await does("clone", 201, from, copied(version));
-    return native.json<Told>().sectionFingerprints;
+    const { typescript, native } = await does("clone", 201, from, copied(version));
+    return {
+      typescript: typescript.json<Told>().sectionFingerprints,
+      native: native.json<Told>().sectionFingerprints,
+    };
   };
-  const save = async (part: string, fields: unknown, status: number, revision?: string, door: Door = "front") => {
-    const name = `${part} ${JSON.stringify(fields)} at ${revision ?? "none"}`;
-    const { native } = await compare.same(name, status, form(named, part, fields, revision), { door });
-    return native;
+  const save = (part: string, fields: unknown, status: number, revision?: string | Each, door: Door = "front") => {
+    const of = (side: Side) => (typeof revision === "object" ? revision[side] : revision);
+    const name = `${part} ${JSON.stringify(fields)} at ${of("native") ?? "none"}`;
+    return compare.same(name, status, (side) => form(named, part, fields, of(side)), { door, hashOf: seen });
   };
+  const revisionOf = (
+    told: Readonly<Record<Side, Revisions>>,
+    part: string,
+    written = (text: string) => text,
+  ): Each => ({
+    typescript: written(told.typescript[part]!),
+    native: written(told.native[part]!),
+  });
 
   // A part that was read before the others changed is still the one that was read.
   let revisions = await copy("edit");
   const first = revisions;
   for (const [part, [empty, ...forms]] of Object.entries(parts)) {
-    let revision = first[part]!;
+    let last = first;
     for (const [n, fields] of [{}, ...forms, forms[0]!].entries()) {
       const status = n === 0 ? empty : 200;
       const door = n === 2 ? "back" : "front";
-      const answer = await save(part, fields, status, n % 2 ? `"${revision}"` : ` W/"${revision}" `, door);
-      if (status !== 200) continue;
-      revisions = answer.json<Told>().sectionFingerprints;
-      revision = revisions[part]!;
+      const revision = revisionOf(last, part, (text) => (n % 2 ? `"${text}"` : ` W/"${text}" `));
+      const { typescript, native } = await save(part, fields, status, revision, door);
+      if (typescript.status !== 200 || native.status !== 200) continue;
+      last = revisions = {
+        typescript: typescript.json<Told>().sectionFingerprints,
+        native: native.json<Told>().sectionFingerprints,
+      };
     }
-    await save(part, forms[0], first[part] === revision ? 200 : 409, first[part]);
+    const isAsBefore = first.native[part] === last.native[part];
+    await save(part, forms[0], isAsBefore ? 200 : 409, revisionOf(first, part));
   }
   await list("after every part changed");
 
-  const good = revisions["fixtures"];
+  // A request without a body is refused before anything is asked of its header.
+  const good = revisions.native["fixtures"];
   await everyCaller(bench, "catalog.manage", [
-    ["PATCH", place(named, "fixtures"), 428, { body: { fields: {} } }],
-    ["PATCH", place(named, "none"), 428, { body: { fields: {} } }],
+    ["PATCH", place(named, "fixtures"), 400],
+    ["PATCH", place(named, "none"), 400],
   ]);
   for (const revision of [undefined, "", "*", '"*"', "W/", '""']) await save("fixtures", {}, 428, revision);
   for (const revision of ["other", `${good}0`, `"${good}`, `"${good}", "other"`])
     await save("fixtures", {}, 409, revision);
-  await save("fixtures", {}, 409, revisions["basics"]);
+  await save("fixtures", {}, 409, revisionOf(revisions, "basics"));
   await save("none", {}, 400, good);
   await save("FIXTURES", {}, 400, good);
   for (const fields of [
@@ -494,8 +522,8 @@ export async function edited(bench: Bench) {
     { displayName: "x" },
   ])
     await save("fixtures", fields, 400, good);
-  await save("promotion-plan", { promotionRequiresReview: "on" }, 400, revisions["promotion-plan"]);
-  await save("migration-evidence", { migrationEvidenceText: " " }, 400, revisions["migration-evidence"]);
+  await save("promotion-plan", { promotionRequiresReview: "on" }, 400, revisionOf(revisions, "promotion-plan"));
+  await save("migration-evidence", { migrationEvidenceText: " " }, 400, revisionOf(revisions, "migration-evidence"));
   for (const body of ["{", "null", "[]", "7", ""]) {
     const request = at(place(named, "fixtures"), admin, { method: "PATCH", headers: { "If-Match": good! }, body });
     await compare.same(`a form that is ${JSON.stringify(body)}`, 400, request);
@@ -515,12 +543,10 @@ export async function edited(bench: Bench) {
   await elsewhere(["none", "edit"], 404);
   await elsewhere([card.provider, "edit", "?profileKey=none"], 404);
   await elsewhere([` ${card.provider.toUpperCase()} `, " edit ", query], 409);
-  const twice = await databases
-    .on("typescript", "catalog")
-    .query<{
-      provider: string;
-      version: string;
-    }>(`SELECT provider_key AS provider, profile_version AS version FROM ${table} GROUP BY 1, 2 HAVING count(*) > 1`);
+  const twice = await databases.on("typescript", "catalog").query<{
+    provider: string;
+    version: string;
+  }>(`SELECT provider_key AS provider, profile_version AS version FROM ${table} GROUP BY 1, 2 HAVING count(*) > 1`);
   await elsewhere([twice.rows[0]!.provider, twice.rows[0]!.version], 409);
   const job = {
     job_id: "job_profile_part",
@@ -539,11 +565,17 @@ export async function edited(bench: Bench) {
 
   // Without a contract some parts have nothing to be written to.
   await onBoth(bench, `UPDATE ${table} SET executable_mapping_contract_json = NULL WHERE profile_version = 'edit'`);
-  revisions = (await does("clone", 201, named, copied("edit-2"))).native.json<Told>().sectionFingerprints;
+  await does("clone", 201, named, copied("edit-2"));
+  const now = await compare.ask(at(all, admin));
+  const stored = (answer: Answer) =>
+    answer
+      .json<{ items: readonly (Told & Readonly<{ providerKey: string; profileVersion: string }>)[] }>()
+      .items.find((one) => one.providerKey === card.provider && one.profileVersion === "edit")!.sectionFingerprints;
+  revisions = { typescript: stored(now.typescript), native: stored(now.native) };
   const needs = new Set(["source-observation", "normalized-observation", "external-references"]);
   for (const part of ["reference-hierarchy", "duplicate-prevention", "promotion-plan"]) needs.add(part);
   for (const [part, [, fields]] of Object.entries(parts))
-    await save(part, fields, needs.has(part) ? 400 : 200, revisions[part]);
+    await save(part, fields, needs.has(part) ? 400 : 200, revisionOf(revisions, part));
   await list("after a version without a contract changed");
   await onBoth(bench, `DELETE FROM ${table} WHERE profile_version LIKE 'edit%'`);
 }
@@ -610,6 +642,17 @@ export async function editedOdd(bench: Bench) {
     [card.provider, card.profile, card.version],
   );
   type Whole = Readonly<Record<string, Json>>;
+  const instead: readonly (Json | undefined)[] = [
+    undefined,
+    null,
+    "",
+    "x",
+    7,
+    [],
+    [7, null, "x", {}],
+    {},
+    { kind: "x", selector: 7 },
+  ];
   for (const [part, members] of Object.entries(kept))
     for (const [column, whole, names] of [
       ["profile_json", card.profile_json as Whole, members[0]],
@@ -620,7 +663,7 @@ export async function editedOdd(bench: Bench) {
           JSON.stringify(value),
         ]);
       for (const name of names)
-        for (const other of [undefined, null, "", "x", 7, [], [7, null, "x", {}], {}, { kind: "x", selector: 7 }]) {
+        for (const other of instead) {
           const { [name]: _, ...rest } = whole;
           await write(other === undefined ? rest : { ...rest, [name]: other });
           const place = `${part} with ${name} ${JSON.stringify(other ?? null)}`;

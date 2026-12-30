@@ -324,6 +324,12 @@ export async function again(bench: Bench) {
   await ask("nothing new", 1, "PUT", `${all}/pmp_again`, { name: "Shirt" });
   await everywhere(bench, ["UPDATE catalog_dimensions SET status = 'archived' WHERE dimension_id = 'dim_shirt'"]);
   await ask("a name, once what it matches is archived", 2, "PUT", `${all}/pmp_again`, { name: "Later" });
+  // As one was stored before a profile could match by a Field value.
+  await everywhere(bench, [
+    `UPDATE event_store_events SET payload = payload #- '{profile,matchFieldValues}'
+      WHERE event_type LIKE 'catalog.product-measure-profile.%' AND payload->'profile'->>'profileId' = 'pmp_again'`,
+  ]);
+  await ask("nothing new of an earlier one", 2, "PUT", `${all}/pmp_again`, { name: "Later" });
   await kept(bench, "once it was given again");
   await everywhere(bench, gone);
 }

@@ -169,13 +169,13 @@ fn a_location_is_written_with_its_address_as_json() {
     let address = r#"{"city":"Chicago"}"#;
     assert_eq!(
         created.first.values,
-        some(&["loc_1", "acc_1", "Main", "CHI", address, AT])
+        some(&["loc_1", "acc_1", "Main", "CHI", address, "7", AT])
     );
     assert_eq!(created.then, Then::Nothing);
     let updated = planned("inventory.storage-location.updated", data);
     assert_eq!(
         updated.first.values,
-        some(&["loc_1", "Main", "CHI", address, AT])
+        some(&["loc_1", "Main", "CHI", address, AT, "7"])
     );
     // `JSON.stringify(undefined)` binds NULL and `JSON.stringify(null)` is JSON.
     let updated = planned("inventory.storage-location.updated", json!({}));
@@ -185,7 +185,7 @@ fn a_location_is_written_with_its_address_as_json() {
     assert_eq!(updated.first.values[3].as_deref(), Some("null"));
     let archived = json!({ "storageLocationId": "loc_1" });
     let archived = planned("inventory.storage-location.archived", archived);
-    assert_eq!(archived.first.values, some(&["loc_1", AT]));
+    assert_eq!(archived.first.values, some(&["loc_1", AT, "7"]));
 }
 
 #[test]
@@ -732,6 +732,145 @@ fn each_part_of_a_selector_must_match() {
     ] {
         assert_eq!(hits(selector.clone()), expected, "{selector}");
     }
+}
+
+const RESOLVER: &str = include_str!("../../../../api/evidence-requirement-resolver.ts");
+const EVIDENCE: &str = include_str!("../../../../../listing-evidence-policy/domain/policy.ts");
+const GROUPS: &str = include_str!(
+    "../../../../../../../../infrastructure/bounded-context-runtime/projection-groups.ts"
+);
+const SUBSCRIPTIONS: &str = include_str!(
+    "../../../../../../../../infrastructure/bounded-context-runtime/subscription-store.ts"
+);
+
+/// The incumbent's text that says when an item's Catalog facts may still arrive.
+#[test]
+fn what_the_catalog_may_still_say_is_the_incumbent_text() {
+    let pins = [
+        (
+            RESOLVER,
+            "/**\n * True while a published item",
+            "\n}\n",
+            0xc92a_6f10_327d_77a7,
+        ),
+        (
+            EVIDENCE,
+            "/** Whether the rule would match under some",
+            "\n}\n",
+            0x54c7_86eb_51fb_0b0c,
+        ),
+        (
+            GROUPS,
+            "export function projectionGroupRowsIncompleteSql(",
+            "\n}\n",
+            0x6935_7d30_3057_bdb2,
+        ),
+        (
+            SUBSCRIPTIONS,
+            "const subscriptionAppliedSql =",
+            "`;\n",
+            0xa9bf_2283_7bd2_7286,
+        ),
+        (
+            SUBSCRIPTIONS,
+            "export function subscriptionCheckpointsRequireRecoverySql(",
+            "\n}\n",
+            0xb54f_01fe_3510_31b5,
+        ),
+    ];
+    let changed: Vec<_> = pins
+        .iter()
+        .filter_map(|(text, from, to, pin)| {
+            let start = text.find(from).unwrap_or_else(|| panic!("{from}"));
+            let end = text[start..].find(to).unwrap_or_else(|| panic!("{to}"));
+            let hash = text[start..start + end]
+                .bytes()
+                .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                });
+            (hash != *pin).then(|| format!("{from}: {hash:#018x}"))
+        })
+        .collect();
+    assert!(changed.is_empty(), "{changed:#?}");
+}
+
+/// While an item's Catalog facts may still arrive, a rule waits if only they keep it from matching.
+#[test]
+fn a_rule_waits_for_what_the_catalog_may_still_say() {
+    let categories = ["cat_a".to_owned()];
+    let facts = Facts {
+        categories: &categories,
+        options: Some(&[("d", "o")]),
+        ..facts()
+    };
+    let waits = |facts: &Facts<'_>, selectors: &[Value]| {
+        let rules: Vec<Value> = selectors
+            .iter()
+            .map(|selector| json!({ "selector": selector }))
+            .collect();
+        policy(rules.into()).unwrap().awaits(facts)
+    };
+    let option = |id: &str| json!([{ "dimensionId": "d", "optionId": id }]);
+    let high = json!({ "minimumAmount": "10.01", "maximumAmount": null });
+    for (selector, expected) in [
+        (json!({}), false),
+        (json!({ "blueprintIds": ["bp_1"] }), true),
+        (json!({ "categoryIds": ["cat_a"] }), false),
+        (json!({ "categoryIds": ["cat_b"] }), true),
+        (
+            json!({ "categoryIds": ["cat_a"], "blueprintIds": ["bp_1"] }),
+            true,
+        ),
+        (
+            json!({ "categoryIds": ["cat_b"], "catalogItemIds": ["cat_2"] }),
+            false,
+        ),
+        (
+            json!({ "categoryIds": ["cat_b"], "productIds": ["cat_2::"] }),
+            false,
+        ),
+        (
+            json!({ "categoryIds": ["cat_b"], "options": option("o") }),
+            true,
+        ),
+        (
+            json!({ "categoryIds": ["cat_b"], "options": option("p") }),
+            false,
+        ),
+        (
+            json!({ "categoryIds": ["cat_b"], "gradedItem": true }),
+            false,
+        ),
+        (
+            json!({ "categoryIds": ["cat_b"], "priceBand": high }),
+            false,
+        ),
+    ] {
+        let waiting = waits(&facts, std::slice::from_ref(&selector));
+        assert_eq!(waiting, Some(expected), "{selector}");
+    }
+    let price = Facts {
+        price: "ten",
+        ..facts.clone()
+    };
+    let category = json!({ "categoryIds": ["cat_b"] });
+    assert_eq!(waits(&price, std::slice::from_ref(&category)), Some(false));
+    assert_eq!(launch().awaits(&facts), Some(false));
+
+    // Whichever comes first: one that waits, or one that reads options nobody recorded.
+    let older = Facts {
+        options: None,
+        ..facts.clone()
+    };
+    let reads = json!({ "options": option("o") });
+    let hidden = json!({ "options": option("o"), "categoryIds": ["cat_b"] });
+    assert_eq!(waits(&older, std::slice::from_ref(&reads)), None);
+    assert_eq!(waits(&older, std::slice::from_ref(&hidden)), None);
+    assert_eq!(
+        waits(&older, &[category.clone(), reads.clone()]),
+        Some(true)
+    );
+    assert_eq!(waits(&older, &[reads, category]), None);
 }
 
 #[test]
