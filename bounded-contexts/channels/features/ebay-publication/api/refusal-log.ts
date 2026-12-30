@@ -45,17 +45,20 @@ function refusedParts(response: Response, answer: Body) {
 }
 
 /**
- * Passes every answer on as it came, and logs eBay's own reason for what it refused: the operation itself keeps only
- * one of our own codes. Never logs a token, an offer number or an answer that refused nothing.
+ * Passes every answer on with its status and content, and logs eBay's own reason for what it refused: the operation
+ * itself keeps only one of our own codes. Never logs a token, an offer number or an answer that refused nothing.
  */
 export function loggingEbayRefusals(transport: typeof fetch, operation: Operation): typeof fetch {
   return async (input, init) => {
     const response = await transport(input, init);
     const method = init?.method ?? "GET";
     if (response.ok && method === "GET") return response;
-    const answer = await readEbayProviderJson(response.clone(), 256 * 1024, true).then(record, () => null);
+    // Read once and handed on, because half of a cloned body can't be given up without the other. One that can't be
+    // read is handed on empty, which is as unreadable.
+    const answer = await readEbayProviderJson(response, 256 * 1024, true).then(record, () => null);
+    const handedOn = new Response(answer && JSON.stringify(answer), { status: response.status });
     const refused = answer || !response.ok ? refusedParts(response, answer ?? {}) : null;
-    if (refused && !refused.length) return response;
+    if (refused && !refused.length) return handedOn;
     const { operationId, connectionId, channelListingId } = operation;
     const path = new URL(String(input)).pathname.replace("/sell/inventory/v1/", "").replace(/\/[^/]+/u, "/{id}");
     console.warn(
@@ -70,6 +73,6 @@ export function loggingEbayRefusals(transport: typeof fetch, operation: Operatio
         ...(refused ? { refused } : { status: response.status }),
       }),
     );
-    return response;
+    return handedOn;
   };
 }
