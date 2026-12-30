@@ -247,3 +247,41 @@ fn a_name_someone_else_writes_too_ends_the_try() {
     world.others = vec![Some((format!("{STREAM}{hash}"), entry))];
     assert_eq!(promoted(&mut world).unwrap_err().words, MOVED);
 }
+
+#[test]
+fn of_the_same_name_of_several_cards_the_last_is_kept() {
+    let of = |observation: &str, text: &str| {
+        let alias = Alias {
+            observation: Some(observation.into()),
+            ..of_set(text, "pending")
+        };
+        alias.built().unwrap()
+    };
+    let found = vec![of("o1", "Base"), of("o1", "Card"), of("o2", "base")];
+    let before = found[0].hashed(None);
+    let told = |kept: Vec<(Alias, String)>| {
+        let told = kept.into_iter().map(|(alias, hash)| {
+            assert_eq!(hash, alias.hashed(None));
+            assert_eq!(alias.hash, alias.hashed(alias.id.as_deref()));
+            (alias.observation.unwrap(), alias.text, alias.id)
+        });
+        told.collect::<Vec<_>>()
+    };
+    let row = |observation: &str, text: &str, id: Option<&str>| {
+        (
+            observation.to_owned(),
+            text.to_owned(),
+            id.map(str::to_owned),
+        )
+    };
+    let last = [row("o2", "base", None), row("o1", "Card", None)];
+    assert_eq!(told(kept(found.clone(), &HashMap::new()).unwrap()), last);
+    // One with a target is a row of its own.
+    let targets = HashMap::from([(("o1".to_owned(), before), "ref_1".to_owned())]);
+    let both = [
+        row("o1", "Base", Some("ref_1")),
+        row("o1", "Card", None),
+        row("o2", "base", None),
+    ];
+    assert_eq!(told(kept(found, &targets).unwrap()), both);
+}

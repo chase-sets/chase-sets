@@ -4,7 +4,7 @@ import { centsToMoneyAmount, tryMoneyToCents } from "@chase-sets/primitives/mone
 import {
   assert,
   assertNever,
-  ensurePositiveInteger,
+  ensureLineQuantity,
   normalizeOptionalText,
   normalizeRequiredText,
   normalizeVersionSelection,
@@ -488,7 +488,7 @@ export const decideCheckoutCart: AggregateDecider<CheckoutCartState, CheckoutCar
             itemImageLoadingSrcSet: normalizeOptionalText(command.itemImageLoadingSrcSet),
             selectedOptions: normalizeVersionSelection(command.selectedOptions),
             productSummary: normalizeOptionalText(command.productSummary),
-            quantity: ensurePositiveInteger(command.quantity, "Cart quantity must be a positive whole number."),
+            quantity: ensureLineQuantity(command.quantity, "Cart quantity"),
             fulfillmentMode: normalizeFulfillmentMode(command.fulfillmentMode, command.lockedListingId),
             lockedListingId: normalizeOptionalText(command.lockedListingId),
             sellerPreferenceId: normalizeOptionalText(command.sellerPreferenceId),
@@ -505,7 +505,7 @@ export const decideCheckoutCart: AggregateDecider<CheckoutCartState, CheckoutCar
           type: "checkout.cart.line-quantity-set",
           data: {
             lineId: command.lineId,
-            quantity: ensurePositiveInteger(command.quantity, "Cart quantity must be a positive whole number."),
+            quantity: ensureLineQuantity(command.quantity, "Cart quantity"),
           },
         },
       ];
