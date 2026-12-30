@@ -2571,7 +2571,7 @@ describe("source observation runtime: provider integration jobs", () => {
               id: "base1",
               name: "Base Set",
               serie: { id: "base", name: "Base" },
-              cardCount: { official: 102, total: 102 },
+              cardCount: { official: 1, total: 1 },
               cards: [{ id: "base1-1", localId: "1", name: "Abra" }],
             }
           : {
@@ -2610,6 +2610,86 @@ describe("source observation runtime: provider integration jobs", () => {
     });
   });
 
+  describe("a TCGdex set with something missing", () => {
+    const importBaseSet = async (
+      cardCount: object | undefined,
+      cards: readonly { id: string; localId?: string | null }[],
+    ) => {
+      const harness = createIntegrationJobClaimHandoffHarness({ renewSucceeds: true });
+      const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+        const card = cards.find(({ id }) => String(url).endsWith(`/cards/${id}`));
+        return Response.json(
+          card
+            ? {
+                ...card,
+                name: `Card ${card.id}`,
+                category: "Pokemon",
+                rarity: "Common",
+                set: { id: "base1", name: "Base Set" },
+                variants: { normal: true },
+              }
+            : { id: "base1", name: "Base Set", serie: { id: "base", name: "Base" }, cardCount, cards },
+        );
+      });
+      const services = createSourceObservationRuntime(harness.deps, {} as CatalogItemServices, harness.referenceData);
+      try {
+        await services.processNextIntegrationJob({ claimOwnerId: "worker-1", claimTtlMs: 120_000 });
+      } finally {
+        fetch.mockRestore();
+      }
+      const result = harness.job.result as {
+        failed: number;
+        outcomes: { status: string; observed: number; reason: string }[];
+      };
+      const numbers = harness.appendedSourceEvents.flatMap(({ payload }) =>
+        "normalized" in payload ? [(payload.normalized as { cardNumber: string }).cardNumber] : [],
+      );
+      return { failed: result.failed, outcome: result.outcomes[0]!, numbers };
+    };
+
+    it("records what a short list has, and does not call the set imported", async () => {
+      const { failed, outcome, numbers } = await importBaseSet({ official: 3, total: 3 }, [
+        { id: "base1-1", localId: "1" },
+        { id: "base1-2", localId: "2" },
+      ]);
+      expect(numbers).toEqual(["1", "2"]);
+      expect(failed).toBe(1);
+      expect(outcome).toMatchObject({ status: "failed", observed: 2 });
+      expect(outcome.reason).toContain("TCGdex lists 2 of the 3 cards of Base Set.");
+    });
+
+    it.each([
+      [{ official: 102, total: 102 }, "TCGdex lists 0 of the 102 cards of Base Set."],
+      [undefined, "TCGdex lists no cards for Base Set."],
+    ])("does not call a set without cards imported (%o)", async (cardCount, reason) => {
+      const { failed, outcome, numbers } = await importBaseSet(cardCount, []);
+      expect(numbers).toEqual([]);
+      expect(failed).toBe(1);
+      expect(outcome).toMatchObject({ status: "failed", observed: 0, reason });
+    });
+
+    it("leaves a card without a collector number out and says which", async () => {
+      const { failed, outcome, numbers } = await importBaseSet({ official: 3, total: 3 }, [
+        { id: "base1-1", localId: "1" },
+        { id: "base1-x" },
+        { id: "base1-y", localId: null },
+      ]);
+      expect(numbers).toEqual(["1"]);
+      expect(failed).toBe(1);
+      expect(outcome).toMatchObject({ status: "failed", observed: 1 });
+      expect(outcome.reason).toContain("no collector number for 2 of the cards of Base Set");
+      expect(outcome.reason).toContain("base1-x, base1-y");
+    });
+
+    it("calls a set imported when its list has every card", async () => {
+      const { failed, outcome } = await importBaseSet({ official: 1, total: 2 }, [
+        { id: "base1-1", localId: "1" },
+        { id: "base1-2", localId: "2" },
+      ]);
+      expect(failed).toBe(0);
+      expect(outcome).toMatchObject({ status: "imported", observed: 2 });
+    });
+  });
   it("hands off provider integration imports when the durable claim is lost before recording observations", async () => {
     const harness = createIntegrationJobClaimHandoffHarness();
     const originalFetch = globalThis.fetch;
