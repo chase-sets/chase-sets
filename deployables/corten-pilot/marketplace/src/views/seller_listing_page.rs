@@ -308,7 +308,13 @@ impl<'a> Paused<'a> {
 
 /// Why it is paused, how that ends and where to go for it.
 #[component(css = SellerListingPage)]
-fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paused<'a>, ready: bool, manage: bool) -> impl Render {
+fn PausedBecause<'a>(
+    p: Pilot,
+    listing: &'a crate::api::SellerListing,
+    why: Paused<'a>,
+    ready: bool,
+    manage: bool,
+) -> impl Render {
     html! {
         <p>
             {match why {
@@ -644,9 +650,10 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
     let price = e.price_amount.as_deref().unwrap_or(&l.price_amount);
     let price_now = money(t, Some(&l.price_amount), l.price_currency_code.as_deref());
     let price_open = e.price_amount.is_some() || e.preview.is_some() || l.price_currency_code.is_none();
-    let cap = e.quantity_cap.clone().unwrap_or_else(|| {
-        if l.follows_stock || l.sold_out() { String::new() } else { l.quantity_cap.to_string() }
-    });
+    let cap = e
+        .quantity_cap
+        .clone()
+        .unwrap_or_else(|| if l.follows_stock || l.sold_out() { String::new() } else { l.quantity_cap.to_string() });
     let (pe, qe) = (e.errors.within(PriceFormId), e.errors.within(QuantityFormId));
     let (quantity_now, limits_now) = (quantity(p, l), limits(p, l));
     let quantity_hint = p.listing_page_quantity_hint();
