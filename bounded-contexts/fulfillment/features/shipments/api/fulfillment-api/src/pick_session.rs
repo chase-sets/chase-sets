@@ -867,7 +867,7 @@ mod tests {
     #[test]
     fn a_new_list_has_a_name_of_its_own() {
         let name = uuid();
-        assert!(crate::recovery::is_key(&name), "{name}");
+        assert!(crate::recovery::is_key(&name));
         assert_ne!(name, uuid());
     }
 }

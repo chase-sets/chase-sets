@@ -443,27 +443,40 @@ pub async fn read(
 mod tests {
     use super::*;
 
-    /// The value is `cursors(...).token`'s for the same seller, session and record.
+    fn of(case: &HashMap<String, String>) -> Cursors<'_> {
+        Cursors {
+            seller: &case["seller"],
+            session: &case["session"],
+        }
+    }
+
+    /// The cursors are `cursors(...).token`'s for the same seller, session and record.
     #[test]
     fn a_page_begins_where_its_seller_s_session_was_told() {
-        let of = |seller, session| Cursors { seller, session };
-        let cursor = of("acc_1", "ses_1").after("cfr_1");
-        assert_eq!(
-            cursor,
-            "bc03a7ea02babe9b948da1cd77045737f2b8007cab92ec945e44b3eaf33b4b244a474b82ec6761b429291a334c06c553937d175c01c9b97822ec0fe6a6c641ac"
-        );
-        assert!(of("acc_1", "ses_1").is_valid(&cursor));
-        assert!(!of("acc_1", "ses_2").is_valid(&cursor));
-        assert!(!of("acc_2", "ses_1").is_valid(&cursor));
-        let other = hex("cfr_2") + &cursor[64..];
-        assert!(!of("acc_1", "ses_1").is_valid(&other));
-        for odd in [
+        let cases = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cursor-cases.json");
+        let cases: Vec<HashMap<String, String>> =
+            serde_json::from_slice(&std::fs::read(cases).unwrap()).unwrap();
+        for (at, case) in cases.iter().enumerate() {
+            let cursor = of(case).after(&case["record"]);
+            assert_eq!(cursor, case["cursor"]);
+            for other in &cases {
+                let is_same = ["seller", "session"].map(|name| case[name] == other[name]);
+                assert_eq!(of(other).is_valid(&cursor), is_same == [true; 2]);
+            }
+            let moved = hex(&cases[(at + 1) % cases.len()]["record"]) + &cursor[64..];
+            assert!(!of(case).is_valid(&moved));
+        }
+        let cursor = &cases[0]["cursor"];
+        for (at, odd) in [
             "",
             &cursor[1..],
             &cursor.to_uppercase(),
             &format!("{cursor}\n"),
-        ] {
-            assert!(!is_cursor(odd), "{odd}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(!is_cursor(odd), "{at}");
         }
     }
 
