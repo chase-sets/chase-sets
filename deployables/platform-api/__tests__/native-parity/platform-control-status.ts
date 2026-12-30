@@ -396,7 +396,8 @@ const reachable = ({ databases }: Bench, is: boolean) =>
     sides.map(async (side) => {
       const [name, elsewhere] = [new URL(databases.urls[side][control]).pathname.slice(1), databases.on(side, "auth")];
       await elsewhere.query(`ALTER DATABASE ${name} ALLOW_CONNECTIONS ${is}`);
-      if (!is) await elsewhere.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [name]);
+      if (!is)
+        await elsewhere.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [name]);
     }),
   );
 
