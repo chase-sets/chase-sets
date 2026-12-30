@@ -2426,6 +2426,7 @@ export function createStripePaymentProcessorGateway(
         throw new Error("Stripe checkout session does not have a refundable payment intent.");
       }
 
+      const orderIdsMetadata = boundedOrderIdsMetadataValue(input.orderIds);
       const body = await stripeRequest<StripeRefundResponse>(
         "/v1/refunds",
         {
@@ -2436,7 +2437,8 @@ export function createStripePaymentProcessorGateway(
             reason: "requested_by_customer",
             "metadata[payment_id]": input.paymentId,
             "metadata[refund_id]": input.refundId,
-            "metadata[order_ids]": input.orderIds.join(","),
+            "metadata[order_ids]": orderIdsMetadata.orderIds,
+            ...(orderIdsMetadata.truncated ? { "metadata[order_ids_truncated]": "true" } : {}),
             "metadata[refund_reason]": input.reason,
             ...(input.purpose ? { "metadata[purpose]": input.purpose } : {}),
           }),
@@ -2824,6 +2826,8 @@ export function createStripePaymentProcessorGateway(
 
       if (mapped.kind === "payment-refunded") {
         const object = event.data?.object;
+        const refund =
+          object?.metadata?.order_ids_truncated === "true" ? { ...mapped, orderIdsTruncated: true } : mapped;
         const chargeReference =
           stripeObjectReference(object?.charge) ??
           (mapped.processorPaymentReference.startsWith("ch_") ? mapped.processorPaymentReference : null);
@@ -2834,7 +2838,7 @@ export function createStripePaymentProcessorGateway(
           );
           const paymentIntentReference = paymentIntentReferenceFromCharge(charge);
           return {
-            ...mapped,
+            ...refund,
             processorPaymentKind: paymentIntentReference ? "payment-intent" : mapped.processorPaymentKind,
             processorPaymentReference: paymentIntentReference ?? mapped.processorPaymentReference,
             refundedAmount: mapped.refundedAmount ?? minorUnitsToMoney(charge.amount_refunded ?? null),
@@ -2843,6 +2847,7 @@ export function createStripePaymentProcessorGateway(
               (metadataPaymentId(charge as StripeWebhookObject) as PaymentProcessorWebhookEvent["internalPaymentId"]),
           };
         }
+        return refund;
       }
 
       if (

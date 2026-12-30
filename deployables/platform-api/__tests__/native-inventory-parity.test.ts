@@ -6,10 +6,12 @@ const changes = () => import("./native-parity/inventory-changes");
 const locations = () => import("./native-parity/inventory-locations");
 const adjustments = () => import("./native-parity/inventory-adjustments");
 const sales = () => import("./native-parity/inventory-offline-sales");
+const added = () => import("./native-parity/inventory-new-items");
 const holds = () => import("./native-parity/inventory-holds");
 const returned = () => import("./native-parity/inventory-returns");
 const recovered = () => import("./native-parity/inventory-recovered");
 const channel = () => import("./native-parity/inventory-channel-skus");
+const switched = () => import("./native-parity/inventory-switching");
 const handled = () => import("./native-parity/inventory-handled");
 
 describeParity(
@@ -52,6 +54,14 @@ describeParity(
     "sales that are damaged": async () => (await sales()).damaged,
     "sales that wait for each other": async () => (await sales()).heldUp,
     "sales that are cut off": async () => (await sales()).failures,
+    "items nobody may add": async () => (await added()).refused,
+    "a new item by every caller": async () => (await added()).callers,
+    "items that are added": async () => (await added()).newItems,
+    "the stock behind a listing": async () => (await added()).forListings,
+    "receipts of new items that are damaged": async () => (await added()).damaged,
+    "new items that wait for each other": async () => (await added()).heldUp,
+    "listing stock others decide on": async () => (await added()).decided,
+    "new items that are cut off": async () => (await added()).failures,
     "holds nobody may make": async () => (await holds()).refused,
     "a hold by every caller": async () => (await holds()).callers,
     "stock that is set aside": async () => (await holds()).kept,
@@ -78,13 +88,23 @@ describeParity(
     "what is said of all listings": async () => (await channel()).statements,
     "answers that wait for each other": async () => (await channel()).heldUp,
     "answers that are cut off": async () => (await channel()).failures,
+    "records nobody may hand in": async () => (await switched()).refused,
+    "a record by every caller": async () => (await switched()).callers,
+    "a record that is taken in parts": async () => (await switched()).taken,
+    "the start of selling from a record": async () => (await switched()).begun,
+    "what a seller's own SKUs stand for": async () => (await switched()).resolved,
+    "records that wait for each other": async () => (await switched()).heldUp,
+    "records that are cut off": async () => (await switched()).failures,
+    "a record as large as may be": async () => (await switched()).large,
     "everything stored": async () => (await changes()).stored,
     "changes at one time": async () => (await locations()).races,
     "changes of stock at one time": async () => (await adjustments()).races,
     "sales at one time": async () => (await sales()).races,
+    "new items at one time": async () => (await added()).races,
     "holds at one time": async () => (await holds()).races,
     "decisions at one time": async () => (await returned()).races,
     "actions at one time": async () => (await recovered()).races,
     "answers at one time": async () => (await channel()).races,
+    "records at one time": async () => (await switched()).races,
   },
 );

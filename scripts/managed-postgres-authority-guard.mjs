@@ -24,7 +24,6 @@ const JOB_ENV_SECRET_JOBS = new Set(
     "marketplace-easypost-refund-event-replay.yml easypost-refund-event-replay",
     "platform-digitalocean-drift-digest.yml digest",
     "platform-preview-cleanup.yml delete-stale-verification-webhooks",
-    "platform-preview-cleanup.yml destroy-stale-gate",
     "platform-preview-cleanup.yml destroy-stale-verification",
     "platform-staging-admin-qa-actor-fixtures.yml provision-admin-qa-actor-fixtures",
     "platform-staging-admin-smoke.yml staging-admin-smoke-evidence",
