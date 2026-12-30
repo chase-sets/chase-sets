@@ -879,10 +879,6 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
   return body as T;
 }
 
-const disputeEventTypes = ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"];
-/** 100 events each. */
-const DISPUTE_REPORT_PAGES = 5;
-
 function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEvent | null {
   const paymentObject = event.data?.object;
   if (!paymentObject) {
@@ -2663,15 +2659,17 @@ export function createStripePaymentProcessorGateway(
       return disputes;
     },
     async listDisputeReports(input) {
+      const types = ["charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed"];
+      const maxPages = 5;
       const reports: PaymentProcessorWebhookEvent[] = [];
       let after: string | null = null;
-      for (let page = 0; page < DISPUTE_REPORT_PAGES; page += 1) {
+      for (let page = 0; page < maxPages; page += 1) {
         const query = new URLSearchParams({
           limit: "100",
           "created[gte]": String(Math.floor(input.from.getTime() / 1000)),
           "created[lte]": String(Math.floor(input.until.getTime() / 1000)),
         });
-        for (const type of disputeEventTypes) query.append("types[]", type);
+        for (const type of types) query.append("types[]", type);
         if (after) query.set("starting_after", after);
         const result: Readonly<{ data?: readonly StripeEventEnvelope[]; has_more?: boolean }> = await stripeRequest(
           `/v1/events?${query}`,
