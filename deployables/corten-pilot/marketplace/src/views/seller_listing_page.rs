@@ -129,7 +129,13 @@ fn language(t: SellerListingMsg, code: &str) -> &str {
 
 /// How many are for sale: everything in stock, or the number set.
 fn quantity(p: Pilot, l: &SellerListing) -> String {
-    if l.offers_all_stock() { p.seller_listings_all_in_stock().to_owned() } else { l.quantity_cap.to_string() }
+    if l.sold_out() {
+        p.seller_listings_all_sold().to_owned()
+    } else if l.offers_all_stock() {
+        p.seller_listings_all_in_stock().to_owned()
+    } else {
+        l.quantity_cap.to_string()
+    }
 }
 
 /// The limits set, or that there are none.
@@ -276,6 +282,8 @@ enum Paused<'a> {
     NoPrices,
     /// Chase Sets could not see another channel's orders, so it could have sold twice.
     ChannelUnseen,
+    /// Every unit offered has sold. A new quantity puts it back on sale, and publishing is refused.
+    Sold,
     Unknown,
 }
 
@@ -287,6 +295,7 @@ impl<'a> Paused<'a> {
             (Some("inventory-capacity"), Some(block)) => Self::StockBack(block),
             (Some("policy-input-missing"), _) => Self::NoPrices,
             (Some("channel-inbound-dark"), _) => Self::ChannelUnseen,
+            (Some("quantity-sold"), _) => Self::Sold,
             _ => Self::Unknown,
         })
     }
@@ -299,7 +308,7 @@ impl<'a> Paused<'a> {
 
 /// Why it is paused, how that ends and where to go for it.
 #[component(css = SellerListingPage)]
-fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paused<'a>, ready: bool) -> impl Render {
+fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paused<'a>, ready: bool, manage: bool) -> impl Render {
     html! {
         <p>
             {match why {
@@ -308,6 +317,7 @@ fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paus
                 Paused::StockBack(_) => p.listing_page_paused_stock_back(),
                 Paused::NoPrices => p.listing_page_paused_prices(),
                 Paused::ChannelUnseen => p.listing_page_paused_channel(),
+                Paused::Sold => p.listing_page_paused_sold(),
                 Paused::Unknown => p.listing_page_paused(),
             }}
             if ready && why.publish_next() {
@@ -337,6 +347,9 @@ fn PausedBecause<'a>(p: Pilot, listing: &'a crate::api::SellerListing, why: Paus
             }
             Paused::ChannelUnseen => {
                 <p><a href={url::Channels::default()}>{p.listing_page_paused_channel_open()}</a></p>
+            }
+            Paused::Sold if manage => {
+                <p><a href={QuantityFormId.fragment()}>{p.listing_page_change_quantity()}</a></p>
             }
             _ => {}
         }
@@ -368,7 +381,7 @@ fn Status<'a>(p: Pilot, screen: &'a ListingScreen, manage: bool) -> impl Render 
         <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <h2 id="listing-status">{title}</h2>
             if let Some(why) = paused {
-                <PausedBecause p={p} listing={l} why={why} ready={!missing} />
+                <PausedBecause p={p} listing={l} why={why} ready={!missing} manage={manage} />
             }
             if missing {
                 <p>{if paused.is_some() { p.listing_page_paused_needs() } else { p.listing_page_needs() }}</p>
@@ -427,7 +440,7 @@ fn Actions<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen) -> impl Render 
     let l = &screen.listing;
     let off = screen.blocked();
     let paused = Paused::of(l);
-    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete() && !l.channel_only();
+    let publish = matches!(l.status.as_str(), "draft" | "paused") && !screen.incomplete() && !l.channel_only() && !l.sold_out();
     let next = paused.is_none_or(Paused::publish_next);
     let guidelines = on_public("/help/buying/community-guidelines-and-enforcement");
     let contact = on_public("/contact");
@@ -562,6 +575,7 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerL
         .filter(|bps| *bps > 0)
         .map(|bps| p.listing_page_contribution_text(&percent(t, bps)).to_string());
     let left = match (l.offers_all_stock(), l.status == "active") {
+        _ if l.sold_out() => None,
         (true, true) => l.visible_quantity.map(|n| p.seller_listings_available(n).to_string()),
         (false, _) => l.left_in_stock().map(|n| p.seller_listings_left_in_stock(n).to_string()),
         (true, false) => None,
@@ -630,10 +644,13 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
     let price = e.price_amount.as_deref().unwrap_or(&l.price_amount);
     let price_now = money(t, Some(&l.price_amount), l.price_currency_code.as_deref());
     let price_open = e.price_amount.is_some() || e.preview.is_some() || l.price_currency_code.is_none();
-    let cap = e.quantity_cap.clone().unwrap_or_else(|| if l.follows_stock { String::new() } else { l.quantity_cap.to_string() });
+    let cap = e.quantity_cap.clone().unwrap_or_else(|| {
+        if l.follows_stock || l.sold_out() { String::new() } else { l.quantity_cap.to_string() }
+    });
     let (pe, qe) = (e.errors.within(PriceFormId), e.errors.within(QuantityFormId));
     let (quantity_now, limits_now) = (quantity(p, l), limits(p, l));
-    let quantity_hint = p.seller_listing_all_in_stock_hint();
+    let quantity_hint = p.listing_page_quantity_hint();
+    let quantity_open = e.quantity_cap.is_some() || l.sold_out();
     let amount = |amount: &Option<String>| money(t, amount.as_deref(), Some(currency));
     html! {
         <Fold title={p.listing_page_change_price()} note={price_now.as_deref()} open={price_open}>
@@ -701,7 +718,7 @@ fn Changes<'a>(t: SellerListingMsg, p: Pilot, id: &'a str, screen: &'a ListingSc
                 </div>
             </form>
         </Fold>
-        <Fold title={p.listing_page_change_quantity()} note={Some(quantity_now.as_str())} open={e.quantity_cap.is_some()}>
+        <Fold title={p.listing_page_change_quantity()} note={Some(quantity_now.as_str())} open={quantity_open}>
             <form id={QuantityFormId} class={Form} method="post" action={here(id, screen)}>
                 <input type="hidden" name={f.intent} value="update-quantity-cap">
                 {SubmitKey::field(f.attempt)}
