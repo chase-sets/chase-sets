@@ -771,6 +771,12 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     projectionName: "marketplace-catalog-picture-projection",
     sourceContextName: "catalog",
   }),
+  // Which printing of a card each catalog item is, for the lines of an order.
+  "card-variant": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-catalog-card-variant-projection",
+    sourceContextName: "catalog",
+  }),
   "policy-channels": Object.freeze({
     targetContextName: "channels",
     projectionName: "platform-policy-document-projection",
