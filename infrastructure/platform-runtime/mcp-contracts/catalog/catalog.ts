@@ -627,7 +627,10 @@ const blueprintTools: readonly McpToolDescriptor[] = [
   blueprintWrite("archive-blueprint", "Archive Blueprint", {}, [], "destructive"),
 ];
 
-const inches = (what: string) => ({ type: "number" as const, description: `${what} of one unit in inches, above zero.` });
+const inches = (what: string) => ({
+  type: "number" as const,
+  description: `${what} of one unit in inches, above zero.`,
+});
 const measureProfileId = {
   profileId: stringProperty("Product Measure Profile identifier, with the prefix pmp_."),
 };
