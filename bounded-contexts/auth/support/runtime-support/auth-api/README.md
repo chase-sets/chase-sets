@@ -329,7 +329,7 @@ is `passkey_challenge_expired`:
    2. Whoever is new is called by what stands before the `@`.
    3. Whoever is new and was let in by a wave of the waitlist is a founder for 60 days from then on. Identity stores that
       together with their account, or later where the account is there without it.
-   4. The answer also names the commit that says the address is theirs.
+   4. The answer names the commit that says the address is theirs.
 4. A link can hold the details of a registration that is finished when it is used. Nothing makes one, and a test looks at
    that. The TypeScript could finish it. Here the answer is 503, and the link can still be used there.
 
