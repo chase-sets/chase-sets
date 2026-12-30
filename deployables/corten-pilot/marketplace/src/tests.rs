@@ -12512,7 +12512,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             "ord_part" => (None, "allowed"),
             _ => (None, "expired"),
         };
-        detail["reviewOutcome"] = if matches!(rest, "ord_paid" | "ord_sold") {
+        detail["reviewOutcome"] = if matches!(rest, "ord_paid" | "ord_free") {
             json!({ "status": "unavailable", "opportunity": null })
         } else {
             json!({ "status": "ready", "opportunity": {
@@ -13243,7 +13243,7 @@ async fn an_orders_review_says_why_it_cannot_be_written_or_where_it_stands() {
     }
     // Reviews that cannot be read are worth a word only once the order may have arrived.
     let unread = "Review status is temporarily unavailable";
-    for (id, told) in [("ord_paid", false), ("ord_sold", true)] {
+    for (id, told) in [("ord_paid", false), ("ord_free", true)] {
         let (_, _, html) = pilot.send(get(&format!("/account/sales/{id}"), Some("merchant"))).await;
         assert_eq!(html.contains(unread), told, "{id}: {html}");
     }
