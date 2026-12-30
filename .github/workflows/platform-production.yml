@@ -1235,6 +1235,7 @@ jobs:
       TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
       TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
       TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+      SES_EVENT_TOPIC_ARN: ${{ vars.SES_EVENT_TOPIC_ARN || '' }}
       TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
       TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
       TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}
@@ -2466,6 +2467,7 @@ jobs:
       TF_VAR_ses_from_email: ${{ vars.SES_FROM_EMAIL || '' }}
       TF_VAR_ses_configuration_set_name: ${{ vars.SES_CONFIGURATION_SET_NAME || '' }}
       TF_VAR_ses_source_arn: ${{ secrets.SES_SOURCE_ARN || '' }}
+      SES_EVENT_TOPIC_ARN: ${{ vars.SES_EVENT_TOPIC_ARN || '' }}
       TF_VAR_observability_enabled: ${{ vars.OBSERVABILITY_ENABLED == 'false' && 'false' || 'true' }}
       TF_VAR_observability_otlp_endpoint: ${{ vars.OBSERVABILITY_OTLP_ENDPOINT || '' }}
       TF_VAR_observability_otlp_headers: ${{ secrets.OBSERVABILITY_OTLP_HEADERS || '' }}

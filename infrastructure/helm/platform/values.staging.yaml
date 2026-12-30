@@ -556,6 +556,8 @@ components:
       - name: "SCRYDEX_TEAM_ID"
         secret: true
         secretKey: "SCRYDEX_TEAM_ID"
+      - name: "SES_EVENT_TOPIC_ARN"
+        value: ""
       - name: "STRIPE_API_BASE_URL"
         value: "https://api.stripe.com"
       - name: "STRIPE_CONNECT_ACCOUNTS_API"

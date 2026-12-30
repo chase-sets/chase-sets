@@ -29,6 +29,7 @@ const variables = {
   TF_VAR_ses_aws_region: "us-east-2",
   TF_VAR_ses_from_email: "Example Shop <hello@example.test>",
   TF_VAR_ses_configuration_set_name: "transactional",
+  SES_EVENT_TOPIC_ARN: "arn:aws:sns:us-east-2:123456789012:ses-transactional",
   TF_VAR_stripe_api_base_url: "https://stripe.example.test",
   TF_VAR_easypost_api_base_url: "https://easypost.example.test/v2",
   TF_VAR_production_runtime_profile: "proof",
@@ -114,6 +115,7 @@ describe.each(environments)("%s runtime env", (environment) => {
       SES_AWS_REGION: "us-east-2",
       SES_FROM_EMAIL: "Example Shop <hello@example.test>",
       SES_CONFIGURATION_SET_NAME: "transactional",
+      SES_EVENT_TOPIC_ARN: "arn:aws:sns:us-east-2:123456789012:ses-transactional",
       STRIPE_API_BASE_URL: "https://stripe.example.test",
       EASYPOST_API_BASE_URL: "https://easypost.example.test/v2",
     });
