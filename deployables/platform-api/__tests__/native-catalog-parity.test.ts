@@ -10,6 +10,7 @@ const items = () => import("./native-parity/catalog-items");
 const publishing = () => import("./native-parity/catalog-publishing");
 const queues = () => import("./native-parity/catalog-queues");
 const decisions = () => import("./native-parity/catalog-decisions");
+const acceptance = () => import("./native-parity/catalog-acceptance");
 
 describeParity(
   "the native host answers for the Catalog",
@@ -50,6 +51,10 @@ describeParity(
     "decisions about other names": async () => (await decisions()).names,
     "decisions about what providers call a set": async () => (await decisions()).mappings,
     "two decisions at once": async () => (await decisions()).overtaken,
+    "a proposed set that the Catalog has": async () => (await acceptance()).bound,
+    "a proposed set that becomes a new one": async () => (await acceptance()).created,
+    "what providers call an accepted set": async () => (await acceptance()).repointed,
+    "an acceptance that is overtaken": async () => (await acceptance()).overtaken,
     "changes of many that are under way": async () => (await queues()).jobs,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
