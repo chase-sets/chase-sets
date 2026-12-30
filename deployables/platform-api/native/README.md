@@ -111,12 +111,9 @@ only a write that has to wait may take some of those. A small answer therefore d
    `send_timeout`; until then a native answer keeps its room. At most 128 relayed answers of more than 32 KB
    (`CARRIED`) are under way at once. A read that would be one more is 503 `unavailable` with `Retry-After: 5`, and
    `platform-api.native.relay-full` is logged. Streams of events don't count, and a write's answer always passes.
-<<<<<<< trial/api-files-2
-10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
-=======
    An answer without a length counts whatever its size. A caller who takes a little within every 60 seconds
    keeps its place, because nothing limits the whole time of an answer.
->>>>>>> bed874674c
+10. The texts of streams have room of their own, 8 MiB (see [streams](#streams)).
 
 The sizes are constants for the memory the chart gives the host. Change both together.
 
