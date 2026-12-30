@@ -15,6 +15,11 @@ use chase_sets_projection_runner::{
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
+// The contexts of `READS`, by what is read there.
+const ORDERS: &str = READS[0];
+const SHIPMENTS: &str = READS[1];
+const GRANTED: &str = READS[2];
+
 /// The group's source endpoints, one per member in its order.
 pub struct Sources<'a> {
     pub ordering: Endpoint<'a>,
@@ -105,8 +110,8 @@ async fn listened(handler: &Handler<'_>) -> Result<bool, Error> {
     row.try_get(0).map_err(|_| Error::State)
 }
 
-/// Each order the fact is about with its buyer. An order Ordering does not
-/// hold has none.
+/// Each order the fact is about with its buyer. An order has none where its
+/// first event is not there or names nobody.
 async fn recipients(
     handler: &Handler<'_>,
     update: &Update,
@@ -115,23 +120,30 @@ async fn recipients(
         let named = |order: &String| (order.clone(), buyer.clone());
         return Ok(orders.iter().map(named).collect());
     }
-    handler
-        .read_context(READS[0], async |ordering| {
-            let orders = match &update.about {
-                About::Orders(orders) => orders.clone(),
-                About::Shipment(shipment) => {
-                    let found = ordering.rows(SHIPMENT_ORDER, &[shipment]).await?;
-                    texts(&found)?.into_iter().map(|[order]| order).collect()
-                }
-            };
-            let buyers = texts::<2>(&ordering.rows(BUYERS, &[&orders]).await?)?;
-            let buyer = |order: String| {
-                let [_, buyer] = buyers.iter().find(|[held, _]| *held == order)?;
-                (!buyer.is_empty()).then(|| (order, buyer.clone()))
-            };
-            Ok(orders.into_iter().filter_map(buyer).collect())
+    let orders: Vec<String> = match &update.about {
+        About::Orders(orders) => orders.clone(),
+        About::Shipment(shipment) => handler
+            .read_context(SHIPMENTS, async |fulfillment| {
+                texts(&fulfillment.rows(SHIPMENT_ORDER, &[shipment]).await?)
+            })
+            .await?
+            .into_iter()
+            .map(|[order]| order)
+            .collect(),
+    };
+    if orders.is_empty() {
+        return Ok(Vec::new());
+    }
+    let buyers: Vec<[String; 2]> = handler
+        .read_context(ORDERS, async |ordering| {
+            texts(&ordering.rows(BUYERS, &[&orders]).await?)
         })
-        .await
+        .await?;
+    let buyer = |order: String| {
+        let [_, buyer] = buyers.iter().find(|[held, _]| *held == order)?;
+        Some((order, buyer.clone()))
+    };
+    Ok(orders.into_iter().filter_map(buyer).collect())
 }
 
 /// Queues the update for each platform of each order's buyer.
@@ -149,7 +161,7 @@ async fn apply(handler: &Handler<'_>, row: &Fact) -> Result<(), Error> {
     }
     let accounts: Vec<&str> = told.iter().map(|(_, buyer)| buyer.as_str()).collect();
     let grants: Vec<Grant> = handler
-        .read_context(READS[1], async |identity| {
+        .read_context(GRANTED, async |identity| {
             texts(&identity.rows(GRANTS, &[&accounts, &ORDER_SCOPE]).await?)
         })
         .await?

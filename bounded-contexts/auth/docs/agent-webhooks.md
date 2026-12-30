@@ -98,7 +98,10 @@ Do not use an unapproved public request-bin or commit staging credentials/eviden
   rather than in-scope here: it needs a new at-rest crypto primitive (none exists in the repo today), a key
   source, and a backfill migration over a shared table. Because the access surface is a single resolver, that
   upgrade stays local when it lands.
-- **Historical shipment → order resolution coupling.** Current `fulfillment.shipment.dispatched` events carry
-  their order and buyer routing facts directly. Historical thin events still use `resolveShipmentOrderId`, which
-  reads `ordering_fulfillment_cancellation_inputs`; if the historical shipment row has not projected there, the
-  lookup resolves to `null` and the `shipped` delivery is skipped (it is not retried from the projector).
+- **Whose order it is.** A cancellation and a refund name only the order, and historical thin
+  `fulfillment.shipment.dispatched` events only the shipment. The worker reads the buyer from the first event of the
+  order's own stream, and the order from the first event of the shipment's own stream. Both are stored before the
+  update can happen, so neither waits for a page that is behind or being rebuilt. An unknown order, one without a
+  buyer, or a buyer without an agent is skipped at once. If Ordering or Fulfillment can't be read, the pass fails and
+  `auth-agent-order-webhook-projection` keeps its place and asks again; operators see the failed pass and a growing
+  lag, and no stream is blocked. Updates skipped by an earlier release are not sent later.

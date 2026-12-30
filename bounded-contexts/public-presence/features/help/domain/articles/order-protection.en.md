@@ -4,7 +4,7 @@ title: Order protection
 description: How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.
 audience: buyer
 category: buying
-reviewedAt: "2026-07-15"
+reviewedAt: "2026-12-29"
 citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"]
 relatedFlows: ["product-not-received", "product-not-as-described", "product-damaged", "wrong-product-received", "missing-products", "return-request", "authenticity-concern"]
 claimCategories: ["protection", "payouts", "shipping"]
@@ -24,6 +24,9 @@ promiseTable:
   - claim: Platform-covered resolution copy shows the approved remedy and allocation without implying seller fault or exposing internal funding details.
     issues: ["#5222"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/customer-remedy-status.test.ts"]
+  - claim: A change-of-mind return refunds the items and their sales tax, not the original shipping or checkout fee.
+    issues: ["#14574"]
+    tests: ["bounded-contexts/platform-operations/features/support-requests/domain/order-refund.test.ts", "bounded-contexts/platform-operations/features/support-requests/api/order-refund.db.test.ts"]
   - claim: Delivered-order problem intake is open for 30 days, authenticity concerns remain open, and each flow publishes its enforced seller-silence outcome.
     issues: ["#3732"]
     tests: ["bounded-contexts/platform-operations/features/support-requests/domain/domain.test.ts", "bounded-contexts/platform-operations/features/support-requests/api/runtime.test.ts"]
@@ -64,7 +67,7 @@ Each response clock is stamped when the case opens. The outcome depends on the s
 
 ## Return shipping and fees
 
-When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, return-label cost is deducted from the buyer's refund. Chase Sets does not charge restocking fees.
+When a resolution requires a return because the product was not as described, arrived damaged, was the wrong product, or raised an authenticity concern, the seller pays return shipping. For a return request based on the buyer changing their mind, the refund covers the items and their sales tax, not the original shipping or checkout fee, and the return-label cost is deducted from it. Chase Sets does not charge restocking fees.
 
 ## Binding support decisions
 

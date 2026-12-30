@@ -173,10 +173,10 @@ fn closed<'a>(value: &'a Value, named: &[&str]) -> Option<&'a Row> {
     (is_whole && object.len() == named.len()).then_some(object)
 }
 
-/// Its length is counted in code points, as zod does.
+/// `z.string().min(1).max(most)`
 fn is_text(value: Option<&Value>, most: usize) -> bool {
     let text = value.and_then(Value::as_str);
-    text.is_some_and(|text| (1..=most).contains(&text.chars().count()))
+    text.is_some_and(|text| (1..=most).contains(&js::zod_length(text)))
 }
 
 fn is_text_or_none(value: &Value) -> bool {
