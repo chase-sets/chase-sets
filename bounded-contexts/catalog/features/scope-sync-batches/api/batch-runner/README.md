@@ -29,7 +29,7 @@ Each request to Scrydex costs a credit. Two limits are checked before an import 
 1. **The batch's limit** is the one its operator confirmed (`creditedProviderRequestLimits.scrydex`); without one nothing may be asked. Every import that runs of the batch's scopes asked for since the batch was made counts, whatever became of it, so a scope that is tried again pays again.
 2. **The month's limit** is 50,000 credits or the account's allowance, whichever is less. What was used comes from the last complete usage read, however old it is. To that come, since 30 minutes before it: counts, what captures sent, open allocations of quotes, the whole limit of every other batch that is open or changed since, and each import of Scrydex that had not ended by then. After the end of the period it counts from there on.
 
-An import costs the largest of what it was planned with, what the operator confirmed and what it reported, for each of its attempts. A new one costs the larger of the current count and the confirmed one. What is not known refuses it: its cost, the cost of an earlier import, or the month's usage.
+An import costs the largest of what it was planned with, what the operator confirmed and what it reported, for each of its attempts. An operator's retry of a single import starts its attempts over; what the earlier ones asked is known from the next usage read. A new one costs the larger of the current count and the confirmed one. What is not known refuses it: its cost, the cost of an earlier import, or the month's usage.
 
 ### Asking the operator's extension
 

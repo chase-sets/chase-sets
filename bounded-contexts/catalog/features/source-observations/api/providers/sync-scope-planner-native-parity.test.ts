@@ -5,7 +5,6 @@ import { createReferenceCardsProviderAdapter } from "../provider-adapters/refere
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import {
   catalogProviderIntegrationProfileVersions,
-  type CatalogProviderIntegrationProfileVersionReader,
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
 import {
@@ -20,6 +19,7 @@ import { createMtgjsonProviderAdapter } from "./mtgjson/adapter";
 import { createScryfallProviderAdapter } from "./scryfall/adapter";
 import { createScrydexOnePieceProviderAdapter } from "./scrydex/adapter";
 import type { ScrydexCountEvidence, ScrydexCountQuery } from "../../../scope-sync-batches/domain/count-acquisition";
+import type { CatalogProviderIntegrationProfileVersionReader } from "../source-observation-runtime-contracts";
 import { createTcgdexProviderAdapter } from "./tcgdex/adapter";
 import { createTcgplayerProviderAdapter } from "./tcgplayer/adapter";
 import { createYgojsonProviderAdapter } from "./ygojson/adapter";
