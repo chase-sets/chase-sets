@@ -262,6 +262,7 @@ jobs:
           set -euo pipefail
           node ./scripts/production-recovery-mode.mjs \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
+            --base-commit "${{ steps.deployment_scope.outputs.release_base_commit }}" \
             --changed-files-file "${RUNNER_TEMP}/release-changed-files.json" \
             --force-restore-point "${{ github.event_name == 'workflow_dispatch' && inputs.force_restore_point == true && 'true' || 'false' }}" \
             --recovery-reason "$RECOVERY_REASON" \

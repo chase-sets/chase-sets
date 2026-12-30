@@ -214,6 +214,7 @@ describe("release deployment scope", () => {
     expect(result.output).toMatchObject({ terraform: "true", cluster_preview: "true" });
     expect(appended[0].value).toContain("\ndeploy=false\n");
     expect(appended[0].value).toContain(`changed_files_json=${changedFilesJson}\n`);
+    expect(appended[0].value).toContain(`\nrelease_base_commit=${productionCommit}\n`);
     expect(writes).toEqual([{ outputPath: "changed-files.json", value: `${changedFilesJson}\n` }]);
   });
 

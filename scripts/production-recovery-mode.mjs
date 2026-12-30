@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import process from "node:process";
@@ -9,20 +10,14 @@ import { writeJsonRecord } from "./lib/output-file.mjs";
 
 export const PRODUCTION_RECOVERY_MODE_VERSION = "production-recovery-mode/v1";
 
+// A fork saves time only when a release can damage stored data for every reader at once. Any other mistake, wrong
+// money events included, is undone with point-in-time recovery or a correcting event, so code of a money context
+// alone needs no fork.
 const PRECREATED_FORK_RULES = [
   {
-    id: "live-money-provider",
-    pattern: /^bounded-contexts\/(?:checkout|ordering|payments|settlement)\//,
-    reason: "Money movement, payment/provider idempotency, ordering, checkout, or settlement code changed.",
-  },
-  {
-    id: "canonical-schema-migration",
-    pattern: /(?:^|\/)(?:migrations?|schema|sql)\/.*\.(?:sql|ts|js|mjs)$/i,
-    reason: "Database schema or migration code changed.",
-  },
-  {
     id: "event-store-contract",
-    pattern: /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)/i,
+    pattern:
+      /(?:event-store|eventstore|upcaster|event-upcaster|stored-events?)|^infrastructure\/event-core-postgres\/(?:schema\.|native-owner-writes\/src\/)/i,
     reason: "Event-store format, stored-event handling, or upcaster code changed.",
   },
   {
@@ -37,11 +32,55 @@ const PRECREATED_FORK_RULES = [
   },
 ];
 
+// Adding a table, column or index leaves stored rows as they are. These statements do not.
+const DESTRUCTIVE_STATEMENT =
+  /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|TYPE|SEQUENCE)\b|\bTRUNCATE\s+[\w"$]|\bALTER\s+COLUMN\b|\bSET\s+(?:UN)?LOGGED\b/i;
+const RENAME_STATEMENT = /\bRENAME\s+(?:TO|COLUMN|CONSTRAINT)\b/;
+// Ordinary code updates and deletes rows all the time. A schema or migration file does it once, to rows already stored.
+const SCHEMA_FILE = /(?:schema|migrations?)[^/]*\.[a-z]+$|\/migrations?\//i;
+const ROW_REWRITE = /\bDELETE\s+FROM\b|\bUPDATE\s+(?:ONLY\s+)?(?!(?:SET|ON|OF|OR|SKIP|NOWAIT)\b)[\w."$]/;
+const STORED_DATA_REASON = "A statement that drops, rewrites or renames stored data was added.";
+const STATEMENT_FILES = ["bounded-contexts", "contracts", "deployables", "infrastructure"].flatMap((root) =>
+  ["js", "mjs", "rs", "sql", "ts"].map((extension) => `:(glob)${root}/**/*.${extension}`),
+);
+
+export function storedDataMatches(addedLines) {
+  const matches = new Map();
+  for (const { filePath, line } of addedLines) {
+    if (matches.has(filePath) || isTestOnlyOrDocumentationFile(filePath)) continue;
+    const found =
+      DESTRUCTIVE_STATEMENT.test(line) ||
+      RENAME_STATEMENT.test(line) ||
+      (SCHEMA_FILE.test(filePath) && ROW_REWRITE.test(line));
+    if (found) matches.set(filePath, { filePath, ruleId: "stored-data-statement", reason: STORED_DATA_REASON });
+  }
+  return [...matches.values()];
+}
+
+export function readAddedLines(baseCommit, releaseCommit, { exec = execFileSync, cwd } = {}) {
+  const diff = exec(
+    "git",
+    ["-c", "core.quotepath=off", "diff", "--no-ext-diff", "--no-color", "--no-renames", "--unified=0"].concat(
+      ["--src-prefix=a/", "--dst-prefix=b/", `${baseCommit}...${releaseCommit}`, "--"],
+      STATEMENT_FILES,
+    ),
+    { cwd, encoding: "utf8", maxBuffer: 1024 ** 3 },
+  );
+  const lines = [];
+  let filePath = "";
+  for (const text of diff.split("\n")) {
+    if (text.startsWith("+++ b/")) filePath = text.slice("+++ b/".length);
+    else if (text.startsWith("+") && !text.startsWith("+++ ")) lines.push({ filePath, line: text.slice(1) });
+  }
+  return lines;
+}
+
 export function parseProductionRecoveryModeArgs(argv, env = process.env) {
   return {
     outPath: readOption(argv, "--out") ?? readEnv("PRODUCTION_RECOVERY_MODE_OUT", env),
     githubOutputPath: readOption(argv, "--github-output") ?? readEnv("GITHUB_OUTPUT", env),
     releaseCommit: readOption(argv, "--release-commit") ?? readEnv("RELEASE_COMMIT", env),
+    baseCommit: readOption(argv, "--base-commit") ?? readEnv("RELEASE_BASE_COMMIT", env),
     changedFilesJson: resolveChangedFilesJson(argv, env),
     forceRestorePoint: parseBoolean(
       readOption(argv, "--force-restore-point") ?? readEnv("FORCE_RESTORE_POINT", env) ?? "false",
@@ -89,7 +128,7 @@ export async function runProductionRecoveryMode(options) {
   return result;
 }
 
-export function classifyProductionRecoveryMode(options) {
+export function classifyProductionRecoveryMode(options, dependencies = {}) {
   const errors = validateOptions(options);
   const changedFiles = errors.length === 0 ? parseChangedFiles(options.changedFilesJson) : [];
   // Tests and documents never run in production, so they cannot change its data. The record still lists them.
@@ -101,6 +140,8 @@ export function classifyProductionRecoveryMode(options) {
       reason: rule.reason,
     })),
   );
+
+  if (runtimeFiles.length > 0) matches.push(...releaseStoredDataMatches(options, dependencies));
 
   let mode = "pitr";
   let reason =
@@ -132,6 +173,19 @@ export function classifyProductionRecoveryMode(options) {
   };
 
   return { record, passesRecoveryModeGate: errors.length === 0 };
+}
+
+// Without the release's own text there is no proof that it leaves stored data alone, so it gets a fork.
+function releaseStoredDataMatches({ baseCommit, releaseCommit }, { readAddedLines: read = readAddedLines }) {
+  try {
+    if (!isCommitSha(baseCommit)) throw new Error("no base commit");
+    return storedDataMatches(read(baseCommit, releaseCommit));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message.split("\n")[0] : String(error);
+    return [
+      { filePath: "", ruleId: "release-diff-unread", reason: `The release's changes could not be read: ${detail}.` },
+    ];
+  }
 }
 
 function validateOptions(options) {

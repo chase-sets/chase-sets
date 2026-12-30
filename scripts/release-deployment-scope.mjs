@@ -114,7 +114,8 @@ export function resolveReleaseDeploymentScope(options, dependencies = {}) {
         .deployRequired);
   // Force overrides only the decision to deploy; the changed files still choose the recovery mode and posture.
   const output = { ...toOutputMap(scope), deploy: String(forced || deploy) };
-  writeOutputs(append, options.githubOutputPath, output);
+  // The recovery mode reads the text of these same changes.
+  writeOutputs(append, options.githubOutputPath, { ...output, release_base_commit: baseCommit });
   writeChangedFilesFile(writeFile, options.changedFilesOutPath, output.changed_files_json);
   log(JSON.stringify(output, null, 2));
   if (forced) log(`Manual force deployment requested for ${releaseCommit}.`);
