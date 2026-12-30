@@ -26,6 +26,7 @@ import type {
 const defaultPageSize = 25;
 const maximumPageSize = 100;
 const maximumBigint = 2n ** 63n - 1n;
+const maximumInteger = 2 ** 31 - 1;
 
 type CursorPayload = Readonly<{
   v: 1;
@@ -34,6 +35,14 @@ type CursorPayload = Readonly<{
   snapshotPosition: string;
   total: number;
   filterHash: string;
+}>;
+
+/** Where a page of a List's lines ended, and the version the List had. */
+type LineCursor = Readonly<{
+  v: 1;
+  listId: string;
+  version: number;
+  position: number;
 }>;
 
 type CatalogFields = Readonly<{
@@ -84,6 +93,7 @@ type DetailRow = CatalogFields &
     archived_at: string | null;
     last_stream_version: number;
     line_id: string | null;
+    is_cover: boolean | null;
     catalog_item_id: string | null;
     product_id: string | null;
     selected_options: unknown;
@@ -101,6 +111,21 @@ export class SavedListQueryError extends Error {
   constructor() {
     super("Invalid Saved List page cursor.");
     this.name = "SavedListQueryError";
+  }
+}
+
+export class SavedListPageCursorError extends Error {
+  constructor() {
+    super("Invalid Saved List line cursor.");
+    this.name = "SavedListPageCursorError";
+  }
+}
+
+/** The List changed after its first page was read, so the rest could repeat or leave out a line. */
+export class SavedListChangedError extends Error {
+  constructor() {
+    super("Saved List changed while its lines were read.");
+    this.name = "SavedListChangedError";
   }
 }
 
@@ -260,10 +285,17 @@ export async function listSavedListSummaries(
   };
 }
 
+/** A List with one page of its lines, in order. Its cover is on each page, whichever line it is. */
 export async function loadSavedListDetail(
   db: PgQueryable,
   input: SavedListDetailQuery,
 ): Promise<SavedListDetailReadModel | null> {
+  const limit = pageSize(input.limit, maximumPageSize);
+  const cursor = decodeLineCursor(input.cursor);
+  if (cursor && cursor.listId !== input.listId) {
+    throw new SavedListPageCursorError();
+  }
+
   const result = await db.query<DetailRow>(
     `SELECT
        summary.list_id,
@@ -280,6 +312,7 @@ export async function loadSavedListDetail(
        summary.archived_at,
        summary.last_stream_version,
        line.line_id,
+       line.is_cover,
        line.catalog_item_id,
        line.product_id,
        line.selected_options,
@@ -297,8 +330,21 @@ export async function loadSavedListDetail(
        catalog.updated_at AS catalog_updated_at,
        COALESCE(option_display.options, '[]'::jsonb) AS catalog_options
      FROM collections_saved_list_summaries AS summary
-     LEFT JOIN collections_saved_list_lines AS line
-       ON line.list_id = summary.list_id
+     LEFT JOIN LATERAL (
+       (
+         SELECT page_line.*, false AS is_cover
+         FROM collections_saved_list_lines AS page_line
+         WHERE page_line.list_id = summary.list_id
+           AND page_line.position > $3::integer
+         ORDER BY page_line.position
+         LIMIT $4
+       )
+       UNION ALL
+       SELECT cover_line.*, true AS is_cover
+       FROM collections_saved_list_lines AS cover_line
+       WHERE cover_line.list_id = summary.list_id
+         AND cover_line.line_id = summary.cover_line_id
+     ) AS line ON true
      LEFT JOIN collections_catalog_items AS catalog
        ON catalog.catalog_item_id = line.catalog_item_id
      LEFT JOIN LATERAL (
@@ -320,8 +366,8 @@ export async function loadSavedListDetail(
      ) AS option_display ON true
      WHERE summary.list_id = $1
        AND summary.owner_account_id = $2
-     ORDER BY line.position ASC NULLS LAST, line.line_id ASC NULLS LAST`,
-    [input.listId, input.ownerAccountId],
+     ORDER BY line.is_cover ASC, line.position ASC`,
+    [input.listId, input.ownerAccountId, cursor?.position ?? -1, limit + 1],
   );
 
   const summary = result.rows[0];
@@ -329,17 +375,27 @@ export async function loadSavedListDetail(
     return null;
   }
 
-  const lines = result.rows.flatMap((row) => {
+  const version = Number(summary.last_stream_version);
+  if (cursor && cursor.version !== version) {
+    throw new SavedListChangedError();
+  }
+
+  const coverRow = result.rows.find((row) => row.is_cover);
+  const coverLine = coverRow ? toLine(coverRow) : null;
+  const following = result.rows.filter((row) => !row.is_cover);
+  const lines = following.slice(0, limit).flatMap((row) => {
     const line = toLine(row);
     return line ? [line] : [];
   });
-  const coverLine = summary.cover_line_id
-    ? (lines.find((line) => line.lineId === summary.cover_line_id) ?? null)
-    : null;
+  const last = lines.at(-1);
 
   return {
     ...toSummaryBase(summary, coverLine ? toCover(coverLine) : null),
     lines,
+    nextCursor:
+      following.length > limit && last
+        ? encodeCursor({ v: 1, listId: summary.list_id, version, position: last.position })
+        : null,
   };
 }
 
@@ -534,9 +590,7 @@ function normalizeSummaryQuery(input: SavedListSummaryQuery) {
   const search = input.search?.trim() ?? "";
   const lifecycle = input.lifecycle ?? "active";
   const visibilities = [...new Set(input.visibilities ?? [])].sort();
-  const limit = Number.isFinite(input.limit ?? Number.NaN)
-    ? Math.max(1, Math.min(maximumPageSize, Math.trunc(input.limit!)))
-    : defaultPageSize;
+  const limit = pageSize(input.limit, defaultPageSize);
   const filterHash = createHash("sha256")
     .update(JSON.stringify({ search: search.toLocaleLowerCase(), lifecycle, visibilities }))
     .digest("base64url")
@@ -545,8 +599,39 @@ function normalizeSummaryQuery(input: SavedListSummaryQuery) {
   return { search, lifecycle, visibilities, limit, filterHash };
 }
 
-function encodeCursor(cursor: CursorPayload): string {
+function pageSize(limit: number | null | undefined, otherwise: number): number {
+  return Number.isFinite(limit ?? Number.NaN) ? Math.max(1, Math.min(maximumPageSize, Math.trunc(limit!))) : otherwise;
+}
+
+function encodeCursor(cursor: CursorPayload | LineCursor): string {
   return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+}
+
+/** Reads only what a page of lines can end with, so that an edited cursor never reaches the database. */
+function decodeLineCursor(value: string | null | undefined): LineCursor | null {
+  if (!value) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+  } catch {
+    throw new SavedListPageCursorError();
+  }
+  const cursor = parsed as Partial<Record<keyof LineCursor, unknown>> | null;
+  if (
+    cursor?.v !== 1 ||
+    typeof cursor.listId !== "string" ||
+    !isIntegerFrom(1, cursor.version) ||
+    !isIntegerFrom(0, cursor.position)
+  ) {
+    throw new SavedListPageCursorError();
+  }
+  return { v: 1, listId: cursor.listId, version: cursor.version, position: cursor.position };
+}
+
+function isIntegerFrom(least: number, value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= least && value <= maximumInteger;
 }
 
 /** Reads only what `encodeCursor` can write, so that an edited cursor never reaches the database. */
