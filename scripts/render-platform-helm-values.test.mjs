@@ -1556,7 +1556,7 @@ spec:
     expect(first.tls.secretName).toBe(previewWildcardTlsSecretName);
   });
 
-  it("renders single-label merge-gate hosts under the same shared preview wildcard (#5838)", () => {
+  it("renders single-label ephemeral verification hosts under the same shared preview wildcard", () => {
     const gateIngress = buildPreviewDoksIngressValues({ previewIdentifier: "gate-123456-2" });
 
     expect(gateIngress.enabled).toBe(true);
