@@ -21,7 +21,7 @@ const CANCEL: &str = "/api/platform/projections/operations/{operationId}/cancel"
 const REBUILD: &str = "/api/platform/projections/groups/{contextName}/{projectionName}/rebuild";
 const REBUILD_ALL: &str = "/api/platform/projections/groups/{contextName}/rebuild";
 const RETRY: &str = "/api/platform/projections/{projectionKey}/blocked-streams/{streamId}/retry";
-const BLOCKED: &str = "/api/platform/projections/{projectionKey}/blocked-streams";
+const BLOCKED: &str = "/api/platform/projections/operations/blocked-streams";
 const WAKES: &str = "/api/platform/projections/wake-status";
 
 pub(crate) const MAY_VIEW: &str = "projection-operations.view";
@@ -66,7 +66,7 @@ pub static CONTEXT: Context = Context {
             own(Method::POST, RETRY, MAY_OPERATE),
             own(Method::GET, WAKES, MAY_VIEW),
         ],
-        // The TypeScript API looks at this one before it looks for an operation of that name.
+        // To the TypeScript API these are the blocked streams of a projection, not an operation.
         relayed: &[Relayed {
             method: Method::GET,
             path: BLOCKED,
