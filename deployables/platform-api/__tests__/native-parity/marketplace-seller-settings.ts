@@ -89,8 +89,8 @@ export async function settingRefusals(bench: Bench) {
           "7",
           '"text"',
           {},
-          ...[0, -1, 1.5, "", " ", "ten", null, false, [], {}, [1, 2], "Infinity"].map((maxOpenOrders) =>
-            named({ maxOpenOrders }),
+          ...[0, -1, 1.5, 2_147_483_648, "", " ", "ten", null, false, [], {}, [1, 2], "Infinity"].map(
+            (maxOpenOrders) => named({ maxOpenOrders }),
           ),
           named({ maxOpenOrders: 0, max_open_orders: 5 }),
         ],

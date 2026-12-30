@@ -46,14 +46,11 @@ const EXPORTED: [&str; 7] = [
     "submitted_at",
 ];
 /// `PLATFORM_FEEDBACK_EXPORT_LIMIT`
-pub const MOST: i64 = 50_000;
+const MOST: usize = 50_000;
 /// How many rows one statement reads, and one chunk of the file holds.
-const PAGE: i64 = 500;
-/// The last line of a file that does not hold everything, around how many it has.
-pub const CUT: [&str; 2] = [
-    "Only the newest ",
-    " are in this file. Filter by status, topic or workflow to export the rest.",
-];
+const PAGE: usize = 500;
+/// The last line of a file that does not hold everything. It has `MOST` then.
+pub const CUT: &str = "Only the newest 50,000 are in this file. Filter by status, topic or workflow to export the rest.";
 /// `csvCell`
 const STYLE: Style = Style {
     quotes: Quotes::Always,
@@ -63,13 +60,13 @@ const STYLE: Style = Style {
 /// `GET /platform-feedback/export`: the newest the filters let through. Its name says when there are more.
 pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     let (only, mut binds) = FEEDBACK.asked(query, FEEDBACK.rows);
-    binds.push(Bind::Whole(MOST + 1));
+    binds.push(Bind::Whole(MOST as i64 + 1));
     let sql = format!(
         "SELECT count(*) AS count FROM (SELECT FROM {} WHERE {only} LIMIT ${}) AS found",
         FEEDBACK.table,
         binds.len()
     );
-    let is_cut = counted(rows::all(db, &sql, &binds).await?.first(), "count")? > MOST;
+    let is_cut = counted(rows::all(db, &sql, &binds).await?.first(), "count")? > MOST as i64;
     let name = if is_cut {
         format!("chase-sets-platform-feedback-newest-{MOST}.csv")
     } else {
@@ -78,7 +75,7 @@ pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
     let from = Reading {
         db: db.clone(),
         query: query.clone(),
-        left: is_cut.then_some(MOST),
+        left: MOST,
         after: None,
     };
     let file = File::in_chunks(csv::MEDIA, name, from, Reading::page).await?;
@@ -89,8 +86,8 @@ pub async fn export(db: &Pool, query: &Query) -> Result<Answer, Failed> {
 struct Reading {
     db: Pool,
     query: Query,
-    /// How many more a file takes that cannot hold everything.
-    left: Option<i64>,
+    /// How many more the file takes.
+    left: usize,
     /// When the last one told was said, and which it is.
     after: Option<[String; 2]>,
 }
@@ -106,8 +103,8 @@ impl Reading {
                 id - 1
             );
         }
-        let most = self.left.map_or(PAGE, |left| left.min(PAGE));
-        binds.push(Bind::Whole(most));
+        // One more than is told, which says whether anything follows.
+        binds.push(Bind::Whole(self.left.min(PAGE) as i64 + 1));
         let (columns, table) = (
             EXPORTED.map(|column| format!("{column}::text")),
             FEEDBACK.table,
@@ -120,44 +117,43 @@ impl Reading {
             binds.len()
         );
         let found = rows::all(&self.db, &sql, &binds).await?;
-        let mut lines = if self.after.is_none() {
-            let mut lines = Lines::new(STYLE);
-            lines.add(EXPORTED);
-            lines
-        } else {
-            Lines::more(STYLE)
-        };
-        for row in &found {
-            lines.add(EXPORTED.map(|column| of(row, column)));
-        }
-        let told = found.len() as i64;
-        let left = self.left.map(|left| left - told);
-        let last = found.last().filter(|_| told == most && left != Some(0));
-        let after =
-            last.map(|row| ["submitted_at", "feedback_id"].map(|key| of(row, key).to_owned()));
-        if let Some(left) = left.filter(|_| after.is_none()) {
-            lines.add([cut(MOST - left)]);
-        }
-        let next = after.map(|after| Self {
+        let (chunk, next) = told(&found, self.left, self.after.is_none());
+        let next = next.map(|(left, after)| Self {
             left,
             after: Some(after),
             ..self
         });
-        Ok((lines.into_bytes(), next))
+        Ok((chunk, next))
     }
+}
+
+/// The lines of a page, and where the next one begins with how many it may still tell. A file that is
+/// full while more was found says so, whether or not that was known when its name was sent.
+fn told(found: &[Row], left: usize, is_first: bool) -> (Bytes, Option<(usize, [String; 2])>) {
+    let most = left.min(PAGE);
+    let has_more = found.len() > most;
+    let page = &found[..found.len().min(most)];
+    let mut lines = if is_first {
+        let mut lines = Lines::new(STYLE);
+        lines.add(EXPORTED);
+        lines
+    } else {
+        Lines::more(STYLE)
+    };
+    for row in page {
+        lines.add(EXPORTED.map(|column| of(row, column)));
+    }
+    let left = left - page.len();
+    if has_more && left == 0 {
+        lines.add([CUT]);
+    }
+    let last = page.last().filter(|_| has_more && left > 0);
+    let next = last.map(|row| ["submitted_at", "feedback_id"].map(|key| of(row, key).to_owned()));
+    (lines.into_bytes(), next.map(|after| (left, after)))
 }
 
 fn of<'a>(row: &'a Row, column: &str) -> &'a str {
     row.get(column).and_then(Value::as_str).unwrap_or_default()
-}
-
-/// What the last line of a file says that holds `count` and not everything.
-fn cut(count: i64) -> String {
-    let count = match (count / 1_000, count % 1_000) {
-        (0, count) => count.to_string(),
-        (thousands, rest) => format!("{thousands},{rest:03}"),
-    };
-    CUT.join(&count)
 }
 
 /// `GET /platform-feedback/{id}`
@@ -313,11 +309,36 @@ async fn has(db: &Pool, sql: &str, binds: &[&str]) -> Result<bool, Failed> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_file_that_is_cut_says_how_many_it_has() {
-        for (count, told) in [(1, "1"), (999, "999"), (1_000, "1,000"), (MOST, "50,000")] {
-            assert_eq!(cut(count), CUT.join(told));
+    /// How many lines tell a feedback, whether the last one says that the file is cut, and what is left.
+    fn page(found: usize, left: usize) -> (usize, bool, Option<usize>) {
+        let row = |n: usize| {
+            let row =
+                json!({ "feedback_id": format!("pfb_{n}"), "submitted_at": format!("at {n}") });
+            row.as_object().unwrap().clone()
+        };
+        let found: Vec<Row> = (1..=found).map(row).collect();
+        let (chunk, next) = told(&found, left, true);
+        let text = String::from_utf8(chunk.to_vec()).unwrap();
+        let count = text.lines().filter(|line| line.contains("pfb_")).count();
+        if let Some((_, after)) = &next {
+            assert_eq!(*after, [format!("at {count}"), format!("pfb_{count}")]);
         }
+        let is_cut = text.ends_with(&format!("\n\"{CUT}\""));
+        assert_eq!(text.lines().count(), 1 + count + usize::from(is_cut));
+        (count, is_cut, next.map(|(left, _)| left))
+    }
+
+    #[test]
+    fn a_file_is_never_longer_than_the_most_and_says_when_it_is_cut() {
+        // All there is.
+        assert_eq!(page(0, MOST), (0, false, None));
+        assert_eq!(page(PAGE, MOST), (PAGE, false, None));
+        assert_eq!(page(PAGE + 1, MOST), (PAGE, false, Some(MOST - PAGE)));
+        // The last page a file has room for: just enough, and one that came after they were counted.
+        assert_eq!(page(PAGE, PAGE), (PAGE, false, None));
+        assert_eq!(page(PAGE + 1, PAGE), (PAGE, true, None));
+        assert_eq!(page(3, 3), (3, false, None));
+        assert_eq!(page(4, 3), (3, true, None));
     }
 
     #[test]

@@ -1372,8 +1372,8 @@ fn a_caller_reads_the_same_words() {
         word("platform.feedback.not.found")
     );
     assert_eq!(
-        crate::feedback::CUT.join("{count}"),
-        word("platform.feedback.export.cut")
+        crate::feedback::CUT,
+        word("platform.feedback.export.cut").replace("{count}", "50,000")
     );
     assert_eq!(policies::LIMITS_NOT_FOUND, limits("document.not.found"));
     assert_eq!(
