@@ -43,10 +43,13 @@ claim checks that again.
 
 - It takes the lease `job:support-evidence-operation-cleanup` and claims the job's row in
   `platform_scheduled_runners`.
-- It lists up to 50 operations, those that have been due the longest, and works those first
-  that nobody has touched for the longest. So one that keeps failing does not hold up the
-  others. None is begun later than 15 seconds into the pass. The bucket has 10 seconds to
-  delete the files of one and 10 more to say that they are gone.
+- It lists up to 50 operations, those that have been due the longest, behind the place where
+  the last pass ended. After a full page, or one that is cut short, it keeps the place of the
+  last operation it began in `support_sweep_positions`; at the end of the list the next pass
+  starts from the front. So operations that keep failing or that stay do not hold up the
+  others. The incumbent keeps its place there too, under the same name.
+- None is begun later than 15 seconds into the pass. The bucket has 10 seconds to delete the
+  files of one and 10 more to say that they are gone.
 - What became of a claim is recorded even when the lease is lost meanwhile, but not over
   what another worker has recorded since.
 - `due` counts the operations that are listed, `ran` those whose files are deleted or
@@ -78,7 +81,8 @@ claim checks that again.
   operation. Here the pass ends.
 - When no operation of a run can be read or recorded, the incumbent's job fails. Here the
   pass completes and names each of them.
-- A long list takes several passes.
+- A pass that ends early goes on behind the last operation it began. The incumbent works its
+  whole page.
 - The delete carries `Content-MD5`, the incumbent's a CRC32 checksum.
 - Files kept on disk, as on a developer's machine, are not supported.
 
@@ -86,16 +90,17 @@ claim checks that again.
 
 `support-evidence-cleanup-native-runner-parity.db.test.ts` runs the example binary against
 the incumbent's own job, each with its own databases and its own bucket in an S3 stand-in on
-this machine that checks every signature. It compares every event, the streams, the list and
-the files that are left. It covers 106 declarations of a binding, the ways into cleanup,
+this machine that checks every signature. It compares every event, the streams, the list, the
+place in it and the files that are left. It covers 106 declarations of a binding, the ways into cleanup,
 what keeps a file, 24 ways a bucket can answer, evidence that is submitted while a pass
 runs, before and after the claim, bindings that are replaced, a database that refuses
-events, missing events, a killed pass, a stolen lease, a lost claim, batches, a silent bucket
-and handover in both directions.
+events, missing events, a killed pass, a stolen lease, a lost claim, batches, more operations
+that stay than a pass lists, a silent bucket and handover in both directions.
 
 The job binds Platform Operations and the control plane. Their roles need:
 
-- Platform Operations: SELECT on `support_evidence_cleanup_locators`; SELECT and INSERT on
+- Platform Operations: SELECT on `support_evidence_cleanup_locators`; SELECT, INSERT, UPDATE
+  and DELETE on `support_sweep_positions`; SELECT and INSERT on
   `event_store_events`, with USAGE on its sequence; SELECT, INSERT and UPDATE on
   `event_store_streams`;
 - the control plane: SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the
