@@ -363,7 +363,6 @@ async function executeAdvisoryPostWindow({
     "platform-staging-admin-qa-actor-fixtures.yml",
     "platform-staging-bootstrap-hook-drill.yml",
     "platform-staging-cluster-addons.yml",
-    "platform-staging-evidence-window.yml",
     "platform-staging-helm-recovery.yml",
     "platform-staging-representative-commerce-state.yml",
     "platform-staging-reset.yml",
@@ -904,7 +903,7 @@ async function executeAdvisoryWait({
         return send({
           total_count: 101,
           workflow_runs: Array.from({ length: 101 }, (_, index) =>
-            activeRun(3000 + index, "platform-staging-evidence-window.yml", "Synthetic member", "completed"),
+            activeRun(3000 + index, "platform-staging-helm-recovery.yml", "Synthetic member", "completed"),
           ),
         });
       }
@@ -917,8 +916,8 @@ async function executeAdvisoryWait({
         workflow_runs: [
           activeRun(
             2001,
-            "platform-staging-evidence-window.yml",
-            "Staging Evidence Window",
+            "platform-staging-reset.yml",
+            "Platform Staging Reset",
             "in_progress",
             new Date(createdAt).toISOString(),
           ),
@@ -5423,7 +5422,7 @@ cat "$GITHUB_OUTPUT"`,
     }
   });
 
-  it("runs API and both shards of the other DB workspaces, and refuses an unknown matrix group", () => {
+  it("runs API and all three shards of the other DB workspaces, and refuses an unknown matrix group", () => {
     const job = parse(platformPrWorkflow).jobs["db-tests"];
     const step = job.steps.find((candidate) => candidate.name === "Run DB-profile tests");
     expect(step.env).toEqual({
@@ -5442,8 +5441,9 @@ cat "$GITHUB_OUTPUT"`,
       });
     for (const [group, selection] of [
       ["api", ["--db-workspace-group=api", "--command-timeout-ms=600000"]],
-      ["other-1", ["--db-workspace-group=other", "--shard=1/2", "--command-timeout-ms=900000"]],
-      ["other-2", ["--db-workspace-group=other", "--shard=2/2", "--command-timeout-ms=900000"]],
+      ["other-1", ["--db-workspace-group=other", "--shard=1/3", "--command-timeout-ms=900000"]],
+      ["other-2", ["--db-workspace-group=other", "--shard=2/3", "--command-timeout-ms=900000"]],
+      ["other-3", ["--db-workspace-group=other", "--shard=3/3", "--command-timeout-ms=900000"]],
     ]) {
       const result = run(group);
       expect(result.status, result.stderr).toBe(0);
@@ -5455,7 +5455,7 @@ cat "$GITHUB_OUTPUT"`,
         ...selection,
       ]);
     }
-    for (const group of ["", "other", "other-3", "discovery-parity"]) {
+    for (const group of ["", "other", "other-4", "discovery-parity"]) {
       const result = run(group);
       expect(result.status, group).toBe(1);
       expect(result.stdout, group).toBe("");
@@ -5469,7 +5469,7 @@ cat "$GITHUB_OUTPUT"`,
       "fail-fast": false,
       matrix: {
         "db-workspace-group":
-          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2"]\' || \'["api","other-1","other-2","discovery-parity"]\') }}',
+          '${{ fromJSON(needs[\'change-scope\'].outputs.discovery_parity == \'false\' && \'["api","other-1","other-2","other-3"]\' || \'["api","other-1","other-2","other-3","discovery-parity"]\') }}',
       },
     });
     expect(job["continue-on-error"]).toBeUndefined();

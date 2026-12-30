@@ -146,4 +146,40 @@ describe("eBay credential refresh registered worker", () => {
     expect(compare).toHaveBeenCalledOnce();
     expect(claim).toHaveBeenCalledWith(expect.objectContaining({ intervalMs: 60_000 }));
   });
+  it("checks sellers' listings again a connection at a time, only where the setting is on", async () => {
+    const unavailable = async (): Promise<never> => {
+      throw new Error("unexpected-db");
+    };
+    const db = { query: unavailable, connect: unavailable };
+    const controlPlane = createPostgresPlatformControlPlane(db);
+    const claim = vi.spyOn(controlPlane, "claimScheduledRunner").mockResolvedValue(true);
+    vi.spyOn(controlPlane, "recordScheduledRunnerCompleted").mockResolvedValue(undefined);
+    const info = vi.fn();
+    const registered = (channelListingRecheckEnabled?: boolean) => {
+      const channels = channelsModule.createServices(db, {
+        channelSaleRecorder: unavailable,
+        channelListingRecheckEnabled,
+      });
+      vi.spyOn(channels.channelListingRecheck, "recheckNext")
+        .mockResolvedValueOnce({ connectionId: "connection", due: 4 })
+        .mockResolvedValue(null);
+      return channelsModule.workerJobFactories.createChannelsListingRecheckRunners({
+        services: { channels },
+        controlPlane,
+        logger: { info, warn: vi.fn(), error: vi.fn() },
+      });
+    };
+    expect(registered()).toEqual([]);
+    const [runner, ...others] = registered(true);
+    expect([runner!.name, others.length]).toEqual(["channels.listing-recheck", 0]);
+    await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 1 });
+    await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 0 });
+    expect(info.mock.calls).toEqual([
+      [
+        "Channel listing check started.",
+        { type: "channels.listing-recheck.started", connectionId: "connection", due: 4 },
+      ],
+    ]);
+    expect(claim).toHaveBeenCalledWith(expect.objectContaining({ intervalMs: 60_000 }));
+  });
 });
