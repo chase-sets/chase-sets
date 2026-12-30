@@ -93,14 +93,24 @@ mod tests {
     use super::*;
     use chase_sets_api_mounts::Failed;
     use chase_sets_event_store::room::SIZES;
-    use corten::http::to_bytes;
-    use std::time::Duration;
+    use http_body::Body as _;
+    use std::{future::poll_fn, pin::pin, time::Duration};
 
     const WAIT: Duration = Duration::from_millis(50);
 
     async fn sent(file: File, room: &Room) -> Response {
         let (_, held) = room.read(|| async {}, || true).await.unwrap();
         response(Answer::ok(1.into()), file, held, room.clone())
+    }
+
+    /// None for a body that failed before its end.
+    async fn read(response: Response) -> Option<Vec<u8>> {
+        let mut body = pin!(response.into_body());
+        let mut all = Vec::new();
+        while let Some(frame) = poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+            all.extend(frame.ok()?.into_data().unwrap_or_default());
+        }
+        Some(all)
     }
 
     #[tokio::test]
@@ -121,13 +131,13 @@ mod tests {
             let room = Room::new(SIZES, WAIT);
             let file = async || {
                 let file = File::in_chunks("text/csv", "a.csv", b'a', letters).await;
-                sent(file.unwrap().holding(holds), &room).await.into_body()
+                sent(file.unwrap().holding(holds), &room).await
             };
-            assert_eq!(to_bytes(file().await, 9).await.unwrap(), "abc");
+            assert_eq!(read(file().await).await.as_deref(), Some(&b"abc"[..]));
             let (_, other) = room.part(MAKING, async || {}).await.unwrap();
-            assert!(to_bytes(file().await, 9).await.is_err());
+            assert!(read(file().await).await.is_none());
             drop(other);
-            assert_eq!(to_bytes(file().await, 9).await.unwrap(), "abc");
+            assert_eq!(read(file().await).await.as_deref(), Some(&b"abc"[..]));
         }
     }
 }
