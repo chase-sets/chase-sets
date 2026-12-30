@@ -23,6 +23,8 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
   What is then left of a batch is given back without counting an attempt. If the database
   is so slow that the 60 seconds end after SES took an email and before it is recorded, the
   email is sent again once its claim runs out.
+- A worker that dies after SES took an email and before it is recorded leaves that email to
+  be sent again, once, when its claim runs out. The others it had claimed are sent once.
 - When the lease is lost, a delivery already sent is still recorded, and the rest of the
   batch is given back. When the end of a transaction on the job's own context is not
   confirmed, the pass ends at once and its claims run out after a minute.
@@ -57,7 +59,9 @@ passes the check that asks Customer Feedback whether a follow-up may still be se
 Notifications against the incumbent over two copies of the deployed schemas, with one
 stand-in for SES. It compares every email's request, the outbox, the feed, the delivery
 reports with their wakes, the row counts and the schedule, and covers claims, retries,
-suppressions, refusals, a lost lease, slow replies and handback.
+suppressions, refusals, a lost lease, slow replies and handback. It also kills a worker of
+each runtime once SES has taken an email, and lets SES answer after the claim ran out, with
+each runtime taking over.
 
 Each job binds its own context, Notifications, Customer Feedback and the control plane.
 Their roles need:
