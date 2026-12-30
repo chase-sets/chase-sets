@@ -4,11 +4,16 @@ Given a scope, the accepted mappings of its record and the provider profile vers
 
 The result is the participation preview as a Catalog sync run keeps it: units with their import scope, profile digest, estimate and blockers, the estimate of all of them together, and the status.
 
-A plan ends in one of three ways:
+A plan ends in one of two ways:
 
 1. With a plan, which may say that the scope is blocked.
 2. Refused, with the text for the operator, when the scope names no game or no record, or cannot be read.
-3. `Asks`, with the unit, when a unit that would take part belongs to Scrydex. Its plan starts with the provider's own answer on the credits that are left, so the caller has to get that first. No caller does yet.
+
+## Scrydex
+
+Its requests are paid for, so a plan says how many an import takes, from what Catalog counted of the set. The caller plans once without counts, reads the ones that `scrydex::counts` names, and plans again with those that are current. Without one the estimate is not available, and says why.
+
+Scrydex is not asked what is left of the account's credits. An estimate has `usageCheckState: "unknown"` and no credit diagnostic. A plan is not blocked by that; what may be spent is for the caller to decide before it asks for the import.
 
 Provider rollout controls, credentials and transport diagnostics are not part of this plan. Its evidence of them is empty, as in every plan that is made without them.
 

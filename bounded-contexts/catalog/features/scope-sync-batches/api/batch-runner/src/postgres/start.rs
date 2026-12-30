@@ -2,6 +2,7 @@
 //! `source-observation-catalog-sync-run-runtime.ts` and `enqueueIntegrationJob`.
 use super::{
     CANCELLED, Observed, Settings, observed,
+    paid::{self, Purse},
     requests::{self, Wanted},
 };
 use chase_sets_catalog_integration_jobs_runner::{
@@ -12,7 +13,11 @@ use chase_sets_catalog_integration_jobs_runner::{
     sync,
 };
 use chase_sets_catalog_sync_scope_planner::{
-    Unplanned, game, mapping::Mapping, plan, scope::ReferenceKind,
+    game,
+    mapping::Mapping,
+    plan,
+    scope::ReferenceKind,
+    scrydex::{Counts, PROVIDER},
 };
 use chase_sets_platform_runtime::{DURABLE_JOB_STORE_SOURCE, durable_job_event_notice};
 use chase_sets_projection_runner::{
@@ -151,13 +156,15 @@ pub(super) struct Start<'a> {
     pub since: Option<&'a str>,
     /// Which start of the scope this is: its batch, record and attempt.
     pub dispatch: &'a str,
+    /// What its batch may ask of a provider whose requests are paid for.
+    pub purse: Purse<'a>,
 }
 
 pub(super) enum Started {
     /// The run that now sees to it.
     Run(String),
     Refused(String),
-    /// Not now: someone else starts it, or it is not served here.
+    /// Not now: someone else starts it.
     Later,
 }
 
@@ -175,11 +182,15 @@ pub(super) async fn start(
     };
     let mappings = mappings(handler, start.scope).await?;
     let profiles: Vec<_> = stored.iter().map(run::planned).collect();
-    let plan = match plan(start.scope, &mappings, &profiles) {
+    let planned = |counts: &Counts| plan(start.scope, &mappings, &profiles, counts);
+    let mut plan = match planned(&Counts::new()) {
         Ok(plan) => plan,
-        Err(Unplanned::Refused(words)) => return Ok(Started::Refused(words.into())),
-        Err(Unplanned::Asks(_)) => return Ok(Started::Later),
+        Err(words) => return Ok(Started::Refused(words.into())),
     };
+    let counts = paid::counted(handler, settings, &plan, &profiles).await?;
+    if !counts.is_empty() {
+        plan = planned(&counts).map_err(|_| Error::State)?;
+    }
     if plan["startAllowed"] != true {
         let words = plan["blockers"][0]["message"].as_str();
         let words = words.unwrap_or("Required provider units are blocked.");
@@ -602,6 +613,13 @@ impl Fan<'_> {
             break;
         }
 
+        if unit.provider().to_lowercase() == PROVIDER {
+            let purse = &self.start.purse;
+            let refusal = paid::refusal(handler, self.settings, purse, &unit.value).await?;
+            if let Some(words) = refusal {
+                return Err(fail(words));
+            }
+        }
         let id = handler.mint("job").await?;
         let payload = run::payload(scope, run, &snapshot);
         let begun = job::progress((0, 0), None, None, "queued");

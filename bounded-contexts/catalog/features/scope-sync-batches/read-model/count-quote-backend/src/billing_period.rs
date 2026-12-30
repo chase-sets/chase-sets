@@ -9,7 +9,7 @@ use crate::{
     schema::{instant_millis, shape, string, utc_millis_iso},
 };
 
-const PERIOD_CAP: u64 = 50_000;
+pub(crate) const PERIOD_CAP: u64 = 50_000;
 const FRESH_MS: i64 = 900_000;
 
 pub struct CountPeriodGate<'a> {

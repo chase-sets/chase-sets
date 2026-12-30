@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { unitKeyForCatalogProviderProfileVersion } from "../governance/catalog-integration-impact-analysis";
-import type { ProviderAdapter } from "../provider-adapters/provider-adapter";
 import { createReferenceCardsProviderAdapter } from "../provider-adapters/reference-cards";
 import { ProviderAdapterRegistry } from "../provider-adapters/registry";
 import {
   catalogProviderIntegrationProfileVersions,
+  type CatalogProviderIntegrationProfileVersionReader,
   type CatalogProviderIntegrationProfileVersionRecord,
 } from "../provider-integration-profiles";
 import {
@@ -18,6 +18,8 @@ import { createLorcanajsonProviderAdapter } from "./lorcanajson/adapter";
 import { createLorcastProviderAdapter } from "./lorcast/adapter";
 import { createMtgjsonProviderAdapter } from "./mtgjson/adapter";
 import { createScryfallProviderAdapter } from "./scryfall/adapter";
+import { createScrydexOnePieceProviderAdapter } from "./scrydex/adapter";
+import type { ScrydexCountEvidence, ScrydexCountQuery } from "../../../scope-sync-batches/domain/count-acquisition";
 import { createTcgdexProviderAdapter } from "./tcgdex/adapter";
 import { createTcgplayerProviderAdapter } from "./tcgplayer/adapter";
 import { createYgojsonProviderAdapter } from "./ygojson/adapter";
@@ -105,13 +107,13 @@ const languages = [null, "en", " ja ", null];
 
 function participations(): readonly CatalogSyncScope["providerParticipation"][] {
   const scrydex = units.filter((unitKey) => unitKey.startsWith("scrydex:"));
-  const some = (rest: number) => units.filter((_, place) => place % 5 === rest && !scrydex.includes(units[place]!));
+  const some = (rest: number) => units.filter((_, place) => place % 5 === rest);
   return [
     { excludedUnitKeys: scrydex },
-    { excludedUnitKeys: scrydex },
-    { selectedUnitKeys: some(0), excludedUnitKeys: scrydex },
-    { requiredUnitKeys: [...some(1), " tcgdex:pokemon:none ", ""], excludedUnitKeys: scrydex },
-    { requiredUnitKeys: some(2), selectedUnitKeys: some(3), excludedUnitKeys: [...some(3).slice(1), ...scrydex] },
+    {},
+    { selectedUnitKeys: some(0) },
+    { requiredUnitKeys: [...some(1), " tcgdex:pokemon:none ", ""] },
+    { requiredUnitKeys: some(2), selectedUnitKeys: some(3), excludedUnitKeys: some(3).slice(1) },
     null,
   ];
 }
@@ -142,17 +144,51 @@ function asked(): readonly Asked[] {
   ];
 }
 
-/** The incumbent's plan, or the first unit whose provider it would have asked. */
-async function incumbent(versions: readonly Version[], { scope, mappings }: Asked): Promise<unknown> {
-  let asks: string | null = null;
-  const scrydex = {
-    providerKey: "scrydex",
-    capabilities: { supportsOptionQueries: true, supportsImportPlanning: true, supportsPayloadFetch: true },
-    async planImport({ unitKey }: { unitKey: string }) {
-      asks ??= unitKey;
-      throw new Error("not asked here");
+const NOW = "2026-12-30T12:00:00.000Z";
+type Counted = Record<string, ScrydexCountEvidence>;
+
+/** What Catalog counted of a set at Scrydex: of some a page, of some several, and of the others nothing. */
+function evidence(query: ScrydexCountQuery): ScrydexCountEvidence | null {
+  const pageSize = query.kind === "sealed" ? 100 : 250;
+  const totalCount = [0, pageSize, pageSize + 1, null, 1099][query.parentValue.length % 5]!;
+  if (totalCount === null) return null;
+  return {
+    ...{ query, validationKind: "page-1-count", sourceId: "count_" + query.unitKey, totalCount, pageSize },
+    ...{ returnedPage: 1, returnedItemCount: Math.min(totalCount, pageSize) },
+    ...{ observedAt: "2026-12-30T11:50:00.000Z", expiresAt: "2026-12-30T12:05:00.000Z" },
+  };
+}
+
+const KINDS: Readonly<Record<string, string>> = {
+  "one-piece cards": "OnePieceCards",
+  "lorcana cards": "LorcanaCards",
+  "one-piece sealed": "OnePieceSealed",
+};
+
+/**
+ * The incumbent's plan, with the counts it read and those it found. Scrydex has no credentials here, so nobody asks
+ * for the credits that are left. Native never does, and says that it does not know.
+ */
+async function incumbent(versions: readonly Version[], { scope, mappings }: Asked) {
+  const counts: Counted = {};
+  const needs = new Map<string, readonly string[]>();
+  const scrydex = createScrydexOnePieceProviderAdapter({
+    now: () => new Date(NOW),
+    profileVersions: {
+      listProfileVersions: async () => versions.filter((one) => one.providerKey === "scrydex"),
+    } as unknown as CatalogProviderIntegrationProfileVersionReader,
+    countReader: {
+      read: async (query) => {
+        const kind = KINDS[`${query.productDomain} ${query.kind}`]!;
+        needs.set(query.unitKey, [
+          ...[query.unitKey, query.profileKey, query.profileVersion, kind, query.languageCode, query.parentValue],
+        ]);
+        const found = evidence(query);
+        if (found) counts[query.unitKey] = found;
+        return found;
+      },
     },
-  } as unknown as ProviderAdapter;
+  });
   const unused = async () => {
     throw new Error("not read for a plan");
   };
@@ -175,9 +211,23 @@ async function incumbent(versions: readonly Version[], { scope, mappings }: Aske
       providerProfileVersions: versions,
       providerAdapterRegistry: registry,
     });
-    return asks ? { asks } : JSON.parse(JSON.stringify({ plan }));
+    const units = plan.units.map((unit) =>
+      unit.providerKey === "scrydex" && unit.estimate.usageCheckState
+        ? {
+            ...unit,
+            estimate: {
+              ...unit.estimate,
+              usageCheckState: "unknown",
+              creditDiagnostic: null,
+              degradedDiagnostic: null,
+            },
+          }
+        : unit,
+    );
+    const said = { needs: units.flatMap((unit) => [needs.get(unit.unitKey) ?? []]).filter((one) => one.length) };
+    return { counts, says: JSON.parse(JSON.stringify({ ...said, plan: { ...plan, units } })) as unknown };
   } catch (error) {
-    return { refused: (error as Error).message };
+    return { counts, says: { refused: (error as Error).message } };
   }
 }
 
@@ -198,8 +248,10 @@ describe.skipIf(!binary)("the native plan of a Catalog sync scope", () => {
         record: version,
       }));
       const wanted = asked();
+      const theirs: Awaited<ReturnType<typeof incumbent>>[] = [];
+      for (const one of wanted) theirs.push(await incumbent(versions, one));
       const run = spawnSync(binary!, [], {
-        input: JSON.stringify({ profiles, asked: wanted }),
+        input: JSON.stringify({ profiles, asked: wanted.map((one, n) => ({ ...one, counts: theirs[n]!.counts })) }),
         encoding: "utf8",
         env: {},
         maxBuffer: 2 ** 30,
@@ -209,11 +261,12 @@ describe.skipIf(!binary)("the native plan of a Catalog sync scope", () => {
       expect(lines).toHaveLength(wanted.length);
       const seen = new Map<string, number>();
       for (const [place, line] of lines.entries()) {
-        const native = JSON.parse(line) as { plan?: { status: string } };
-        expect(native, `${name} ${place}: ${JSON.stringify(wanted[place]!.scope)}`).toEqual(
-          await incumbent(versions, wanted[place]!),
-        );
-        const kind = native.plan?.status ?? Object.keys(native)[0]!;
+        const native = JSON.parse(line) as {
+          plan?: { status: string; estimate: { creditConsumingProviders: unknown[] } };
+        };
+        expect(native, `${name} ${place}: ${JSON.stringify(wanted[place]!.scope)}`).toEqual(theirs[place]!.says);
+        const paid = native.plan?.estimate.creditConsumingProviders.length ? " and paid" : "";
+        const kind = (native.plan?.status ?? Object.keys(native)[0]!) + paid;
         seen.set(kind, (seen.get(kind) ?? 0) + 1);
       }
       console.info(`${name}: ${JSON.stringify(Object.fromEntries([...seen].sort()))}`);

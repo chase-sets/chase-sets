@@ -43,6 +43,7 @@ import {
   type Pass,
   type Start,
 } from "./scope-sync-batch-starts-parity.test-support";
+import { PAID } from "./scope-sync-batch-paid-parity.test-support";
 
 const name = "catalog_scope_sync_batch_runner_parity";
 const roles = ["scope_sync_target_writer", "scope_sync_lease_writer"] as const;
@@ -117,7 +118,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
         GRANT SELECT,INSERT,UPDATE ON ${REQUESTS} TO ${roles[0]};
         GRANT SELECT,UPDATE ON ${PARTS} TO ${roles[0]};
         GRANT SELECT,INSERT,UPDATE,DELETE ON ${LEASES} TO ${roles[0]};
-        GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_provider_scope_mappings,catalog_merge_candidates,${SETS},${RECORDS}
+        GRANT SELECT ON catalog_provider_integration_profile_versions,catalog_provider_scope_mappings,catalog_merge_candidates,${[SETS, RECORDS, ...PAID]}
           TO ${roles[0]}`);
   await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO ${roles[1]};
         GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO ${roles[1]}`);
@@ -165,7 +166,9 @@ async function withProbe(
           proc.once("close", (code) => resolve(code === 0));
         });
         proc.stdin.on("error", () => {});
-        proc.stdin.end(JSON.stringify({ target, control, marker: config.marker, interval: 1, owner, variables }));
+        const set = { NODE_ENV: process.env.NODE_ENV, DEPLOYMENT_ENVIRONMENT: process.env.DEPLOYMENT_ENVIRONMENT };
+        const given = { target, control, marker: config.marker, interval: 1, owner };
+        proc.stdin.end(JSON.stringify({ ...given, variables: { ...set, ...variables } }));
         return {
           receipt: async () => {
             if (!(await done)) throw new Error("scope sync batch runner exited without receipt");

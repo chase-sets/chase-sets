@@ -10,8 +10,8 @@ import {
   under,
   until,
 } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
-import { SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY } from "../../source-observations/api/providers/scrydex/adapter";
 import { scopes } from "../../source-observations/api/integration-jobs-native-runner-parity.test-support";
+import { HISTORY, USAGE, paidOf } from "./scope-sync-batch-paid-parity.test-support";
 import { requestsOf } from "./scope-sync-batch-requests-parity.test-support";
 
 export const JOBS = "catalog_source_observation_integration_durable_jobs";
@@ -47,8 +47,9 @@ export type Start = (input?: Readonly<{ owner?: string; variables?: Readonly<Rec
 const SET = "mtgjson:mtg:set:reference-data";
 const PRINTS = "mtgjson:mtg:single-card:reference-data";
 const CARDS = "scryfall:mtg:single-card:reference-data";
-const PIRATES = SCRYDEX_ONE_PIECE_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY;
 const POKEMON = "tcgdex:pokemon:single-card:source-observation-import";
+
+const UNASKED = /"(usageCheckState|creditDiagnostic|degradedDiagnostic)": (?:null|"[^"]*")/gu;
 
 /** What a batch and its scopes say. Times are only told as set or not, and a claim as how long it lasts. */
 export const said = (db: PgQueryable, batch: string) =>
@@ -65,7 +66,13 @@ export const said = (db: PgQueryable, batch: string) =>
   ).then((rows) => String(rows[0]!.says));
 
 /** A scope of a batch that waits for its turn, with what `row` says of it instead. */
-type Waiting = Readonly<{ of: JsonObject; providers?: readonly string[]; row?: string }>;
+export type Waiting = Readonly<{
+  of: JsonObject;
+  providers?: readonly string[];
+  row?: string;
+  /** The units as the operator confirmed them. */
+  confirmed?: readonly JsonObject[];
+}>;
 
 type World = Readonly<{
   raw: PgTransactionalPool;
@@ -98,7 +105,7 @@ async function startsHeardBy(listener: Listener, world: World) {
   /** The tables a case changes, each before those that refer to it. */
   const changed = [
     ...[JOBS, JOB_EVENTS, STATE, BATCHES, UNITS, LEASES, MAPPINGS, CANDIDATES],
-    ...[REQUESTS, PARTS, ...LINKS, SETS, RECORDS],
+    ...[REQUESTS, PARTS, ...LINKS, SETS, RECORDS, HISTORY, USAGE],
   ];
   const [to, from] = schemas;
   const copy = () =>
@@ -111,7 +118,9 @@ async function startsHeardBy(listener: Listener, world: World) {
       );
       for (const table of changed) {
         const { columns } = tables.find((one) => one.table === table)!;
-        await db.query(`INSERT INTO ${to}.${table} (${columns}) SELECT ${columns} FROM ${from}.${table}`);
+        await db.query(
+          `INSERT INTO ${to}.${table} (${columns}) OVERRIDING SYSTEM VALUE SELECT ${columns} FROM ${from}.${table}`,
+        );
       }
     });
   const wakes: string[] = [];
@@ -179,6 +188,8 @@ async function startsHeardBy(listener: Listener, world: World) {
       ),
       elsewhere: await elsewhere(db, compared),
     };
+    // Nobody asks here what is left of the credits: each runtime says so in its own way.
+    for (const row of rows.jobs) row.job = String(row.job).replaceAll(UNASKED, '"$1": "not asked"');
     return JSON.parse(name(JSON.stringify(rows))) as typeof rows;
   };
   /** What a run came to: each of its imports as it was linked, and how the run stands. */
@@ -280,12 +291,18 @@ async function startsHeardBy(listener: Listener, world: World) {
         age,
       ],
     );
-    for (const [n, { of, providers = ["mtgjson", "scryfall"], row }] of waiting.entries()) {
+    for (const [n, { of, providers = ["mtgjson", "scryfall"], row, confirmed }] of waiting.entries()) {
       const record = String((of.reference as JsonObject | undefined)?.scopeRecordId ?? "scope_unread");
       await inc.query(
         `INSERT INTO ${UNITS} (batch_id,scope_record_id,ordinal,plan,provider_keys,state,attempt_count,created_at,updated_at)
           VALUES ($1,$2,$3,$4,$5,'queued',0,'2026-01-01','2026-01-01')`,
-        [id, record || "scope_unnamed", n, JSON.stringify({ scope: of }), providers],
+        [
+          id,
+          record || "scope_unnamed",
+          n,
+          JSON.stringify({ scope: of, ...(confirmed && { participationPreview: { units: confirmed } }) }),
+          providers,
+        ],
       );
       if (row) await inc.query(`UPDATE ${UNITS} SET ${row} WHERE batch_id=$1 AND scope_record_id=$2`, [id, record]);
     }
@@ -503,17 +520,7 @@ async function startsHeardBy(listener: Listener, world: World) {
     note(label, `${receipt} | ${await runs(native)}`);
     for (const { batch_id: id } of batches) note(`${label}-${String(id)}`, name(await said(native, String(id))));
   };
-  // What Scrydex would be asked for is left alone, and the next has its turn.
-  await placed("scope_c", PIRATES, { set_id: "OP01", set_name: "Romance Dawn" });
-  await magic("scope_b");
-  await batch(
-    "unserved",
-    [{ of: scopeOf("scope_c", { productDomain: "one-piece" }), providers: ["scrydex"] }, { of: scopeOf("scope_b") }],
-    { budget: { maxScopesPerTurn: 3 } },
-  );
-  await copy();
-  await alone("u-unserved");
-  await gone();
+  await paidOf({ inc, native, turned, alone, gone, placed, batch, scopeOf, copy });
 
   // A scope that says nothing is refused in words for the operator.
   await batch("empty", [{ of: {} }]);
@@ -540,6 +547,41 @@ async function startsHeardBy(listener: Listener, world: World) {
   await native.query(`UPDATE ${UNITS} SET claimed_until=now()-interval '1 second'`);
   await alone("w-lapsed");
   expect(await all(native, "SELECT FROM " + LEASES)).toEqual([]);
+
+  // However many scopes of a batch are left to somebody else, the next batch has its turn.
+  await gone();
+  for (const record of sets) await magic(record);
+  const ofOthers = sets.slice(0, 3).map((record) => ({ of: scopeOf(record) }));
+  await batch("theirs", ofOthers, {
+    again: true,
+    age: "2 days",
+    budget: { maxScopesPerTurn: 3, defaultProviderConcurrency: 3 },
+  });
+  await copy();
+  await start().receipt();
+  const keys = await all(
+    native,
+    `SELECT payload->>'idempotencyKey' AS key FROM ${JOBS} WHERE job_kind='catalog-sync-scope'`,
+  );
+  expect(keys).toHaveLength(3);
+  await inc.query(`UPDATE ${BATCHES} SET budget=budget||'{"maxScopesPerTurn":1}'`);
+  await batch("ours", [{ of: scopeOf("scope_d") }]);
+  await copy();
+  await native.query(
+    `INSERT INTO ${LEASES} (lease_key,holder_id,expires_at) SELECT 'catalog-fanout:'||key,'another',now()+interval '1 hour' FROM unnest($1::text[]) key`,
+    [keys.map(({ key: one }) => one)],
+  );
+  await alone("w-all-leased");
+  await native.query("DELETE FROM " + LEASES);
+
+  // A request for the extension that the database refuses to open keeps no scope waiting.
+  await gone();
+  await magic("scope_tsp");
+  await batch("one", [{ of: tsp }]);
+  await copy();
+  await native.query(`REVOKE SELECT ON ${REQUESTS} FROM ${role}`);
+  await alone("v-request-refused");
+  await native.query(`GRANT SELECT ON ${REQUESTS} TO ${role}`);
 
   const hinder = (what: string) =>
     native.query(`CREATE FUNCTION hinder() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN ${what}; RETURN NEW; END$$;

@@ -6,6 +6,7 @@ use crate::import::{self, Asked, Planned};
 use crate::mapping::Mapping;
 use crate::profile::{Profile, Role};
 use crate::scope::{ReferenceKind, Scope, trimmed};
+use crate::scrydex::{self, Counts};
 
 /// Why a unit cannot take part, and what to do about it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -57,6 +58,9 @@ pub struct Wanted<'a> {
     pub mapping: Option<Mapping>,
     pub is_required: bool,
     pub is_named: bool,
+    /// All versions, and what was counted: what an import at Scrydex is estimated with.
+    pub profiles: &'a [Profile],
+    pub counts: &'a Counts,
 }
 
 /// Whether the profile can be asked for a record of this kind.
@@ -206,11 +210,8 @@ fn not_requested() -> Value {
     })
 }
 
-/// A unit that has to ask its provider before it can be planned.
-pub struct Asks;
-
 /// Plans one unit.
-pub fn plan(wanted: &Wanted<'_>) -> Result<Unit, Asks> {
+pub fn plan(wanted: &Wanted<'_>) -> Unit {
     let Wanted { scope, profile, .. } = *wanted;
     let mapping = wanted.mapping.as_ref();
     let coordinates = mapping.and_then(|mapping| mapping.sealed_coordinates.as_ref());
@@ -311,15 +312,27 @@ pub fn plan(wanted: &Wanted<'_>) -> Result<Unit, Asks> {
                 set_id: id.as_deref(),
                 set_name: name.as_deref(),
             };
-            match import::plan(profile.provider(), &profile.unit, asked) {
-                Planned::Import(import) => estimate = import.estimate(),
-                Planned::Refused(words) => blockers.push(Blocker::new(
+            let planned = if import::normal(profile.provider()) == scrydex::PROVIDER {
+                let language = trimmed(own("language"));
+                let language = language.as_deref();
+                let Wanted {
+                    profiles, counts, ..
+                } = *wanted;
+                scrydex::plan(&profile.unit, asked, language, profiles, counts).map(Some)
+            } else {
+                match import::plan(profile.provider(), &profile.unit, asked) {
+                    Planned::Import(import) => Ok(Some(import.estimate())),
+                    Planned::Refused(words) => Err(words),
+                    Planned::Unknown => Ok(None),
+                }
+            };
+            match planned {
+                Ok(planned) => estimate = planned.unwrap_or(estimate),
+                Err(words) => blockers.push(Blocker::new(
                     "provider-plan-unavailable",
                     words,
                     "Complete the provider source-scope inputs or deselect this provider unit.",
                 )),
-                Planned::Asks => return Err(Asks),
-                Planned::Unknown => {}
             }
         }
     }
@@ -361,13 +374,13 @@ pub fn plan(wanted: &Wanted<'_>) -> Result<Unit, Asks> {
     if child.is_some() {
         value["profileContentDigest"] = Value::String(profile.digest());
     }
-    Ok(Unit {
+    Unit {
         is_required,
         is_selected,
         blockers,
         estimate,
         value,
-    })
+    }
 }
 
 fn explain(profile: &Profile, role: Role, is_required: bool, blockers: &[Blocker]) -> String {

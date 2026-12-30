@@ -30,8 +30,6 @@ pub struct Usage {
 pub enum Planned {
     Import(Import),
     Refused(String),
-    /// The provider itself has to be asked for its usage first.
-    Asks,
     /// No adapter is registered for the provider.
     Unknown,
 }
@@ -44,7 +42,7 @@ const PROMO: &str =
     "allCards.json is the only LorcanaJSON file that publishes a promo grouping's cards.";
 
 /// The provider's key as adapters are looked up.
-fn normal(provider: &str) -> String {
+pub(crate) fn normal(provider: &str) -> String {
     js::trim(provider).to_lowercase()
 }
 
@@ -84,7 +82,6 @@ pub fn plan(provider: &str, unit: &str, asked: Asked<'_>) -> Planned {
         "scryfall" => scryfall(unit, by_id),
         "ygoprodeck" => ygoprodeck(unit, asked.set_name),
         "ygojson" => ygojson(unit, by_id, asked.set_name),
-        "scrydex" => return Planned::Asks,
         _ => return Planned::Unknown,
     };
     match planned {

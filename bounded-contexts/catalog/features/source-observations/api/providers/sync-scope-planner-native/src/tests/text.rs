@@ -11,6 +11,7 @@ const TCGPLAYER: &str = include_str!("../../../tcgplayer/adapter.ts");
 const DOMAINS: &str = include_str!("../../../../../../scope-registry/domain/contract.ts");
 const RUNTIME: &str = include_str!("../../../../runtime.ts");
 const REFERENCE_CARDS: &str = include_str!("../../../../provider-adapters/reference-cards.ts");
+const SCRYDEX: &str = include_str!("../../../scrydex/adapter.ts");
 const TCGDEX: &str = include_str!("../../../tcgdex/adapter.ts");
 const MTGJSON: &str = include_str!("../../../mtgjson/adapter.ts");
 const LORCANAJSON: &str = include_str!("../../../lorcanajson/adapter.ts");
@@ -34,8 +35,8 @@ fn the_rules_are_the_incumbent_text() {
         (
             PLANNER,
             "export async function previewCatalogSyncProviderParticipation(",
-            "function creditConsumingProviderSummaries(",
-            0x291f_48a3_43b2_03df,
+            "export function normalizeCatalogSyncScope(",
+            0x8a5b_2728_6595_3cf2,
         ),
         (
             PLANNER,
@@ -105,6 +106,31 @@ fn the_rules_are_the_incumbent_text() {
             0xf6f1_8b73_0884_de08,
         ),
         (REFERENCE_CARDS, PLAN, PLAN_END, 0xb3e2_7574_eb98_5646),
+        (SCRYDEX, PLAN, PLAN_END, 0x670f_0991_8339_660b),
+        (
+            SCRYDEX,
+            "const scrydexCardPageSize",
+            "const scrydexExpansionSelect",
+            0xf996_14a1_0657_e8f7,
+        ),
+        (
+            SCRYDEX,
+            "async function scrydexOptionCacheIdentity(",
+            "export async function readScrydexCountSource(",
+            0x1d41_2c72_34c4_bdc4,
+        ),
+        (
+            SCRYDEX,
+            "function planScrydexSetImport(",
+            "async function fetchScrydexExpansions(",
+            0x326a_dc27_20ad_722f,
+        ),
+        (
+            SCRYDEX,
+            "function assertScrydexOnePieceUnit(",
+            "function scrydexOnePieceOnlyUnitKeys(",
+            0x4a49_f1f1_ba6d_6a52,
+        ),
         (TCGDEX, PLAN, PLAN_END, 0x9016_749d_95d8_fd5b),
         (MTGJSON, PLAN, PLAN_END, 0x6b89_3e88_56f3_70f6),
         (LORCANAJSON, PLAN, PLAN_END, 0xfb76_e32b_43d4_dc1a),

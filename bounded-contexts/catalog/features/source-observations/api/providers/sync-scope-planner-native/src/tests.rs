@@ -3,9 +3,14 @@ use serde_json::{Value, json};
 use crate::import::{Asked, Planned, plan as import};
 use crate::mapping::Mapping;
 use crate::profile::Profile;
-use crate::{Unplanned, game, plan};
+use crate::scrydex::{Count, Counts, Kind, counts};
+use crate::{game, plan as planned_with};
 
 mod text;
+
+fn plan(scope: &Value, of: &[Mapping], by: &[Profile]) -> Result<Value, &'static str> {
+    planned_with(scope, of, by, &Counts::new())
+}
 
 const TCGDEX: &str = "tcgdex:pokemon:single-card:source-observation-import";
 
@@ -60,13 +65,42 @@ fn a_mapped_set_is_ready_and_an_unmapped_one_is_blocked() {
 }
 
 #[test]
-fn a_provider_that_has_to_be_asked_is_named() {
-    let unit = "scrydex:pokemon:single-card:source-observation-import";
-    let profiles = [profile(unit, &["expansion"])];
-    let planned = plan(&scope("set"), &[mapping(unit)], &profiles);
-    assert_eq!(planned, Err(Unplanned::Asks(unit.to_owned())));
-    // One without coordinates is blocked before anybody is asked.
-    assert!(plan(&scope("set"), &[], &profiles).is_ok());
+fn a_paid_import_says_how_many_requests_a_counted_set_takes() {
+    let unit = "scrydex:one-piece:single-card:source-observation-import";
+    let mut own = profile(unit, &["expansion"]);
+    let listed = json!(["source-observation-import", "provider-option-query"]);
+    own.record["profile"]["capabilities"] = listed;
+    own.record["profile"]["optionQueries"] = json!([{ "queryKind": "cards" }]);
+    let mut scope = scope("set");
+    scope["productDomain"] = json!("one-piece");
+    let (mappings, profiles) = ([mapping(unit)], [own]);
+    let blind = plan(&scope, &mappings, &profiles).unwrap();
+    // It still starts, and says that its number is not known.
+    assert_eq!(blind["startAllowed"], true);
+    let estimate = &blind["units"][0]["estimate"];
+    assert_eq!(estimate["estimateState"], "estimate-unavailable");
+    assert_eq!(estimate["usageCheckState"], "unknown");
+    let wanted = Count {
+        unit: unit.into(),
+        profile_key: "cards".into(),
+        profile_version: "v1".into(),
+        kind: Kind::OnePieceCards,
+        language: "en".into(),
+        set: "base1".into(),
+    };
+    assert_eq!(counts(&blind, &profiles), [wanted]);
+
+    for (total, requests) in [(0, 1), (250, 1), (251, 2)] {
+        let count = json!({ "totalCount": total, "pageSize": 250 });
+        let counts = Counts::from([(unit.to_owned(), count)]);
+        let counted = planned_with(&scope, &mappings, &profiles, &counts).unwrap();
+        assert_eq!(counted["estimate"]["totalEstimatedRequestCount"], requests);
+        let paid = &counted["estimate"]["creditConsumingProviders"][0];
+        assert_eq!(paid["unitKeys"], json!([unit]));
+    }
+    // Two versions that could have counted it leave none that did.
+    let twice = [profiles[0].clone(), profiles[0].clone()];
+    assert_eq!(counts(&blind, &twice), []);
 }
 
 #[test]

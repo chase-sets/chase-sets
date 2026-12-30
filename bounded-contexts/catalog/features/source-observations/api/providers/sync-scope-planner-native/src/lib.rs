@@ -9,6 +9,7 @@ pub mod import;
 pub mod mapping;
 pub mod profile;
 pub mod scope;
+pub mod scrydex;
 #[cfg(test)]
 mod tests;
 mod unit;
@@ -16,16 +17,8 @@ mod unit;
 use mapping::Mapping;
 use profile::{Profile, Role};
 use scope::{ReferenceKind, Scope};
+use scrydex::Counts;
 use unit::Unit;
-
-/// Why a scope has no plan.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Unplanned {
-    /// The scope itself says too little. The text is for the operator.
-    Refused(&'static str),
-    /// This unit's provider has to be asked for its usage before the scope can be planned.
-    Asks(String),
-}
 
 /// The profile versions a plan is made from: those that import, and of a unit without an active
 /// version its other versions.
@@ -70,9 +63,15 @@ fn takes_part(profile: &Profile, scope: &Scope, mappings: &[&Mapping]) -> bool {
 }
 
 /// Plans a stored scope over the profile versions, in their order. The value is the plan as it is
-/// kept with the run.
-pub fn plan(scope: &Value, mappings: &[Mapping], profiles: &[Profile]) -> Result<Value, Unplanned> {
-    let scope = Scope::read(scope).map_err(Unplanned::Refused)?;
+/// kept with the run. `counts` are of the sets at Scrydex, which `scrydex::counts` of a plan without
+/// them names. An error is what the scope itself does not say, for the operator.
+pub fn plan(
+    scope: &Value,
+    mappings: &[Mapping],
+    profiles: &[Profile],
+    counts: &Counts,
+) -> Result<Value, &'static str> {
+    let scope = Scope::read(scope)?;
     let mappings: Vec<_> = mappings
         .iter()
         .filter(|mapping| mapping.scope_record_id == scope.record)
@@ -144,9 +143,10 @@ pub fn plan(scope: &Value, mappings: &[Mapping], profiles: &[Profile]) -> Result
             ),
             is_required: needed.contains(profile.unit.as_str()),
             is_named: is_named(&profile.unit),
+            profiles,
+            counts,
         };
-        let planned = unit::plan(&wanted);
-        units.push(planned.map_err(|unit::Asks| Unplanned::Asks(profile.unit.clone()))?);
+        units.push(unit::plan(&wanted));
     }
     let of_required = units.iter().filter(|unit| unit.is_required);
     blockers.extend(of_required.flat_map(|unit| unit.blockers.iter().map(unit::Blocker::value)));
@@ -181,21 +181,36 @@ pub fn plan(scope: &Value, mappings: &[Mapping], profiles: &[Profile]) -> Result
     }))
 }
 
-/// The requests of the units that go, together. Nothing here takes credits: the one provider that
-/// does is asked first.
+/// The requests of the units that go, together, and which of them are paid for.
 fn estimate(units: &[Unit]) -> Value {
     let going = units
         .iter()
-        .filter(|unit| unit.is_eligible() && unit.is_selected)
-        .map(|unit| &unit.estimate);
+        .filter(|unit| unit.is_eligible() && unit.is_selected);
+    // Each key that a profile may write the provider with stands for itself.
+    let mut paid = Vec::<Value>::new();
+    for Unit { value, .. } in going.clone() {
+        let provider = &value["providerKey"];
+        if provider.as_str().map(str::to_lowercase).as_deref() != Some(scrydex::PROVIDER) {
+            continue;
+        }
+        let own = paid.iter_mut().find(|one| one["providerKey"] == *provider);
+        match own.and_then(|own| own["unitKeys"].as_array_mut()) {
+            Some(units) => units.push(value["unitKey"].clone()),
+            None => paid.push(json!({
+                "providerKey": provider,
+                "displayName": value["displayName"],
+                "unitKeys": [value["unitKey"]],
+            })),
+        }
+    }
     let mut total = 0;
-    for estimate in going {
+    for estimate in going.map(|unit| &unit.estimate) {
         let Some(count) = estimate["estimatedRequestCount"].as_u64() else {
             return json!({
                 "totalEstimatedRequestCount": null,
                 "estimateState": "estimate-unavailable",
                 "estimateReason": estimate["estimateReason"],
-                "creditConsumingProviders": [],
+                "creditConsumingProviders": paid,
             });
         };
         total += count;
@@ -204,6 +219,6 @@ fn estimate(units: &[Unit]) -> Value {
         "totalEstimatedRequestCount": total,
         "estimateState": "estimated",
         "estimateReason": null,
-        "creditConsumingProviders": [],
+        "creditConsumingProviders": paid,
     })
 }

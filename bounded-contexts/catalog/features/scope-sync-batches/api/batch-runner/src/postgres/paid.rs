@@ -1,0 +1,390 @@
+//! Scrydex, whose requests are paid for: what Catalog counted of its sets, and what may still be
+//! asked for. Everything is read from Catalog's own rows, and Scrydex is not asked.
+use super::{Settings, start::at};
+use crate::spend::Import;
+use catalog_scope_sync_count_quote::{
+    AllocationRow, COUNT_LEDGER_LOCK_SQL, COUNT_LEDGER_PERIOD_CREDITS_SQL, CountAccountSlot,
+    CountPeriodCredits, CountPeriodCreditsKey, CurrentCount, ImportCreditReads, LATEST_DEBIT_SQL,
+    LatestDebit, LatestObservation, OPTION_CACHE_SQL, OptionCacheQuery, OptionCacheRow,
+    PREPARATION_ALLOCATIONS_SQL, PreparationAllocationsQuery, RetainedDebitQuery, ScrydexCountKind,
+    ScrydexCountRequest, USAGE_AUTHORITY_SQL, USAGE_HISTORY_SQL, USAGE_TOTALS_SQL,
+    UsageAuthorityQuery, UsageAuthorityReads, UsageAuthorityRow, UsageHistoryQuery,
+    UsageHistoryRow, UsageTotals, UsageTotalsQuery, count_ledger_lock, read_import_credits,
+};
+use chase_sets_catalog_sync_scope_planner::{
+    profile::Profile,
+    scrydex::{Count, Counts, Kind, PROVIDER, counts},
+};
+use chase_sets_projection_runner::postgres::{Error, Handler};
+use serde_json::{Value, json, value::RawValue};
+use std::{
+    sync::LazyLock,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio_postgres::Row;
+
+/// Catalog's one revision of the account, `countAccountRevision`.
+const REVISION: &str = "runtime";
+const ISO: &str = "'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'";
+
+/// The shared statements, with their times and documents as text.
+struct Statements {
+    cache: String,
+    debit: String,
+    usage: String,
+    history: String,
+    totals: String,
+    allocations: String,
+    period: String,
+}
+static SQL: LazyLock<Statements> = LazyLock::new(|| {
+    let iso = |time: &str| format!("to_char({time} AT TIME ZONE 'UTC', {ISO})");
+    // A time is bound as milliseconds, since the text of one would be read in the session's way.
+    let millis = |sql: &str, bind: &str| {
+        sql.replace(
+            &format!("{bind}::timestamptz"),
+            &format!("('epoch'::timestamptz + {bind}::bigint * interval '1 millisecond')"),
+        )
+    };
+    Statements {
+        cache: format!(
+            "SELECT cache_key, provider_key, profile_key, profile_version, ingestion_unit_key,
+                    query_kind, language_code, parent_value, items_json, item_count, total_count,
+                    page_size, {}, {}, {} FROM ({OPTION_CACHE_SQL}) AS cache",
+            iso("fetched_at"),
+            iso("expires_at"),
+            iso("stale_until"),
+        ),
+        debit: format!("SELECT event_id, result::text FROM ({LATEST_DEBIT_SQL}) AS debit"),
+        usage: format!(
+            "SELECT payload::text, folded_through FROM ({USAGE_AUTHORITY_SQL}) AS usage"
+        ),
+        history: format!(
+            "SELECT history_position, payload::text, {}
+             FROM ({USAGE_HISTORY_SQL}) AS history ORDER BY history_position::bigint",
+            iso("recorded_at"),
+        ),
+        totals: millis(USAGE_TOTALS_SQL, "$2"),
+        allocations: format!(
+            "SELECT quote_id, payload::text, converted, {}, {} FROM ({}) AS allocation",
+            iso("recorded_at"),
+            iso("ended_at"),
+            millis(PREPARATION_ALLOCATIONS_SQL, "$3"),
+        ),
+        period: millis(COUNT_LEDGER_PERIOD_CREDITS_SQL, "$2"),
+    }
+});
+
+/// What the imports at Scrydex took or may take: those of batch `$1`, and those since `$2` that no
+/// other batch's limit holds. Each takes what it was planned with, what the operator confirmed or
+/// what it asked, whichever is most, and that for each of its attempts. One that ended before it
+/// began took nothing. The last two columns say how many there are of which nothing is known.
+const IMPORTS: &str = "WITH import AS (
+         SELECT job.job_id, job.payload->'scope'->>'ingestionUnitKey' AS unit_key,
+                job.result, job.attempt_count, job.completed_at,
+                run.job_id AS run_id, run.payload->'preview'->'units' AS units,
+                run.payload->'scope'->'reference'->>'scopeRecordId' AS scope_record_id,
+                run.created_at >= batch.created_at AS is_since_batch
+         FROM catalog_source_observation_integration_durable_jobs AS job
+         JOIN catalog_scope_sync_batches AS batch ON batch.batch_id = $1
+         LEFT JOIN catalog_source_observation_integration_durable_jobs AS run
+           ON run.job_id = job.payload->>'syncRunId' AND run.job_kind = 'catalog-sync-scope'
+         WHERE job.job_kind = 'import'
+           AND lower(btrim(job.payload->'scope'->>'provider')) = 'scrydex'
+           AND NOT (job.started_at IS NULL AND job.completed_at IS NOT NULL)
+     ), estimate AS (
+         SELECT import.*,
+                (own.batch_id IS NOT NULL AND import.is_since_batch) IS TRUE AS is_own,
+                import.completed_at IS NULL OR $2::bigint IS NULL
+                    OR import.completed_at > 'epoch'::timestamptz + $2::bigint * interval '1 millisecond'
+                    AS is_since,
+                EXISTS (
+                    SELECT FROM catalog_scope_sync_batch_units AS other
+                    JOIN catalog_scope_sync_batches AS holder ON holder.batch_id = other.batch_id
+                    WHERE other.sync_run_id = import.run_id AND other.batch_id <> $1
+                      AND (holder.status IN ('queued', 'running') OR $2::bigint IS NULL
+                           OR holder.updated_at > 'epoch'::timestamptz + $2::bigint * interval '1 millisecond')
+                ) AS is_held,
+                (SELECT max((planned->'estimate'->'estimatedRequestCount')::text::numeric)
+                 FROM (SELECT jsonb_array_elements(CASE jsonb_typeof(of.units) WHEN 'array' THEN of.units END) AS planned
+                       FROM (VALUES (import.units), (own.plan->'participationPreview'->'units')) AS of(units)) AS every
+                 WHERE planned->>'unitKey' = import.unit_key
+                   AND jsonb_typeof(planned->'estimate'->'estimatedRequestCount') = 'number') AS planned,
+                (SELECT sum((outcome->'providerUsageEvidence'->'actualRequestCount')::text::numeric)
+                 FROM jsonb_array_elements(CASE jsonb_typeof(import.result->'outcomes')
+                     WHEN 'array' THEN import.result->'outcomes' END) AS outcome
+                 WHERE jsonb_typeof(outcome->'providerUsageEvidence'->'actualRequestCount') = 'number') AS actual
+         FROM import
+         LEFT JOIN catalog_scope_sync_batch_units AS own
+           ON own.batch_id = $1 AND own.scope_record_id = import.scope_record_id
+     ), took AS (
+         SELECT is_own, is_since AND (is_own OR NOT is_held) AS is_open,
+                ceil(greatest(planned, actual)) * greatest(attempt_count, 1) AS requests
+         FROM estimate
+     )
+     SELECT coalesce(sum(requests) FILTER (WHERE is_own), 0)::bigint,
+            coalesce(sum(requests) FILTER (WHERE is_open), 0)::bigint,
+            count(*) FILTER (WHERE is_own AND requests IS NULL),
+            count(*) FILTER (WHERE is_open AND requests IS NULL)
+     FROM took";
+
+/// Whose account asks: that of the environment, as the counts are kept.
+pub(super) fn environment(variable: impl Fn(&str) -> Option<String>) -> String {
+    let set = |name| {
+        let value = variable(name)?;
+        let value = chase_sets_projection_runner::js::trim(&value);
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    set("DEPLOYMENT_ENVIRONMENT")
+        .or_else(|| set("NODE_ENV"))
+        .unwrap_or_else(|| "runtime".into())
+}
+
+fn slot(settings: &Settings) -> CountAccountSlot {
+    CountAccountSlot::from_configuration(&settings.environment, REVISION)
+}
+
+/// The counts that a plan made without them asks for, of those that are current.
+pub(super) async fn counted(
+    handler: &Handler<'_>,
+    settings: &Settings,
+    plan: &Value,
+    profiles: &[Profile],
+) -> Result<Counts, Error> {
+    let mut found = Counts::new();
+    for count in counts(plan, profiles) {
+        let query = query(settings, &count).ok_or(Error::State)?;
+        let slot = slot(settings);
+        let wanted = CurrentCount::of(&slot, &query).ok_or(Error::State)?;
+        let started = millis();
+        let cache = match wanted.cache() {
+            Some(query) => cached(handler, &query).await?.map(|row| (row, millis())),
+            None => None,
+        };
+        let debit = latest(handler, &wanted.debit()).await?;
+        if let Some(source) = wanted.answer(cache, &debit, started) {
+            found.insert(count.unit, source);
+        }
+    }
+    Ok(found)
+}
+
+/// `scrydexCountQuery`
+fn query(settings: &Settings, count: &Count) -> Option<Value> {
+    let (kind, domain, what) = match count.kind {
+        Kind::OnePieceCards => (ScrydexCountKind::OnePieceCards, "one-piece", "cards"),
+        Kind::LorcanaCards => (ScrydexCountKind::LorcanaCards, "lorcana", "cards"),
+        Kind::OnePieceSealed => (ScrydexCountKind::OnePieceSealed, "one-piece", "sealed"),
+    };
+    let request = ScrydexCountRequest::page_one(kind, &count.set)?;
+    Some(json!({
+        "environment": settings.environment,
+        "accountRevision": REVISION,
+        "providerKey": PROVIDER,
+        "productDomain": domain,
+        "profileKey": count.profile_key,
+        "profileVersion": count.profile_version,
+        "unitKey": count.unit,
+        "kind": what,
+        "languageCode": count.language,
+        "parentValue": count.set,
+        "requestFingerprint": request.fingerprint().ok()?,
+    }))
+}
+
+/// The batch an import is asked for by, as far as its cost goes.
+pub(super) struct Purse<'a> {
+    pub batch: &'a str,
+    pub budget: &'a Value,
+    /// The units as the operator confirmed them.
+    pub confirmed: &'a Value,
+}
+
+/// Why an import of `unit` may not be asked for, if so. Until this transaction ends nobody else
+/// starts one or counts a set.
+pub(super) async fn refusal(
+    handler: &Handler<'_>,
+    settings: &Settings,
+    purse: &Purse<'_>,
+    unit: &Value,
+) -> Result<Option<String>, Error> {
+    let slot = slot(settings);
+    handler
+        .rows(COUNT_LEDGER_LOCK_SQL, &[&count_ledger_lock(&slot)])
+        .await?;
+    let credits = read_import_credits(&mut Books(handler), &slot, millis()).await;
+    let credits = credits.map_err(|_| Error::Database)?;
+    let since = credits.map(|credits| credits.since_ms);
+    let rows = handler.rows(IMPORTS, &[&purse.batch, &since]).await?;
+    let row = rows.first().ok_or(Error::State)?;
+    let [own, open, own_unknown, open_unknown] =
+        [at(row, 0)?, at(row, 1)?, at(row, 2)?, at(row, 3)?];
+    let took = |requests: i64, unknown: i64| {
+        let requests = u64::try_from(requests).map_err(|_| Error::State)?;
+        Ok::<_, Error>((unknown == 0).then_some(requests))
+    };
+
+    let limit = purse.budget["creditedProviderRequestLimits"][PROVIDER].as_f64();
+    let limit = limit.unwrap_or(0.0) as u64;
+    let requests = |of: &Value| of["estimate"]["estimatedRequestCount"].as_u64();
+    let confirmed = purse.confirmed.as_array().into_iter().flatten();
+    let confirmed = confirmed.filter(|one| one["unitKey"] == unit["unitKey"]);
+    let import = Import {
+        needs: requests(unit).max(confirmed.filter_map(requests).max()),
+        limit,
+        asked: took(own, own_unknown)?,
+        // The ledger holds the whole limit of the batch. Of that only what it asked for counts here.
+        left: credits
+            .zip(took(open, open_unknown)?)
+            .map(|(credits, open)| credits.left + i128::from(limit) - i128::from(open)),
+    };
+    Ok(import.refusal())
+}
+
+fn millis() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0))
+}
+
+/// Catalog's ledger of counts and usage.
+struct Books<'a, 'b>(&'a Handler<'b>);
+
+fn raw(row: &Row, column: usize) -> Result<Box<RawValue>, Error> {
+    RawValue::from_string(at(row, column)?).map_err(|_| Error::State)
+}
+
+fn number(row: &Row, column: usize) -> Result<u64, Error> {
+    at::<String>(row, column)?.parse().map_err(|_| Error::State)
+}
+
+async fn cached(
+    handler: &Handler<'_>,
+    query: &OptionCacheQuery,
+) -> Result<Option<OptionCacheRow>, Error> {
+    let rows = handler.rows(&SQL.cache, &[&query.binding()]).await?;
+    let read = |row: &Row| {
+        Ok(OptionCacheRow {
+            cache_key: at(row, 0)?,
+            provider_key: at(row, 1)?,
+            profile_key: at(row, 2)?,
+            profile_version: at(row, 3)?,
+            ingestion_unit_key: at(row, 4)?,
+            query_kind: at(row, 5)?,
+            language_code: at(row, 6)?,
+            parent_value: at(row, 7)?,
+            items: at(row, 8)?,
+            item_count: at(row, 9)?,
+            total_count: at(row, 10)?,
+            page_size: at(row, 11)?,
+            fetched_at: at(row, 12)?,
+            expires_at: at(row, 13)?,
+            stale_until: at(row, 14)?,
+        })
+    };
+    rows.first().map(read).transpose()
+}
+
+async fn latest(
+    handler: &Handler<'_>,
+    query: &RetainedDebitQuery<'_>,
+) -> Result<LatestObservation, Error> {
+    let [slot, key] = query.bindings();
+    let rows = handler.rows(&SQL.debit, &[&slot, &key]).await?;
+    let read = |row: &Row| {
+        let result = at::<Option<String>>(row, 1)?.map(RawValue::from_string);
+        Ok(LatestDebit {
+            event_id: at(row, 0)?,
+            result: result.transpose().map_err(|_| Error::State)?,
+        })
+    };
+    Ok(LatestObservation {
+        read_at_ms: millis(),
+        debit: rows.first().map(read).transpose()?,
+    })
+}
+
+impl UsageAuthorityReads<Error> for Books<'_, '_> {
+    async fn usage_authority_row(
+        &mut self,
+        query: UsageAuthorityQuery<'_>,
+    ) -> Result<Option<UsageAuthorityRow>, Error> {
+        let [slot] = query.bindings();
+        let rows = self.0.rows(&SQL.usage, &[&slot]).await?;
+        let read = |row: &Row| {
+            Ok(UsageAuthorityRow {
+                payload: raw(row, 0)?,
+                folded_through: at(row, 1)?,
+            })
+        };
+        rows.first().map(read).transpose()
+    }
+
+    async fn usage_history_after(
+        &mut self,
+        query: UsageHistoryQuery<'_>,
+    ) -> Result<Vec<UsageHistoryRow>, Error> {
+        let [slot, after] = query.bindings();
+        let after: i64 = after.parse().map_err(|_| Error::State)?;
+        let rows = self.0.rows(&SQL.history, &[&slot, &after]).await?;
+        let read = |row: &Row| {
+            Ok(UsageHistoryRow {
+                history_position: at(row, 0)?,
+                payload: raw(row, 1)?,
+                recorded_at: at(row, 2)?,
+            })
+        };
+        rows.iter().map(read).collect()
+    }
+}
+
+impl ImportCreditReads<Error> for Books<'_, '_> {
+    async fn import_usage_totals(
+        &mut self,
+        query: UsageTotalsQuery<'_>,
+    ) -> Result<Option<UsageTotals>, Error> {
+        let (slot, since) = query.bindings();
+        let rows = self.0.rows(&SQL.totals, &[&slot, &since]).await?;
+        let read = |row: &Row| {
+            Ok(UsageTotals {
+                debits: number(row, 0)?,
+                reserved: number(row, 1)?,
+            })
+        };
+        rows.first().map(read).transpose()
+    }
+
+    async fn import_allocations(
+        &mut self,
+        query: PreparationAllocationsQuery<'_>,
+    ) -> Result<Vec<AllocationRow>, Error> {
+        let (slot, quote, since) = query.bindings();
+        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 3] = [&slot, &quote, &since];
+        let rows = self.0.rows(&SQL.allocations, &binds).await?;
+        let read = |row: &Row| {
+            Ok(AllocationRow {
+                quote_id: at(row, 0)?,
+                payload: raw(row, 1)?,
+                converted: number(row, 2)?,
+                recorded_at: at(row, 3)?,
+                ended_at: at(row, 4)?,
+            })
+        };
+        rows.iter().map(read).collect()
+    }
+
+    async fn import_period_credits(
+        &mut self,
+        key: CountPeriodCreditsKey<'_>,
+    ) -> Result<Option<CountPeriodCredits>, Error> {
+        let (run, since, slot, starts) = key.bindings();
+        let binds: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [&run, &since, &slot, &starts];
+        let rows = self.0.rows(&SQL.period, &binds).await?;
+        let read = |row: &Row| {
+            Ok(CountPeriodCredits {
+                credits: number(row, 0)?,
+                uncertain: number(row, 1)?,
+            })
+        };
+        rows.first().map(read).transpose()
+    }
+}

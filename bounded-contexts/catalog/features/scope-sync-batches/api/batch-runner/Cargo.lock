@@ -104,6 +104,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "catalog-scope-sync-count-quote"
+version = "0.1.0"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "catalog-source-observation-run-status"
 version = "0.1.0"
 dependencies = [
@@ -335,6 +345,7 @@ dependencies = [
 name = "chase-sets-catalog-scope-sync-batch-runner"
 version = "0.1.0"
 dependencies = [
+ "catalog-scope-sync-count-quote",
  "catalog-source-observation-run-status",
  "chase-sets-catalog-bulk-review-jobs-runner",
  "chase-sets-catalog-integration-jobs-runner",

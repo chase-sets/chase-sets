@@ -2,5 +2,6 @@
 pub mod batch;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+pub mod spend;
 #[cfg(test)]
 mod tests;

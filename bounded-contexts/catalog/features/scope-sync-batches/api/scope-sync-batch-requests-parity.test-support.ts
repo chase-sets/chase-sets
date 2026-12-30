@@ -16,6 +16,7 @@ import {
 const NAMES = "tcgplayer:mtg:single-card:source-observation-import";
 const BOXES = "tcgplayer:mtg:sealed-product:source-observation-import";
 const DUELS = "tcgplayer:yugioh:single-card:source-observation-import";
+const MONSTERS = "ygoprodeck:yugioh:single-card:reference-data";
 
 type Batch = Readonly<{ budget?: JsonObject; again?: boolean; age?: string; status?: string }>;
 /** What the cases of a batch's starts share. */
@@ -226,13 +227,16 @@ export async function requestsOf(tools: Tools) {
   await boxed();
   await listed("Time Spiral", "2061");
   await ofSet("p-by-name");
-  await inc.query(
-    `UPDATE ${JOBS} SET status='completed',progress=progress||'{"phase":"completed"}',result='{"requested":1,"imported":4,"observed":5,"failed":0,"outcomes":[]}',
+  const settled = async () => {
+    await inc.query(
+      `UPDATE ${JOBS} SET status='completed',progress=progress||'{"phase":"completed"}',result='{"requested":1,"imported":4,"observed":5,"failed":0,"outcomes":[]}',
         started_at=created_at,completed_at=now(),updated_at=now() WHERE job_kind<>'catalog-sync-scope'`,
-  );
-  await inc.query(`UPDATE ${REQUESTS} SET closed_at=now()`);
-  await inc.query(`UPDATE ${STATE} SET state='settled'`);
-  await without();
+    );
+    await inc.query(`UPDATE ${REQUESTS} SET closed_at=now()`);
+    await inc.query(`UPDATE ${STATE} SET state='settled'`);
+    await without();
+  };
+  await settled();
   await ofSet("p-settled");
   await boxed({ set_name: "Time Spiral: Remastered " });
   await listed("Time Spiral: Remastered ", "2062");
@@ -284,9 +288,15 @@ export async function requestsOf(tools: Tools) {
   await gone();
   await recorded("scope_lob", { ...set, product_domain: "yugioh" });
   await placed("scope_lob", DUELS, { set_id: null, set_name: "Legend of Blue Eyes", product_line_id: "2" });
+  await placed("scope_lob", MONSTERS, { set_id: null, set_name: "Legend of Blue Eyes White Dragon" });
   await listed("Legend of Blue Eyes", "77", {}, DUELS, "2");
-  await batch("cards", [{ of: scopeOf("scope_lob", { productDomain: "yugioh" }), providers: tcgplayer }]);
+  const lob = [{ of: scopeOf("scope_lob", { productDomain: "yugioh" }), providers: ["tcgplayer", "ygoprodeck"] }];
+  await batch("cards", lob);
   await both("p-cards");
+  // The marketplace's cards are asked for again each time.
+  await settled();
+  await batch("cards", lob);
+  await both("p-cards-again");
 
   // What is refused: a record that is not in use or is another's, and a unit that is stopped.
   const refused: Readonly<Record<string, readonly [JsonObject | null, Readonly<Record<string, string>>?]>> = {

@@ -12,11 +12,13 @@ native-postgres = [
     "dep:chase-sets-catalog-sync-scope-planner",
     "dep:chase-sets-platform-runtime",
     "chase-sets-projection-runner/native-postgres",
+    "dep:catalog-scope-sync-count-quote",
     "dep:catalog-source-observation-run-status",
     "dep:tokio-postgres",
 ]
 
 [dependencies]
+catalog-scope-sync-count-quote = { path = "../../read-model/count-quote-backend", optional = true }
 catalog-source-observation-run-status = { path = "../../../source-observations/read-model/sync-run-status-native", optional = true }
 chase-sets-catalog-bulk-review-jobs-runner = { path = "../../../source-observations/api/bulk-review-jobs-runner", optional = true }
 chase-sets-catalog-integration-jobs-runner = { path = "../../../source-observations/api/integration-jobs-runner", optional = true }
@@ -24,7 +26,7 @@ chase-sets-catalog-sync-scope-planner = { path = "../../../source-observations/a
 chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native", optional = true }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
 regex = "1"
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 tokio-postgres = { version = "0.7", optional = true }
 
 [dev-dependencies]

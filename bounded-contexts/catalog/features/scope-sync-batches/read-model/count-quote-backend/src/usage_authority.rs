@@ -123,7 +123,7 @@ pub(crate) struct Period {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UsageAuthority {
     pub(crate) period: Option<Period>,
-    resets_at: Option<Instant>,
+    pub(crate) resets_at: Option<Instant>,
     pub(crate) allowance: Option<u64>,
     remaining: Option<u64>,
     consumed: Option<u64>,
@@ -221,6 +221,17 @@ impl UsageAuthority {
             Value::Null,
             |period| json!({ "startsAt": period.starts_at.text, "endsAt": period.ends_at.text }),
         )
+    }
+
+    /// What the provider said is left at the least. Contradictory evidence leaves
+    /// none known; any overage leaves zero.
+    pub(crate) fn balance(&self) -> Option<u64> {
+        if self.overage > 0 {
+            return Some(0);
+        }
+        let bound = i128::from(self.remaining?)
+            .min(i128::from(self.allowance?) - i128::from(self.consumed?));
+        u64::try_from(bound).ok()
     }
 
     /// The period gate's billing period: the held period with the aggregate overage.
@@ -447,14 +458,7 @@ pub(crate) fn usage_authority_view(
         (Some(_), None) => true,
         (Some(checked), Some(failed)) => checked.millis > failed.millis,
     });
-    let balance = held.and_then(|held| {
-        if held.overage > 0 {
-            return Some(0);
-        }
-        let bound = i128::from(held.remaining?)
-            .min(i128::from(held.allowance?) - i128::from(held.consumed?));
-        u64::try_from(bound).ok()
-    });
+    let balance = held.and_then(UsageAuthority::balance);
     let fingerprinted = held.map_or(Value::Null, |held| {
         json!({
             "period": held.period_json(),

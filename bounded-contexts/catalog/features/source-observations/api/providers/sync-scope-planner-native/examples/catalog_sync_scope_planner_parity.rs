@@ -1,10 +1,14 @@
-//! Plans what it is given on its input: `{profiles: [{unit, record}], asked: [{scope, mappings}]}`.
-//! It prints one line for each plan. `sync-scope-planner-native-parity.test.ts` compares them.
+//! Plans what it is given on its input:
+//! `{profiles: [{unit, record}], asked: [{scope, mappings, counts}]}`, with `counts` by unit.
+//! It prints one line for each plan, with the counts that it needs. `sync-scope-planner-native-parity.test.ts` compares them.
 use std::io::Read;
 
 use chase_sets_catalog_sync_scope_planner::mapping::Mapping;
 use chase_sets_catalog_sync_scope_planner::profile::Profile;
-use chase_sets_catalog_sync_scope_planner::{Unplanned, plan};
+use chase_sets_catalog_sync_scope_planner::{
+    plan,
+    scrydex::{Counts, counts},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,12 +26,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     for asked in given["asked"].as_array().ok_or("nothing asked")? {
         let mappings = Vec::<Mapping>::deserialize(&asked["mappings"])?;
+        let found = Counts::deserialize(&asked["counts"])?;
+        // A plan names the counts it needs whether it had them or not.
+        let needs = |plan: &Value| {
+            let counts = counts(plan, &profiles).into_iter().map(|count| {
+                json!([
+                    count.unit,
+                    count.profile_key,
+                    count.profile_version,
+                    format!("{:?}", count.kind),
+                    count.language,
+                    count.set,
+                ])
+            });
+            counts.collect::<Vec<_>>()
+        };
         println!(
             "{}",
-            match plan(&asked["scope"], &mappings, &profiles) {
-                Ok(plan) => json!({ "plan": plan }),
-                Err(Unplanned::Refused(words)) => json!({ "refused": words }),
-                Err(Unplanned::Asks(unit)) => json!({ "asks": unit }),
+            match plan(&asked["scope"], &mappings, &profiles, &found) {
+                Ok(plan) => json!({ "needs": needs(&plan), "plan": plan }),
+                Err(words) => json!({ "refused": words }),
             }
         );
     }

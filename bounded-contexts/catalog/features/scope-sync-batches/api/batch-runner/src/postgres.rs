@@ -22,8 +22,10 @@ use chase_sets_projection_runner::{
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, time::Duration};
 
+mod paid;
 mod requests;
 mod start;
+use paid::Purse;
 use start::{Start, Started, at, start};
 
 const CATALOG: &str = "catalog";
@@ -68,7 +70,7 @@ const ACTIVE: &str = "SELECT provider_key, count(*)
 const TAKE: &str = since!(
     "SELECT u.batch_id, u.scope_record_id, u.sync_run_id, b.budget, b.event_context,
             u.plan->'scope', u.attempt_count, u.state = 'queued', ",
-    "
+    ", u.plan->'participationPreview'->'units'
      FROM catalog_scope_sync_batch_units u
      JOIN catalog_scope_sync_batches b ON b.batch_id = u.batch_id
      WHERE u.batch_id = $1 AND u.scope_record_id = $2
@@ -112,7 +114,7 @@ pub(crate) const LOOK: &str = since!(
        AND b.batch_id = u.batch_id
      RETURNING u.batch_id, u.scope_record_id, u.sync_run_id, b.budget, b.event_context,
             u.plan->'scope', u.attempt_count, u.state = 'queued', ",
-    ""
+    ", u.plan->'participationPreview'->'units'"
 );
 /// Whoever takes this row before ending a scope finds the batch's other scopes as they are.
 const HOLD: &str = "SELECT FROM catalog_scope_sync_batches WHERE batch_id = $1 FOR UPDATE";
@@ -137,6 +139,8 @@ pub(crate) const NOT_ADVANCED: &str = "Scope Sync Run could not be advanced.";
 #[derive(Debug, Clone)]
 pub struct Settings {
     imports: Rollout,
+    /// Whose account the counts of a provider's sets and its usage belong to.
+    environment: String,
     /// Whether requests for the operator's extension may be opened and closed.
     may_advance: bool,
 }
@@ -149,9 +153,11 @@ impl Settings {
             return Err(WINDOWS);
         }
         let may_advance = rollout::may_work(&variable)?;
+        let environment = paid::environment(&variable);
         let imports = Rollout::read(Work::Import, variable)?;
         Ok(Self {
             imports,
+            environment,
             may_advance,
         })
     }
@@ -170,7 +176,8 @@ impl Batches {
     };
 }
 
-/// One leased pass for the parity fixture. No host has the job before it starts every scope.
+/// One leased pass for the parity fixture. No host has the job before the import lane serves what
+/// it asks for.
 pub async fn run_served(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -193,11 +200,23 @@ pub async fn run_served(
 /// `processNext`, after the requests for the operator's extension had their turn: one that nobody
 /// answered in time is closed, and the next one opened.
 async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result<Done, Error> {
-    let (mut seen, mut ended, mut failed) = (0_u32, 0, Vec::new());
+    let (mut seen, mut left, mut ended, mut failed) = (0_u32, 0_u32, 0, Vec::new());
     let mut moved = 0_u64;
     let advance = async |handler: &mut Handler<'_>| requests::advance(handler).await;
-    while settings.may_advance && moved < 2 && steps.active() && steps.on(CATALOG, advance).await? {
-        moved += 1;
+    while settings.may_advance && moved < 2 && steps.active() {
+        match steps.on(CATALOG, advance).await {
+            Ok(true) => moved += 1,
+            Ok(false) => break,
+            // The scopes have their turn all the same, and an operator sees that it did not work.
+            Err(Error::Database | Error::Handler | Error::State) => {
+                failed.push(Failed {
+                    item: "extension-request".into(),
+                    code: Some("request-not-advanced".into()),
+                });
+                break;
+            }
+            Err(error) => return Err(error),
+        }
     }
     while steps.active() && steps.elapsed() < STARTING {
         let taken = RefCell::new(None);
@@ -222,13 +241,18 @@ async fn pass(steps: &mut Steps<'_>, owner: &str, settings: &Settings) -> Result
         let Some(turned) = turned else {
             break;
         };
+        if turned.is_left {
+            // It took nothing of the turn: a batch of such scopes keeps no other one waiting.
+            left += 1;
+            continue;
+        }
         seen += 1;
         ended += u64::from(turned.has_ended);
         if !has_another(&turned.budget, seen) {
             break;
         }
     }
-    let ran = moved + u64::from(seen);
+    let ran = moved + u64::from(seen) + u64::from(left);
     let pass = JobPass::Ran {
         due: ran,
         ran,
@@ -253,11 +277,22 @@ struct Scope {
     attempts: i32,
     is_queued: bool,
     since: Option<String>,
+    /// The units as the operator confirmed them.
+    confirmed: Value,
 }
 
 struct Turned {
     budget: Value,
     has_ended: bool,
+    /// Whether somebody else is starting it.
+    is_left: bool,
+}
+
+/// What came of a scope that had no run.
+enum Begun {
+    Open,
+    Ended,
+    Left,
 }
 
 /// `claimNext` and `processClaim` in one transaction, so a scope has always told its batch how it
@@ -276,15 +311,18 @@ async fn turn(
         },
     };
     taken.replace(Some(scope.clone()));
-    let has_ended = match &scope.run {
+    let begun = match &scope.run {
         Some(run) => {
             let end = observed(handler, run, &scope.context).await?;
             end_as(handler, &scope, end).await?
         }
         None => begin(handler, owner, settings, &scope).await?,
     };
-    let budget = scope.budget;
-    Ok(Some(Turned { budget, has_ended }))
+    Ok(Some(Turned {
+        budget: scope.budget,
+        has_ended: matches!(begun, Begun::Ended),
+        is_left: matches!(begun, Begun::Left),
+    }))
 }
 
 /// The first queued scope whose providers have room, and whose batch may go on.
@@ -328,16 +366,17 @@ fn read(rows: &[tokio_postgres::Row]) -> Result<Option<Scope>, Error> {
         attempts: at(row, 6)?,
         is_queued: at(row, 7)?,
         since: at(row, 8)?,
+        confirmed: at::<Option<Value>>(row, 9)?.unwrap_or_default(),
     }))
 }
 
-/// Starts a scope that has no run, and whether that ended it.
+/// Starts a scope that has no run.
 async fn begin(
     handler: &mut Handler<'_>,
     owner: &str,
     settings: &Settings,
     scope: &Scope,
-) -> Result<bool, Error> {
+) -> Result<Begun, Error> {
     // A dead worker's scope is on the attempt it had begun.
     let attempt = scope.attempts + i32::from(scope.is_queued);
     let asked = Start {
@@ -345,6 +384,11 @@ async fn begin(
         context: &scope.context,
         since: scope.since.as_deref(),
         dispatch: &js::stringify(&json!([scope.batch, scope.id, attempt])),
+        purse: Purse {
+            batch: &scope.batch,
+            budget: &scope.budget,
+            confirmed: &scope.confirmed,
+        },
     };
     match start(handler, settings, &asked).await? {
         Started::Run(run) => {
@@ -362,14 +406,14 @@ async fn begin(
                 Some(&safe(&words)),
             )
             .await?;
-            Ok(true)
+            Ok(Begun::Ended)
         }
         Started::Later => {
             let binds = (&scope.batch, &scope.id, &owner, 0_i32);
             handler
                 .run(LEAVE, &[binds.0, binds.1, binds.2, &binds.3])
                 .await?;
-            Ok(false)
+            Ok(Begun::Left)
         }
     }
 }
@@ -410,16 +454,17 @@ async fn hindered(handler: &mut Handler<'_>, owner: &str, scope: &Scope) -> Resu
     Ok(false)
 }
 
-/// Ends a scope once its run has ended, and whether it did.
-async fn end_as(handler: &mut Handler<'_>, scope: &Scope, end: Observed) -> Result<bool, Error> {
+/// Ends a scope once its run has ended.
+async fn end_as(handler: &mut Handler<'_>, scope: &Scope, end: Observed) -> Result<Begun, Error> {
     let (state, words) = match end {
-        Observed::Open => return Ok(false),
+        Observed::Open => return Ok(Begun::Open),
         Observed::Completed => ("completed", None),
         Observed::Failed(words) => ("failed", Some(words)),
     };
     finish(handler, &scope.batch, &scope.id, state, words.as_deref()).await?;
-    Ok(true)
+    Ok(Begun::Ended)
 }
+
 enum Observed {
     Open,
     Completed,

@@ -77,46 +77,90 @@ pub enum CurrentCountError<E> {
     Storage(E),
 }
 
-/// Keep cache-first ties, but never substitute older debits when the latest
-/// debit lacks valid evidence. Transport errors abort the reservation.
+/// The two reads of a current count, and what they come to.
+pub struct CurrentCount<'a> {
+    slot: &'a CountAccountSlot,
+    query: &'a Value,
+    query_key: String,
+    cache_key: Option<String>,
+}
+
+impl<'a> CurrentCount<'a> {
+    /// None when the query is not one of a count.
+    pub fn of(slot: &'a CountAccountSlot, query: &'a Value) -> Option<Self> {
+        let raw = to_raw_value(query).ok()?;
+        if !count_query(&raw) {
+            return None;
+        }
+        Some(Self {
+            slot,
+            query,
+            query_key: count_fingerprint(&raw).ok()?,
+            cache_key: cache_key(query),
+        })
+    }
+
+    /// The read of OPTION_CACHE_SQL, unless no list of options has this count.
+    pub fn cache(&self) -> Option<OptionCacheQuery> {
+        self.cache_key.clone().map(OptionCacheQuery)
+    }
+
+    /// The read of LATEST_DEBIT_SQL.
+    pub fn debit(&self) -> RetainedDebitQuery<'a> {
+        RetainedDebitQuery(self.slot.binding(), self.query_key.clone())
+    }
+
+    /// Keep cache-first ties, but never substitute older debits when the latest debit lacks valid
+    /// evidence. The cache row comes with the time after it was read.
+    pub fn answer(
+        &self,
+        cache: Option<(OptionCacheRow, i64)>,
+        observation: &LatestObservation,
+        started_at: i64,
+    ) -> Option<Value> {
+        let cache = cache.and_then(|(row, at)| {
+            let key = self.cache_key.as_deref()?;
+            cache_evidence(row, key, self.query, at)
+        });
+        let debit = newest_source(observation, &self.query_key)
+            .and_then(|raw| from_str::<Value>(raw.get()).ok())
+            .and_then(|value| {
+                let observed = evidence_time(&value, "observedAt")?;
+                let expires = evidence_time(&value, "expiresAt")?;
+                current(observed, expires, started_at).then_some((observed, value))
+            });
+        match (cache, debit) {
+            (Some((cache_time, value)), Some((debit_time, _))) if cache_time >= debit_time => {
+                Some(value)
+            }
+            (_, Some((_, value))) | (Some((_, value)), None) => Some(value),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Transport errors abort the reservation.
 pub async fn read_current_count<R: CurrentCountReads>(
     reads: &mut R,
     slot: &CountAccountSlot,
     query: &Value,
     now_ms: impl Fn() -> i64,
 ) -> Result<Option<Value>, CurrentCountError<R::Error>> {
-    let raw = to_raw_value(query).map_err(|_| CurrentCountError::InvalidQuery)?;
-    if !count_query(&raw) {
-        return Err(CurrentCountError::InvalidQuery);
-    }
+    let count = CurrentCount::of(slot, query).ok_or(CurrentCountError::InvalidQuery)?;
     let started_at = now_ms();
-    let cache = match cache_key(query) {
-        Some(key) => reads
-            .retained_option_cache(OptionCacheQuery(key.clone()))
+    let cache = match count.cache() {
+        Some(query) => reads
+            .retained_option_cache(query)
             .await
             .map_err(CurrentCountError::Storage)?
-            .and_then(|row| cache_evidence(row, &key, query, now_ms())),
+            .map(|row| (row, now_ms())),
         None => None,
     };
-    let query_key = count_fingerprint(&raw).map_err(|_| CurrentCountError::InvalidQuery)?;
     let observation = reads
-        .retained_latest_debit(RetainedDebitQuery(slot.binding(), query_key.clone()))
+        .retained_latest_debit(count.debit())
         .await
         .map_err(CurrentCountError::Storage)?;
-    let debit = newest_source(&observation, &query_key)
-        .and_then(|raw| from_str::<Value>(raw.get()).ok())
-        .and_then(|value| {
-            let observed = evidence_time(&value, "observedAt")?;
-            let expires = evidence_time(&value, "expiresAt")?;
-            current(observed, expires, started_at).then_some((observed, value))
-        });
-    Ok(match (cache, debit) {
-        (Some((cache_time, value)), Some((debit_time, _))) if cache_time >= debit_time => {
-            Some(value)
-        }
-        (_, Some((_, value))) | (Some((_, value)), None) => Some(value),
-        (None, None) => None,
-    })
+    Ok(count.answer(cache, &observation, started_at))
 }
 
 pub(crate) fn count_deadline(observed: i64, expires: i64) -> Option<i64> {
