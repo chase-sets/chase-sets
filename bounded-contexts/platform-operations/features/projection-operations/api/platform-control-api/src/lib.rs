@@ -2,6 +2,7 @@
 //! the wakes that start projections. README.md says what each route answers.
 
 mod groups;
+pub mod health;
 #[cfg(test)]
 mod incumbent_tests;
 mod operations;

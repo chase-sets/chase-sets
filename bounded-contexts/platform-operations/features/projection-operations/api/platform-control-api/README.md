@@ -55,6 +55,21 @@ The TypeScript API still answers the event stream of an operation, `GET /operati
 9. **A database that can't be read** fails the whole refresh with 500, and what was read before is kept.
 10. **A body** of more than 1 MiB is 413, as on every native route.
 
+## How the API is
+
+`src/health.rs` answers `GET /api/health`, `/api/health/live` and `/api/health/ready` as a mount of its own,
+`platform-health`. No environment names it either, and none may while the native host has the TypeScript API behind
+it: these answers are about the process that gives them, and callers mean the one that does the work.
+
+- Anybody may ask. One look at the control database serves whoever asks within a second, and one reading of the
+  projections whoever asks within ten.
+- A caller waits ten seconds for the projections and is then told that they are still being read. The reading goes
+  on, and the next caller waits for the same one.
+- Where something can't be read, the answer names what, and the log says why (`health.check.failed`).
+- A process that is about to stop still answers `/api/health/ready` with 200. Kubernetes asks
+  `/native-host/ready`, which says so. The TypeScript API's `/health`, without `/api`, is for Kubernetes too and has
+  no counterpart here.
+
 ## Database
 
 The routes read and write the control database, `PLATFORM_CONTROL_DATABASE_URL`, or `DATABASE_URL` where that is

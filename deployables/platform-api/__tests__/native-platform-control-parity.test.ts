@@ -40,6 +40,7 @@ describeParity(
     "how far the projections are": async () => (await status()).refreshes,
     "how far a projection is with a source": async () => (await status()).checkpoints,
     "what the projections are stuck at": async () => (await status()).stuckStreams,
+    "what a host says of itself": async () => (await status()).health,
     "what the workers said": async () => (await status()).snapshots,
     "every caller of the state": async () => (await status()).statusCallers,
     "every caller on every route": async () => (await routes()).callers,

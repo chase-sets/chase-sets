@@ -10,6 +10,8 @@ const operator: CallerName = "platform admin";
 const control = "platform-operations";
 /** What is read in one second is told to all who ask in it. */
 const aSecond = 1_100;
+/** The same for what a host says of the projections to anybody. */
+const tenSeconds = 10_100;
 const long = 5 * 60_000;
 const began = Date.now() - long;
 const earlier = "2026-11-02T08:00:00.123Z";
@@ -343,6 +345,29 @@ export async function stuckStreams(bench: Bench) {
     await compare.same(`with a limit of ${limit}`, 200, of(`settlement.${payment}`, `?limit=${limit}`));
   for (const key of [payment, `checkout.${payment}`, `${payment}:payments:v2`, "operations", "none", "settlement."])
     await compare.same(`${key}, which is no key`, 500, of(key));
+}
+
+/** Anybody may ask a host how it is. */
+export async function health(bench: Bench) {
+  const { compare } = bench;
+  const asks = ["", "/ready", "/live"].map((path) => ({ path: `/api/health${path}` }));
+  await pass(aSecond);
+  for (const ask of asks)
+    for (const method of ["GET", "HEAD"]) await compare.same(`${method} ${ask.path}`, 200, { ...ask, method });
+
+  // Where one database can't be read, it says so and lives on.
+  const table = "event_subscription_checkpoints";
+  await both(bench, "auth", `ALTER TABLE ${table} RENAME TO put_away`);
+  await pass(tenSeconds);
+  await compare.same("a refresh without a table", 500, post(bench, "/refresh"));
+  const answers = await compare.same("health without a table", 200, asks[0]!);
+  for (const side of sides) {
+    const { status } = answers[side].json<{ status: string }>();
+    compare.note(`health without a table, ${side}`, status === "degraded" ? null : status);
+  }
+  await both(bench, "auth", `ALTER TABLE put_away RENAME TO ${table}`);
+  await pass(tenSeconds);
+  await compare.same("health with the table again", 200, asks[0]!);
 }
 
 export async function snapshots(bench: Bench) {

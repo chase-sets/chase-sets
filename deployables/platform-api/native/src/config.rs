@@ -41,6 +41,12 @@ pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 
+/// The mounts that are no context, and have the control database as their own.
+const CONTROLLED: [&str; 2] = [
+    chase_sets_platform_control_api::NAME,
+    chase_sets_platform_control_api::health::NAME,
+];
+
 /// The databases of the contexts the enabled handlers read, and how their connections are kept.
 /// The names, defaults and fallback are the TypeScript API's.
 pub struct Databases {
@@ -172,7 +178,7 @@ impl Config {
                 // These two have no database of their own.
                 .filter(|name| ![AGENT_DOCUMENTS, AGENT_TOOLS].contains(name));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
-                let own = if *context == chase_sets_platform_control_api::NAME {
+                let own = if CONTROLLED.contains(context) {
                     chase_sets_platform_control_api::DATABASE.to_owned()
                 } else {
                     format!(
@@ -342,13 +348,17 @@ mod tests {
     #[test]
     fn the_control_database_has_a_name_of_its_own() {
         let started = |more: &[(&str, &str)]| {
-            let vars = [&NATIVE[..], &[(CONTEXTS, "platform-control")], more].concat();
+            let enabled = (CONTEXTS, "platform-control,platform-health");
+            let vars = [&NATIVE[..], &[enabled], more].concat();
             let var = |name: &str| {
                 let found = vars.iter().rfind(|(key, _)| *key == name);
                 found.map(|(_, value)| (*value).to_owned())
             };
-            Config::from(var, crate::CONTEXTS)
-                .map(|told| told.databases.urls["platform-control"].clone())
+            Config::from(var, crate::CONTEXTS).map(|told| {
+                let [url, same] = CONTROLLED.map(|name| told.databases.urls[name].clone());
+                assert_eq!(url, same);
+                url
+            })
         };
         let own = "postgresql://api@control:5432/control";
         assert_eq!(
