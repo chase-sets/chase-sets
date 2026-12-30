@@ -68,6 +68,17 @@ describeDb("Auth attempts counted in the shared database", () => {
     expect(seen((index) => 1 - (index % 2))).toEqual(eachOnce);
   });
 
+  it("loses no count when attempts are taken back while others are counted", async () => {
+    for (let attempt = 0; attempt < 20; attempt++) await countAttempts(first, [person, address]);
+    const taken = [address, person].map((key) => ({ ...key, max: 1000 }));
+    await Promise.all(
+      Array.from({ length: 40 }, (_, index) =>
+        index % 2 === 0 ? countAttempts(first, [person, address]) : uncountAttempts(second, taken),
+      ),
+    );
+    expect((await stored()).map((row) => row.attempts)).toEqual([20, 20]);
+  });
+
   it("lets through no more guesses than the limit when they arrive together at two processes", async () => {
     const limits = createAuthRateLimitPair({
       identifier: { surface: "auth.test.guesses", rule: { max: 5, windowMs: WINDOW } },
@@ -112,7 +123,7 @@ describeDb("Auth attempts counted in the shared database", () => {
     await uncountAttempts(first, [{ surface: "auth.test.never-counted", key: "x", max: 5 }]);
   });
 
-  it("keeps no email or address, and clears windows that ended as new ones start", async () => {
+  it("stores no readable email or address, and clears windows that ended as new ones start", async () => {
     await countAttempts(first, [person, address]);
     expect(JSON.stringify(await stored())).not.toMatch(/buyer|203\.0/);
 

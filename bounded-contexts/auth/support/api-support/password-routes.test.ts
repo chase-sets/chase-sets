@@ -328,4 +328,16 @@ describe("password auth routes", () => {
 
     for (let attempt = 1; attempt <= 8; attempt += 1) expect((await signIn()).status).toBe(200);
   });
+
+  it("does not use up attempts when the check itself fails", async () => {
+    const services = createServices();
+    const app = buildApp(services);
+    const signIn = () => signInRequest(app, { email: "outage@example.test", password: "any" }, "198.51.100.41");
+
+    services.identity.getUserByEmail.mockRejectedValue(new Error("synthetic outage"));
+    for (let attempt = 1; attempt <= 8; attempt += 1) expect((await signIn()).status).toBe(500);
+
+    services.identity.getUserByEmail.mockResolvedValue(null);
+    expect((await signIn()).status).toBe(401);
+  });
 });

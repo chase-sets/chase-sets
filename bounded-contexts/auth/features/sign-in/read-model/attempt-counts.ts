@@ -4,7 +4,10 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 export type AttemptKey = Readonly<{ surface: string; key: string; windowMs: number }>;
 export type AttemptCount = Readonly<{ attempts: number; retryAfterSeconds: number }>;
 
-/** The stored key names no person or address: it keeps a digest of either. */
+/**
+ * The stored key holds a digest of the person or address. That keeps them out of sight, not secret:
+ * somebody with the table could find an address or phone number by trying them all.
+ */
 export function attemptCountKey({ surface, key }: Pick<AttemptKey, "surface" | "key">) {
   return `${surface}:${createHash("sha256").update(key.trim()).digest("hex")}`;
 }
@@ -39,7 +42,8 @@ export async function countAttempts(db: PgQueryable, keys: readonly AttemptKey[]
     COUNT_ATTEMPTS_SQL,
     [limitKeys, keys.map((key) => key.windowMs)],
   );
-  if (rows.some((row) => row.attempts === 1)) await db.query(DELETE_ENDED_SQL);
+  // The attempt is counted by now. If this fails, the next new window clears the same rows.
+  if (rows.some((row) => row.attempts === 1)) await db.query(DELETE_ENDED_SQL).catch(() => undefined);
   return limitKeys.map((limitKey) => {
     const row = rows.find((candidate) => candidate.limit_key === limitKey);
     if (!row) throw new Error("An Auth attempt was not counted.");

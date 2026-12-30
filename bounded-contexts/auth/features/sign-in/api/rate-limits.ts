@@ -52,13 +52,14 @@ async function check(db: PgQueryable, attempts: readonly Attempt[]): Promise<Res
   return null;
 }
 
+/** The answer is decided by now. Failing to take the attempt back only leaves it counted. */
 async function uncount(db: PgQueryable, attempts: readonly Attempt[]) {
   const limited = counted(attempts);
   if (limited.length === 0) return;
   await uncountAttempts(
     db,
     limited.map(({ surface, key, rule }) => ({ surface, key, max: rule.max })),
-  );
+  ).catch(() => undefined);
 }
 
 /** One limit on one kind of key, counted across every API process. */
@@ -75,9 +76,8 @@ export function createAuthRateLimit(surface: string, rule: RateLimitRule) {
  * counted against both dimensions, even when one dimension is already over
  * its limit.
  *
- * A limit on failures counts the attempt before it is judged and takes it back
- * when it was right. Guesses sent together are then each counted before any of
- * them is answered.
+ * A limit on failures checks first, so guesses sent together are each counted
+ * before any of them is answered, and then runs the work through `judge`.
  */
 export function createAuthRateLimitPair(options: AuthRateLimitPairOptions) {
   const identifier = configured(options.identifier);
@@ -92,7 +92,22 @@ export function createAuthRateLimitPair(options: AuthRateLimitPairOptions) {
 
   return {
     check: (db: PgQueryable, request: Request, identifierKey: string) => check(db, attempts(request, identifierKey)),
-    uncount: (db: PgQueryable, request: Request, identifierKey: string) =>
-      uncount(db, attempts(request, identifierKey)),
+    /** Keeps the counted attempt only when `isWrong` says so. An error judged nothing, so it is taken back too. */
+    async judge<Outcome>(
+      db: PgQueryable,
+      request: Request,
+      identifierKey: string,
+      work: () => Promise<Outcome>,
+      isWrong: (outcome: Outcome) => boolean,
+    ): Promise<Outcome> {
+      let wrong = false;
+      try {
+        const outcome = await work();
+        wrong = isWrong(outcome);
+        return outcome;
+      } finally {
+        if (!wrong) await uncount(db, attempts(request, identifierKey));
+      }
+    },
   };
 }
