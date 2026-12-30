@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/discovery/features/item-detail/api/discovery-api",
-  "holds": "The native Discovery routes read items, sets, listings, sellers, categories, the sitemap, an account's own lists and what goes to Google Shopping.",
+  "holds": "The native Discovery routes read items, sets, listings, sellers, categories, the sitemap, an account's own lists and what goes to Google Shopping, and change Product Alerts, what guests ask to be told of and the jobs of Google Shopping.",
   "manifest": "f9bc5cbf14f9a2044a723e6ce9d0141a3ff8474e3c4729b4c22f8532068da70c",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
