@@ -78,6 +78,7 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityClosedAccountsReader,
+  createIdentityUserAccountsReader,
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
@@ -184,6 +185,7 @@ import {
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
   type ClosedAccountsPort,
+  type OperatorAccountsPort,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -636,6 +638,12 @@ export function createPlatformApiHost(
             closedAccounts: ClosedAccountsPort;
           }>)
         : {}),
+      // An operator who belongs to the buyer's or seller's account does not end the hold on that sale.
+      ...(settlementPool && identityPool
+        ? ({ operatorAccounts: createIdentityUserAccountsReader(identityPool) } satisfies Readonly<{
+            operatorAccounts: OperatorAccountsPort;
+          }>)
+        : {}),
       // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
       // a Settlement database Payments keeps its own defaults, which refuse every refund and funding.
       ...(settlementPool
@@ -856,22 +864,22 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));
-  app.route(
-    "/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
-  app.route(
-    "/api/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
+  // One instance, so both aliases share their readings.
+  const healthRoutes = createHealthRoutes({
+    getProjectionReplay: options.getProjectionReplay,
+    readinessChecks: options.readinessChecks,
+    isDraining: options.isDraining,
+    onCheckFailure: (check, error) =>
+      getObservabilityRuntime().logger.warn("Platform API health check failed.", {
+        type: "health.check.failed",
+        check,
+        // A refused connection can be an AggregateError with an empty message and only a code.
+        error: error instanceof Error ? error.message || error.name : String(error),
+        errorCode: (error as Readonly<{ code?: unknown }> | null)?.code,
+      }),
+  });
+  app.route("/health", healthRoutes);
+  app.route("/api/health", healthRoutes);
   if (options.evidenceWindowRegistration) {
     app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
   }

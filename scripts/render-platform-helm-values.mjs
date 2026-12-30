@@ -459,7 +459,8 @@ export const doksProductionNativeProjectionGroups = [
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
-  // The databases the listed groups read or write that no earlier host entry binds.
+  // The databases the listed groups read or write that no earlier host entry binds, and Notifications', which the
+  // notification dispatchers and two groups that are not listed yet work on. The host opens only what is listed.
   ...[
     "BOOTSTRAP_DATABASE_URL_INVENTORY",
     "BOOTSTRAP_DATABASE_URL_IDENTITY",
@@ -476,6 +477,7 @@ export const doksProductionWorkerNativeGroupsEnv = [
     "BOOTSTRAP_DATABASE_URL_PRICING",
     "BOOTSTRAP_DATABASE_URL_CHANNELS",
     "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+    "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
@@ -514,8 +516,8 @@ export const doksProductionNativeJobs = [
   "settlement.account-linkage-closer",
   "pricing.market-rollups-closer",
 ];
-// Staging also hands the host the lane that previews repricing policies, and the worker's other scheduled jobs that
-// work on the databases alone.
+// Staging also hands the host the lane that previews repricing policies, the worker's other scheduled jobs that work on
+// the databases alone, and the dispatchers that send each context's email.
 export const doksStagingNativeJobs = [
   ...doksProductionNativeJobs,
   "job:pricing.repricing-dry-run-jobs.lane-1",
@@ -539,9 +541,21 @@ export const doksStagingNativeJobs = [
   "pricing.evaluated-decision-recovery",
   "durable-jobs.retention",
   "work-signals.cleanup",
+  "auth.notification-dispatcher",
+  "discovery.notification-dispatcher",
+  "fulfillment.notification-dispatcher",
+  "marketplace.notification-dispatcher",
+  "notifications.notification-dispatcher",
+  "ordering.notification-dispatcher",
+  "payments.notification-dispatcher",
+  "platform-operations.notification-dispatcher",
+  "public-presence.notification-dispatcher",
+  "settlement.notification-dispatcher",
 ];
 // Caught-up groups rest on the host's one read of each context a second, through the pooled URLs every worker has.
 export const doksWorkerNativeIdleCheckEnv = [{ name: "WORKER_NATIVE_IDLE_CHECK", value: "native" }];
+// The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
+export const doksWorkerNativeSchedulerEnv = [{ name: "WORKER_NATIVE_SCHEDULER", value: "native" }];
 export const doksStagingWorkerNativeGroupsEnv = [
   ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
     entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
@@ -550,8 +564,7 @@ export const doksStagingWorkerNativeGroupsEnv = [
   ),
   { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
   ...doksWorkerNativeIdleCheckEnv,
-  // The host polls, admits and recovers those groups itself over the same reads. It needs the idle check above.
-  { name: "WORKER_NATIVE_SCHEDULER", value: "native" },
+  ...doksWorkerNativeSchedulerEnv,
 ];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
@@ -621,7 +634,7 @@ export const nativeApiContexts = {
 export const nativeApiStagingContexts = {
   ...nativeApiContexts,
   channels: ["fulfillment", "inventory", "ordering", "settlement"],
-  fulfillment: ["ordering"],
+  fulfillment: ["catalog", "channels", "identity", "inventory", "ordering"],
   "platform-operations": [],
   pricing: ["catalog", "marketplace", "commercial-terms"],
   "public-presence": [],
@@ -657,7 +670,7 @@ export const nativeApiProductionExcept = ["collections:writes", "notifications:w
 // The TypeScript API's settings that only one of these contexts reads (`settings` in its crate).
 const listingPhotoSettings = ["CATALOG_ASSET_PUBLIC_BASE_URL", "CHASE_SETS_RUNTIME_PROFILE"];
 const nativeApiContextSettings = {
-  checkout: ["STRIPE_PUBLISHABLE_KEY"],
+  checkout: ["CHASE_SETS_CHECKOUT_CLOSED", "STRIPE_PUBLISHABLE_KEY"],
   // A search asks Voyage what its words mean, with the same key and limits.
   discovery: [
     "DISCOVERY_QUERY_EMBEDDING_CACHE_MAX_ENTRIES",
@@ -738,6 +751,7 @@ export const nativeApiProductionHost = nativeApiHostOf(nativeApiProductionContex
 // list needs a higher revision: the API refuses to start when a revision it has recorded comes back with another list.
 const supportPhotoAccessAdmins = {
   staging: { revision: 1, adminUserIds: ["usr_platform_admin"] },
+  production: { revision: 1, adminUserIds: ["usr_platform_admin"] },
 };
 
 function supportPhotoAccessAuthority(environment) {
@@ -942,8 +956,8 @@ export function buildPlatformHelmValues(options = {}) {
     ]),
   );
   if (options.deploymentEnvironment === "production" || options.deploymentEnvironment === "preview") {
-    // Preview releases run category and search only; production also hands the host the picker,
-    // its shared groups and jobs, and lets the groups rest on the host's idle check, as staging does.
+    // Preview releases run category and search only; production also hands the host the picker, its
+    // jobs and its shared groups, which the host schedules itself and lets rest, as in staging.
     const hostEnv = [
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -953,6 +967,7 @@ export function buildPlatformHelmValues(options = {}) {
             ...doksProductionWorkerNativeGroupsEnv,
             { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
             ...doksWorkerNativeIdleCheckEnv,
+            ...doksWorkerNativeSchedulerEnv,
           ]
         : []),
     ];
@@ -1216,7 +1231,10 @@ const productionAppComponentLimits = {
 };
 
 // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
-const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
+const productionApiEnvOverrides = {
+  CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+  SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: supportPhotoAccessAuthority("production"),
+};
 
 // Soft hostname spread: the scheduler prefers the node holding fewer of this
 // component's pods, so a rolling cutover places the replacement pod away from
@@ -1288,7 +1306,9 @@ export function buildPlatformHelmPreviewValues(options = {}) {
   };
   return {
     global: {
-      previewStackIsolation: true,
+      previewStackColocation: true,
+      // Previews share nodes. The autoscaler may not empty one by moving a running stack, whose database is disposable.
+      podAnnotations: { "cluster-autoscaler.kubernetes.io/safe-to-evict": "false" },
     },
     components: Object.fromEntries(
       Object.keys(previewMeasuredMemoryBytes)

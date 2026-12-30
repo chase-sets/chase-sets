@@ -31,19 +31,27 @@ export type ListingPhotoStorage = Readonly<{
 }>;
 
 /**
- * Inventory's answer for one item its account owns: the Graded Item Details recorded at creation and the
- * selection they were written from.
+ * Inventory's answer for one item its account owns: what its own history records. A Listing created from an
+ * Inventory snapshot writes these facts into the account's supply row, so the quantity comes with the version of the
+ * item's stream it was read at.
  */
 export type InventoryItemGradedCardAuthority = Readonly<{
   resolve(input: Readonly<{ accountId: string; inventoryItemId: string }>): Promise<Readonly<{
     gradedCard: MarketplaceGradedCardDetails | null;
     selectedOptions: readonly { dimensionId: string; optionId: string }[];
+    catalogItemId: string;
+    productId: string;
+    storageLocationId: string;
+    totalQuantity: number;
+    acquisitionCostAmount: string | null;
+    acquisitionCostCurrencyCode: string | null;
+    streamVersion: number;
   }> | null>;
 }>;
 
 /**
  * Inventory's answer for what an item its account owns records now: the item facts a Listing created from an
- * Inventory snapshot must match and writes into the account's supply rows.
+ * Inventory snapshot must match, and the location it writes into the account's supply rows.
  */
 export type InventoryCurrentItemAuthority = Readonly<{
   resolve(

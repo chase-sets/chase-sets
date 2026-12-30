@@ -348,9 +348,11 @@ async function dryRunFixture(
 function profileStore(
   versions: readonly CatalogProviderIntegrationProfileVersionRecord[],
 ): CatalogProviderIntegrationProfileVersionStore {
-  return {
+  const store: CatalogProviderIntegrationProfileVersionStore = {
     seedProfileVersions: async () => versions,
     upsertProfileVersion: async (version) => version,
+    changeProfileVersion: async (providerKey, profileVersion, selector, change) =>
+      store.upsertProfileVersion(change(await store.getProfileVersion(providerKey, profileVersion, selector))),
     listProfileVersions: async (providerKey) =>
       versions.filter((version) => !providerKey || version.providerKey === providerKey),
     getProfileVersion: async (providerKey, profileVersion, selector) =>
@@ -393,6 +395,7 @@ function profileStore(
     },
     countProfileVersionReferences: async () => 0,
   };
+  return store;
 }
 
 function selectorMatchesVersion(

@@ -3,10 +3,12 @@
   "holds": "Accepts one Inventory import draft message in one Marketplace transaction on the shared runner's handler: the item's supply rows, the draft listing with its fee lock and evidence requirements, the item's listing capacity and the message's immutable receipt. A message accepted before is answered with its stored receipt.",
   "manifest": "9f23b048d47365a0e21f13b7bcd9d23d62ee9528360decec40d0cb66247b069a",
   "consumers": {
-    "src/draft.rs": "bd75cd8ecce49d94cab061513d432c99064a0388f6ca629b21cf9db4540ff020",
-    "src/lib.rs": "c984dfa0297a715890710c931c6e00ea3208a4a2e72db6cf02f32a2dadb3ba03",
-    "src/postgres.rs": "83c9e344464cbb0cdfb27ad748dbb58ddcf942f0e2c05d2434ca42aff4d1ecfa",
+    "src/address.rs": "21ccf8ad5bd5be7711dd6ee4b4e5d7eb1fe7dcbe7fa34ae550675c49386aefa0",
+    "src/draft.rs": "dcb8aa1bef8317aed676d73ad57885020a9f67620bc3a94b78d7a64894edd058",
+    "src/lib.rs": "1a7e694ecccb37b5f7a9f84ad3154be3aa4d01915aa78548aabc6254e106a864",
+    "src/postgres.rs": "d354bc210bed98b9604bc320756d8bd12e99071263b65601e09fe1f0f0168106",
     "src/receipt.rs": "50d744ffd600f5fc67055103a9c65053e1745b76d9271f9b2e18211940c99ab9",
-    "src/tests.rs": "1b61abb2510d0318d202c7188055f4045933fc05b6c3efed7026167fb9d2599a"
+    "src/supply.rs": "d2e6a61e6398861d6f35d2daeff404f3012a10e1874be057f1c35c3d355cbdaf",
+    "src/tests.rs": "48db10cc4f3acc969cd5be859e0a29301f49b1e5754a6528a196abcb9ec4873e"
   }
 }

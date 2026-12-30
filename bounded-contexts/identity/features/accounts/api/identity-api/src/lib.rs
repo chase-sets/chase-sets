@@ -27,6 +27,7 @@ mod routes;
 mod shapes;
 mod users;
 
+pub use history::{Membership, membership};
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, rows};

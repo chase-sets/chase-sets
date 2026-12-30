@@ -600,6 +600,40 @@ describe("ProviderAdapterRegistry", () => {
     });
   });
 
+  it("lists the other sets and series when TCGdex gives one without an id", async () => {
+    const adapter = createTcgdexProviderAdapter({
+      loadActiveProfileVersion: async () => requireTcgdexProfileVersion(),
+      fetch: tcgdexFetch({
+        "https://api.tcgdex.net/v2/ja/series": [{ name: "No id" }, { id: "SV", name: "Series" }],
+        "https://api.tcgdex.net/v2/ja/sets": [
+          { name: "No id" },
+          { id: null, name: "Null id" },
+          { id: "SV8", name: "Set" },
+        ],
+        "https://api.tcgdex.net/v2/ja/series/sv": {
+          id: "SV",
+          name: "Series",
+          sets: [
+            { id: " ", name: "Blank id" },
+            { id: "SV8", name: "Set" },
+          ],
+        },
+      }),
+    });
+    const values = async (optionKind: string, seriesId?: string) =>
+      (
+        await adapter.listOptions({
+          unitKey: TCGDEX_POKEMON_SINGLE_CARD_SOURCE_OBSERVATION_IMPORT_UNIT_KEY,
+          optionKind,
+          parentValues: { languageCode: "ja", ...(seriesId ? { seriesId } : {}) },
+        })
+      ).items.map(({ value }) => value);
+
+    await expect(values("series")).resolves.toEqual(["SV"]);
+    await expect(values("expansions")).resolves.toEqual(["SV8"]);
+    await expect(values("expansions", "SV")).resolves.toEqual(["SV8"]);
+  });
+
   it("emits no option alias for English selections and for non-English options without an English mirror", async () => {
     const adapter = createTcgdexProviderAdapter({
       loadActiveProfileVersion: async () => requireTcgdexProfileVersion(),

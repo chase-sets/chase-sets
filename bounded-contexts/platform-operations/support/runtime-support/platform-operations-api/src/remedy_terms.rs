@@ -14,6 +14,8 @@ use chase_sets_support_request_page_runner::deadlines::cents;
 use serde_json::{Value, json};
 
 pub const NOT_ELIGIBLE: &str = "The selected reason is not eligible for platform funding.";
+pub const WHO_PAYS: &str = "Say who pays for the remedy: the seller, Chase Sets, or both.";
+pub const OTHER_PAYS: &str = "Who pays for the remedy does not match the amounts entered.";
 pub const NO_SPLIT: &str = "Split funding is not allowed by the active policy.";
 pub const NO_TRIGGER: &str = "The selected refund trigger is not allowed by the active policy.";
 pub const OTHER_AMOUNT: &str = "Proposed remedy amount must match the decided refund amount.";
@@ -96,19 +98,32 @@ impl Terms {
         self.funding != SELLER
     }
 
-    /// `normalizeRemedyAuthorization`: the terms as every context reads them.
-    pub fn fact(&self, named: Named<'_>, version: &str, at: &str) -> Result<Value, Stop> {
-        known(&KINDS, &self.kind, "buyer remedy kind")?;
-        let code = currency(&self.currency)?;
-        let amount = whole(&self.amount)?;
-        check(amount > 0, NOTHING)?;
-        let funding_code = currency(&self.funding_currency)?;
+    /// `normalizeLiabilityAllocation`: the currency, what the seller and the platform pay, and what that is called.
+    fn allocated(&self) -> Result<(String, [i64; 2], &'static str), Stop> {
+        let code = currency(&self.funding_currency)?;
         let [seller, platform] = [whole(&self.seller)?, whole(&self.platform)?];
         let funding = match (seller, platform) {
             (_, 0) => SELLER,
             (0, _) => PLATFORM,
             _ => SPLIT,
         };
+        Ok((code, [seller, platform], funding))
+    }
+
+    /// `assertRemedyFundingKind`: who pays is one of the three, and is who the amounts say.
+    fn is_paid_as_said(&self) -> Result<(), Stop> {
+        check(FUNDINGS.contains(&&*self.funding), WHO_PAYS)?;
+        let (_, _, funding) = self.allocated()?;
+        check(funding == self.funding, OTHER_PAYS)
+    }
+
+    /// `normalizeRemedyAuthorization`: the terms as every context reads them.
+    pub fn fact(&self, named: Named<'_>, version: &str, at: &str) -> Result<Value, Stop> {
+        known(&KINDS, &self.kind, "buyer remedy kind")?;
+        let code = currency(&self.currency)?;
+        let amount = whole(&self.amount)?;
+        check(amount > 0, NOTHING)?;
+        let (funding_code, [seller, platform], funding) = self.allocated()?;
         check(funding_code == code, TWO_CURRENCIES)?;
         check(seller + platform <= 999_999_999_999, TOO_MUCH)?;
         check(seller + platform == amount, OTHER_SUM)?;
@@ -174,6 +189,7 @@ impl Outlook {
     ) -> Result<Self, Stop> {
         let authority = Authority::strongest(&may);
         check(policy.reasons.contains(&terms.reason), NOT_ELIGIBLE)?;
+        terms.is_paid_as_said()?;
         let is_split = terms.funding == SPLIT;
         check(!is_split || policy.may_split, NO_SPLIT)?;
         check(policy.triggers.contains(&terms.trigger), NO_TRIGGER)?;
@@ -490,6 +506,20 @@ mod tests {
                 all,
                 NOT_ELIGIBLE,
             ),
+            (terms("x", "x", "0", "nobody"), "600", all, WHO_PAYS),
+            (
+                Terms {
+                    funding_currency: "us".into(),
+                    seller: "x".into(),
+                    ..good()
+                },
+                "600",
+                all,
+                NO_CURRENCY,
+            ),
+            (terms("x", "1", "x", SELLER), "600", all, NO_MONEY),
+            (terms("x", "0", "600", SELLER), "600", all, OTHER_PAYS),
+            (terms("x", "600", "0", SPLIT), "600", all, OTHER_PAYS),
             (
                 Terms {
                     trigger: "x".into(),

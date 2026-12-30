@@ -945,6 +945,13 @@ function shouldReleaseDisputeHold(
   return eventType.includes("closed") && (providerStatus === "won" || providerStatus === "warning_closed");
 }
 
+/**
+ * An inquiry is a bank's question before a dispute. The processor withdraws nothing for it, so neither does the
+ * seller's wallet. It either closes or becomes a real dispute under the same id.
+ */
+const isDisputeInquiry = (disputeMessage: string | null) =>
+  disputeMessage?.trim().toLowerCase().startsWith("warning_") ?? false;
+
 async function postSellerDisputeLedgerEntries(
   wallets: WalletServices | undefined,
   data: Readonly<{
@@ -972,11 +979,28 @@ async function postSellerDisputeLedgerEntries(
   };
   const releaseHold = shouldReleaseDisputeHold(data.disputeLifecycleState, data.disputeStatus, data.disputeMessage);
 
+  const isInquiry = isDisputeInquiry(data.disputeMessage);
+  if (isInquiry && !releaseHold) {
+    return;
+  }
+
   const holdAmounts = allocateRefundDebitAmounts(data.disputeAmount, data.paymentAmount, data.sellerPayouts);
   const disputeId = ledgerIdPart(data.providerDisputeId ?? data.paymentId);
 
   for (const [index, payout] of data.sellerPayouts.entries()) {
-    const holdAmount = holdAmounts[index] ?? "0.00";
+    const debitEntryId = `led_chargeback_${disputeId}_${ledgerIdPart(payout.orderId)}` as LedgerEntryId;
+    // A release gives back what the wallet's own events say was taken: reports of one dispute can name different
+    // amounts, and earlier releases of this code debited an inquiry too.
+    const debit = releaseHold
+      ? (await wallets.loadWalletState(payout.sellerAccountId as AccountId)).entries.find(
+          (entry) => entry.ledgerEntryId === debitEntryId,
+        )
+      : undefined;
+    // A debit from after the inquiry closed was taken for the real dispute, which the late report does not end.
+    if (isInquiry && (!debit || Date.parse(debit.postedAt) > Date.parse(data.disputedAt))) {
+      continue;
+    }
+    const holdAmount = debit?.amount ?? holdAmounts[index] ?? "0.00";
     if (compareMoney(holdAmount, "0.00") <= 0) {
       continue;
     }
@@ -995,7 +1019,7 @@ async function postSellerDisputeLedgerEntries(
       wallets,
       {
         ...baseEntry,
-        ledgerEntryId: `led_chargeback_${disputeId}_${ledgerIdPart(payout.orderId)}` as LedgerEntryId,
+        ledgerEntryId: debitEntryId,
         kind: "adjustment",
         direction: "debit",
         description: `Chargeback clawback for payment ${data.paymentId}`,

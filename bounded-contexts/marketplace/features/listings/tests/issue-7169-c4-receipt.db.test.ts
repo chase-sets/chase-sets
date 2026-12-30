@@ -12,6 +12,7 @@ import type { CommercialTermsResolver } from "../../../api";
 import { module as marketplaceModule } from "../../../index";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { directPortInput, draftContext, draftMessage, draftProductMeasure } from "./issue-7169-c4-fixture";
+import { recordedInventoryItem } from "./recorded-inventory-item-test-support";
 
 const adminUrl = process.env.TEST_DATABASE_URL;
 if (!adminUrl && process.env.CI) throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
@@ -68,12 +69,15 @@ describeDb("issue-7169-c4-draft-receipt PostgreSQL", () => {
       "INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, product_measure_snapshots) VALUES ('cat_c4', 'Draft card', 'published', $1)",
       [JSON.stringify([draftProductMeasure()])],
     );
-  /** Draft creation asks Inventory how the item is graded; every draft in this file is a raw item. */
-  const services = (db: PgTransactionalPool) =>
-    createMarketplaceServices(db, {
+  /** Draft creation asks Inventory what the item is; every draft in this file is for one raw item. */
+  const services = (db: PgTransactionalPool) => {
+    const { catalogItemId, productId, selectedOptions, storageLocationId, totalQuantity } = draftMessage().snapshot;
+    const recorded = { catalogItemId, productId, selectedOptions, storageLocationId, totalQuantity };
+    return createMarketplaceServices(db, {
       commercialTermsResolver: terms,
-      inventoryItemGradedCardAuthority: { resolve: async () => ({ gradedCard: null, selectedOptions: [] }) },
+      inventoryItemGradedCardAuthority: { resolve: async () => recordedInventoryItem(recorded) },
     });
+  };
 
   async function counts() {
     return (

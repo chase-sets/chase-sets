@@ -208,9 +208,9 @@ async fn find(handler: &Handler<'_>, command: &Command) -> Result<Option<Outcome
 async fn evidence(handler: &Handler<'_>, context: &Context, command: &Command) -> Result<(), Stop> {
     let resource = format!("stock/{}/{}", command.account(), command.item());
     rows(handler, RESOURCE_LOCK, &[&resource]).await?;
-    let given = Value::Object(command.0.clone());
+    let given = Value::Object(command.given.clone());
     let audit = &context.audit;
-    let payload = json!({
+    let mut payload = json!({
         "command": given,
         "context": {
             "tenantId": audit.tenant_id,
@@ -220,6 +220,10 @@ async fn evidence(handler: &Handler<'_>, context: &Context, command: &Command) -
             },
         },
     });
+    // Beside the command, which is what a retry is compared with.
+    if let Some(listing) = &command.listing {
+        payload["listingId"] = listing.as_str().into();
+    }
     let (payload, at) = (js::stringify(&payload), now()?);
     let values: [&(dyn ToSql + Sync); 4] = [&command.stream(), &resource, &payload, &at];
     let kept = rows(handler, EVIDENCE, &values).await?;

@@ -293,6 +293,8 @@ export async function refusals(bench: Bench) {
   const noMoney = "Money amount must be a signed decimal at or below 9999999999.99.";
   const noTrigger = "The selected refund trigger is not allowed by the active policy.";
   const otherAmount = "Proposed remedy amount must match the decided refund amount.";
+  const whoPays = "Say who pays for the remedy: the seller, Chase Sets, or both.";
+  const otherPays = "Who pays for the remedy does not match the amounts entered.";
   const noCurrency = "Platform-coverage currency must be a three-letter code.";
   const noException = "A policy-approved return exception reason is required.";
   const steps = [
@@ -311,7 +313,13 @@ export async function refusals(bench: Bench) {
       ["a kind nobody knows", "Unknown buyer remedy kind: credit", but("remedy", { kind: "credit" })],
       ["no currency", noCurrency, but("remedy", { currencyCode: "dollar" })],
       ["one paid in no currency", noCurrency, but("allocation", { currencyCode: "" })],
-      ["one paid by nobody", noCurrency, { allocation: "all" }],
+      ["one paid by nobody", whoPays, { allocation: "all" }],
+      ["one paid by somebody nobody knows", whoPays, but("allocation", { fundingKind: "buyer-funded" })],
+      [
+        "one paid by nobody, with a trigger nobody knows",
+        whoPays,
+        { ...but("allocation", { fundingKind: undefined }), refundTrigger: "later" },
+      ],
       [
         "one paid in another currency",
         "Liability allocation currency must match the authorized remedy currency.",
@@ -329,17 +337,17 @@ export async function refusals(bench: Bench) {
       ],
       [
         "one of the seller that the platform pays a part of",
-        "A platform-funded remedy fact requires a coverageId.",
+        otherPays,
         but("allocation", { sellerFundedAmount: "30.00", platformFundedAmount: "10.00" }),
       ],
       [
         "one of both that the seller pays",
-        "A seller-funded remedy fact must not carry a coverageId.",
+        otherPays,
         but("allocation", { fundingKind: "split" }),
       ],
       [
         "one of the platform that both pay",
-        "Liability allocation fundingKind 'platform-funded' disagrees with its components ('split').",
+        otherPays,
         {
           allocation: { ...(terms("split").allocation as Line), fundingKind: "platform-funded" },
         },

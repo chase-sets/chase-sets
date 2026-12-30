@@ -768,7 +768,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_SERVICES,
             "    escalateOverdueSupportRequests: async (",
             "\n    },\n",
-            0xd6bb_a1f7_cb7f_5cfd,
+            0xc5df_41ff_5d55_e258,
         ),
         (
             ATTEMPTS,
@@ -798,7 +798,7 @@ fn the_typescript_is_the_one_this_follows() {
             ATTEMPT_SERVICES,
             "export function createParticipantRuntime(",
             "\n    lookup: async (",
-            0xb256_81b6_26f9_79f4,
+            0xe020_8a56_827d_108f,
         ),
         (
             CASE_RULES,
@@ -1056,7 +1056,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_SERVICES,
             "  async function evaluatePlatformRemedyProposal(",
             "\n  }\n",
-            0x63a9_8cbb_3a29_b78c,
+            0x3586_3a7a_914d_6172,
         ),
         (
             CASE_SERVICES,
@@ -1194,7 +1194,7 @@ fn the_typescript_is_the_one_this_follows() {
             REMEDY_POLICY,
             "export const platformRemedyCapabilities =",
             "",
-            0xcda8_a1fc_d911_4182,
+            0x3562_2add_1a4c_50ee,
         ),
         (
             REMEDY_OFFERS,
@@ -1698,6 +1698,8 @@ fn a_remedy_is_refused_with_the_same_words() {
         (REMEDIES, remedy_rules::WHICH_WAIVER),
         (REMEDIES, remedy_rules::WHY_WAIVE),
         (CASE_SERVICES, remedy_terms::NOT_ELIGIBLE),
+        (REMEDY_POLICY, remedy_terms::WHO_PAYS),
+        (REMEDY_POLICY, remedy_terms::OTHER_PAYS),
         (CASE_SERVICES, remedy_terms::NO_SPLIT),
         (CASE_SERVICES, remedy_terms::NO_TRIGGER),
         (CASE_SERVICES, remedy_terms::OTHER_AMOUNT),

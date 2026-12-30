@@ -100,6 +100,7 @@ fn only_a_closed_and_canonical_command_is_read() {
         assert!(Command::read(&missing).is_none(), "{name}");
     }
     assert!(refused(json!({ "extra": 1 })));
+    assert!(refused(json!({ "listingId": null })));
     for (text, read) in [
         ("a".to_owned(), true),
         ("\u{e9}".into(), true),
@@ -118,7 +119,7 @@ fn only_a_closed_and_canonical_command_is_read() {
         ("\u{fffe}".into(), false),
         ("\u{1fffe}".into(), false),
     ] {
-        for name in ["accountId", "connectionAuditReference"] {
+        for name in ["accountId", "connectionAuditReference", "listingId"] {
             assert_eq!(!refused(json!({ name: text })), read, "{text:?}");
         }
     }
@@ -299,6 +300,59 @@ fn a_refusal_is_the_handlers_and_a_failure_stays_what_it_is() {
     }
 }
 
+/// The listing is named on the units that left, and is no part of the sale.
+#[test]
+fn the_listing_sold_from_is_only_on_the_stock_change() {
+    let facts = |more: Value| {
+        let mut facts = json!({ "soldAt": "2026-12-01T11:00:00+01:00" });
+        let more = more.as_object().unwrap().clone();
+        facts.as_object_mut().unwrap().extend(more);
+        facts
+    };
+    let (bare, listed) = (
+        command(facts(json!({}))),
+        command(facts(json!({ "listingId": "lst_1" }))),
+    );
+    assert_eq!(listed.given, bare.given);
+    assert_eq!(listed.stream(), bare.stream());
+    assert_eq!(listed.fingerprint(), bare.fingerprint());
+    let named = |sold: &Command, applied: i64| sold.item_event(&sold.take(applied, 0, &[])).1;
+    let mut left = named(&bare, 2);
+    assert_eq!(left["quantityDelta"], -2);
+    assert_eq!(left.get("channelSale"), None);
+    left["channelSale"] = json!({ "saleId": bare.stream(), "listingId": "lst_1", "soldAt": AT });
+    assert_eq!(named(&listed, 2), left);
+    let undated = command(json!({ "listingId": "lst_1" }));
+    let sale = json!({ "saleId": undated.stream(), "listingId": "lst_1" });
+    assert_eq!(named(&undated, 2)["channelSale"], sale);
+    // Nothing left, so there is nothing to take off the listing.
+    assert_eq!(named(&listed, 0), named(&bare, 0));
+
+    // Whichever listing a later attempt names, it is the same sale.
+    let sale = listed.sale("evt_2", AT, 3, Some("evt_1"), &[]);
+    let event = listed.event(&sale);
+    assert_eq!(event, bare.event(&sale));
+    let stored = |payload: Value| Fact {
+        id: "evt_2".into(),
+        stream: bare.stream(),
+        version: 1,
+        position: 1,
+        kind: RECORDED.into(),
+        payload,
+        recorded_at: AT.into(),
+        occurred_at: AT.into(),
+        trace_id: None,
+    };
+    let later = command(facts(json!({ "listingId": "lst_2" })));
+    for sold in [&bare, &listed, &later] {
+        let found = sold.committed(&[stored(event.clone())], "acc_1");
+        assert_eq!(found.as_ref(), Some(&sale));
+    }
+    let mut odd = event;
+    odd["listingId"] = "lst_1".into();
+    assert_eq!(bare.committed(&[stored(odd)], "acc_1"), None);
+}
+
 #[test]
 fn a_stored_sale_is_only_its_own_commands() {
     let facts = json!({ "soldAt": AT, "unitPriceAmount": "1.00", "currencyCode": "USD" });
@@ -437,12 +491,12 @@ fn the_decisions_are_the_incumbents() {
         (
             "runtime.ts",
             runtime,
-            "ef39805a99c7d80e2bf157d8cbde7b8bbcb8efe66c91d3f391df5b5a37513a54",
+            "aca3aa990c8d098526b88609bd126ba5ce4cc672cb42c606e7dfece78e543556",
         ),
         (
             "validation.ts",
             validation,
-            "e8d32baddfe339e4e03edc0aa2175c2967ff46e379dc626d5799ced8f124edd7",
+            "8a929355d6e3c89333dedde58eb5fdb5ed0258da17972d424a54db21fe0b2dc2",
         ),
         (
             "codec.ts",
@@ -461,7 +515,7 @@ fn the_decisions_are_the_incumbents() {
                 "        for (let attempt = 1; attempt <= 3; attempt += 1) {",
                 "            const results = await appendToStreams(appends);",
             ),
-            "5d3750b2c7e9c26bb3234a32d2b9abd1f04b8a217cfa459121bbb51f4d27ac33",
+            "e07c66ad850ae163cdfbfe183dcfa75efb4de8a7948783b429db3fba19234826",
         ),
         (
             "loadActiveHolds",
@@ -498,7 +552,7 @@ fn the_decisions_are_the_incumbents() {
                 "    case \"RecordExternalChannelSaleAdjustment\"",
                 "    case \"RecordOfflineSale\": {",
             ),
-            "85ad2a4a148138bb2c7f4576788451aa9c011cdbe6ae2c7b44fc36cb5dd8d30e",
+            "d2205a3003bf84b991ab6b3ba8b0ab5cfc6a5ce72e601fc4845936c8a9d06c36",
         ),
         (
             "ClaimInventoryStockAuthority",
@@ -512,7 +566,7 @@ fn the_decisions_are_the_incumbents() {
         (
             "recordInboundSale",
             between(evidence, "  async function recordInboundSale(", "\n  }\n"),
-            "58cd428c8c7237dc26cca6fba56c871e68cea8f7a1f135d674e63d910f42050d",
+            "b93ce3b13f747310883895a1c38c263704846ac2ccf63d009495cd497fbb6c56",
         ),
         (
             "recordInboundEvidence",

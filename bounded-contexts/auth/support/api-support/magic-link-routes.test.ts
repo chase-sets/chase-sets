@@ -61,6 +61,9 @@ const {
   mockStartOrResumeReservedAuth: vi.fn(),
 }));
 
+vi.mock("../../features/sign-in/read-model/attempt-counts", async () => ({
+  ...(await import("../auth-support/test-support")).attemptCountsFake,
+}));
 vi.mock("../auth-support/store", async () => ({
   ...(await import("../auth-support/test-support")).signInEvidenceFake,
   consumeMagicLinkToken: mockConsumeMagicLinkToken,

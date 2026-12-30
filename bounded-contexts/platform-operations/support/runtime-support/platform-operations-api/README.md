@@ -230,10 +230,9 @@ Of a change:
     rules.
 26. A return is delivered at `deliveredAt`, or now where the body has no text there. The refund is due 120 hours
     later. The `reason` of the other steps is made a text as JavaScript makes one.
-27. `escalate-overdue` looks at the first 100 requests of the queue, or at `limit` of them, 1 to 250, and takes
-    to support what is late and not there yet. The first one that the rules refuse ends it with 400, and one
-    that somebody else changed meanwhile with 409. Those before it stay with support. A `limit` that is no
-    whole number is 500, as in the TypeScript.
+27. `escalate-overdue` looks at the first 100 late requests without an end, or at `limit` of them, 1 to 250, and
+    takes to support what is not there yet. One that ended or was changed after its page was read counts as
+    skipped, and the rest go on. A `limit` that is no whole number is 500, as in the TypeScript.
 28. A body of support's that is no JSON is 500 for `/escalate`, `/cancel`, `/responses` and `/resolve`, which holds
     for a party's `/resolve` too, and says nothing for the others.
     With half of a surrogate pair it is 500 for `/return-delivery` too, where the TypeScript answers 400. A
@@ -262,8 +261,8 @@ Of a change:
     partial refund goes with the decision, and that of a return with its release, so no remedy is proposed or
     approved after either.
 35. The policy in force says which reasons and triggers there are, how much each permission allows, and when a
-    second approval or a stronger one is needed. A proposal is held to the limit of the strongest permission of
-    whoever makes it, and an approval to the one it is given by. Such a policy that cannot be read is 400, and
+    second approval or a stronger one is needed. A proposal names who pays, the seller, the platform or both, and is
+    refused where its amounts say otherwise. It is held to the limit of the strongest permission of whoever makes it, and an approval to the one it is given by. Such a policy that cannot be read is 400, and
     nothing is proposed or approved meanwhile.
 36. A request has one proposal. Its approvals come from different accounts, and where two are needed neither
     is the one that proposed it. What the platform bears has to be reserved first, and an approval that comes
