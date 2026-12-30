@@ -254,6 +254,8 @@ pub enum Recovery {
     /// was started.
     AttemptChanged,
     CartEmpty,
+    /// The cart does not fit in one checkout; it has to be split.
+    CartTooLarge,
     Closed,
     Preparing,
     GuestExpired,
@@ -279,6 +281,7 @@ impl Recovery {
             503 if code == "checkout_closed" => Recovery::Closed,
             503 if code == "projection_freshness_timeout" => Recovery::Preparing,
             400 if code == "cart_empty" => Recovery::CartEmpty,
+            400 if code == "cart_too_large" => Recovery::CartTooLarge,
             400 if matches!(
                 code,
                 "readiness_snapshot_stale" | "split_group_handoff_stale" | "unresolved_fulfillment" | "validation_failed"
@@ -294,7 +297,7 @@ impl Recovery {
     fn status(self) -> StatusCode {
         match self {
             Recovery::AccessRequired | Recovery::GuestExpired => StatusCode::UNAUTHORIZED,
-            Recovery::CartEmpty | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
+            Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Validation => StatusCode::UNPROCESSABLE_ENTITY,
             Recovery::Closed => StatusCode::SERVICE_UNAVAILABLE,
             Recovery::Preparing => StatusCode::ACCEPTED,
             Recovery::NotFound => StatusCode::NOT_FOUND,
@@ -360,9 +363,9 @@ impl StartScreen {
         self.said == Some(Said::Recovery(Recovery::CartEmpty))
     }
 
-    /// No start can work for now: the cart is empty, or checkout is closed.
+    /// No start can work for now: the cart is empty or too large, or checkout is closed.
     fn stopped(&self) -> bool {
-        matches!(self.said, Some(Said::Recovery(Recovery::CartEmpty | Recovery::Closed)))
+        matches!(self.said, Some(Said::Recovery(Recovery::CartEmpty | Recovery::CartTooLarge | Recovery::Closed)))
     }
 
     /// An account's cart has something to fix before it can be checked out.

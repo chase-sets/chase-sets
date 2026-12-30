@@ -52,14 +52,25 @@ offer in dollars then becomes the orders the incumbent's
   older one quarantines its offer, or the sale that ended its batch. In a batch
   one overdue offer fails at once.
 - Every offer is checked and priced before anything is claimed: the committed
-  listing, its supply, the buyer's purchase limits, and the fee the seller
-  accepted, which has to be the one its terms give.
+  listing, the buyer's purchase limits, and the fee the seller accepted, which
+  has to be the one its terms give.
 - A committed listing is already sold, so neither its status nor its seller's
-  counts. One with nothing left to order, or whose inputs never came, is
-  refused with the incumbent's message, which names the listing and why
+  counts, nor the quantity it still offers, nor the stock Ordering sees. The
+  order is created, and Inventory decides when it asks for its units. A listing
+  without fee terms, not in dollars, or whose inputs never came, is refused with
+  the incumbent's message, which names the listing and why
   (`explainUnavailableCommittedListing`).
 - Offers then group by buyer and address, and each group by seller and origin.
-  Each order claims a place under its seller's Order Capacity, over their cap
+  Inventory cancels a whole order when it cannot reserve one of its lines, so an
+  offer of a batch whose stock looks gone gets an order of its own. The batch
+  counts each item's stock down in its own order, from what the item's first
+  offer found, and an offer that finds too little takes nothing.
+- The units a group's offers claimed when they were accepted, in
+  `ordering_listing_quantity_claims`, end with their orders, which claim the
+  same units for fifteen minutes (`moveOfferListingQuantitiesToOrders`). They
+  are found by offer, so the claims of the batch's other groups stay. Nothing is
+  checked and no listing is locked.
+- Each order claims a place under its seller's Order Capacity, over their cap
   too (`mayExceedCap`): an accepted offer is a binding sale. The claims count
   for the carts beside them, which the incumbent refuses at the cap.
 - Each order appends `ordering.order.created` and
@@ -74,8 +85,8 @@ The plan reads the optional Catalog printing label once before claiming stock.
 A nonblank label is copied unchanged as `cardVariant`; a missing, unknown or
 non-text value leaves that field out and does not hold the reaction.
 
-The row, the claims, every event and head, the ledger row and the checkpoint
-commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
+The row, both kinds of claims, every event and head, the ledger row and the
+checkpoint commit together or not at all. The plan is `src/plan.rs`, `src/order.rs`,
 `src/address.rs`, `src/rates.rs` and `src/money.rs`; the package plan is the
 shared runner's, and the capacity statements are Ordering's order page runner's.
 
@@ -125,10 +136,10 @@ tax itself.
 `offer-acceptance-native-runner-parity.db.test.ts` runs the example binary
 against the incumbents' own subscription runners and commands on separate schemas
 of one disposable database. It compares the accepted rows, the events and stream
-heads, the claims, the caps, the row count of every Ordering table, the ledger
-with its output positions, the checkpoints and the quarantine. An id either side
-mints stands for its place in order of appearance, and a time read from the
-clock for the word now. It covers:
+heads, both kinds of claims, the caps, the row count of every Ordering table, the
+ledger with its output positions, the checkpoints and the quarantine. An id
+either side mints stands for its place in order of appearance, and a time read
+from the clock for the word now. It covers:
 
 - single offers with a trace, in another currency, with every optional member
   left out, by parcel under a capped fee, already ordered, and accepted twice
@@ -159,6 +170,9 @@ clock for the word now. It covers:
   stay
 - each refusal with the message of a committed listing's, a deferred fact, and
   retries that stay blocked and that order
+- offers whose listing or stock has too little left, alone and in a batch, whose
+  others keep one order, and the units their orders take over, beside open ones
+  of other offers and of another order on the same listing, which stay
 - a ledger write that fails after the appends and rolls everything back
 - generated offers and batches under a stored postage policy and stored rates
 
@@ -179,8 +193,9 @@ Beside the grants every group needs, the target role of either needs:
 
 - SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
   `event_store_streams`, and USAGE on the events' position sequence
-- SELECT, INSERT and UPDATE on `ordering_offer_acceptance_inputs` and
-  `ordering_seller_order_capacity_inputs`, and SELECT and INSERT on
+- SELECT, INSERT and UPDATE on `ordering_offer_acceptance_inputs`,
+  `ordering_seller_order_capacity_inputs` and
+  `ordering_listing_quantity_claims`, and SELECT and INSERT on
   `ordering_seller_open_order_claims` and `ordering_ended_offer_batches`
 - SELECT and UPDATE on `ordering_offer_order_admissions`
 - SELECT on `ordering_market_listing_inputs`, `ordering_inventory_item_inputs`,

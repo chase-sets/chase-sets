@@ -140,6 +140,7 @@ impl Case {
             | "review-reminder-emitted"
             | "return-delivered"
             | "return-condition-disputed"
+            | "return-decided"
             | "return-refund-released"
             | "platform-coverage-requested.v1"
             | "participant-attempt-recorded" => {}

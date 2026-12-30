@@ -5,6 +5,8 @@ import { rowLeaseTableSql } from "@chase-sets/event-core-postgres/row-lease";
 export const customerFeedbackRetentionLeaseTable = "customer_feedback_retention_leases";
 
 export const csatInvitationProjectionSchemaSql = `
+-- Nothing reads or writes customer_feedback_csat_outcome_facts any more. It stays for one release, so that
+-- workers of the release before keep their table, and is then dropped in the schemaMigrations ledger.
 CREATE TABLE IF NOT EXISTS customer_feedback_csat_outcome_facts (
   idempotency_key text PRIMARY KEY,
   outcome_code text NOT NULL,
