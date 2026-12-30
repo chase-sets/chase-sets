@@ -259,11 +259,20 @@ export function createFakeMoneyMovementGateway(
         providerPayoutReference?: string;
         providerReference?: string;
         providerStatus?: string;
+        amount?: string | null;
+        currencyCode?: string | null;
+      };
+      // What the event does not say, it says as the payout was created here.
+      const known = payouts.get(event.providerPayoutReference ?? "") ?? unnamedPayout;
+      const reported = {
+        amount: event.amount === undefined ? known.amount : event.amount,
+        currencyCode: event.currencyCode === undefined ? known.currencyCode : event.currencyCode,
       };
       const providerEventId = event.providerEventId ?? `evt_fake_${event.kind ?? "unknown"}`;
       if (event.kind === "payout-completed" && event.providerPayoutReference) {
         payouts.set(event.providerPayoutReference, {
-          ...(payouts.get(event.providerPayoutReference) ?? unnamedPayout),
+          ...known,
+          ...reported,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: event.providerStatus ?? "paid",
           failureCode: null,
@@ -275,12 +284,14 @@ export function createFakeMoneyMovementGateway(
           payoutId: (event.payoutId as PayoutId | undefined) ?? null,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: event.providerStatus ?? "paid",
+          ...reported,
           occurredAt: new Date().toISOString(),
         };
       }
       if (event.kind === "payout-failed" && event.providerPayoutReference) {
         payouts.set(event.providerPayoutReference, {
-          ...(payouts.get(event.providerPayoutReference) ?? unnamedPayout),
+          ...known,
+          ...reported,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: "failed",
           failureCode: "fake_failure",
@@ -292,6 +303,7 @@ export function createFakeMoneyMovementGateway(
           payoutId: (event.payoutId as PayoutId | undefined) ?? null,
           providerPayoutReference: event.providerPayoutReference,
           providerStatus: "failed",
+          ...reported,
           failureCode: "fake_failure",
           failureMessage: "Fake payout failure.",
           occurredAt: new Date().toISOString(),
