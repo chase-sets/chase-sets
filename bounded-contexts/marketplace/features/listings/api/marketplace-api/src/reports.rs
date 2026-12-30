@@ -7,7 +7,7 @@
 use crate::{
     Row,
     attempts::{Attempt, Done, REPORT, Trouble, hashed, history, request},
-    changes::{BEHIND, Maker, Stop, asked, event, sent, text, text_of},
+    changes::{BEHIND, Maker, Stop, event, fields, text, text_of},
 };
 use chase_sets_api_mounts::{
     Answer, Body, Failed,
@@ -101,9 +101,8 @@ impl Report {
 
 /// `POST /reviews/{id}/report`
 pub async fn submit(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
-        // What cannot be read says nothing.
-        Ok(body) => body.unwrap_or_else(|| json!({})),
+    let body = match fields(body).await {
+        Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
     match submitted(db, maker, id, body).await {
@@ -145,7 +144,6 @@ fn refused(stop: Stop) -> Result<Answer, Failed> {
 
 /// `reportReview`
 async fn submitted(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
-    let body = asked(Some(body))?;
     let report = Report::read(&body)?;
     let asked = json!({ "targetId": id, "reason": report.reason, "details": report.details });
     let name = text_of(&body, "attemptId").unwrap_or_default();

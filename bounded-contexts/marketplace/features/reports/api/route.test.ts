@@ -229,9 +229,10 @@ describe("report error responses", () => {
     const response = await fixture.report(`${target}/invalid%20id`, "other");
 
     expect(response.status).toBe(400);
-    const { error } = await response.json();
-    expect(error.code).toBe("validation_failed");
-    expect(JSON.parse(error.message)).toMatchObject([{ path: ["target", "id"], code: "invalid_format" }]);
+    const word = target.slice(0, -1);
+    expect(await response.json()).toEqual({
+      error: { code: "validation_failed", message: `That ${word} ID isn't valid. Open the ${word} and try again.` },
+    });
   });
 
   it("keeps the missing listing and review messages", async () => {

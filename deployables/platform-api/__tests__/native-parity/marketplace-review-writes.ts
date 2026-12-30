@@ -102,7 +102,7 @@ export async function refusals(bench: Bench) {
   // Its time is over, and nothing has marked it.
   const over = await ordered(bench, { effective_deadline_at: "2026-12-01T00:00:00Z" });
   const before = await events(bench);
-  for (const body of ["{}", "[]", '"text"', "7", "true"])
+  for (const body of ["{}", "[]", '"text"', "7", "true", "null", "{", ""])
     await refused(bench, `the review ${body}`, "Order is required.", submit(bench, body));
   for (const [name, reason, more] of [...wrong, ["whose time is over", tooLate, { orderId: over }]] as typeof wrong)
     await refused(bench, `a review ${name}`, reason, submit(bench, praise(order, more)));
@@ -135,23 +135,34 @@ export async function refusals(bench: Bench) {
       change(bench, replied, "reply", "owner", body),
     );
 
-  // The words the TypeScript has for these are a library's.
-  const update = change(bench, both(review(reviews.unseen)), "update", "stranger", "null")("native");
-  const half = JSON.stringify(praise(order)).replace("Packed", "\\ud800");
-  for (const [name, ask, typescript] of [
-    ["the review null", submit(bench, "null"), 500],
-    ["a review that is no JSON", submit(bench, "{"), 500],
-    ["a review of nothing", submit(bench, ""), 500],
-    ["the update null", update, 500],
-    ["the reply null", { ...update, path: update.path.replace("/update", "/reply") }, 500],
-    ["an update that is no JSON", { ...update, body: "{" }, 500],
-    ["a review of an order with spaces in its name", submit(bench, praise("ord 1")), 500],
-    ["a review of an order with a long name", submit(bench, praise("o".repeat(1_025))), 500],
-    ["a review with half a letter", submit(bench, half), 500],
-  ] as const) {
-    const words = name.includes("order with") ? "What this is about has no name anything here has." : undefined;
-    await unread(bench, name, ask, typescript, words);
+  for (const body of ["null", "{", "[]", "7"])
+    await refused(
+      bench,
+      `the update ${body}`,
+      outOfRange,
+      change(bench, both(review(reviews.unseen)), "update", "stranger", body),
+    );
+  const [noOrder, noAccount, noReview] = (["order", "account", "review"] as const).map(
+    (what) => `That ${what} ID isn't valid. Open the ${what === "review" ? "review" : "order"} and try again.`,
+  ) as [string, string, string];
+  for (const id of ["ord 1", "o".repeat(1_025), "a/b", "\u00e9", "a\0"]) {
+    const name = JSON.stringify(id.slice(0, 9));
+    await refused(bench, `a review of the order ${name}`, noOrder, submit(bench, praise(id, { attemptId: "" })));
+    const whom = praise(order, { subjectAccountId: id, attemptId: "" });
+    await refused(bench, `a review of the account ${name}`, noAccount, submit(bench, whom));
   }
+  const neither = praise("ord 1", { subjectAccountId: "" });
+  await refused(bench, "a review of no such order and of nobody", noOrder, submit(bench, neither));
+  for (const id of ["rev%201", "o".repeat(1_025), "a%2Fb", "a%00"])
+    for (const [step, caller] of [
+      ["update", "stranger"],
+      ["withdraw", "stranger"],
+      ["reply", "owner"],
+    ] as const)
+      await refused(bench, `${step} of ${id.slice(0, 9)}`, noReview, change(bench, both(id), step, caller, {}));
+  // Half a letter is none PostgreSQL keeps, and no text the native host reads.
+  const half = JSON.stringify(praise(order)).replace("Packed", "\\ud800");
+  await unread(bench, "a review with half a letter", submit(bench, half), 500, "Order is required.");
   compare.note("what is refused", (await events(bench)) === before ? null : "is stored");
   await align(bench);
 }

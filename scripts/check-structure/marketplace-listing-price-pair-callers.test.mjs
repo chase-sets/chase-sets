@@ -114,7 +114,6 @@ const registeredSelectedListingSnapshotConsumers = new Set([
   "bounded-contexts/checkout/features/cart/api/contracts.ts",
   "bounded-contexts/checkout/features/cart/api/mcp.ts",
   "bounded-contexts/checkout/features/cart/api/route.ts",
-  "bounded-contexts/checkout/features/cart/api/runtime.ts",
   "bounded-contexts/checkout/features/cart/domain/domain.ts",
   "bounded-contexts/checkout/features/cart/read-model/projection.ts",
   "bounded-contexts/checkout/features/cart/read-model/queries.ts",

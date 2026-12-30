@@ -83,9 +83,8 @@ export async function gateRefusals(bench: Bench) {
         { maxListingEvidenceCount: 0, effectiveFrom: "soon", status: "x" },
       ].entries())
         await refused(bench, `limits ${what} with ${n}`, "listing_gate_policy_invalid", ask(good(2_041, part)));
-      for (const body of ["[]", '"x"', "7", "{}"])
+      for (const body of ["[]", '"x"', "7", "{}", "", "{", "null"])
         await refused(bench, `limits ${what} of ${body}`, "listing_gate_policy_invalid", ask(body));
-      for (const body of ["", "{", "null"]) await compare.same(`limits ${what} of ${body}`, 500, ask(body));
       for (const part of [
         ...["ten", {}, [1, 2], "Infinity"].map((value) => ({
           maxActiveAnonymousListingDrafts: 0,

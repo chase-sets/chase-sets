@@ -6,8 +6,9 @@
 
 use crate::{
     Row,
-    changes::{REJECTED, sent},
-    gate,
+    attempts::is_id,
+    changes::{REJECTED, fields},
+    gate, previews,
 };
 use chase_sets_api_mounts::{
     Answer, Body, Call, Failed, coerce,
@@ -17,7 +18,7 @@ use chase_sets_event_store::{Pool, create_id};
 use chase_sets_marketplace_inventory_supply_runner::policy::cents;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// `ANONYMOUS_RAIL_CAPTURE_RATE_LIMIT_SURFACE`
 pub const SURFACE: &str = "marketplace.anonymous-listing-draft.capture";
@@ -124,9 +125,8 @@ pub fn guest(call: &Call) -> Result<String, Answer> {
 
 /// `POST /guest/listing-draft-intents`
 pub async fn keep(db: &Pool, guest: &str, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
-        // What cannot be read says nothing.
-        Ok(body) => body.unwrap_or_else(|| json!({})),
+    let body = match fields(body).await {
+        Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
     let draft = match Draft::read(&body) {
@@ -165,6 +165,9 @@ pub async fn keep(db: &Pool, guest: &str, body: Body) -> Result<Answer, Failed> 
 
 /// `POST /account/listing-draft-intents/{id}/claim`. An account that claims its own again is told of it.
 pub async fn claim(db: &Pool, guest: &str, id: &str, account: &str) -> Result<Answer, Failed> {
+    if !is_id(id) {
+        return Ok(previews::misnamed());
+    }
     rows::all(db, EXPIRE, &[Bind::Text(guest)]).await?;
     let binds = [Bind::Text(id), Bind::Text(guest), Bind::Text(account)];
     let mut claimed = drafts(db, CLAIM, &binds).await?;
@@ -232,14 +235,9 @@ const FIELDS: [&str; 23] = [
 impl Draft {
     /// `parseAnonymousListingDraftBody`, and then what `createAnonymousListingDraftIntent` asks of it.
     fn read(body: &Value) -> Result<Self, Refused> {
-        if body.is_null() {
-            return Err(Refused::Rejected);
-        }
         closed(body, &FIELDS)?;
         let limits = &body["purchaseLimits"];
-        if limits.is_object() {
-            closed(limits, &[FIELDS[17], FIELDS[19], FIELDS[21]])?;
-        }
+        closed(limits, &[FIELDS[17], FIELDS[19], FIELDS[21]])?;
         let currency = either(body, FIELDS[12], FIELDS[13]).and_then(Value::as_str);
         let currency = currency.map(|code| js::trim(code).to_ascii_uppercase());
         let currency = currency
@@ -247,9 +245,7 @@ impl Draft {
         let currency = currency.ok_or(Refused::Currency)?;
         let chosen = either(body, FIELDS[6], FIELDS[7]);
         for option in chosen.and_then(Value::as_array).into_iter().flatten() {
-            if option.is_object() {
-                closed(option, &OPTION)?;
-            }
+            closed(option, &OPTION)?;
         }
 
         let text = |name: usize| {
@@ -297,12 +293,8 @@ fn either<'a>(value: &'a Value, first: &str, second: &str) -> Option<&'a Value> 
 
 /// `assertClosedObject`. A list and a text have fields too, which are their places.
 fn closed(value: &Value, known: &[&str]) -> Result<(), Refused> {
-    let is_closed = match value {
-        Value::Object(fields) => fields.keys().all(|name| known.contains(&name.as_str())),
-        Value::Array(items) => items.is_empty(),
-        Value::String(text) => text.is_empty(),
-        _ => true,
-    };
+    let mut names = value.as_object().into_iter().flat_map(Map::keys);
+    let is_closed = names.all(|name| known.contains(&name.as_str()));
     is_closed.then_some(()).ok_or(Refused::Field)
 }
 
@@ -469,14 +461,6 @@ mod tests {
         ] {
             assert_eq!(with(name, value.clone()), Err(right), "{name} {value}");
         }
-        for (body, right) in [
-            (Value::Null, Refused::Rejected),
-            (json!([1]), Refused::Field),
-            (json!("text"), Refused::Field),
-            (json!([]), Refused::Currency),
-            (json!(7), Refused::Currency),
-        ] {
-            assert_eq!(Draft::read(&body), Err(right), "{body}");
-        }
+        assert_eq!(Draft::read(&json!({})), Err(Refused::Currency));
     }
 }

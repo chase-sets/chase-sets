@@ -1,7 +1,7 @@
 //! How many drafts and photos a listing may have: `listing-gate-policy-route.ts` and
 //! `listing-gate-policy.ts`.
 
-use crate::{NAME, documents};
+use crate::{NAME, changes, documents};
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
 use chase_sets_event_store::{Pool, now};
 use chase_sets_policy_documents::{Change, Definition, Maker, Stop, body};
@@ -127,7 +127,7 @@ pub async fn change(
     id: Option<&str>,
     body: Body,
 ) -> Result<Answer, Failed> {
-    let body = match body::read(body).await? {
+    let body = match changes::fields(body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };

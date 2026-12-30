@@ -266,33 +266,33 @@ and `platform_policy_documents`, and `DATABASE_URL_IDENTITY`, where it needs `SE
     API's.
 11. The version of the consent text a buyer can agree to is read from its events. It is null unless the
     one published text is in force. A history that cannot be read is 500, and never no version.
-12. A change is refused with the status, code and words of the TypeScript route. Where those are a library's,
-    of a review or report whose body is no JSON or is `null` and of an order no order is named like, it is 400
-    `validation_failed` in words of our own. The details of a report are too long above 1000 UTF-16 units.
+12. A change is refused with the status, code and words of the TypeScript route. In a question, a review, a
+    report, limits, a seller's settings and a guest's draft, a body that cannot be read or is no object names
+    no fields. A review, an order or an account by an id nothing can be stored under is 400
+    `validation_failed`, and so is a report whose details have more than 1000 UTF-16 units.
 13. A database that fails while a change is made is 500, also while an attempt or a report is read, and says
     no more than that. So is an event no command writes. What an attempt or a report stored of itself and
     cannot be read is `history_incomplete`. A change of a review that another writer came before is 409
     `conflict`.
 14. A review that is stored and then cannot be shown is told as stored, and the log says that it is not shown.
 15. Limits out of their range are 400 `listing_gate_policy_invalid`. Whatever else keeps them from being set,
-    such as a body that is no JSON or is `null`, a limit that is no number, two documents at one time or an
-    id nobody has, is 500.
+    such as a limit that is no number, two documents at one time or an id nobody has, is 500.
 16. The first thing wrong with a draft is told in the words of the TypeScript route. A rule that names a
     dimension or an option by an id with any character but letters, digits, `-`, `_`, `:` and `.` is refused
     here, because no reader of the policy could tell where it goes among the others.
 17. A limit of open orders is a whole number from 1 to 2,147,483,647. Any other is 400 `order_capacity_invalid`.
 18. When a seller leaves or comes back is a date, or a date and a time in ISO form, in UTC unless it has an
-    offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`, and so
-    is a body that is `null`.
+    offset. The other forms JavaScript reads, such as `Jun 1 2050`, are 400 `listing_command_rejected`.
 19. An event no command writes among those of a setting is 500, and a stream with a gap, or that cannot be
     read, 409 `history_incomplete`. A setting sent again names the last event it stored.
 20. A revision over 2,147,483,647 is one no review of stock has, and 409 `review-changed`. An item named with
     half a surrogate pair is 400 `invalid-request`.
 21. A draft of something that cannot be sold, such as without a price or with a path to another site, is 400
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
+    A claim by an id nothing can be stored under is 400 `listing_request_id_invalid`.
 22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
     and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for such
-    a price. A question whose body is `null` is 500, and a body that is no JSON is one that says nothing. An item
+    a price. An item
     no item is named like is 400 `listing_request_id_invalid`, and one the account does not have 400
     `inventory_item_not_found`.
 

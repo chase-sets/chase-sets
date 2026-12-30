@@ -140,10 +140,13 @@ export async function settingRefusals(bench: Bench) {
     ].entries())
       await refused(bench, `another hash ${n}`, "attempt_conflict", ask, { status: 409 });
     for (const path of [capacity, window]) await refused(bench, `no name ${path}`, unnamed, drop(bench, path, {}));
-    for (const path of [capacity, leave, back, window]) {
-      await bench.compare.alone(`null to ${path}`, "typescript", post(bench, path, "null"), "front", 500);
-      await bench.compare.alone(`null to ${path}`, "native", post(bench, path, "null"), "front", 400);
-    }
+    for (const [path, reason] of [
+      [capacity, noLimit],
+      [leave, unnamed],
+      [back, unnamed],
+      [window, startNeeded],
+    ] as const)
+      for (const body of ["null", "[1]"]) await refused(bench, `${body} to ${path}`, reason, post(bench, path, body));
   });
   await align(bench);
 }

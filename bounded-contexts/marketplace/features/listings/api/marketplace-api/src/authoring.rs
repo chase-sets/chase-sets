@@ -6,9 +6,9 @@
 
 use crate::{
     Row,
-    attempts::{Attempt, Done, REPLY, SUBMIT},
+    attempts::{Attempt, Done, NO_REVIEW as NO_REVIEW_ID, REPLY, SUBMIT, is_id},
     authored_text::rejection,
-    changes::{BEHIND, Maker, Stop, UNREADABLE, asked, event, odd, sent, text, text_of},
+    changes::{BEHIND, Maker, Stop, UNREADABLE, event, fields, odd, text, text_of},
     reviews::MISSING,
     streams,
 };
@@ -40,6 +40,7 @@ const HELD: &str = "Review is paused while support reviews the order.";
 const EXISTS: &str = "An active review already exists for this order and direction.";
 const CLOSED: &str = "This transaction's review window has closed.";
 const NO_REVIEW: &str = "Review must be submitted first.";
+const NO_SUBJECT: &str = "That account ID isn't valid. Open the order and try again.";
 const UNEDITABLE: &str = "Reviews cannot be edited after they are revealed.";
 const UNWITHDRAWABLE: &str = "Reviews cannot be withdrawn after they are revealed.";
 
@@ -69,7 +70,7 @@ const OWN: &str = "SELECT order_id, author_role, status, revealed_at IS NOT NULL
 
 /// `POST /reviews`
 pub async fn submit(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
+    let body = match fields(body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -81,7 +82,7 @@ pub async fn submit(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Fail
 
 /// `POST /reviews/{id}/update`
 pub async fn update(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
+    let body = match fields(body).await {
         Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
@@ -95,9 +96,8 @@ pub async fn withdraw(db: &Pool, maker: &Maker, id: &str) -> Result<Answer, Fail
 
 /// `POST /reviews/{id}/reply`, by the account the review is about.
 pub async fn reply(db: &Pool, maker: &Maker, id: &str, body: Body) -> Result<Answer, Failed> {
-    let body = match sent(body).await {
-        // What cannot be read says nothing.
-        Ok(body) => body.unwrap_or_else(|| json!({})),
+    let body = match fields(body).await {
+        Ok(body) => body,
         Err(refused) => return Ok(refused),
     };
     match replied(db, maker, id, body).await {
@@ -204,11 +204,6 @@ fn required<'a>(given: &'a str, words: &'static str) -> Result<&'a str, Stop> {
     }
 }
 
-/// A text PostgreSQL can hold. What nothing is named has none of what is asked after it.
-fn is_name(id: &str) -> bool {
-    !id.contains('\0')
-}
-
 /// The directions of an order's reviews that support keeps from being written, changed and read.
 async fn held(db: &Pool, order: &str) -> Result<Vec<&'static str>, Stop> {
     let history = streams::whole(db, &hold_stream(order), None).await?;
@@ -216,14 +211,17 @@ async fn held(db: &Pool, order: &str) -> Result<Vec<&'static str>, Stop> {
 }
 
 /// `submitReview`
-async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done, Stop> {
-    let body = asked(body)?;
+async fn submitted(db: &Pool, maker: &Maker, body: Value) -> Result<Done, Stop> {
     let author = maker.account();
     let (order_given, subject_given) = (text(&body, "orderId")?, text(&body, "subjectAccountId")?);
     let given = number(&body, "rating")?;
     let words = text_of(&body, "feedback");
     let order = required(&order_given, "Order is required.")?;
+    SUBMIT.check(order)?;
     let subject = required(&subject_given, "Review subject is required.")?;
+    if !is_id(subject) {
+        return Err(Stop::Refused(NO_SUBJECT));
+    }
     if subject == author {
         return Err(Stop::Refused("Accounts cannot review themselves."));
     }
@@ -340,9 +338,6 @@ struct Allowed {
 async fn eligible(db: &Pool, parties: [&str; 3], at: &str) -> Result<Allowed, Stop> {
     const NOT_YET: &str = "This transaction is not eligible for review yet.";
     let [order, author, subject] = parties;
-    if !is_name(subject) {
-        return Err(Stop::Refused(NOT_YET));
-    }
     let binds = [order, author, subject, at].map(Bind::Text);
     let found = rows::all(db, ELIGIBLE, &binds).await?;
     let row = found.first().ok_or(Stop::Refused(NOT_YET))?;
@@ -486,8 +481,8 @@ struct Own {
 
 /// `requireOwnedReview`, and that support does not hold it.
 async fn own(db: &Pool, maker: &Maker, id: &str) -> Result<Own, Stop> {
-    if !is_name(id) {
-        return Err(Stop::Refused(MISSING));
+    if !is_id(id) {
+        return Err(Stop::Refused(NO_REVIEW_ID));
     }
     let binds = [Bind::Text(id), Bind::Text(maker.account())];
     let found = rows::all(db, OWN, &binds).await?;
@@ -546,8 +541,7 @@ impl<'a> Standing<'a> {
 }
 
 /// `updateReview`
-async fn updated(db: &Pool, maker: &Maker, id: &str, body: Option<Value>) -> Result<i64, Stop> {
-    let body = asked(body)?;
+async fn updated(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<i64, Stop> {
     let given = number(&body, "rating")?;
     let own = own(db, maker, id).await?;
     if !own.is_active {
@@ -602,7 +596,7 @@ async fn withdrawn(db: &Pool, maker: &Maker, id: &str) -> Result<i64, Stop> {
 
 /// `submitReviewReply`
 async fn replied(db: &Pool, maker: &Maker, id: &str, body: Value) -> Result<Done, Stop> {
-    let body = asked(Some(body))?;
+    REPLY.check(id)?;
     let account = maker.account();
     let words = text_of(&body, "feedback").unwrap_or_default();
     let name = text_of(&body, "attemptId").unwrap_or_default();
