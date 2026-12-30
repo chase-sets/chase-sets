@@ -468,6 +468,9 @@ jobs:
     # rebuilding inside the serialized deploy lane (issue #1326). The staging
     # environment binding supplies the environment-scoped registry token.
     environment: staging
+    permissions:
+      actions: read
+      contents: read
     outputs:
       platform_image: ${{ steps.release_image_identity.outputs.image }}
       platform_image_digest: ${{ steps.release_image_identity.outputs.digest }}
@@ -487,6 +490,23 @@ jobs:
           ref: ${{ needs.resolve-release.outputs.release_commit }}
           # Enough history to find the previous release's image, whose layers this build reuses.
           fetch-depth: 13
+
+      - name: Look for native hosts main compiled
+        id: native_hosts
+        # A recovery builds nothing. Whatever goes wrong here, the build compiles the hosts itself.
+        if: inputs.staging_recovery_only != true
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
+        run: |
+          set -euo pipefail
+          # From the workflow's commit, as below.
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null \
+            || git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git archive "$GITHUB_SHA" scripts/native-release-hosts.mjs | tar -x -C "$RUNNER_TEMP"
+          node "$RUNNER_TEMP/scripts/native-release-hosts.mjs" reuse "$GITHUB_WORKSPACE"
 
       - uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
         with:
@@ -515,6 +535,7 @@ jobs:
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}
           STAGING_RECOVERY_ONLY: ${{ inputs.staging_recovery_only == true && 'true' || 'false' }}
+          NATIVE_HOST_CONTEXTS: ${{ steps.native_hosts.outputs.contexts }}
         run: |
           set -euo pipefail
           # A recovery can build a release older than these scripts, so they come from the workflow's commit. The shallow
