@@ -19,6 +19,7 @@ import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import { toTransportEvent, type TransportEvent } from "@chase-sets/event-core/transport";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
+import { parseIsoUtcTimestamp } from "@chase-sets/primitives/iso-utc-timestamp";
 import { module as settlementModule } from "../../../../index";
 import { buildProtectionCoverageProjectionHandlers } from "../../../protection-coverage/read-model/protection-coverage-projection";
 import type { WalletServices } from "../../api/runtime";
@@ -462,7 +463,27 @@ describe("seller capture credit real event store", () => {
         context,
         events: [{ eventId: `evt_funds_${++facts}` as never, eventType, payload: payload as never }],
       });
-      return toTransportEvent(events[0]!);
+      await pools.payments.query("UPDATE event_store_events SET recorded_at = occurred_at WHERE event_id = $1", [
+        events[0]!.eventId,
+      ]);
+      const event = toTransportEvent(events[0]!);
+      const sourceTime = [
+        payload.refundedAt,
+        payload.capturedAt,
+        payload.createdAt,
+        payload.requestedAt,
+        payload.receivedAt,
+      ].find((value): value is string => typeof value === "string");
+      return sourceTime
+        ? {
+            ...event,
+            timing: {
+              ...event.timing,
+              occurredAt: parseIsoUtcTimestamp(sourceTime),
+              recordedAt: parseIsoUtcTimestamp(sourceTime),
+            },
+          }
+        : event;
     }
     async function deliver(paymentId: string, eventType: string, payload: Record<string, unknown>) {
       const event = await append(`payments.payment-${paymentId}`, eventType, payload);
@@ -1030,6 +1051,26 @@ describe("seller capture credit real event store", () => {
     expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
     await funds.release(muchLater);
     expect(await funds.balances()).toEqual({ pending: "80.00", available: "50.00" });
+  });
+
+  it.each([
+    ["while the sale is pending", ["needs_response", "won", "refund"]],
+    ["after the win freed the sale", ["needs_response", "won", "clear", "refund"]],
+    ["when the win is the first word of the dispute", ["won", "refund"]],
+    ["before the win is told again", ["needs_response", "won", "refund", "won"]],
+  ])("takes the seller's part back when a won dispute's order is refunded %s", async (_case, steps) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.deliverOrder("ord_a");
+    for (const step of steps) {
+      if (step === "refund") await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_cancelled_a");
+      else if (step === "clear") await funds.release(muchLater);
+      else await funds.dispute(saleA, step);
+    }
+    await funds.release(muchLater);
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+    expect(await funds.held()).toBe("0.00");
   });
 
   it("holds the sale again when a won dispute reopens, until that ends too", async () => {
