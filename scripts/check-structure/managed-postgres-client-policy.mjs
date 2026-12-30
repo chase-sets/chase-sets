@@ -310,9 +310,9 @@ const projectionRunner = {
     // Runs a job that calls something outside the database between its transactions.
     "src/postgres/steps.rs": "04575ac667f4a47b5b9f5b142160704cb9df9f4aec6a862e46df2ec795146896",
     // Works through the jobs people and programs ask for in a context's own job tables.
-    "src/postgres/lane.rs": "06805a933d3f03564971268ddb0b734c5543222cdd130cbd3111739e486555d5",
+    "src/postgres/lane.rs": "e3701f930cfc62f0828d16d20e9e67ff147824c2e3de57b92def3eaa97f087ca",
     // Runs two lanes over the tables the parity test creates.
-    "examples/durable_job_lane_runner_parity.rs": "c45f11f2847f2d5fc0a20b1ec16f8307f5f681b31775753c08133f582d47b951",
+    "examples/durable_job_lane_runner_parity.rs": "0cec0d5ceedfd42240e91ac5cc6cf78b3aa39ac1f351df162e6022059c383f0f",
     // Runs two groups into their time limit on the tables the parity test creates.
     "examples/pass_deadline_runner_parity.rs": "9ad1e41acfe5d9395726fc7fbb281878decbd815d82dcb9c860ac6486a357949",
     // Runs a group's member subscriptions under its one lease.
