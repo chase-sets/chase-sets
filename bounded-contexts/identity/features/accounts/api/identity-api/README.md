@@ -47,6 +47,7 @@ The host relays the rest:
 3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
    TypeScript API knows. One nobody knows is answered here.
 4. `GET /api/identity/consents/terms-of-service`.
+5. `GET /api/identity/account-capabilities/{accountId}/{capabilityKey}`, with the grant and revoke it belongs to.
 
 A test reads the TypeScript routes and fails when one of their reads is neither here nor named as left.
 Another fails when a table gains a column, until somebody says whether it is told. A third holds that a change
