@@ -62,13 +62,7 @@ describe("feedback redaction keys", () => {
 
 describe("who may use the feedback privacy routes", () => {
   const response = "/privacy/responses/csatinv_01";
-  type Work =
-    | "readSensitiveResponse"
-    | "redact"
-    | "placeHold"
-    | "releaseHold"
-    | "queryAudit"
-    | "runRetentionBatch";
+  type Work = "readSensitiveResponse" | "redact" | "placeHold" | "releaseHold" | "queryAudit" | "runRetentionBatch";
   type Route = [method: string, path: string, body: object | undefined, work: Work, status: number];
   const routes: Route[] = [
     ["GET", response, undefined, "readSensitiveResponse", 200],

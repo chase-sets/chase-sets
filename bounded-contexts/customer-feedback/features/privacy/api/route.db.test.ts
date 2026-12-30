@@ -109,6 +109,12 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
     );
     await project();
 
+    type Answer = Readonly<{
+      response: { comment: string | null };
+      hold: { holdId: string };
+      state: string;
+      items: readonly Record<string, unknown>[];
+    }>;
     const app = new Hono<AuthenticatedApiEnv>();
     app.use("*", async (c, next) => {
       c.set("actor", {
@@ -127,7 +133,7 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
     const get = async (path: string) => {
       const answer = await app.request(path);
       expect(answer.status).toBe(200);
-      return (await answer.json()) as Record<string, any>;
+      return (await answer.json()) as Answer;
     };
     const post = async (path: string, body: object, status: number) => {
       const answer = await app.request(path, {
@@ -136,7 +142,7 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
         body: JSON.stringify(body),
       });
       expect(answer.status).toBe(status);
-      const json = (await answer.json()) as Record<string, any>;
+      const json = (await answer.json()) as Answer;
       await project();
       return json;
     };
@@ -151,14 +157,14 @@ describeDb("feedback privacy routes for a platform administrator", { timeout: 30
     expect(await post("/privacy/retention/runs", { mode: "preview" }, 200)).toMatchObject({ state: "completed" });
 
     const { items } = await get(`/privacy/audit?invitationId=${issued.invitationId}`);
-    expect(items.map((item: { capability: string }) => item.capability).sort()).toEqual([
+    expect(items.map((item) => item.capability).sort()).toEqual([
       "manage-feedback-holds",
       "manage-feedback-holds",
       "redact-feedback",
       "view-comments",
       "view-comments",
     ]);
-    expect(items.every((item: { actor_id: string }) => item.actor_id === "usr_admin")).toBe(true);
+    expect(items.every((item) => item.actor_id === "usr_admin")).toBe(true);
     expect(JSON.stringify(items)).not.toContain("Main St");
   });
 });
