@@ -210,20 +210,6 @@ describe("saveSubscriptionCheckpoint", () => {
     expect(fixture.releases).toEqual([undefined]);
   });
 
-  it("rolls back when the marker a run relies on is gone", async () => {
-    const fixture = createSavePool();
-
-    await expect(
-      saveSubscriptionCheckpoint(fixture.pool, subscription, parseGlobalPosition("5"), undefined, {
-        requireMarker: true,
-      }),
-    ).rejects.toThrow("Subscription 'catalog.items:catalog:v3' lost its recovery marker during the run.");
-
-    expect(fixture.queries.some(({ sql }) => sql.includes("WITH saved_checkpoint AS"))).toBe(false);
-    expect(fixture.queries.at(-1)?.sql).toBe("ROLLBACK");
-    expect(fixture.releases).toEqual([undefined]);
-  });
-
   it.each(["lock", "save", "commit"] as const)("propagates a %s failure and releases the client", async (step) => {
     const failure = Object.assign(new Error(`${step} failed`), { code: "XX999" });
     const fixture = createSavePool({ failure: { step, error: failure } });

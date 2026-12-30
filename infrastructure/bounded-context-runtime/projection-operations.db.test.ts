@@ -620,7 +620,10 @@ describeDb("projection operations Postgres integration", () => {
       });
     });
 
-    it("saves nothing once a crash empties the rows in the middle of a run", async () => {
+    it.each([
+      { run: "a caught-up group's next run", caughtUp: true },
+      { run: "a first replay", caughtUp: false },
+    ])("saves nothing once a crash empties the rows in the middle of $run", async ({ caughtUp }) => {
       const append = (itemId: string) =>
         createPostgresEventStore({ pool: pools.source }).appendToStream({
           streamId: `source.item-${itemId}`,
@@ -629,38 +632,28 @@ describeDb("projection operations Postgres integration", () => {
           events: [{ eventType: "source.item-recorded", payload: { itemId } }],
         });
       await append("before");
-      const group = mount().projectionGroups[0];
-      const [{ checkpointKey }] = group.subscriptionRunners;
-      await syncProjectionGroup(group);
+      if (caughtUp) await syncProjectionGroup(mount().projectionGroups[0]);
       await append("after");
 
-      // The run has checked its marker by the time it reads the source's events.
-      let crashes = 0;
-      const crashingSource = new Proxy(pools.source, {
-        get(pool, property) {
-          const member: unknown = Reflect.get(pool, property);
-          if (typeof member !== "function") return member;
-          if (property !== "query") return member.bind(pool);
-          return async (...args: unknown[]) => {
-            const result: unknown = await member.apply(pool, args);
-            const [query] = args;
-            const text = typeof query === "string" ? query : (query as { text: string }).text;
-            if (crashes === 0 && text.includes("FROM event_store_events") && text.includes("payload")) {
-              crashes += 1;
-              await pools.target.query("TRUNCATE projected_items, event_projection_recovery_markers");
-            }
-            return result;
-          };
-        },
+      const beforeProjectionWrite = vi.fn(async (itemId: string) => {
+        if (itemId !== "after") return;
+        const crash = createMultiContextTestPools({ target: databaseUrls.target });
+        try {
+          await crash.target.query("TRUNCATE projected_items, event_projection_recovery_markers");
+        } finally {
+          await closeMultiContextTestPools(crash);
+        }
       });
-      const interrupted = createMountedContextTestRuntime([
-        { contextName: "source", module: sourceModule, pool: crashingSource, ports: {} },
-        { contextName: "target", module: createTargetModule(), pool: pools.target, ports: targetPorts },
-      ]).projectionGroups[0].subscriptionRunners[0];
+      targetPorts.beforeProjectionWrite = beforeProjectionWrite;
+      const [interrupted] = mount().projectionGroups[0].subscriptionRunners;
+      const { checkpointKey } = interrupted;
       await expect(interrupted.runOnce()).rejects.toThrow(
         `Subscription '${checkpointKey}' lost its recovery marker during the run.`,
       );
-      expect(crashes).toBe(1);
+      expect(beforeProjectionWrite.mock.calls.map(([itemId]) => itemId)).toEqual(
+        caughtUp ? ["after"] : ["before", "after"],
+      );
+      targetPorts.beforeProjectionWrite = undefined;
       await expect(readCheckpointState(pools.target, checkpointKey)).resolves.toMatchObject({
         checkpoint: "1",
         recoveryMarker: null,

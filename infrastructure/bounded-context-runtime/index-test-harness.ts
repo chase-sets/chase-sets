@@ -595,11 +595,6 @@ export function createMockPool(): MockPool {
         return { rows: [] };
       }
 
-      // The marker lookup inside a checkpoint save: these pools never lose a marker.
-      if (sql.startsWith("SELECT 1") && sql.includes("FROM event_projection_recovery_markers")) {
-        return { rows: [{}] };
-      }
-
       if (sql.includes("DELETE FROM event_projection_recovery_markers")) {
         return { rows: [] };
       }
