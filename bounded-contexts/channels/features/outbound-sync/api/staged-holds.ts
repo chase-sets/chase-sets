@@ -1,6 +1,8 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { stagedHoldReasons } from "../domain/contracts";
-import { mapStagedHold, needsSeller, unconfirmedHold, type StagedHold } from "../domain/staged-hold";
+import { heldRaiseReason } from "../domain/held-raise";
+import { mapStagedHold, needsSeller, raiseHold, unconfirmedHold, type StagedHold } from "../domain/staged-hold";
+import { readRaiseHold } from "../../tcgplayer-orders/read-model/raise-hold";
 import { readUnconfirmedHolds } from "../read-model/unconfirmed-listings";
 
 // Recovery never bypasses a dispatch window or resets an unrelated inventory hold.
@@ -85,11 +87,37 @@ export async function readSellerHolds(
   db: PgQueryable,
   scope: { accountId: string; connectionId?: string },
 ): Promise<readonly (StagedHold & Readonly<{ reason: string }>)[]> {
-  const [staged, unconfirmed] = await Promise.all([readStagedHolds(db, scope), readUnconfirmedHolds(db, scope)]);
-  return [
+  const [staged, unconfirmed, raises] = await Promise.all([
+    readStagedHolds(db, scope),
+    readUnconfirmedHolds(db, scope),
+    readRaiseHolds(db, scope),
+  ]);
+  const holds = [
     ...staged.map((hold) => ({ reason: hold.reason, ...mapStagedHold(hold) })),
     ...unconfirmed.map((hold) => ({ reason: hold.reason, ...unconfirmedHold(hold) })),
   ].sort((a, b) => sellerFirst(a.reason, b.reason) || b.heldListings - a.heldListings);
+  // A raise that waits stops nothing else, so what does stop the seller's listings comes before it.
+  const blocking = holds.filter((hold) => needsSeller(hold.reason)).length;
+  return raises.length ? [...holds.slice(0, blocking), ...raises, ...holds.slice(blocking)] : holds;
+}
+
+/** Quantities waiting to go up. What holds them is read now, so a hold that ended is not shown until the next claim. */
+async function readRaiseHolds(db: PgQueryable, scope: { accountId: string; connectionId?: string }) {
+  const waiting = await db.query<{ connection_id: string; listings: number }>(
+    `SELECT o.connection_id, count(DISTINCT o.listing_id)::int AS listings
+     FROM channel_connections c JOIN channel_outbound_operations o USING (connection_id)
+     WHERE c.account_id=$1 AND c.provider_key='tcgplayer' AND c.status='active'
+       AND ($2::text IS NULL OR c.connection_id=$2)
+       AND o.status='pending' AND o.last_rejection_code=$3
+     GROUP BY o.connection_id ORDER BY o.connection_id`,
+    [scope.accountId, scope.connectionId ?? null, heldRaiseReason],
+  );
+  const holds = [];
+  for (const { connection_id, listings } of waiting.rows) {
+    const hold = await readRaiseHold(db, connection_id);
+    if (hold) holds.push({ reason: hold.reason, ...raiseHold(hold.reason, listings) });
+  }
+  return holds;
 }
 
 function sellerFirst(a: string, b: string): number {

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, vi } from "vitest";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
@@ -8,6 +8,7 @@ import {
 import {
   createPgPool,
   createPostgresEventStore,
+  withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
@@ -30,6 +31,7 @@ import {
 import { healthDigest } from "../../connection-health/domain/identity";
 import type { EnqueueOutboundOperation } from "../../outbound-sync/domain/contracts";
 import { channelListingEventCodec } from "../../listing-composition/domain/codecs";
+import { setSaleAbsorption } from "../../tcgplayer-orders/read-model/absorption";
 import { deriveChannelSelectedOptionKey } from "../../listing-composition/domain/canonical";
 import type { ChannelListingDesiredStateChangedData } from "../../listing-composition/domain/contracts";
 import { buildChannelListingStateProjectionHandlers } from "../../listing-composition/read-model/state-projection";
@@ -471,6 +473,18 @@ export function transportDatabase(
       }
       return result.documentId;
     },
+    /** Quantities may go up: automatic sales are on, and the orders waiting to ship were read. */
+    async allowRaises() {
+      const at = new Date();
+      await withPgTransaction(pools.channels, (tx) => setSaleAbsorption(tx, { ...target, enabled: true }, at));
+      await pools.channels.query(
+        `INSERT INTO channel_order_history_scans
+           (connection_id,account_id,scan_id,status,listing,due_at,last_attempt,new_orders_read)
+         VALUES ($1,$2,$3,'complete',false,$4::timestamptz+interval '1 day',$4,true)
+         ON CONFLICT (connection_id) DO UPDATE SET new_orders_read=true`,
+        [target.connectionId, target.accountId, randomUUID(), at],
+      );
+    },
     /** Links an enqueued listing to its row in an export without a Condition column. */
     async linkTcgplayerRow(listingId: string, externalKey: string) {
       await pools.channels.query(
@@ -482,6 +496,7 @@ export function transportDatabase(
       listingId: string,
       sequence?: number,
       operationKind: "publish" | "update" | "delist" = "publish",
+      quantity?: number,
     ): Promise<EnqueueOutboundOperation> {
       const channelListingId = `channel_${listingId}`;
       const store = createPostgresEventStore({ pool: pools.channels });
@@ -489,6 +504,7 @@ export function transportDatabase(
       const prior = await store.readStream({ streamId });
       const priorVersion = prior.at(-1)?.streamVersion ?? 0;
       sequence ??= priorVersion + 1;
+      quantity ??= sequence;
       await pools.channels.query(
         `INSERT INTO channels_listing_publication_facts
         (listing_id,account_id,inventory_item_id,catalog_item_id,price_amount,price_currency_code,quantity_cap,
@@ -509,7 +525,7 @@ export function transportDatabase(
         (item_id,account_id,catalog_item_id,total_quantity,updated_at,item_stream_version)
         VALUES ($1,$2,$3,$4,now(),1)
         ON CONFLICT (item_id) DO UPDATE SET total_quantity=EXCLUDED.total_quantity`,
-        [`item_${listingId}`, target.accountId, `catalog_${listingId}`, sequence],
+        [`item_${listingId}`, target.accountId, `catalog_${listingId}`, quantity],
       );
       await pools.channels.query(
         `INSERT INTO channels_external_catalog_item_reference_facts
@@ -558,7 +574,7 @@ export function transportDatabase(
                 categoryKey: placeholder,
                 conditionKey: placeholder,
                 price: { amountMinor: 100, currency: "USD" },
-                quantity: sequence,
+                quantity,
                 attributes: [],
               },
             };

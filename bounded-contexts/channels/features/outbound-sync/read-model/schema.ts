@@ -193,11 +193,23 @@ const addStagedHoldAt = `ALTER TABLE channel_outbound_operations
   ADD COLUMN IF NOT EXISTS staged_hold_at timestamptz,
   ADD COLUMN IF NOT EXISTS staged_hold_revision bigint`;
 
+// While quantities may not go up on TCGplayer, a connector is sent a change's price at the quantity TCGplayer shows.
+// `payload` stays the change wanted; `sent_*` is what this claim generation was sent instead. `shown_*` is what an
+// extension read there when its run was refused for a raise.
+const addSentPayload = `ALTER TABLE channel_outbound_operations
+  ADD COLUMN IF NOT EXISTS sent_payload jsonb,
+  ADD COLUMN IF NOT EXISTS sent_payload_digest text,
+  ADD COLUMN IF NOT EXISTS sent_claim_generation bigint,
+  ADD COLUMN IF NOT EXISTS shown_quantity integer,
+  ADD COLUMN IF NOT EXISTS shown_price_amount_minor bigint,
+  ADD COLUMN IF NOT EXISTS shown_at timestamptz`;
+
 export const outboundSyncSchemaSql = `
 ${createOutboundOperationsTable};
 ${addOperationOriginColumn};
 ${addStagedHoldCount};
 ${addStagedHoldAt};
+${addSentPayload};
 ${createReservationSettlementsTable};
 ${createProviderRateStateTable};
 ${createOutboundLanesTable};
@@ -312,5 +324,10 @@ export const outboundSyncSchemaMigrations: readonly BcSchemaMigration[] = [
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${blockedLaneIndexDefinition}`,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${unconfirmedOperationIndexDefinition}`,
     ],
+  },
+  {
+    migrationId: "20261231_channels_outbound_sent_payload",
+    description: "Keep what a connector was sent while a listing's higher quantity waits, and what TCGplayer showed.",
+    statements: ["SET LOCAL lock_timeout = '5s'", addSentPayload],
   },
 ];

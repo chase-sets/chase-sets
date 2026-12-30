@@ -31,6 +31,7 @@ type Scan = {
   new_orders_due_at: Date | null;
   new_orders_offset: number;
   new_orders_requested: boolean;
+  new_orders_read: boolean;
   asks_shipping: boolean;
 };
 const leaseMs = 90_000;
@@ -79,7 +80,8 @@ export async function claimHistory(
       await db.query(
         `INSERT INTO channel_order_history_scans (connection_id,account_id,scan_id,status,due_at,last_attempt)
        VALUES ($1,$2,$3,'permission',$4,$4)
-       ON CONFLICT(connection_id) DO UPDATE SET status='permission',lease=NULL,due_at=$4,rescan_at=$4,last_attempt=$4`,
+       ON CONFLICT(connection_id) DO UPDATE SET status='permission',lease=NULL,due_at=$4,rescan_at=$4,last_attempt=$4,
+         new_orders_read=false`,
         [connectionId, accountId, randomUUID(), now],
       );
     return null;
@@ -129,6 +131,7 @@ export async function claimHistory(
      ON CONFLICT(connection_id) DO UPDATE SET lease=$4,pairing_id=$5,due_at=$6,last_attempt=$7,
        status=CASE WHEN $12 THEN channel_order_history_scans.status ELSE 'importing' END,scan_id=$3,
        requested_order=$8,page_offset=$9,listing=$10,new_orders_requested=$13,asks_shipping=$15,
+       new_orders_read=channel_order_history_scans.new_orders_read AND NOT $13,
        new_orders_due_at=CASE WHEN $13 THEN $14 ELSE channel_order_history_scans.new_orders_due_at END,
        total=CASE WHEN $10 THEN NULL ELSE channel_order_history_scans.total END,
        checked=CASE WHEN $10 THEN 0 ELSE channel_order_history_scans.checked END,
@@ -246,6 +249,9 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
   const key = [connectionId, scan.scan_id];
   const followedKey = [...key, accountId, new Date(now.getTime() - followedForMs)];
   let advanced = false;
+  // A list lasts until the next one is asked for. Nobody signed in, or someone else, ends it early.
+  let newOrdersRead =
+    scan.new_orders_read && ["page", "detail", "missing", "unreadable", "unavailable"].includes(result.kind);
   // TCGplayer answered the paired browser: the seller's last order read. Another signed-in seller
   // was refused above and is never a read of this seller's orders.
   const read = historyReadAnswered(result);
@@ -273,6 +279,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     const more = size > 0 && newOrdersOffset + size < result.total;
     newOrdersOffset = more ? nextOffset(newOrdersOffset, size) : 0;
     if (more) newOrdersDueAt = now;
+    newOrdersRead = !more;
   } else if (result.kind === "page") {
     advanced = true;
     pageFailures = 0;
@@ -393,7 +400,8 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
     `UPDATE channel_order_history_scans SET lease=NULL,status=$2,due_at=$3,requested_order=NULL,total=$4,
      checked=$5,page_offset=$6,last_attempt=$7,listing=$8,page_failures=$9,page_gap=$10,last_list_total=$11,
      last_read_at=CASE WHEN $12 THEN $7 ELSE last_read_at END,
-     rescan_at=$13,new_orders_due_at=$14,new_orders_offset=$15,new_orders_requested=false WHERE connection_id=$1`,
+     rescan_at=$13,new_orders_due_at=$14,new_orders_offset=$15,new_orders_requested=false,
+     new_orders_read=$16 WHERE connection_id=$1`,
     [
       connectionId,
       status,
@@ -410,6 +418,7 @@ export async function settleHistory(db: PgQueryable, scope: Scope, lease: string
       rescanAt,
       newOrdersDueAt,
       newOrdersOffset,
+      newOrdersRead,
     ],
   );
 }

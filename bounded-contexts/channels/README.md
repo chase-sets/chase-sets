@@ -69,8 +69,20 @@ connector that does not say `newOrders` keeps listing every order. While automat
 sales are on, a due list, the orders on it and the sales they record come before the
 next listing publish or update, because an upload adds to what TCGplayer shows and
 would put a copy sold there back on sale. Delists never wait. An order read that
-TCGplayer refuses waits five minutes and changes go on meanwhile, and a sale still
-unrecorded after ten minutes holds nothing. TCGplayer lists
+TCGplayer refuses waits five minutes and a sale still unrecorded after ten minutes
+stops waiting, so lower quantities and price changes go on.
+
+A higher quantity waits longer than that. An automatic upload raises what TCGplayer
+shows only while automatic sales are on, the orders waiting to ship were read, and
+every sale found was recorded. A sale that is not recorded holds the listings of its
+own SKUs, or every listing when one of its lines names no SKU. Until then a listing
+whose price changed too is sent its new price at the quantity TCGplayer shows, and
+its raise waits. No time limit ends this: the raise goes out at a later claim, once
+nothing holds it. The seller reads why on the sync page. A file the seller uploads
+themselves is not checked. The rules are in
+`tcgplayer-orders/read-model/raise-hold.ts` and `outbound-sync/api/held-raises.ts`.
+
+TCGplayer lists
 three months of orders. One that sold here, left that list and was not cancelled,
 delivered or completed is read by its number once a day, at most 25 in a pass,
 until 120 days after its sale. While automatic

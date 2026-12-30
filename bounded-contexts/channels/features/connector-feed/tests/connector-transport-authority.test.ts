@@ -238,6 +238,7 @@ describe("connector authority and producer boundary", () => {
     const row = {
       operation_kind: "publish",
       operation_id: "listing",
+      payload: { kind: "delist" },
       enqueued_at: enqueuedAt,
       source_occurred_at: enqueuedAt,
     };

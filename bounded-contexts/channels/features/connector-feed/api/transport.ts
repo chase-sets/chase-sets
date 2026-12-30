@@ -2,7 +2,9 @@ import { signInReleaseBefore, type SellerSignInObservation } from "../domain/sel
 import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
 import type { ResolvedPolicy } from "@chase-sets/platform-policy/resolver";
 import type { ChannelProviderRegistry } from "../../publication-port/domain/contracts";
+import { refuseHeldRaises } from "../../outbound-sync/api/held-raises";
 import { readStagedHolds, retryAfterConnectorRecovery } from "../../outbound-sync/api/staged-holds";
+import { decodeConnectorReadbackRunBinding } from "../../tcgplayer-csv/domain/connector-readback-run";
 import {
   connectorJournalMemberLimit,
   OutboundSyncError,
@@ -518,7 +520,7 @@ export function createConnectorTransport(
         // a new scope would strand every existing pairing. Issue: https://github.com/chase-sets/chase-sets/issues/12623
         const stagedRuns = deps.stagedRuns;
         if (!stagedRuns) throw new OutboundSyncError("run-settlement-unavailable");
-        await deps.authority.withAuthority(
+        const refused = await deps.authority.withAuthority(
           { ...input, operation: "report" },
           async (authority, db) => {
             if (!authority.pairingId) throw new ConnectorPairingError("invalid-credential");
@@ -529,6 +531,14 @@ export function createConnectorTransport(
             if (!bound || bound.seller !== value.seller) throw new OutboundSyncError("invalid-input");
             const context = await readConnectorPairingContext(db, authority.connectionId, authority.pairingId);
             try {
+              const held = await refuseHeldRaises(db, {
+                connectionId: authority.connectionId,
+                reservationId: value.reservationId,
+                pairingId: authority.pairingId,
+                members: decodeConnectorReadbackRunBinding(value.stagedRun).members,
+                at: now().toISOString(),
+              });
+              if (held) return true;
               await stagedRuns.bindConnectorReadbackRun(
                 db,
                 {
@@ -540,6 +550,7 @@ export function createConnectorTransport(
                 },
                 context,
               );
+              return false;
             } catch (error) {
               if (!(error instanceof ChannelSyncRunError)) throw error;
               throw new OutboundSyncError(error.code === "invalid-input" ? "invalid-input" : "stale-fence");
@@ -547,6 +558,8 @@ export function createConnectorTransport(
           },
           identify,
         );
+        // What TCGplayer showed commits first. The extension writes nothing and hands the changes back.
+        if (refused) throw new OutboundSyncError("invalid-input");
         return;
       }
       assertConnectorReport(value);
