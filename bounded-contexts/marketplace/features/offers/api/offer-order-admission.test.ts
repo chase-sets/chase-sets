@@ -4,7 +4,8 @@ import type { ResolvedActor } from "@chase-sets/auth-context";
 import { createMcpRoutes } from "@chase-sets/platform-runtime/mcp";
 import { marketplaceService } from "@chase-sets/platform-runtime/mcp-contracts/catalog/marketplace";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
-import { hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
+import { createMarketplaceAttempt, hashMarketplaceRequest } from "../../mutation-recovery/api/attempt";
+import { offerAcceptanceResultSchema } from "./attempt-result";
 import { marketplaceOfferCanonicalRequest } from "../../mutation-recovery/domain/contracts";
 import { managedFixture } from "../tests/managed-fixture";
 import { context, seedOffer } from "../../offer-policy/tests/fixtures";
@@ -126,6 +127,26 @@ describe("a place among the seller's open orders before an Offer is accepted", (
     expect(f.port.admit).not.toHaveBeenCalled();
     // Nothing was recorded either, so the corrected request goes through under the same key.
     await expect(f.accept()).resolves.toMatchObject({ offerId: f.params.offerId });
+  });
+
+  it("answers a repeated acceptance from its record, whatever name an earlier release took", async () => {
+    const batch = { acceptanceBatchId: " batch_one ", acceptanceBatchSize: 2 };
+    const accepted = structuredClone(await (await fixture()).accept());
+    const f = await fixture();
+    const { sourceActionKey, ...request } = { ...f.params, ...batch };
+    await createMarketplaceAttempt(
+      f.store,
+      {
+        attemptId: sourceActionKey,
+        request,
+        mutationKind: "offer.accept",
+        accountId: f.params.sellerAccountId,
+        target: { kind: "offer", id: f.params.offerId },
+      },
+      offerAcceptanceResultSchema,
+    ).commit([], accepted, { id: accepted.offerId, version: accepted.version }, f.actor);
+    await expect(f.accept(batch)).resolves.toEqual(accepted);
+    expect(f.port.admit).not.toHaveBeenCalled();
   });
 
   it("accepts the longest name and the largest size a batch can have", async () => {

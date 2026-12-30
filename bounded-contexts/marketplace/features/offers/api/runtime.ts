@@ -887,7 +887,6 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
       if (context.audit.forAccountId !== params.sellerAccountId)
         throw new MarketplaceOfferDomainError("Offer actor account mismatch.");
       assertOfferRequestIds({ "offer ID": params.offerId, "listing ID": params.listingId });
-      assertAcceptanceBatch(params.acceptanceBatchId, params.acceptanceBatchSize);
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
         {
@@ -912,6 +911,8 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
           acceptedListingId: current.state.acceptedListingId,
         });
       }
+      // Earlier releases took names this refuses, so a repeated acceptance gets its stored result above.
+      assertAcceptanceBatch(params.acceptanceBatchId, params.acceptanceBatchSize);
 
       if (current.state.status !== "submitted") {
         throw new MarketplaceOfferAcceptanceReadinessError("offer_not_open", { status: current.state.status });
