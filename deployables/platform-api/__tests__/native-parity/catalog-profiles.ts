@@ -1,4 +1,4 @@
-import { seedCatalogProviderIntegrationProfileVersions } from "@chase-sets/catalog/test-support";
+import { seedCatalogProviderIntegrationProfileVersions } from "@chase-sets/catalog/server";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { insert } from "./callers";
 import { words } from "./catalog-fixtures";
@@ -458,12 +458,9 @@ export async function atTheSameTime(bench: Bench) {
     [200],
     several.map((named) => ask("rollback", named, confirmed(named, "rollback"))),
   );
-  const { rows } = await databases
-    .on("native", "catalog")
-    .query<{ version: string }>(
-      `SELECT profile_version AS version FROM ${table} WHERE provider_key = $1 AND ingestion_unit_key = $2 AND active`,
-      [card.provider, card.unit],
-    );
+  const inUse = `SELECT profile_version AS version FROM ${table}
+    WHERE provider_key = $1 AND ingestion_unit_key = $2 AND active`;
+  const { rows } = await databases.on("native", "catalog").query(inUse, [card.provider, card.unit]);
   compare.note("active after changes at once", rows.length === 1 ? null : JSON.stringify(rows));
   for (const named of several) await does("rollback", 200, named);
   await does("rollback", 200, [card.provider, card.version, query]);
