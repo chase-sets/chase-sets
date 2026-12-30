@@ -873,7 +873,7 @@ describe("Discovery category host configuration", () => {
       };
     };
     const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
-    expect(names).toContain("csat-outcome");
+    expect(names).toContain("market-trades");
     for (const name of names) {
       const members = multiSourceMembers(name);
       const handlerKind = sharedGroupReacts(name) ? ("reaction" as const) : ("projection" as const);
