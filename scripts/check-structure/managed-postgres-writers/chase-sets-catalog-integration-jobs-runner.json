@@ -16,7 +16,7 @@
     "src/mapping/tests.rs": "c93163b72d5afa82b83647d64029cb486f24c1b35fb3cf25d758ebde9ed55a81",
     "src/normalize.rs": "0d415d545b3ee232e67912ca9ee6493d8dd0d21fa6c37a532e2f8422104df81e",
     "src/normalize/tests.rs": "db5a34adfcc42633c28906201fec27b553ba1169624b0ec776c5a65d28561dd7",
-    "src/postgres.rs": "87c5ca3a2eb8c72c6b429d6cece6cf6d42c483a7c8a141ca304d42e5c102cdfb",
+    "src/postgres.rs": "5527e4e467fe509062f68e940639f7997101ccac2fd30cea374f72f592d0b03e",
     "src/postgres/candidates.rs": "009d600c51bb6564b76ce4cc6abc7838faae0c327da5880766f2e6211d54706d",
     "src/postgres/cards.rs": "d88db7ce74538197eee07ddaa4a29f3dfe03ccd8fb26879cbdc725d8df9034a6",
     "src/postgres/reapply.rs": "e50e8c7f2fba953da48f27857baaad1729eb9196853207f1bea34d4f931f446c",

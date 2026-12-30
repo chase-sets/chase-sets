@@ -245,7 +245,7 @@ impl Lane for Imports {
 
     /// `processIntegrationImportJobTurn`, and what its caller makes of its end.
     async fn run(&self, claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
-        let words = match self.turn(claim).await {
+        let words = match Box::pin(self.turn(claim)).await {
             Err(Halt::Fail(words)) => words,
             Err(Halt::Error(Error::Handler | Error::State)) => Self::FAILED.to_owned(),
             ended => return ended,
