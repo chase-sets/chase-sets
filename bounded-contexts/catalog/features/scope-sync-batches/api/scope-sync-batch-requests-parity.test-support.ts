@@ -1,4 +1,4 @@
-import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PgPoolClient, PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
 import { all } from "../../source-observations/api/bulk-review-jobs-native-runner-parity.test-support";
 import {
@@ -334,11 +334,15 @@ export async function requestsOf({
   await batch("turns", [{ of: line("scope_magic"), providers: tcgplayer }]);
   await copy();
   await start().receipt();
-  await withPgTransaction(raw, async (other) => {
-    await other.query("SELECT pg_advisory_xact_lock(84518452)");
+  const other: PgPoolClient = await raw.connect();
+  try {
+    await other.query("SELECT pg_advisory_lock(84518452)");
     note("s-left-to-them", await start().receipt());
     await requests("s-left-to-them");
-  });
+    await other.query("SELECT pg_advisory_unlock(84518452)");
+  } finally {
+    other.release();
+  }
   note("s-opened", await start().receipt());
   await requests("s-opened");
   await gone();
