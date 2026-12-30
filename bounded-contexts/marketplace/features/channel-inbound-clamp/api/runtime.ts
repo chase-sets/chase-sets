@@ -33,7 +33,7 @@ const STREAM_READ_BATCH_SIZE = 25;
 /** The clamp writes only through keyed Listing commands and decides only from complete Listing streams. */
 export type MarketplaceChannelInboundClampListings = Pick<
   MarketplaceListingServices,
-  "pauseListing" | "publishListing" | "readAuthoritativeListing"
+  "pauseListing" | "publishListing" | "readAuthoritativeListing" | "readInboundDarkPause" | "endInboundDarkPause"
 >;
 
 /**
@@ -80,6 +80,7 @@ async function engage(
   context: EventStoreContext,
 ): Promise<MarketplaceChannelInboundClampResult> {
   validateInput(input);
+  await followHeldPauses(pool, listings, input);
   const { candidates, unreadableListingIds, offSaleVersions } = await readCandidates(pool, listings, input);
   let clampedListingCount = 0;
   const recoveryListingIds = new Set<string>(unreadableListingIds);
@@ -139,6 +140,8 @@ async function engage(
     }
   }
 
+  // An Order may have taken units from a Listing since it was paused.
+  await followHeldPauses(pool, listings, input);
   const recoveryListingCount = Math.max(
     recoveryListingIds.size,
     await countUnownedListings(pool, listings, input, offSaleVersions),
@@ -166,8 +169,7 @@ async function pausePending(
 ): Promise<boolean> {
   let conflicted = false;
   const watched: MarketplaceChannelInboundClampListings = {
-    publishListing: listings.publishListing,
-    readAuthoritativeListing: listings.readAuthoritativeListing,
+    ...listings,
     pauseListing: async (...pauseParams) => {
       try {
         return await listings.pauseListing(...pauseParams);
@@ -254,7 +256,10 @@ function definiteRefusal(error: unknown): boolean {
   );
 }
 
-/** Ownership is confirmed only by the complete stream; an unreadable stream is not a foreign transition. */
+/**
+ * Ownership is confirmed only by the complete stream; an unreadable stream is not a foreign transition. Orders move
+ * a paused Listing's version, so the pause made at `version` may stand at a later one.
+ */
 async function heldByClamp(
   listings: MarketplaceChannelInboundClampListings,
   accountId: string,
@@ -263,17 +268,98 @@ async function heldByClamp(
 ): Promise<"held" | "unsafe" | "unknown"> {
   if (version === null) return "unsafe";
   try {
-    const listing = await listings.readAuthoritativeListing({ accountId, listingId });
-    return listing.kind === "present" &&
-      listing.version === version &&
-      listing.state.accountId === accountId &&
-      listing.state.status === "paused" &&
-      listing.state.pauseReason === "channel-inbound-dark"
-      ? "held"
-      : "unsafe";
+    const pause = await listings.readInboundDarkPause({ accountId, listingId });
+    return standsFrom(pause, version) ? "held" : "unsafe";
   } catch (error) {
     return definiteRefusal(error) ? "unsafe" : "unknown";
   }
+}
+
+type InboundDarkPause = Awaited<ReturnType<MarketplaceChannelInboundClampListings["readInboundDarkPause"]>>;
+
+function standsFrom(pause: InboundDarkPause, version: number): boolean {
+  return pause !== null && pause.since !== null && pause.since <= version && version <= pause.version;
+}
+
+function standsLater(pause: InboundDarkPause, version: number): boolean {
+  return pause !== null && pause.version > version && (pause.soldOut || standsFrom(pause, version));
+}
+
+/** Null when the stream can't be read: the Listing is then settled at the version the run recorded. */
+async function readPause(listings: MarketplaceChannelInboundClampListings, accountId: string, listingId: string) {
+  try {
+    return await listings.readInboundDarkPause({ accountId, listingId });
+  } catch {
+    return null;
+  }
+}
+
+/** Every run that holds the pause holds it at the Listing's version, which Orders move while it is paused. */
+async function followPause(pool: PgQueryable, accountId: string, listingId: string, pause: InboundDarkPause) {
+  if (pause === null || pause.since === null) return;
+  await pool.query(
+    `UPDATE marketplace_channel_inbound_clamps
+        SET paused_stream_version=$4, updated_at=now()
+      WHERE account_id=$1 AND listing_id=$2 AND state='engaged'
+        AND paused_stream_version>=$3 AND paused_stream_version<$4`,
+    [accountId, listingId, pause.since, pause.version],
+  );
+}
+
+/** The same for each held Listing of the requested items that moved. */
+async function followHeldPauses(
+  pool: PgQueryable,
+  listings: MarketplaceChannelInboundClampListings,
+  input: MarketplaceChannelInboundClampInput,
+) {
+  const moved = await pool.query<{ listing_id: string }>(
+    `SELECT DISTINCT clamp.listing_id
+       FROM marketplace_channel_inbound_clamps AS clamp
+       JOIN event_store_streams AS stream ON stream.stream_id='marketplace.listing-' || clamp.listing_id
+      WHERE clamp.account_id=$1 AND clamp.state='engaged' AND clamp.paused_stream_version<stream.current_version
+        AND clamp.inventory_item_id IN (
+          SELECT payload->>'inventoryItemId' FROM event_store_events
+           WHERE event_type='marketplace.listing.created' AND payload->>'accountId'=$1 AND stream_id = ANY($2::text[])
+        )
+      ORDER BY clamp.listing_id`,
+    [input.accountId, input.listingIds.map((listingId) => `${LISTING_STREAM_PREFIX}${listingId}`)],
+  );
+  for (const { listing_id } of moved.rows)
+    await followPause(pool, input.accountId, listing_id, await readPause(listings, input.accountId, listing_id));
+}
+
+/**
+ * A sold-out Listing has nothing to put back on sale, so the run lets it go. The last run also ends the pause, and
+ * the Listing goes on sale when it has units again unless something else keeps it off.
+ */
+async function releaseSoldOut(
+  pool: PgQueryable,
+  listings: MarketplaceChannelInboundClampListings,
+  input: MarketplaceChannelInboundClampInput,
+  listingId: string,
+  pause: NonNullable<InboundDarkPause>,
+  context: EventStoreContext,
+): Promise<Readonly<{ released: number; retained: number }>> {
+  let retained = false;
+  if (pause.since !== null) {
+    const others = await pool.query(
+      `SELECT 1 FROM marketplace_channel_inbound_clamps
+        WHERE account_id=$1 AND listing_id=$2 AND state IN ('pending','engaged')
+          AND NOT (connection_id=$3 AND run_id=$4)
+        LIMIT 1`,
+      [input.accountId, listingId, input.connectionId, input.runId],
+    );
+    retained = others.rows.length > 0;
+    if (!retained) await listings.endInboundDarkPause({ listingId, expectedVersion: pause.version }, context);
+  }
+  const result = await pool.query(
+    `UPDATE marketplace_channel_inbound_clamps
+        SET state='released', paused_stream_version=NULL, updated_at=now()
+      WHERE account_id=$1 AND connection_id=$2 AND run_id=$3 AND listing_id=$4 AND state IN ('pending','engaged')`,
+    [input.accountId, input.connectionId, input.runId, listingId],
+  );
+  const released = result.rowCount ?? 0;
+  return { released, retained: retained ? released : 0 };
 }
 
 async function recover(
@@ -300,7 +386,19 @@ async function recover(
   let recoveryListingCount = 0;
 
   for (const row of rows.rows) {
-    const pausedVersion =
+    const pause = await readPause(listings, input.accountId, row.listing_id);
+    if (pause?.soldOut) {
+      try {
+        const { released, retained } = await releaseSoldOut(pool, listings, input, row.listing_id, pause, context);
+        releasedListingCount += released;
+        retainedListingCount += retained;
+      } catch {
+        // The Listing moved, or the answer was lost. The run still holds it and tries again.
+        recoveryListingCount += 1;
+      }
+      continue;
+    }
+    const recordedVersion =
       row.paused_stream_version === null
         ? await settlePending(
             pool,
@@ -311,10 +409,12 @@ async function recover(
             context,
           )
         : toPositiveInteger(row.paused_stream_version);
-    if (typeof pausedVersion === "string") {
-      if (pausedVersion === "unknown") recoveryListingCount += 1;
+    if (typeof recordedVersion === "string") {
+      if (recordedVersion === "unknown") recoveryListingCount += 1;
       continue;
     }
+    await followPause(pool, input.accountId, row.listing_id, pause);
+    const pausedVersion = pause !== null && standsFrom(pause, recordedVersion) ? pause.version : recordedVersion;
     const otherOwners = await pool.query(
       `SELECT 1
          FROM marketplace_channel_inbound_clamps AS owner
@@ -352,7 +452,12 @@ async function recover(
       );
       releasedListingCount += await releaseOwnership(pool, input, row.listing_id, pausedVersion);
     } catch (error) {
-      if (definiteRefusal(error)) await markRecovery(pool, input, row.listing_id, pausedVersion);
+      // An Order that took units meanwhile leaves the pause standing, so the run keeps it and tries again.
+      if (
+        definiteRefusal(error) &&
+        !standsLater(await readPause(listings, input.accountId, row.listing_id), pausedVersion)
+      )
+        await markRecovery(pool, input, row.listing_id, pausedVersion);
       recoveryListingCount += 1;
     }
   }
