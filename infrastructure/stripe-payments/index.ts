@@ -872,7 +872,7 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
-      throw new PaymentCreateUnqualifiedBadRequest(message, category);
+      throw new PaymentCreateUnqualifiedBadRequest(message, category, isInvalidRequest(body));
     throw new ProviderAdapterError(category, message, response.status, false, code);
   }
 
@@ -1970,8 +1970,8 @@ export function createStripePaymentProcessorGateway(
           throw new DeferredPaymentNotSent("New card confirmation is unavailable.");
         }
         if (!input.creationDispatch) throw new ProviderWriteRefused("invalid-identity");
-        // Dynamic methods are required. Keep Checkout's existing card/Link eligibility even if the
-        // Stripe account enables unrelated methods for another integration.
+        // Checkout takes a card or Link, whatever else the Stripe account has turned on. Stripe wants
+        // the same choice of methods here as the form had, and a form says so in its token's metadata.
         // The claim is taken after this read. Payments ends a payment whose claim was never taken, so
         // the buyer can pay again if the second read fails too.
         const tokenPath = `/v1/confirmation_tokens/${encodeURIComponent(input.confirmationTokenId)}`;
@@ -2011,6 +2011,7 @@ export function createStripePaymentProcessorGateway(
                     "metadata[saved_payment_consent_text]": input.savePaymentMethod.consentText,
                   }
                 : {}),
+              ...(token.metadata?.[FORM_METHODS_KEY] === "card" ? { "allowed_payment_method_types[0]": "card" } : {}),
             }),
           },
           {
@@ -3014,10 +3015,31 @@ function bankDepositAction(
   };
 }
 
+/**
+ * Checkout's card form writes `card` under this key of its confirmation token when it was drawn with
+ * `allowedPaymentMethodTypes: ["card"]`. A form without it offered every method. Stripe refuses a
+ * payment whose list differs from the form's. The buyer can change the value, and then only their
+ * own payment is refused.
+ */
+const FORM_METHODS_KEY = "allowed_payment_method_types";
+
 type ConfirmationTokenResponse = Readonly<{
+  metadata?: Readonly<Record<string, string>> | null;
   payment_method_preview?: { type?: string };
   setup_future_usage?: string | null;
 }>;
+
+/** Stripe did not accept the request itself. An idempotency error has another type: it speaks of an earlier request. */
+function isInvalidRequest(body: unknown): boolean {
+  const error = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "invalid_request_error" &&
+    !("payment_intent" in error && error.payment_intent)
+  );
+}
 
 /** Asks once more after a lost answer or a server error. Only for reads: they change nothing at Stripe. */
 async function readTwice<T>(read: () => Promise<T>): Promise<T> {

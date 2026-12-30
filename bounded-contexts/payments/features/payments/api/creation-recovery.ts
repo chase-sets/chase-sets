@@ -349,10 +349,13 @@ export function createPaymentCreationRecovery(
    * `local-preflight`: nothing was sent. A new card is sent only after its claim is marked dispatched, under this same
    * lock and by the owner of the claim. An unmarked claim held here was therefore never sent, and rejecting the Payment
    * keeps a late request from marking it.
+   *
+   * `invalid-request`: a new card was sent, once, and the provider refused that request as invalid without making a
+   * payment. Other branches can be sent again, so there the same answer says nothing about an earlier request.
    */
   async function reject(
     work: CreationWork,
-    proof: "provider-rejection" | "local-preflight",
+    proof: "provider-rejection" | "local-preflight" | "invalid-request",
     context: EventStoreContext,
     providerReference?: string,
   ) {
@@ -362,8 +365,10 @@ export function createPaymentCreationRecovery(
       if (
         proof === "local-preflight"
           ? branch !== "buyer-inline" || claim.inline_dispatched_at !== null
-          : (branch !== "saved" && branch !== "checkout-session") ||
-            (state.processorPaymentReference && state.processorPaymentReference !== providerReference)
+          : proof === "invalid-request"
+            ? branch !== "buyer-inline" || claim.inline_dispatched_at === null || state.processorPaymentReference
+            : (branch !== "saved" && branch !== "checkout-session") ||
+              (state.processorPaymentReference && state.processorPaymentReference !== providerReference)
       )
         return false;
       const rejectedAt = new Date().toISOString();
@@ -371,7 +376,7 @@ export function createPaymentCreationRecovery(
         streamId: stream(work.paymentId),
         command: {
           type: "RejectPaymentProviderCreation",
-          proof,
+          proof: proof === "local-preflight" ? proof : "provider-rejection",
           rejectedAt,
           processorPaymentReference: providerReference ?? null,
         },
@@ -456,8 +461,10 @@ export function createPaymentCreationRecovery(
       const rejected =
         error instanceof PaymentCreateRejected
           ? await reject(work, "provider-rejection", context, error.rejection.paymentIntentId)
-          : (creation.branch === "buyer-inline" || error instanceof DeferredPaymentNotSent) &&
-            (await reject(work, "local-preflight", context));
+          : error instanceof PaymentCreateUnqualifiedBadRequest && error.requestInvalid
+            ? await reject(work, "invalid-request", context)
+            : (creation.branch === "buyer-inline" || error instanceof DeferredPaymentNotSent) &&
+              (await reject(work, "local-preflight", context));
       if (rejected) {
         await settleWallet(work, context);
         return { kind: "rejected" };

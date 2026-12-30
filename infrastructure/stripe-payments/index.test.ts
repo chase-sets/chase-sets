@@ -2159,6 +2159,35 @@ describe("Stripe payment processor gateway", () => {
     evidenceWindow: null,
   } as const;
 
+  it.each([
+    { form: "a form that offered only cards", metadata: { allowed_payment_method_types: "card" }, allowed: "card" },
+    { form: "a form from before", metadata: {}, allowed: null },
+    { form: "a token without metadata", metadata: null, allowed: null },
+    { form: "a list it does not know", metadata: { allowed_payment_method_types: "card,klarna" }, allowed: null },
+  ])("asks for the methods the buyer's card form had: $form", async ({ metadata, allowed }) => {
+    const sent: URLSearchParams[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        if (url.includes("/confirmation_tokens/"))
+          return stripeResponse({ payment_method_preview: { type: "card" }, metadata });
+        sent.push(new URLSearchParams(String(init.body)));
+        return stripeResponse({
+          id: "pi_synthetic_inline",
+          status: "processing",
+          metadata: { payment_id: inlineCreation.paymentId },
+        });
+      }),
+    );
+    await stripeGateway().createPaymentSession({
+      ...inlineCreation,
+      creationDispatch: { claim: async () => Infinity },
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.getAll("allowed_payment_method_types[0]")).toEqual(allowed ? [allowed] : []);
+    expect([...sent[0]!.keys()].filter((key) => key.includes("payment_method_types"))).toHaveLength(allowed ? 1 : 0);
+  });
+
   it.each(["deadline equality", "window opened", "window unavailable"])(
     "refuses inline transport after an acknowledged grant on %s",
     async (failure) => {

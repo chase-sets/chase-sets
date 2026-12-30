@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -15,6 +15,7 @@ import {
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { getMutationResultCommandReceipt } from "@chase-sets/http/responses";
+import { parseStrictTypedUlid } from "@chase-sets/primitives/typed-ids";
 import { module as marketplaceModule } from "../../../index";
 import { createReviewRuntime } from "./runtime";
 import { createMarketplaceMutationLookup } from "../../mutation-recovery/api/lookup";
@@ -198,5 +199,118 @@ dbDescribe("Review and Response first outcomes on PostgreSQL", () => {
     const events = await store.readAll();
     expect(events.filter((event) => event.eventType === "marketplace.review.reply-submitted")).toHaveLength(1);
     expect(events.filter((event) => event.eventType === "marketplace.mutation-attempt.completed")).toHaveLength(2);
+  });
+
+  const withAttempt = (attemptId: string, change: object = {}) => ({ ...submission, attemptId, ...change });
+  const submittedReviews = async () =>
+    (await store.readAll()).filter((event) => event.eventType === "marketplace.review.submitted");
+  const refusal = {
+    name: "ReputationDomainError",
+    message: "An active review already exists for this order and direction.",
+  };
+
+  it("stores one Review when two different attempts for one order and direction arrive together", async () => {
+    const reviews = runtime();
+    const results = await Promise.allSettled([
+      reviews.submitReview(withAttempt("review_submit_identity_0002"), buyer),
+      reviews.submitReview(withAttempt("review_submit_identity_0003", { rating: 1 }), buyer),
+    ]);
+    expect(await submittedReviews()).toHaveLength(1);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: refusal });
+    // The page of Reviews has not caught up, and the next attempt is refused all the same.
+    await expect(reviews.submitReview(withAttempt("review_submit_identity_0004"), buyer)).rejects.toMatchObject(
+      refusal,
+    );
+    expect(await submittedReviews()).toHaveLength(1);
+  });
+
+  it("takes a new Review after the last one was withdrawn, and one from each side of an order", async () => {
+    await pools.marketplace.query(`INSERT INTO marketplace_review_eligibility_pages
+      (order_id, author_account_id, subject_account_id, author_role, eligible_at, effective_deadline_at,
+       submission_state, reminder_armed_at, updated_at)
+      VALUES ('ord_one','acc_seller','acc_buyer','seller',now(),now()+interval '60 days','allowed',now(),now())`);
+    const reviews = runtime();
+    const ids = [];
+    for (const attempt of [1, 2, 3]) {
+      const { reviewId } = await reviews.submitReview(withAttempt(`review_submit_identity_010${attempt}`), buyer);
+      ids.push(reviewId);
+      await reviews.commandHandler({
+        streamId: `marketplace.review-${reviewId}`,
+        command: { type: "WithdrawReview", withdrawnAt: new Date().toISOString() },
+        context: buyer,
+      });
+    }
+    const other = await reviews.submitReview(
+      withAttempt("review_submit_identity_0104", { authorAccountId: "acc_seller", subjectAccountId: "acc_buyer" }),
+      seller,
+    );
+    expect(new Set([...ids, other.reviewId]).size).toBe(4);
+    for (const id of [...ids, other.reviewId]) expect(() => parseStrictTypedUlid(id, "rev")).not.toThrow();
+    // A repeated attempt still answers its own first receipt.
+    await expect(reviews.submitReview(withAttempt("review_submit_identity_0101"), buyer)).resolves.toMatchObject({
+      reviewId: ids[0],
+    });
+  });
+
+  it("repeats an attempt whose ids arrived with spaces around them", async () => {
+    const spaced = { ...submission, orderId: " ord_one ", subjectAccountId: "acc_seller\n" };
+    const first = await runtime().submitReview(spaced, buyer);
+    expect((await submittedReviews())[0]!.payload).toMatchObject({
+      orderId: "ord_one",
+      subjectAccountId: "acc_seller",
+    });
+    await expect(runtime().submitReview(spaced, buyer)).resolves.toEqual(first);
+    await expect(runtime().submitReview(submission, buyer)).resolves.toEqual(first);
+    expect(await store.readAll()).toHaveLength(2);
+  });
+
+  it("repeats an attempt recorded with the spaces it was sent with", async () => {
+    const spaced = { ...submission, orderId: " ord_one " };
+    const asSentHash = hashMarketplaceRequest(marketplaceCanonicalRequest("review.submit", spaced));
+    const earlier: EventStore = {
+      ...store,
+      appendToStreams: (inputs) =>
+        store.appendToStreams!(
+          inputs.map((input) => ({
+            ...input,
+            events: input.events.map((event) => {
+              const payload = event.payload as { recovery?: object };
+              return payload.recovery
+                ? {
+                    ...event,
+                    payload: { ...payload, recovery: { ...payload.recovery, canonicalRequestHash: asSentHash } },
+                  }
+                : event;
+            }),
+          })),
+        ),
+    };
+    const first = await runtime(earlier).submitReview(spaced, buyer);
+    await expect(runtime().submitReview(spaced, buyer)).resolves.toEqual(first);
+    await expect(runtime().submitReview({ ...spaced, rating: 1 }, buyer)).rejects.toMatchObject({
+      code: "attempt_conflict",
+    });
+    expect(await store.readAll()).toHaveLength(2);
+  });
+
+  it("answers a stored Review as submitted when revealing the pair fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await pools.marketplace.query(`INSERT INTO marketplace_review_pages
+      (review_id, order_id, author_account_id, subject_account_id, author_role, rating, feedback, status, submitted_at, updated_at)
+      VALUES ('rev_counterpart','ord_one','acc_seller','acc_buyer','seller',5,NULL,'active',now(),now())`);
+    const interrupted: EventStore = {
+      ...store,
+      appendToStream: async () => {
+        throw new Error("connection lost");
+      },
+    };
+    const first = await runtime(interrupted).submitReview(submission, buyer);
+    expect(first.version).toBe(1);
+    await expect(runtime().submitReview(submission, buyer)).resolves.toEqual(first);
+    expect((await store.readAll()).map((event) => event.eventType)).toEqual([
+      "marketplace.review.submitted",
+      "marketplace.mutation-attempt.completed",
+    ]);
   });
 });

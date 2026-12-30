@@ -2,7 +2,7 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, aliases, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, authored, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
     components, contents, dimensions, discoveries, fields, items, jobs, mappings, publishing,
@@ -230,6 +230,7 @@ pub static CONTEXT: Context = Context {
             post(reviews::PROPOSE),
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
+            post(acceptance::ACCEPT),
             read(jobs::ACTIVE),
             read(jobs::ONE),
         ],
@@ -402,6 +403,8 @@ impl Routes {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
         } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
             reviews::command(&commands, rule.1, body).await?
+        } else if is_about(discoveries::PROPOSALS) {
+            acceptance::command(&commands, rule.1, params.get("proposalId"), body).await?
         } else {
             authored::command::<ReferenceRecord>(&commands, rule, params, body).await?
         };
@@ -506,10 +509,17 @@ mod tests {
             ("{externalKey}", "b"),
             ("{gtin}", "73513537"),
             ("{jobId}", "job_1"),
+            ("{proposalId}", "a"),
         ] {
             path = path.replace(name, id);
         }
-        (path, BODY.replace("begin", begin))
+        // It takes nothing it does not know.
+        let body = if rule.path == acceptance::ACCEPT {
+            r#"{ "bind": { "scopeRecordId": "csr_1" } }"#
+        } else {
+            BODY
+        };
+        (path, body.replace("begin", begin))
     }
 
     /// A body every route can read.
