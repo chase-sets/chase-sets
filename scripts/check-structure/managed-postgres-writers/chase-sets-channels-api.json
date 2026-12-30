@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/channels/features/connections/api/channels-api",
-  "holds": "The native Channels routes read a seller's connections, what each has to sync or settle, and the orders and listings behind them. They store that a connection is paused, how it publishes, whether its sales are recorded, what a seller answers of an order or of a difference on a channel, what is sent there again for it, the past orders a seller uploads, and what a stamp costs. For what a sale earned they read Fulfillment, Inventory, Ordering and Settlement too.",
+  "holds": "The native Channels routes read a seller's connections, what each has to sync or settle, and the orders and listings behind them. They store that a connection is made, paused or sells again, and close the grants Marketplace holds for it before that. They store how it publishes, whether its sales are recorded, what a seller answers of an order, of a difference on a channel or of the health of a connection, what is sent there again for it, the past orders a seller uploads, and what a stamp costs. For what a sale earned they read Fulfillment, Inventory, Ordering and Settlement too.",
   "manifest": "07677be045e079e07252be4afdaa7cd855391cd5990cb52deb47316dff71c7be",
   "through": [
     "chase-sets-api-mounts",
@@ -9,6 +9,8 @@
     "chase-sets-channels-desired-state-runner",
     "chase-sets-channels-drift-runner",
     "chase-sets-event-store",
+    "chase-sets-owner-writes",
+    "chase-sets-policy-documents",
     "chase-sets-projection-runner"
   ],
   "consumers": {
