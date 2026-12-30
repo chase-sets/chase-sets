@@ -9,6 +9,7 @@ import {
 } from "@chase-sets/platform-runtime/mcp";
 import { parseListingId, type AccountId, type ListingId } from "@chase-sets/primitives/typed-ids";
 import type { MarketplaceListingPurchaseLimits } from "../domain/domain";
+import { ListingItemDetailsLoadingError } from "../domain/listing-error";
 import type { MarketplaceListingServices } from "./runtime";
 import { marketplaceAttemptIdSchema, recoveryHashSchema } from "../../mutation-recovery/domain/contracts";
 
@@ -284,15 +285,22 @@ export function createMarketplaceListingMcpHandlers(
     rejectDryRun(args);
     const accountId = readRequiredString(args, "accountId");
     const scopedActor = ensureMcpActorAccount(actor, accountId);
-    const result = await services.publishListing(
-      {
-        ...readListingAttempt(args),
-        accountId: scopedActor.accountId,
-        listingId: readMcpTypedIdArgument(args, "listingId", "lst"),
-        feeQuoteFingerprint: readMcpStringArgument(args, "feeQuoteFingerprint"),
-      },
-      createActorEventStoreContext(scopedActor),
-    );
+    const result = await services
+      .publishListing(
+        {
+          ...readListingAttempt(args),
+          accountId: scopedActor.accountId,
+          listingId: readMcpTypedIdArgument(args, "listingId", "lst"),
+          feeQuoteFingerprint: readMcpStringArgument(args, "feeQuoteFingerprint"),
+        },
+        createActorEventStoreContext(scopedActor),
+      )
+      .catch((error: unknown) => {
+        // The MCP dispatcher answers a repeated idempotency key with the stored refusal.
+        throw error instanceof ListingItemDetailsLoadingError
+          ? new Error(`${error.message} Use a new idempotencyKey: this one repeats this answer.`, { cause: error })
+          : error;
+      });
 
     return listingReceipt(scopedActor.accountId, result, "published");
   };
