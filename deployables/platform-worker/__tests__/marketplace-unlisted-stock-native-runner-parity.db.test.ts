@@ -154,7 +154,8 @@ async function setup(raw: Side, marker: string, major: number) {
   await native.marketplace
     .query(`GRANT SELECT ON marketplace_supply_items,marketplace_supply_locations,marketplace_supply_holds,marketplace_catalog_items,
           marketplace_listing_pages,marketplace_account_pages,platform_policy_documents,platform_policy_document_history,
-          event_configuration_store_identity TO unlisted_stock_target_writer;
+          event_projection_group_generations,event_subscription_checkpoints,event_projection_recovery_markers,
+          event_subscription_applications,event_projection_blocked_streams,event_configuration_store_identity TO unlisted_stock_target_writer;
         GRANT SELECT,UPDATE ON marketplace_unlisted_stock_reviews,event_owner_stream_reservations,event_request_terminals TO unlisted_stock_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON marketplace_unlisted_stock_review_items TO unlisted_stock_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO unlisted_stock_target_writer;
@@ -482,6 +483,12 @@ it.skipIf(!config)(
       for (const key of ["ruled", "unruled", "snapped", "fading", "unknown"]) await catalog(key, [`cat_${key}::`]);
       await catalog("bare", []);
       await catalog("photo", ["cat_photo::"], "bpt_2");
+      await rows("marketplace", "event_projection_group_generations", {
+        target_context_name: "marketplace",
+        projection_name: "marketplace-catalog-item-projection",
+        state: "active",
+        updated_at: since,
+      });
       const shelf = (id: string, city: string) =>
         rows("marketplace", "marketplace_supply_locations", {
           storage_location_id: id,
@@ -1038,6 +1045,19 @@ it.skipIf(!config)(
         await confirmed(["one"], "acc_new");
         await agree("d-new", state, said, news);
         await gone();
+        // While what the Catalog says of the cards is loaded again, a rule for other cards may be for this one too.
+        const copy = (state: string, rebuilding: number | null) =>
+          both("marketplace", "UPDATE event_projection_group_generations SET state=$1,rebuilding_generation=$2", [
+            state,
+            rebuilding,
+          ]);
+        await copy("rebuilding", 2);
+        await confirmed(["one"]);
+        await agree("d-loading", state, said, news);
+        await copy("active", null);
+        await lapse();
+        await agree("d-loaded", state, said, news);
+        await gone();
         await stocked("cheap");
         await priced();
         await answered({ cheap: "0.10" });
@@ -1437,6 +1457,8 @@ const RECEIPTS: string[] = [
   "d-nobody-over-waits=ran 0 0 0 | processed 0",
   "d-nobody-news=",
   "d-new=ran 1 1 1 | processed 1 | completed revision 4 | one x4 9.00 USD market listed | one: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published",
+  "d-loading=ran 1 0 0 inv_one=undecided | threw \"We're still loading this item's details. Nothing was changed. Try again in a few minutes.\" | listing revision 3 for 30s | one x4 9.00 USD market after 1 | one: inventory-listings.registered 1, created 9.00 USD x4",
+  "d-loaded=ran 1 1 1 | processed 1 | completed revision 4 | one x4 9.00 USD market listed after 1 | one: inventory-listing-capacity.committed, evidence-requirements-refreshed, published",
   'd-cheap=ran 1 0 0 inv_cheap=sales-fee | threw "Marketplace sales fee cannot exceed the basis amount." | listing revision 4 for 30s | cheap x4 0.10 USD seller after 1 | ',
   'd-create=ran 6 3 3 inv_c-barred=record-refused | threw "Failed to append events to Postgres event store." | listing revision 3 for 30s | a x4 9.00 USD market listed; b x4 9.00 USD market listed; c-barred x4 9.00 USD market after 1; d x4 9.00 USD market listed; e x4 9.00 USD market; f x4 9.00 USD market | a: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; b: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; d: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published',
   "d-create-over=ran 3 3 3 | processed 3 | completed revision 4 | a x4 9.00 USD market listed; b x4 9.00 USD market listed; c-barred x4 9.00 USD market listed after 1; d x4 9.00 USD market listed; e x4 9.00 USD market listed; f x4 9.00 USD market listed | e: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; f: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published; c-barred: inventory-listings.registered 1, created 9.00 USD x4, inventory-listing-capacity.committed, evidence-requirements-refreshed, published",

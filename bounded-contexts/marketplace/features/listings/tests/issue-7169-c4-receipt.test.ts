@@ -220,7 +220,12 @@ function harness() {
       const event = events[0]!;
       events = [{ ...event, payload: { ...event.payload, selectedOptions: createdOptions } }];
     }
-    return { listingId: "lst_c4_1" as never, version: 1, feeQuoteFingerprint: "quote_c4" };
+    return {
+      listingId: "lst_c4_1" as never,
+      version: 1,
+      feeQuoteFingerprint: "quote_c4",
+      shipsFrom: draftMessage().snapshot,
+    };
   });
   const consumer = createInventoryDraftListingConsumer({
     pool,

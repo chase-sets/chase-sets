@@ -227,7 +227,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "export const MARKETPLACE_ITEM_LISTINGS_DEFAULT_PAGE_SIZE",
             "\ntype MarketplacePublicListingQueryRow",
-            0x35f6_775c_16bb_2540,
+            0x70f9_b4d6_0ca7_225e,
         ),
         (
             QUERIES,
@@ -239,7 +239,7 @@ fn the_typescript_is_the_one_this_follows() {
             QUERIES,
             "function mapListingRow(",
             "\n}\n",
-            0x2730_463e_12e4_6f6f,
+            0x5c13_b1fe_1c5a_6e28,
         ),
         (
             QUERIES,
@@ -293,7 +293,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function resolveEvidenceRequirementsForListing(",
             "\n  }\n",
-            0x8f35_840e_2eec_5f63,
+            0xdb81_49d5_446f_9edd,
         ),
         (
             RUNTIME,
@@ -337,7 +337,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n    getInventoryItemSupply:",
             0xc0fe_be8f_1d40_aec1,
         ),
-        (RESOLVER, "function stringList(", "", 0x81c7_7259_441a_4dc8),
+        (RESOLVER, "function stringList(", "", 0xe7e4_529d_e382_4295),
         (
             TOLD,
             "function readinessLocaleKey(",
@@ -511,7 +511,7 @@ fn the_typescript_is_the_one_this_follows() {
             POLICY,
             "function assert(condition",
             "",
-            0x08f1_81d2_3fc9_6a85,
+            0xa30c_bff5_c4e4_dd58,
         ),
         (
             POLICIES,

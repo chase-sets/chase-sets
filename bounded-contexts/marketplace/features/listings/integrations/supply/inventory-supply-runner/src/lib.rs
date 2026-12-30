@@ -65,6 +65,7 @@ pub const REPLAY: Replay = Replay {
     interrupted: "marketplace inventory supply transaction interrupted",
 };
 
+/// A location row without a version is from a release that wrote none. Its own time then says which facts it holds.
 pub const LOCATION_CREATED: &str = "INSERT INTO marketplace_supply_locations (
            storage_location_id,
            account_id,
@@ -72,27 +73,36 @@ pub const LOCATION_CREATED: &str = "INSERT INTO marketplace_supply_locations (
            ship_from_code,
            ship_from_address,
            is_archived,
+           last_stream_version,
            updated_at
-         ) VALUES ($1, $2, $3, $4, $5, false, $6)
+         ) VALUES ($1, $2, $3, $4, $5, false, $6, $7)
          ON CONFLICT (storage_location_id) DO UPDATE SET
            account_id = EXCLUDED.account_id,
            name = EXCLUDED.name,
            ship_from_code = EXCLUDED.ship_from_code,
            ship_from_address = EXCLUDED.ship_from_address,
            is_archived = false,
-           updated_at = EXCLUDED.updated_at";
+           last_stream_version = EXCLUDED.last_stream_version,
+           updated_at = EXCLUDED.updated_at
+         WHERE marketplace_supply_locations.last_stream_version < EXCLUDED.last_stream_version
+           OR (marketplace_supply_locations.last_stream_version IS NULL
+             AND marketplace_supply_locations.updated_at <= EXCLUDED.updated_at)";
 
 pub const LOCATION_UPDATED: &str = "UPDATE marketplace_supply_locations
          SET name = $2,
              ship_from_code = $3,
              ship_from_address = $4,
-             updated_at = $5
-         WHERE storage_location_id = $1";
+             updated_at = $5,
+             last_stream_version = $6
+         WHERE storage_location_id = $1
+           AND (last_stream_version < $6 OR (last_stream_version IS NULL AND updated_at <= $5))";
 
 pub const LOCATION_ARCHIVED: &str = "UPDATE marketplace_supply_locations
          SET is_archived = true,
-             updated_at = $2
-         WHERE storage_location_id = $1";
+             updated_at = $2,
+             last_stream_version = $3
+         WHERE storage_location_id = $1
+           AND (last_stream_version < $3 OR (last_stream_version IS NULL AND updated_at <= $2))";
 
 pub const ITEM_CREATED: &str = "INSERT INTO marketplace_supply_items (
            item_id,
@@ -260,6 +270,7 @@ pub fn plan(
                 member("name")?,
                 member("shipFromCode")?,
                 address(),
+                version,
                 recorded,
             ],
             Then::Nothing,
@@ -272,12 +283,13 @@ pub fn plan(
                 member("shipFromCode")?,
                 address(),
                 recorded,
+                version,
             ],
             Then::Nothing,
         ),
         "inventory.storage-location.archived" => (
             LOCATION_ARCHIVED,
-            vec![member("storageLocationId")?, recorded],
+            vec![member("storageLocationId")?, recorded, version],
             Then::Nothing,
         ),
         "inventory.item.created" => {

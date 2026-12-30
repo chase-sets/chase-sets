@@ -13,7 +13,7 @@ use chase_sets_marketplace_inventory_draft_consumer_runner::{
 use chase_sets_marketplace_inventory_supply_runner::{
     listing,
     policy::Snapshot,
-    postgres::{CREATED, Offered, column, read, required},
+    postgres::{CREATED, Catalog, Offered, column, read, required},
 };
 pub use chase_sets_marketplace_listing_stock_runner::postgres::TERMS;
 use chase_sets_marketplace_listing_stock_runner::{postgres::terms, terms::Terms};
@@ -371,6 +371,7 @@ async fn prepare(
     if !create::kept(&described.measure) {
         return Err(Decision::refused(create::UNMEASURED).into());
     }
+    price::check(&asked.amount)?;
     let resolved = now()?;
     let mut terms = in_force(handler, seller, &resolved).await?;
     if asks && terms.account.is_none() {
@@ -391,7 +392,9 @@ async fn prepare(
         graded: supply.graded(),
         price: &asked.amount,
     };
-    let evidence = required(handler, &offered, &evaluated, at).await?.snapshot;
+    let evidence = required(handler, &offered, &evaluated, at, Catalog::Known)
+        .await?
+        .snapshot;
     let evidence = evidence.ok_or(Decision::Unknown)?;
     drop(options);
     Ok(Prepared {

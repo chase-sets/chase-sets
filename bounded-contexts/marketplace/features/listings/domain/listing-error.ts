@@ -1,3 +1,5 @@
+import { t } from "@chase-sets/localization";
+
 export type MarketplaceListingDomainErrorCode =
   | "listing-not-found"
   | "inventory-item-not-found"
@@ -9,6 +11,14 @@ export type MarketplaceListingDomainErrorCode =
   | "quantity-exceeds-stock"
   | "quantity-sold"
   | "command-rejected";
+
+/** A stored photo rule cannot be judged before the item's Catalog facts arrive. Nothing was stored; the same request can be sent again. */
+export class ListingItemDetailsLoadingError extends Error {
+  public constructor() {
+    super(t("marketplace.features.listings.api.route.error.itemDetailsLoading"));
+    this.name = "ListingItemDetailsLoadingError";
+  }
+}
 
 export class MarketplaceListingDomainError extends Error {
   public constructor(

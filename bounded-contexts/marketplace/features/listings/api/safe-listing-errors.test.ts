@@ -13,7 +13,7 @@ import { buildMarketplaceApi, type MarketplaceApiEnv } from "../../../api";
 import { SalesFeeExceedsPriceError } from "../../../support/request-support/commercial-terms-fee-quote";
 import { createMarketplaceServices } from "../../../support/runtime-support/services";
 import { initialMarketplaceListingState } from "../domain/domain";
-import { MarketplaceListingDomainError } from "../domain/listing-error";
+import { ListingItemDetailsLoadingError, MarketplaceListingDomainError } from "../domain/listing-error";
 import { MarketplaceListingBulkPriceUpdatePolicyError } from "../domain/bulk-price-update-policy";
 import { MarketplaceEvidenceGovernanceError } from "../domain/evidence-governance";
 import { MarketplaceListingGatePolicyError } from "../domain/listing-gate-policy";
@@ -163,6 +163,14 @@ const table = [
   ],
   ["quantity-sold", "/account/listings/lst_1/publish", "publishListing", 409, "listing_quantity_sold", "quantitySold"],
   [
+    "item-details-loading",
+    "/account/listings/lst_1/publish",
+    "publishListing",
+    409,
+    "listing_item_details_loading",
+    "itemDetailsLoading",
+  ],
+  [
     "command-rejected",
     "/account/listings/lst_1/pause",
     "pauseListing",
@@ -225,6 +233,8 @@ function tableError(code: (typeof table)[number][0]): Error {
     case "quantity-sold":
     case "command-rejected":
       return new MarketplaceListingDomainError(code, "postgres password=secret");
+    case "item-details-loading":
+      return new ListingItemDetailsLoadingError();
     case "bulk-price-update-invalid":
       return new MarketplaceListingBulkPriceUpdatePolicyError("postgres password=secret");
     case "evidence-invalid":

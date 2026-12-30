@@ -186,7 +186,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   await native.market
     .query(`GRANT SELECT ON marketplace_listing_pages,marketplace_supply_items,marketplace_supply_locations,marketplace_supply_holds,
           platform_policy_documents,platform_policy_document_history,marketplace_catalog_items,marketplace_account_pages,
-          event_configuration_store_identity TO live_exports_marketplace_writer;
+          event_projection_group_generations,event_subscription_checkpoints,event_projection_recovery_markers,
+          event_subscription_applications,event_projection_blocked_streams,event_configuration_store_identity TO live_exports_marketplace_writer;
         GRANT SELECT,UPDATE ON marketplace_channel_inbound_clamps,event_owner_stream_reservations,event_request_terminals
           TO live_exports_marketplace_writer;
         GRANT SELECT,INSERT ON event_store_events TO live_exports_marketplace_writer;

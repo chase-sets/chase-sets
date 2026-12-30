@@ -20,6 +20,7 @@ import {
 } from "../../listings/domain/domain";
 import { evaluateListingEvidenceReadiness } from "../../listings/domain/listing-evidence-readiness";
 import { resolveListingEvidenceRequirements } from "../../listings/api/evidence-requirement-resolver";
+import { ListingItemDetailsLoadingError } from "../../listings/domain/listing-error";
 import { getMarketplaceAccountRisk } from "../../listings/read-model/queries";
 import {
   decideSellerListingAvailability,
@@ -104,6 +105,7 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
       | "offer_not_open"
       | "listing_not_eligible"
       | "listing_evidence_incomplete"
+      | "listing_item_details_loading"
       | "listing_seller_trust_incomplete"
       | "seller_order_capacity_reached"
       | "listing_quantity_reached"
@@ -118,26 +120,28 @@ export class MarketplaceOfferAcceptanceReadinessError extends Error {
           ? "Offer is not open for acceptance."
           : code === "listing_evidence_incomplete"
             ? "Listing Evidence requirements are incomplete."
-            : code === "listing_seller_trust_incomplete"
-              ? "Seller trust requirements are incomplete for this Listing."
-              : code === "seller_order_capacity_reached"
-                ? Number(details.needed) > 1
-                  ? t("marketplace.features.offers.api.runtime.seller.order.capacity.reached.sale", {
-                      limit: String(details.limit),
-                      needed: String(details.needed),
-                      fits: String(details.fits),
-                    })
-                  : t("marketplace.features.offers.api.runtime.seller.order.capacity.reached", {
-                      limit: String(details.limit),
-                    })
-                : code === "listing_quantity_reached"
-                  ? t("marketplace.features.offers.api.runtime.listing.quantity.reached", {
-                      left: String(details.left),
-                      needed: String(details.needed),
-                    })
-                  : code === "offer_order_admission_unavailable"
-                    ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
-                    : "The selected Listing is no longer eligible for this Offer.",
+            : code === "listing_item_details_loading"
+              ? t("marketplace.features.listings.api.route.error.itemDetailsLoading")
+              : code === "listing_seller_trust_incomplete"
+                ? "Seller trust requirements are incomplete for this Listing."
+                : code === "seller_order_capacity_reached"
+                  ? Number(details.needed) > 1
+                    ? t("marketplace.features.offers.api.runtime.seller.order.capacity.reached.sale", {
+                        limit: String(details.limit),
+                        needed: String(details.needed),
+                        fits: String(details.fits),
+                      })
+                    : t("marketplace.features.offers.api.runtime.seller.order.capacity.reached", {
+                        limit: String(details.limit),
+                      })
+                  : code === "listing_quantity_reached"
+                    ? t("marketplace.features.offers.api.runtime.listing.quantity.reached", {
+                        left: String(details.left),
+                        needed: String(details.needed),
+                      })
+                    : code === "offer_order_admission_unavailable"
+                      ? t("marketplace.features.offers.api.runtime.offer.order.admission.unavailable")
+                      : "The selected Listing is no longer eligible for this Offer.",
       options,
     );
     this.name = "MarketplaceOfferAcceptanceReadinessError";
@@ -1005,8 +1009,13 @@ export function createMarketplaceOfferRuntime(deps: MarketplaceRuntimeDeps): Mar
           gradedItem: exactListing.gradedCard !== null,
           priceAmount: exactListing.priceAmount,
           evaluatedAt: acceptedAt,
+          requireCatalogFacts: true,
         });
-      } catch {
+      } catch (error) {
+        if (error instanceof ListingItemDetailsLoadingError)
+          throw new MarketplaceOfferAcceptanceReadinessError("listing_item_details_loading", {
+            listingId: params.listingId,
+          });
         throw new Error("Listing evidence requirements are unavailable.");
       }
       const requiresSellerFacts = evidenceRequirements.requirements.sellerTrustRequirements.length > 0;

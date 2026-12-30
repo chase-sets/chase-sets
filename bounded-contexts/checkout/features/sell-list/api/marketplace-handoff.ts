@@ -169,7 +169,8 @@ function interruptedLineStatus(code: string, acceptedOfferCount: number): SellLi
   if (
     code === "seller_order_capacity_reached" ||
     code === "listing_quantity_reached" ||
-    code === "offer_order_admission_unavailable"
+    code === "offer_order_admission_unavailable" ||
+    code === "listing_item_details_loading"
   )
     return acceptedOfferCount > 0 ? "partial" : "not-attempted";
   return "ambiguous";

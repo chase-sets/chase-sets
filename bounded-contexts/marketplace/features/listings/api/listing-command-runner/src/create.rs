@@ -1,7 +1,7 @@
 //! `CreateListing`: what a command to list an item makes of the item.
-use crate::{Creation, Decision, address, price};
+use crate::{Creation, Decision, price};
 use chase_sets_marketplace_inventory_draft_consumer_runner::{
-    Refused,
+    Refused, address,
     draft::{self, Described, Misfit},
 };
 use chase_sets_marketplace_inventory_supply_runner::{

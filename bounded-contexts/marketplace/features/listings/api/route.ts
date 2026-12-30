@@ -2014,6 +2014,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "command-rejected",
         "certification-number-invalid",
+        "item-details-loading",
         ...listingChangeErrors,
       ]);
     }
@@ -2064,6 +2065,7 @@ export function createAccountListingRoutes(
         "quantity-sold",
         "command-rejected",
         "certification-number-required",
+        "item-details-loading",
         "evidence-incomplete",
         "fee-quote-stale",
         ...listingChangeErrors,

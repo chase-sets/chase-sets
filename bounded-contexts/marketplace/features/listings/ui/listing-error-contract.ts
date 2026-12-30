@@ -87,6 +87,11 @@ export const listingErrorContract = {
     code: "listing_quantity_exceeds_stock",
     copy: "marketplace.features.listings.api.route.error.quantityExceedsStock",
   },
+  "item-details-loading": {
+    status: 409,
+    code: "listing_item_details_loading",
+    copy: "marketplace.features.listings.api.route.error.itemDetailsLoading",
+  },
   "quantity-sold": {
     status: 409,
     code: "listing_quantity_sold",

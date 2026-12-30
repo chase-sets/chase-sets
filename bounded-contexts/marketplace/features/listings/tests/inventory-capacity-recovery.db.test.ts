@@ -32,6 +32,11 @@ import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/sup
 import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import { createListingActionAttentionSourceFromReadModel } from "../read-model/seller-attention-source";
+import {
+  evaluateListingEvidencePolicy,
+  LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+  type ListingEvidenceSelector,
+} from "../../listing-evidence-policy/domain/policy";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
@@ -184,6 +189,107 @@ describeDb("inventory capacity recovery through stored events and projections", 
     });
     await f.reconcile();
     expect((await f.listings.loadListingState("lst_blocked")).status).toBe("paused");
+  });
+
+  describe("a stored photo rule for an item whose Catalog facts have not arrived", () => {
+    const [launchRule] = LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules;
+    const photoRule = (selector: Partial<ListingEvidenceSelector>) => ({
+      evaluate: async (facts: Parameters<typeof evaluateListingEvidencePolicy>[1]) =>
+        evaluateListingEvidencePolicy(
+          {
+            ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE,
+            rules: [
+              ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE.rules,
+              {
+                ...launchRule!,
+                ruleId: "stored-photo-rule",
+                selector: { ...launchRule!.selector, options: [], ...selector },
+              },
+            ],
+          },
+          facts,
+          { policyId: "pol_stored", policyVersion: 1, effectiveFrom: null, effectiveUntil: null },
+        ),
+    });
+    const publish = (listings: ReturnType<typeof createMarketplaceListingRuntime>, listingId = "lst_draft") =>
+      listings.publishListing(listingTestCommand("listing.publish", { accountId: "acc_seller", listingId }), context);
+    const forget = "DELETE FROM marketplace_catalog_items WHERE catalog_item_id = 'cat_test'";
+    // Every item's facts have arrived, so only the row itself says whether this one's have.
+    beforeEach(async () => {
+      await pools.marketplace.query(
+        `INSERT INTO event_projection_group_generations (target_context_name, projection_name, state, updated_at)
+         VALUES ('marketplace', 'marketplace-catalog-item-projection', 'active', now())`,
+      );
+    });
+    /** What a replay into an empty table shows between the item's first fact and its publication. */
+    const halfReplayed = "UPDATE marketplace_catalog_items SET status = 'draft' WHERE catalog_item_id = 'cat_test'";
+
+    async function draft(f: Awaited<ReturnType<typeof fixture>>) {
+      await f.listings.createListing(
+        listingTestCommand("listing.create", {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          quantityCap: 1,
+          listingIdOverride: "lst_draft" as never,
+        }),
+        context,
+      );
+    }
+
+    it.each([
+      ["category", "missing", { categoryIds: ["ctg_photos"] }, forget],
+      ["blueprint", "missing", { blueprintIds: ["bpr_photos"] }, forget],
+      ["category", "half replayed", { categoryIds: ["ctg_photos"] }, halfReplayed],
+    ] as const)(
+      "refuses to publish under a rule by %s while the item is %s, stores nothing, and judges it once it is known",
+      async (_by, _state, selector, unknown) => {
+        const f = await fixture(pools.marketplace, 1);
+        await draft(f);
+        await pools.marketplace.query(unknown);
+        const listings = f.restart(photoRule(selector));
+        const before = await f.count();
+
+        await expect(publish(listings)).rejects.toMatchObject({ name: "ListingItemDetailsLoadingError" });
+        expect(await f.count()).toBe(before);
+        // Reading the Listing does not depend on the replay.
+        await expect(
+          listings.getListingReadiness({ accountId: "acc_seller", listingId: "lst_draft" }),
+        ).resolves.toBeDefined();
+
+        await pools.marketplace.query(
+          `INSERT INTO marketplace_catalog_items (catalog_item_id, title, status, blueprint_id, category_ids)
+           VALUES ('cat_test', 'Test Card', 'published', 'bpr_photos', '["ctg_photos"]')
+           ON CONFLICT (catalog_item_id) DO UPDATE SET
+             status = EXCLUDED.status, blueprint_id = EXCLUDED.blueprint_id, category_ids = EXCLUDED.category_ids`,
+        );
+        await expect(publish(listings)).rejects.toMatchObject({ name: "MarketplaceListingEvidenceIncompleteError" });
+      },
+    );
+
+    it.each([
+      ["only the launch rules are stored", undefined],
+      ["the rule cannot apply to this Listing", photoRule({ categoryIds: ["ctg_photos"], gradedItem: true })],
+    ])("publishes without the item's Catalog facts when %s", async (_case, evaluator) => {
+      const f = await fixture(pools.marketplace, 1);
+      await draft(f);
+      await pools.marketplace.query(forget);
+      await publish(f.restart(evaluator));
+      expect(await f.listings.loadListingState("lst_draft")).toMatchObject({ status: "active" });
+    });
+
+    it("keeps a sold out Listing paused when its stock comes back", async () => {
+      const f = await fixture(pools.marketplace, 1);
+      await f.create("lst_one", 1);
+      await f.hold("hold_one", 1);
+      await pools.marketplace.query(forget);
+      await f.release("hold_one", "released", f.restart(photoRule({ categoryIds: ["ctg_photos"] })));
+      expect(await f.listings.loadListingState("lst_one")).toMatchObject({
+        status: "paused",
+        inventoryCapacityRecoveryBlock: "publication-unavailable",
+      });
+    });
   });
 
   it("keeps a partly sold Listing on sale with what is left, and pauses it when nothing is", async () => {
@@ -397,15 +503,25 @@ describeDb("inventory capacity recovery through stored events and projections", 
     it("keeps a seller's pause while units come back, and lets a new quantity start from zero", async () => {
       const f = await selling(5);
       await f.create("lst_typed", 1);
+      // Both reads a seller has say what a new quantity alone would not undo.
+      const pausedBeforeSold = async () => {
+        const listing = await f.listings.getSellerListing("lst_typed", "acc_seller");
+        const listed = await f.listings.listSellerListings({ accountId: "acc_seller" });
+        expect(listed.items.find((row) => row.listing_id === "lst_typed")).toEqual(listing);
+        return listing?.pause_reason_before_sold;
+      };
       await f.sell("ord_a", { lst_typed: 1 });
+      expect(await pausedBeforeSold()).toBeNull();
       await f.listings.pauseListing(
         listingTestCommand("listing.pause", { accountId: "acc_seller", listingId: "lst_typed" }),
         context,
       );
       await f.project();
       expect(await f.shown()).toEqual(["paused", "quantity-sold", 1, 0]);
+      expect(await pausedBeforeSold()).toBe("seller");
       await f.cancel("ord_a");
       expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
+      expect(await pausedBeforeSold()).toBeNull();
       await f.reconcile();
       expect(await f.shown()).toEqual(["paused", "seller", 1, 1]);
 

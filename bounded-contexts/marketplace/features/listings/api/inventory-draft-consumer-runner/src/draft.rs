@@ -22,6 +22,15 @@ pub struct Found {
     pub payload: Value,
 }
 
+/// Where a draft ships from: what Marketplace has of the item's location once the message is written to it. That is
+/// newer than the message where Inventory's facts had already brought a change.
+#[derive(Clone, Debug)]
+pub struct ShipsFrom {
+    pub name: String,
+    pub code: String,
+    pub address: Value,
+}
+
 /// What a draft says that its message decides. `graded` is the item's card.
 fn decided(message: &Message, graded: Value) -> Map<String, Value> {
     let snapshot = &message.snapshot;
@@ -108,6 +117,7 @@ pub struct Described {
 /// `requirements` the evidence it is asked for.
 pub fn created(
     message: &Message,
+    ships: &ShipsFrom,
     described: &Described,
     graded: Value,
     lock: &Value,
@@ -118,6 +128,9 @@ pub fn created(
     let terms = &lock["terms"];
     let mut payload = decided(message, graded);
     let rest = [
+        ("storageLocationName", js::trim(&ships.name).into()),
+        ("shipFromCode", js::trim(&ships.code).into()),
+        ("shipFromAddress", ships.address.clone()),
         ("itemLanguageCode", language.into()),
         ("itemTitle", trimmed(&described.title).into()),
         ("itemSubtitle", trimmed(&described.subtitle).into()),

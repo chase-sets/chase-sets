@@ -676,6 +676,12 @@ describe("marketplace offer routes", () => {
       "This listing has 1 left to sell, counting sales still in progress, and you're accepting 2. Raise the listing's quantity, then try again.",
     ],
     [503, "offer_order_admission_unavailable", {}, "We can't accept offers right now. Try again in a few minutes."],
+    [
+      409,
+      "listing_item_details_loading",
+      { listingId: "lst_1" },
+      "We're still loading this item's details. Nothing was changed. Try again in a few minutes.",
+    ],
   ] as const)("answers %i when the acceptance is refused as %s", async (status, code, details, message) => {
     const services = createServices();
     vi.mocked(services.acceptOffer).mockRejectedValue(new MarketplaceOfferAcceptanceReadinessError(code, details));

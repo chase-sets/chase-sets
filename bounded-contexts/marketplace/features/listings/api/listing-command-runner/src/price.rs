@@ -19,6 +19,10 @@ pub(crate) const UNCOVERED: &str = "Price edit fee locks must cover listed quant
 pub(crate) const CURRENCY: &str = "Price currency code must be a three-letter ISO-4217 code.";
 /// The incumbent puts the amount's name before the end of it.
 pub(crate) const FREE: &str = "Price amount must be greater than zero.";
+/// What a price is told before the terms in force are asked for a new listing.
+pub(crate) const UNREADABLE: &str =
+    "Listing price must use dollars and cents within the supported money range.";
+pub(crate) const NOTHING: &str = "Listing price must be greater than zero.";
 /// For a price that is less than its own fee.
 pub(crate) const BELOW_FEE: &str = "The sales fee is more than this price, so a sale would cost \
                                     you money. Enter a higher price.";
@@ -99,6 +103,16 @@ pub fn listed(history: &[Fact], id: &str, account: &str) -> Result<Option<Listed
         cap: listing.cap,
         withdrawn: listing.status == Status::Withdrawn,
     }))
+}
+
+/// `normalizePriceAmount`, which a new listing's price is held against before its fee
+/// is worked out.
+pub(crate) fn check(amount: &str) -> Result<(), Decision> {
+    match Cents::parse(amount) {
+        Ok(Cents::ZERO) => Err(Decision::refused(NOTHING)),
+        Ok(_) => Ok(()),
+        Err(_) => Err(Decision::refused(UNREADABLE)),
+    }
 }
 
 /// The lock of `units` at `amount` by the terms in force for the seller.

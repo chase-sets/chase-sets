@@ -102,7 +102,8 @@ runtime and domain, whose text the unit tests pin.
   its currency.
 - A publish that is refused leaves the listing with what the evidence policy asks of
   it now, as the incumbent does. A round never plans for a draft, so its publish of one
-  is unknown.
+  is unknown. So is a publish that has to wait for the item's Catalog facts, because a
+  rule of the evidence policy asks about its Blueprint or Categories. It stores nothing.
 
 ## Evidence
 
@@ -116,8 +117,12 @@ there does so with its repricing rounds, both on PostgreSQL 18 and 16.
 The login needs, in Marketplace, SELECT on `marketplace_supply_items`,
 `marketplace_supply_locations`, `marketplace_supply_holds` (to put a listing on sale
 again), `marketplace_catalog_items`, `marketplace_account_pages`,
-`platform_policy_documents`,
-`platform_policy_document_history` and `event_configuration_store_identity`,
+`platform_policy_documents`, `platform_policy_document_history` and
+`event_configuration_store_identity`. To put a listing on sale it also reads
+whether the item's Catalog facts have arrived, with SELECT on
+`event_projection_group_generations`, `event_subscription_checkpoints`,
+`event_projection_recovery_markers`, `event_subscription_applications` and
+`event_projection_blocked_streams`. It needs
 SELECT and UPDATE on `event_owner_stream_reservations` and
 `event_request_terminals`, SELECT and INSERT on `event_store_events`, SELECT,
 INSERT and UPDATE on `event_store_streams` and `event_owner_stream_invalidations`,

@@ -24,7 +24,9 @@ listing moved meanwhile:
 5. A listing goes back on sale at the version its pause stands at, when it has a price, a
    certified Item and a shipping measure, its photos and seller satisfy the Listing
    Evidence Policy, and its item's stock has room for it beside the others on sale. Its
-   requirements are recorded first, then the item's capacity and the publication.
+   requirements are recorded first, then the item's capacity and the publication. While
+   a rule of the policy waits for the item's Catalog facts nothing is written, and the
+   listing is looked at again with the run.
 6. A listing whose pause no longer stands is left as it is. The clamp's state becomes
    `recovery`.
 
@@ -48,6 +50,10 @@ The parity spec of the job that calls it grants exactly these, on Marketplace:
   `marketplace_supply_locations`, `marketplace_supply_holds`,
   `platform_policy_documents`, `platform_policy_document_history`,
   `marketplace_catalog_items` and `marketplace_account_pages`.
+- SELECT on `event_projection_group_generations`, `event_subscription_checkpoints`,
+  `event_projection_recovery_markers`, `event_subscription_applications` and
+  `event_projection_blocked_streams`, which say whether the item's Catalog
+  facts have arrived.
 - SELECT and INSERT on `event_store_events`; SELECT, INSERT and UPDATE on
   `event_store_streams` and `event_owner_stream_invalidations`; SELECT and UPDATE on
   `event_owner_stream_reservations` and `event_request_terminals`; SELECT on

@@ -21,6 +21,9 @@ order:
    needs, registers the listing with the item and appends the draft.
 5. It stores the receipt.
 
+A location that Inventory's own facts have reached keeps its name, code and
+address, because the message can be older. The draft then ships from there.
+
 A graded draft has the card Inventory recorded. It has the card's certification
 number only where the message's row made the item, so that the item's id is the
 row's with `inv_` for `imr_`, and where the number is in the format that evidence
