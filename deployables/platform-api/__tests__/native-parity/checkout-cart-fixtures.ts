@@ -326,3 +326,11 @@ export async function seedCarts(db: PgTransactionalPool) {
 
 /** What a caller sends to add the item that can be added to a cart. */
 export const toAdd = { catalogItemId: id("cat", products.sold), productId: plain, quantity: 1 } as const;
+
+/** Keys in their order, as the hash of a request has them. Every one here is plain. */
+export const inOrder = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(inOrder);
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1));
+  return Object.fromEntries(entries.map(([key, entry]) => [key, inOrder(entry)]));
+};

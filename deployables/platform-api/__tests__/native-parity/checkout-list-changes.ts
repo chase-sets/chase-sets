@@ -18,12 +18,13 @@ import {
   times,
   type Told,
 } from "./checkout-cart-changes";
-import { append, listingId, toAdd, type Fact } from "./checkout-cart-fixtures";
+import { append, inOrder, listingId, toAdd, type Fact } from "./checkout-cart-fixtures";
 import { offerId } from "./checkout-fixtures";
 import { confirmedList, guestCart, guestList, list, match } from "./checkout-reads";
 import type { Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
+import { unread } from "./payments-reads";
 import { strike } from "./pricing-writes";
 import { ago, day } from "./times";
 
@@ -502,26 +503,19 @@ export async function remembered(bench: Bench) {
   expected(bench, "it is as it was", await quantity("anon_sold-from"), 10);
   const older = await step("a line from before there was a least price", 201, "anon_older", "", toAdd);
   expected(bench, "its line", older.id, lineId(711));
-  for (const [owner, status] of [
-    ["anon_other-owner", 400],
-    ["anon_odd-list", 500],
-  ] as const) {
-    const before = await count(bench, ofList(owner));
-    await step(`added to ${owner}`, status, owner, "", toAdd);
-    await step(`taken from ${owner}`, status, owner, `/${lineId(731)}/remove`, {});
-    expected(bench, `the events of ${owner}`, await count(bench, ofList(owner)), before);
-  }
+  const [foreign, broken] = ["anon_other-owner", "anon_odd-list"];
+  const before = [await count(bench, ofList(foreign)), await count(bench, ofList(broken))];
+  const removal = `/${lineId(731)}/remove`;
+  await step("added to another's", 400, foreign, "", toAdd);
+  await step("taken from another's", 400, foreign, removal, {});
+  await unread(bench, "added to one nobody can read", guests(bench, broken, "", { attemptId: another(), ...toAdd }));
+  await unread(bench, "taken from one nobody can read", guests(bench, broken, removal, { attemptId: another() }));
+  const after = [await count(bench, ofList(foreign)), await count(bench, ofList(broken))];
+  expected(bench, "the events of both", after.join(), before.join());
   await sync();
   await compare.same("the list that was sold from", 200, bench.at(guestList, "nobody", seen("anon_sold-from")));
 }
 
-/** Keys in their order, as the hash of a request has them. Every one here is plain. */
-const inOrder = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(inOrder);
-  if (value === null || typeof value !== "object") return value;
-  const entries = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1));
-  return Object.fromEntries(entries.map(([key, entry]) => [key, inOrder(entry)]));
-};
 const hashOf = (data: Row) =>
   createHash("sha256")
     .update(`checkout-command-attempt-request/v1\n${JSON.stringify(inOrder(data))}`)
@@ -587,21 +581,16 @@ export async function confirmations(bench: Bench) {
     [11, 200],
     [12, 200],
     [13, 200],
-    [14, 500],
-    [15, 500],
-    [16, 500],
-    [17, 500],
-    [18, 500],
-    [19, 500],
-    [20, 500],
     [21, 404],
     [99, 404],
   ] as const)
     await compare.same(`the confirmation ${n}`, status, at(confirmedList(slc(n)), "recovery"));
+  for (const n of [14, 15, 16, 17, 18, 19, 20])
+    await unread(bench, `the confirmation ${n}`, at(confirmedList(slc(n)), "recovery"));
   await compare.same("a confirmation of another", 404, at(confirmedList(slc(11)), "owner"));
   // The last event says the list is another's, and what came before is told all the same.
   await compare.same("a confirmation before an odd one", 200, at(confirmedList(slc(21)), "stranger"));
-  await compare.same("a confirmation under another name", 500, at(confirmedList(slc(22)), "stranger"));
+  await unread(bench, "a confirmation under another name", at(confirmedList(slc(22)), "stranger"));
   await compare.same("a confirmation, by a guest", 403, at(confirmedList(slc(11)), "checkout guest"));
   await compare.same("a confirmation, by nobody", 401, at(confirmedList(slc(11)), "nobody"));
   await sync();
@@ -627,10 +616,8 @@ export async function limited(bench: Bench) {
   const other = { "x-checkout-anonymous-cart-id": "anon_hurry-cart", "x-forwarded-for": address };
   await compare.same("a cart is counted apart", 201, post(bench, guestCart, line(), "nobody", other));
   await compare.same("a guest at another address", 201, add("anon_hurry-list", 1));
-  await compare.same("an account from there", 201, {
-    ...post(bench, list, line({ minimumListingPriceAmount: "1" })),
-    headers: { "x-forwarded-for": address },
-  });
+  const account = line({ minimumListingPriceAmount: "1" });
+  await compare.same("an account from there", 201, post(bench, list, account, "owner", { "x-forwarded-for": address }));
 }
 
 /** Everything stored on both sides. */

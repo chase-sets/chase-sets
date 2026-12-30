@@ -170,11 +170,13 @@ To make changes it needs besides:
     every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
     can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
     it on, measure there how long an addition takes until the cart shows it.
-13. A Sell List whose events cannot be read is not changed, and its sender is told 500.
+13. A Sell List whose events cannot be read is not changed, and its sender is told 500. The TypeScript routes
+    say 400 of it, and name what they could not read.
 14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
-    allowed at that point, and has the hash it was stored with, if it has one.
-15. A choice for a checkout whose events cannot be read, or that the database does not take, is 500. The
-    TypeScript route says 400 of it.
+    allowed at that point, and has the hash it was stored with, if it has one. The TypeScript route says 400
+    of it.
+15. A checkout with an event nobody knows is 500 where it is shown. So is a choice for a checkout whose events
+    cannot be read, or that the database does not take. The TypeScript routes say 400 of each.
 16. A request with a body that finds no room for its rows, or no connection, and has stored nothing is left to
     the TypeScript API or told to come again, as the host's README says. It may then be counted by both.
 

@@ -2,11 +2,21 @@ import type { Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import type { Answer } from "./compare";
 import { sides } from "./databases";
-import { append, carts, cheaper, claimed, lineId, listingId, noted, type Fact } from "./checkout-cart-fixtures";
+import {
+  append,
+  carts,
+  cheaper,
+  claimed,
+  inOrder,
+  lineId,
+  listingId,
+  noted,
+  type Fact,
+} from "./checkout-cart-fixtures";
 import { sessionId, sessions, summaries } from "./checkout-fixtures";
 import { judged, session, supported } from "./checkout-reads";
 import { guest } from "./ordering-fixtures";
-import { expected } from "./payments-reads";
+import { expected, unread } from "./payments-reads";
 
 type Row = Readonly<Record<string, unknown>>;
 type Group = Row & Readonly<{ groupId: string; lineIds: readonly string[] }>;
@@ -78,6 +88,9 @@ const page = (n: number, change: Row = {}): Row => ({
 
 type Shown = Row & Readonly<{ error?: Readonly<{ code: string }> }>;
 
+/** The session with an event nobody knows. */
+const unheard = 99;
+
 /** Stores a session, its page or both, and asks for it. */
 const asks = (bench: Bench) => {
   let next = 100;
@@ -105,9 +118,9 @@ const asks = (bench: Bench) => {
         native,
         () => {
           const told = native.json<Shown>();
-          return Object.fromEntries(Object.keys(right).map((column) => [column, told[column]]));
+          return inOrder(Object.fromEntries(Object.keys(right).map((column) => [column, told[column]])));
         },
-        right,
+        inOrder(right),
       );
     return n;
   };
@@ -400,7 +413,12 @@ export async function read(bench: Bench) {
     ["carts done without a plan", (n: number) => ({ history: [started(n), ordered(), done(n)] })],
   ] as const)
     await ask(`one with ${name}`, make, 400, "validation_failed");
-  await ask("one with an event nobody knows", (n) => ({ history: [started(n), fact("noted", {})] }), 500, null);
+  for (const side of sides)
+    await append(databases.on(side, "checkout"), `checkout.session-${sessionId(unheard)}`, [
+      started(unheard),
+      fact("noted", {}),
+    ]);
+  await unread(bench, "a checkout: one with an event nobody knows", bench.at(session(unheard), "checkout guest"));
   await ask(
     "one of which only the end is there",
     (n) => ({ history: [cancelled({ sessionId: sessionId(n) })] }),
