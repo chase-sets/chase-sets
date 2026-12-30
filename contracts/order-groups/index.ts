@@ -18,6 +18,7 @@ export const memberRemovalReasons = [
   "support-cancel-order",
   "seller-cannot-fulfill",
   "payment-deadline",
+  "payment-dispute-lost",
   "inventory-unavailable",
   "fraud",
   "compensating",

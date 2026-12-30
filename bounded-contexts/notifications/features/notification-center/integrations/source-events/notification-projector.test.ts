@@ -68,6 +68,7 @@ describe("notifications source event projector", () => {
     "support-cancel-order",
     "seller-cannot-fulfill",
     "inventory-unavailable",
+    "payment-dispute-lost",
     "synthetic-future-reason",
     undefined,
     null,

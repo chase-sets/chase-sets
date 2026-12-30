@@ -175,3 +175,77 @@ Manual repayment:
 
 - Manual repayment through a Stripe payment against the balance is not part of the current runtime path.
 - Until that follow-up exists, operators should direct recovery through continued sales or Finance-approved manual ledger adjustment with audit notes.
+
+## Payment Disputes In Fulfillment
+
+Fulfillment keeps the disputes of payments in `fulfillment_payment_dispute_holds`, one row for each dispute. The projection group is `fulfillment-payment-dispute-source-projection`. No page shows the table and no shipment step reads it yet. An open or lost dispute does not stop packing, a label or a dispatch.
+
+A rebuild replays the reports over the rows and does not empty the table first.
+
+Before a release starts to read the table, compare it with Payments. Both queries only read, and return totals and a fingerprint. Run each in a `READ ONLY` transaction while the group is caught up with no blocked stream. The two rows must be the same.
+
+In the Payments database, the disputes as last reported:
+
+```sql
+WITH report AS (
+  SELECT COALESCE(payload ->> 'providerDisputeId', (payload ->> 'paymentId') || '-dispute') AS dispute_id,
+         payload ->> 'paymentId' AS payment_id,
+         payload -> 'orderIds' AS order_ids,
+         (payload ->> 'amount')::numeric(12, 2) AS amount,
+         (payload ->> 'disputedAt')::timestamptz AS reported_at,
+         CASE
+           WHEN COALESCE(payload ->> 'disputeLifecycleState', payload ->> 'disputeMessage')
+             IN ('won', 'warning_closed') THEN 'won'
+           WHEN COALESCE(payload ->> 'disputeLifecycleState', payload ->> 'disputeMessage') = 'lost' THEN 'lost'
+           WHEN payload ->> 'disputeMessage' LIKE 'warning\_%' THEN 'inquiry'
+           ELSE 'open'
+         END AS state,
+         global_position
+  FROM event_store_events
+  WHERE event_type = 'payments.payment-disputed'
+),
+dispute AS (
+  SELECT DISTINCT ON (dispute_id)
+         dispute_id,
+         payment_id,
+         state,
+         amount,
+         (SELECT string_agg(order_id, ',' ORDER BY order_id COLLATE "C")
+          FROM jsonb_array_elements_text(order_ids) AS order_id) AS orders
+  FROM report
+  ORDER BY dispute_id,
+           reported_at DESC,
+           CASE state WHEN 'inquiry' THEN 0 WHEN 'open' THEN 1 ELSE 2 END DESC,
+           global_position DESC
+)
+SELECT count(*)::int AS disputes,
+       count(*) FILTER (WHERE state = 'open')::int AS open,
+       count(*) FILTER (WHERE state = 'lost')::int AS lost,
+       md5(string_agg(concat_ws('|', dispute_id, payment_id, state, amount, orders), E'\n'
+         ORDER BY dispute_id COLLATE "C")) AS fingerprint
+FROM dispute;
+```
+
+In the Fulfillment database, the disputes it holds:
+
+```sql
+SELECT count(*)::int AS disputes,
+       count(*) FILTER (WHERE state = 'open')::int AS open,
+       count(*) FILTER (WHERE state = 'lost')::int AS lost,
+       md5(string_agg(concat_ws('|', provider_dispute_id, payment_id, state, amount,
+         (SELECT string_agg(order_id, ',' ORDER BY order_id COLLATE "C") FROM unnest(order_ids) AS order_id)), E'\n'
+         ORDER BY provider_dispute_id COLLATE "C")) AS fingerprint
+FROM fulfillment_payment_dispute_holds;
+```
+
+In the Fulfillment database, the shipments that have not left while a dispute of their payment is open or lost. Staff decide on the lost ones, because no release cancels an order for a dispute that ended before it:
+
+```sql
+SELECT count(DISTINCT shipment.shipment_id) FILTER (WHERE dispute.state = 'open')::int AS open,
+       count(DISTINCT shipment.shipment_id) FILTER (WHERE dispute.state = 'lost')::int AS lost
+FROM fulfillment_payment_dispute_holds dispute
+JOIN fulfillment_shipment_pages shipment ON shipment.order_id = ANY (dispute.order_ids)
+WHERE dispute.state IN ('open', 'lost')
+  AND shipment.dispatched_at IS NULL
+  AND shipment.status IN ('awaiting-package', 'packing', 'awaiting-label', 'label-attached', 'exception');
+```

@@ -201,6 +201,27 @@
       "order": 30
     },
     {
+      "subscriptionName": "fulfillment.payment-dispute-source-projection",
+      "handlerKind": "projection",
+      "projectionName": "fulfillment-payment-dispute-source-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "fulfillment",
+      "subscriptionVersion": 1,
+      "checkpointKey": "fulfillment-payment-dispute-source-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 35
+    },
+    {
       "subscriptionName": "fulfillment.fulfillment-return-shipment-projection",
       "handlerKind": "projection",
       "projectionName": "fulfillment-return-shipment-projection",
@@ -412,7 +433,6 @@
       "checkpointBatchSize": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
-      "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 50
@@ -520,6 +540,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 30
+    },
+    {
+      "subscriptionName": "fulfillment.payment-dispute-source-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "fulfillment-payment-dispute-source-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 35
     },
     {
       "subscriptionName": "fulfillment.support-return-source-projection",

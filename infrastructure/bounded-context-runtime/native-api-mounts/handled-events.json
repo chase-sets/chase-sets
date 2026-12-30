@@ -1343,6 +1343,11 @@
       ],
       "streamPrefixes": null
     },
+    "fulfillment-payment-dispute-source-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": null
+    },
     "fulfillment-payment-fraud-source-projection:payments:v1": {
       "projectionRevision": 1,
       "eventTypes": [

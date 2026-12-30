@@ -70,7 +70,10 @@ const abroad: Readonly<Partial<Record<PlatformApiContextName, readonly Subscribe
     ["fulfillment-order-group-admission-subscription", 1],
     ["fulfillment-order-source-projection", 1],
   ],
-  payments: [["fulfillment-payment-fraud-source-projection", 1]],
+  payments: [
+    ["fulfillment-payment-fraud-source-projection", 1],
+    ["fulfillment-payment-dispute-source-projection", 1],
+  ],
   "platform-operations": [["fulfillment-support-return-source-projection", 2]],
   channels: [
     ["fulfillment-channel-observation-subscription", 1],

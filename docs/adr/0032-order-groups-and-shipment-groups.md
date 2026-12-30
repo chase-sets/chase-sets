@@ -78,7 +78,7 @@ anchor then follow-on, two distinct Orders matching `I`.
 Abort reasons are exactly `quote-stale | reservation-rejected | capacity-rejected |
 stage-failed | cancelled | compensating`.
 
-Removal/dissolution reasons are exactly `buyer-cancelled | seller-cancelled | support-cancel-order | seller-cannot-fulfill | payment-deadline | inventory-unavailable | fraud | compensating`.
+Removal/dissolution reasons are exactly `buyer-cancelled | seller-cancelled | support-cancel-order | seller-cannot-fulfill | payment-deadline | payment-dispute-lost | inventory-unavailable | fraud | compensating`.
 
 A removal reason is always the target's own `ordering.order.cancelled` reason. The catalog is the closed set of cancellation reasons that can reach a current group member. The current producers are:
 - `buyer-cancelled` and `seller-cancelled`: the buyer and seller cancel paths in Ordering runtime.
@@ -86,7 +86,7 @@ A removal reason is always the target's own `ordering.order.cancelled` reason. T
 - `inventory-unavailable`: reservation rejection.
 - `support-cancel-order` and `seller-cannot-fulfill`: `support-cancellation-reaction.ts`.
 
-`fraud` and `compensating` are planned. `seller-cannot-fulfill` extends the #7197 brief's list by host decision, and #7197 reproduces it. A new producer that can reach a group member must extend this catalog by contract change before it ships.
+`payment-dispute-lost`, `fraud` and `compensating` are planned. `seller-cannot-fulfill` extends the #7197 brief's list by host decision, and #7197 reproduces it. A new producer that can reach a group member must extend this catalog by contract change before it ships.
 
 All nine facts require `contractVersion: "order-group-admission/v1"`. These are
 the exact names, without `.v1` aliases, `member-added`, or another group namespace.
@@ -390,6 +390,7 @@ including permanent source Order IDs; no old identity touches a later group.
 | Support / `support-cancel-order` | Support decision, Ordering cancellation -> OrderCancelled | P(support-cancel-order) | F(support-cancel-order) | C(support-cancel-order) | S(support-cancel-order) | D |
 | Support seller-cannot-fulfill / `seller-cannot-fulfill` | Support `cancel-order` resolution on a `seller-cannot-fulfill` flow, Ordering cancellation -> OrderCancelled | P(seller-cannot-fulfill) | F(seller-cannot-fulfill) | C(seller-cannot-fulfill) | S(seller-cannot-fulfill) | D |
 | Payment deadline / `payment-deadline` | Ordering deadline reaction -> OrderCancelled | P(payment-deadline) | F(payment-deadline) | C(payment-deadline) | S(payment-deadline) | D |
+| Lost payment dispute / `payment-dispute-lost` | Payments reports a lost dispute, Ordering cancellation -> OrderCancelled | P(payment-dispute-lost) | F(payment-dispute-lost) | C(payment-dispute-lost) | S(payment-dispute-lost) | D |
 | Inventory / `inventory-unavailable` | Inventory rejection, Ordering cancellation -> OrderCancelled | P(inventory-unavailable) | F(inventory-unavailable) | C(inventory-unavailable) | S(inventory-unavailable) | D |
 | Fraud cancellation / `fraud` | Fraud decision, Ordering cancellation -> OrderCancelled | P(fraud) | F(fraud) | C(fraud) | S(fraud) | D |
 | Compensation / `compensating` | Ordering parent failure -> Activate if necessary, OrderCancelled | P(compensating) | F(compensating) | C(compensating) | S(compensating) | D |

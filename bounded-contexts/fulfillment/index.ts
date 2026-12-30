@@ -28,6 +28,7 @@ import {
 import { createChannelShippingPreferencesMcpHandlers } from "./features/channel-fulfillment/api/mcp";
 import { createFulfillmentShipmentMcpHandlers } from "./features/shipments/api/mcp";
 import { createFulfillmentReturnIntakeMcpHandlers } from "./features/return-shipments/api/mcp";
+import { buildFulfillmentPaymentDisputeSourceProjectionHandlers } from "./features/shipments/integrations/source/payment-dispute-source";
 import { buildFulfillmentSupportReturnSourceProjectionHandlers } from "./features/return-shipments/integrations/support/support-source-projection";
 
 const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransactionalPool, FulfillmentHostPorts>({
@@ -96,6 +97,8 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
               });
             },
           }),
+        "payments.fulfillment-payment-dispute-source-projection": () =>
+          buildFulfillmentPaymentDisputeSourceProjectionHandlers(services.db),
         "platform-operations.fulfillment-support-return-source-projection": () =>
           buildFulfillmentSupportReturnSourceProjectionHandlers(services.db),
       },

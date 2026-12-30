@@ -123,6 +123,15 @@
       ],
       "order": 30,
       "projectionHandlerSetNames": ["fulfillment-payment-fraud-source-projection"]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "fulfillment-payment-dispute-source-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["payments.payment-disputed"],
+      "order": 35,
+      "projectionHandlerSetNames": ["fulfillment-payment-dispute-source-projection"]
     }
   ],
   "projectionGroups": [
@@ -153,6 +162,13 @@
       "sourceContextNames": ["payments"],
       "ownedTables": ["fulfillment_payment_fraud_review_holds"],
       "requiredDuringBootstrap": true,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "fulfillment-payment-dispute-source-projection",
+      "sourceContextNames": ["payments"],
+      "ownedTables": ["fulfillment_payment_dispute_holds"],
+      "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     }
   ],

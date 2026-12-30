@@ -19,6 +19,7 @@ export const paymentsWakeRegistryEntry = registryEntry({
     "auth:auth-agent-order-webhook-projection",
     "checkout:checkout.payment-affordance-projection",
     "checkout:checkout.payment-summary-projection",
+    "fulfillment:fulfillment-payment-dispute-source-projection",
     "fulfillment:fulfillment-payment-fraud-source-projection",
     "marketplace:marketplace.buyer-payment-instrument-projection",
     "notifications:notifications-payment-dispute-outbox-projection",
