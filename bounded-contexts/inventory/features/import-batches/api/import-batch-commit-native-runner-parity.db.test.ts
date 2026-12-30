@@ -1004,8 +1004,8 @@ async function again({ checked, askCommit, stocked, onBoth, both, says, caughtUp
 
 /** A repricing that relies on an item's stock is settled before the stock changes. */
 async function repriced(jobs: Jobs) {
-  const { native, commits, stocked, itemAt, reserve, both, says, note, probe, drain, ts, lapse, lines } = jobs;
-  const { state, unitStates, parity } = jobs;
+  const { native, commits, stocked, itemAt, reserve, both, says, note, probe, ts, lapse, lines } = jobs;
+  const { state, unitStates } = jobs;
   await stocked(...places.slice(0, 4).map((place) => at(place, "5")));
   const [one, two, three, four] = await Promise.all(places.slice(0, 4).map(itemAt));
   await reserve(`inventory.item-${one}`, "one", "OPEN");
@@ -1026,9 +1026,7 @@ async function repriced(jobs: Jobs) {
   note("g-waits", await probe(), await ts(), await state(native, waiting), await unitStates(native, waiting));
   await ended("COMMITTED");
   await lapse();
-  // The two count the job's wait differently.
-  note("g-waited", await drain(), await ts());
-  await parity(false);
+  await both("g-waited");
   await says("g-waited", waiting);
   note("g-waited-for", await settled());
 }
@@ -1110,7 +1108,7 @@ async function cut(jobs: Jobs) {
 }
 
 /** What is in stock is not put there again for a unit or a job that does not say so. */
-async function leftovers({ native, onBoth, stocked, commits, drain, both, note, says, state }: Jobs) {
+async function leftovers({ native, onBoth, stocked, commits, both, note, says, state }: Jobs) {
   await stocked(at("loc_main", "5"));
   const [commit] = await commits(own(at("loc_main", "2", offer()), at("loc_back", "3")));
   await both("j-committed");
@@ -1131,7 +1129,8 @@ async function leftovers({ native, onBoth, stocked, commits, drain, both, note, 
   await says("j-unit-lost", commit);
   for (const status of ["queued", "running"]) {
     await reopen(status);
-    note(`j-all-ended-${status}`, await drain(), await state(native, commit));
+    await both(`j-all-ended-${status}`);
+    note(`j-all-ended-${status}-says`, await state(native, commit));
   }
   await says("j-all-ended", commit);
 }
@@ -1544,8 +1543,10 @@ const RECEIPTS: string[] = [
   "j-committed=ran 3 3 3 0 | processed 3",
   "j-unit-lost=ran 1 1 1 0 | processed 1",
   "j-unit-lost-says=completed completed 2/2 attempt 0 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 7 cat_sealed:: loc_main | drafts 1 accepted",
-  "j-all-ended-queued=ran 1 1 1 0 | completed completed 2/2 attempt 1 Commit completed.",
-  "j-all-ended-running=ran 1 1 1 0 | completed completed 2/2 attempt 1 Commit completed.",
+  "j-all-ended-queued=ran 1 1 1 0 | processed 1",
+  "j-all-ended-queued-says=completed completed 2/2 attempt 1 Commit completed.",
+  "j-all-ended-running=ran 1 1 1 0 | processed 1",
+  "j-all-ended-running-says=completed completed 2/2 attempt 1 Commit completed.",
   "j-all-ended-says=completed completed 2/2 attempt 1 Commit completed. | committed 2 2 0 2 | 3 cat_sealed:: loc_back; 7 cat_sealed:: loc_main | drafts 1 accepted",
   "k-incumbent-stopped=units left: true | processed 5",
   "k-incumbent-stopped-says=completed completed 4/4 attempt 0 Commit completed. | committed 4 4 0 4 | 2 cat_sealed:: loc_back; 6 cat_sealed:: loc_main; 3 cat_sealed:: loc_twin_1; 4 cat_sealed:: loc_twin_2 | drafts 1 accepted",

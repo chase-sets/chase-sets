@@ -56,7 +56,8 @@ says. A repeated row finds its receipt.
   waiting job spends no attempt on that.
 - A draft listing that cannot be handed over does not stop the pass.
 - An open job whose units have all ended is ended: completed if every row is there,
-  and failed otherwise.
+  and failed otherwise. A Live export that is completed so is compared with the stock a
+  cutover counted, as after its last row.
 
 ## What is refused
 
