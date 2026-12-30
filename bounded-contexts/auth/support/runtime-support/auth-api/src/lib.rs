@@ -5,6 +5,8 @@
 //! secret may be named in. What it reads is personal as well: nothing here may put a value into a failure or a
 //! log.
 
+mod acceptance;
+mod accepting;
 mod admission;
 mod agent_grants;
 mod attempts;

@@ -18,7 +18,7 @@ use chase_sets_api_mounts::{
     Answer, Commits,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, Type, create_id};
+use chase_sets_event_store::{Pool, Session, Type, column, create_id};
 use chase_sets_identity_api::for_auth::{ForAuth, Named, Sort};
 use chase_sets_owner_writes::transaction;
 use chase_sets_projection_runner::js;
@@ -228,25 +228,11 @@ async fn keep(
     (id, label, new): (&str, &str, &New),
     pages: Option<&str>,
 ) -> Result<(), Ended> {
-    let (user, count) = (evidence.user, i64::from(new.sign_count));
+    let user = evidence.user;
     let mut session = transaction::begin(changes.db).await?;
     let done = async {
         evidence.stands(&mut session).await?;
-        let whose = [
-            (&id as _, Type::TEXT),
-            (&user as _, Type::TEXT),
-            (&new.id as _, Type::TEXT),
-            (&label as _, Type::TEXT),
-        ];
-        let what = [
-            (&new.public_key as _, Type::TEXT),
-            (&count as _, Type::INT8),
-            (&new.device as _, Type::TEXT),
-            (&new.is_backed_up as _, Type::BOOL),
-        ];
-        session.execute(LOOK_UP, &whose).await.map_err(late)?;
-        let all = [whose, what].concat();
-        session.execute(KEEP, &all).await.map_err(late)?;
+        store(&mut session, user, (id, label, new)).await?;
         let Some(pages) = pages else {
             return Ok(());
         };
@@ -255,6 +241,44 @@ async fn keep(
     };
     let done = done.await;
     transaction::finish(session, done).await
+}
+
+/// The same in a transaction that has looked at what it rests on.
+pub async fn store(
+    session: &mut Session,
+    user: &str,
+    (id, label, new): (&str, &str, &New),
+) -> Result<(), Ended> {
+    let count = i64::from(new.sign_count);
+    let whose = [
+        (&id as _, Type::TEXT),
+        (&user as _, Type::TEXT),
+        (&new.id as _, Type::TEXT),
+        (&label as _, Type::TEXT),
+    ];
+    let what = [
+        (&new.public_key as _, Type::TEXT),
+        (&count as _, Type::INT8),
+        (&new.device as _, Type::TEXT),
+        (&new.is_backed_up as _, Type::BOOL),
+    ];
+    session.execute(LOOK_UP, &whose).await.map_err(late)?;
+    let all = [whose, what].concat();
+    session.execute(KEEP, &all).await.map_err(late)?;
+    Ok(())
+}
+
+/// Uses a challenge up in a transaction of its caller. None where it is worth nothing, or was asked for without an
+/// address.
+pub async fn use_up(
+    session: &mut Session,
+    id: &str,
+    challenge: &str,
+) -> Result<Option<String>, Ended> {
+    let of = [(&id as _, Type::TEXT), (&challenge as _, Type::TEXT)];
+    let rows = session.query(USE_UP, &of).await.map_err(late)?;
+    let email = rows.first().map(|row| column::<Option<String>>(row, 1));
+    Ok(email.transpose()?.flatten())
 }
 
 fn made(id: &str, user: &str, given: Value) -> Answer {

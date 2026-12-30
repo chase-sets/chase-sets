@@ -161,7 +161,7 @@ impl Requests {
             metadata: Value::Null,
         };
         changes
-            .first(&format!("auth.magic-link-{id}"), requested)
+            .quietly(&format!("auth.magic-link-{id}"), 0, requested)
             .await?;
         Ok(Answer::ok(
             json!({ "tokenId": id, "expiresAt": expires_at }),

@@ -140,7 +140,8 @@ impl Attempts {
         outcome
     }
 
-    async fn take_back(&self, db: &Pool, one: Try<'_>) -> Result<(), Failed> {
+    /// Counts one less, of a try that turned out to be none.
+    pub async fn take_back(&self, db: &Pool, one: Try<'_>) -> Result<(), Failed> {
         let counted = self.counted(one);
         if counted.is_empty() {
             return Ok(());

@@ -13,7 +13,7 @@ use crate::{
     passkey_removal,
 };
 use chase_sets_api_mounts::rows;
-use chase_sets_event_store::{Session, Type, column};
+use chase_sets_event_store::{Pool, Session, Type, column};
 use chase_sets_identity_api::for_auth::{Contact, ForAuth, Sort};
 use chase_sets_owner_writes::transaction;
 use serde_json::{Value, json};
@@ -92,6 +92,12 @@ impl Stored {
             is_unfinished: column(row, 2)?,
         }))
     }
+}
+
+/// `isFirstProofUnfinished`: whether one ended what was before it and nobody has signed in since.
+pub async fn is_unfinished(db: &Pool, user: &str) -> Result<bool, Ended> {
+    let stored = Stored::of(&mut db.session().await?, user).await?;
+    Ok(stored.is_some_and(|it| it.is_unfinished))
 }
 
 /// What is no list names nobody.

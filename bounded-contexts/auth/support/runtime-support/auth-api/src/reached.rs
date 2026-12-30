@@ -124,7 +124,7 @@ pub async fn sign_in(
 }
 
 /// Of a proof that it is theirs: None where it is refused.
-async fn proved(
+pub async fn proved(
     changes: &Changes<'_>,
     with: With<'_>,
     (user, is_verified): (&str, bool),
@@ -283,12 +283,17 @@ pub const NAMES_REFUSED: [&str; 4] = [
 
 /// What `membershipsOverride` holds of somebody new.
 pub fn owner_of(registered: &Registered) -> Membership {
+    member_of([&registered.membership, &registered.account], OWNER)
+}
+
+/// The same of somebody with this role in an account.
+pub fn member_of([id, account]: [&str; 2], role: &str) -> Membership {
     let membership = json!({
-        "membershipId": registered.membership,
-        "accountId": registered.account,
-        "roleKey": OWNER,
+        "membershipId": id,
+        "accountId": account,
+        "roleKey": role,
         "status": "active",
-        "rolePermissions": role_permissions(OWNER),
+        "rolePermissions": role_permissions(role),
     });
     match membership {
         Value::Object(membership) => membership,

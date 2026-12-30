@@ -73,6 +73,7 @@ const COHORT_QUERIES: &str = include_str!("../../../../founders-cohort/read-mode
 const INVITATION_ROUTES: &str = include_str!("../../../../invitations/api/route.ts");
 const INVITATION_RUNTIME: &str = include_str!("../../../../invitations/api/runtime.ts");
 const INVITATION_DOMAIN: &str = include_str!("../../../../invitations/domain/domain.ts");
+const ACCEPTANCE: &str = include_str!("../../../../invitations/api/acceptance-operation.ts");
 const DIGESTS: &str = include_str!("../../../../../support/runtime-support/secret-digests.ts");
 const INVITATION_QUERIES: &str = include_str!("../../../../invitations/read-model/queries.ts");
 const INVITATION_SCHEMA: &str = include_str!("../../../../invitations/read-model/schema.ts");
@@ -291,6 +292,12 @@ fn the_typescript_is_the_one_this_follows() {
             "export async function appendRegistrationCompleted(",
             "\n}\n",
             0x859a_72e9_e26a_19ea,
+        ),
+        (
+            LIFECYCLE,
+            "export async function appendOnboardingCompleted(",
+            "\n}\n",
+            0x621d_a94c_97c8_4e18,
         ),
         (
             LIFECYCLE,
@@ -1024,6 +1031,24 @@ fn the_typescript_is_the_one_this_follows() {
             "async function verifyInvitationAcceptanceTokenForAuth(",
             "\n}\n",
             0x2925_354e_05d7_181b,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/accept\", async (c) => {",
+            "\n  });\n",
+            0xb2ae_0ddd_54f8_b121,
+        ),
+        (
+            API,
+            "  app.post(\"/internal/auth/invitations/:id/acceptance-authority\", async (c) => {",
+            "\n  });\n",
+            0xecfc_2250_de88_d5b9,
+        ),
+        (
+            ACCEPTANCE,
+            "export type InvitationAcceptanceOperation = ",
+            "",
+            0xa55b_f867_a8f6_d717,
         ),
         (
             API,

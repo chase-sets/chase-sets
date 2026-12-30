@@ -306,7 +306,7 @@ async fn mirror(
 }
 
 /// `readRegistrationConsentRejection`, of what Identity says after it was agreed to.
-fn is_about_consent(refused: &Answer) -> bool {
+pub fn is_about_consent(refused: &Answer) -> bool {
     let code = refused.body["error"]["code"].as_str().unwrap_or_default();
     refused.status == StatusCode::BAD_REQUEST && code.starts_with("registration_consent_")
 }

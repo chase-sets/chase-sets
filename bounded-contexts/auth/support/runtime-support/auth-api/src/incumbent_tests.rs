@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, admission, attempts, changes, choosing, invitations, links,
-    passkey_making, passkey_removal, passkey_sign_in, passkeys, password_change, passwords,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, accepting, admission, attempts, changes, choosing, invitations,
+    links, passkey_making, passkey_removal, passkey_sign_in, passkeys, password_change, passwords,
     phone_codes, providers, reached, registering, requests, routes, sessions, starting, strength,
 };
 use chase_sets_api_mounts::{Access, Waits};
@@ -65,6 +65,13 @@ const PERSONA_ROUTES: &str =
 const SELECTION: &str = include_str!("../../../api-support/account-selection-routes.ts");
 const GUESTS: &str = include_str!("../../../api-support/guest-checkout-routes.ts");
 const INVITATIONS: &str = include_str!("../../../api-support/invitation-routes.ts");
+const JOURNEY: &str = include_str!("../../../../features/invitation-acceptance/api/journey.ts");
+const ATTEMPT: &str = include_str!("../../../../features/invitation-acceptance/domain/attempt.ts");
+const ATTEMPT_STORE: &str =
+    include_str!("../../../../features/invitation-acceptance/api/attempt-store.ts");
+const ATTEMPT_REQUEST: &str =
+    include_str!("../../../../features/invitation-acceptance/api/attempt-request.ts");
+const ROLLOUT: &str = include_str!("../../../../features/invitation-acceptance/api/rollout.ts");
 const INVITED: &str = include_str!(
     "../../../../features/invitation-acceptance/integrations/notifications/notification-intents.ts"
 );
@@ -1129,6 +1136,50 @@ fn the_typescript_is_the_one_this_follows() {
             0xfb51_b915_5a89_5220,
         ),
         (
+            INVITATIONS,
+            "  app.post(\"/invitations/accept\",",
+            "    const identityMutations = createIdentityMutations(c);\n    const token = ",
+            0x386d_e985_da45_b485,
+        ),
+        (
+            INVITATIONS,
+            "  app.post(\"/invitations/acceptance-status\",",
+            "\n  });\n",
+            0xb020_5be8_609e_f432,
+        ),
+        (JOURNEY, "type JourneyInput = ", "", 0x3ea1_b115_25eb_803e),
+        (
+            ATTEMPT,
+            "export const ATTEMPT_MAX_EVENTS = ",
+            "",
+            0xafb9_4d6d_11a0_f18b,
+        ),
+        (
+            ATTEMPT_STORE,
+            "export async function readAttempt(",
+            "",
+            0x9fdd_bfdf_9759_499e,
+        ),
+        (ATTEMPT_REQUEST, "const UUID = ", "", 0x6c6e_82fb_4f9d_8639),
+        (
+            ROLLOUT,
+            "export const invitationAttemptRollout = ",
+            "",
+            0x6646_fdab_81b6_61a5,
+        ),
+        (
+            FIRST_PROOF,
+            "export async function isFirstProofUnfinished(",
+            "\n}\n",
+            0x4616_35ce_ed6e_dc00,
+        ),
+        (
+            FIRST_PROOF,
+            "export async function answerSetAsidePassword(",
+            "\n}\n",
+            0x3a4b_327e_d677_68f3,
+        ),
+        (
             INVITED,
             "export type InvitationAcceptanceLinkRequestedNotificationIntentInput",
             "",
@@ -1482,7 +1533,7 @@ const LEFT: [&str; 5] = [
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 10] = [
+const LEFT_WRITES: [&str; 8] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
@@ -1490,8 +1541,6 @@ const LEFT_WRITES: [&str; 10] = [
     "/api/auth/guest-checkout/claim-with-passkey",
     "/api/auth/guest-checkout/contact",
     "/api/auth/guest-checkout/start",
-    "/api/auth/invitations/accept",
-    "/api/auth/invitations/acceptance-status",
     "/api/auth/staging-persona-sign-in",
 ];
 
@@ -1716,6 +1765,7 @@ fn only_these_tables_are_read() {
         "auth_identity_user_memberships",
         "auth_identity_user_phones",
         "auth_identity_users",
+        "auth_invitation_acceptance_attempts",
         // A column, and no table.
         "auth_methods",
         // Two locks, and no tables.
@@ -1800,7 +1850,7 @@ fn only_these_tables_are_read() {
             // made in one. Nothing else looks at what is stored of them.
             let allowed = match column {
                 "secret_hash" => &["password_change.rs", "passwords.rs"][..],
-                "label" => &["passkey_making.rs"],
+                "label" => &["acceptance.rs", "passkey_making.rs"],
                 "public_key" | "sign_count" => &[
                     "passkey_making.rs",
                     "passkey_sign_in.rs",
@@ -2143,6 +2193,9 @@ fn a_caller_reads_the_same_words() {
             "support.apiSupport.invitationRoutes.invitation.acceptance.token.invalid.or.expired",
             invitations::NO_PROOF,
         ),
+        ("invitationAttempt.invalid", accepting::INVALID),
+        ("invitationAttempt.required", accepting::REQUIRED),
+        ("invitationAttempt.safeRecovery", accepting::RECOVERY),
         (
             "support.apiSupport.phoneCodeRoutes.phone.is.required",
             requests::NO_PHONE,
@@ -2228,6 +2281,8 @@ fn nobody_reads_what_is_personal_without_being_known() {
             routes::USE_LINK,
             routes::INSPECT,
             routes::INVITED,
+            routes::ACCEPT,
+            routes::ACCEPTED,
         ];
         assert_eq!(is_open, is_public.contains(&rule.path), "{}", rule.path);
     }
@@ -2311,6 +2366,22 @@ fn tries_are_counted_as_the_typescript_counts_them() {
             (max, 600_000, false)
         );
     }
+    let accepted = part(
+        INVITATIONS,
+        "const invitationAcceptIpRateLimiter = ",
+        "export function registerInvitationRoutes(",
+    );
+    // Of the place first, as it is counted.
+    let most = accepted.lines().map(str::trim);
+    let most: Vec<&str> = most.filter(|line| line.starts_with("max")).collect();
+    assert_eq!(most, ["max: 10,", "max: 5,"]);
+    assert_eq!(accepted.matches("windowMs: 60 * 60 * 1000,").count(), 2);
+    for (limit, max) in accepting::MOST.into_iter().zip([5, 10]) {
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (max, 3_600_000, false)
+        );
+    }
     let asked = part(PASSKEYS, "const CHALLENGE_PURPOSES", ");\n");
     let rule = "{ max: 30, windowMs: 5 * 60 * 1000 }";
     assert_eq!(asked.matches(rule).count(), 1);
@@ -2339,6 +2410,7 @@ fn tries_are_counted_as_the_typescript_counts_them() {
     let [used_link, opened_from] = links::TRIES;
     let [change, change_from] = password_change::TRIES;
     let [invitation, invitation_from] = invitations::LINKS;
+    let [accepting, accepting_from] = accepting::TRIES;
     for (surface, made) in [
         (routes::BY_WHOM, &pair),
         (routes::BY_PLACE, &pair),
@@ -2356,6 +2428,8 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (opened_from, &opened),
         (invitation, &invited),
         (invitation_from, &invited),
+        (accepting, &accepted),
+        (accepting_from, &accepted),
     ] {
         let named = made.matches(&format!("\"{}\"", surface.name)).count();
         assert_eq!(named, 1, "{}", surface.name);

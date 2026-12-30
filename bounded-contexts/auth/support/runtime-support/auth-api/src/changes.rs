@@ -111,12 +111,18 @@ impl Ended {
             Self::Conflict(why) => {
                 return Ok(Answer::error(StatusCode::CONFLICT, "conflict", &why));
             }
-            Self::Over => (StatusCode::UNAUTHORIZED, "sign_in_ended", starting::OVER),
+            Self::Over => return Ok(over()),
             Self::NotEligible => return Ok(choosing::denied()),
             Self::Failed(failed) => return Err(failed),
         };
         Ok(Answer::error(status, code, message))
     }
+}
+
+/// `signInEnded`
+pub fn over() -> Answer {
+    let (code, why) = ("sign_in_ended", starting::OVER);
+    Answer::error(StatusCode::UNAUTHORIZED, code, why)
 }
 
 impl From<Failed> for Ended {
@@ -425,12 +431,18 @@ impl Changes<'_> {
         Ok(recorded)
     }
 
-    /// Stores the first event of a stream that nobody else knows of. Whoever asked is not told of it: the
+    /// Whether there is a sign-in with this id, or was.
+    pub async fn is_begun(&self, id: &str) -> Result<bool, Ended> {
+        let history = read_stream(&mut self.db.session().await?, &stream(id), usize::MAX).await?;
+        Ok(!history.is_empty())
+    }
+
+    /// Stores one event of a stream that nobody else knows of. Whoever asked is not told of it: the
     /// answer names no commit, as the TypeScript's does not.
-    pub async fn first(&self, stream: &str, event: NewEvent) -> Result<(), Ended> {
+    pub async fn quietly(&self, stream: &str, version: i64, event: NewEvent) -> Result<(), Ended> {
         let write = Append {
             stream,
-            expected: Expected::Version(0),
+            expected: Expected::Version(version),
             context: &self.context,
             events: &[event],
         };

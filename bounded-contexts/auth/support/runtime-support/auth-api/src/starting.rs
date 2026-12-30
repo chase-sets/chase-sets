@@ -179,6 +179,16 @@ impl Changes<'_> {
     }
 
     pub async fn sign_in(&self, lifetimes: Lifetimes, proven: Proven<'_>) -> Result<Given, Ended> {
+        self.sign_in_as(lifetimes, proven, None).await
+    }
+
+    /// The same, with the id that the sign-in was given before.
+    pub async fn sign_in_as(
+        &self,
+        lifetimes: Lifetimes,
+        proven: Proven<'_>,
+        id: Option<&str>,
+    ) -> Result<Given, Ended> {
         let Proven {
             evidence,
             destination,
@@ -206,7 +216,9 @@ impl Changes<'_> {
         if !accounts.contains(&account) {
             return Err(not_theirs("an account was named that is not theirs"));
         }
-        self.session(lifetimes, proven, account, &memberships).await
+        let id = id.map_or_else(|| create_id("ses"), str::to_owned);
+        self.session(lifetimes, proven, (id, account), &memberships)
+            .await
     }
 
     /// `startSessionForUser` and the token of it.
@@ -214,7 +226,7 @@ impl Changes<'_> {
         &self,
         lifetimes: Lifetimes,
         proven: Proven<'_>,
-        account: &str,
+        (id, account): (String, &str),
         memberships: &[Membership],
     ) -> Result<Given, Ended> {
         let Proven {
@@ -226,7 +238,6 @@ impl Changes<'_> {
             .collect::<Result<_, _>>()?;
         js::sort(&mut accounts);
         accounts.dedup();
-        let id = create_id("ses");
         let expires_at = after(lifetimes.session)?;
         let mut payload = json!({
             "sessionId": id,

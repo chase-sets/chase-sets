@@ -98,6 +98,15 @@ impl Admission {
         })))
     }
 
+    /// `qualifiesForFoundersWindow`: whether a wave of the waitlist let somebody in with this address.
+    pub async fn is_founder(&self, email: &str) -> Result<bool, Failed> {
+        if self.config.is_open || email.is_empty() {
+            return Ok(false);
+        }
+        let admitted = rows::all(&self.waitlist, ADMITTED, &[Bind::Text(email)]).await?;
+        Ok(!admitted.is_empty())
+    }
+
     /// Whether somebody Auth does not know becomes a founder, as a wave of the waitlist let them in, or what they
     /// are answered if they may not register. `email` is trimmed and in small letters, and empty for whoever gave a
     /// phone number.
@@ -108,12 +117,12 @@ impl Admission {
         if self.config.is_open {
             return Ok(Ok(false));
         }
-        if !email.is_empty() {
-            for (db, sql, is_founder) in [(&self.waitlist, ADMITTED, true), (db, INVITED, false)] {
-                if !rows::all(db, sql, &[Bind::Text(email)]).await?.is_empty() {
-                    return Ok(Ok(is_founder));
-                }
-            }
+        if self.is_founder(email).await? {
+            return Ok(Ok(true));
+        }
+        let of = [Bind::Text(email)];
+        if !email.is_empty() && !rows::all(db, INVITED, &of).await?.is_empty() {
+            return Ok(Ok(false));
         }
         Ok(Err(forbidden(json!({
             "code": "registration_admission_required",

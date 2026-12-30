@@ -12,7 +12,7 @@ use chase_sets_api_mounts::{
     Answer, Failed,
     rows::{self, Bind},
 };
-use chase_sets_event_store::{Pool, Type};
+use chase_sets_event_store::{Pool, Session, Type};
 use chase_sets_owner_writes::transaction;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
@@ -56,13 +56,22 @@ pub async fn keep(
     let mut session = transaction::begin(changes.db).await?;
     let done = async {
         evidence.stands(&mut session).await?;
-        let of = [id, evidence.user, hash];
-        let of = of.each_ref().map(|it| (it as _, Type::TEXT));
-        session.execute(KEEP, &of).await.map_err(late)?;
-        Ok(())
+        store(&mut session, evidence.user, (id, hash)).await
     };
     let done = done.await;
     transaction::finish(session, done).await
+}
+
+/// The same in a transaction that has looked at what it rests on.
+pub async fn store(
+    session: &mut Session,
+    user: &str,
+    (id, hash): (&str, &str),
+) -> Result<(), Ended> {
+    let of = [id, user, hash];
+    let of = of.each_ref().map(|it| (it as _, Type::TEXT));
+    session.execute(KEEP, &of).await.map_err(late)?;
+    Ok(())
 }
 
 pub async fn stands(db: &Pool, user: &str) -> Result<Value, Failed> {

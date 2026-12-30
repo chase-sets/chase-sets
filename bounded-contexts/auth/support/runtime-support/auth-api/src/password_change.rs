@@ -3,7 +3,7 @@
 
 use crate::{
     attempts::{Attempts, Surface, Try},
-    changes::{Changes, Ended, Evidence, late},
+    changes::{self, Changes, Ended, Evidence, late},
     notice::{self, Notice},
     others::{self, Which},
     passwords,
@@ -11,7 +11,7 @@ use crate::{
     strength::{Weakness, weakness},
 };
 use chase_sets_api_mounts::{
-    Answer, Commits, Hosted, Limit,
+    Answer, Commits, Failed, Hosted, Limit,
     rows::{self, Bind},
 };
 use chase_sets_event_store::{Pool, Type, create_id};
@@ -292,6 +292,44 @@ pub async fn confirm(
         }
     }
     Ok(Answer::ok(json!({ "status": "active" })))
+}
+
+/// `answerSetAsidePassword`: a proof that comes with a password answers for one that was set aside. The same is back in
+/// use, and another takes its place unless it is too easy to guess, which is what this says then.
+pub async fn answer(
+    passwords: &Passwords,
+    changes: &Changes<'_>,
+    user: &str,
+    password: &str,
+) -> Result<Option<Weakness>, Ended> {
+    let stored = passwords::Stored::of(changes.db, user).await?;
+    let Some(stored) = stored.filter(|stored| stored.is_set_aside) else {
+        return Ok(None);
+    };
+    let turn = passwords.turn().await?;
+    let turn = turn.ok_or_else(|| Failed("others were compared for too long".into()))?;
+    let hash = Some(stored.hash.clone());
+    let (compared, turn) = turn.compare(password.to_owned(), hash).await?;
+    if compared != Compared::Wrong {
+        let of = [user, &stored.hash].map(Bind::Text);
+        rows::all(changes.db, CONFIRM, &of).await?;
+        return Ok(None);
+    }
+    if let Some(weak) = weakness(password) {
+        return Ok(Some(weak));
+    }
+    let hash = turn.hash(password.to_owned()).await?;
+    let mut session = transaction::begin(changes.db).await?;
+    let done = async {
+        changes::hold_all(&mut session, user).await?;
+        let of = [user, &stored.hash, &hash];
+        let of = of.each_ref().map(|it| (it as _, Type::TEXT));
+        session.query(NEXT, &of).await.map_err(late)?;
+        Ok(())
+    };
+    let done = done.await;
+    transaction::finish(session, done).await?;
+    Ok(None)
 }
 
 /// Stores the hash `new` of the password `id` in place of the one that was compared, if that is still there, and

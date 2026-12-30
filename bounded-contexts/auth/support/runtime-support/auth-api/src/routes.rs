@@ -3,7 +3,9 @@
 //! `social-login-routes.ts` in `support/api-support`.
 
 use crate::{
-    FORBIDDEN, NAME, SIGNED_OUT, admission,
+    FORBIDDEN, NAME, SIGNED_OUT,
+    accepting::{self, Accepting},
+    admission,
     attempts::{Attempts, Surface, Try},
     changes::{self, Changes, Command, Ended, Refused},
     choosing, current, guests,
@@ -61,6 +63,8 @@ pub const USE_CODE: &str = "/api/auth/phone-code/consume";
 pub const USE_LINK: &str = "/api/auth/magic-link/consume";
 pub const INSPECT: &str = "/api/auth/invitations/inspect";
 pub const INVITED: &str = "/api/auth/invitations/acceptance-link/request";
+pub const ACCEPT: &str = "/api/auth/invitations/accept";
+pub const ACCEPTED: &str = "/api/auth/invitations/acceptance-status";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
 pub const REGISTER: &str = "/api/auth/register";
 pub const CONSENT: &str = "/api/auth/registration-consent";
@@ -229,6 +233,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IP_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IP_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPTANCE_LINK_IP_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IDENTIFIER_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IDENTIFIER_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IDENTIFIER_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_INVITATION_ACCEPT_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -332,6 +342,8 @@ pub static CONTEXT: Context = Context {
             proof(USE_LINK),
             proof(INSPECT),
             proof(INVITED),
+            proof(ACCEPT),
+            proof(ACCEPTED),
             write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
@@ -365,6 +377,7 @@ struct Routes {
     links: Links,
     registering: Registering,
     invitations: Invitations,
+    accepting: Accepting,
     sites: Sites,
 }
 
@@ -388,6 +401,7 @@ impl Routes {
             links: Links::new(hosted),
             registering: Registering::new(hosted),
             invitations: Invitations::new(hosted),
+            accepting: Accepting::new(hosted),
             sites: Sites::of(hosted),
         }
     }
@@ -430,6 +444,7 @@ impl Routes {
                 return answered(self.prove(rule.path, call, acting).await);
             }
             INSPECT | INVITED => return answered(self.invited(rule.path, call).await),
+            ACCEPT | ACCEPTED => return answered(self.accept(rule.path, call, acting).await),
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -576,14 +591,7 @@ impl Routes {
                 self.requests.code(&changes, lifetimes, &body, &from).await
             }
             USE_CODE | USE_LINK => {
-                // Only a sign-in of their own shows that whoever has the number or the address set them up.
-                let own = acting.filter(|it| it.session_id.is_some() && it.grant_id.is_none());
-                let own = own.and(call.caller.as_ref());
-                let with = With {
-                    identity: &self.identity,
-                    admission: &self.requests.admission,
-                    own: own.map(|caller| caller.user_id.as_str()),
-                };
+                let with = self.reached(&call, acting.as_ref());
                 let from = call.address();
                 if path == USE_LINK {
                     let links = &self.links;
@@ -615,6 +623,57 @@ impl Routes {
             .invitations
             .link((&self.db, &identity), by, of, &body, asked);
         link.await
+    }
+
+    /// Whoever follows the link to an invitation, as somebody who is there or as somebody new.
+    async fn accept(
+        &self,
+        path: &str,
+        mut call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Ended> {
+        let body = std::mem::replace(&mut call.body, Body::empty());
+        let body = match body.read_up_to(MOST_PROOF).await {
+            Ok(body) => coerce::parse(&body),
+            Err(unread) => return Ok(unread),
+        };
+        let key = call.headers.get("idempotency-key");
+        let key = key.map(|key| String::from_utf8_lossy(key.as_bytes()).into_owned());
+        let sent = body.as_ref().map(|body| accepting::Sent {
+            body,
+            key: key.as_deref(),
+        });
+        let context = match &call.caller {
+            Some(caller) => changes::context(caller, call.trace.clone()),
+            None => changes::nobody(call.trace.clone()),
+        };
+        let (changes, from) = (self.changes(&call, context), call.address());
+        if path == ACCEPTED {
+            let told = self.accepting.status(&changes, &self.identity, sent, &from);
+            return Ok(told.await);
+        }
+        let sent = sent.ok_or_else(|| Failed("a body that says nothing".into()))?;
+        let (site, pages) = (self.sites.asked(&call), self.sites.pages(&call));
+        let with = accepting::With {
+            reached: self.reached(&call, acting.as_ref()),
+            passwords: &self.password.passwords,
+            site: site.as_ref(),
+            pages: pages.as_deref(),
+            from: &from,
+        };
+        let lifetimes = self.password.lifetimes;
+        self.accepting.accept(&changes, lifetimes, with, sent).await
+    }
+
+    /// Only a sign-in of their own shows that whoever has the number or the address set them up.
+    fn reached<'a>(&'a self, call: &'a Call, acting: Option<&Acting>) -> With<'a> {
+        let own = acting.filter(|it| it.session_id.is_some() && it.grant_id.is_none());
+        let own = own.and(call.caller.as_ref());
+        With {
+            identity: &self.identity,
+            admission: &self.requests.admission,
+            own: own.map(|caller| caller.user_id.as_str()),
+        }
     }
 
     /// Of a change to how somebody signs in. Only a page of ours may ask for it. No cache keeps an answer, but for the
