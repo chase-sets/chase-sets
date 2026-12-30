@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { createConfiguredInMemoryRateLimiter, rateLimitExceededJsonResponse } from "@chase-sets/http/rate-limit";
 import { Hono, type Context } from "hono";
+import { readJsonFields } from "../../../support/request-support/json-body";
 import type { ReputationApiEnv } from "./http";
 import type { ReviewServices } from "./runtime";
 import { ReputationDomainError } from "../domain/common";
@@ -226,7 +227,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       return rateLimited;
     }
 
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.submitReview(
@@ -273,7 +274,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       return rateLimited;
     }
 
-    const body = await c.req.json();
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.updateReview(
@@ -351,7 +352,7 @@ export function createAccountReviewRoutes(services: ReviewServices) {
       return rateLimited;
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = await readJsonFields(c);
 
     try {
       const result = await services.submitReviewReply(

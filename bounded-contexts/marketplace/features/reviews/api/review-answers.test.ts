@@ -31,11 +31,14 @@ function appFor(services: Partial<ReviewServices>) {
     await next();
   });
   app.route("/reviews", createAccountReviewRoutes(services as ReviewServices));
-  return (path: string) =>
+  return (
+    path: string,
+    body: unknown = { attemptId: "review_answer_identity_0001", orderId: "ord_1", feedback: "Thank you." },
+  ) =>
     app.request(`/reviews${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ attemptId: "review_answer_identity_0001", orderId: "ord_1", feedback: "Thank you." }),
+      body: typeof body === "string" ? body : JSON.stringify(body),
     });
 }
 
@@ -79,6 +82,68 @@ describe("what a Review write answers when it fails", () => {
       expect(JSON.stringify(body)).not.toContain(error.message);
     }
     expect(log).toHaveBeenCalled();
+  });
+
+  describe("a request that names nothing", () => {
+    function realApp() {
+      const { eventStore } = createInMemoryEventStore();
+      return appFor(
+        createReviewRuntime({
+          eventStore,
+          // PostgreSQL refuses a zero character in any text.
+          db: {
+            query: vi.fn(async (_sql: string, values: readonly unknown[] = []) => {
+              if (values.some((value) => typeof value === "string" && value.includes("\0"))) {
+                throw new Error("invalid byte sequence for encoding");
+              }
+              return { rows: [] };
+            }),
+          } as never,
+          checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
+        }),
+      );
+    }
+    const review = {
+      attemptId: "review_answer_identity_0001",
+      orderId: "ord_1",
+      subjectAccountId: "acc_buyer",
+      rating: 5,
+      feedback: "Thank you.",
+    };
+
+    it.each([
+      ["", { ...review, orderId: "ord_1 2" }, "order"],
+      ["", { ...review, orderId: "ord_1\u0000" }, "order"],
+      ["", { ...review, subjectAccountId: "acc_buyer\u00002" }, "account"],
+      ["/rev_1%202/update", review, "review"],
+      ["/rev_1%00/update", review, "review"],
+      ["/rev_1%202/withdraw", review, "review"],
+      ["/rev_1%00/withdraw", review, "review"],
+      ["/rev_1%202/reply", review, "review"],
+      ["/rev_1%00/reply", review, "review"],
+    ])("refuses at '%s' an id with a character no id has (%#)", async (path, body, named) => {
+      const response = await realApp()(path, body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "validation_failed", message: expect.stringContaining(`That ${named} ID isn't valid.`) },
+      });
+    });
+
+    it.each(writes.flatMap(([path]) => ["null", "[]", "7", "{not json", ""].map((body) => [path, body] as const)))(
+      "refuses at '%s' the body '%s'",
+      async (path, body) => {
+        const response = await realApp()(path, body);
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.message).not.toMatch(/undefined|null|JSON|properties/);
+      },
+    );
+
+    it("still takes an order id sent with spaces around it", async () => {
+      const response = await realApp()("", { ...review, orderId: " ord_1 " });
+      expect(await response.json()).toMatchObject({
+        error: { message: "This transaction is not eligible for review yet." },
+      });
+    });
   });
 
   it("answers a plain 500 for a stored event this release does not know", async () => {
