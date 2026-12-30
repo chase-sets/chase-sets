@@ -1,0 +1,209 @@
+//! Which provider profiles take part in the sync of a Catalog scope, and with what import each.
+//! A plan is only calculated: no provider is asked and nothing is stored.
+use std::collections::HashSet;
+
+use serde_json::{Value, json};
+
+pub mod game;
+pub mod import;
+pub mod mapping;
+pub mod profile;
+pub mod scope;
+#[cfg(test)]
+mod tests;
+mod unit;
+
+use mapping::Mapping;
+use profile::{Profile, Role};
+use scope::{ReferenceKind, Scope};
+use unit::Unit;
+
+/// Why a scope has no plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Unplanned {
+    /// The scope itself says too little. The text is for the operator.
+    Refused(&'static str),
+    /// This unit's provider has to be asked for its usage before the scope can be planned.
+    Asks(String),
+}
+
+/// The profile versions a plan is made from: those that import, and of a unit without an active
+/// version its other versions.
+fn candidates(profiles: &[Profile]) -> Vec<&Profile> {
+    let can_import = profiles.iter().filter(|profile| {
+        profile.can("source-observation-import")
+            && (!import::plans_none(profile.provider())
+                || game::set_names_line(&profile.unit).is_some()
+                || game::sealed_line(&profile.unit).is_some())
+    });
+    let can_import: Vec<_> = can_import.collect();
+    let active: HashSet<_> = can_import
+        .iter()
+        .filter(|profile| profile.is_active())
+        .map(|profile| profile.unit.as_str())
+        .collect();
+    let taken = can_import
+        .iter()
+        .filter(|profile| profile.is_active() || !active.contains(profile.unit.as_str()));
+    taken.copied().collect()
+}
+
+/// Whether a unit takes part in a scope for which nobody named units.
+fn takes_part(profile: &Profile, scope: &Scope, mappings: &[&Mapping]) -> bool {
+    let unit = &profile.unit;
+    let is_of_game = game::is_of_domain(unit, &scope.domain);
+    let is_of_form = || {
+        let form = scope.form.as_deref();
+        form.is_none_or(|form| game::is_of_form(unit, form))
+    };
+    if game::asks_for_products(unit, scope.kind) {
+        let has_coordinates = || {
+            let mut own = mappings.iter().filter(|mapping| mapping.unit_key == *unit);
+            own.any(|mapping| mapping.sealed_coordinates.is_some())
+        };
+        return scope.kind.names_a_set() && is_of_game && is_of_form() && has_coordinates();
+    }
+    if game::set_names_line(unit).is_some() {
+        return scope.kind == ReferenceKind::ProductLine && is_of_game;
+    }
+    is_of_game && is_of_form() && unit::supports(profile, scope.kind)
+}
+
+/// Plans a stored scope over the profile versions, in their order. The value is the plan as it is
+/// kept with the run.
+pub fn plan(scope: &Value, mappings: &[Mapping], profiles: &[Profile]) -> Result<Value, Unplanned> {
+    let scope = Scope::read(scope).map_err(Unplanned::Refused)?;
+    let mappings: Vec<_> = mappings
+        .iter()
+        .filter(|mapping| mapping.scope_record_id == scope.record)
+        .collect();
+    let without: HashSet<_> = mappings
+        .iter()
+        .filter(|mapping| mapping.is_without_equivalent())
+        .map(|mapping| mapping.unit_key.as_str())
+        .collect();
+    let asked = &scope.participation;
+    let is_named = |unit: &str| asked.selected.iter().any(|key| key == unit);
+    let required: Vec<_> = asked
+        .required
+        .iter()
+        .filter(|unit| !without.contains(unit.as_str()))
+        .collect();
+    let is_restricted = !asked.selected.is_empty() || !required.is_empty();
+    let taking_part: Vec<_> = candidates(profiles)
+        .into_iter()
+        .filter(|profile| {
+            let unit = &profile.unit;
+            if asked.excluded.contains(unit) {
+                return false;
+            }
+            asked.required.contains(unit)
+                || is_named(unit)
+                || !is_restricted && takes_part(profile, &scope, &mappings)
+        })
+        .collect();
+
+    let missing = required
+        .iter()
+        .filter(|unit| !taking_part.iter().any(|profile| profile.unit == ***unit));
+    let mut blockers: Vec<Value> = missing
+        .map(|unit| {
+            json!({
+                "code": "required-provider-unit-missing",
+                "severity": "error",
+                "message": format!(
+                    "{unit} was required for this Catalog scope but no provider profile unit is available."
+                ),
+                "action": "Activate the provider profile unit or remove it from the required provider selection.",
+            })
+        })
+        .collect();
+    // Without a choice of the operator, the scope needs the units its Items come from.
+    let needed: HashSet<&str> = if required.is_empty() {
+        let own = taking_part.iter().filter(|profile| {
+            (is_named(&profile.unit) || profile.is_active())
+                && !without.contains(profile.unit.as_str())
+                && game::set_names_line(&profile.unit).is_none()
+                && profile.role() == Role::Primary
+        });
+        own.map(|profile| profile.unit.as_str()).collect()
+    } else {
+        required.iter().map(|unit| unit.as_str()).collect()
+    };
+
+    let mut units = Vec::with_capacity(taking_part.len());
+    for profile in taking_part {
+        let wanted = unit::Wanted {
+            scope: &scope,
+            profile,
+            mapping: mapping::for_unit(
+                &mappings,
+                profile.provider(),
+                &profile.unit,
+                scope.language.as_deref(),
+            ),
+            is_required: needed.contains(profile.unit.as_str()),
+            is_named: is_named(&profile.unit),
+        };
+        let planned = unit::plan(&wanted);
+        units.push(planned.map_err(|unit::Asks| Unplanned::Asks(profile.unit.clone()))?);
+    }
+    let of_required = units.iter().filter(|unit| unit.is_required);
+    blockers.extend(of_required.flat_map(|unit| unit.blockers.iter().map(unit::Blocker::value)));
+    let (status, explanation) = if !blockers.is_empty() {
+        (
+            "blocked",
+            "Required provider units must be eligible before this Catalog sync can start.",
+        )
+    } else if units
+        .iter()
+        .any(|unit| !unit.is_required && !unit.is_eligible())
+    {
+        (
+            "degraded",
+            "The required provider units are eligible, but at least one selected optional unit cannot participate.",
+        )
+    } else {
+        (
+            "ready",
+            "Eligible provider units are ready to pull Source Observations for this Catalog scope.",
+        )
+    };
+    Ok(json!({
+        "previewVersion": "catalog-sync-provider-participation-preview-v1",
+        "scope": scope.value,
+        "status": status,
+        "startAllowed": status != "blocked",
+        "estimate": estimate(&units),
+        "units": units.into_iter().map(|unit| unit.value).collect::<Vec<_>>(),
+        "blockers": blockers,
+        "explanation": explanation,
+    }))
+}
+
+/// The requests of the units that go, together. Nothing here takes credits: the one provider that
+/// does is asked first.
+fn estimate(units: &[Unit]) -> Value {
+    let going = units
+        .iter()
+        .filter(|unit| unit.is_eligible() && unit.is_selected)
+        .map(|unit| &unit.estimate);
+    let mut total = 0;
+    for estimate in going {
+        let Some(count) = estimate["estimatedRequestCount"].as_u64() else {
+            return json!({
+                "totalEstimatedRequestCount": null,
+                "estimateState": "estimate-unavailable",
+                "estimateReason": estimate["estimateReason"],
+                "creditConsumingProviders": [],
+            });
+        };
+        total += count;
+    }
+    json!({
+        "totalEstimatedRequestCount": total,
+        "estimateState": "estimated",
+        "estimateReason": null,
+        "creditConsumingProviders": [],
+    })
+}
