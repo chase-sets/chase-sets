@@ -85,6 +85,10 @@ pub struct Jobs {
     pub channel: &'static str,
     /// None for a lane that works only on units.
     pub kinds: &'static [&'static str],
+    /// Looks for a job to claim whole before it looks for a unit, so that a long job's
+    /// units do not keep the others waiting. Only for a lane that claims no kind both
+    /// ways: one that cuts jobs has to end their units first.
+    pub whole_first: bool,
     pub units: Option<Units>,
     /// Units of jobs of other kinds in the same table, claimed in this order once
     /// none of `units` can be, each within limits of its own.
@@ -97,7 +101,7 @@ pub struct Jobs {
 
 impl Jobs {
     /// Without units, on the stores' default channel and with their default
-    /// snapshot.
+    /// snapshot. Units it is given go before the jobs it claims whole.
     pub const fn new(
         jobs: &'static str,
         events: &'static str,
@@ -108,6 +112,7 @@ impl Jobs {
             events,
             channel: "durable_job_events",
             kinds,
+            whole_first: false,
             units: None,
             later: &[],
             reconciled: &[],
@@ -471,7 +476,8 @@ pub trait Lane {
         async { Err(Error::State) }
     }
     /// Runs in the transaction that found no job to claim whole. True when it queued
-    /// one, which the lane then looks for in the same transaction.
+    /// one, which the lane then looks for in the same transaction. With
+    /// `Jobs::whole_first` that is before every unit it claims.
     fn idle(&self, _handler: &mut Handler<'_>) -> impl Future<Output = Result<bool, Error>> {
         async { Ok(false) }
     }
@@ -524,10 +530,15 @@ impl Plan {
     /// `Error::Identity` for a lane that is not well formed.
     fn new(schedule: &Schedule, slice: Duration, jobs: Jobs, owner: &str) -> Result<Self, Error> {
         let units = jobs.units.as_ref();
+        let of_units = jobs.unit_claims().flat_map(|units| units.kinds);
+        let unit_kinds: Vec<_> = of_units.copied().collect();
+        let cut = |kind: &&&str| unit_kinds.contains(*kind);
+        let cut_kinds: Vec<_> = jobs.kinds.iter().filter(cut).copied().collect();
         let well_formed = schedule.pass_timeout < CLAIM
             && !slice.is_zero()
             && slice <= schedule.pass_timeout / 2
             && (units.is_some() || !jobs.kinds.is_empty())
+            && !(jobs.whole_first && !cut_kinds.is_empty())
             && jobs.unit_claims().all(|claims| {
                 !claims.kinds.is_empty()
                     && claims.workflow_limit > 0
@@ -543,9 +554,6 @@ impl Plan {
         }
         let sql = DurableJobLaneStatements::new(jobs.jobs, jobs.events, jobs.channel);
         let unit_sql = units.map(|units| DurableJobWorkUnitStatements::new(jobs.jobs, units.table));
-        let of_units = jobs.unit_claims().flat_map(|units| units.kinds);
-        let unit_kinds: Vec<_> = of_units.copied().collect();
-        let cut = |kind: &&&str| unit_kinds.contains(*kind);
         Ok(Self {
             target: schedule.target,
             terminals: None,
@@ -553,7 +561,7 @@ impl Plan {
             unit_sql: unit_sql.transpose().map_err(|_| Error::Identity)?,
             owner: format!("{owner}:{}", schedule.name),
             parked: format!("parked:{}", schedule.name),
-            cut_kinds: jobs.kinds.iter().filter(cut).copied().collect(),
+            cut_kinds,
             unit_kinds,
             jobs,
         })
@@ -633,45 +641,68 @@ impl Plan {
         )))
     }
 
-    /// The next claim: what this lane parked, then a unit, then a whole job. It
-    /// claims no job while units of one it could cut wait for room, or theirs would
-    /// spend its attempts on being cut again.
+    /// The next claim: what this lane parked, then a unit, then a whole job, or the
+    /// last two the other way round (`Jobs::whole_first`).
     async fn claim(&self, lane: &impl Lane, handler: &mut Handler<'_>) -> Result<Taken, Error> {
         let mut taken = Taken::default();
         if let Some(claim) = self.resume(handler).await? {
             taken.claim = Some(claim);
-            return Ok(taken);
-        }
-        if let Some(sql) = &self.unit_sql {
-            for units in self.jobs.unit_claims() {
-                let Some((job, unit, token)) = self.next(handler, units.kinds).await? else {
-                    continue;
-                };
-                let claimed = [
-                    Text(&self.owner),
-                    Text(&token),
-                    Text(CLAIM_MS),
-                    Int(units.workflow_limit),
-                    Int(units.job_limit),
-                    Kinds(units.kinds),
-                    Maybe(Some(&job)),
-                    Maybe(Some(&unit)),
-                ];
-                if let Some(row) = first(handler, &sql.claim, &claimed).await? {
-                    let job = Record::read(&row, "job_")?;
-                    self.publish(handler, DURABLE_JOB_WORK_UNITS_SOURCE, &job)
-                        .await?;
-                    taken.claim = Some((job, Some(Unit::read(&row)?)));
-                    return Ok(taken);
-                }
+        } else if self.jobs.whole_first {
+            self.claim_whole(lane, handler, &mut taken).await?;
+            if taken.claim.is_none() {
+                taken.claim = self.claim_unit(handler).await?;
             }
-            let cut = &self.cut_kinds;
-            if !cut.is_empty() && self.next(handler, cut).await?.is_some() {
-                return Ok(taken);
+        } else {
+            taken.claim = self.claim_unit(handler).await?;
+            if taken.claim.is_none() {
+                self.claim_whole(lane, handler, &mut taken).await?;
             }
         }
-        if self.jobs.kinds.is_empty() {
-            return Ok(taken);
+        Ok(taken)
+    }
+
+    async fn claim_unit(&self, handler: &mut Handler<'_>) -> Result<Option<Claimed>, Error> {
+        let Some(sql) = &self.unit_sql else {
+            return Ok(None);
+        };
+        for units in self.jobs.unit_claims() {
+            let Some((job, unit, token)) = self.next(handler, units.kinds).await? else {
+                continue;
+            };
+            let claimed = [
+                Text(&self.owner),
+                Text(&token),
+                Text(CLAIM_MS),
+                Int(units.workflow_limit),
+                Int(units.job_limit),
+                Kinds(units.kinds),
+                Maybe(Some(&job)),
+                Maybe(Some(&unit)),
+            ];
+            if let Some(row) = first(handler, &sql.claim, &claimed).await? {
+                let job = Record::read(&row, "job_")?;
+                self.publish(handler, DURABLE_JOB_WORK_UNITS_SOURCE, &job)
+                    .await?;
+                return Ok(Some((job, Some(Unit::read(&row)?))));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Claims a job whole, and fails those that ran out of attempts. It claims none
+    /// while units of one it could cut wait for room, or theirs would spend its
+    /// attempts on being cut again.
+    async fn claim_whole(
+        &self,
+        lane: &impl Lane,
+        handler: &mut Handler<'_>,
+        taken: &mut Taken,
+    ) -> Result<(), Error> {
+        let cut = &self.cut_kinds;
+        if self.jobs.kinds.is_empty()
+            || (!cut.is_empty() && self.next(handler, cut).await?.is_some())
+        {
+            return Ok(());
         }
         let policy = DurableJobAcquirePolicy::default();
         let (base, cap) = policy.backoff();
@@ -706,7 +737,7 @@ impl Plan {
                 .await?;
             taken.claim = Some((job, None));
         }
-        Ok(taken)
+        Ok(())
     }
 
     /// `claim`, or the jobs that `reconcile` may end when there is none to take.

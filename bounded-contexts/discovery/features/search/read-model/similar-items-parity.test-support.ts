@@ -91,7 +91,7 @@ async function seed(db: PgQueryable) {
   await db.query(
     `UPDATE discovery_search_items AS item SET blueprint_id=printed.blueprint_id,
       field_filter_values=jsonb_build_array(jsonb_build_object('fieldId','fld_seed_card_variant','valueLabel',printed.label))
-    FROM (VALUES ('peer','bpr_seed_pokemon_card_single','1st Edition'),('tie-1','bpr_seed_magic_sealed_product','deck'),
+    FROM (VALUES ('peer','bpr_seed_pokemon_card_single','1st Edition'),('tie-1','bpr_another_game_card','Cold Foil'),
       ('by-slug','bpr_seed_yugioh_card_print','Foil')) AS printed(id,blueprint_id,label)
     WHERE item.catalog_item_id=printed.id`,
   );
@@ -140,7 +140,7 @@ async function mounted(db: PgQueryable, i: number) {
     if (mode === "semantic" && count > 1)
       expect(body.items?.[1]).toMatchObject({
         catalog_item_id: "tie-1",
-        card_variant: null,
+        card_variant: "Cold Foil",
         image_urls: ["raw", " spaced "],
       });
   }

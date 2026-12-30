@@ -209,6 +209,29 @@ async fn isolates_the_same_ordinal_by_both_checkpoint_and_event() {
 }
 
 #[tokio::test]
+async fn a_site_says_whether_an_earlier_transaction_saved_it() {
+    let mut store = Recorder::default();
+    let key = fixture().checkpoint;
+    let mut first = store.handler(key, "event");
+    assert!(first.next_site().await.unwrap().is_none());
+    // Left whole for a later transaction: nothing refreshed, but started.
+    let untouched = Cursor {
+        id: None,
+        completed: false,
+    };
+    first.save_cursor(untouched, 0).await.unwrap();
+
+    let mut later = store.handler(key, "event");
+    let site = later.next_site().await.unwrap().unwrap();
+    assert!(site.id.is_none() && !site.completed);
+    later.save_cursor(cursor("a", true), 1).await.unwrap();
+
+    let mut done = store.handler(key, "event");
+    assert!(done.next_site().await.unwrap().unwrap().completed);
+    assert!(done.finish().is_ok());
+}
+
+#[tokio::test]
 async fn disabled_and_lost_lease_scopes_cannot_touch_cursors() {
     let mut store = Recorder::default();
     let replay = fixture();
