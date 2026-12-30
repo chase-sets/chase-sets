@@ -60,6 +60,7 @@ function classifyListingError(error: unknown): ListingErrorCode | null {
       case "certification-number-required":
       case "certification-number-invalid":
       case "quantity-exceeds-stock":
+      case "quantity-sold":
       case "command-rejected":
         return error.code;
       default:
