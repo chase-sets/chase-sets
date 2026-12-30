@@ -995,7 +995,7 @@ const runnerGroups = [
   createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
-  // the host's two admissions, which must not hold back the TypeScript jobs. Each
+  // the host's admissions, which must not hold back the TypeScript jobs. Each
   // admission lets one pass in at a time, so one slot serves the jobs under it.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,

@@ -30,6 +30,7 @@ import {
   categoryHostEnvironment,
   categoryHostTargets,
   createNativeJobDispatch,
+  DELIVERY_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
   DISCOVERY_CATEGORY_PROJECTION_BINDING,
   NOTIFICATION_DISPATCH_ADMISSION_LEASE,
@@ -54,6 +55,7 @@ import {
   nativeEvidence,
   nativeEvidenceEnvironment,
   nativeJobAsksCatalogProviders,
+  nativeJobDelivers,
   nativeJobFurtherContexts,
   nativeJobIncumbent,
   nativeJobSchedules,
@@ -1378,6 +1380,14 @@ describe("native scheduled jobs", () => {
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
 
+  it("lets exactly the dispatchers of mail and webhooks deliver, all of which run apart", () => {
+    const names = Object.keys(NATIVE_JOBS) as NativeJobName[];
+    const delivering = names.filter(nativeJobDelivers);
+    expect(delivering).toEqual(names.filter((name) => nativeJobSends(name) || name === WEBHOOKS));
+    expect(delivering).toHaveLength(11);
+    expect(delivering.every(nativeJobRunsApart)).toBe(true);
+  });
+
   it("takes each job's interval from where its context's own schedule does", () => {
     const contexts = new URL("../../../bounded-contexts/", import.meta.url);
     // The worker's own, which no context schedules.
@@ -2361,7 +2371,7 @@ describe("a job on the native host at boot", () => {
     await served.started.jobRunners[DISPATCHER]!.runOnce().catch(() => undefined);
     await served.started.jobRunners[RESTORES]!.runOnce().catch(() => undefined);
     const passes = served.acquired.slice(-2);
-    expect(passes).toEqual([NOTIFICATION_DISPATCH_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
+    expect(passes).toEqual([DELIVERY_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
     for (const refused of [undefined, { ...SES, fromEmail: "nobody" }]) {
       const { started, env, errors } = await start({ jobs: both, ...(refused ? { email: refused } : {}) });
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
@@ -2465,10 +2475,7 @@ describe("a job on the native host at boot", () => {
     expect(Object.keys(started.jobRunners)).toEqual([RECOVERY, WEBHOOKS]);
     await started.jobRunners[WEBHOOKS]!.runOnce().catch(() => undefined);
     await started.jobRunners[RECOVERY]!.runOnce().catch(() => undefined);
-    expect(acquired.slice(-2)).toEqual([
-      NOTIFICATION_DISPATCH_ADMISSION_LEASE,
-      DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE,
-    ]);
+    expect(acquired.slice(-2)).toEqual([DELIVERY_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
   });
 
   it("leaves a job on TypeScript unless every context it works on is bound", async () => {
