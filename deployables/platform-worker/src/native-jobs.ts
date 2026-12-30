@@ -2,6 +2,7 @@ import type { ScheduledJobDeclaration } from "@chase-sets/bounded-context-module
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
+  ebayListingStockWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
   parseEbayOAuthConfiguration,
@@ -580,7 +581,19 @@ export const NATIVE_JOBS = Object.freeze({
     long: true,
     asksOutside: true,
     usesEbay: true,
-    readsLabelsSetting: true,
+    ebayListingSetting: "labels",
+  }),
+  // Channels: lists which of a seller's eBay listings are graded cards that can become inventory. It only reads eBay,
+  // and the seller adds each in the API.
+  "job:channels.ebay-listing-stock.lane-1": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 1_000,
+    // Its parameter is whether sellers may add their listings.
+    pendingSql: ebayListingStockWaitingSql,
+    long: true,
+    asksOutside: true,
+    usesEbay: true,
+    ebayListingSetting: "stock",
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
@@ -1024,9 +1037,17 @@ export function nativeJobReadsPrepaidSetting(name: NativeJobName) {
 }
 
 /** Whether this job works by whether sellers may ask for custom labels on their eBay listings. */
-export function nativeJobReadsLabelsSetting(name: NativeJobName) {
-  return "readsLabelsSetting" in NATIVE_JOBS[name];
+export function nativeJobEbayListingSetting(name: NativeJobName) {
+  const job = NATIVE_JOBS[name];
+  return "ebayListingSetting" in job ? job.ebayListingSetting : undefined;
 }
+/** What sellers may do with the eBay listings they have, as this worker's own Channels is told. */
+export type NativeEbayListings = Readonly<Record<NonNullable<ReturnType<typeof nativeJobEbayListingSetting>>, boolean>>;
+/** The names the host reads those settings by, `on` or `off`, each only with the job that works by it. */
+export const nativeEbayListingVariables = {
+  labels: "NATIVE_EBAY_LISTING_LABELS",
+  stock: "NATIVE_EBAY_LISTING_STOCK",
+} as const satisfies Readonly<Record<keyof NativeEbayListings, string>>;
 
 /** What this job warns of when a pass counts anything that waits for a person. */
 export function nativeJobWarning(name: NativeJobName) {

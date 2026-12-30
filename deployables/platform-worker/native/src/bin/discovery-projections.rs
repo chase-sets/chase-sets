@@ -1583,11 +1583,10 @@ async fn host() -> Result<(), ()> {
     if ebay.is_some_and(|custody| !chase_sets_channels_ebay::keep(custody)) {
         return Err(());
     }
-    if config
-        .listing_labels
-        .is_some_and(|on| !jobs::listing_labels(on))
-    {
-        return Err(());
+    for (asked, allowed) in jobs::ON_REQUEST.iter().zip(config.on_request) {
+        if allowed.is_some_and(|on| !(asked.enable)(on)) {
+            return Err(());
+        }
     }
     if catalog_providers.is_some_and(|settings| {
         !chase_sets_catalog_provider_scope_refresh_runner::postgres::keep(settings)

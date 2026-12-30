@@ -16,6 +16,7 @@ import { createWorkerRunnerLoop, jobHostFingerprint } from "@chase-sets/platform
 import {
   ebayListingChecksWaitingSql,
   ebayListingLabelsWaitingSql,
+  ebayListingStockWaitingSql,
   outboundWorkWaitingSql,
   parseChannelCredentialKeyring,
 } from "@chase-sets/channels/server";
@@ -52,6 +53,8 @@ import {
   loadNativeJobs,
   NATIVE_JOBS,
   nativeEbayEnvironment,
+  type NativeEbayListings,
+  nativeEbayListingVariables,
   nativeEmail,
   nativeEvidence,
   nativeEvidenceEnvironment,
@@ -129,12 +132,14 @@ const CLEANUP = "support-evidence-operation-cleanup";
 const OUTBOUND = "job:channels.outbound-operations.lane-1";
 const LISTING_CHECKS = "job:channels.ebay-listing-checks.lane-1";
 const LISTING_LABELS = "job:channels.ebay-listing-labels.lane-1";
+const LISTING_STOCK = "job:channels.ebay-listing-stock.lane-1";
 const SETUP_CHECKS = "channels.ebay-seller-setup-reconciliation";
 // These find their work in Channels' own tables, which know of no parked job.
 const QUESTIONS = new Map<string, string>([
   [OUTBOUND, outboundWorkWaitingSql],
   [LISTING_CHECKS, ebayListingChecksWaitingSql],
   [LISTING_LABELS, ebayListingLabelsWaitingSql],
+  [LISTING_STOCK, ebayListingStockWaitingSql],
 ]);
 const EBAY_JOBS = [
   "channels.ebay-credential-refresh",
@@ -144,6 +149,12 @@ const EBAY_JOBS = [
   OUTBOUND,
   LISTING_CHECKS,
   LISTING_LABELS,
+  LISTING_STOCK,
+] as const;
+/** The jobs that work with the listings a seller has only as far as sellers may ask for it. */
+const ON_REQUEST = [
+  [LISTING_LABELS, "labels", "NATIVE_EBAY_LISTING_LABELS"],
+  [LISTING_STOCK, "stock", "NATIVE_EBAY_LISTING_STOCK"],
 ] as const;
 const EBAY = {
   application: {
@@ -528,7 +539,7 @@ describe("native scheduled jobs", () => {
     expect(environment(FUNDINGS, false)).toEqual({ NATIVE_PREPAID_BALANCE: "off" });
     expect(() => environment(FUNDINGS)).toThrow("refused");
     expect(environment(DEADLINES, true)).toEqual({});
-    // The name the host reads it by, and the one job it is read for.
+    // The names the host reads them by, and the job each is read for.
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     expect(registry).toContain('pub const PREPAID_BALANCE: &str = "NATIVE_PREPAID_BALANCE";');
     expect(registry).toContain(`pub const FUNDING: &str = "${FUNDINGS}";`);
@@ -1006,11 +1017,9 @@ describe("native scheduled jobs", () => {
         undefined,
         ebay,
         undefined,
-        false,
+        { labels: false, stock: false },
       );
-      return Object.fromEntries(
-        Object.entries(env).filter(([key]) => /NATIVE_EBAY_(?!LISTING_LABELS)|KEYRING/u.test(key)),
-      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => /NATIVE_EBAY_(?!LISTING_)|KEYRING/u.test(key)));
     };
     const neither = { NATIVE_EBAY_ENVIRONMENT: "off", NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON: "" };
     const application = {
@@ -1040,8 +1049,7 @@ describe("native scheduled jobs", () => {
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
     const strings = (declared: string) => {
       const body = new RegExp(`pub const ${declared} = &?\\[([^\\]]*)\\];`, "u").exec(registry)?.[1];
-      const names = body!.replace("LABELLING", `"${LISTING_LABELS}"`);
-      return [...names.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
+      return [...body!.matchAll(/"([^"]+)"/gu)].map((match) => match[1]);
     };
     expect(registry).toContain('pub const EBAY_ENVIRONMENT: &str = "NATIVE_EBAY_ENVIRONMENT";');
     expect(registry).toContain('pub const EBAY_KEYRING: &str = "NATIVE_CHANNELS_CREDENTIAL_KEYRING_JSON";');
@@ -1050,8 +1058,8 @@ describe("native scheduled jobs", () => {
     expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("usesEbay" in job ? [name] : []))).toEqual(EBAY_JOBS);
   });
 
-  it("tells the host whether sellers may ask for custom labels only with the job that gives them", () => {
-    const environment = (name: NativeJobName, ebayListingLabels?: boolean) => {
+  it("tells the host what sellers may do with their eBay listings only with the job that works by it", () => {
+    const environment = (name: NativeJobName, ebayListings?: NativeEbayListings) => {
       const listed = [{ name, intervalMs: 1_000 }];
       const env = categoryHostEnvironment(
         "/tmp/x/host.sock",
@@ -1067,21 +1075,33 @@ describe("native scheduled jobs", () => {
         ...([undefined, undefined, undefined, undefined, undefined, undefined, undefined] as const),
         EBAY,
         undefined,
-        ebayListingLabels,
+        ebayListings,
       );
-      return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("NATIVE_EBAY_LISTING_LABELS")));
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.startsWith("NATIVE_EBAY_LISTING_")));
     };
-    expect(environment(LISTING_LABELS, true)).toEqual({ NATIVE_EBAY_LISTING_LABELS: "on" });
-    expect(environment(LISTING_LABELS, false)).toEqual({ NATIVE_EBAY_LISTING_LABELS: "off" });
-    expect(() => environment(LISTING_LABELS)).toThrow("refused");
-    expect(environment(LISTING_CHECKS, true)).toEqual({});
+    const [none, every] = [
+      { labels: false, stock: false },
+      { labels: true, stock: true },
+    ];
+    for (const [name, setting, variable] of ON_REQUEST) {
+      expect(environment(name, { ...none, [setting]: true })).toEqual({ [variable]: "on" });
+      expect(environment(name, { ...every, [setting]: false })).toEqual({ [variable]: "off" });
+      expect(() => environment(name)).toThrow("refused");
+    }
+    expect(environment(LISTING_CHECKS, every)).toEqual({});
     // The name the host reads it by, and the one job it is read for.
     const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
-    expect(registry).toContain('pub const LISTING_LABELS: &str = "NATIVE_EBAY_LISTING_LABELS";');
-    expect(registry).toContain(`pub const LABELLING: &str = "${LISTING_LABELS}";`);
-    expect(Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("readsLabelsSetting" in job ? [name] : []))).toEqual([
-      LISTING_LABELS,
-    ]);
+    const asked = [...registry.matchAll(/OnRequest \{\s*job: "([^"]+)",\s*variable: "([^"]+)",/gu)];
+    expect(asked.map(([, name, variable]) => [name, variable])).toEqual(
+      ON_REQUEST.map(([name, , variable]) => [name, variable]),
+    );
+    expect(
+      Object.entries(NATIVE_JOBS).flatMap(([name, job]) =>
+        "ebayListingSetting" in job
+          ? [[name, job.ebayListingSetting, nativeEbayListingVariables[job.ebayListingSetting]]]
+          : [],
+      ),
+    ).toEqual(ON_REQUEST);
   });
 
   it("knows an eBay application or a keyring the host would refuse before it is given one", () => {
@@ -2076,7 +2096,7 @@ describe("a job on the native host at boot", () => {
       catalogPictures?: NativeCatalogPictures;
       ebay?: NativeEbay;
       prepaidBalance?: boolean;
-      ebayListingLabels?: boolean;
+      ebayListings?: NativeEbayListings;
       pools?: Parameters<typeof startDiscoveryCategoryNative>[0]["pools"];
       /** What the host answers a pass of a job; without it a pass is answered as an attestation. */
       passes?: (name: NativeJobName) => string | Promise<string>;
@@ -2120,7 +2140,7 @@ describe("a job on the native host at boot", () => {
       ...(options.catalogPictures ? { catalogPictures: options.catalogPictures } : {}),
       ...(options.ebay ? { ebay: options.ebay } : {}),
       ...(options.prepaidBalance === undefined ? {} : { prepaidBalance: options.prepaidBalance }),
-      ...(options.ebayListingLabels === undefined ? {} : { ebayListingLabels: options.ebayListingLabels }),
+      ...(options.ebayListings ? { ebayListings: options.ebayListings } : {}),
       ...(options.pools ? { pools: options.pools } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
@@ -2497,7 +2517,11 @@ describe("a job on the native host at boot", () => {
     const selling = EBAY_JOBS.map((name) => ({ name, intervalMs: NATIVE_JOBS[name].intervalMs }));
     const listed: readonly NativeJobSchedule[] = [...jobs, ...selling];
     for (const ebay of [EBAY, NO_EBAY]) {
-      const { started, env, errors, acquired } = await start({ jobs: listed, ebay, ebayListingLabels: false });
+      const { started, env, errors, acquired } = await start({
+        jobs: listed,
+        ebay,
+        ebayListings: { labels: false, stock: false },
+      });
       expect(errors).toEqual([]);
       expect(Object.keys(started.jobRunners)).toEqual([RESTORES, ...EBAY_JOBS]);
       expect(env).toMatchObject(nativeEbayEnvironment(ebay));
@@ -2517,25 +2541,28 @@ describe("a job on the native host at boot", () => {
     }
   });
 
-  it("takes over the job that gives eBay listings custom labels only once it knows whether sellers may ask for them", async () => {
+  it("takes over a job sellers ask for with their eBay listings only once it knows whether they may", async () => {
     if (process.platform === "win32") return;
-    const both = [...jobs, { name: LISTING_LABELS, intervalMs: 1_000 }] as const;
-    for (const ebayListingLabels of [true, false]) {
-      const waiting = vi.fn(async () => ({ rows: [{}] }));
-      const pools = { channels: { query: waiting } as never };
-      const { started, env, errors } = await start({ jobs: both, ebay: EBAY, ebayListingLabels, pools });
-      expect(errors).toEqual([]);
-      expect(Object.keys(started.jobRunners)).toEqual([RESTORES, LISTING_LABELS]);
-      expect(env.NATIVE_EBAY_LISTING_LABELS).toBe(ebayListingLabels ? "on" : "off");
-      // Turned off, it is asked for only while a file eBay already has is followed.
-      await started.jobRunners[LISTING_LABELS]!.runOnce().catch(() => undefined);
-      expect(waiting).toHaveBeenCalledExactlyOnceWith(ebayListingLabelsWaitingSql, [String(ebayListingLabels)]);
+    for (const [name, setting, variable] of ON_REQUEST) {
+      const both = [...jobs, { name, intervalMs: 1_000 }] as const;
+      for (const allowed of [true, false]) {
+        const waiting = vi.fn(async () => ({ rows: [{}] }));
+        const pools = { channels: { query: waiting } as never };
+        const ebayListings = { labels: !allowed, stock: !allowed, [setting]: allowed };
+        const { started, env, errors } = await start({ jobs: both, ebay: EBAY, ebayListings, pools });
+        expect(errors).toEqual([]);
+        expect(Object.keys(started.jobRunners)).toEqual([RESTORES, name]);
+        expect(env[variable]).toBe(allowed ? "on" : "off");
+        // Turned off, it is asked for only while something it began or has to forget is left.
+        await started.jobRunners[name]!.runOnce().catch(() => undefined);
+        expect(waiting).toHaveBeenCalledExactlyOnceWith(QUESTIONS.get(name), [String(allowed)]);
+      }
+      const { started, env, errors } = await start({ jobs: both, ebay: EBAY });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /EBAY|KEYRING|CHANNELS|INVENTORY/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "ebay-listings", name));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
     }
-    const { started, env, errors } = await start({ jobs: both, ebay: EBAY });
-    expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
-    expect(Object.keys(env).filter((name) => /EBAY|KEYRING|CHANNELS|INVENTORY/u.test(name))).toEqual([]);
-    expect(errors).toEqual(refusal("host", "listing-labels", LISTING_LABELS));
-    expect(JSON.stringify(errors)).not.toContain("fixture");
   });
 
   it("runs the webhook dispatcher apart from the other passes and the revocation recovery among them", async () => {
@@ -2725,7 +2752,9 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain("prepaidBalance:createSettlementPrepaidBalanceSwitch().acceptsFunding(),");
     expect(flat).toContain("prepaidBalanceSwitch:createSettlementPrepaidBalanceSwitch(),");
     // By the setting this worker's own Channels is given.
-    expect(flat).toContain("ebayListingLabels:config.ebayListingLabelsEnabled,");
+    expect(flat).toContain(
+      "ebayListings:{labels:config.ebayListingLabelsEnabled,stock:config.ebayListingStockEnabled},",
+    );
     expect(flat).toContain("ebayListingLabelsEnabled:config.ebayListingLabelsEnabled,");
     // What Discovery's jobs need is given only where this worker would schedule them.
     expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");

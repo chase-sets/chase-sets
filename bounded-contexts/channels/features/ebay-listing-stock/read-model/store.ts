@@ -211,6 +211,9 @@ export async function settleStockRow(
   );
 }
 
+/** What became of a confirmed listing is kept this long after the seller confirmed it. */
+export const oldStockSql = "stock.asked_at<now()-interval '90 days'";
+
 /** Removes what belongs to a connection that has ended, and old results. */
 export async function forgetStock(db: PgQueryable) {
   await db.query(
@@ -218,7 +221,7 @@ export async function forgetStock(db: PgQueryable) {
      WHERE binding.current_connection_id=run.connection_id)`,
   );
   await db.query(
-    `DELETE FROM channels_ebay_listing_stock stock WHERE stock.asked_at<now()-interval '90 days'
+    `DELETE FROM channels_ebay_listing_stock stock WHERE ${oldStockSql}
      OR NOT EXISTS (SELECT 1 FROM channels_ebay_seller_bindings binding
        WHERE binding.current_connection_id=stock.connection_id)`,
   );

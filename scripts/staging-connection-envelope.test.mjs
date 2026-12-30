@@ -644,6 +644,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("job:channels.outbound-operations.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-checks.lane-1", true)).toBe(3);
     expect(nativeDispatchPassSessions("job:channels.ebay-listing-labels.lane-1", true)).toBe(3);
+    // Channels and control.
+    expect(nativeDispatchPassSessions("job:channels.ebay-listing-stock.lane-1", true)).toBe(2);
     // The recovery shares the projections' admission, and keeps fewer sessions there than the widest group.
     expect(nativeDispatchPassSessions("auth.agent-grant-revocation-recovery", true)).toBe(0);
     expect(nativeHostPassSessions("", true, "auth.agent-grant-revocation-recovery")).toBe(5);

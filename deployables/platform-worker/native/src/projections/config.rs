@@ -192,7 +192,7 @@ pub struct Config {
     /// accounts, as far as the worker has them: present exactly with one of them.
     pub ebay: Option<Custody>,
     /// Whether sellers may ask for custom labels: present exactly with the job that sends them.
-    pub listing_labels: Option<bool>,
+    pub on_request: [Option<bool>; jobs::ON_REQUEST.len()],
     /// How the job that asks Catalog's providers may ask them: present exactly with it.
     pub catalog_providers: Option<provider_scopes::Settings>,
     /// What the lane that promotes the providers' records may promote and where it keeps their
@@ -720,13 +720,16 @@ impl Config {
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;
         let sells = jobs.iter().any(|j| jobs::SELLING.contains(&j.job.name()));
         let ebay = ebay_custody(sells, &get)?;
-        let labelling = jobs.iter().any(|j| j.job.name() == jobs::LABELLING);
-        let listing_labels = match get(jobs::LISTING_LABELS).as_deref() {
-            Some("on") if labelling => Some(true),
-            Some("off") if labelling => Some(false),
-            None if !labelling => None,
-            _ => return None,
-        };
+        let mut on_request = [None; jobs::ON_REQUEST.len()];
+        for (kept, asked) in on_request.iter_mut().zip(&jobs::ON_REQUEST) {
+            let listed = jobs.iter().any(|j| j.job.name() == asked.job);
+            *kept = match get(asked.variable).as_deref() {
+                Some("on") if listed => Some(true),
+                Some("off") if listed => Some(false),
+                None if !listed => None,
+                _ => return None,
+            };
+        }
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
             (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
@@ -948,7 +951,7 @@ impl Config {
             google_shopping,
             merchant,
             ebay,
-            listing_labels,
+            on_request,
             catalog_providers,
             catalog_reviews,
             ses,

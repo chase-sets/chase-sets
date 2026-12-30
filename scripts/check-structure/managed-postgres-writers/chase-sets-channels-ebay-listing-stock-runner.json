@@ -1,0 +1,16 @@
+{
+  "dir": "bounded-contexts/channels/features/ebay-listing-stock/api/listing-stock-runner",
+  "holds": "Binds the job that lists which of a seller's eBay listings can become inventory to the shared runner. It keeps the lists sellers ask for and what is left of a reading in Channels' own tables, and forgets what belongs to a connection that ended.",
+  "manifest": "24f6a1d5c4677b6bf54a911a69e21906a7f18180562dcfee57a3bae4e472e932",
+  "consumers": {
+    "examples/channels_ebay_stock_parity.rs": "2604397167c0ef94211ae3c50d6b057c89ab0675f48e5ddcad238ea3897d276c",
+    "src/lib.rs": "144c7414a57759418848431711c0e709dd7351dcdac7f9a3be36740fe07288dc",
+    "src/postgres.rs": "da4d486c463a3ac56fc153b6814f23e9ccb85103c43ff25920930d3f22584108",
+    "src/postgres/read.rs": "a25d98c3727f0526222deb0b934d77263779347d61d445eb3f0ecbafa04731a8",
+    "src/postgres/store.rs": "df1d4837d7be64f8394cc50cc2141c585e08e3a88d31198efba4980c72dad0dd",
+    "src/stock.rs": "99a4ea7575c4c36684d3728ce862b3805b4f40d17b73afa4b14ae8c58d603422",
+    "src/tests.rs": "e3b118e1d7301e41d578c4be6ea5c5bdddc1264629336e188334a779fbe9453f",
+    "src/tests/job.rs": "3e700ab9c7d79b245b12627377b48cf99c4706173a77cbeb4e7adc2dc2db07ea",
+    "src/tests/judging.rs": "8c23514869b9a08757de9f8b967199c3978eeab58d9fe9f287a78c6bca25fba2"
+  }
+}

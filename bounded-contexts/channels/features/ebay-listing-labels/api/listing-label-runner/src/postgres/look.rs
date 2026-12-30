@@ -1,7 +1,8 @@
 //! Reads a seller's listings back to see which of the sent labels they show (`look`).
 use super::{
     Halt, READ, on,
-    read::{Spending, came, complete, settled},
+    read::settled,
+    reading::{Spending, came, complete},
     reserve, settle, standing,
     store::Look,
 };

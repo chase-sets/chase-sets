@@ -3096,7 +3096,7 @@ fn job_setting(s: &str) -> Option<String> {
     if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
         return Some(MERCHANT[i].into());
     }
-    if s == jobs::EBAY_ENVIRONMENT || s == jobs::LISTING_LABELS {
+    if s == jobs::EBAY_ENVIRONMENT || jobs::ON_REQUEST.iter().any(|asked| asked.variable == s) {
         return Some("off".into());
     }
     if s == jobs::EBAY_KEYRING {
@@ -3242,6 +3242,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_deletion_consumer_runner::postgres as ebay_deletions;
     use chase_sets_channels_ebay_listing_check_runner::postgres as ebay_listings;
     use chase_sets_channels_ebay_listing_label_runner::postgres as ebay_labels;
+    use chase_sets_channels_ebay_listing_stock_runner::postgres as ebay_stock;
     use chase_sets_channels_ebay_orders_runner::postgres as ebay_orders;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_ebay_setup_check_runner::postgres as ebay_setups;
@@ -3516,6 +3517,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_labels::ListingLabels::SCHEDULE.name,
                 "job:channels.ebay-listing-labels.lane-1.run"
+            ),
+            (
+                ebay_stock::ListingStock::SCHEDULE.name,
+                "job:channels.ebay-listing-stock.lane-1.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
@@ -3953,50 +3958,47 @@ fn only_the_jobs_that_work_with_ebay_come_with_the_application_and_the_keyring()
         let gone = names.iter().map(|name| (name.as_str(), None));
         job_config(&gone.chain(more.iter().copied()).collect::<Vec<_>>())
     };
-    let labels = (jobs::LISTING_LABELS, None);
+    let [labels, stock] = jobs::ON_REQUEST.map(|asked| (asked.variable, None));
     for (job, one) in jobs::SELLING.iter().zip(&off) {
-        let more = if *job == jobs::LABELLING {
-            &[labels][..]
-        } else {
-            &[]
-        };
-        assert!(without(one, more).unwrap().ebay.is_some());
+        let own = jobs::ON_REQUEST.iter().filter(|asked| asked.job == *job);
+        let more: Vec<_> = own.map(|asked| (asked.variable, None)).collect();
+        assert!(without(one, &more).unwrap().ebay.is_some());
     }
     let all = off.concat();
     let (environment, ring) = ((jobs::EBAY_ENVIRONMENT, None), (jobs::EBAY_KEYRING, None));
     for left in [
-        &[labels][..],
-        &[labels, environment],
-        &[labels, ring],
+        &[labels, stock][..],
+        &[labels, stock, environment],
+        &[labels, stock, ring],
+        &[labels, environment, ring],
         &[environment, ring],
     ] {
         assert!(without(&all, left).is_none());
     }
-    let none = [labels, environment, ring];
+    let none = [labels, stock, environment, ring];
     assert!(without(&all, &none).unwrap().ebay.is_none());
     let one = (id, Some("fixture-client"));
-    assert!(without(&all, &[labels, environment, ring, one]).is_none());
+    assert!(without(&all, &[labels, stock, environment, ring, one]).is_none());
 }
 
 #[test]
-fn only_the_job_that_sends_labels_comes_with_whether_sellers_may_ask() {
-    assert!(jobs::SELLING.contains(&jobs::LABELLING));
-    let said = |text| job_config(&[(jobs::LISTING_LABELS, text)])?.listing_labels;
-    assert_eq!(
-        (said(Some("on")), said(Some("off"))),
-        (Some(true), Some(false))
-    );
-    for bad in [None, Some(""), Some("true"), Some("On")] {
-        assert!(
-            job_config(&[(jobs::LISTING_LABELS, bad)]).is_none(),
-            "{bad:?}"
+fn a_job_sellers_ask_for_comes_with_whether_they_may_and_no_other_does() {
+    for (n, asked) in jobs::ON_REQUEST.iter().enumerate() {
+        assert!(jobs::SELLING.contains(&asked.job));
+        let said = |text| job_config(&[(asked.variable, text)])?.on_request[n];
+        assert_eq!(
+            (said(Some("on")), said(Some("off"))),
+            (Some(true), Some(false))
         );
+        for bad in [None, Some(""), Some("true"), Some("On")] {
+            assert!(job_config(&[(asked.variable, bad)]).is_none(), "{bad:?}");
+        }
+        let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(asked.job, s));
+        let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
+        assert!(job_config(&edits).is_none());
+        edits.push((asked.variable, None));
+        assert_eq!(job_config(&edits).unwrap().on_request[n], None);
     }
-    let settings = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LABELLING, s));
-    let mut edits: Vec<_> = settings.iter().map(|name| (name.as_str(), None)).collect();
-    assert!(job_config(&edits).is_none());
-    edits.push((jobs::LISTING_LABELS, None));
-    assert_eq!(job_config(&edits).unwrap().listing_labels, None);
 }
 
 #[test]

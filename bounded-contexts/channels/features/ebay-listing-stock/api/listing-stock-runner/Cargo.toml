@@ -1,0 +1,34 @@
+[package]
+name = "chase-sets-channels-ebay-listing-stock-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-channels-ebay/native-postgres",
+  "chase-sets-channels-ebay-listing-check-runner/native-postgres",
+  "chase-sets-channels-ebay-listing-label-runner/native-postgres",
+  "chase-sets-projection-runner/native-postgres",
+  "dep:tokio-postgres",
+]
+
+[dependencies]
+chase-sets-channels-ebay = { path = "../../../ebay-connection/api/ebay-client" }
+# What a seller has on eBay.
+chase-sets-channels-ebay-listing-check-runner = { path = "../../../ebay-connection/api/listing-check-runner" }
+# What reading it takes, which that job does the same way.
+chase-sets-channels-ebay-listing-label-runner = { path = "../../../ebay-listing-labels/api/listing-label-runner" }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+serde = { version = "1", features = ["derive"] }
+# JSON.parse reads each number as the nearest double; the default parser can miss by one bit.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_stock_parity"
+required-features = ["native-postgres"]

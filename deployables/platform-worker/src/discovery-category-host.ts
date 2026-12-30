@@ -16,6 +16,8 @@ import {
   isNativeJobReason,
   NATIVE_JOBS,
   nativeEbayEnvironment,
+  type NativeEbayListings,
+  nativeEbayListingVariables,
   nativeEmailEnvironment,
   nativeGoogleMerchantEnvironment,
   nativeEvidenceEnvironment,
@@ -27,11 +29,11 @@ import {
   nativeJobAsksStripe,
   nativeJobDeletesEvidence,
   nativeJobAsksVoyage,
+  nativeJobEbayListingSetting,
   nativeJobFurtherContexts,
   nativeJobQueuesForGoogle,
   nativeJobPromotesCatalog,
   nativeJobSends,
-  nativeJobReadsLabelsSetting,
   nativeJobReadsPrepaidSetting,
   nativeJobUsesEbay,
   nativeJobWarning,
@@ -692,7 +694,7 @@ export function categoryHostEnvironment(
   evidence?: NativeEvidence,
   ebay?: NativeEbay,
   prepaidBalance?: boolean,
-  ebayListingLabels?: boolean,
+  ebayListings?: NativeEbayListings,
   idle?: Readonly<{ socket: string; pools: HostPools }>,
   schedule?: Readonly<{ socket: string; ownerId: string; apart: readonly string[]; controlUrl: string }>,
   catalogPictures?: NativeCatalogPictures,
@@ -786,10 +788,12 @@ export function categoryHostEnvironment(
     if (prepaidBalance === undefined) refused();
     env.NATIVE_PREPAID_BALANCE = prepaidBalance ? "on" : "off";
   }
-  // Whether sellers may ask for custom labels on their eBay listings, with the job that gives them.
-  if (jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) {
-    if (ebayListingLabels === undefined) refused();
-    env.NATIVE_EBAY_LISTING_LABELS = ebayListingLabels ? "on" : "off";
+  // What sellers may do with the eBay listings they have, each with the job that works by it.
+  for (const { name } of jobs) {
+    const setting = nativeJobEbayListingSetting(name);
+    if (!setting) continue;
+    if (!ebayListings) refused();
+    env[nativeEbayListingVariables[setting]] = ebayListings[setting] ? "on" : "off";
   }
   // The host serves each service only with both its socket and its bindings, and
   // refuses a binding no selected service reads or writes.
@@ -893,8 +897,8 @@ export type DiscoveryCategoryHostOptions = Readonly<{
   ebay?: NativeEbay;
   /** Whether the worker holds added funds as Prepaid Balance; required when a selected job works by it. */
   prepaidBalance?: boolean;
-  /** Whether sellers may ask for custom labels on their eBay listings; required when a selected job gives them. */
-  ebayListingLabels?: boolean;
+  /** What sellers may do with the eBay listings they have; required when a selected job works by it. */
+  ebayListings?: NativeEbayListings;
   /** Also serve the idle check, which reads the projections' contexts through these pooled URLs. */
   idle?: DiscoveryCategoryHostUrls;
   /** Also serve the schedule of its own groups, which reads through the idle check's URLs. */
@@ -990,7 +994,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
   if (indexing === undefined && shared.some(sharedGroupReadsIndexing)) refused();
   if (!options.commitWakes && (jobs.length > 0 || shared.some(sharedGroupAppends))) refused();
   const { stripe, easyPost, voyage, googleShopping, googleMerchant, email, evidence, ebay } = options;
-  const { prepaidBalance, ebayListingLabels, catalogPictures } = options;
+  const { prepaidBalance, ebayListings, catalogPictures } = options;
   if (jobs.some(({ name }) => nativeJobAsksStripe(name)) && !(stripe && validNativeStripeAccount(stripe))) refused();
   if (jobs.some(({ name }) => nativeJobAsksEasyPost(name)) && !(easyPost && validNativeEasyPostAccount(easyPost)))
     refused();
@@ -1019,7 +1023,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
     (jobs.some(({ name }) => nativeJobReadsPrepaidSetting(name)) || shared.some(sharedGroupReadsPrepaidSetting))
   )
     refused();
-  if (ebayListingLabels === undefined && jobs.some(({ name }) => nativeJobReadsLabelsSetting(name))) refused();
+  if (!ebayListings && jobs.some(({ name }) => nativeJobEbayListingSetting(name))) refused();
   // What each indexing group's host attests, so its dispatcher never trusts a pass
   // computed under another decision.
   const setting = (name: NativeSharedGroupName): GroupHostSetting | undefined =>
@@ -1057,7 +1061,7 @@ export async function startDiscoveryCategoryHost(options: DiscoveryCategoryHostO
       evidence,
       ebay,
       prepaidBalance,
-      ebayListingLabels,
+      ebayListings,
       pools ? { socket: names.idleSocket, pools } : undefined,
       schedule ? { ...schedule, socket: names.scheduleSocket } : undefined,
       catalogPictures,
@@ -2407,8 +2411,8 @@ export async function startDiscoveryCategoryNative(
     ebay?: NativeEbay;
     /** Whether this worker holds added funds as Prepaid Balance, for the host of the job and the group that work by it. */
     prepaidBalance?: boolean;
-    /** Whether sellers may ask for custom labels on their eBay listings, for the host of the job that gives them. */
-    ebayListingLabels?: boolean;
+    /** What sellers may do with the eBay listings they have, for the host of the jobs that work by it. */
+    ebayListings?: NativeEbayListings;
     /**
      * Also let caught-up groups rest on the host's idle check, which reads their contexts
      * through these pooled URLs.
@@ -2555,11 +2559,11 @@ export async function startDiscoveryCategoryNative(
       refuseJob(name, "host", "prepaid-balance");
     jobs = jobs.filter((job) => !nativeJobReadsPrepaidSetting(job.name));
   }
-  // Likewise the one that gives eBay listings custom labels, only once it is known whether sellers may ask for them.
-  if (input.ebayListingLabels === undefined) {
-    for (const { name } of jobs.filter((job) => nativeJobReadsLabelsSetting(job.name)))
-      refuseJob(name, "host", "listing-labels");
-    jobs = jobs.filter((job) => !nativeJobReadsLabelsSetting(job.name));
+  // Likewise those that work with the eBay listings a seller has, only once it is known what sellers may do with them.
+  if (!input.ebayListings) {
+    for (const { name } of jobs.filter((job) => nativeJobEbayListingSetting(job.name)))
+      refuseJob(name, "host", "ebay-listings");
+    jobs = jobs.filter((job) => !nativeJobEbayListingSetting(job.name));
   }
   if ((picker || shared.length > 0 || jobs.length > 0) && !input.local) {
     const accepted = (
@@ -2671,7 +2675,7 @@ export async function startDiscoveryCategoryNative(
       ...(input.evidence ? { evidence: input.evidence } : {}),
       ...(input.ebay ? { ebay: input.ebay } : {}),
       ...(input.prepaidBalance === undefined ? {} : { prepaidBalance: input.prepaidBalance }),
-      ...(input.ebayListingLabels === undefined ? {} : { ebayListingLabels: input.ebayListingLabels }),
+      ...(input.ebayListings ? { ebayListings: input.ebayListings } : {}),
       ...(idle ? { idle } : {}),
       ...(input.local ? { local: input.local } : {}),
     };
@@ -2819,13 +2823,14 @@ export async function startDiscoveryCategoryNative(
       stage = name;
       const served = host.jobs[name]!;
       const target = input.pools?.[NATIVE_JOBS[name].targetContextName];
+      const listingSetting = nativeJobEbayListingSetting(name);
       const job = createNativeJobDispatch(name, {
         host,
         ...(target ? { target } : {}),
         // A search text waits while it has no vector of the model this worker embeds with.
         ...(input.voyage && nativeJobAsksVoyage(name) ? { pendingParameters: [input.voyage.model] } : {}),
-        // While sellers may not ask for labels, only files and labels already sent are followed.
-        ...(nativeJobReadsLabelsSetting(name) ? { pendingParameters: [String(input.ebayListingLabels === true)] } : {}),
+        // While sellers may not ask for it, only what a job already began or has to forget is found.
+        ...(listingSetting ? { pendingParameters: [String(input.ebayListings?.[listingSetting] === true)] } : {}),
         control: input.control,
         admission: nativeJobDelivers(name)
           ? deliveryAdmission

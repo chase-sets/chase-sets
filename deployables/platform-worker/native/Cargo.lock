@@ -854,6 +854,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-listing-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-channels-ebay",
+ "chase-sets-channels-ebay-listing-check-runner",
+ "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-projection-runner",
+ "serde",
+ "serde_json",
+ "tokio-postgres",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-orders-runner"
 version = "0.1.0"
 dependencies = [
@@ -2957,6 +2970,7 @@ dependencies = [
  "chase-sets-channels-ebay-deletion-consumer-runner",
  "chase-sets-channels-ebay-listing-check-runner",
  "chase-sets-channels-ebay-listing-label-runner",
+ "chase-sets-channels-ebay-listing-stock-runner",
  "chase-sets-channels-ebay-orders-runner",
  "chase-sets-channels-ebay-receipt-expiry-runner",
  "chase-sets-channels-ebay-setup-check-runner",

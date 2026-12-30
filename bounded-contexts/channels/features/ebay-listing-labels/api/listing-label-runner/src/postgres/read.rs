@@ -1,7 +1,9 @@
 //! What a seller has on eBay and in stock now, and which labels could be set
 //! (`readListings`).
 use super::{
-    Halt, READ, on, reserve, settle, standing,
+    Halt, READ, on,
+    reading::{Spending, came, complete},
+    reserve, settle, standing,
     store::{self, Claim, Stage},
 };
 use crate::{
@@ -10,7 +12,7 @@ use crate::{
 };
 use chase_sets_channels_ebay_listing_check_runner::{
     Keep, Refusal,
-    census::{self, Census, Listing},
+    census::{self, Listing},
     offers::{self, Before, Checkpoint, Observed},
     postgres::{
         Pass, budget, by,
@@ -214,64 +216,6 @@ fn got(so_far: &Checkpoint) -> (usize, usize) {
         so_far.checked,
         so_far.legacy.as_ref().map_or(0, |legacy| legacy.page),
     )
-}
-
-/// What reading came to, where it was not cut off and nothing here stopped it.
-pub(super) fn came<T>(read: Option<Result<T, Refusal>>, halted: Option<Halt>) -> Result<T, Halt> {
-    match (read, halted) {
-        (Some(Ok(read)), _) => Ok(read),
-        (_, Some(halt)) => Err(halt),
-        (Some(Err(refusal)), None) => Err(refusal.into()),
-        (None, None) => Err(Reason::Incomplete.into()),
-    }
-}
-
-/// Every listing the seller has, or why that is not known.
-pub(super) fn complete(census: Census) -> Result<Vec<Listing>, Halt> {
-    match census {
-        Census::Complete(listings) => Ok(listings),
-        Census::Unreadable => Err(Reason::Unreadable.into()),
-        Census::NeedsAccess => Err(Reason::Access.into()),
-        Census::Deferred => Err(Reason::Incomplete.into()),
-    }
-}
-
-/// Spends the calls that were reserved, each in a transaction of its own.
-pub(super) struct Spending<'a, 'b, 'c> {
-    pub pass: &'a Pass<'b, 'c>,
-    pub reservation: &'a str,
-    /// A transaction is open.
-    pub open: &'a Cell<bool>,
-    pub halted: Option<Halt>,
-}
-
-impl Spending<'_, '_, '_> {
-    async fn on<T>(
-        &mut self,
-        work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Halt>,
-    ) -> Result<T, Refusal> {
-        self.open.set(true);
-        let done = on(self.pass, work).await;
-        self.open.set(false);
-        done.map_err(|halt| {
-            self.halted = Some(halt);
-            Refusal::Incomplete
-        })
-    }
-}
-
-/// A look keeps nothing of how far it got.
-impl Keep for Spending<'_, '_, '_> {
-    async fn save(&mut self, _so_far: &Checkpoint) -> Result<(), Refusal> {
-        Ok(())
-    }
-
-    async fn spend(&mut self) -> Result<bool, Refusal> {
-        let reservation = self.reservation;
-        // A call eBay may have counted stays counted, whatever comes of the read.
-        self.on(async |handler: &mut Handler<'_>| Ok(budget::spend(handler, reservation).await?))
-            .await
-    }
 }
 
 /// Keeps how far a run got, and which listings eBay calls single as their pages come by. A
