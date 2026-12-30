@@ -222,7 +222,8 @@ export async function photosBroken(bench: Bench) {
 }
 
 /** Everything stored on both sides, and nothing private in what the native host tells others. */
-export const photosStored = (bench: Bench) => listingsStored(bench, null, `${all}/{id}/photos/{photoId}/classify`);
+export const photosStored = (bench: Bench) =>
+  listingsStored(bench, null, `${all}/{id}/photos/{photoId}/classify`, false);
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function photoRaces(bench: Bench) {

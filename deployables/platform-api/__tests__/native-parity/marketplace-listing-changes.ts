@@ -626,6 +626,8 @@ export async function listingsStored(
   bench: Bench,
   step: Step | null = "purchase-limits",
   route = `${all}${step === null ? "" : `/{id}/${step}`}`,
+  /** Whether any of the changes was of what a price waits for. */
+  hasOwners = true,
 ) {
   const { compare, databases, fixture, hosts } = bench;
   await bench.sync();
@@ -639,7 +641,8 @@ export async function listingsStored(
   ] as const) {
     const on = (side: Side) => databases.on(side, context);
     const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
-    compare.note(`${table} at all`, rows > 0 ? null : "none");
+    const isOwners = table.startsWith("event_owner") || table === "event_request_terminals";
+    compare.note(`${table} at all`, rows > 0 === (hasOwners || !isOwners) ? null : `${rows} rows`);
   }
   // The seeds have a listing with one of its events gone.
   await strikes.gaps(bench, context, 1);
