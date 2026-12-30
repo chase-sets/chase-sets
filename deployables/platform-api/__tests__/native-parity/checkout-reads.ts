@@ -29,6 +29,7 @@ export const list = "/account/sell-list";
 export const readiness = `${list}/payout-readiness`;
 export const addresses = `${list}/ship-from-addresses`;
 export const match = (n: number) => `${list}/offer-matches/${offerId(n)}`;
+export const confirmedList = (id: string) => `${list}/confirmations/${id}`;
 export const guestList = "/guest/sell-list";
 export const summary = (n: number) => `/account/checkout-payment-summaries/${paymentId(n)}`;
 export const confirmation = (n: number) => `/account/checkout-sessions/${sessionId(n)}/payment-confirmation`;

@@ -11,6 +11,7 @@ describeParity(
     "lines for an Offer": async () => (await changes()).offered,
     "lines that are taken out": async () => (await changes()).removed,
     "lists with a history": async () => (await changes()).remembered,
+    "what a seller confirmed": async () => (await changes()).confirmations,
     "how much a guest may add": async () => (await changes()).limited,
     "everything stored": async () => (await changes()).kept,
     "changes at once": async () => (await changes()).crowds,

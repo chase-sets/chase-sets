@@ -14,6 +14,7 @@ import {
   attempt,
   cart as cartPath,
   confirmation,
+  confirmedList,
   guestCart,
   guestList,
   list,
@@ -148,6 +149,8 @@ export async function readAfterWrite(bench: Bench) {
         const waits = behind.some(([projection]) => some[path]?.includes(projection) ?? true);
         await compare.same(`${path} ${when}`, waits ? 503 : 200, after(path, named));
       }
+      const waits = behind.some(([projection]) => projection === "checkout.sell-list-projection");
+      await compare.same(`a confirmation ${when}`, waits ? 503 : 404, after(confirmedList("slc_none"), named));
     };
     await step(`before ${source}`, projections);
     for (const [index, one] of projections.entries()) {
@@ -343,7 +346,6 @@ export async function relayed(bench: Bench) {
   for (const [name, status, ask] of [
     ["a list that is confirmed", 401, at(`${list}/confirm`, "nobody", post)],
     ["a session that is opened", 401, at("/account/checkout-sessions", "nobody", post)],
-    ["what a seller confirmed", 404, at(`${list}/confirmations/nothing`, "owner")],
     ["what a cart costs delivered", 401, at(`${cartPath}/delivered-quote`, "nobody")],
     ["a path with a slash at its end", 404, at(`${methods}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.

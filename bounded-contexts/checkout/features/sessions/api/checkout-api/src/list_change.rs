@@ -39,7 +39,7 @@ pub(crate) const NO_OFFER: &str = "This Offer cannot be added to your Sell List.
 pub(crate) const OFFER_CHANGED: &str =
     "This Offer or its Listing has changed. Reload it to see the current terms.";
 
-const STREAM: &str = "checkout.sell-list-";
+pub(crate) const STREAM: &str = "checkout.sell-list-";
 const LINE: &str = "sell-list-line";
 const BATCH: &str = "sell-list-batch";
 /// What is about more than one line, or a new one, names the whole list.

@@ -12,6 +12,7 @@ mod cart_state;
 #[cfg(test)]
 mod incumbent_tests;
 mod list_change;
+mod list_confirmation;
 mod list_lines;
 mod offer_match;
 mod payments;

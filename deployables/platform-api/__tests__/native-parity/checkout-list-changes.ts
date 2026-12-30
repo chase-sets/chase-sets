@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, insert, type CallerName } from "./callers";
 import {
@@ -19,7 +20,7 @@ import {
 } from "./checkout-cart-changes";
 import { append, listingId, toAdd, type Fact } from "./checkout-cart-fixtures";
 import { offerId } from "./checkout-fixtures";
-import { cart, guestCart, guestList, list, match } from "./checkout-reads";
+import { confirmedList, guestCart, guestList, list, match } from "./checkout-reads";
 import type { Ask, Door } from "./compare";
 import { sides, type Side } from "./databases";
 import { committing, inserted } from "./identity-attempts";
@@ -512,6 +513,99 @@ export async function remembered(bench: Bench) {
   }
   await sync();
   await compare.same("the list that was sold from", 200, bench.at(guestList, "nobody", seen("anon_sold-from")));
+}
+
+/** Keys in their order, as the hash of a request has them. Every one here is plain. */
+const inOrder = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(inOrder);
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1));
+  return Object.fromEntries(entries.map(([key, entry]) => [key, inOrder(entry)]));
+};
+const hashOf = (data: Row) =>
+  createHash("sha256")
+    .update(`checkout-command-attempt-request/v1\n${JSON.stringify(inOrder(data))}`)
+    .digest("hex");
+
+/** What a seller confirmed, as far as the events of the list bear it out. */
+export async function confirmations(bench: Bench) {
+  const { compare, databases, at, sync } = bench;
+  const evidence = {
+    shipFrom: { status: "ready", addressId: null, country: "US", region: "TX", postalCode: "78701" },
+    payout: { status: "ready", method: "saved-payout", readinessStatus: "ready", lastCheckedAt: null },
+    label: { status: "ready", preference: "prepaid-label" },
+    risk: { status: "clear" },
+    provider: { status: "ready" },
+    freshness: { status: "current" },
+  };
+  const slc = (n: number) => id("slc", n);
+  const of = (owner: string, n: number, completed: readonly number[], change: Row = {}): Fact => {
+    const [kind, data] = confirmed(owner, completed, {});
+    const handoffSummary = {
+      acceptedOfferCount: 1,
+      publishedListingCount: 0.0,
+      skippedLineCount: 0,
+      skippedReasons: ["é\u2028"],
+      sideEffects: { sale: "handoff-recorded", label: "pending-downstream" },
+    };
+    return [kind, { ...data, confirmationId: slc(n), sellerEvidence: evidence, handoffSummary, ...change }];
+  };
+  const hashed = (fact: Fact, change: Row = {}): Fact => {
+    const data = { ...fact[1], requestHash: "0123456789abcdef".repeat(4) };
+    return [fact[0], { ...data, resultHash: hashOf(data), ...change }];
+  };
+  const seller = accounts.recovery;
+  const other = accounts.stranger;
+  const lines = (owner: string, from: number) =>
+    [0, 1, 2, 3].map((n) => told(owner, from + n, { minimumListingPriceAmount: `${from + n}` }));
+  const histories = {
+    [seller]: [
+      ...lines(seller, 741),
+      of(seller, 11, [741], { remainingLineQuantities: [{ lineId: lineId(742), quantity: 2 }] }),
+      hashed(of(seller, 12, [742])),
+      // The Offer was accepted, and its line had left the list.
+      of(seller, 13, []),
+      of(seller, 14, [743], { confirmedAt: "2026-12-01T24:00:00.000Z" }),
+      hashed(of(seller, 15, []), { confirmedAt: "2026-12-02T10:00:00.000Z" }),
+      of(seller, 16, [], { sellerEvidence: { ...evidence, risk: { status: "hold" } } }),
+      of(seller, 17, [741]),
+      of(seller, 18, [], { note: "more" }),
+      of(seller, 19, [], { handoffSummary: { acceptedOfferCount: 0, publishedListingCount: 0, sideEffects: null } }),
+      of(seller, 20, [], { remainingLineQuantities: [{ lineId: lineId(744), quantity: 6 }] }),
+    ],
+    [other]: [...lines(other, 751), of(other, 21, [751]), of(accounts.owner, 22, [752])],
+  };
+  for (const side of sides)
+    for (const [owner, history] of Object.entries(histories))
+      await append(
+        databases.on(side, "checkout"),
+        `checkout.sell-list-${owner}`,
+        history,
+        await count(bench, ofList(owner), side),
+      );
+  for (const [n, status] of [
+    [11, 200],
+    [12, 200],
+    [13, 200],
+    [14, 500],
+    [15, 500],
+    [16, 500],
+    [17, 500],
+    [18, 500],
+    [19, 500],
+    [20, 500],
+    [21, 404],
+    [99, 404],
+  ] as const)
+    await compare.same(`the confirmation ${n}`, status, at(confirmedList(slc(n)), "recovery"));
+  await compare.same("a confirmation of another", 404, at(confirmedList(slc(11)), "owner"));
+  // The last event says the list is another's, and what came before is told all the same.
+  await compare.same("a confirmation before an odd one", 200, at(confirmedList(slc(21)), "stranger"));
+  await compare.same("a confirmation under another name", 500, at(confirmedList(slc(22)), "stranger"));
+  await compare.same("a confirmation, by a guest", 403, at(confirmedList(slc(11)), "checkout guest"));
+  await compare.same("a confirmation, by nobody", 401, at(confirmedList(slc(11)), "nobody"));
+  await sync();
+  await compare.same("the list with its last confirmation", 200, at(list, "recovery"));
 }
 
 /** How much a guest may put in a list, and how often. */

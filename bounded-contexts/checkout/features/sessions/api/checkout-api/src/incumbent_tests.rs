@@ -4,8 +4,8 @@
 
 use crate::{
     CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, list_change,
-    list_lines, offer_match, payments, readiness, routes, sell_list, session_state, sessions,
-    support,
+    list_confirmation, list_lines, offer_match, payments, readiness, routes, sell_list,
+    session_state, sessions, support,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -35,6 +35,8 @@ const AFFORDANCES: &str =
 const LIST_ROUTES: &str = include_str!("../../../../sell-list/api/route.ts");
 const LIST_RUNTIME: &str = include_str!("../../../../sell-list/api/runtime.ts");
 const LIST_DOMAIN: &str = include_str!("../../../../sell-list/domain/domain.ts");
+const LIST_SIGNALS: &str =
+    include_str!("../../../../sell-list/api/sell-list-confirmation-observability.ts");
 const LIST_QUERIES: &str = include_str!("../../../../sell-list/read-model/queries.ts");
 const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
@@ -838,6 +840,48 @@ fn the_typescript_is_the_one_this_follows() {
             "\nexport function parseOptionalTypedIdBoundary<",
             0xf841_d33e_c084_a568,
         ),
+        (
+            LIST_ROUTES,
+            "app.get(\"/sell-list/confirmations/:confirmationId\"",
+            "\n  });\n",
+            0xd807_f3b7_b72c_5eee,
+        ),
+        (
+            LIST_RUNTIME,
+            "  async function readConfirmation(",
+            "\n  }\n",
+            0x0a8b_37f8_1dd4_2ac7,
+        ),
+        (
+            LIST_RUNTIME,
+            "function assertSellerEvidenceReady(",
+            "\n}\n",
+            0x5be6_dfda_4cde_1f79,
+        ),
+        (
+            LIST_DOMAIN,
+            "function normalizeCompletedLineIds(",
+            "\nexport const decideCheckoutSellList:",
+            0x2de4_880f_9b36_20c3,
+        ),
+        (
+            LIST_DOMAIN,
+            "case \"ConfirmSellListCheckout\":",
+            "\n    default:",
+            0xeb92_314f_8619_ec07,
+        ),
+        (
+            LIST_SIGNALS,
+            "function sellConfirmationActorMode(",
+            "",
+            0x35f1_e085_47ff_6e34,
+        ),
+        (
+            PROFILES,
+            "state: \"seller-confirmation-activity\"",
+            "\n  }),\n",
+            0xd4b2_267a_9222_9523,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1122,11 +1166,10 @@ fn a_cart_and_a_list_are_told_in_the_same_words() {
 const BASE: &str = "/api/marketplace";
 
 /// These still answer from the TypeScript: what a quote or a review comes to is asked of more than
-/// Checkout's own tables, and what a seller confirmed is judged by all the events of the list.
-const NOT_HERE: [&str; 5] = [
+/// Checkout's own tables.
+const NOT_HERE: [&str; 4] = [
     "/api/marketplace/account/cart/delivered-quote",
     "/api/marketplace/account/sell-list/composite-review",
-    "/api/marketplace/account/sell-list/confirmations/{confirmationId}",
     "/api/marketplace/guest/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/offer-reviews",
 ];
@@ -1323,7 +1366,7 @@ fn a_read_waits_for_what_the_context_names() {
         }
         assert_eq!(on, owners, "{path}");
     }
-    assert_eq!(named, 5);
+    assert_eq!(named, 6);
 }
 
 #[test]
@@ -1353,6 +1396,10 @@ fn a_caller_reads_the_same_words() {
     said(
         "sellList.api.route.sell.list.review.requires.seller.account",
         routes::NOT_A_SELLER,
+    );
+    said(
+        "sellList.api.route.sell.list.confirmation.not.found",
+        list_confirmation::NOT_FOUND,
     );
     said(
         "sellList.api.route.anonymous.request.rate.limited",

@@ -7,7 +7,7 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    cart_merge, found, list_change, offer_match, payments,
+    cart_merge, found, list_change, list_confirmation, offer_match, payments,
     readiness::Decisions,
     sell_list,
     session_state::{NOT_FOUND, Stop},
@@ -49,6 +49,7 @@ const LIST_COMMANDS: &str = "/api/marketplace/account/sell-list/commands";
 const LIST_REMOVE: &str = "/api/marketplace/account/sell-list/{lineId}/remove";
 const GUEST_LIST_COMMANDS: &str = "/api/marketplace/guest/sell-list/commands";
 const GUEST_LIST_REMOVE: &str = "/api/marketplace/guest/sell-list/{lineId}/remove";
+const CONFIRMED: &str = "/api/marketplace/account/sell-list/confirmations/{confirmationId}";
 const SUMMARY: &str = "/api/marketplace/account/checkout-payment-summaries/{paymentId}";
 const CONFIRMATION: &str =
     "/api/marketplace/account/checkout-sessions/{sessionId}/payment-confirmation";
@@ -190,6 +191,7 @@ pub static CONTEXT: Context = Context {
             signed_in(READINESS, Waits::All),
             signed_in(ADDRESSES, Waits::All),
             signed_in(MATCH, Waits::All),
+            signed_in(CONFIRMED, Waits::On(&["checkout.sell-list-projection"])),
             guest(GUEST_LIST, Waits::On(&["checkout.sell-list-projection"])),
             asked(GUEST_LIST, Access::Optional, None),
             asked(GUEST_LIST_COMMANDS, Access::Optional, None),
@@ -347,6 +349,14 @@ impl Routes {
             READINESS => sell_list::payout_readiness(db, account).await,
             ADDRESSES => sell_list::ship_from_addresses(db, account).await,
             MATCH => offer_match::read(db, account, named("offerId")).await,
+            CONFIRMED => {
+                let id = named("confirmationId");
+                let confirmation = list_confirmation::read(db, account, id).await?;
+                if let Some(confirmation) = &confirmation {
+                    self.signals.sold(confirmation, actor);
+                }
+                Ok(found(confirmation, list_confirmation::NOT_FOUND))
+            }
             SUMMARY => payments::summary(db, account, named("paymentId")).await,
             CONFIRMATION => {
                 let key = self.publishable_key.as_deref();
@@ -566,7 +576,7 @@ fn forbidden(message: &str) -> Answer {
 /// What a guest is told on a route that is not for guests. One may look up the entry it sent itself.
 fn refused_to_a_guest(path: &str, kind: Option<&str>) -> Option<&'static str> {
     match path {
-        LIST | READINESS | ADDRESSES | MATCH => Some(NOT_A_SELLER),
+        LIST | READINESS | ADDRESSES | MATCH | CONFIRMED => Some(NOT_A_SELLER),
         ATTEMPT if kind != Some(ENTRY) => Some(FORBIDDEN),
         _ => None,
     }
@@ -687,6 +697,7 @@ mod tests {
             (READINESS, "", Some(NOT_A_SELLER)),
             (ADDRESSES, "", Some(NOT_A_SELLER)),
             (MATCH, "", Some(NOT_A_SELLER)),
+            (CONFIRMED, "", Some(NOT_A_SELLER)),
             (SUMMARY, "", None),
             (CONFIRMATION, "", None),
             (SAVED, "", None),

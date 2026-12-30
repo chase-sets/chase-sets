@@ -1,7 +1,7 @@
 # Checkout API
 
 What is in a cart, how it is changed and whether it can be bought, what goes into a Sell List and out of it,
-and twelve reads of what an account buys and sells, under `/api/marketplace`, for the
+and thirteen reads of what an account buys and sells, under `/api/marketplace`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `checkout`. Both read and
 write the same tables, so requests may be split between them. Nothing here asks the payment provider.
@@ -20,6 +20,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
 | `GET /account/sell-list/offer-matches/{offerId}` | `offer_match.rs` |
+| `GET /account/sell-list/confirmations/{confirmationId}` | `list_confirmation.rs` |
 | `GET /account/checkout-payment-summaries/{paymentId}` | `payments.rs` |
 | `GET /account/checkout-sessions/{sessionId}` | `sessions.rs`, `session_state.rs` |
 | `GET /account/checkout-sessions/{sessionId}/payment-confirmation` | `payments.rs` |
@@ -32,8 +33,8 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /support/checkout-references/{supportReference}` | `support.rs` |
 
 The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
-every other write, what a cart costs delivered, and the review of a Sell List with its terms, its
-confirmations and how a guest's becomes that of an account.
+every other write, what a cart costs delivered, and the review of a Sell List with its terms, how it
+is confirmed and how a guest's becomes that of an account.
 
 ## Who may read what
 
@@ -157,6 +158,8 @@ To make changes it needs besides:
     can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
     it on, measure there how long an addition takes until the cart shows it.
 13. A Sell List whose events cannot be read is not changed, and its sender is told 500.
+14. What a seller confirmed is told from the events of the list. It is 500 unless its event is what the list
+    allowed at that point, and has the hash it was stored with, if it has one.
 
 ## Proof
 

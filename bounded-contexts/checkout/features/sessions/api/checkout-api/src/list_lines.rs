@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 const ADDED: &str = "checkout.sell-list.line-added";
 const QUANTITY: &str = "checkout.sell-list.line-quantity-set";
 const REMOVED: &str = "checkout.sell-list.line-removed";
-const CONFIRMED: &str = "checkout.sell-list.checkout-confirmed";
+pub(crate) const CONFIRMED: &str = "checkout.sell-list.checkout-confirmed";
 
 pub(crate) const NOT_YOURS: &str = "Sell list is owned by a different account.";
 pub(crate) const NO_LINE: &str = "Sell list line not found.";

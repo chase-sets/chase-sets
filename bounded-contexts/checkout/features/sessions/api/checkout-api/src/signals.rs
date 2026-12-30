@@ -52,6 +52,11 @@ impl Signals {
         }
     }
 
+    /// `recordSellListConfirmationActivity`
+    pub fn sold(&self, confirmation: &Row, actor: Actor) {
+        self.count(sold(confirmation, actor));
+    }
+
     /// `recordActiveSessionStaleRecovery`
     pub fn stale(&self, actor: Actor) {
         self.count(stale(actor));
@@ -199,6 +204,42 @@ impl Shown {
     }
 }
 
+/// What is counted of a confirmation a seller is shown, and how far its sale has come.
+fn sold(confirmation: &Row, actor: Actor) -> Labels {
+    let summary = confirmation.get("handoff_summary");
+    let effects = summary.and_then(|summary| summary.get("sideEffects"));
+    let effects = effects.and_then(Value::as_object);
+    let is = |status: &str| effects.is_some_and(|all| all.values().any(|effect| effect == status));
+    let come = match (is("handoff-recorded"), is("pending-downstream")) {
+        _ if is("failed") => "failed",
+        (true, true) => "handoff-recorded-pending-downstream",
+        (true, false) => "handoff-recorded",
+        (false, true) => "pending-downstream",
+        (false, false) => "recorded",
+    };
+    let shown = Shown {
+        name: "checkout.sell.confirmation_activity_recorded",
+        class: "confirmation",
+        alert: "support-alert",
+        needs_operator: "true",
+        entry: "sell-list-readiness",
+        scenario: "pending-downstream",
+        visible: "seller-confirmation-visible",
+        effects: "pending-downstream",
+        contract: "checkout.sell-list-readiness.v1",
+        snapshot: "recorded",
+        revision: "recorded",
+        has_reference: "true",
+        budget: "seller-confirmation-load",
+        capability: "enabled",
+    };
+    shown.labels(actor).map(|(name, word)| match name {
+        "provider_category" => (name, "marketplace"),
+        "downstream_status" => (name, come),
+        _ => (name, word),
+    })
+}
+
 fn unmerged(actor: Actor) -> Labels {
     const NONE: &str = "none";
     [
@@ -309,6 +350,7 @@ impl Event {
 mod tests {
     use super::*;
     use crate::readiness::{Decisions, snapshot};
+    use serde_json::json;
 
     fn of<'a>(labels: &'a Labels, name: &str) -> &'a str {
         labels.iter().find(|(label, _)| *label == name).unwrap().1
@@ -324,6 +366,32 @@ mod tests {
         let told = unmerged(Actor::Guest);
         assert_eq!(names(&told), names(&events(&odd, Actor::Guest)[0]));
         assert_eq!(of(&told, "actor_mode"), "guest");
+    }
+
+    #[test]
+    fn a_sale_is_counted_by_how_far_it_has_come() {
+        for (effects, come) in [
+            (
+                json!({ "sale": "handoff-recorded", "label": "failed" }),
+                "failed",
+            ),
+            (
+                json!({ "sale": "handoff-recorded", "label": "pending-downstream" }),
+                "handoff-recorded-pending-downstream",
+            ),
+            (json!({ "sale": "handoff-recorded" }), "handoff-recorded"),
+            (
+                json!({ "label": "pending-downstream" }),
+                "pending-downstream",
+            ),
+            (json!({ "label": "not-applicable" }), "recorded"),
+            (Value::Null, "recorded"),
+        ] {
+            let row = json!({ "handoff_summary": { "sideEffects": effects } });
+            let told = sold(row.as_object().unwrap(), Actor::SignedIn);
+            assert_eq!(of(&told, "downstream_status"), come);
+            assert_eq!(of(&told, "provider_category"), "marketplace");
+        }
     }
 
     #[test]
