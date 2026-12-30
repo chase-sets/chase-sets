@@ -259,7 +259,9 @@ in Inventory.
     may not have been stored is told as `unknown`, and the next send finds out from the listing's own events. A
     batch whose record cannot be read changes nothing, and each of its listings is `unknown`.
 21. Prices are taken at the pace the policy of prices in bulk sets, or at the standard one while there is none. While
-    that policy cannot be read none is taken, and each is `unknown`.
+    that policy cannot be read none is taken, and each is `unknown`. How many prices one request may have is not
+    limited, but the host ends a request after 30 seconds. What is left is stored all the same, and the batch sent
+    again tells what came of it.
 22. A form of a seller's page records what it is about to ask before it asks (`batch_prepare.rs`): the name, the
     listings, and hashes of what is asked of each. Two hundred listings go into one event. A browser keeps the
     reference it is answered with. If it comes back with it, it gets the reference again while the form is the same
@@ -457,7 +459,7 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 33. A batch names its kind, `listing.pause` or `listing.withdraw`, and 1 to 500 listings. Another kind and a field it
     does not know are 400 `listing_request_unknown_field`, a name that is none 400 `invalid_attempt`, and a list that
     is none, or an id nothing can be stored under, 400 `listing_request_id_invalid`. Then nothing is changed. Prices
-    are refused so too, and with 400 `listing_price_currency_invalid` for one in no currency. A row of them without
+    are refused so too, whatever their number, and with 400 `listing_price_currency_invalid` for one in no currency. A row of them without
     a listing is left out. Of a listing that comes twice with different prices the first counts, and the other is
     `conflict`.
 34. A listing that is refused, such as one of another account, is `error` in an answer that is 200, and one that was
