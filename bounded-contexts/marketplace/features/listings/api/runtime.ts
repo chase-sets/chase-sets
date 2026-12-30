@@ -198,6 +198,11 @@ const MARKETPLACE_LISTING_SNAPSHOT_SCHEMA_VERSION = 12;
  * while keeping write-behind amplification to 1% of appended events.
  */
 const MARKETPLACE_LISTING_SNAPSHOT_EVERY_N_EVENTS = 100;
+/** What gives a Listing its quantity, unless the event says a sale used some of it up. */
+const LISTING_QUANTITY_SET_EVENTS = new Set([
+  "marketplace.listing.created",
+  "marketplace.listing.quantity-cap-updated",
+]);
 
 /**
  * The returned units a Listing on sale can take. Another Listing for the item may offer some of them already, and
@@ -888,8 +893,13 @@ type MarketplaceListingCoreServices = Readonly<{
   raiseListingsFollowingStock: (inventoryItemId: string) => Promise<void>;
   /** The same for the item a Listing sells, after that Listing gave units back. */
   raiseListingsBesideListing: (listingId: string) => Promise<void>;
-  /** Takes an Order's units off a Listing's typed quantity, once for each Order. */
-  sellListingQuantity: (sale: Readonly<{ listingId: string; orderId: string; units: number }>) => Promise<void>;
+  /**
+   * Takes the units of an Order or a channel sale off a Listing's typed quantity, once for each. A channel sale can
+   * arrive late: one made before the seller last set the quantity is not part of it.
+   */
+  sellListingQuantity: (
+    sale: Readonly<{ listingId: string; orderId: string; units: number; soldAt?: string }>,
+  ) => Promise<void>;
   /** Puts back what `sellListingQuantity` took for this Order, once, with the fee terms the units had. */
   returnListingQuantity: (sale: Readonly<{ listingId: string; orderId: string }>) => Promise<void>;
   projectors: readonly ProjectionHandlerSet[];
@@ -1322,7 +1332,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         // The append below expects the version just loaded, so a use recorded meanwhile conflicts and is seen here.
         const uses = await readListingQuantityUses(listingStreamId, command.orderId);
         if (command.type === "SellListingQuantity") {
-          if (uses.sold) return listing.version;
+          const soldBeforeSet = command.soldAt && uses.setAt && Date.parse(command.soldAt) < Date.parse(uses.setAt);
+          if (uses.sold || soldBeforeSet) return listing.version;
           listingEvents = decideMarketplaceListing(listing.state, command);
         } else {
           const sold = uses.sold?.feeLocks ?? [];
@@ -1420,14 +1431,21 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     throw new Error("Inventory listing capacity write did not converge.");
   }
 
-  /** What this Order has already taken from the Listing's typed quantity, and whether it was put back. */
+  /**
+   * What this Order or channel sale has already taken from the Listing's typed quantity, whether it was put back, and
+   * when the quantity was last set.
+   */
   async function readListingQuantityUses(listingStreamId: string, orderId: string) {
     const uses: Partial<Record<ListingQuantityUse["change"], ListingQuantityUse>> = {};
-    for (const { payload } of await readCompleteStream(deps.eventStore, { streamId: listingStreamId })) {
+    let setAt: string | null = null;
+    for (const { eventType, payload, recordedAt } of await readCompleteStream(deps.eventStore, {
+      streamId: listingStreamId,
+    })) {
       const use = (payload as { quantityUse?: ListingQuantityUse } | null)?.quantityUse;
       if (use?.orderId === orderId) uses[use.change] = use;
+      if (!use && LISTING_QUANTITY_SET_EVENTS.has(eventType)) setAt = recordedAt;
     }
-    return uses;
+    return { ...uses, setAt };
   }
 
   async function commitListingQuantityUse(
@@ -3832,8 +3850,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     raiseListingFollowingStock,
     raiseListingsFollowingStock,
     raiseListingsBesideListing,
-    sellListingQuantity: ({ listingId, orderId, units }) =>
-      commitListingQuantityUse(listingId, { type: "SellListingQuantity", orderId, units }),
+    sellListingQuantity: ({ listingId, ...sale }) =>
+      commitListingQuantityUse(listingId, { type: "SellListingQuantity", ...sale }),
     returnListingQuantity: ({ listingId, orderId }) =>
       commitListingQuantityUse(listingId, { type: "ReturnSoldQuantity", orderId }),
     projectors: [

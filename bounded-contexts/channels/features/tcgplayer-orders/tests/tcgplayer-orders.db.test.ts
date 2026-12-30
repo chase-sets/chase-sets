@@ -1448,6 +1448,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       for (let pass = 0; pass < 2; pass++) {
         await runtime().interpretConnection("connection-1");
         expect(await sales()).toMatchObject([{ payload: { inventoryItemId: "item-1", requestedQuantity: 2 } }]);
+        expect(await soldFrom()).toEqual(["listing-101"]);
         expect(await observations()).toEqual([{ state: "completed" }]);
         // Only the note that this months-old sale was recorded late; nothing asks the seller to match it.
         expect(await openOrderAttention()).toEqual([{ order_reference: "synthetic-order", reason: "backdated-sale" }]);
@@ -1476,6 +1477,7 @@ describeDb("TCGplayer connector sale interpretation", () => {
       { soldAt: order.soldAt, inventoryItemId: "item-1" },
       { soldAt: later, inventoryItemId: "item-2" },
     ]);
+    expect(await soldFrom()).toEqual(["listing-101", "listing-newer"]);
     // Packing checks the order against the same item.
     expect(await resolve()).toMatchObject({ kind: "mapped", inventoryItemId: "item-1" });
   });
@@ -3059,6 +3061,15 @@ async function sales() {
       `SELECT payload FROM event_store_events WHERE event_type='inventory.external-channel-sale.recorded' ORDER BY global_position`,
     )
   ).rows;
+}
+/** The Listing each stock change names, which Marketplace takes the units off. */
+async function soldFrom() {
+  return (
+    await pools.inventory.query<{ listing: string | null }>(
+      `SELECT payload->'channelSale'->>'listingId' AS listing FROM event_store_events
+       WHERE event_type='inventory.item.adjusted' ORDER BY global_position`,
+    )
+  ).rows.map((row) => row.listing);
 }
 async function observations() {
   return (
