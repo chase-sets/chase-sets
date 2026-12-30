@@ -86,7 +86,8 @@ and write the same rows. A waiting event that one kept is decided by the other.
 incumbent over copies of the deployed schemas of Payments and its sources, on PostgreSQL 16 and 18. It
 compares every row, every appended fact, the checkpoints and the schedule. It covers
 cancellations of whole, shared, wallet and mixed payments, late captures, returns with and without a
-label, what support decided on a return, remedies and why one is not made, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
+label, what support decided on a return, remedies and why one is not made, disputes that are open, won, lost, lost in
+part or withdrawn, waiting and refused decisions, a rollback, a rebuild over parked, sent and failed refunds,
 blocked streams and handover in both directions. It leaves out the text of an error, the token of a
 lease, and the call to Stripe.
 

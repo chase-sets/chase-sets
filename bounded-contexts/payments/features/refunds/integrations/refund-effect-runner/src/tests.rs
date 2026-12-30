@@ -255,10 +255,7 @@ fn a_refund_waits_for_every_dispute_and_a_lost_one_ends_it() {
         (vec![("dp_1", won, 2), ("dp_1", updated, 1)], None),
         (vec![("dp_1", won, 2), ("dp_1", updated, 2)], None),
         (vec![("dp_1", updated, 2), ("dp_1", won, 2)], None),
-        (
-            vec![("dp_1", won, 2), ("dp_1", lost, 2)],
-            Some(DisputeLost),
-        ),
+        (vec![("dp_1", won, 2), ("dp_1", lost, 2)], Some(DisputeLost)),
         // A later report opens it again.
         (
             vec![("dp_1", won, 2), ("dp_1", updated, 3)],
@@ -269,12 +266,11 @@ fn a_refund_waits_for_every_dispute_and_a_lost_one_ends_it() {
             vec![("dp_1", lost, 1), ("dp_2", created, 2)],
             Some(DisputeOpen),
         ),
-        (
-            vec![("dp_1", lost, 1), ("dp_2", won, 2)],
-            Some(DisputeLost),
-        ),
+        (vec![("dp_1", lost, 1), ("dp_2", won, 2)], Some(DisputeLost)),
     ] {
-        let told = reports.iter().map(|&(id, state, at)| disputed(id, state, at));
+        let told = reports
+            .iter()
+            .map(|&(id, state, at)| disputed(id, state, at));
         let payment = paid(self::created(), told.collect::<Vec<_>>());
         assert_eq!(payment.status, Status::Disputed);
         let asked = payment.request("rfd_1", &orders(&["ord_1"]), 500, AT);

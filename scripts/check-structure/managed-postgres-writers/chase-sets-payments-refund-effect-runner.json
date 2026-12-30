@@ -11,10 +11,10 @@
     "src/postgres/cancellation.rs": "d27e06848484a581d78d3bdbd31132e16125f6dff1e9ed25d2bbe562bc47bde4",
     "src/postgres/delivery.rs": "f5831790e0f3d4b677059502bb85cd833b77cf981cb462118766a4bc917c58be",
     "src/postgres/labels.rs": "942c30f381a04c6f74bf768dcd06150fd67f89f085b34b332602c2d4bbc90074",
-    "src/postgres/reserve.rs": "4de7494a45da4c0848cd72f3adbada87052777bcb7803807aa6e1862308d647c",
+    "src/postgres/reserve.rs": "0f0ed8ae999b1ef0df4c0537d874d974e18f9bb0ee6ca1ad938c8a5d2d4c63ed",
     "src/postgres/support.rs": "b3acc92517d479926fede679cd34cd9e2d7fe598728c152862745a069397ea71",
     "src/refund.rs": "2737e66f33e720be9c4ab5d12f4c3ef3caec3e10096df17e12aac1df8b7507d0",
     "src/release.rs": "588cd3963e8c25ff2cdf3eccf2e406003d5cc3608a9738ee174205312abe1ebd",
-    "src/tests.rs": "fcf36261e38320def8cd8285b75382def60fb5155c3ea4b38d8347464bc723ac"
+    "src/tests.rs": "78a11e406d52a5e9a0a821fa1faf29d7c39e275580e968401c9aecc13a54354b"
   }
 }

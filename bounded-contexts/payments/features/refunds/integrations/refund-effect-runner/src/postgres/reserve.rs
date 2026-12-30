@@ -3,8 +3,7 @@
 //! `payments.reconciliation` submits.
 use super::{Halt, first, lock, run, with};
 use crate::{
-    Data, Event, Refusal, Stop, cents, optional,
-    money,
+    Data, Event, Refusal, Stop, cents, money, optional,
     payment::{self, Completed, Payment},
     refund::{self, Refund, Standing, Terms},
     release::Release,
