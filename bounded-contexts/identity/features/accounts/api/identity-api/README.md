@@ -2,9 +2,10 @@
 
 Eighteen reads: what a caller is shown as, how they want pages shown, what they agreed to, their account,
 its shipping addresses, the people themselves, who belongs to an account and who is asked to join it, the
-keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them seven
+keys programs sign in with, who has access to what, and how many founder numbers are taken. Beside them eight
 changes, and what came of each: a person's own name, the names of an account, the address it usually has things
-sent to, an address it gives up, and an invitation that is made, sent again or cancelled. They are for the
+sent to, an address it gives up, an invitation that is made, sent again or cancelled, and a consent that is taken
+back. Also what somebody reports about the profile of an account. They are for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `identity`. Both read the same
 tables and write the same events and receipts, so requests may be split between them.
@@ -36,12 +37,14 @@ tables and write the same events and receipts, so requests may be split between 
 | `POST /api/identity/invitations`, with `Idempotency-Key` | `changes.rs` |
 | `POST /api/identity/invitations/{id}/resend`, with `Idempotency-Key` | `changes.rs` |
 | `POST /api/identity/invitations/{id}/cancel`, with `Idempotency-Key` | `changes.rs` |
+| `POST /api/identity/consents/{id}/withdraw`, with `Idempotency-Key` | `changes.rs` |
 | `GET /api/identity/account-management/attempts`, for an `action` that is one of these | `changes.rs` |
+| `POST /api/identity/accounts/{accountId}/profile-reports` | `reports.rs` |
 
 The host relays the rest:
 
-1. Every other write, so also adding or changing an address, making a key, making it anew and revoking it, and
-   these seven without `Idempotency-Key`.
+1. Every other write, so also adding or changing an address, how somebody wants pages shown, giving a consent,
+   making a key, making it anew and revoking it, and these eight without `Idempotency-Key`.
 2. Everything under `/api/identity/internal`, which is between services: registration, sign-in methods
    and invitation tokens.
 3. What came of any other change: `GET /api/identity/account-management/attempts` with another `action` the
@@ -107,7 +110,8 @@ the same request again, or asks `attempts` what came of it.
 
 1. A name needs `security.manage`, and nobody changes but their own, whatever their role. The names and
    addresses of an account need `accounts.manage`, and an invitation needs `memberships.manage`. All three are
-   those of the account the caller acts for, whatever their role.
+   those of the account the caller acts for, whatever their role. A consent is for who gave it. One they gave for
+   an account needs `accounts.manage` or `security.manage` there as well, or `platform-admin`.
 2. The key counts for the caller's user, account and tenant. Its receipt has a stream of its own, whose name
    is a digest of those four, so the key itself is stored nowhere.
 3. The change and its receipt are stored in one transaction, so there is never one without the other. The
@@ -142,6 +146,19 @@ An invitation has rules of its own:
    on. Neither makes what proves an invitation, or sends anything.
 5. The body of a cancellation is not looked at.
 
+A consent has rules of its own:
+
+1. Only the one that counts is taken back: the last one given for the same subject and policy. The projection
+   `identity-consent-current-state-projection` says which that is. It is believed only when it has applied every
+   event of its own that is stored by then, has refused none and is not being made anew, and it stays that way
+   until the change is stored. Otherwise nobody can say, so a second change right after a first is 503 until the
+   first is applied.
+2. It is taken back from the account it was given in. One without an account is taken back from any.
+3. Nobody takes back what a guest or the system agreed to.
+4. The transaction holds the lock of the subject and policy, which everybody holds who gives or takes back such a
+   consent.
+5. The body is not looked at.
+
 | What came of it | Status of a change | Answer |
 | --- | --- | --- |
 | It is stored, now (`newlyCommitted`) or by an earlier request with the key | 200 | `committed`, with the receipt, the version now, and a page that waits for it |
@@ -149,6 +166,7 @@ An invitation has rules of its own:
 | Another change was first, or held on to the history for over 2 seconds | 409 | `conflict`, `owner-version-conflict` |
 | The person was never made; the account was never made or is closed; the address is not one of the account's, or was given up and is to be used; the invitation was never made or came to another end; the role is above the caller's | 409 | `conflict`, `owner-state-conflict` |
 | The invitation is over, or no longer waits and is sent again; the account has no history | 409 | `conflict`, `conflict` |
+| Another consent counts for the same subject and policy | 409 | `conflict`, `current-consent` |
 | The body is not such a request | 400 | `not-recorded`, `validation-failed` |
 | A name is missing | 400 | `validation_failed`, with the field |
 | The account may not be shown under that name | 400 | `text_control_character`, `text_direction_override`, `text_unsafe_link` or `text_duplicate_link` |
@@ -169,12 +187,32 @@ end a change that was begun. Where this differs from the TypeScript:
 3. A history another writer adds to while it is read is read once more. The TypeScript answers 503 or
    `indeterminate`.
 
+## A report
+
+Every caller with a session or a grant may report the profile of an account. The body says `attemptId`, a random
+UUID, `reason`, one of seven, and `details`, up to 1,000 UTF-16 units or `null`. It says nothing else.
+
+| What came of it | Status | Answer |
+| --- | --- | --- |
+| It was received, now or by an earlier request with the `attemptId` | 202 | `received` |
+| It is not such a request | 400 | `invalid_profile_report` |
+| Nobody asks | 401 | `authentication_required` |
+| The `attemptId` was used for another report | 409 | `attempt_conflict` |
+| It could not be stored, or somebody holds the account's lock for over 2 seconds | 503 | `profile_report_unavailable` |
+
+1. It is told as received whatever is known of the account. An event is stored only for the first report from the
+   caller's account about another account that is there, and is neither suspended nor closed.
+2. An attempt is stored in `identity_account_profile_report_attempts` as two digests, also when no event is. The
+   same attempt later stores none either.
+3. The answer names no write to wait for.
+
 ## Personal data
 
 Names, e-mail addresses and postal addresses are in the answers and in the events a change stores, and nowhere
-else. A receipt holds none. A stream that cannot
+else. A receipt holds none. What a report says is in its event alone. A stream that cannot
 be read is not named in the failure, because its name holds an id of a person or an account. The parity
-spec looks for every name and address of its fixture in the logs and in what the host exports.
+spec looks for every name and address of its fixture, and for what a report says, in the logs and in what the
+host exports.
 
 ## Database access
 
@@ -191,8 +229,14 @@ The host reads `DATABASE_URL_IDENTITY`, which every context needs. For these rou
 A read may wait for what Identity does about events of Marketplace and Platform Operations. For that it
 needs nothing in their databases.
 
-To change anything it needs `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on
-`event_store_streams`, and `USAGE` on the sequence `event_store_events_global_position_seq`.
+To change anything it needs:
+
+1. `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the
+   sequence `event_store_events_global_position_seq`.
+2. For a consent, `SELECT` on `event_subscription_applications`, and `SELECT` and `UPDATE` on
+   `event_projection_group_generations` and `event_projection_group_revisions`. It changes neither: it locks their
+   rows, which PostgreSQL allows only to a login that may update them.
+3. For a report, `SELECT` and `INSERT` on `identity_account_profile_report_attempts`.
 
 ## What it refuses and what it keeps
 
@@ -205,8 +249,8 @@ To change anything it needs `INSERT` on `event_store_events`, `SELECT`, `INSERT`
    stream does not say all of it is told by its row. A user and a membership are told by their rows alone.
 4. Of an account's badges only those the TypeScript knows are told from a row.
 5. A stream with an event nobody knows is 500, as in the TypeScript, and so is one that the account's own
-   rules refuse, such as a suspension of an account that already was. The answer says nothing of the
-   stream. For the second the TypeScript answers 400 `validation_failed`.
+   rules refuse, such as a suspension of an account that already was, and one of preferences that holds anything
+   else. The answer says nothing of the stream. For the last two the TypeScript answers 400 `validation_failed`.
 6. An account's id has to begin with `acc_`, a user's with `usr_` and an invitation's with `ivt_`. Anything
    else is 400 `validation_failed`, before it is looked at who asks. A membership may be asked for by any
    text.
@@ -215,7 +259,10 @@ To change anything it needs `INSERT` on `event_store_events`, `SELECT`, `INSERT`
 8. A list takes `limit`, held between 1 and 500 and 50 when left out, and `offset`, up to 10,000. What is
    no number is as if it were left out. `search` finds text, in which `%` and `_` stand for themselves.
 9. Addresses that are archived are told only for `includeArchived=true`.
-10. A caller who never said how they want pages is told the defaults.
+10. How a caller wants pages is told as their stream says it last, so a change is seen at once. Without a stream
+    it is told by their row, and without either they are told the defaults. A language and a time zone are told
+    as they were stored. The TypeScript writes them once more in the form its Node knows, and answers 400 for one
+    it does not know.
 11. The hub's home shows up to 25 of each thing: accounts, invitations that wait, members who wait for a
     review, suspended accounts, and active keys made or made anew 76 days ago or more, which is two weeks
     before they are due.

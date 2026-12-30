@@ -10,6 +10,7 @@ import { shops } from "./identity-accounts";
 import { account, invitation, key, member, noted, sources } from "./identity-fixtures";
 import { invitations, members, users } from "./identity-members";
 import { agreed, all, cohort, one, places, shown, wanted } from "./identity-reads";
+import { complaint } from "./identity-reports";
 import { unread as unreadable } from "./payments-reads";
 
 const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
@@ -156,6 +157,18 @@ export async function changed(bench: Bench) {
     put(wanted, "owner", { colorMode: "light" }, { "Idempotency-Key": id("att", 1) }),
     relayed,
   );
+  // What somebody said last counts before it is applied.
+  const { native: soon } = await compare.same("pages wanted another way, at once", 200, at(wanted, "owner"));
+  compare.note("pages wanted another way, at once", soon.text.includes('"colorMode":"light"') ? null : "are as before");
+  const breaks = (from: string, to: string) =>
+    everywhere(bench, "UPDATE event_store_events SET event_type = $1 WHERE stream_id = $2 AND event_type = $3", [
+      `identity.user-preferences.${to}`,
+      `identity.user-preferences-${id("usr", 1)}`,
+      `identity.user-preferences.${from}`,
+    ]);
+  await breaks("updated", "renamed");
+  await unreadable(bench, "pages wanted in a way nobody can read", at(wanted, "owner"));
+  await breaks("renamed", "updated");
   const place = {
     label: "New",
     name: "Nobody",
@@ -282,6 +295,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["event_store_events", "global_position"],
     ["event_store_streams", "stream_id"],
+    ["identity_account_profile_report_attempts", "attempt_key"],
     ["identity_accounts", "account_id"],
     ["identity_api_key_secrets", "api_key_id"],
     ["identity_api_keys", "api_key_id"],
@@ -303,7 +317,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["what was exported", hosts.exported(), "/api/identity/accounts/{id}"],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
-    for (const secret of [...fixture.secrets, ...names, ...shops, accounts.owner, "example.test"])
+    for (const secret of [...fixture.secrets, ...names, ...shops, complaint, accounts.owner, "example.test"])
       compare.note(name, text.includes(secret) ? `hold ${secret.slice(0, 12)}` : null);
   }
 }

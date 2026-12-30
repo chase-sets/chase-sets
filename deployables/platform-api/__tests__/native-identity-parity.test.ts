@@ -7,6 +7,8 @@ const changes = () => import("./native-parity/identity-changes");
 const attempts = () => import("./native-parity/identity-attempts");
 const invitations = () => import("./native-parity/identity-invitations");
 const profiles = () => import("./native-parity/identity-accounts");
+const consents = () => import("./native-parity/identity-consents");
+const reports = () => import("./native-parity/identity-reports");
 
 describeParity(
   "the native host answers for Identity",
@@ -52,10 +54,19 @@ describeParity(
     "accounts and addresses that are damaged": async () => (await profiles()).garbled,
     "accounts and addresses that somebody holds up": async () => (await profiles()).detained,
     "hosts that die with an account or an address": async () => (await profiles()).perished,
+    "which consent counts": async () => (await consents()).believed,
+    "a consent that is taken back": async () => (await consents()).taken,
+    "every caller on a consent": async () => (await consents()).givers,
+    "a consent or its receipt that is damaged": async () => (await consents()).spoiled,
+    "consents that somebody holds up": async () => (await consents()).kept,
+    "hosts that die with a consent": async () => (await consents()).fell,
+    "an account that is reported": async () => (await reports()).reported,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
     "many at once": async () => (await attempts()).races,
     "many invitations at once": async () => (await invitations()).crowds,
     "many changes of an account at once": async () => (await profiles()).throngs,
+    "one consent taken back by many": async () => (await consents()).crowd,
+    "many reports at once": async () => (await reports()).pressed,
   },
 );
