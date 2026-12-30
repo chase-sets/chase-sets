@@ -345,7 +345,7 @@ Two things differ from the TypeScript:
    sign-in moves. Until revocations are recorded by themselves the grant just ends, as in the TypeScript. That host notes
    such a request in `identity_agent_grant_dormant_requests` while it is under way. This one needs no note: the
    transaction that ends the grant holds the lock against turning recovery on, and looks whether it is on.
-9. Identity's events name the request's own trace. The answer names the commits of a registration, and none of the others.
+9. Identity's events name the request's own trace. As in the TypeScript, the answer names none of them.
 
 ## Using a link
 
