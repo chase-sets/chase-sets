@@ -1337,6 +1337,10 @@ it.skipIf(!config)(
         console.info("m: a price change under way");
 
         // The item's row is what Inventory has of it, at the version it was read at, and never the message's.
+        const tried = async (tag: string) => {
+          await deliverBoth(tag);
+          await park();
+        };
         const stock = async (row: string) => {
           const [item] = await all(
             native.marketplace,
@@ -1360,12 +1364,12 @@ it.skipIf(!config)(
         // An item that was adjusted before its draft arrives.
         await recorded("n-adjusted", null, "acc_shop", {}, adjusted(3), ["inventory.item.offline-sale-recorded", {}]);
         await enqueue(message("n-adjusted"));
-        await deliver("n-adjusted");
+        await tried("n-adjusted");
         expect(await stock("n-adjusted")).toEqual({ ...plain, total: 7, version: 3 });
         // A row that adds to an item says how many it added.
         await wrote("inventory", "inventory.item-inv_n-adjusted", [adjusted(2)]);
         await enqueue(message("n-added", { inventoryItemId: "inv_n-adjusted", totalQuantity: 2, quantityCap: 1 }));
-        await deliver("n-added");
+        await tried("n-added");
         expect(await stock("n-adjusted")).toEqual({ ...plain, total: 9, version: 4 });
         // Only an older row is replaced.
         for (const [row, version, kept] of [
@@ -1376,7 +1380,7 @@ it.skipIf(!config)(
           await known(row, 11, version);
           await recorded(row, null, "acc_shop", {}, adjusted(1));
           await enqueue(message(row));
-          await deliver(row);
+          await tried(row);
           expect(await stock(row), row).toEqual({ ...plain, ...kept });
         }
         // The cost has the currency Inventory recorded. One that cannot be read holds the draft back.
@@ -1388,7 +1392,7 @@ it.skipIf(!config)(
         ] as const) {
           await recorded(row, null, "acc_shop", { acquisitionCostAmount, acquisitionCostCurrencyCode });
           await enqueue(message(row, { acquisitionCostAmount: "1.00" }));
-          await deliver(row);
+          await tried(row);
           const expected = { ...plain, total: 4, version: 1, cost, currency: acquisitionCostCurrencyCode };
           expect(await stock(row), row).toEqual(cost === undefined ? undefined : expected);
         }
@@ -1406,7 +1410,7 @@ it.skipIf(!config)(
           await known(row, 4, 1, product, chosen);
           await recorded(row, null, "acc_shop", { productId: foil });
           await enqueue(message(row, foiled));
-          await deliver(row);
+          await tried(row);
         }
         expect(await draft("n-turned")).toMatchObject({
           selectedOptions: [finish, condition],
@@ -1415,11 +1419,11 @@ it.skipIf(!config)(
         // Inventory has another product for the item than the message.
         await recorded("n-mistaken");
         await enqueue(message("n-mistaken", foiled));
-        await deliver("n-mistaken");
+        await tried("n-mistaken");
         // A history that does not begin with the item's creation is nobody's.
         await wrote("inventory", "inventory.item-inv_n-headless", [adjusted(1)]);
         await enqueue(message("n-headless"));
-        await deliver("n-headless");
+        await tried("n-headless");
         console.info("n: the item as Inventory has it");
       });
       expect(receipts).toEqual(RECEIPTS);
