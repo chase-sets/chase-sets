@@ -2,7 +2,7 @@
 
 use crate::{
     NAME,
-    addresses::{self, Addresses},
+    addresses::Addresses,
     admission, campaign, cohort, promo,
     signup::Maker,
     standing,
@@ -184,7 +184,7 @@ impl Routes {
             _ if matches!(rule.waits, Waits::None) => self.change(rule, call).await,
             COUNT => self.count.read(db).await,
             STANDING => {
-                if self.asking.is_over(&addresses::of(&call)) {
+                if self.asking.is_over(&call.address()) {
                     return Ok(too_many());
                 }
                 standing::read(db, call.params.get("signupId")).await
@@ -208,7 +208,7 @@ impl Routes {
             (&Method::DELETE, MESSAGE) => return promo::delete(db, id).await,
             (_, ACTIVATE) => return promo::show(db, id, true).await,
             (_, DEACTIVATE) => return promo::show(db, id, false).await,
-            (_, COHORT) if self.telling.is_over(&addresses::of(&call)) => return Ok(too_many()),
+            (_, COHORT) if self.telling.is_over(&call.address()) => return Ok(too_many()),
             // Whom or what a path names comes before what is said of it.
             (_, COHORT) if !standing::is_id(call.params.get("signupId")) => {
                 return Ok(cohort::refused(standing::NO_ID));

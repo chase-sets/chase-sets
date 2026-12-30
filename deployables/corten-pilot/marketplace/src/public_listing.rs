@@ -297,6 +297,7 @@ pub(crate) async fn report(
     session: Option<corten::Caller<Session>>,
     State(config): State<Shared>,
     headers: HeaderMap,
+    client: Option<corten::ClientIp>,
     Params(route): Params<crate::app::url::listings::PublicListingReport<'_>>,
     Form(raw): Form<Raw>,
 ) -> HtmlResult {
@@ -336,7 +337,7 @@ pub(crate) async fn report(
         source_route_path: &path,
     };
     let id = &listing.listing.listing_id;
-    match marketplace_attempt::report(|| caller.report_listing(id, &anonymous, &body)).await {
+    match marketplace_attempt::report(|| caller.report_listing(id, &anonymous, &body, client)).await {
         marketplace_attempt::Reported::Sent => {
             let to = url::PublicListing { slug: &slug, reported: Reported { reported: Some("1".to_owned()) } };
             let mut res = req.redirect(&to)?;

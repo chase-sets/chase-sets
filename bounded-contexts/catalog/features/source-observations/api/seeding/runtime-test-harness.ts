@@ -1,4 +1,4 @@
-import { ZERO_GLOBAL_POSITION, type EventStoreContext } from "@chase-sets/event-core/storage";
+import { ZERO_GLOBAL_POSITION, type EventStoreContext, type StoredEvent } from "@chase-sets/event-core/storage";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { AccountId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
@@ -1275,6 +1275,8 @@ export function createChangedObservationRefreshHarness(
       art_variant: JsonValue;
     }>[];
     partialCatalogItemId?: string | null;
+    /** What the promoted Catalog Item's stream holds. Empty unless given. */
+    itemHistory?: readonly Readonly<{ eventType: string; payload: Record<string, unknown> }>[];
     promotionCommandAlreadyApplied?: { catalogItemId: string };
     referenceRecordRows?: readonly { referenceRecordId: string; typeKey: string; key: string }[];
     persistReferenceDataEvents?: boolean;
@@ -1597,7 +1599,14 @@ export function createChangedObservationRefreshHarness(
           targetId,
           evidence: {
             items: new Map([[targetId, state]]),
-            histories: new Map(),
+            histories: new Map([
+              [
+                `catalog.item-${targetId}`,
+                (input.itemHistory ?? []).map(({ eventType, payload }, index) =>
+                  storedEvent(index + 1, `catalog.item-${targetId}`, eventType, payload),
+                ) as unknown as StoredEvent[],
+              ],
+            ]),
             sources: new Map(),
             keys: new Map(),
             shared: new Map(),

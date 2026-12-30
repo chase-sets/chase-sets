@@ -464,8 +464,14 @@ it.skipIf(!config)(
           ],
         );
       };
-      /** The first fact of a stock item, which says what card it is. */
-      const recorded = (row: string, gradedCard: unknown = null, accountId = "acc_shop") =>
+      /** The first fact of a stock item, which says what it is, and those after it. */
+      const recorded = (
+        row: string,
+        gradedCard: unknown = null,
+        accountId = "acc_shop",
+        facts: Data = {},
+        ...then: (readonly [string, Data])[]
+      ) =>
         wrote("inventory", "inventory.item-inv_" + row, [
           [
             "inventory.item.created",
@@ -480,13 +486,18 @@ it.skipIf(!config)(
               totalQuantity: 4,
               acquisitionCostAmount: null,
               acquisitionCostCurrencyCode: null,
+              ...facts,
             },
           ],
+          ...then,
         ]);
-      /** A row whose item is there. */
+      /** A row whose item is there, and is what the row says. */
       const committed = async (row: string, snapshot: Data = {}, authority: Data = {}, gradedCard: unknown = null) => {
-        await recorded(row, gradedCard, (authority.accountId as string | undefined) ?? "acc_shop");
-        await enqueue(message(row, snapshot, authority));
+        const sent = message(row, snapshot, authority);
+        const { catalogItemId, productId, storageLocationId } = sent.snapshot;
+        const facts = { catalogItemId, productId: productId.trim(), storageLocationId };
+        await recorded(row, gradedCard, sent.authority.accountId, facts);
+        await enqueue(sent);
       };
       const due = (row: string) =>
         both(
@@ -1060,12 +1071,27 @@ it.skipIf(!config)(
         await due("i-first");
         await deliver("i-first");
         await deliver("i-last");
-        // Each refusal waits twice as long, and the eighth is the last.
+        // Each refusal waits twice as long, up to an hour, and the last is the 84th where Marketplace isn't ready.
         await enqueue(message("i-refused"));
-        for (let i = 1; i <= 8; i++) {
+        const triedTimes = (row: string, attempts: number) =>
+          both("inventory", "UPDATE inventory_import_draft_listing_outbox SET attempts=$2 WHERE message_id=$1", [
+            "imr_" + row,
+            attempts,
+          ]);
+        for (let i = 1; i <= 9; i++) {
           await deliver("i-refused");
-          if (i < 8) await due("i-refused");
+          await due("i-refused");
         }
+        await triedTimes("i-refused", 82);
+        await deliver("i-refused");
+        await due("i-refused");
+        await deliver("i-refused");
+        // A listing that Marketplace won't make is given up after eight.
+        await committed("i-unlisted", { catalogItemId: "cat_none", productId: "cat_none::" });
+        await triedTimes("i-unlisted", 6);
+        await deliver("i-unlisted");
+        await due("i-unlisted");
+        await deliver("i-unlisted");
         await deliver("i-none");
         console.info("i: order and retries");
 
@@ -1324,6 +1350,96 @@ it.skipIf(!config)(
         await due("m-unsettled");
         await deliverBoth("m-settled");
         console.info("m: a price change under way");
+
+        // The item's row is what Inventory has of it, at the version it was read at, and never the message's.
+        const tried = async (tag: string) => {
+          await deliverBoth(tag);
+          await park();
+        };
+        const stock = async (row: string) => {
+          const [item] = await all(
+            native.marketplace,
+            `SELECT catalog_catalog_item_id AS card,product_id AS product,total_quantity AS total,last_stream_version AS version,
+                acquisition_cost_amount::text AS cost,acquisition_cost_currency_code AS currency
+                FROM marketplace_supply_items WHERE item_id=$1`,
+            ["inv_" + row],
+          );
+          return item;
+        };
+        const adjusted = (quantityDelta: number) => ["inventory.item.adjusted", { quantityDelta }] as const;
+        const plain = { card: "cat_card", product: "cat_card::", cost: null, currency: null };
+        /** A row Marketplace has already, from the item's own events. */
+        const known = (row: string, total: number, version: number, product = "cat_card::", chosen: unknown = []) =>
+          both(
+            "marketplace",
+            `INSERT INTO marketplace_supply_items (item_id,account_id,catalog_catalog_item_id,product_id,selected_options,storage_location_id,total_quantity,last_stream_version,updated_at)
+                VALUES ($1,'acc_shop','cat_card',$2,$3::text::jsonb,'loc_1',$4,$5,now())`,
+            ["inv_" + row, product, JSON.stringify(chosen), total, version],
+          );
+        // An item that was adjusted before its draft arrives.
+        await recorded("n-adjusted", null, "acc_shop", {}, adjusted(3), ["inventory.item.offline-sale-recorded", {}]);
+        await enqueue(message("n-adjusted"));
+        await tried("n-adjusted");
+        expect(await stock("n-adjusted")).toEqual({ ...plain, total: 7, version: 3 });
+        // A row that adds to an item says how many it added.
+        await wrote("inventory", "inventory.item-inv_n-adjusted", [adjusted(2)]);
+        await enqueue(message("n-added", { inventoryItemId: "inv_n-adjusted", totalQuantity: 2, quantityCap: 1 }));
+        await tried("n-added");
+        expect(await stock("n-adjusted")).toEqual({ ...plain, total: 9, version: 4 });
+        // Only an older row is replaced.
+        for (const [row, version, kept] of [
+          ["n-older", 1, { total: 5, version: 2 }],
+          ["n-equal", 2, { total: 11, version: 2 }],
+          ["n-newer", 5, { total: 11, version: 5 }],
+        ] as const) {
+          await known(row, 11, version);
+          await recorded(row, null, "acc_shop", {}, adjusted(1));
+          await enqueue(message(row));
+          await tried(row);
+          expect(await stock(row), row).toEqual({ ...plain, ...kept });
+        }
+        // The cost has the currency Inventory recorded. One that cannot be read holds the draft back.
+        for (const [row, acquisitionCostAmount, acquisitionCostCurrencyCode, cost] of [
+          ["n-cost", " 007.5 ", "USD", "7.50"],
+          ["n-unnamed", "3", null, "3.00"],
+          ["n-free", null, "USD", undefined],
+          ["n-lower", "3.00", "usd", undefined],
+        ] as const) {
+          await recorded(row, null, "acc_shop", { acquisitionCostAmount, acquisitionCostCurrencyCode });
+          await enqueue(message(row, { acquisitionCostAmount: "1.00" }));
+          await tried(row);
+          const expected = { ...plain, total: 4, version: 1, cost, currency: acquisitionCostCurrencyCode };
+          expect(await stock(row), row).toEqual(cost === undefined ? undefined : expected);
+        }
+        // A draft is made from the row that was kept: in its options' order, and only where it is the message's item.
+        const [finish, condition] = [
+          { dimensionId: "finish", optionId: "foil" },
+          { dimensionId: "Condition", optionId: "nm" },
+        ];
+        const foiled = { productId: foil, selectedOptions: [condition, finish] };
+        for (const [row, product, chosen] of [
+          ["n-turned", foil, [finish, condition]],
+          ["n-unchosen", foil, []],
+          ["n-another", "cat_card::", [finish, condition]],
+        ] as const) {
+          await known(row, 4, 1, product, chosen);
+          await recorded(row, null, "acc_shop", { productId: foil });
+          await enqueue(message(row, foiled));
+          await tried(row);
+        }
+        expect(await draft("n-turned")).toMatchObject({
+          selectedOptions: [finish, condition],
+          productSummary: "Finish: Foil | Condition: NM",
+        });
+        // Inventory has another product for the item than the message.
+        await recorded("n-mistaken");
+        await enqueue(message("n-mistaken", foiled));
+        await tried("n-mistaken");
+        // A history that does not begin with the item's creation is nobody's.
+        await wrote("inventory", "inventory.item-inv_n-headless", [adjusted(1)]);
+        await enqueue(message("n-headless"));
+        await tried("n-headless");
+        console.info("n: the item as Inventory has it");
       });
       expect(receipts).toEqual(RECEIPTS);
     } finally {
@@ -1404,7 +1520,12 @@ const RECEIPTS: string[] = [
   "i-refused=ran 1 0 0 requeued.imr_i-refused.5=unexpected-failure | 1 | ",
   "i-refused=ran 1 0 0 requeued.imr_i-refused.6=unexpected-failure | 1 | ",
   "i-refused=ran 1 0 0 requeued.imr_i-refused.7=unexpected-failure | 1 | ",
-  "i-refused=ran 1 0 0 failed.imr_i-refused.8=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 requeued.imr_i-refused.8=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 requeued.imr_i-refused.9=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 requeued.imr_i-refused.83=unexpected-failure | 1 | ",
+  "i-refused=ran 1 0 0 failed.imr_i-refused.84=unexpected-failure | 1 | ",
+  "i-unlisted=ran 1 0 0 requeued.imr_i-unlisted.7=listing-rejected | 1 | ",
+  "i-unlisted=ran 1 0 0 failed.imr_i-unlisted.8=listing-rejected | 1 | ",
   "i-none=ran 0 0 0 | 0 | ",
   "j-taken=ran 1 0 0 | 1 | j-taken+inventory-listings.registered lst_j-taken+listing.created",
   "j-taken-again=ran 1 1 1 | 1 | ",
@@ -1423,4 +1544,18 @@ const RECEIPTS: string[] = [
   "m-reserved=ran 1 1 1 | 1 | m-reserved+inventory-listings.registered lst_m-reserved+listing.created",
   "m-unsettled=ran 1 0 0 requeued.imr_m-unsettled.1=unexpected-failure | 1 | ",
   "m-settled=ran 1 1 1 | 1 | m-unsettled+inventory-listings.registered lst_m-unsettled+listing.created",
+  "n-adjusted=ran 1 1 1 | 1 | n-adjusted+inventory-listings.registered lst_n-adjusted+listing.created",
+  "n-added=ran 1 1 1 | 1 | n-adjusted+inventory-listings.registered lst_n-added+listing.created",
+  "n-older=ran 1 1 1 | 1 | n-older+inventory-listings.registered lst_n-older+listing.created",
+  "n-equal=ran 1 1 1 | 1 | n-equal+inventory-listings.registered lst_n-equal+listing.created",
+  "n-newer=ran 1 1 1 | 1 | n-newer+inventory-listings.registered lst_n-newer+listing.created",
+  "n-cost=ran 1 1 1 | 1 | n-cost+inventory-listings.registered lst_n-cost+listing.created",
+  "n-unnamed=ran 1 1 1 | 1 | n-unnamed+inventory-listings.registered lst_n-unnamed+listing.created",
+  "n-free=ran 1 0 0 requeued.imr_n-free.1=unexpected-failure | 1 | ",
+  "n-lower=ran 1 0 0 requeued.imr_n-lower.1=unexpected-failure | 1 | ",
+  "n-turned=ran 1 1 1 | 1 | n-turned+inventory-listings.registered lst_n-turned+listing.created",
+  "n-unchosen=ran 1 0 0 failed.imr_n-unchosen.1=inventory-draft-conflict | 1 | ",
+  "n-another=ran 1 0 0 failed.imr_n-another.1=inventory-draft-conflict | 1 | ",
+  "n-mistaken=ran 1 0 0 failed.imr_n-mistaken.1=inventory-draft-conflict | 1 | ",
+  "n-headless=ran 1 0 0 requeued.imr_n-headless.1=unexpected-failure | 1 | ",
 ];

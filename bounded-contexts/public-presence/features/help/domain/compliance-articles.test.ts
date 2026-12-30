@@ -36,36 +36,36 @@ const complianceArticles = [
     slug: "community-guidelines-and-enforcement",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-08-02",
-    bodySha256: "fde175eef4ac26a3d7d48163027e2d6ee6de6786b35e5cfe925ed8ca0a5cc450",
+    reviewedAt: "2026-12-25",
+    bodySha256: "00e9de921e98c584a911ea47211e25005e6dc86eba3c3f24b4ee0c599f864000",
   },
   {
     slug: "intellectual-property-and-dmca",
     audience: "seller",
     category: "selling",
     reviewedAt: "2026-10-21",
-    bodySha256: "77d3c98fa8209ee68ad73d36fffc5cc113118cbc4b7e6f4a0f2f6ea13ac45534",
+    bodySha256: "fc6830af4d9c9a877893fc92490ee3e07c68fa7d1c273ae8915a88df38c4cbf6",
   },
   {
     slug: "prohibited-and-restricted-items",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
-    bodySha256: "b8447a2360cda2ce63ce1748b37283cf692f6bb6f85d5296bdd56c8b9f3eebf7",
+    reviewedAt: "2026-12-25",
+    bodySha256: "2bed5a7752430bcdbe8f3f7becbc7431d6494dfc3532c99164e0c83d0e581589",
   },
   {
     slug: "sales-tax",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
-    bodySha256: "2f6962e43c3a4921d498ae9ce52ba6c880df9a236c4ea27892a297113931300e",
+    reviewedAt: "2026-12-25",
+    bodySha256: "b03026dc2fa98969f11ea5396f0d0d27e0650096f67c08f49a5609d0a0bf22f2",
   },
   {
     slug: "tax-reporting-1099k",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
-    bodySha256: "45170b5493e4ffe63e58ded0069f7f791e97d1ad0cd8d08964ef635702964b98",
+    reviewedAt: "2026-12-25",
+    bodySha256: "180c62bcffb848302c609c2f495fe809646af776b55d697936616e925f08c792",
   },
 ] as const;
 
@@ -449,7 +449,7 @@ describe("#5693 compliance policy articles", () => {
 
     const stale = compileHelpArticleSource(
       taxSource.fileName,
-      taxSource.source.replace('reviewedAt: "2026-08-02"', 'reviewedAt: "2026-08-03"'),
+      taxSource.source.replace('reviewedAt: "2026-12-25"', 'reviewedAt: "2026-12-26"'),
     );
     expect(() => assertStatutoryEvidence(stale)).toThrow("reviewedAt lacks a captured source review");
 

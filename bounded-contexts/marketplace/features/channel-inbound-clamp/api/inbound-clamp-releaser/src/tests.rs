@@ -331,7 +331,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function commitCapacityBoundListingCommand(",
                 "async function registeredInventoryListingIds(",
             ),
-            "91ba48bfd918eb5cb6995923f6e9d350372fb29e6ddeec9957c6b60310112a9f",
+            "f157573dbd8ef0407ae1cb6b424bd9cf40de4f593e730eee5bb9e92354fb2b1a",
         ),
         (
             "readAuthoritativeListing",

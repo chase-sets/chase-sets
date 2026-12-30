@@ -241,8 +241,8 @@ async function made(
   const called = (id: unknown) => labels.get(String(id)) ?? String(id);
   /**
    * The incumbent as a worker that dies right after it appended an event of one kind, right before it would, right
-   * after it took hold of an Item, or after so many commands: an earlier release stored what each did before the next
-   * one, and with none only the plan is there. `plan` is one that an earlier release made, which it goes by instead.
+   * after it took hold of an Item, or after so many commands or the one of a type: an earlier release stored what each
+   * did before the next one, and with none only the plan is there. `plan` is one that an earlier release made, which it goes by instead.
    */
   const interrupted = ({
     after,
@@ -254,7 +254,7 @@ async function made(
     after?: string;
     before?: string;
     held?: boolean;
-    commands?: number;
+    commands?: number | string;
     plan?: PromotionTargetPlan;
   }) => {
     const lost = () => new Error("Lost lease (fixture)");
@@ -286,7 +286,9 @@ async function made(
             async applyCommands(...[made, context]: Parameters<typeof session.applyCommands>) {
               const all = plan?.commands ?? made;
               if (commands === undefined) return session.applyCommands(all, context);
-              if (commands) await session.applyCommands(all.slice(0, commands), context);
+              const done = typeof commands === "number" ? commands : all.findIndex(({ type }) => type === commands) + 1;
+              if (done) await session.applyCommands(all.slice(0, done), context);
+              else if (commands) throw new Error("no such command was planned");
               throw lost();
             },
           };

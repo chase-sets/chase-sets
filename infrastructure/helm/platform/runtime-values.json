@@ -282,6 +282,10 @@
       "name": "EBAY_OAUTH_RUNAME",
       "secret": true,
       "secretKey": "EBAY_SANDBOX_RUNAME"
+    },
+    {
+      "name": "EBAY_LISTING_PHOTOS_ENABLED",
+      "value": "true"
     }
   ],
   "stagingPrepaidBalanceEnv": [
@@ -318,6 +322,10 @@
     },
     {
       "name": "EBAY_LISTING_STOCK_ENABLED",
+      "value": "true"
+    },
+    {
+      "name": "EBAY_LISTING_PHOTOS_ENABLED",
       "value": "true"
     }
   ],

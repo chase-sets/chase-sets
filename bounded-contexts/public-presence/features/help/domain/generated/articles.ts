@@ -11,7 +11,7 @@ export const helpArticles = [
       "The conduct rules for buying, reviewing, and reporting on Chase Sets, why transactions stay on the platform, and how recorded, human moderation and account enforcement work.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -37,7 +37,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "A reported active listing auto-unlists only at the distinct-reporter threshold, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.",
+          "A reported active listing auto-unlists only at the threshold of distinct signed-in reporters, review reports join the same moderation queue without automatic removal, and duplicate reports from the same reporter are rejected.",
         issues: ["#5693"],
         tests: ["bounded-contexts/marketplace/features/reports/api/runtime.test.ts"],
       },
@@ -285,7 +285,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, or escalate the account for suspension. Every action is recorded with who took it and why, and review-scoped actions always carry a written reason.",
+              "Reports feed a Trust & Safety queue where a person reviews each case and decides the outcome. Depending on what the review finds, the reviewer may dismiss the report, contact the seller, unlist a listing, withdraw a review or redact its written feedback, withdraw a public response, remove an account's display name, or escalate the account for suspension. Every action is recorded with what was done and who took it. Withdrawing or redacting a review, withdrawing a response, and removing a display name also need a written reason.",
           },
         ],
       },
@@ -295,7 +295,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Two automatic behaviors exist, and only two: an active listing is unlisted automatically when enough distinct people report it, and duplicate reports from the same person are rejected. A reported review is never removed automatically — a person decides.",
+              "A few checks are automatic. An active listing is unlisted when enough different signed-in accounts report it within a short period. Duplicate reports from the same person are rejected, and sending many reports quickly can be limited. Review text with unsafe or repeated links is refused when it is submitted. A reported review is never removed automatically — a person decides.",
           },
         ],
       },
@@ -916,7 +916,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "When the payment processor reports a dispute or chargeback, Payments records the processor dispute id, lifecycle state, evidence deadline, charge reference, affected orders, and seller payout exposure. Settlement then holds pending seller funds, claws back released seller exposure when needed, and releases a chargeback hold only when the processor dispute is won.",
+              "When the payment processor reports a dispute or chargeback, Payments records the processor dispute id, lifecycle state, evidence deadline, charge reference, affected orders, and seller payout exposure. Settlement then holds pending seller funds, claws back released seller exposure when needed, and releases a chargeback hold when the processor dispute is won or when Chase Sets releases it after review.",
           },
         ],
       },
@@ -1004,7 +1004,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which pauses new listing availability and payout requests until the wallet returns to good standing.",
+              "If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which makes the account's listings unavailable. Payout requests stay paused until the wallet returns to good standing. Listings do not come back by themselves, so the seller turns them on again.",
           },
         ],
       },
@@ -1532,7 +1532,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Order problems are structured flows opened from the order: product not received, product not as described, product arrived damaged, wrong product received, missing products, and authenticity concern. Each flow captures specific evidence up front — photos and condition notes for condition issues, package photos for damage, the missing quantity for shortages — and gives the seller a set of structured responses such as accepting a return, offering a partial refund or replacement, or challenging with evidence.",
+              "Order problems are structured flows opened from the order: product not received, product not as described, product arrived damaged, wrong product received, missing products, and authenticity concern. Each flow captures specific evidence up front — photos and condition notes for condition issues, item and package photos for damage, the missing quantity or a photo for shortages — and gives the seller a set of structured responses such as accepting a return, offering a partial refund or replacement, or challenging with evidence.",
           },
         ],
       },
@@ -1689,7 +1689,7 @@ export const helpArticles = [
     description: "Short answers about marketplace availability, seller fees, shipping, payouts, and order protection.",
     audience: "buyer",
     category: "getting-started",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["commercial-terms.checkout-processing-fee", "settlement.clearance-window"],
     relatedFlows: [],
     claimCategories: ["protection", "fees", "payouts", "shipping"],
@@ -1813,7 +1813,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " describe what is proposed. Buyers pay only payment processing at cost, shown before payment: ",
+            value: " describe what is proposed. Buyers pay a checkout processing fee, shown before payment: ",
           },
           {
             type: "policy-value",
@@ -1861,7 +1861,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " with Chase Sets credit.",
+            value:
+              " with Chase Sets credit. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
           },
         ],
       },
@@ -2002,7 +2003,7 @@ export const helpArticles = [
       "How to release an order you cannot ship, what the buyer gets, and what it costs your wallet and standing.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["seller-cannot-fulfill"],
     claimCategories: ["protection", "payouts"],
@@ -2208,7 +2209,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Cannot-fulfill cases are the cleanest way out of an order you cannot ship, but they are a fulfillment failure, and repeated failures weigh on your seller standing and the trust signals that shorten your clearance window. The durable fix is keeping listed quantities in step with what you actually hold. See ",
+              "Cannot-fulfill cases are the cleanest way out of an order you cannot ship, but they are a fulfillment failure. A sale you cancel yourself counts in your seller cancellation rate, and a case that support decides was your responsibility counts in your order-issue rate. The durable fix is keeping listed quantities in step with what you actually hold. See ",
           },
           {
             type: "link",
@@ -2217,7 +2218,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " for how committing to ship starts the clock the platform measures you against.",
+            value: " for what each order needs when you ship it.",
           },
         ],
       },
@@ -2232,7 +2233,7 @@ export const helpArticles = [
       "Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["marketplace.listing-evidence"],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -2732,7 +2733,7 @@ export const helpArticles = [
       "When sale proceeds become available, what the clearance window depends on, what pauses funds, and how payouts work.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-14",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["settlement.clearance-window", "settlement.payout-bounds", "platform-operations.platform-remedies"],
     relatedFlows: ["refund-status"],
     claimCategories: ["payouts", "protection"],
@@ -2748,7 +2749,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "Open support requests, fraud reviews, and chargebacks hold seller funds, and a chargeback hold releases only when the dispute is won.",
+          "Open support requests, fraud reviews, and chargebacks hold seller funds, and a chargeback hold releases when the dispute is won or when Chase Sets releases it after review.",
         issues: ["#4491", "#4499"],
         tests: [
           "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.test.ts",
@@ -2846,7 +2847,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Delivery is the gate. Release normally requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see ",
+              "Delivery is the gate. Release normally requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see ",
           },
           {
             type: "link",
@@ -2855,7 +2856,17 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ". An order with no recorded delivery does not release, no matter how much time passes.",
+            value:
+              ". A letter has no tracking, so you mark its shipment delivered yourself. Do that only once it has arrived, never because it was mailed or time has passed. It is your own confirmation, not tracking proof. If the buyer says it never arrived, the steps in ",
+          },
+          {
+            type: "link",
+            label: "Order protection",
+            href: "/help/buying/order-protection",
+          },
+          {
+            type: "text",
+            value: " apply. An order with no recorded delivery does not release, no matter how much time passes.",
           },
         ],
       },
@@ -2912,7 +2923,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "The standard window applies when everything about the sale checks out: the platform has marked your account a trusted seller, your account has at least one eligible review, no risk signals are linked to your account, the order qualifies for trust signals, and the sale is under ",
+              "The standard window applies when everything about the sale checks out: the platform has marked your account a trusted seller, your payouts are not under manual review, your account has at least one eligible review, no risk signals are linked to your account, the buyer paid at least part of the order through the payment processor and a sales fee applied, and the sale is under ",
           },
           {
             type: "policy-value",
@@ -2976,14 +2987,15 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Payment fraud reviews and early fraud warnings hold funds while they are reviewed.",
+              value:
+                "A payment fraud review holds funds until the payment is approved. An early fraud warning also holds funds, and Chase Sets normally tries to refund the payment. If the buyer's bank disputes it instead, the hold ends when the dispute is won. Chase Sets can also release the hold after review.",
             },
           ],
           [
             {
               type: "text",
               value:
-                "A chargeback holds the disputed order's funds and releases them only if the dispute is won. When a chargeback arrives after funds were released, the disputed amount is recovered from your balance.",
+                "A chargeback holds the disputed order's funds and releases them if the dispute is won. After a lost dispute, the funds stay held unless Chase Sets releases them after review. When a chargeback arrives after funds were released, the disputed amount is recovered from your balance.",
             },
           ],
         ],
@@ -3065,7 +3077,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " maximum per request. A payout moves through requested, in transit, and completed; if the provider fails the payout, the amount returns to your wallet.",
+              " maximum per request. A payout moves through requested, on the way, and paid; if the provider fails the payout, the amount returns to your wallet.",
           },
         ],
       },
@@ -3074,8 +3086,68 @@ export const helpArticles = [
         content: [
           {
             type: "text",
+            value: "A payout request is refused when:",
+          },
+        ],
+      },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [
+            {
+              type: "text",
+              value:
+                "payout setup is incomplete, its status could not be refreshed, or the payment provider still needs something from you",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "any of your available funds come from an order that is under a hold",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "your balance is negative",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value:
+                "the amount is more than you have available, or part of your balance is set aside for a checkout in progress",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "the amount is not more than the payout fee",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value:
+                "one of your payouts failed in the last seven days, or an earlier request has waited more than 15 minutes for confirmation",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "the Chase Sets balance with the payment provider is too low to cover it",
+            },
+          ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
             value:
-              "A payout request is refused while payout setup is incomplete, while support holds cover the requested funds, while your balance is negative, or when the amount exceeds what is available. For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.",
+              "For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.",
           },
         ],
       },
@@ -3128,7 +3200,24 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and prolonged negative balances move the account to collections, which also pauses new listings.",
+              "Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers. Listings do not come back by themselves when the balance recovers, so choose ",
+          },
+          {
+            type: "strong",
+            value: "End time away",
+          },
+          {
+            type: "text",
+            value: " on ",
+          },
+          {
+            type: "link",
+            label: "your listings",
+            href: "/account/listings",
+          },
+          {
+            type: "text",
+            value: ".",
           },
         ],
       },
@@ -3156,7 +3245,7 @@ export const helpArticles = [
     promiseTable: [
       {
         claim:
-          "Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the distinct-reporter threshold is reached.",
+          "Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the threshold of distinct signed-in reporters is reached.",
         issues: ["#5693"],
         tests: [
           "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
@@ -3272,7 +3361,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If someone reports your listing, it goes to Trust & Safety review; enough distinct reports unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.",
+              "If someone reports your listing, it goes to Trust & Safety review; reports from enough different signed-in accounts unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.",
           },
         ],
       },
@@ -4362,7 +4451,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.",
+              value:
+                "Each one sold uses one up, whether it sells on Chase Sets, TCGplayer or eBay. If you typed 5 and 2 sell, 3 are left.",
             },
           ],
           [
@@ -4374,7 +4464,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "If an order is cancelled before it ships, its units go back on sale.",
+              value: "If a Chase Sets order is cancelled before it ships, its units go back on sale.",
             },
           ],
           [
@@ -4391,7 +4481,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.",
+              "A TCGplayer or eBay sale counts once Chase Sets has read the order. If that order is cancelled, add the units back to your stock and set the listing's quantity again. The listing never offers more than you have in stock.",
           },
         ],
       },
@@ -4478,7 +4568,7 @@ export const helpArticles = [
       "What you can list on Chase Sets, why every listing starts from the catalog, which items and photos are never allowed, and how reports and removal work.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -4503,7 +4593,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "A reported active listing is automatically unlisted only when the distinct-reporter threshold is reached, and every moderation action on a report is recorded.",
+          "A reported active listing is automatically unlisted only when the threshold of distinct signed-in reporters is reached, and every moderation action on a report is recorded.",
         issues: ["#5693"],
         tests: [
           "bounded-contexts/marketplace/features/reports/api/runtime.test.ts",
@@ -4715,7 +4805,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "Listings above a price threshold carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.",
+                "Listings at or above a price threshold need at least one photo and carry an added seller-trust requirement, so your account needs a track record or a qualifying badge first.",
             },
           ],
         ],
@@ -4767,7 +4857,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures who took it and why. If enough distinct reporters flag the same active listing, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
+              "Reports go to Trust & Safety review, where a person looks at the listing and decides what to do; each recorded action captures what was done and who took it. If enough different signed-in accounts flag the same active listing within a short period, it is unlisted automatically while review happens. Serious or repeated problems can escalate to account-level enforcement, described in ",
           },
           {
             type: "link",
@@ -4806,10 +4896,10 @@ export const helpArticles = [
     locale: "en",
     title: "Sales tax for sellers",
     description:
-      "How U.S. marketplace facilitator laws work, how Chase Sets tracks state-by-state activity and fails closed on collection, and which sales-tax responsibilities stay yours.",
+      "How U.S. marketplace facilitator laws work, how Chase Sets measures state-by-state activity and fails closed on collection, and which sales-tax responsibilities stay yours.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -4822,7 +4912,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "In production, when a state requires live tax collection and no provider-backed tax-quote resolver is composed, the quote request is rejected before an order can record an implicit zero-tax snapshot.",
+          "In production, when live tax collection is set as required and no provider-backed tax-quote resolver is composed, the quote request is rejected before an order can record an implicit zero-tax snapshot.",
         issues: ["#5693"],
         tests: ["deployables/platform-api/__tests__/tax-readiness.test.ts"],
       },
@@ -4875,7 +4965,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Sales tax on a marketplace involves two different questions that are easy to blur together: what the marketplace is responsible for under state law, and what remains your responsibility as a seller. This article explains both sides for U.S. sales, as reviewed on August 2, 2026. It is general information, not tax or legal advice — whether any rule applies to your situation depends on facts a help article cannot know.",
+              "Sales tax on a marketplace involves two different questions that are easy to blur together: what the marketplace is responsible for under state law, and what remains your responsibility as a seller. This article explains both sides for U.S. sales, as reviewed on December 25, 2026. It is general information, not tax or legal advice — whether any rule applies to your situation depends on facts a help article cannot know.",
           },
         ],
       },
@@ -4907,7 +4997,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " (accessed August 2, 2026). Thresholds vary by state: a common benchmark is $100,000 in sales or 200 transactions, with some states setting higher or lower marks.",
+              " (accessed December 25, 2026). Thresholds vary by state: a common benchmark is $100,000 in sales or 200 transactions, some states set higher or lower marks, and some no longer count transactions.",
           },
         ],
       },
@@ -4939,7 +5029,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Chase Sets tracks its marketplace activity in every U.S. state and the District of Columbia against per-state registration thresholds. Each state carries a readiness status that moves from monitoring through approaching-threshold and prepare-registration to registration-required and collection-required as activity grows. States with no statewide sales tax are kept out of collection requirements, and a small set of states with complex local tax administration is always held for manual review rather than automated threshold logic.",
+              "Chase Sets measures its marketplace activity in every U.S. state and the District of Columbia against per-state registration thresholds. People run and review that measurement; it is not a live counter. The result is a readiness status for each state: monitoring, approaching-threshold, prepare-registration, registration-required, collection-required, or collecting. States with no statewide sales tax are kept out of collection requirements, and a small set of states with complex local tax administration is always held for manual review rather than automated threshold logic.",
           },
         ],
       },
@@ -4949,7 +5039,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "The system is built to fail closed. In production, if a state requires live collection and no provider-backed tax-quote service is composed, the checkout quote request is rejected — an order is never created with a silently missing tax amount. Every order that is created records an immutable tax snapshot, and the order total must reconcile the item subtotal, shipping, sales tax, and any authenticity-check fee exactly.",
+              "The system is built to fail closed. Once Chase Sets sets live collection as required in production, checkout rejects the quote if no provider-backed tax-quote service is connected, so an order cannot be created with a silently missing tax amount. Every order that is created records an immutable tax snapshot, and the order total must reconcile the item subtotal, shipping, sales tax, and any authenticity-check fee exactly.",
           },
         ],
       },
@@ -6236,7 +6326,7 @@ export const helpArticles = [
       "What sellers must know about labels, tracking, evidence tiers, signature and insurance thresholds, and address handling.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["shipping-label-or-tracking"],
     claimCategories: ["shipping", "protection"],
@@ -6252,7 +6342,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "Postage is purchased in-product with tracking attached before dispatch, and delivery is recorded from carrier tracking events.",
+          "Postage is purchased in-product before dispatch, and a tracked parcel's delivery is recorded from carrier tracking events.",
         issues: ["#3558"],
         tests: [
           "bounded-contexts/fulfillment/features/shipments/domain/domain.test.ts",
@@ -6319,7 +6409,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "All postage is purchased on Chase Sets. When an order is ready to ship, you buy the USPS label in-product; the tracking number attaches to the shipment automatically and delivery is recorded from carrier tracking events. There is no separate step to paste in a tracking number, and shipments cannot be dispatched without a purchased label.",
+              "All postage is purchased on Chase Sets. When an order is ready to ship, you buy the USPS label in-product. For a parcel, the tracking number attaches to the shipment automatically and delivery is recorded from carrier tracking events. There is no separate step to paste in a tracking number, and shipments cannot be dispatched without a purchased label.",
           },
         ],
       },
@@ -6329,7 +6419,16 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Tracking is what protects you. Delivery confirmation from the carrier is what releases your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof.",
+              "Tracking is what protects you. A recorded delivery is what starts the release of your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof. Letter mail has no tracking, so an order sent as a letter does not have that proof. You record its delivery yourself: once the letter has arrived, mark the shipment delivered. That is your own confirmation, not tracking proof. It starts the payout clearance window, and every hold still applies. Never record it because the letter was mailed or time has passed. If the buyer says it never arrived, the steps in ",
+          },
+          {
+            type: "link",
+            label: "Order protection",
+            href: "/help/buying/order-protection",
+          },
+          {
+            type: "text",
+            value: " apply.",
           },
         ],
       },
@@ -6362,7 +6461,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Untracked letter mail: raw cards only, order item value up to $50, small and light mailpieces.",
+              value:
+                "Untracked letter mail: raw cards only, standard shipping, order item value up to $50, and a small mailpiece of at most eight cards, 3.5 oz, and 0.25 in thick.",
             },
           ],
           [
@@ -6392,7 +6492,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Slabs, sealed products, and other rigid or oversized items always ship as parcels regardless of value. The committed tier is enforced at label purchase: a shipment that requires a parcel cannot buy a letter-mail label, and required signature or insurance options are added to the label automatically.",
+              "Slabs, sealed products, and other rigid or oversized items always ship as parcels regardless of value, and so do orders with expedited or priority shipping. The committed tier is enforced at label purchase: a shipment that requires a parcel cannot buy a letter-mail label, and required signature or insurance options are added to the label automatically.",
           },
         ],
       },
@@ -6402,7 +6502,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "These dollar thresholds are the current launch policy values. Orders keep the requirements committed at order time even if the policy is revised later.",
+              "These limits are the current launch policy values. Orders keep the requirements committed at order time even if the policy is revised later.",
           },
         ],
       },
@@ -6455,7 +6555,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Carrier tracking events move the shipment through dispatched and delivered states, and delivery is what starts your payout clearance window — see ",
+              "For parcels, carrier tracking events move the shipment through dispatched and delivered states. A recorded delivery is what starts your payout clearance window — see ",
           },
           {
             type: "link",
@@ -6480,7 +6580,7 @@ export const helpArticles = [
       "What Form 1099-K is, the current federal reporting threshold, which reporting questions are still being resolved for Chase Sets, and how taxpayer information fits into payout setup.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-08-02",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: [],
     claimCategories: [],
@@ -6559,7 +6659,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "As of this article's August 2, 2026 review, the IRS states that third-party settlement organizations are required to file Form 1099-K when the gross amount of payments to a payee for goods or services exceeds $20,000 and the number of transactions exceeds 200, per ",
+              "As of this article's December 25, 2026 review, the IRS states that third-party settlement organizations are required to file Form 1099-K when the gross amount of payments to a payee for goods or services exceeds $20,000 and the number of transactions exceeds 200, per ",
           },
           {
             type: "link",
@@ -6578,7 +6678,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " (both accessed August 2, 2026). The FAQs note this threshold was retroactively reinstated by legislation, so older articles you find elsewhere may describe thresholds that no longer apply.",
+              " (both accessed December 25, 2026). The FAQs note this threshold was retroactively reinstated by legislation, so older articles you find elsewhere may describe thresholds that no longer apply. The IRS also says a company may send you a form when your payments are below the threshold.",
           },
         ],
       },
@@ -7208,7 +7308,7 @@ export const helpArticles = [
       "See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the draft Founders offer.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-14",
+    reviewedAt: "2026-12-25",
     citedPolicies: [
       "commercial-terms.marketplace-sales-fee-schedule",
       "commercial-terms.checkout-processing-fee",
@@ -7490,7 +7590,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A qualified seller signup chooses Sell or Buy and sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It prioritizes those qualified sellers and then the highest-intent buyers.",
+              "A qualified seller signup says the person plans to sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It takes those qualified sellers first, then other signups who plan to both buy and sell, and then the rest of the referral queue.",
           },
         ],
       },
@@ -7500,7 +7600,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Wave 2 prioritizes qualified sellers with a live TCGplayer or eBay store link and referral-queue leaders. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.",
+              "Wave 2 takes qualified sellers who gave a store link first, then other qualified sellers, and then the referral queue. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.",
           },
         ],
       },
@@ -7707,7 +7807,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "This page reads the effective policy values when it renders and refreshes within six minutes. If a scheduled revision is within 30 days, the page shows its effective date before the change takes effect.",
+              "This page reads the effective policy values when it loads. If a scheduled revision is within 30 days, the page shows its effective date before the change takes effect.",
           },
         ],
       },

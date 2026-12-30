@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import ts from "@chase-sets/typescript-compiler-api";
 import * as postgres from "@chase-sets/event-core-postgres";
 import * as admission from "../domain/admission";
+import * as heldRaise from "../domain/held-raise";
 import * as stagedHold from "../domain/staged-hold";
 import * as stagedHolds from "../api/staged-holds";
 import * as resumeListings from "../api/resume-listings";
@@ -49,6 +50,7 @@ export function mutatedOutboundRuntime(
     "node:crypto": crypto,
     "@chase-sets/event-core-postgres": postgres,
     "../domain/admission": admission,
+    "../domain/held-raise": heldRaise,
     "../domain/staged-hold": stagedHold,
     "./staged-holds": stagedHolds,
     "./resume-listings": resumeListings,

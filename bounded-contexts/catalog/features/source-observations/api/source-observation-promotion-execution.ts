@@ -59,6 +59,7 @@ import {
   type CatalogProviderPromotionResolvedCatalogMapping,
   type CatalogProviderPromotionCommandPlanResult,
 } from "./promotion/provider-promotion-command-planner";
+import { showsOperatorPicture } from "./promotion/operator-picture";
 import type { CatalogProviderDuplicatePreventionResolvedReference } from "./promotion/provider-duplicate-prevention-resolver";
 import type {
   CatalogProviderIntegrationProfileVersionReader,
@@ -217,7 +218,11 @@ export async function refreshCatalogItemFromObservation(input: {
       mapping: input.catalogMapping,
       normalized: input.normalized,
     });
-  const picture = pictureToPlan(input, "refresh", await preparePromotionPicture(input));
+  const { targetSession } = input;
+  const picture: ReturnType<typeof pictureToPlan> =
+    targetSession && showsOperatorPicture(targetSession.targetId, targetSession.evidence)
+      ? { productAssetSet: null, picturePlan: "kept" }
+      : pictureToPlan(input, "refresh", await preparePromotionPicture(input));
   const setReferenceId =
     input.normalized.kind === "magic-card-print" ||
     input.normalized.kind === "magic-sealed-product" ||

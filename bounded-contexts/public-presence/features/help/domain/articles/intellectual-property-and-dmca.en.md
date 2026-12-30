@@ -9,7 +9,7 @@ citedPolicies: []
 relatedFlows: []
 claimCategories: []
 promiseTable:
-  - claim: Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the distinct-reporter threshold is reached.
+  - claim: Listings reported for counterfeit concerns or stolen photos enter the recorded Trust & Safety moderation queue, and an active listing auto-unlists when the threshold of distinct signed-in reporters is reached.
     issues: ["#5693"]
     tests:
       [
@@ -33,7 +33,7 @@ Two rules cover most intellectual-property situations on Chase Sets:
 - **Sell genuine products.** Every listing is created against a Chase Sets catalog entry, and the item you ship must genuinely be that product. Counterfeits and reproductions presented as genuine are covered in [Prohibited and restricted items](/help/selling/prohibited-and-restricted-items).
 - **Use your own photos and words.** Your listing photos must show your actual item. Copying another seller's photos can be flagged with a stolen-photos report, and using content you have no right to use can also draw a formal infringement notice.
 
-If someone reports your listing, it goes to Trust & Safety review; enough distinct reports unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.
+If someone reports your listing, it goes to Trust & Safety review; reports from enough different signed-in accounts unlist an active listing automatically while a person reviews it. Every moderation action is recorded with who took it and why.
 
 ## Two ways to raise an infringement problem
 
