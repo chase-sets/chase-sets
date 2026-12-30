@@ -16,7 +16,7 @@ export const catalog: Subject = {
         catalog_product_measure_profiles, catalog_scope_records, catalog_source_observation_alias_candidates,
         catalog_merge_candidates, catalog_merge_candidate_observations, catalog_source_observations,
         catalog_provider_scope_mappings, catalog_provider_scope_observations, catalog_scope_record_proposals,
-        catalog_authoring_bulk_jobs`,
+        catalog_authoring_bulk_jobs, catalog_authoring_bulk_job_events`,
       "SELECT, UPDATE ON catalog_item_display_identities",
       "SELECT, INSERT, UPDATE, DELETE ON catalog_resolved_product_contents, catalog_sync_fanout_leases",
       `SELECT ON event_projection_blocked_streams, event_projection_group_generations,
@@ -27,4 +27,5 @@ export const catalog: Subject = {
     ],
   },
   seed: seedCatalog,
+  hasStreams: true,
 };

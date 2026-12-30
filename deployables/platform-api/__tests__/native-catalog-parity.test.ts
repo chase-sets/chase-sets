@@ -51,6 +51,7 @@ describeParity(
     "decisions about what providers call a set": async () => (await decisions()).mappings,
     "two decisions at once": async () => (await decisions()).overtaken,
     "changes of many that are under way": async () => (await queues()).jobs,
+    "a change of many as it goes on": async () => (await queues()).streams,
     "localized text": async () => (await changes()).texts,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,

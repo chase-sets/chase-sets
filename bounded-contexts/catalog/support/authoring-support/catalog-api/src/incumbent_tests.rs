@@ -537,7 +537,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             API,
             "export function buildCatalogAuthoringApi(",
-            "\n  app.get(\"/bulk-authoring-jobs/:jobId/events\"",
+            "\n  app.route(\"/dimensions\"",
             0x83cd_1858_2c96_690d,
         ),
         (
@@ -825,6 +825,18 @@ fn the_typescript_is_the_one_this_follows() {
             0x2632_4d13_d4f0_52fe,
         ),
         (
+            API,
+            "function catalogAuthoringStreamLimitKey(",
+            "\n}\n",
+            0,
+        ),
+        (
+            JOBS,
+            "    get: async (jobId, context) => {",
+            "\n    pruneRetention: (input = {}) =>",
+            0,
+        ),
+        (
             JOBS,
             "export function toCatalogAuthoringBulkJob(",
             "\nasync function executeCatalogAuthoringBulkJob(",
@@ -986,7 +998,7 @@ const FEATURES: [(&str, &str, &str, &[&str]); 13] = [
 ];
 
 /// What the TypeScript API still answers of these features, besides the jobs of a lifecycle.
-const LEFT: [(&str, &str); 14] = [
+const LEFT: [(&str, &str); 13] = [
     ("POST", "/api/catalog/items/bulk-edit/confirm"),
     ("POST", "/api/catalog/items/bulk-publish/confirm"),
     ("POST", "/api/catalog/items/bulk-remove-drafts/confirm"),
@@ -996,7 +1008,6 @@ const LEFT: [(&str, &str); 14] = [
         "POST",
         "/api/catalog/items/{id}/detach-promotion-target-references",
     ),
-    ("GET", "/api/catalog/bulk-authoring-jobs/{jobId}/events"),
     (
         "GET",
         "/api/catalog/provider-scope-mappings/coverage/{scopeRecordId}",

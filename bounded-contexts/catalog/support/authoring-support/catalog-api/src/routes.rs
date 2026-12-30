@@ -232,6 +232,7 @@ pub static CONTEXT: Context = Context {
             read(discoveries::PROPOSALS),
             read(jobs::ACTIVE),
             read(jobs::ONE),
+            read(jobs::EVENTS),
         ],
         relayed: &[],
         projections: projections! {
@@ -341,6 +342,7 @@ impl Routes {
                 let job = jobs::one(db, call.params.get("jobId"), call.signed_in()?).await?;
                 found(job, jobs::NOT_FOUND)
             }
+            ("GET", jobs::EVENTS) => jobs::watched(db, &call).await?,
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
             ("POST", dimensions::PREVIEW) => preview(db, &dimensions::TABLE, call.body).await?,

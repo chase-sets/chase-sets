@@ -490,6 +490,7 @@ export async function readAfterWrite(bench: Bench) {
     "/provider-scope-discovery/canonical-scope-record-proposals?limit=1",
     "/bulk-authoring-jobs/active",
     `/bulk-authoring-jobs/${job.open}`,
+    `/bulk-authoring-jobs/${job.done}/events`,
   ];
   const lines = ["catalog-product-contents-projection"];
   const some: readonly (readonly [path: string, needed: readonly string[]])[] = [
@@ -560,7 +561,6 @@ export async function relayed(bench: Bench) {
       400,
       at(`/items/${item.missing}/categories/${category.active}`, admin, { method: "DELETE" }),
     ],
-    ["the events of a job that is not there", 404, at("/bulk-authoring-jobs/nothing/events", admin)],
     ["names that are read where they are decided about", 404, at("/alias-review/commands", admin)],
     ["how a set is covered", 404, at("/provider-scope-mappings/coverage/nothing", admin)],
     ["when providers are read", 200, at("/provider-scope-discovery/refresh-schedule", admin)],
