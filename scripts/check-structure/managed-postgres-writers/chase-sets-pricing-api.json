@@ -47,7 +47,7 @@
     "src/requests.rs": "bb7e5d67637af9847abb3c55ead0c3c8adac0a157a08af9dd3b27206d33b3958",
     "src/routes.rs": "dc26403e63bd2f5f3d2f35fd296fa558f92532e9cf65c13da13e96e62b9a4d7a",
     "src/rules.rs": "dc96f868bacb4c60a92a6ed3019954158b7bd6a7fac8199f72fc765f25f90cae",
-    "src/shipping_terms.rs": "02b6760a9662243052f9094df4a8592c2fed23f2c1dbc541dfbcecad9a25f080",
+    "src/shipping_terms.rs": "650d284473eb00fbc17fef6343d7b923f71dcbd05163e51186c71418f3b236cb",
     "src/suggestion.rs": "e5ba1866835a4ba7a29a59872450101b87eba6bb137eb3a077cbb98828b894ed",
     "src/upload.rs": "227708a3e0944ad97eb59078d8c3caa9b6de023476a2751163c647cbccf6206e",
     "src/writer.rs": "6db5eaff852ad37ea4f070960760b64a4fac66730d78f3f13437211504bd05a5"
