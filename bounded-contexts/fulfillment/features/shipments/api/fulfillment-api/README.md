@@ -266,7 +266,7 @@ Of a change of a shipment:
    caller why, or that it failed on our side. The log has the cause then.
 2. A body that is no JSON is 500 for `pack` and `exception`, as in the TypeScript. For a line and a
    return it is an empty object. `null` is 500 for a line. The other four take any body and
-   do not look at it.
+   do not look at it, but one that is too large or breaks off is refused as elsewhere.
 3. JSON that holds half of a surrogate pair, or a number too large for a double, is 400 wherever a body is
    read, and nothing is stored. The TypeScript reads it, and makes the change where the odd part is not used.
    Taking it for an empty object would clear a line.
