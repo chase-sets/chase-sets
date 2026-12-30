@@ -1111,7 +1111,7 @@ describe("operator inputs before shell parsing (#8993)", () => {
       const [, , image] = block.bindings[2];
       expect(result.trace).toBe(
         [
-          "git <fetch> <origin> <production> <--tags>",
+          "git <fetch> <origin> <refs/heads/production> <--tags>",
           `git <cat-file> <-e> <${operatorSha}^{commit}>`,
           `git <merge-base> <--is-ancestor> <${operatorSha}> <refs/remotes/origin/production>`,
           `git <rev-parse> <--verify> <--quiet> <refs/tags/${tag}^{commit}>`,
