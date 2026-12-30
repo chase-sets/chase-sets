@@ -663,7 +663,8 @@ describe("deployed provider journal J1-J6 (synthetic DB proof)", () => {
     let posts = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => {
+      vi.fn(async (url: string) => {
+        if (!url.endsWith("account_sessions")) return Response.json({ id: "acct_SYNTHETIC" });
         if (++posts === 1) {
           enter();
           await released;

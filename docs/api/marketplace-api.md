@@ -310,6 +310,7 @@ Embedded payout setup and account management:
 - `POST /api/settlement/payout-setup/embedded-session` creates a short-lived embedded setup session for the authenticated account.
 - `POST /api/settlement/payout-setup/account-management-embedded-session` creates a short-lived embedded account management session for an account with an existing payout account.
 - Both routes require `payouts.setup`, return `401 authentication_required` without account context, and return `403 authorization_forbidden` without setup permission.
+- `POST /api/settlement/payout-setup/refresh` always refreshes the payout account on record for the authenticated account, and creates one when there is none. An optional `providerReference` can only confirm it: a different one is refused with `400 validation_failed`, and it is ignored when nothing is on record.
 - Embedded routes return only `{ "clientSecret", "providerReference", "expiresAt", "components" }`. Clients pass `clientSecret` directly to the embedded provider UI and must not store or log it.
 - The launch API exposes no hosted redirect setup or login-link routes; payout setup and account management use embedded provider components only.
 
