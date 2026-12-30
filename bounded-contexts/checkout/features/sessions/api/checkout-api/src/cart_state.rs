@@ -1,7 +1,7 @@
 //! What a cart is after its events, and what a change makes of it: `domain.ts` of the cart, as far as
 //! a request changes one.
 
-use crate::readiness::is_currency;
+use crate::readiness::{collated, is_currency};
 use chase_sets_api_mounts::money;
 use chase_sets_event_store::{NewEvent, Stored};
 use chase_sets_projection_runner::js;
@@ -76,7 +76,7 @@ pub struct NewLine {
     pub subtitle: Option<String>,
     /// The picture, its sizes, and what is shown while it loads: its address, words and sizes.
     pub picture: [Option<String>; 5],
-    /// Each dimension and its option, in the order they are kept.
+    /// Each dimension and its option, one of each dimension.
     pub options: Vec<(String, String)>,
     pub summary: Option<String>,
     pub quantity: f64,
@@ -183,8 +183,11 @@ impl State {
             &line.title,
             "Cart lines must include an item title snapshot.",
         )?;
-        let options = line.options.iter();
+        // `normalizeVersionSelection`, which keeps another order than the product's.
+        let mut options: Vec<_> = line.options.iter().collect();
+        options.sort_by(|left, right| collated(&left.0, &right.0));
         let options: Vec<Value> = options
+            .into_iter()
             .map(|(dimension, option)| json!({ "dimensionId": dimension, "optionId": option }))
             .collect();
         let [url, sizes, loading, loading_words, loading_sizes] =
@@ -497,6 +500,22 @@ mod tests {
         assert!(state.lines[0].is_locked);
         let state = state.clone().with(state.remove("acc_1", "cli_1"));
         assert!(state.lines.is_empty());
+    }
+
+    #[test]
+    fn the_options_of_a_line_are_kept_in_the_order_of_their_dimensions() {
+        let option = |dimension: &str| (dimension.to_owned(), "one".to_owned());
+        let line = NewLine {
+            options: ["form", "Grade", "condition"].map(option).into(),
+            ..line("cli_1")
+        };
+        let added = State::default().add("acc_1", line).unwrap();
+        let options = added.payload["selectedOptions"].as_array().unwrap();
+        let kept: Vec<_> = options
+            .iter()
+            .map(|option| &option["dimensionId"])
+            .collect();
+        assert_eq!(kept, ["condition", "form", "Grade"]);
     }
 
     #[test]

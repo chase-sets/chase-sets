@@ -14,7 +14,7 @@ static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
 });
 
 /// `localeCompare`
-fn collated(left: &str, right: &str) -> Ordering {
+pub(crate) fn collated(left: &str, right: &str) -> Ordering {
     COLLATOR.compare(left, right)
 }
 

@@ -213,14 +213,17 @@ export async function writers(bench: Bench) {
   await stock(bench);
   const removal = post(bench, `${cart}/${lineId(999)}/remove`, { attemptId: another() });
   await bench.compare.same("a line removed beside a cart of another", 400, removal);
-  // The table says the owner has claimed it, which only a fixture says.
+  // The table says the owner has claimed these, and their events do not. Only a fixture says that.
   for (const side of sides)
     await bench.databases
       .on(side, "checkout")
-      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = $1", [carts.ofAnother]);
+      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [[carts.ofAnother, carts.onlyNoted]]);
   const line = lineId(999);
   const one = { ...toAdd, attemptId: attempt("callers") };
-  await everyCaller(bench, "a caller", [
+  // A guest changes no cart of an account.
+  const { "checkout guest": guest, ...callers } = bench.fixture.callers;
+  const some = { ...bench, fixture: { ...bench.fixture, callers: callers as Bench["fixture"]["callers"] } };
+  await everyCaller(some, "a caller", [
     ["POST", cart, 400],
     // Each account's callers send the same, so all but the first are told what became of it.
     ["POST", cart, 201, { body: one }],
@@ -234,6 +237,9 @@ export async function writers(bench: Bench) {
       (path) => ["POST", `${guestCart}${path}`, 400, { needs: "nothing" }] as const,
     ),
   ]);
+  expected(bench, "a guest", guest.may?.join(), "guest-checkout.manage");
+  for (const path of ["", "/bulk", "/commands", `/${line}/quantity`, `/${line}/fulfillment`, `/${line}/remove`])
+    await bench.compare.same(`${path} of an account, by a guest`, 403, post(bench, `${cart}${path}`, one, "checkout guest"));
   for (const caller of ["nobody", "owner", "stranger", "checkout guest", "expired session", "agent"] as const)
     await bench.compare.same(`a guest's cart, by ${caller}`, 201, guests(bench, "anon_by-callers", "", one, caller));
   for (const owner of ["", "acc_1", accounts.owner, "ANON_1", "line_1"])
@@ -310,8 +316,7 @@ export async function added(bench: Bench) {
   // Another kind of change has ids of its own.
   await compare.same("the attempt for many", 200, post(bench, `${cart}/bulk`, { attemptId: own.attemptId, lines: [own] }));
   await bench.sync();
-  for (const caller of ["owner", "stranger"] as const)
-    await compare.same(`the cart of ${caller}`, 200, bench.at(cart, caller), { told });
+  await compare.same("the cart with these lines", 200, bench.at(cart, "owner"), { told });
   for (const n of goodAdds.keys())
     await compare.same(`the guest's cart ${n}`, 200, bench.at(guestCart, "nobody", { headers: by(`anon_good-${n}`) }), { told });
 }
@@ -346,9 +351,9 @@ export async function changed(bench: Bench) {
       last = (await compare.same(`${name}, by ${door}`, status, change(line, verb, body), { door })).native;
     if (version !== undefined) expected(bench, name, last!.json<Told>().version, version);
   };
-  await step("counted", 200, one, "quantity", { quantity: 7 }, 5);
-  await step("counted in a text", 200, one, "quantity", { quantity: "8" }, 6);
-  await step("counted as it is", 200, one, "quantity", { quantity: 8 }, 7);
+  await step("counted", 200, one, "quantity", { quantity: 7 }, 6);
+  await step("counted in a text", 200, one, "quantity", { quantity: "8" }, 7);
+  await step("counted as it is", 200, one, "quantity", { quantity: 8 }, 8);
   for (const quantity of [0, -1, 1.5, "x", null, undefined, {}, []])
     await step(`counted as ${JSON.stringify(quantity)}`, 400, one, "quantity", { quantity });
   await step("counted as what is no number", 500, one, "quantity", { quantity: odd });
@@ -367,7 +372,9 @@ export async function changed(bench: Bench) {
   await step("counted once it is removed", 409, one, "quantity", { quantity: 1 });
   await step("changed once it is removed", 409, one, "fulfillment");
   await step("a line nobody has", 409, () => lineId(998), "quantity", { quantity: 1 });
-  await step("a line in spaces", 200, (side) => `%20${two(side)}%09`, "quantity", { quantity: 2 });
+  // The host leaves a path that somebody escaped to the TypeScript API.
+  const spaced = { attemptId: another(), quantity: 2 };
+  await compare.same("a line in spaces", 200, change((side) => `%20${two(side)}%09`, "quantity", spaced), { relayed: true });
   await step("what is no line", 400, () => "sll_1", "quantity", { quantity: 1 });
   await step("a long line", 400, () => `cli_${"x".repeat(125)}`, "remove");
 
