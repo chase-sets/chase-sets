@@ -558,7 +558,7 @@ describeDb("Listing attempts on PostgreSQL", () => {
     const f = await fixture(pools.marketplace);
     const listingId = await f.activeListing("lst_passing_error");
     const store = createPostgresEventStore({ pool: pools.marketplace });
-    const pause = async (batch: string, details?: Record<string, unknown>) => {
+    const sendBatch = async (batch: string, details?: Record<string, unknown>) => {
       const appendToStream: EventStore["appendToStream"] = async (input) => {
         if (input.streamId !== `marketplace.listing-${listingId}`) return store.appendToStream(input);
         throw createEventStoreError("concurrency_conflict", "Synthetic conflict.", details);
@@ -572,10 +572,12 @@ describeDb("Listing attempts on PostgreSQL", () => {
       } as const;
       return (await listings.applyListingBatch(request, context)).items[0]!.outcome;
     };
-    expect(await pause("moved", { streamId: `marketplace.listing-${listingId}`, expectedVersion: 2 })).toBe("conflict");
-    expect(await pause("moved")).toBe("conflict");
-    expect(await pause("passing", { postgresCode: "40001" })).toBe("unknown");
-    expect(await pause("passing")).toBe("succeeded");
+    expect(await sendBatch("moved", { streamId: `marketplace.listing-${listingId}`, expectedVersion: 2 })).toBe(
+      "conflict",
+    );
+    expect(await sendBatch("moved")).toBe("conflict");
+    expect(await sendBatch("passing", { postgresCode: "40001" })).toBe("unknown");
+    expect(await sendBatch("passing")).toBe("succeeded");
   });
 
   it("persists one terminal bulk vector and re-drives only its explicit unknown target", async () => {
