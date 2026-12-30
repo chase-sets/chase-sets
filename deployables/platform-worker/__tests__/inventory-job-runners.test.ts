@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-  createInventoryCheckoutHoldExpiryRunners,
-  createInventoryJobRunners,
-} from "@chase-sets/inventory/server";
+import { createInventoryCheckoutHoldExpiryRunners, createInventoryJobRunners } from "@chase-sets/inventory/server";
 
 const config = {
   workerId: "worker_inventory_test",
