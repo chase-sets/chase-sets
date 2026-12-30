@@ -1491,8 +1491,8 @@ it.skipIf(!config)(
         for (const db of [native, inc]) await reposition(db);
         await parity();
         expect(await size()).toBe(unread);
-        const kept = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
-        expect(kept.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
+        const refusedNow = (await quarantineDetail(native)).blocked.map((b) => String(b.stream_id));
+        expect(refusedNow.filter((id) => id.startsWith(payment("x")))).toEqual([payment("x8")]);
         console.info("x: inquiries take nothing and give back what was taken");
 
         // A lost recovery marker with blocked streams: both replay and
