@@ -274,9 +274,8 @@ to the other with the cursor it has. These differ:
 3. A stream of an account's or of staff topics ends when its caller loses the session or a permission, as said above.
    One of public topics goes on.
 4. A batch ends at 100 patches or 384 KiB, whichever comes first, and the rest follows at once.
-5. A position in a cursor that no `bigint` holds counts as not there.
-6. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
-7. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
+5. The first `heartbeat` names only the contexts of the stream's topics, also when the page's cursor named others.
+6. These settings of the TypeScript API are not read, and its defaults hold: the batch size, the poll and heartbeat
    intervals, the number of full batches and of topics. Its `realtime.*` metrics and log lines are not written.
 
 ## What a caller sees
