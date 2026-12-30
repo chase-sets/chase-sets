@@ -47,11 +47,9 @@ const change = (
 const connect = ({ at }: Bench, body: unknown = { providerKey: "tcgplayer" }, caller: CallerName = "owner") =>
   at(all, caller, { method: "POST", body });
 const versionOn = async ({ databases }: Bench, side: Side, connection: number) => {
-  const { rows } = await databases
-    .on(side, context)
-    .query<{
-      version: string;
-    }>("SELECT current_version AS version FROM event_store_streams WHERE stream_id = $1", [stream(connection)]);
+  const { rows } = await databases.on(side, context).query<{
+    version: string;
+  }>("SELECT current_version AS version FROM event_store_streams WHERE stream_id = $1", [stream(connection)]);
   return Number(rows[0]?.version ?? 0);
 };
 const version = (bench: Bench, connection: number) => versionOn(bench, "native", connection);
@@ -336,11 +334,9 @@ async function granted({ databases }: Bench, ...to: readonly number[]) {
 const journal = "event_configuration_guard_history";
 /** The kinds of the last records of a connection's journal on the native side, oldest first. */
 const lastOf = async ({ databases }: Bench, connection: number) => {
-  const { rows } = await databases
-    .on("native", context)
-    .query<{
-      kind: string;
-    }>(`SELECT record->>'kind' AS kind FROM ${journal} WHERE role = 'source' AND key = $1 ORDER BY sequence DESC LIMIT 1`, [`connection/${named(connection)}`]);
+  const { rows } = await databases.on("native", context).query<{
+    kind: string;
+  }>(`SELECT record->>'kind' AS kind FROM ${journal} WHERE role = 'source' AND key = $1 ORDER BY sequence DESC LIMIT 1`, [`connection/${named(connection)}`]);
   return rows[0]?.kind;
 };
 
