@@ -190,10 +190,11 @@ runner over the same stored facts.
 The target role needs SELECT on `support_request_pages`,
 `support_return_label_sources`, `support_order_refund_sources`,
 `support_order_refund_payments`, `event_projection_group_generations`,
-`event_subscription_checkpoints`, `event_projection_recovery_markers` and
-`event_projection_blocked_streams`, SELECT and INSERT on `event_store_events`,
-SELECT, INSERT and UPDATE on `event_store_streams` and the events sequence. The
-control role needs the lease tables and `platform_scheduled_runners`.
+`event_subscription_checkpoints`, `event_subscription_applications`,
+`event_projection_recovery_markers` and `event_projection_blocked_streams`,
+SELECT and INSERT on `event_store_events`, SELECT, INSERT and UPDATE on
+`event_store_streams` and the events sequence. The control role needs the lease
+tables and `platform_scheduled_runners`.
 
 A case that moves between its read and its append ends the pass on both sides,
 and the next pass serves it.
