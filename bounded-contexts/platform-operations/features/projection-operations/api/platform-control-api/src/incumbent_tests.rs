@@ -4,10 +4,11 @@
 use crate::{
     CONTEXT,
     groups::{self, APPENDS, END},
+    health,
     operations::{COLUMNS, LOCK, PENDING},
     routes::{MAY_OPERATE, MAY_REBUILD, MAY_VIEW, READS, STATES},
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 const ROUTES: &str = include_str!(
     "../../../../../../../infrastructure/platform-runtime/projection-operations-routes.ts"
@@ -35,6 +36,8 @@ const STUCK: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/projection-store.ts");
 const EVENTS: &str =
     include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
+const HEALTH: &str = include_str!("../../../../../../../infrastructure/platform-runtime/health.ts");
+const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/main.ts");
 const TRIAGE: &str = include_str!("../../../read-model/contracts.ts");
 const ATTENTION: &str = include_str!("../../../read-model/wake-status-contracts.ts");
 
@@ -81,6 +84,22 @@ fn the_typescript_is_the_one_this_follows() {
             0xef45_8b8f_f39b_2bfd,
         ),
         (function(ROUTES, "loadWakeStatus"), 0xff8f_ea5a_46a1_b00d),
+        (
+            function(HEALTH, "createHealthRoutes"),
+            0x2796_c220_f029_ece5,
+        ),
+        (function(HEALTH, "resolveReadiness"), 0xfc65_e0af_6352_5c58),
+        (function(HEALTH, "shareReading<T>"), 0xb61b_481f_fd2b_a9c6),
+        (function(HEALTH, "settleWithin<T>"), 0x058e_9a3d_f47c_3c13),
+        (function(HEALTH, "evaluateChecks"), 0x3633_d6af_4f8d_a619),
+        (
+            function(HEALTH, "resolveHealthStatus"),
+            0x13a8_d6d4_23e6_3fee,
+        ),
+        (
+            part(HOST, "    readinessChecks: [", "\n    ],\n"),
+            0xf30b_299c_27a5_2f7f,
+        ),
         (
             function(ROUTES, "readWakeStoreStatus"),
             0xc5ad_b0f3_e59e_2cad,
@@ -557,4 +576,30 @@ fn every_context_of_a_projection_is_read_and_no_other() {
         })
         .collect();
     assert_eq!(named, READS.iter().copied().collect());
+}
+
+/// How long a reading is kept and waited for, and what a caller is told of one that failed.
+#[test]
+fn what_a_host_says_of_itself_is_the_same() {
+    let millis = |name: &str| {
+        let number = part(HEALTH, &format!("const {name} = "), ";\n");
+        let (_, number) = number.split_once(" = ").unwrap();
+        Duration::from_millis(number.replace('_', "").parse().unwrap())
+    };
+    assert_eq!(millis("READINESS_CHECK_CACHE_TTL_MS"), health::READY_KEPT);
+    assert_eq!(
+        millis("PROJECTION_STATUS_CACHE_TTL_MS"),
+        health::REPLAY_KEPT
+    );
+    assert_eq!(millis("PROJECTION_STATUS_WAIT_MS"), health::PATIENCE);
+    for (name, words) in [
+        ("CHECK_FAILURE_MESSAGE", health::CHECK_FAILED),
+        ("PROJECTION_STATUS_FAILURE_MESSAGE", health::REPLAY_FAILED),
+        ("PROJECTION_STATUS_PENDING:", health::REPLAY_PENDING),
+    ] {
+        let told = part(HEALTH, &format!("const {name}"), ";\n");
+        assert!(told.contains(&format!("\"{words}\"")), "{name}");
+    }
+    let checks = part(HOST, "    readinessChecks: [", "\n    ],\n");
+    assert!(checks.contains(&format!("name: \"{}\"", health::CHECK)));
 }

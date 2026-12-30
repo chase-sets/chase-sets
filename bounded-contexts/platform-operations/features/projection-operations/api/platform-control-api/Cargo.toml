@@ -14,10 +14,11 @@ icu_collator = "=2.4.0"
 icu_locale_core = "2.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
 [profile.dev.package.postgres-protocol]

@@ -223,7 +223,7 @@ async fn workers(db: &mut Session) -> Result<(Vec<Value>, Value), Failed> {
 }
 
 /// `summarizeProjectionReplayStatuses`
-fn summary(groups: &[Value]) -> Result<Value, Failed> {
+pub fn summary(groups: &[Value]) -> Result<Value, Failed> {
     let everything: Vec<&Value> = groups.iter().collect();
     let mut names: Vec<&str> = Vec::new();
     for group in groups {

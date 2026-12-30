@@ -260,6 +260,7 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "ordering",
             "payments",
             "platform-control",
+            "platform-health",
             "platform-operations",
             "pricing",
             "public-presence",

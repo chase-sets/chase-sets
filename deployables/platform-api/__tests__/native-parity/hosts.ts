@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serve, type ServerType } from "@hono/node-server";
 import { createGoogleSocialLoginProvider, resolveActorFromRequest } from "@chase-sets/auth/server";
-import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import { refreshProjectionReplaySummary, syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -137,6 +137,15 @@ export async function startTypeScriptApi(
     // As `main.ts` reads them from the files.
     widgetResources: (uri) => widgets.find((one) => one.uri === uri && one.html.trim())?.html,
     workSignalStore: controlPool && createPostgresWorkSignalStore(controlPool),
+    // As `main.ts` has them.
+    ...(controlPool
+      ? {
+          getProjectionReplay: () => refreshProjectionReplaySummary(runtime),
+          readinessChecks: [
+            { name: "control.database", check: async () => void (await controlPool.query("SELECT 1")) },
+          ],
+        }
+      : {}),
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {

@@ -1896,7 +1896,12 @@ pub trait SavedLists {
     /// and line ids make it one addition however often it is sent. The answer and its receipt.
     async fn add_to_saved_list(&self, addition: &impl Serialize) -> Result<(SavedListAddition, Option<Receipt>), ApiError>;
     /// Saves a guest's addition as an intent owned by `guest` (`CreateAnonymousSavedListIntentRequest`).
-    async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError>;
+    async fn saved_list_intent(
+        &self,
+        guest: &str,
+        intent: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<SavedListIntent, ApiError>;
     /// What the account needs to finish `guest`'s saved addition.
     async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError>;
     /// Finishes it (`ClaimAnonymousSavedListIntentRequest`): the kept product, added to the list
@@ -1919,12 +1924,17 @@ impl SavedLists for Caller<'_> {
         self.write::<SavedListAddition>(req).await
     }
 
-    async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError> {
+    async fn saved_list_intent(
+        &self,
+        guest: &str,
+        intent: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<SavedListIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/collections/guest/saved-list-intents", COLLECTIONS)
             .header(ANONYMOUS_SAVED_LIST_HEADER, guest)
             .json(intent);
-        Ok(self.write::<SavedListIntentBody>(req).await?.0.intent)
+        Ok(self.write::<SavedListIntentBody>(from_visitor(req, client)).await?.0.intent)
     }
 
     async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError> {

@@ -13,7 +13,7 @@ const contexts = apiContextRegistry.map(({ contextName }) => contextName);
 
 export const platformControl: Subject = {
   context: "platform-operations",
-  control: "platform-control",
+  control: "platform-control,platform-health",
   prefix: "platform/projections",
   others: contexts,
   grants: {

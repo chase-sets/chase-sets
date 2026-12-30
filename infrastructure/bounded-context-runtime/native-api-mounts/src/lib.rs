@@ -812,4 +812,42 @@ mod tests {
         assert_eq!(text_of(&headers, "x-a").as_deref(), Some("caf\u{e9}, b"));
         assert_eq!(text_of(&headers, "x-b"), None);
     }
+
+    #[test]
+    fn an_address_is_the_first_one_named() {
+        for (headers, address) in [
+            (&[][..], "local"),
+            (&[("x-forwarded-for", " 192.0.2.1 , 10.0.0.1")], "192.0.2.1"),
+            (
+                &[
+                    ("x-forwarded-for", " , 10.0.0.1"),
+                    ("x-real-ip", "192.0.2.4"),
+                ],
+                "192.0.2.4",
+            ),
+            (
+                &[
+                    ("x-real-ip", "192.0.2.4"),
+                    ("cf-connecting-ip", " 192.0.2.3 "),
+                ],
+                "192.0.2.3",
+            ),
+            (&[("cf-connecting-ip", "a,b")], "a,b"),
+            (&[("x-real-ip", " ")], "local"),
+        ] {
+            let headers = headers
+                .iter()
+                .map(|&(name, value)| (name.parse().unwrap(), HeaderValue::from_static(value)));
+            let call = Call {
+                caller: None,
+                params: Params::default(),
+                query: Query::parse(None),
+                headers: headers.collect::<HeaderMap>(),
+                body: Body::empty(),
+                trace: None,
+                commits: Commits::default(),
+            };
+            assert_eq!(call.address(), address);
+        }
+    }
 }
