@@ -24,6 +24,7 @@ const productionConnection = [
   { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
   { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
   { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+  { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
 ];
 const connectionNames = productionConnection.map((entry) => entry.name);
 describe("ebay-sandbox-oauth-config-threading", () => {
@@ -94,6 +95,21 @@ describe("ebay-sandbox-oauth-config-threading", () => {
         "EBAY_LISTING_PHOTOS_ENABLED=false",
       );
     }
+  });
+  it("turns photos from eBay listings on for staging's and production's API and worker, and nowhere else", () => {
+    const base = buildPlatformHelmValues();
+    for (const [values, on] of [
+      [base, []],
+      [buildPlatformHelmPreviewValues(), []],
+      [buildPlatformHelmStagingValues(), ["platform-api", "platform-worker"]],
+      [buildPlatformHelmProductionValues(), ["platform-api", "platform-worker"]],
+    ])
+      for (const [id, component] of Object.entries(values.components)) {
+        const env = component.env ?? base.components[id]?.env ?? [];
+        expect(env.filter(({ name }) => name === "EBAY_LISTING_PHOTOS_ENABLED")).toEqual(
+          on.includes(id) ? [{ name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" }] : [],
+        );
+      }
   });
   it("hands the listing comparison setting to the worker, off unless a deployment sets it", () => {
     const worker = "deployables/platform-worker";

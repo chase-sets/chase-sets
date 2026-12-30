@@ -835,6 +835,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_APPLICATION_CLIENT_ID", secret: true, secretKey: "EBAY_SANDBOX_APP_ID" },
       { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
@@ -932,6 +933,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
       { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,

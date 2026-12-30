@@ -625,15 +625,24 @@ the kind of error. That listing waits, and the seller can go on with it.
 ### Photos from a seller's eBay listings
 
 `EBAY_LISTING_PHOTOS_ENABLED` lets sellers bring the photos of their own eBay listings into the drafts of the
-graded cards they added from eBay. It is off everywhere. The cards come from `EBAY_LISTING_STOCK_ENABLED`, so
-that one must be on too. The API and the worker each have their own:
+graded cards they added from eBay. Staging and production set it to `"true"`; previews don't. The cards come from
+`EBAY_LISTING_STOCK_ENABLED`, so that one must be on too. Staging has it off, so nobody there has a card to get
+photos for: staging shows only that the API and the worker run with the switch on. The trial below is for
+production. The API and the worker each have their own:
 
 - The API's switch shows sellers the page and takes their requests.
 - The worker's switch lets the `channels.ebay-listing-photos` job read the listings and store the photos. With
   it off, a request waits.
 
-Turn it on only once the release that brings it runs everywhere, on every API and worker. To stop, set the
-API's to `"false"` first, then the worker's. A switch takes effect when its process restarts.
+Turn it on only once the release that brings it runs everywhere, on every API and worker. One release can turn on
+both: until the worker restarts, a request waits.
+
+To turn it off, set the value to `"false"` in `infrastructure/helm/platform/runtime-values.json`, under
+`productionEbayEnv` for production and `stagingEbayEnv` for staging. Then run
+`node scripts/render-platform-helm-values.mjs`, update the script tests that pin the switch, and release. Each list
+serves the API and the worker, so one release turns off both. A switch takes effect when its process restarts:
+sellers no longer see the page, and no photo is read once no worker with the old value runs. A request that waits
+stays, and goes on if the switch is turned on again.
 
 A graded card can be published with two photos since that release: the front and the back of the slab. This does
 not depend on the switch. A stored Listing Evidence Policy decides instead of the built-in one, and production
@@ -672,7 +681,7 @@ Limits:
 
 It has never run against eBay. With one seller who agreed to it:
 
-1. Turn on both switches and open **Photos from eBay** from the page that adds graded cards.
+1. On the page that adds graded cards, open **Get photos from eBay**.
 2. Press **Get photos from eBay** for one card. Within a few minutes the page must show the listing's photos in
    the order eBay has them, up to what the draft can hold.
 3. Open a photo in full. It must be as large and sharp as on eBay. If it is small, the size names above changed:
