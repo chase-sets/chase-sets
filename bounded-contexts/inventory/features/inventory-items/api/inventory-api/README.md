@@ -1,6 +1,6 @@
 # Inventory API
 
-Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
+Twenty-three reads of what a seller has in stock, where it came from and where it may be sold, two changes
 that put a new item in stock, two of where stock is kept, four of how much there is or is free, one of
 where it may be sold, two of what becomes of what came back, three of what a channel's listings are and
 two of a seller's own record, under `/api/inventory`, for the
@@ -8,7 +8,7 @@ two of a seller's own record, under `/api/inventory`, for the
 `POST` and changes nothing: which items a seller's own SKUs stand for. The TypeScript
 routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
 same tables, so requests may be split between them, and either answers a change the other made. Nothing
-here sends a file or asks for work.
+here asks for work.
 
 | Route | Handler |
 | --- | --- |
@@ -38,6 +38,10 @@ here sends a file or asks for work.
 | `GET /import-batches/sources` | `imports.rs` |
 | `GET /import-batches/{id}` | `imports.rs` |
 | `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `GET /import-batches/jobs/{jobId}/events` | `imports.rs` |
+| `GET /import-batches/templates/native-csv` | `files.rs` |
+| `GET /import-batches/exports/native-csv` | `files.rs` |
+| `GET /switching-tools/template.csv` | `files.rs` |
 | `POST /import-batches/account-sku-mappings/resolve-inventory-items` | `seller_skus.rs` |
 | `GET /switching-tools` | `switching.rs`, `comparison.rs` |
 | `POST /switching-tools` | `switching_changes.rs`, `ledger.rs` |
@@ -52,9 +56,8 @@ here sends a file or asks for work.
 The host relays the rest:
 
 1. Every other change. A test names each of them, and fails when a route is neither here nor there.
-2. The files: `GET /import-batches/templates/native-csv`, `GET /import-batches/exports/native-csv` and
-   `GET /switching-tools/template.csv`.
-3. The stream `GET /import-batches/jobs/{jobId}/events`.
+2. `GET /import-batches/jobs/{jobId}/events`, a [stream](../../../../../../deployables/platform-api/native/README.md#streams), unless the host is told where
+   streams are counted (`PLATFORM_CONTROL_DATABASE_URL`).
 
 `selection.rs` reads a card's product schema: which options were chosen, which are graded and which are
 still to choose. `import_sources.json` holds the source profiles as `GET /import-batches/sources` tells
@@ -227,7 +230,7 @@ needs. Its login needs `SELECT` on:
 3. `inventory_catalog_items`, `inventory_catalog_dimension_options`,
    `inventory_catalog_external_product_references` and
    `inventory_catalog_external_catalog_item_references`.
-4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`,
+4. `inventory_import_batches`, `inventory_import_batch_rows`, `inventory_import_batch_jobs`, `inventory_import_batch_job_events`,
    `inventory_import_connector_shadows`, `inventory_import_draft_listing_outbox` and
    `inventory_import_account_sku_mappings`.
 5. `inventory_switch_runs`, `inventory_switch_members`, `inventory_switch_revisions` and
@@ -269,8 +272,9 @@ For its changes it also needs:
    that leaves some out as well.
 4. A stored option that cannot be read is left out of its item, and the item is told with the others. A
    card whose choices cannot be read costs its items their summary, has no way to be counted in, and
-   leaves a listing of it only to be ignored. The export marks such an option and logs how many there
-   are, in the TypeScript alone, to which it is left.
+   leaves a listing of it only to be ignored. The export marks such an option, and once all of it is on
+   its way the host logs how many items have one, with the ids of 50, as
+   `inventory.export.options-unreadable`.
 5. An item tells what was paid for each of its lots from its own events, which are read whole. Where they
    do not agree with each other or with the item it is 400 `validation_failed`, and tells nothing.
 6. A record is compared with the stock as it is at one moment: every statement of
@@ -308,6 +312,13 @@ For its changes it also needs:
 21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
     again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
     field that has no text is 400 "Request failed." here.
+22. The export says which items it has, in which order, and which options have a column at one moment. It
+    then reads 500 items at a time, each page once the one before it is on its way, so an item that
+    changes meanwhile is told as it is when its page is read. The TypeScript reads all of them at once. When a page
+    cannot be read, or an item has an option by then that has no column, the connection ends before the end of the
+    file, which no caller takes for all of it. The first page is read before the answer begins, and then it is 500.
+23. The ids of the items an export has are held until its end and count towards the memory of all answers. A
+    seller with more than 1 MiB of them, about 33,000 items, gets the file from the TypeScript API.
 
 ## Proof
 

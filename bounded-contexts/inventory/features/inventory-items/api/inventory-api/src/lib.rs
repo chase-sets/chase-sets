@@ -12,6 +12,7 @@ mod channel_sku_changes;
 mod channel_skus;
 mod collisions;
 mod comparison;
+mod files;
 mod holds;
 mod imports;
 #[cfg(test)]

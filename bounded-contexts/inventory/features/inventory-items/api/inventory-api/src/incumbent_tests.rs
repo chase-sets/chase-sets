@@ -60,6 +60,7 @@ const IMPORTS: &str = include_str!("../../../../import-batches/read-model/querie
 const SHADOWS: &str = include_str!("../../../../import-batches/read-model/connector-shadows.ts");
 const REVIEW: &str = include_str!("../../../../import-batches/domain/import-batch-review.ts");
 const PROFILES: &str = include_str!("../../../../import-batches/domain/import-source-profiles.ts");
+const IMPORT_CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
 const HELD: &str = include_str!("../../../../import-batches/domain/row-held-reason.ts");
 const JOB_KINDS: &str = include_str!("../../../../import-batches/domain/job-kinds.ts");
 const LEDGER_ROUTES: &str = include_str!("../../../../import-batches/api/ledger-route.ts");
@@ -326,6 +327,18 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             IMPORT_ROUTES,
+            "  app.get(\"/jobs/:jobId/events\", async (c) => {",
+            "\n  });\n",
+            0xba5e_1a21_b474_9d1f,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    listImportBatchJobEvents: (jobId,",
+            "\n",
+            0x1b43_2ee4_17a5_63dd,
+        ),
+        (
+            IMPORT_ROUTES,
             "function canReadJob(",
             "\n}\n",
             0xd787_2e41_ab67_acd4,
@@ -413,6 +426,54 @@ fn the_typescript_is_the_one_this_follows() {
             "export const INVENTORY_IMPORT_ROW_HELD_REASONS",
             "",
             0x9067_49d4_f76e_53a1,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.get(\"/templates/native-csv\", async (c) => {",
+            "\n  });\n",
+            0x94a8_370d_81e3_4af4,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.get(\"/exports/native-csv\", async (c) => {",
+            "\n  });\n",
+            0x8487_83bc_b866_dc88,
+        ),
+        (
+            IMPORT_RUNTIME,
+            "    getNativeCsvTemplate: async (params) => {",
+            "\n    resolveAccountSkuMappingsToInventoryItems:",
+            0x22ae_06f7_0f1c_7ade,
+        ),
+        (
+            IMPORT_CSV,
+            "export const nativeInventoryImportCsvTemplateHeaders = [",
+            "\n/**\n",
+            0x5ce8_cca1_e513_550c,
+        ),
+        (
+            IMPORT_CSV,
+            "function nativeInventoryExportOptionColumns(",
+            "\nfunction parseRecords(",
+            0x7a21_fded_5769_43b2,
+        ),
+        (
+            QUERIES,
+            "export async function listNativeInventoryExportItems(",
+            "\n}\n",
+            0x12e0_a350_a485_2fe7,
+        ),
+        (
+            LEDGER_ROUTES,
+            "  app.get(\"/template.csv\", (c) =>",
+            "\n  );\n",
+            0xfd3d_7eba_6660_3e85,
+        ),
+        (
+            LEDGER,
+            "export const ledgerHeader =",
+            "\nconst columns",
+            0xc467_e135_12d0_f31a,
         ),
         (LEDGER_ROUTES, "const uuid =", ";\n", 0x4e66_8b44_f98f_d500),
         (
@@ -1495,14 +1556,6 @@ fn a_returned_card_is_spoken_of_in_the_same_words() {
 
 const BASE: &str = "/api/inventory";
 
-/// A file, or a stream of events.
-const LEFT: [&str; 4] = [
-    "/api/inventory/import-batches/exports/native-csv",
-    "/api/inventory/import-batches/jobs/{jobId}/events",
-    "/api/inventory/import-batches/templates/native-csv",
-    "/api/inventory/switching-tools/template.csv",
-];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 14] = [
     ("inventoryCatalogItemRoutes", CARD_ROUTES),
@@ -1583,14 +1636,11 @@ fn here(is_read: bool) -> impl Iterator<Item = &'static Rule> {
     rules.filter(move |rule| (rule.method == Method::GET) == is_read)
 }
 
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A read the TypeScript gains must be moved here.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
-    for left in LEFT {
-        assert!(!here(true).any(|rule| takes(rule.path, left)), "{left}");
-    }
-    let paths = here(true).map(|rule| rule.path).chain(LEFT);
-    let mut paths: Vec<String> = paths.map(|path| format!("GET {path}")).collect();
+fn every_read_is_here() {
+    let paths = here(true).map(|rule| format!("GET {}", rule.path));
+    let mut paths: Vec<String> = paths.collect();
     paths.sort_unstable();
     assert_eq!(paths, offered(&["get"]));
 }

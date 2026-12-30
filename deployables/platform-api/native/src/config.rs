@@ -450,7 +450,7 @@ mod tests {
     fn streams_are_native_only_where_they_can_be_counted() {
         const URL: &str = "postgresql://api:hidden@control:5432/control?sslmode=disable";
         let told = |more: &[(&str, &str)]| {
-            let all = "catalog,discovery,pricing,realtime,settlement";
+            let all = "catalog,discovery,inventory,pricing,realtime,settlement";
             let set = [
                 (CONTEXTS, all),
                 ("CHASE_SETS_TRUST_FORWARDED_HEADERS", "true"),

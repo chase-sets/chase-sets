@@ -276,10 +276,6 @@ export async function relayed(bench: Bench) {
     ["stock that is counted in", 401, at("/stock-intake", "nobody", post)],
     ["a hold", 401, at("/holds", "nobody", post)],
     ["a file that is sent", 401, at(files, "nobody", post)],
-    ["a file for a seller to fill in", 200, at(`${files}/templates/native-csv`, "owner")],
-    ["a seller's stock as a file", 200, at(`${files}/exports/native-csv`, "stranger")],
-    ["a record to fill in", 200, at(`${records}/template.csv`, "owner")],
-    ["work that is watched", 404, at(`${job(999)}/events`, "owner")],
     ["a path with a slash at its end", 404, at(`${places}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at("/items/no%2Ditem", "owner")],
