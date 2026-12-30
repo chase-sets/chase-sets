@@ -78,8 +78,9 @@ pub const REPLAYS: [(Replay, u32); 3] = [
     (PAYMENTS, PAYMENTS_ORDER),
 ];
 
-/// The contexts a fact's buyer and that buyer's platforms are read from.
-pub const READS: &[&str] = &["ordering", "identity"];
+/// The contexts a fact's buyer, the order of a dispatch that names its shipment
+/// alone, and the buyer's platforms are read from.
+pub const READS: &[&str] = &["ordering", "fulfillment", "identity"];
 
 /// `AGENT_ORDER_UPDATE_TYPE` and `AGENT_ORDER_UPDATE_SPEC_VERSION`.
 pub const UPDATE_TYPE: &str = "order.updated";
@@ -93,12 +94,18 @@ pub const GRANT_LIMIT: usize = 500;
 /// Whether any platform could be told anything.
 pub const LISTENED: &str = "SELECT EXISTS (SELECT FROM identity_ucp_oauth_clients \
     WHERE webhook_callback_url IS NOT NULL AND webhook_signing_secret IS NOT NULL)";
-/// `resolveShipmentOrderId`.
-pub const SHIPMENT_ORDER: &str = "SELECT order_id FROM ordering_fulfillment_cancellation_inputs \
-    WHERE shipment_id = $1::text LIMIT 1";
-/// `resolveOrderRecipient` of each order.
-pub const BUYERS: &str = "SELECT order_id, buyer_account_id FROM ordering_order_pages \
-    WHERE order_id = ANY($1::text[])";
+/// `readShipmentOrderId`: the order the shipment's own first event names.
+pub const SHIPMENT_ORDER: &str = "SELECT payload->>'orderId' FROM event_store_events \
+    WHERE stream_id = 'fulfillment.shipment-' || $1::text AND stream_version = 1 \
+    AND event_type = 'fulfillment.shipment.created' \
+    AND jsonb_typeof(payload->'orderId') = 'string' AND payload->>'orderId' <> ''";
+/// `readOrderBuyer` of each order: the buyer its own first event names.
+pub const BUYERS: &str = "SELECT asked.order_id, created.payload->>'buyerAccountId' \
+    FROM unnest($1::text[]) AS asked(order_id) JOIN event_store_events AS created \
+    ON created.stream_id = 'ordering.order-' || asked.order_id AND created.stream_version = 1 \
+    WHERE created.event_type = 'ordering.order.created' \
+    AND jsonb_typeof(created.payload->'buyerAccountId') = 'string' \
+    AND created.payload->>'buyerAccountId' <> ''";
 /// The active grants that let a platform be told of an account's orders.
 pub const GRANTS: &str = "SELECT account_id, client_id, authorization_id \
     FROM identity_linked_platform_authorizations \
@@ -130,12 +137,12 @@ pub enum Stop {
     Unported(&'static str),
 }
 
-/// Whom a fact is about, before Ordering is asked for what it leaves out.
+/// Whom a fact is about, before anybody is asked for what it leaves out.
 #[derive(Debug, PartialEq, Eq)]
 pub enum About {
     /// Every order it touches. A refund may span several.
     Orders(Vec<String>),
-    /// An older dispatch names its shipment alone. Ordering knows its order.
+    /// An older dispatch names its shipment alone. Fulfillment knows its order.
     Shipment(String),
 }
 
