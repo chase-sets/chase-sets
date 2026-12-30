@@ -136,6 +136,10 @@ CREATE TABLE IF NOT EXISTS ${REALTIME_TOPIC_HEAD_TABLE} (
   updated_at timestamptz NOT NULL
 );
 
+-- Deleting a patch looks for the heads that name it.
+CREATE INDEX IF NOT EXISTS ${REALTIME_TOPIC_HEAD_TABLE}_outbox_idx
+  ON ${REALTIME_TOPIC_HEAD_TABLE} (outbox_id);
+
 CREATE TABLE IF NOT EXISTS ${REALTIME_OUTBOX_RETENTION_TABLE} (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   pruned_through_outbox_id bigint NOT NULL DEFAULT 0 CHECK (pruned_through_outbox_id >= 0),
