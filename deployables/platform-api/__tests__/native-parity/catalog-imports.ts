@@ -11,17 +11,17 @@ type Row = Readonly<Record<string, unknown>>;
 
 const admin = "platform admin";
 const all = "/source-observations";
-const jobs = "catalog_source_observation_integration_durable_jobs";
+export const jobs = "catalog_source_observation_integration_durable_jobs";
 /** Times that follow each other, so that no list is left to choose an order. */
-const after = (n: number) => new Date(Date.UTC(2026, 2, 2, 3, 4, 5, 678) + n * 60_000).toISOString();
+export const after = (n: number) => new Date(Date.UTC(2026, 2, 2, 3, 4, 5, 678) + n * 60_000).toISOString();
 const [longAgo, farAhead] = ["2020-01-02T03:04:05.678Z", "2090-01-02T03:04:05.678Z"];
 
-const addTo = async ({ databases }: Bench, table: string, rows: readonly Row[]) => {
+export const addTo = async ({ databases }: Bench, table: string, rows: readonly Row[]) => {
   for (const side of sides) for (const row of rows) await insert(databases.on(side, "catalog"), table, row);
 };
 /** JSON in a text of JSON, as an older release stored it. */
 const twice = (value: unknown) => JSON.stringify(JSON.stringify(value));
-const named = (name: string) => `job_import_${name}`;
+export const named = (name: string) => `job_import_${name}`;
 
 const progress = (phase: string, more: Row = {}) => ({
   phase,
@@ -51,13 +51,13 @@ const mixed = {
   failed: 1,
   outcomes: [outcome("imported", { observed: 7 }), outcome("failed", { reason: words }), outcome("skipped")],
 };
-const whole = { ...mixed, failed: 0, outcomes: [mixed.outcomes[0], mixed.outcomes[2]] };
+export const whole = { ...mixed, failed: 0, outcomes: [mixed.outcomes[0], mixed.outcomes[2]] };
 
-const waits = { status: "queued", progress: progress("queued", { completed: 0 }) };
-const live = { claim_owner_id: "worker", claimed_until: farAhead, attempt_count: 3, started_at: after(500) };
+export const waits = { status: "queued", progress: progress("queued", { completed: 0 }) };
+export const live = { claim_owner_id: "worker", claimed_until: farAhead, attempt_count: 3, started_at: after(500) };
 const lost = { ...live, claimed_until: longAgo };
-const done = { status: "completed", progress: progress("completed"), started_at: after(500), completed_at: after(501) };
-const failed = {
+export const done = { status: "completed", progress: progress("completed"), started_at: after(500), completed_at: after(501) };
+export const failed = {
   ...done,
   status: "failed",
   progress: progress("failed"),
@@ -67,7 +67,7 @@ const failed = {
 const cancelled = { ...failed, result: null, error_message: "Operator cancelled provider import job." };
 
 const scope = { provider: " tcgdex ", language: "en", setId: "base1", seriesId: " ", productId: null };
-const job = (name: string, n: number, more: Row = {}, said: Row = {}): Row => ({
+export const job = (name: string, n: number, more: Row = {}, said: Row = {}): Row => ({
   job_id: named(name),
   job_kind: "import",
   status: "running",
@@ -101,7 +101,7 @@ const unit = (key: string, setId: string, more: Row = {}) => ({
   childExecutionScope: { ...scope, setId },
   ...more,
 });
-const link = (key: string, childJobId: string | null, state: string, more: Row = {}) => ({
+export const link = (key: string, childJobId: string | null, state: string, more: Row = {}) => ({
   ...{ providerKey: "tcgdex", unitKey: key, profileKey: "cards", profileVersion: "v1", displayName: key },
   childExecutionScope: { ...scope },
   childJobId,
@@ -109,7 +109,7 @@ const link = (key: string, childJobId: string | null, state: string, more: Row =
   errorMessage: null,
   ...more,
 });
-const sync = (name: string, n: number, links: readonly unknown[] | null, more: Row = {}, said: Row = {}): Row => ({
+export const sync = (name: string, n: number, links: readonly unknown[] | null, more: Row = {}, said: Row = {}): Row => ({
   job_id: named(name),
   job_kind: "catalog-sync-scope",
   status: "completed",

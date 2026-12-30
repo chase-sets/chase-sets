@@ -3,9 +3,9 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, acceptance, aliases, attention, blueprints, categories, components, dimensions,
-    fields, import_changes, imports, items, jobs, mappings, observations, publishing, references,
-    scopes, templates, uses,
+    CONTEXT, acceptance, aliases, attention, batches, blueprints, categories, components,
+    dimensions, fields, import_changes, imports, items, jobs, mappings, observations, publishing,
+    references, scopes, templates, uses,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -238,6 +238,11 @@ const SYNC_RUNS: &str = include_str!(
 const EXTENSION_ANSWERS: &str = include_str!(
     "../../../../features/source-observations/api/source-observation-sealed-request-answer.ts"
 );
+const BATCH_ROUTES: &str = include_str!("../../../../features/scope-sync-batches/api/route.ts");
+const BATCH_RUNTIME: &str = include_str!("../../../../features/scope-sync-batches/api/runtime.ts");
+const BATCHES: &str = include_str!("../../../../features/scope-sync-batches/read-model/store.ts");
+const BATCH_WORDS: &str =
+    include_str!("../../../../features/scope-sync-batches/ui/localization/locales/en.ts");
 const SCOPE_STATES: &str = include_str!("../../../../features/scope-sync-state/domain/state.ts");
 const SCOPE_STATE_ROWS: &str =
     include_str!("../../../../features/scope-sync-state/read-model/queries.ts");
@@ -1426,6 +1431,48 @@ fn the_typescript_is_the_one_this_follows() {
             0xbc61_6649_baed_69ec,
         ),
         (
+            BATCH_ROUTES,
+            "  app.use(\"*\", async (c, next) => {",
+            "  // Every capture outcome",
+            0x4b1f_ed41_bfbe_6cf8,
+        ),
+        (
+            BATCH_ROUTES,
+            "  app.get(\"/:batchId\", async (c) => {",
+            "\n  return app;\n",
+            0x8110_c83d_6f09_3c53,
+        ),
+        (
+            BATCH_RUNTIME,
+            "  async function cancel(input: {",
+            "\n  return {\n",
+            0xec0d_17b9_9c43_2ce3,
+        ),
+        (
+            BATCHES,
+            "  async function get(batchId: string",
+            "  async function findCompletedByFingerprint(",
+            0xa8a1_7e83_46fe_c5d1,
+        ),
+        (
+            BATCHES,
+            "  async function listUnits(",
+            "  async function requireBatch(",
+            0x407e_9ff4_3b0b_c352,
+        ),
+        (
+            BATCHES,
+            "  async function cancel(batchId: string",
+            "  async function markBatchRunning(",
+            0xdd95_3141_f6b9_5506,
+        ),
+        (
+            BATCHES,
+            "function unitSnapshot(row: UnitRow)",
+            "",
+            0x524f_18fb_5894_77aa,
+        ),
+        (
             ATTENTION,
             "export const decideCatalogAttentionDismissal: ",
             "",
@@ -2216,6 +2263,7 @@ const FEATURES: [(&str, &str, &str); 16] = [
         "productMeasureProfileRoutes",
         MEASURE_ROUTES,
     ),
+    ("/scope-sync-batches", "scopeSyncBatchRoutes", BATCH_ROUTES),
 ];
 
 /// What the routes of source observations are put together from.
@@ -2301,10 +2349,30 @@ const LEFT: [(&str, &str); 5] = [
     ),
 ];
 
+/// What is left of the batches of sets: whatever plans one or counts what it would cost.
+const BATCHES_LEFT: [(&str, &str); 16] = [
+    ("POST", "/count-capture/baseline"),
+    ("POST", "/count-capture/initial-notice"),
+    ("POST", "/count-capture/usage"),
+    ("POST", "/count-capture/quote-readback"),
+    ("POST", "/count-capture/final-notice"),
+    ("POST", "/count-capture/freeze"),
+    ("POST", "/count-capture/complete"),
+    ("POST", "/count-capture/pre-confirm"),
+    ("POST", "/counts/quote"),
+    ("POST", "/counts/acquire"),
+    ("GET", "/counts/spend"),
+    ("GET", "/counts/quote/{quoteId}"),
+    ("POST", "/resolve-held-sets"),
+    ("POST", "/preview"),
+    ("POST", "/diagnostics/no-provider-send"),
+    ("POST", "/confirm"),
+];
+
 /// Whether a rule takes the requests of a route.
 fn is_taken(method: &str, path: &str) -> bool {
     let mut relayed = CONTEXT.mount.relayed.iter();
-    if relayed.any(|one| one.method == method && one.path == path) {
+    if relayed.any(|one| one.asked.is_none() && one.method == method && one.path == path) {
         return false;
     }
     CONTEXT.mount.rules.iter().any(|rule| {
@@ -2332,7 +2400,11 @@ fn registered(mount: &str, function: &str, source: &str) -> Vec<(String, String)
     let code = code.replace("(\n    \"/", "(\"/");
     let registered = code.split("\n  app.").skip(1);
     registered
-        .filter(|rest| !rest.starts_with("route(") && !rest.starts_with("onError("))
+        .filter(|rest| {
+            !["route(", "onError(", "use("]
+                .iter()
+                .any(|one| rest.starts_with(one))
+        })
         .map(|rest| {
             let (method, rest) = rest.split_once("(\"").unwrap();
             let (path, _) = rest.split_once('"').unwrap();
@@ -2379,7 +2451,12 @@ fn every_route_is_here_but_the_ones_that_are_left() {
     });
     let all = OBSERVATION_READS_LEFT.len() + OBSERVATION_CHANGES_LEFT.len();
     assert_eq!(left.len(), all, "{left:#?}");
-    for (method, path) in LEFT {
+    let batches =
+        BATCHES_LEFT.map(|(method, path)| (method, format!("{BASE}/scope-sync-batches{path}")));
+    let of_batches = batches
+        .iter()
+        .map(|(method, path)| (*method, path.as_str()));
+    for (method, path) in LEFT.into_iter().chain(of_batches) {
         let count = expected.len();
         expected.retain(|(a, b)| (a.as_str(), b.as_str()) != (method, path));
         assert_eq!(expected.len(), count - 1, "{method} {path}");
@@ -2611,6 +2688,13 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"catalog.features.attentionQueue.api.route.{one}\": \"{told}\",");
         said(&words, &line);
     }
+    said(
+        BATCH_WORDS,
+        &format!(
+            "\"catalog.features.scopeSyncBatches.api.route.not.found\": \"{}\",",
+            batches::NOT_FOUND
+        ),
+    );
     let words = OBSERVATION_REFUSALS
         .replace("\r", "")
         .replace(":\n    ", ": ");

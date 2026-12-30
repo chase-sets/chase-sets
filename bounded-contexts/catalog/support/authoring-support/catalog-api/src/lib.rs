@@ -8,6 +8,7 @@ mod acceptance;
 mod aliases;
 mod attention;
 mod authored;
+mod batches;
 mod blueprints;
 mod bulk;
 mod candidate;

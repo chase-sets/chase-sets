@@ -1,9 +1,9 @@
 # Catalog API
 
-The 177 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
+The 181 routes operators author Dimensions, Fields, Components, Blueprints, Categories, Catalog items,
 display templates, reference data and what a sealed product holds with, read what waits for them and
 what providers said in, put aside what can wait with, decide about that, other names, mappings and proposed sets with, follow, stop
-and repeat imports with, give products their sizes with, and keep the versions of how each provider is
+and repeat imports of one set and of many with, give products their sizes with, and keep the versions of how each provider is
 read with, under `/api/catalog`, for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `catalog`. Both write the same streams,
 so requests may be split between them.
@@ -87,11 +87,12 @@ so requests may be split between them.
 | `POST /source-observations/provider-profiles/{providerKey}/{profileVersion}/clone`, `/rollback`, `/retire` and `/deprecate` | `profiles.rs` |
 | `GET /bulk-authoring-jobs/{jobId}/events` | `jobs.rs` |
 | `POST /attention-queue/commands` | `attention.rs` |
+| `GET /scope-sync-batches/{batchId}`, `POST /scope-sync-batches/{batchId}/cancel` and `/resume`, and `POST /scope-sync-batches/{batchId}/units/{scopeRecordId}/retry` | `batches.rs` |
 
 The host relays everything else under `/api/catalog`. That includes, of an item,
 `/detach-promotion-target-references`. It also includes the creation of many proposed sets at once,
 how a set is covered, a provider that is read at once, the attention queue itself, which tells how
-ready each provider is, and the synchronization of sets.
+ready each provider is, and whatever plans, starts or counts a batch of sets.
 Of source observations it includes promotions of one or many, a new reading of what was promoted, the
 start of an import or of a sync and what either would do, the generation of merge candidates, the
 options of providers and the pages of the workbench. Of a profile version it includes making one, editing it, trying it out, activating it
@@ -206,7 +207,8 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
    `catalog_source_observation_integration_job_events`, and `SELECT, INSERT, UPDATE` on
    `catalog_source_observation_bulk_review_jobs`.
 3. `SELECT, UPDATE` on `catalog_item_display_identities`, `catalog_scope_record_proposals`,
-   `catalog_source_observation_integration_durable_jobs` and `catalog_sealed_request_parts`, and
+   `catalog_source_observation_integration_durable_jobs`, `catalog_sealed_request_parts`,
+   `catalog_scope_sync_batches` and `catalog_scope_sync_batch_units`, and
    `SELECT, INSERT, UPDATE` on `catalog_provider_refresh_schedule`,
    `catalog_provider_integration_profile_versions`, `catalog_product_measure_profiles`,
    `catalog_set_name_requests` and `catalog_scope_sync_state`.
@@ -505,7 +507,15 @@ The host reads `DATABASE_URL_CATALOG`, besides what every context needs. Its log
 81. `deferredUntil` is a time in ISO 8601. The seconds may be left out, the zone too, which is UTC then,
     or all but the day. Without one, `deferHours` counts from now. A time written in another way is 400
     `attention_queue_defer_time_required`, where TypeScript reads some of them, and so is one after the
-    year 9999.
+    year 9999.. A batch of sets that are imported together is told to the user who started it, for the account it was
+    started for, with how far each set is. Another one is 404. `circuitOpenProviders` names the providers
+    that failed for as many of its sets as its budget allows.. Cancelling a batch first cancels the imports of its sets that are under way, each as in 77, and then
+    the sets that have not ended and the batch, in one transaction. An import that cannot be cancelled does
+    not keep the batch from it. Resuming queues the sets that were cancelled, and a retry queues one that
+    failed or was cancelled. A batch or a set that is in another state is told as it is. The body is not
+    read.. Planning, confirming and counting stay with TypeScript, and so does every request about a batch with
+    the header `x-catalog-count-capture`. `counts` and `count-capture` are the ids of no batch, so they are
+    404 here.
 
 ## Proof
 

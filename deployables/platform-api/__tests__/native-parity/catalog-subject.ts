@@ -18,6 +18,7 @@ export const catalog: Subject = {
         catalog_provider_scope_mappings, catalog_provider_scope_observations`,
       "SELECT, INSERT, UPDATE ON catalog_provider_integration_profile_versions, catalog_product_measure_profiles",
       "SELECT, UPDATE ON catalog_source_observation_integration_durable_jobs, catalog_sealed_request_parts",
+      "SELECT, UPDATE ON catalog_scope_sync_batches, catalog_scope_sync_batch_units",
       "SELECT, INSERT ON catalog_source_observation_integration_job_events",
       "SELECT, INSERT, UPDATE ON catalog_set_name_requests, catalog_scope_sync_state",
       `SELECT, INSERT, DELETE ON catalog_provider_profile_version_sections,

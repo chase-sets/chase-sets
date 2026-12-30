@@ -2,7 +2,7 @@
 //! route files of the features it mounts.
 
 use crate::{
-    NAME, Stop, acceptance, aliases, attention, authored, blueprints, bulk,
+    NAME, Stop, acceptance, aliases, attention, authored, batches, blueprints, bulk,
     categories::{self, Category},
     command::Commands,
     components, contents, dimensions, discoveries, fields, import_changes, imports, items, jobs,
@@ -13,7 +13,7 @@ use crate::{
     templates::{self, Template},
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Mount, Params,
+    Access, Answer, Answering, Answers, Asked, Body, Call, Caller, Context, Failed, Mount, Params,
     Projection, Refusals, Relayed, Rule, Subscription, Waits,
 };
 use chase_sets_event_store::{self as store, Pool};
@@ -76,6 +76,15 @@ const fn relayed(path: &'static str) -> Relayed {
         method: Method::GET,
         path,
         asked: None,
+    }
+}
+
+/// A request that belongs to a recorded count.
+const fn counting(method: Method, path: &'static str) -> Relayed {
+    Relayed {
+        method,
+        path,
+        asked: Some(Asked::Header(batches::MARKER)),
     }
 }
 
@@ -272,6 +281,10 @@ pub static CONTEXT: Context = Context {
             post(reviewing::IGNORE),
             post(reviewing::DEFER),
             post(observation::REJECT),
+            read(batches::ONE),
+            post(batches::CANCEL),
+            post(batches::RESUME),
+            post(batches::RETRY),
             read(measures::ALL),
             post(measures::ALL),
             post(measures::PREVIEW),
@@ -306,6 +319,10 @@ pub static CONTEXT: Context = Context {
             relayed(observations::SCOPES),
             relayed(observations::OPTIONS),
             relayed(observations::SURFACE),
+            counting(Method::GET, batches::ONE),
+            counting(Method::POST, batches::CANCEL),
+            counting(Method::POST, batches::RESUME),
+            counting(Method::POST, batches::RETRY),
         ],
         projections: projections! {
             "catalog-dimension-projection" "v1"
@@ -450,6 +467,17 @@ impl Routes {
             ) => {
                 let id = call.params.get("jobId");
                 import_changes::command(db, path, id, call.signed_in()?).await?
+            }
+            ("GET", batches::ONE) => {
+                batches::one(db, call.params.get("batchId"), call.signed_in()?).await?
+            }
+            ("POST", path @ (batches::CANCEL | batches::RESUME)) => {
+                let id = call.params.get("batchId");
+                batches::command(db, path, (id, ""), call.signed_in()?).await?
+            }
+            ("POST", batches::RETRY) => {
+                let (id, set) = (call.params.get("batchId"), call.params.get("scopeRecordId"));
+                batches::command(db, batches::RETRY, (id, set), call.signed_in()?).await?
             }
             ("POST", types::PREVIEW) => preview(db, &types::TABLE, call.body).await?,
             ("POST", records::PREVIEW) => preview(db, &records::TABLE, call.body).await?,
@@ -660,7 +688,7 @@ mod tests {
     }
 
     /// The kinds of records: their paths, an id of one, and what takes one out of draft.
-    const KINDS: [(&str, &str, &str); 18] = [
+    const KINDS: [(&str, &str, &str); 19] = [
         (dimensions::ALL, "dim_1", "activate"),
         (fields::ALL, "fld_1", "activate"),
         (components::ALL, "cmp_1", "activate"),
@@ -679,6 +707,7 @@ mod tests {
         (observations::ALL, "obs_1", ""),
         (measures::ALL, "pmp_1", ""),
         (attention::COMMANDS, "", ""),
+        ("/api/catalog/scope-sync-batches", "", ""),
     ];
 
     /// The path of a rule about one record of its kind, and a body it can read.
@@ -697,6 +726,8 @@ mod tests {
             ("{externalKey}", "b"),
             ("{gtin}", "73513537"),
             ("{jobId}", "job_1"),
+            ("{batchId}", "job_1"),
+            ("{scopeRecordId}", "csr_1"),
             ("{proposalId}", "a"),
             ("{candidateId}", "a"),
             ("{profileVersion}", "v1"),
