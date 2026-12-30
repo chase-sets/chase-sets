@@ -965,4 +965,78 @@ describe("payments payment domain", () => {
       }),
     ).toThrow("Payments must include at least one order.");
   });
+
+  describe("a refund of a disputed payment", () => {
+    const early = "2026-04-02T00:00:00.000Z";
+    const later = "2026-04-03T00:00:00.000Z";
+    const reported = (
+      state: PaymentState,
+      disputeLifecycleState: "created" | "updated" | "won" | "lost",
+      disputedAt: string,
+      providerDisputeId = "dp_1",
+    ) =>
+      evolve(state, {
+        type: "RecordPaymentDispute",
+        providerEventId: null,
+        providerDisputeId,
+        processorStatus: "synthetic",
+        disputeStatus: null,
+        disputeMessage: null,
+        disputeLifecycleState,
+        amount: "10.00",
+        disputedAt,
+      });
+    const requestRefund = (state: PaymentState) =>
+      decidePayment(state, {
+        type: "RequestPaymentRefund",
+        refundId: "rfd_dispute" as never,
+        orderIds: ["ord_1" as never],
+        amount: "1.00",
+        requestedAt: later,
+      });
+    const open = () => reported(capturedPaymentState(), "created", early);
+    const refusal = (code: string) => expect.objectContaining({ code });
+
+    it.each([
+      ["waits while it is open", open, "payment_dispute_open"],
+      [
+        "waits for a second dispute after the first is won",
+        () => reported(reported(open(), "won", later), "created", later, "dp_2"),
+        "payment_dispute_open",
+      ],
+      [
+        "waits when a won dispute is opened again later",
+        () => reported(reported(open(), "won", early), "updated", later),
+        "payment_dispute_open",
+      ],
+      [
+        "waits when part of the payment is refunded elsewhere while it is open",
+        () =>
+          evolve(open(), {
+            type: "RecordPaymentRefund",
+            refundId: "rfd_elsewhere" as never,
+            orderIds: ["ord_1" as never],
+            processorStatus: "succeeded",
+            processorRefundReference: "re_elsewhere",
+            amount: "4.00",
+            refundedAt: later,
+          }),
+        "payment_dispute_open",
+      ],
+      ["is refused once it is lost", () => reported(open(), "lost", later), "payment_dispute_lost"],
+    ])("%s", (_case, state, code) => {
+      expect(() => requestRefund(state())).toThrow(refusal(code));
+    });
+
+    it.each([
+      ["once it is won", () => reported(open(), "won", later)],
+      ["when an older report comes in after the win", () => reported(reported(open(), "won", later), "updated", early)],
+      [
+        "when a report of the same second comes in after the win",
+        () => reported(reported(open(), "won", later), "updated", later),
+      ],
+    ])("is made %s", (_case, state) => {
+      expect(requestRefund(state())).toHaveLength(1);
+    });
+  });
 });

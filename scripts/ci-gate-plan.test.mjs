@@ -1387,6 +1387,24 @@ describe("shared CI gate plan", () => {
     }
   });
 
+  it("lets only main save the native Discovery host cache, which other runs restore", () => {
+    const cacheSteps = (file) =>
+      Object.values(parseYaml(readFileSync(`.github/workflows/${file}`, "utf8")).jobs)
+        .flatMap((job) => job.steps ?? [])
+        .filter((step) => /^native-discovery-host-v1-/.test(step.with?.key ?? ""));
+    const saved = cacheSteps("native-discovery-host-cache.yml");
+    expect(saved).toHaveLength(1);
+    expect(saved[0].uses).toMatch(/^actions\/cache@/);
+    const restored = cacheSteps("platform-pr.yml");
+    expect(restored).toHaveLength(3);
+    for (const step of restored) {
+      expect(step.uses).toMatch(/^actions\/cache\/restore@/);
+      const { path, key } = saved[0].with;
+      // The newest copy from main still saves most of the work after a lockfile change.
+      expect(step.with).toEqual({ path, key, "restore-keys": key.slice(0, key.lastIndexOf("${{ hashFiles")) });
+    }
+  });
+
   it("selects Corten Pilot Check from the pilot's code, its build and export files, its action and bounded context manifests", () => {
     const triggers = [
       "deployables/corten-pilot/marketplace/src/checkout.rs",
