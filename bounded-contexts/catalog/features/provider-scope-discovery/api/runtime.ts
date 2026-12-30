@@ -7,6 +7,7 @@ import { tcgplayerExtensionSealedProductUnitKeys } from "../../source-observatio
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
 import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
+import { recordEventsOnceKept } from "../../../support/runtime-support/kept-events";
 import {
   providerScopeMappingStreamId,
   type ProviderScopeMappingCommand,
@@ -222,13 +223,16 @@ export function createProviderScopeDiscoveryRuntime(
     }
 
     const handlerInTransaction = ports.providerScopeMappingCommandHandlerInTransaction;
-    if (!deps.extensionObservationPool || !handlerInTransaction) {
+    const pool = deps.extensionObservationPool;
+    if (!pool || !handlerInTransaction) {
       return write(db, ports);
     }
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await withPgTransaction(deps.extensionObservationPool, (transaction) =>
-          write(transaction, { ...ports, providerScopeMappingCommandHandler: handlerInTransaction(transaction) }),
+        return await recordEventsOnceKept(
+          (work) => withPgTransaction(pool, work),
+          (transaction: PgQueryable) =>
+            write(transaction, { ...ports, providerScopeMappingCommandHandler: handlerInTransaction(transaction) }),
         );
       } catch (error) {
         // The database kept nothing of this batch, so it is written again as if for the first time.
@@ -458,7 +462,7 @@ export function createProviderScopeDiscoveryRuntime(
       try {
         if (!backend) throw new ExtensionScopeObservationError("scope-observations-unavailable");
         await reconcileProviderRefreshSchedules(backend, providerCadence);
-        return await withPgTransaction(backend, writeInTransaction);
+        return await recordEventsOnceKept((work) => withPgTransaction(backend, work), writeInTransaction);
       } catch {
         // The run record carries a fixed code, never a raw exception or provider text. A lock
         // transaction that a failed statement discarded refuses it, so it is best effort there.

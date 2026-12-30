@@ -69,11 +69,10 @@ function resolveWithGit({
   const showProductionRef = productionRef === null ? failure() : "";
   const base = productionRef ?? parentRef;
   const exec = execRecorder({
-    "fetch origin production": fetchFails ? failure() : "",
     "fetch origin refs/heads/production": fetchFails ? failure() : "",
     "rev-parse --verify FETCH_HEAD^{commit}": productionRef ? `${productionRef}\n` : failure(),
     "show-ref --verify --quiet refs/remotes/origin/production": showProductionRef,
-    "rev-parse origin/production": productionRef ? `${productionRef}\n` : "",
+    "rev-parse refs/remotes/origin/production": productionRef ? `${productionRef}\n` : "",
     [`rev-parse ${docsCommit}^`]: parentRef ? `${parentRef}\n` : failure(),
     [`merge-base ${base} ${docsCommit}`]: `${mergeBase}\n`,
     [`merge-base --is-ancestor ${base} ${docsCommit}`]: ancestry,
@@ -360,7 +359,7 @@ describe("release deployment scope", () => {
     const appended = [];
     const listedDiffs = [];
     const exec = execRecorder({
-      "fetch origin production": "",
+      "fetch origin refs/heads/production": "",
       "show-ref --verify --quiet refs/remotes/origin/production": failure(),
       [`rev-parse ${deployableCommit}^`]: `${productionCommit}\n`,
     });
@@ -397,9 +396,9 @@ describe("release deployment scope", () => {
     const baseDir = path.join(process.cwd(), "repo");
     const writes = [];
     const exec = execRecorder({
-      "fetch origin production": "",
+      "fetch origin refs/heads/production": "",
       "show-ref --verify --quiet refs/remotes/origin/production": "",
-      "rev-parse origin/production": `${productionCommit}\n`,
+      "rev-parse refs/remotes/origin/production": `${productionCommit}\n`,
     });
 
     const result = resolveReleaseDeploymentScope(
@@ -541,7 +540,7 @@ describe("release deployment scope", () => {
 
       expect(result).toMatchObject({ deploy: true, reason: "manual-force", baseCommit: null });
       expect(listedDiffs).toEqual([]);
-      expect(gitCalls).toEqual([["fetch", "origin", "production"]]);
+      expect(gitCalls).toEqual([["fetch", "origin", "refs/heads/production"]]);
       expect(appended[0].value).toContain("deploy=true");
       expect(appended[0].value).toContain("changed_files_json=[]");
       expect(writes).toEqual([{ outputPath: "changed-files.json", value: "[]\n" }]);
