@@ -723,6 +723,14 @@ impl Detail {
         self.remedy.is_some() || self.remedy_approval.as_ref().is_some_and(proposed)
     }
 
+    /// Whether a proposed remedy ran out of time before anyone approved it. Its refund is then not sent for the
+    /// return alone either, until support sends it. A proposal that support had sent back reads as run out too,
+    /// once its time is over, but holds no refund.
+    pub fn remedy_ran_out(&self) -> bool {
+        let sent_back = |w: &RemedyWorkflow| w.audit_trail.iter().any(|entry| entry.action == "correction-requested");
+        self.remedy.is_none() && self.remedy_approval.as_ref().is_some_and(|w| w.status == "expired" && !sent_back(w))
+    }
+
     /// Whether the request has a remedy lifecycle to show (admin-web's condition for its panel).
     pub fn has_remedy(&self) -> bool {
         self.decided_refund().is_some() || self.remedy_approval.is_some() || self.remedy.is_some()

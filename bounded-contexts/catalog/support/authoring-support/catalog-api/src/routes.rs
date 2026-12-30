@@ -7,7 +7,7 @@ use crate::{
     command::Commands,
     components, contents, dimensions, discoveries, fields, items, jobs, mappings, publishing,
     references::{self, ReferenceRecord, ReferenceType},
-    scopes, sent,
+    reviews, scopes, sent,
     table::Table,
     templates::{self, Template},
 };
@@ -224,7 +224,10 @@ pub static CONTEXT: Context = Context {
             read(scopes::ONE),
             read(scopes::JOURNEY),
             read(aliases::REVIEW),
+            post(reviews::ALIASES),
             read(mappings::INBOX),
+            post(reviews::MAPPINGS),
+            post(reviews::PROPOSE),
             read(discoveries::OBSERVATIONS),
             read(discoveries::PROPOSALS),
             read(jobs::ACTIVE),
@@ -397,6 +400,8 @@ impl Routes {
             authored::command::<Template>(&commands, rule, params, body).await?
         } else if is_about(references::types::ALL) {
             authored::command::<ReferenceType>(&commands, rule, params, body).await?
+        } else if is_about(aliases::REVIEW) || is_about(mappings::ALL) {
+            reviews::command(&commands, rule.1, body).await?
         } else {
             authored::command::<ReferenceRecord>(&commands, rule, params, body).await?
         };
@@ -481,7 +486,7 @@ mod tests {
         (references::records::ALL, "ref_1", "publish"),
         (scopes::ALL, "ref_1", ""),
         (aliases::REVIEW, "", ""),
-        ("/api/catalog/provider-scope-mappings", "", ""),
+        (mappings::ALL, "", ""),
         ("/api/catalog/provider-scope-discovery", "", ""),
         ("/api/catalog/bulk-authoring-jobs", "", ""),
     ];
@@ -519,7 +524,9 @@ mod tests {
         "canonicalDimensionOrder": [], "expectedVersion": 0,
         "itemId": "cat_1", "title": "A", "value": 1, "tags": [], "imageUrls": [],
         "url": "a", "alt": "a", "operation": { "action": "clearTags" },
-        "selection": { "ids": ["dim_1"] }
+        "selection": { "ids": ["dim_1"] }, "intent": "accept", "aliasHashes": "a",
+        "mappingIds": ["a"], "scopeRecordId": "csr_1", "providerKey": "a", "unitKey": "a",
+        "coordinates": { "setId": "a" }
     }"#;
 
     #[tokio::test]

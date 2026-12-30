@@ -51,7 +51,6 @@ import {
   ShipmentLabelRefundTerminalConflictError,
   type ShipmentExceptionType,
   type ShipmentLineId,
-  type ShippingMethod,
 } from "../domain/common";
 import {
   getBuyerShipment,
@@ -267,18 +266,6 @@ export type FulfillmentShipmentServices = Readonly<{
       sellerAccountId: string;
       lineId: string;
       confirmedQuantity: number;
-      mutationAttemptId?: string;
-    }>,
-    context: EventStoreContext,
-  ) => Promise<{ shipmentId: string; version: number }>;
-  attachLabel: (
-    params: Readonly<{
-      shipmentId: string;
-      sellerAccountId: string;
-      shippingMethod: string;
-      carrierName: string;
-      labelReference: string;
-      trackingIdentifier: string;
       mutationAttemptId?: string;
     }>,
     context: EventStoreContext,
@@ -1459,6 +1446,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       commandKind: string;
       target?: string | null;
       request?: Readonly<Record<string, unknown>>;
+      admit?: (state: FulfillmentShipmentState) => void | Promise<void>;
       command: () => FulfillmentShipmentCommand;
       successStatus: string;
     }>,
@@ -1475,6 +1463,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       commandKind: params.commandKind,
       target: params.target,
       request: params.request ?? {},
+      admit: params.admit,
       createCommand: params.command,
       successStatus: params.successStatus,
     });
@@ -1482,6 +1471,26 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       throw new FulfillmentDomainError(`Shipment mutation was refused safely (${receipt.reason}).`);
     }
     return { shipmentId: params.shipmentId, version: receipt.subjectVersion };
+  }
+
+  function assertShipmentCanBeCancelled(state: FulfillmentShipmentState) {
+    if (state.status === null) {
+      throw new FulfillmentDomainError("Shipment not found.");
+    }
+    if (
+      state.admission?.type === "fulfillment.shipment-group.admission-reserved" ||
+      state.admission?.type === "fulfillment.shipment-group.admission-committed"
+    ) {
+      throw new ShipmentAdmissionBusyError();
+    }
+    assertShipmentActionAllowed("cancel-shipment", {
+      status: state.status,
+      labelStatus: state.labelStatus,
+      conflicts: state.conflicts.map((conflict) => ({
+        conflict_kind: conflict.conflictKind,
+        origin: conflict.origin,
+      })),
+    });
   }
 
   function buildPurchaseUspsLabelOperationKey(shipment: FulfillmentShipmentDetailRow) {
@@ -2565,36 +2574,20 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         params.sellerAccountId,
         params.mutationAttemptId ? context : undefined,
       );
-      const loaded = await repository.load(`fulfillment.shipment-${params.shipmentId}`);
-      if (loaded.state.status === null) {
-        throw new FulfillmentDomainError("Shipment not found.");
-      }
-      if (
-        loaded.state.admission?.type === "fulfillment.shipment-group.admission-reserved" ||
-        loaded.state.admission?.type === "fulfillment.shipment-group.admission-committed"
-      ) {
-        throw new ShipmentAdmissionBusyError();
-      }
-      assertShipmentActionAllowed("cancel-shipment", {
-        status: loaded.state.status,
-        labelStatus: loaded.state.labelStatus,
-        conflicts: loaded.state.conflicts.map((conflict) => ({
-          conflict_kind: conflict.conflictKind,
-          origin: conflict.origin,
-        })),
-      });
       if (params.mutationAttemptId) {
         return executeAttempt(
           {
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "cancel-shipment",
+            admit: assertShipmentCanBeCancelled,
             command: () => ({ type: "CancelShipment", cancelledAt: new Date().toISOString() }),
             successStatus: "cancelled",
           },
           context,
         );
       }
+      assertShipmentCanBeCancelled((await repository.load(`fulfillment.shipment-${params.shipmentId}`)).state);
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
         command: { type: "CancelShipment", cancelledAt: new Date().toISOString() },
@@ -2753,49 +2746,6 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           lineId: params.lineId as ShipmentLineId,
           confirmedQuantity: params.confirmedQuantity,
           setAt: new Date().toISOString(),
-        },
-        context,
-      });
-
-      return { shipmentId: params.shipmentId, version: result.version };
-    },
-    attachLabel: async (params, context) => {
-      if (params.mutationAttemptId) {
-        return executeAttempt(
-          {
-            ...params,
-            mutationAttemptId: params.mutationAttemptId,
-            commandKind: "attach-manual-label",
-            request: {
-              shippingMethod: params.shippingMethod,
-              carrierName: params.carrierName,
-              labelReference: params.labelReference,
-              trackingIdentifier: params.trackingIdentifier,
-            },
-            command: () => ({
-              type: "AttachShipmentLabel",
-              shippingMethod: params.shippingMethod as ShippingMethod,
-              carrierName: params.carrierName,
-              labelReference: params.labelReference,
-              trackingIdentifier: params.trackingIdentifier,
-              attachedAt: new Date().toISOString(),
-            }),
-            successStatus: "label-attached",
-          },
-          context,
-        );
-      }
-      await requireSellerShipment(params.shipmentId, params.sellerAccountId);
-
-      const result = await commandHandler({
-        streamId: `fulfillment.shipment-${params.shipmentId}`,
-        command: {
-          type: "AttachShipmentLabel",
-          shippingMethod: params.shippingMethod as ShippingMethod,
-          carrierName: params.carrierName,
-          labelReference: params.labelReference,
-          trackingIdentifier: params.trackingIdentifier,
-          attachedAt: new Date().toISOString(),
         },
         context,
       });
@@ -3584,9 +3534,11 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         params.sellerAccountId,
         params.mutationAttemptId ? context : undefined,
       );
-      if (await hasActivePaymentFraudReviewHold(deps.db, shipment.order_id)) {
-        throw new FulfillmentDomainError("Shipment dispatch is blocked while Stripe reviews the payment.");
-      }
+      const refuseDuringPaymentReview = async () => {
+        if (await hasActivePaymentFraudReviewHold(deps.db, shipment.order_id)) {
+          throw new FulfillmentDomainError("Shipment dispatch is blocked while Stripe reviews the payment.");
+        }
+      };
 
       if (params.mutationAttemptId) {
         return executeAttempt(
@@ -3594,6 +3546,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ...params,
             mutationAttemptId: params.mutationAttemptId,
             commandKind: "dispatch-shipment",
+            admit: refuseDuringPaymentReview,
             command: () => ({ type: "DispatchShipment", dispatchedAt: new Date().toISOString() }),
             successStatus: "dispatched",
           },
@@ -3601,6 +3554,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         );
       }
 
+      await refuseDuringPaymentReview();
       const result = await commandHandler({
         streamId: `fulfillment.shipment-${params.shipmentId}`,
         command: {

@@ -14,7 +14,8 @@ pub use id::{create_id, is_id};
 pub use pool::{DbError, Limits, Param, Pool, Session, column};
 pub use store::{
     Append, AppendIdentified, Context, Expected, Identified, NewEvent, Recorded, StoreError,
-    Stored, Trace, append, append_all, append_identified, now, read_stream, read_to_head,
+    Stored, Trace, append, append_all, append_at, append_identified, now, read_stream,
+    read_to_head,
 };
 pub use tokio_postgres::{
     Row, SimpleQueryRow,
