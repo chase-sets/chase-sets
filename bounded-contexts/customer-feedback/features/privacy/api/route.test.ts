@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
+import { ROLE_PERMISSIONS, resolveRolePermissions, type AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { privacyPermission } from "../domain/policy";
 import { buildCustomerFeedbackPrivacyApi } from "./route";
 
@@ -57,5 +57,88 @@ describe("feedback redaction keys", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: { code: "invalid_idempotency_key", message } });
     expect(redact).not.toHaveBeenCalled();
+  });
+});
+
+describe("who may use the feedback privacy routes", () => {
+  const response = "/privacy/responses/csatinv_01";
+  const routes = [
+    ["GET", response, undefined, "readSensitiveResponse", 200],
+    [
+      "POST",
+      `${response}/redactions`,
+      { scope: "all-sensitive", reason: "privacy-request", idempotencyKey: "r-1" },
+      "redact",
+      200,
+    ],
+    ["POST", `${response}/holds`, { reason: "legal-request" }, "placeHold", 201],
+    ["POST", `${response}/holds/cfhold_1/release`, { reason: "request-closed" }, "releaseHold", 200],
+    ["GET", "/privacy/audit", undefined, "queryAudit", 200],
+    ["POST", "/privacy/retention/runs", { mode: "preview" }, "runRetentionBatch", 200],
+  ] as const;
+
+  async function call(permissions: readonly string[] | null, [method, path, body, name]: (typeof routes)[number]) {
+    const runtime = {
+      readSensitiveResponse: vi.fn(async () => ({ invitation_id: "csatinv_01" })),
+      redact: vi.fn(async () => ({ invitationId: "csatinv_01", redactedScopes: ["all-sensitive"] })),
+      placeHold: vi.fn(async () => ({ invitationId: "csatinv_01", privacyHold: {} })),
+      releaseHold: vi.fn(async () => ({ invitationId: "csatinv_01", privacyHold: {} })),
+      queryAudit: vi.fn(async () => []),
+      runRetentionBatch: vi.fn(async () => ({ state: "completed" })),
+    };
+    const app = new Hono<AuthenticatedApiEnv>();
+    app.use("*", async (c, next) => {
+      if (permissions)
+        c.set("actor", {
+          sessionId: "ses_1",
+          tenantId: "tnt_test",
+          userId: "usr_1",
+          accountId: "acc_1",
+          membershipId: "mem_1",
+          roleKey: "any",
+          permissions,
+        });
+      await next();
+    });
+    app.route("/", buildCustomerFeedbackPrivacyApi(runtime as never));
+    const { status } = await app.request(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const calls = Object.values(runtime).reduce((sum, work) => sum + work.mock.calls.length, 0);
+    return { status, own: runtime[name].mock.calls.length, calls };
+  }
+
+  it.each(routes)("lets a platform administrator use %s %s", async (...route) => {
+    expect(await call(resolveRolePermissions("platform-admin"), route)).toEqual({ status: route[4], own: 1, calls: 1 });
+  });
+
+  it.each(routes)("refuses every other role, and a visitor, at %s %s", async (...route) => {
+    for (const role of [...Object.keys(ROLE_PERMISSIONS), "support"].filter((key) => key !== "platform-admin"))
+      expect({ role, ...(await call(resolveRolePermissions(role), route)) }).toEqual({
+        role,
+        status: 403,
+        own: 0,
+        calls: 0,
+      });
+    expect(await call(null, route)).toEqual({ status: 401, own: 0, calls: 0 });
+  });
+
+  it("asks for each capability on its own", async () => {
+    const needs = [
+      "view-comments",
+      "redact-feedback",
+      "manage-feedback-holds",
+      "manage-feedback-holds",
+      "audit-feedback-privacy",
+      "redact-feedback",
+    ] as const;
+    for (const [index, route] of routes.entries()) {
+      const need = privacyPermission(needs[index]!);
+      expect((await call([need], route)).status).toBe(route[4]);
+      const others = resolveRolePermissions("platform-admin").filter((key) => key !== need);
+      expect((await call(others, route)).status).toBe(403);
+    }
   });
 });
