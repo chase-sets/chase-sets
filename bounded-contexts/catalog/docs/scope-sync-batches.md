@@ -36,6 +36,19 @@ A set that still has blocked merge candidates (`has-conflicts`) is the exception
 
 A provider unit that is skipped says so. The batch reports how many provider units each set has and how many of them were skipped (`providerUnitCount`, `skippedProviderUnitCount`), and its row on the page says when all or some of them were skipped.
 
+## Credits when a set of a batch starts
+
+Confirming a batch checks its credit limit once. A batch can start its sets much later, when a set has grown or the month's credits are used up. So before an import of Scrydex is queued, Catalog checks both limits again, from its own rows. The check asks Scrydex nothing.
+
+- **The batch's limit** is the one its operator confirmed (`creditedProviderRequestLimits.scrydex`). Every import that the batch's sets asked for counts, whatever became of it, so a set that is tried again pays again.
+- **The month's limit** is 50,000 credits or the account's allowance, whichever is less. What was used comes from the last complete usage read, however old it is, and from what Catalog has recorded since 30 minutes before it: counts, usage reads of captures, open quotes, the whole limit of every other open batch, and imports that had not ended by then.
+
+An import costs the largest of what it is planned with now, what the operator confirmed and what it reported, for each of its attempts. An import whose cost is not known, or a month whose use is not known, is refused.
+
+A refused import does not stop anything else. The set's other providers are still asked, and so are the batch's other sets. The set ends as failed, and its reason names the numbers, for example "This import takes 5 Scrydex requests. The batch may make 4 and has used 0." Retrying the set checks again. A refusal does not count towards the failures that open the batch's circuit, because the provider was not asked. An import that is already under way is joined without a check, because it costs nothing more. Starts of one batch take turns, so two workers can't both use what is left.
+
+Three things take attempts off an import's count, and what those asked is known only from the next usage read: an operator's retry of the import job, a worker that stops and hands the import back, and a turn of an import of several sets that finished one. The limits are checked when an import is queued, not again for each attempt of it.
+
 ## Credits when syncing one set
 
 A sync of one set (`POST /source-observations/catalog-sync-scope/runs`, the Sync form on the set's page) has no credit limit. It may skip a selected Scrydex unit that is already imported, but it never asks Scrydex. When a selected Scrydex unit would be asked, for the first time or again, the request is refused with 409 `credit_limit_required` before a run or job exists. A repeated request while the same sync is still under way returns that run.
