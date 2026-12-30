@@ -21,7 +21,7 @@ import { broken } from "./marketplace-review-states";
 import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
 import { changed, prepare } from "./marketplace-seller-settings";
 import { card, cards, listing, product, words, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 export const seller = "stranger";
 export const account = accounts[seller];
@@ -591,7 +591,7 @@ export async function listingsHeldUp(bench: Bench) {
 /** The host dies while a change is stored, or when all of it is, and a caller leaves before the answer. */
 export async function listingsBroken(bench: Bench) {
   const { compare } = bench;
-  const of = { of: context, status: 200 } as const;
+  const of = 200;
   const make = async (step: Own) => post(bench, await listed(bench, [onSale]), step, good[step]());
   for (const [step, kind] of [
     ["price", "price-updated"],
@@ -633,7 +633,7 @@ export async function listingsStored(bench: Bench, step: Step | null = "purchase
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   // The seeds have a listing with one of its events gone.
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), `/api/marketplace${all}${step === null ? "" : `/{id}/${step}`}`],
@@ -647,7 +647,7 @@ export async function listingsStored(bench: Bench, step: Step | null = "purchase
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
 export async function listingRaces(bench: Bench) {
   const crowd = (name: string, allowed: readonly number[], ask: (n: number) => Ask, count: (done: number) => number) =>
-    strikes.crowd(bench, name, allowed, strikes.times(ask), count, context);
+    strikes.crowd(bench, name, allowed, strikes.times(ask), count);
   for (let round = 0; round < 3; round += 1) {
     const one = await listed(bench, [onSale]);
     const price = post(bench, one, "price", costs(`${20 + round}`));
@@ -668,6 +668,6 @@ export async function listingRaces(bench: Bench) {
     const numbers = (n: number) => post(bench, mine, "certification-number", numbered(`${n}`));
     await crowd("many numbers", [200, 500], numbers, (count) => count);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

@@ -401,12 +401,6 @@ impl Wallet {
         named.map_or(Ok(0), |own| signed_cents(&own.amount).ok_or(Stop::Poison))
     }
 
-    /// The cents of the entry of this name, and zero when there is none.
-    pub fn moved(&self, entry: &str) -> Result<i64, Stop> {
-        let named = self.entries.iter().find(|own| own.id == entry);
-        named.map_or(Ok(0), |own| signed_cents(&own.amount).ok_or(Stop::Poison))
-    }
-
     /// `postWalletEntryIdempotently` on an open wallet: the entry, and the change
     /// of the wallet's standing it makes. Nothing when it is already posted.
     pub fn post(&self, posting: &Posting<'_>) -> Result<Vec<Event>, Stop> {

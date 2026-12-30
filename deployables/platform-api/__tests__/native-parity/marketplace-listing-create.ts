@@ -16,7 +16,7 @@ import { all } from "./marketplace-reads";
 import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
 import * as settings from "./marketplace-seller-settings";
 import { address, card, listing, product, raw, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const [no, noField, noCurrency, noItem, noSnapshot, noId, noNumber, unmeasured, unnamed, taken] = [
   "listing_command_rejected",
@@ -716,7 +716,7 @@ export async function createDecidedOn(bench: Bench) {
 export async function createBroken(bench: Bench) {
   const { compare } = bench;
   await begin(bench);
-  const made = { of: context, status: 201 } as const;
+  const made = 201;
   const kinds = strikes.deaths("marketplace.listing.created");
   for (const [n, death] of kinds.entries()) {
     const ask = post(bench, of(await stocked(bench, 9)));
@@ -797,7 +797,7 @@ export async function createRaces(bench: Bench) {
   const { compare } = bench;
   await begin(bench);
   const crowd = (name: string, asks: readonly Ask[], count: (done: number) => number) =>
-    strikes.crowd(bench, name, [201, 500], asks, count, context);
+    strikes.crowd(bench, name, [201, 500], asks, count);
   for (let round = 0; round < 3; round += 1) {
     const one = await stocked(bench, 50);
     const ask = post(bench, of(one));
@@ -814,6 +814,6 @@ export async function createRaces(bench: Bench) {
     const news = strikes.times(() => post(bench, seen(shown)));
     await crowd("many listings of an item that is new", news, (done) => 2 * done);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }
