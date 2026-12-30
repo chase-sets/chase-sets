@@ -14,7 +14,7 @@
     "src/postgres.rs": "e21f2a515a3961f2bfded8991ab0c642b69e91f224850c0a269bddaf7e793c86",
     "src/postgres/batch.rs": "99fb102541fd31caaa331ca64f7a669d2070ee4b0b2ee60c2e989030002c8115",
     "src/postgres/certificate.rs": "672bbdceded2497fa44c63f52892ceb219537de94453ceedac55da3fad2d086b",
-    "src/postgres/commit.rs": "7559a66066c0ef3addf7c0be9c2a27647d0bac2804b001196ac4972337903355",
+    "src/postgres/commit.rs": "fc9af08df21b895e2d263253ddfabc160dbeaf3fe6c99e3f49b4b6f8d2ceded4",
     "src/postgres/create.rs": "1e31c3b63dc15034ff5336dbb98de2ba11567b4c9ec33a22f85a9d41fee7449c",
     "src/postgres/cutover.rs": "ec9223ba7ec6914b1ca0fd1c735a66f45d868e2c167c6c3afda7b2c648f82d30",
     "src/postgres/records.rs": "d53dbfa87ca112063ce51248403c41ba9b76bbdbdebd9e6f48ea8d5b51ddd4e2",

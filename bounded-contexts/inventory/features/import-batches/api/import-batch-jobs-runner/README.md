@@ -53,7 +53,7 @@ says. A repeated row finds its receipt.
   A unit fails on its 100th attempt, or when ten workers in a row lost it. One that
   waits for a repricing never fails. A job that has no units yet is tried ten times.
 - While a unit waits, the rest of its job waits with it, and other jobs go on. The
-  waiting job spends no attempt on that.
+  waiting job spends no attempt on that, and a commit none on being given its units.
 - A draft listing that cannot be handed over does not stop the pass.
 - An open job whose units have all ended is ended: completed if every row is there,
   and failed otherwise. A Live export that is completed so is compared with the stock a

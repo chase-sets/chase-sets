@@ -72,6 +72,10 @@ const INPUT_ROWS: &str = "SELECT entry.value FROM inventory_import_commit_inputs
      CROSS JOIN LATERAL jsonb_array_elements(input.accepted_rows) WITH ORDINALITY AS entry(value, position)
      WHERE input.input_id = $1
      ORDER BY entry.position";
+/// Gives a job back the attempt of a look that only gave it its units, before it is
+/// queued again (`handOffClaim`).
+const REFUND: &str = "UPDATE inventory_import_batch_jobs
+     SET attempt_count = GREATEST(attempt_count - 1, 0) WHERE job_id = $1";
 /// The units of a commit's rows, as the incumbent enqueues them.
 const FILL: &str = "INSERT INTO inventory_import_batch_work_units
        (job_id, unit_id, unit_kind, state, payload, created_at, updated_at)
@@ -251,6 +255,7 @@ pub(super) async fn cut(claim: &mut Claim<'_, '_>) -> Result<Ended, Halt> {
             let parent = proven(held, &job, &input, None).await?;
             return held.conclude(&parent).await;
         }
+        execute(held, REFUND, &[&job.id]).await?;
         held.requeue().await
     };
     claim.on(work).await
