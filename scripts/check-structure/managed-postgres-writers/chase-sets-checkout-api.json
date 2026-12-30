@@ -2,11 +2,7 @@
   "dir": "bounded-contexts/checkout/features/sessions/api/checkout-api",
   "holds": "The native Checkout routes read and change Buy Carts, and read Sell Lists, payout readiness, ship-from addresses, Offer matches, payment summaries, saved methods and command attempts.",
   "manifest": "0bfcb36989280b331244ddcc0f1f3fb12e2c2408f139e5cda9256d113ab85a4d",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/attempts.rs": "271bb0c6732df5d6771e4f8b7ee7bb96ff2c0e21603dbcf152f3515aa074fe9b",
     "src/cart.rs": "5de260be8aa695b50b06bc861441ca91522183dafbe3a13bf79af222b7fcbceb",
