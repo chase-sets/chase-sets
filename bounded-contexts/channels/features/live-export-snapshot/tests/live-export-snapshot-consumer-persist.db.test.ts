@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createConnectorInboundReader } from "../../connector-feed/read-model/inbound";
 import { liveExportSnapshotId } from "../api/runtime";
@@ -14,6 +14,7 @@ import {
   liveExportDatabase,
   liveExportRuntime,
   liveSnapshots,
+  seedConnection,
   snapshotEffects,
 } from "./test-support";
 
@@ -202,6 +203,57 @@ describeDb("live-export-snapshot-consumer-persist", () => {
     await consumer.consumeDueConnections();
     expect(noteListed).toHaveBeenCalledTimes(2);
     expect(BigInt(noteListed.mock.calls[1]![0].exportSequence)).toBeGreaterThan(BigInt(input.exportSequence) + 1n);
+  });
+
+  describe("twenty connections whose exports keep failing", () => {
+    const failing = Array.from({ length: 20 }, (_, n) => `connection-${String(n).padStart(2, "0")}`);
+    const healthy = "healthy-connection";
+    beforeEach(async () => {
+      for (const [n, connection] of [...failing, healthy].entries()) {
+        await seedConnection(h.db, connection);
+        await h.db.query(
+          `INSERT INTO channel_connector_pairings
+            (pairing_id,connection_id,account_id,user_id,state,revision,code_expires_at,grant_id,created_at,sku_reads_granted)
+          VALUES ($1,$2,'synthetic-account','synthetic-user','paired',1,now(),$3,now(),true)`,
+          [`pairing-${n}`, connection, `grant-${n}`],
+        );
+        await admitExport(h.db, `export.v1:${n}`, liveExport("2026-12-22T05:00:00.000Z"), connection);
+      }
+      // Its newest export came in last.
+      await admitExport(h.db, "export.v1:newest", liveExport("2026-12-22T11:00:00.000Z"), healthy);
+    });
+
+    it("do not keep another seller's export from Inventory's check", async () => {
+      const checked: string[] = [];
+      const consumer = liveExportRuntime(h.db, {
+        shadowImport: async (input) => {
+          if (input.connectionId !== healthy) throw new Error("synthetic-check-failed");
+          checked.push(input.connectionId);
+        },
+      });
+      // It was checked before, and has a new export since.
+      await consumer.consumeConnection(healthy);
+      await admitExport(h.db, "export.v1:after", liveExport("2026-12-22T17:00:00.000Z"), healthy);
+      await expect(consumer.consumeDueConnections()).rejects.toThrow("synthetic-check-failed");
+      await expect(consumer.consumeDueConnections()).rejects.toThrow("synthetic-check-failed");
+      expect(checked).toEqual([healthy, healthy]);
+      // The failed ones are still due.
+      expect((await consumerProgress(h.db, failing[0]!))?.cursor).toBeNull();
+    });
+
+    it("do not keep another seller's SKUs from being linked", async () => {
+      const linked: string[] = [];
+      const consumer = liveExportRuntime(h.db, {
+        noteListed: async (input) => {
+          if (input.connectionId !== healthy) throw new Error("synthetic-link-failed");
+          linked.push(input.connectionId);
+          return { opened: 1 };
+        },
+      });
+      await expect(consumer.consumeDueConnections()).rejects.toThrow("synthetic-link-failed");
+      await expect(consumer.consumeDueConnections()).rejects.toThrow("synthetic-link-failed");
+      expect(linked).toEqual([healthy]);
+    });
   });
 
   it("links nothing for a paused connection or a closed pairing", async () => {

@@ -419,8 +419,11 @@ export function createConnectorFeedRuntime(
   async function publishEvidenceWithdrawals(limit = 100): Promise<number> {
     return withPgTransaction(deps.db, (db) =>
       publishSellerMarketEvidenceWithdrawals(db, limit, now(), async (payload) => {
+        const streamId = `channels.seller-market-evidence-withdrawn-${payload.subject}`;
+        // A subject is withdrawn once. Queued again, it only leaves the queue, and the others still get their turn.
+        if ((await deps.eventStore.readStreamInTransaction(db, { streamId, limit: 1 })).length) return;
         await deps.eventStore.appendToStreamInTransaction(db, {
-          streamId: `channels.seller-market-evidence-withdrawn-${payload.subject}`,
+          streamId,
           expectedVersion: "no_stream",
           events: [{ eventType: "channels.seller-market-evidence.withdrawn", payload }],
           context: sellerMarketEvidenceEventContext,

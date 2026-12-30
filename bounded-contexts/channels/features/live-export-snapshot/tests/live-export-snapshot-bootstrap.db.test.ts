@@ -21,6 +21,7 @@ const upgradeId = "20261010_channels_live_export_snapshot";
 const consumerId = "20261010_channels_live_export_consumer";
 const linksNotedId = "20261222_channels_live_export_links_noted";
 const listingsLinkedId = "20261230_channels_live_export_listings_linked";
+const linksTriedId = "20261231_channels_live_export_links_tried";
 const oldSources = (sql: string) =>
   sql.replaceAll("'operator-declared', 'ingest', 'connector-captured'", "'operator-declared', 'ingest'");
 
@@ -49,7 +50,7 @@ describeDb("live-export-snapshot-bootstrap", () => {
       schemaSql: oldSources(channelsModule.schemaSql.replace(liveExportSnapshotSchemaSql, "")),
       schemaMigrations: channelsModule
         .schemaMigrations!.filter(
-          (m) => ![upgradeId, consumerId, linksNotedId, listingsLinkedId].includes(m.migrationId),
+          (m) => ![upgradeId, consumerId, linksNotedId, listingsLinkedId, linksTriedId].includes(m.migrationId),
         )
         .map((m) => ({ ...m, statements: m.statements.map(oldSources) })),
     };
@@ -128,9 +129,9 @@ describeDb("live-export-snapshot-bootstrap", () => {
     );
     expect(
       ledger.rows.filter((row) =>
-        [upgradeId, consumerId, linksNotedId, listingsLinkedId].includes(String(row.migration_id)),
+        [upgradeId, consumerId, linksNotedId, listingsLinkedId, linksTriedId].includes(String(row.migration_id)),
       ),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
   });
 });
 
