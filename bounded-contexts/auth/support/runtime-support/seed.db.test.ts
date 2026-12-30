@@ -425,9 +425,9 @@ describeDb("auth seed reconciliation", () => {
       status: "expired",
     });
     for (const fixture of [identitySeedIds.demo, identitySeedIds.support]) {
-      const forbidden = await collectorApp.request(`/sessions/${fixture.sessionId}`);
-      expect(forbidden.status).toBe(403);
-      expect(await forbidden.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+      const other = await collectorApp.request(`/sessions/${fixture.sessionId}`);
+      expect(other.status).toBe(404);
+      expect(await other.json()).toMatchObject({ error: { code: "not_found" } });
     }
     const missing = await collectorApp.request("/sessions/ses_synthetic_nonexistent");
     expect(missing.status).toBe(404);

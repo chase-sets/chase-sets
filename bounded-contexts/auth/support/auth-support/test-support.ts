@@ -12,6 +12,7 @@ export function createAuthSessionEpochsFake(db: AuthServices["db"]): AuthSession
     },
     enrollOnClient: async () => undefined,
     settleClosure: async () => undefined,
+    closeEndedSession: async () => true,
   };
 }
 

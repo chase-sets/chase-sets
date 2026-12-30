@@ -49,7 +49,10 @@ const agents = [
 function createServices() {
   return {
     commandHandler: vi.fn(async (_input: unknown) => ({ version: 2, state: { status: "active" } })),
-    getSession: vi.fn(async (id: string) => ({ session_id: id, user_id: id.replace("ses_", "usr_") })),
+    getSession: vi.fn(async (id: string) =>
+      id === "ses_unknown" ? null : { session_id: id, user_id: id.replace("ses_", "usr_") },
+    ),
+    isActiveMember: vi.fn(async (_userId: string, _accountId: string) => true),
     listSessions: vi.fn(async (_query: unknown) => ({ items: [], total: 0 })),
   };
 }
@@ -94,7 +97,10 @@ describe("whose sessions a route reaches", () => {
     });
 
     it.each(agents)("keeps %s to its own person's", async (_who, agent) => {
-      expect((await send(agent, method, pattern.replace(":id", "ses_other"), body)).status).toBe(403);
+      const other = await send(agent, method, pattern.replace(":id", "ses_other"), body);
+      const unknown = await send(agent, method, pattern.replace(":id", "ses_unknown"), body);
+      expect(other.status).toBe(404);
+      expect([other.status, await other.text()]).toEqual([unknown.status, await unknown.text()]);
       expect(services.commandHandler).not.toHaveBeenCalled();
       expect((await send(agent, method, pattern.replace(":id", "ses_own"), body)).status).toBe(200);
     });
@@ -135,12 +141,20 @@ describe("whose sessions a tool reaches", () => {
     });
 
     it.each(agents)("keeps %s to its own person's", async (_who, agent) => {
-      await expect(call(agent, tool, { ...args, sessionId: "ses_other" })).rejects.toThrow(
-        "The authenticated actor cannot manage this session.",
-      );
+      for (const sessionId of ["ses_other", "ses_unknown"])
+        await expect(call(agent, tool, { ...args, sessionId })).rejects.toThrow("Session not found.");
       expect(services.commandHandler).not.toHaveBeenCalled();
       await expect(call(agent, tool, { ...args, sessionId: "ses_own" })).resolves.toBeDefined();
     });
+  });
+
+  it("switches only to an account the person still belongs to", async () => {
+    services.isActiveMember.mockResolvedValue(false);
+    await expect(
+      call(signedInAdmin, "auth.switch-session-account", { sessionId: "ses_own", accountId: "acc_own" }),
+    ).rejects.toThrow("Session cannot switch to an unavailable account.");
+    expect(services.isActiveMember).toHaveBeenCalledWith("usr_own", "acc_own");
+    expect(services.commandHandler).not.toHaveBeenCalled();
   });
 
   it.each(operators)("auth.list-sessions searches everyone's for %s", async (_who, operator) => {

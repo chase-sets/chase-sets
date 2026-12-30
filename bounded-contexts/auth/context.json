@@ -27,6 +27,15 @@
         "kind": "dispatch"
       },
       "lockScope": "job:auth.agent-grant-revocation-recovery"
+    },
+    {
+      "id": "auth.session-closure-recovery",
+      "schedule": { "kind": "interval", "intervalMs": 60000 },
+      "runnerExport": "createAuthSessionClosureRecoveryRunners",
+      "group": "scheduled",
+      "order": 130,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:auth.session-closure-recovery"
     }
   ],
   "contextName": "auth",
