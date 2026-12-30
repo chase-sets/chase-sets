@@ -1,8 +1,7 @@
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createAuthSessionEpochs, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
-import { sessionExpiry } from "../../features/sessions/api/session-authority";
+import { isSessionLive, sessionExpiry } from "../../features/sessions/api/session-authority";
 import { toSessionStreamId, type AuthMethod } from "../../features/sessions/domain/auth-flow";
-import { toUserSessionAuthorityStreamId } from "../../features/sessions/domain/session-generation";
 import type { AdminSocialDestination } from "../social-login-support/admin-destination";
 import type { RegistrationConsentSubmission } from "../api-support/support";
 
@@ -242,9 +241,7 @@ export class SessionEndedError extends Error {
 
 /**
  * Lets a Session change how its User signs in, in the transaction that makes
- * the change, and only while the Session is signed in. The Session's stream
- * decides that together with its Session Token and its User's Session
- * Generation; the projection of Sessions can lag.
+ * the change, and only while the Session is signed in (`isSessionLive`).
  *
  * It holds the stream's head and then the User's credential lock to the end of
  * the transaction, in that order. A Session that ends takes the head and never
@@ -252,27 +249,11 @@ export class SessionEndedError extends Error {
  * for a head, so neither can wait for this transaction while it waits for them.
  */
 export async function requireLiveSession(db: PgQueryable, params: Readonly<{ userId: string; sessionId: string }>) {
-  const streamId = toSessionStreamId(params.sessionId);
-  await db.query("SELECT 1 FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [streamId]);
+  await db.query("SELECT 1 FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [
+    toSessionStreamId(params.sessionId),
+  ]);
   await lockSignInCredentials(db, params.userId);
-  // The clock is read after both waits: another change may have ended this Session during them.
-  const live = await db.query(
-    `SELECT 1
-     FROM identity_session_tokens AS tokens
-     JOIN event_store_events AS started ON started.stream_id = $1 AND started.stream_version = 1
-     WHERE tokens.session_id = $2
-       AND tokens.expires_at > clock_timestamp()
-       AND started.payload->>'userId' = $3
-       AND NOT EXISTS (
-         SELECT 1 FROM event_store_events AS ended
-         WHERE ended.stream_id = $1 AND ended.event_type IN ('auth.session.revoked', 'auth.session.expired')
-       )
-       AND COALESCE((started.payload->>'sessionGeneration')::bigint, 0) = COALESCE(
-         (SELECT max((advanced.payload->>'sessionGeneration')::bigint)
-          FROM event_store_events AS advanced WHERE advanced.stream_id = $4), 0)`,
-    [streamId, params.sessionId, params.userId, toUserSessionAuthorityStreamId(params.userId)],
-  );
-  if (live.rows.length === 0) throw new SessionEndedError();
+  if (!(await isSessionLive(db, params))) throw new SessionEndedError();
 }
 
 /** Stores a password or passkey, unless what the request rests on has ended. */
