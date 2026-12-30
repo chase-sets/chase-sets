@@ -163,12 +163,13 @@ fn again(request: &Request) -> Request {
     again
 }
 
-/// Sends a request on in its turn, which lasts until its answer has been taken. The TypeScript API makes
-/// an answer whose caller has left as well, so that one keeps its turn until it is there.
+/// Waits for the answer to a request that was sent on in its turn. The turn lasts until the answer has
+/// been taken, for which its caller has `to_take`. The TypeScript API makes an answer whose caller has left
+/// as well, so that one keeps its turn until it has begun, or `to_begin` is over.
 async fn in_turn(
-    (turn, kept): (Arc<OwnedSemaphorePermit>, Option<Arc<Kept>>),
-    relay: Relay,
-    request: Request,
+    turn: Arc<OwnedSemaphorePermit>,
+    forward: impl Future<Output = Response> + Send + 'static,
+    [to_begin, to_take]: [Duration; 2],
 ) -> Response {
     struct InTurn {
         body: Body,
@@ -195,12 +196,10 @@ async fn in_turn(
         }
     }
     let answering = tokio::spawn(async move {
-        let answer = tokio::time::timeout(IN_TURN_TIMEOUT, relay.forward(request)).await;
-        // The room of a body, which has been sent now.
-        drop(kept);
+        let answer = tokio::time::timeout(to_begin, forward).await;
         let (until_ended, ended) = oneshot::channel();
         tokio::spawn(async move {
-            let _ = tokio::time::timeout(TURN_LIMIT, ended).await;
+            let _ = tokio::time::timeout(to_take, ended).await;
             drop(turn);
         });
         let answer = answer.unwrap_or_else(|_| unavailable());
@@ -295,7 +294,15 @@ where
                     *again.body_mut() = body.into();
                 }
                 Ok(match turn {
-                    Some(turn) => in_turn((turn, kept), relay, again).await,
+                    Some(turn) => {
+                        let forward = async move {
+                            let answer = relay.forward(again).await;
+                            // The room of a body, which has been sent now.
+                            drop(kept);
+                            answer
+                        };
+                        in_turn(turn, forward, [IN_TURN_TIMEOUT, TURN_LIMIT]).await
+                    }
                     None => relay.forward(again).await,
                 })
             });
@@ -335,6 +342,47 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_turn_lasts_as_long_as_its_answer_is_made_and_then_only_so_long() {
+        const TO_BEGIN: Duration = Duration::from_millis(600);
+        const TO_TAKE: Duration = Duration::from_millis(50);
+        let turns = Arc::new(tokio::sync::Semaphore::new(1));
+        let turn = || Arc::new(turns.clone().try_acquire_owned().unwrap());
+        let ends = async || {
+            let next = turns.clone().acquire_owned();
+            drop(tokio::time::timeout(TO_BEGIN * 5, next).await.unwrap());
+        };
+
+        // Its caller has left, and it takes longer than one has to take an answer.
+        let (made, is_made) = oneshot::channel::<()>();
+        let forward = async move {
+            let _ = is_made.await;
+            Response::new(Body::empty())
+        };
+        let caller = tokio::spawn(in_turn(turn(), forward, [TO_BEGIN, TO_TAKE]));
+        tokio::time::sleep(TO_TAKE).await;
+        caller.abort();
+        tokio::time::sleep(TO_TAKE * 3).await;
+        assert_eq!(turns.available_permits(), 0);
+        made.send(()).unwrap();
+        ends().await;
+
+        // One that never begins.
+        let from = tokio::time::Instant::now();
+        let answer = in_turn(turn(), std::future::pending(), [TO_BEGIN, TO_TAKE]).await;
+        assert_eq!(answer.status(), StatusCode::BAD_GATEWAY);
+        assert!(from.elapsed() >= TO_BEGIN);
+        drop(answer);
+        ends().await;
+
+        // One that is not taken.
+        let forward = async { Response::new(Body::from("made")) };
+        let answer = in_turn(turn(), forward, [TO_BEGIN, TO_TAKE]).await;
+        assert_eq!(turns.available_permits(), 0);
+        ends().await;
+        drop(answer);
     }
 
     #[test]
