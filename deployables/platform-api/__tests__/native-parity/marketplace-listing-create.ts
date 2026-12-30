@@ -70,7 +70,7 @@ async function begin(bench: Bench, evidence: unknown = null) {
         catalog_item_id: card(n),
         title: ` Card ${n} `,
         subtitle: n === cards.whole ? "Base Set " : null,
-        language_code: n === cards.whole ? "de" : null,
+        language_code: n === cards.whole ? "de" : "en",
         status: "active",
         product_measure_snapshots: JSON.stringify(n === cards.unmeasured ? [] : [measureOf(n)]),
       });
@@ -206,7 +206,6 @@ export async function createRefusals(bench: Bench) {
           ...["", "1", "lst_1", 7, null, [one], one.toUpperCase()].map((inventoryItemId) =>
             of(one, { inventoryItemId }),
           ),
-          ...["inv_a b", `inv_${"x".repeat(1_100)}`, "inv_\u{1f409}"].map((other) => of(other)),
           ...[" ", "inv_1", 7, false, "lst_a b", ["lst_1"]].map((listingIdOverride) => of(one, { listingIdOverride })),
         ],
       ],
@@ -225,6 +224,8 @@ export async function createRefusals(bench: Bench) {
   await align(bench);
   const many = post(bench, of(one, { quantityCap: 2_147_483_648 }));
   await compare.alone("more than a page can hold", "native", many, "front", 400);
+  for (const other of ["inv_a b", `inv_${"x".repeat(1_100)}`, "inv_\u{1f409}"])
+    await compare.alone(`an item named ${other.slice(0, 9)}`, "native", post(bench, of(other)), "front", 400);
   await bench.sync();
   await compare.same("the seller's listings are as they were", 200, at(all, seller));
 }
