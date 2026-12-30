@@ -152,6 +152,7 @@ jobs! {
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
     "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.channel-label-purchase-reconciliation" => postage::run_label_purchases, LabelPurchases, FURTHER;
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
@@ -236,6 +237,7 @@ pub const POSTAL: &[&str] = &[
     "fulfillment.return-label-purchase-reconciliation",
     "fulfillment.support-return-labels",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.channel-label-purchase-reconciliation",
     "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";

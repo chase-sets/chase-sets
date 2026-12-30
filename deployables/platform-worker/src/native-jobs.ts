@@ -429,6 +429,14 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: finishes the purchases of channel order labels and return labels that no request finished, and
+  // charges the seller's wallet for a label the carrier sold. It buys none.
+  "fulfillment.channel-label-purchase-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
   // Fulfillment: finishes the label purchases and voids of shipments that their request left unfinished.
   // It buys labels.
   "fulfillment.postage-operation-reconciliation": Object.freeze({
