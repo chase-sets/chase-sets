@@ -22,6 +22,7 @@ import {
 } from "./features/notification-center/integrations/source-events/notification-projector";
 import { buildNotificationsCustomerFeedbackProjectionHandlers } from "./features/notification-center/integrations/source-events/customer-feedback-notifications";
 import { buildNotificationsSupportDisputeProjectionHandlers } from "./features/notification-center/integrations/source-events/support-dispute-notifications";
+import { buildNotificationsPaymentDisputeProjectionHandlers } from "./features/notification-center/integrations/source-events/payment-dispute-notifications";
 import { buildNotificationsPricingRepricingProjectionHandlers } from "./features/notification-center/integrations/source-events/pricing-repricing-notifications";
 
 const contextModule = defineBoundedContextModule<NotificationsServices, PgTransactionalPool, NotificationsHostPorts>({
@@ -69,6 +70,8 @@ const contextModule = defineBoundedContextModule<NotificationsServices, PgTransa
             services.supportCaseDirectory,
             subscription.projectionName,
           ),
+        "payments.notifications-payment-dispute-outbox-projection": (subscription) =>
+          buildNotificationsPaymentDisputeProjectionHandlers(services.notificationOutbox, subscription.projectionName),
         [`pricing.${NOTIFICATIONS_SOURCE_FACTS_OUTBOX_PROJECTION}`]: (subscription) =>
           buildNotificationsPricingRepricingProjectionHandlers(
             services.notificationOutbox,

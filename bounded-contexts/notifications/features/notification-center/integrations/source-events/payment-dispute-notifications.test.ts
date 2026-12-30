@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+import type { TransportEvent } from "@chase-sets/event-core/transport";
+import type { EnqueueNotificationInput } from "@chase-sets/outbound-messaging";
+import { createNotificationDeliveryId } from "@chase-sets/outbound-messaging";
+import { buildNotificationsPaymentDisputeProjectionHandlers } from "./payment-dispute-notifications";
+
+const first = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const second = "ord_01ARZ3NDEKTSV4RRFFQ69G5FAW";
+
+function report(id: string, dispute: object, sellerPayouts: unknown = payouts): TransportEvent {
+  return {
+    id,
+    type: "payments.payment-disputed",
+    tenantId: "tnt_1",
+    streamId: "payments.payment-pay_1",
+    streamVersion: 3,
+    globalPosition: "10" as never,
+    trace: { traceId: "trace_1" },
+    audit: { performedByUserId: "usr_1", forAccountId: "acc_1" },
+    timing: { occurredAt: "2026-12-30T00:00:00.000Z", recordedAt: "2026-12-30T00:00:00.000Z" },
+    metadata: {},
+    data: { paymentId: "pay_1", providerDisputeId: "du_1", ...dispute, sellerPayouts },
+  } as unknown as TransportEvent;
+}
+
+const payouts = [
+  { orderId: first, sellerAccountId: "acc_seller_1" },
+  { orderId: second, sellerAccountId: "acc_seller_2" },
+];
+
+async function sent(...events: readonly TransportEvent[]) {
+  const enqueueNotification = vi.fn(async (input: EnqueueNotificationInput) => ({
+    deliveryId: createNotificationDeliveryId(input.message.idempotencyKey, "web"),
+  }));
+  const handlers = buildNotificationsPaymentDisputeProjectionHandlers({ enqueueNotification } as never);
+  for (const event of events) await handlers["payments.payment-disputed"]!(event);
+  return enqueueNotification.mock.calls.map(([input]) => input.message);
+}
+
+describe("payment dispute notifications", () => {
+  it.each([
+    [{ disputeLifecycleState: "created" }, "opened", "The buyer's bank disputed the payment"],
+    [{ disputeLifecycleState: "updated" }, "opened", "don't ship it"],
+    [{ disputeLifecycleState: "won" }, "won", "The money is back in your balance."],
+    [{ disputeLifecycleState: "lost" }, "lost", "don't ship it"],
+    [{ disputeMessage: "warning_closed" }, "won", "The money is back in your balance."],
+    [{ disputeMessage: "needs_response" }, "opened", "We'll tell you when it has ended."],
+  ] as const)("tells the seller of every order about %j", async (dispute, notice, words) => {
+    const messages = await sent(report("evt_1", dispute));
+    expect(messages).toMatchObject([
+      {
+        messageType: `payments.payment-dispute.${notice}`,
+        recipientAccountId: "acc_seller_1",
+        actionHref: `/account/sales/${first}`,
+        idempotencyKey: `notifications:payments:dispute_${notice}:du_1:${first}`,
+        channels: [{ channel: "web", recipient: { accountId: "acc_seller_1" } }],
+      },
+      { recipientAccountId: "acc_seller_2", idempotencyKey: `notifications:payments:dispute_${notice}:du_1:${second}` },
+    ]);
+    expect(messages[0]!.body).toContain(words);
+  });
+
+  it("gives later reports of an open dispute the first one's key, so the seller hears of it once", async () => {
+    const [created, updated] = await sent(
+      report("evt_1", { disputeLifecycleState: "created" }, payouts.slice(0, 1)),
+      report("evt_2", { disputeLifecycleState: "updated" }, payouts.slice(0, 1)),
+    );
+    expect(updated!.idempotencyKey).toBe(created!.idempotencyKey);
+  });
+
+  it.each([undefined, null, []])("has nobody to tell when the payment names no seller (%j)", async (sellerPayouts) => {
+    expect(await sent(report("evt_1", { disputeLifecycleState: "created" }, sellerPayouts ?? null))).toEqual([]);
+  });
+});

@@ -178,6 +178,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `marketplace:marketplace.offer-payment-authorization-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `marketplace:marketplace.offer-payment-authorization-reconcile` | Marketplace | **marketplace** | push-enabled | 1/1 |
 | `marketplace:platform-policy-document-projection` | Marketplace | **marketplace** | push-enabled | 1/1 |
+| `notifications:notifications-payment-dispute-outbox-projection` | Notifications | **payments** | push-enabled | 1/1 |
 | `notifications:notifications-source-facts-outbox-projection` | Notifications | customer-feedback, fulfillment, **inventory**, **marketplace**, **ordering**, **platform-operations**, **settlement** | push-eligible | 5/7 |
 | `ordering:ordering-account-projection` | Ordering | **identity** | push-enabled | 1/1 |
 | `ordering:ordering-fulfillment-cancellation-inputs` | Ordering | fulfillment | push-eligible | 0/1 |
@@ -188,6 +189,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `ordering:ordering-marketplace-supply-input-projection` | Ordering | **catalog**, **marketplace** | push-enabled | 2/2 |
 | `ordering:ordering-order-review-opportunity-projection` | Ordering | fulfillment, **marketplace**, **ordering**, **platform-operations** | push-eligible | 3/4 |
 | `ordering:ordering-order-money-timeline-projection` | Ordering | **payments**, **platform-operations**, **settlement** | push-enabled | 3/3 |
+| `ordering:ordering-order-payment-dispute-projection` | Ordering | **payments** | push-enabled | 1/1 |
 | `ordering:ordering-order-projection` | Ordering | **ordering** | push-enabled | 1/1 |
 | `ordering:ordering-payment-capture` | Ordering | **payments** | push-enabled | 1/1 |
 | `ordering:ordering-postage-policy-projection` | Ordering | **ordering** | push-enabled | 1/1 |

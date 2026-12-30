@@ -354,6 +354,27 @@
       "order": 76
     },
     {
+      "subscriptionName": "ordering.order-payment-dispute-projection",
+      "handlerKind": "projection",
+      "projectionName": "ordering-order-payment-dispute-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-order-payment-dispute-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "order": 77
+    },
+    {
       "subscriptionName": "ordering.ordering-order-projection",
       "handlerKind": "projection",
       "projectionName": "ordering-order-projection",
@@ -950,6 +971,26 @@
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
       "order": 76
+    },
+    {
+      "subscriptionName": "ordering.order-payment-dispute-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "ordering-order-payment-dispute-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>"
+      },
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 77
     },
     {
       "subscriptionName": "ordering.order-review-opportunity-projection",

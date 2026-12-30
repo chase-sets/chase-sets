@@ -44,6 +44,7 @@ import {
 import { buildOrderingReputationProjectionHandlers } from "./features/orders/integrations/reputation/reputation-projection";
 import { buildOrderingSupportCancellationReactionHandlers } from "./features/orders/integrations/support-cancellation/support-cancellation-reaction";
 import { buildOrderingMoneyTimelineProjectionHandlers } from "./features/orders/integrations/money-timeline/money-timeline-projection";
+import { buildOrderingPaymentDisputeProjectionHandlers } from "./features/orders/integrations/payment-disputes/payment-dispute-projection";
 import {
   hasAcceptedOfferSupplyInputs,
   listAcceptedOfferBatchInputs,
@@ -266,6 +267,8 @@ const baseModule = defineBoundedContextModule<OrderingServices, PgTransactionalP
           "payments.ordering-order-money-timeline-projection": () => moneyTimelineHandlers,
           "platform-operations.ordering-order-money-timeline-projection": () => moneyTimelineHandlers,
           "settlement.ordering-order-money-timeline-projection": () => moneyTimelineHandlers,
+          "payments.ordering-order-payment-dispute-projection": () =>
+            buildOrderingPaymentDisputeProjectionHandlers(services.db),
         },
       }),
       ...buildEventReactionsFromManifest({

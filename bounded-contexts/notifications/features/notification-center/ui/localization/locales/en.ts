@@ -60,6 +60,15 @@ export const notificationCenterEnglishTranslations = {
   "notifications.intents.payoutReadinessRegression.body":
     "Payouts are blocked until you resolve {reason}. Deadline: {deadline}.",
   "notifications.intents.payoutReadinessRegression.noDeadline": "no deadline provided",
+  "notifications.intents.paymentDispute.opened.title": "Payment dispute on order {orderReference}",
+  "notifications.intents.paymentDispute.opened.body":
+    "The buyer's bank disputed the payment, so the money is out of your balance for now. If you haven't shipped the order, don't ship it until the dispute has ended. We'll tell you when it has ended.",
+  "notifications.intents.paymentDispute.won.title": "Payment dispute on order {orderReference} ended in your favor",
+  "notifications.intents.paymentDispute.won.body":
+    "The money is back in your balance. Open the order to see what to do next.",
+  "notifications.intents.paymentDispute.lost.title": "Payment dispute on order {orderReference} was lost",
+  "notifications.intents.paymentDispute.lost.body":
+    "The bank returned the money to the buyer, so it stays out of your balance. If you haven't shipped the order, don't ship it.",
   "notifications.intents.saleRecorded.body": "{quantity} units across {lineCount} lines were recorded as sold.",
   "notifications.intents.saleRecorded.title": "Sale recorded for order {orderReference}",
   "notifications.intents.sellerAvailabilityRestored.title": "Your listings are live again",

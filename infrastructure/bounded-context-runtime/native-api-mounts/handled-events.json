@@ -1975,6 +1975,11 @@
     }
   },
   "notifications": {
+    "notifications-payment-dispute-outbox-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
+      "streamPrefixes": null
+    },
     "notifications-source-facts-outbox-projection:customer-feedback:v1": {
       "projectionRevision": 1,
       "eventTypes": [
@@ -2132,6 +2137,11 @@
     "ordering-order-money-timeline-projection:settlement:v1": {
       "projectionRevision": 1,
       "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "streamPrefixes": null
+    },
+    "ordering-order-payment-dispute-projection:payments:v1": {
+      "projectionRevision": 1,
+      "eventTypes": ["payments.payment-disputed"],
       "streamPrefixes": null
     },
     "ordering-order-projection:ordering:v1": {

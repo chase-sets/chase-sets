@@ -25,6 +25,7 @@ If an item uses a `condition` dimension, that condition is represented inside th
 - State-by-state tax nexus threshold tracking and collection-provider dependency posture (`features/tax-nexus`)
 - Tax readiness language for production marketplace promotion
 - Customer-facing purchase and sale money timelines projected from Payments refund, Support case, and Settlement reconciliation facts
+- Whether the bank disputes an order's payment, and how that ended, on every order read. An open dispute never locks the order
 
 ## Does Not Own
 
@@ -55,7 +56,7 @@ Buyer and seller self-service cancellation are documented in [Self-Service Purch
 - Marketplace for active product supply and accepted offer decisions, and Checkout for Sell List sales that ended with part of an acceptance batch
 - Catalog for which printing a single card is. An order line keeps it as it was when the order was placed, and says nothing when Ordering had not heard it yet
 - Inventory reservation outcome events for post-commitment hold execution and release
-- Payments for refund progress and actual per-order refunded amounts
+- Payments for refund progress, actual per-order refunded amounts and payment disputes
 - Platform Operations for support case resolution context
 - Settlement for reconciled proceeds-hold release facts
 

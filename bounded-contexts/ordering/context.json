@@ -219,6 +219,15 @@
       "eventTypes": ["settlement.protection-coverage.settled.v1"],
       "order": 76,
       "projectionHandlerSetNames": ["ordering-order-money-timeline-projection"]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "ordering-order-payment-dispute-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["payments.payment-disputed"],
+      "order": 77,
+      "projectionHandlerSetNames": ["ordering-order-payment-dispute-projection"]
     }
   ],
   "eventReactions": [
@@ -387,6 +396,13 @@
         "ordering_order_support_money_pages",
         "ordering_order_hold_reconciliations"
       ],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "ordering-order-payment-dispute-projection",
+      "sourceContextNames": ["payments"],
+      "ownedTables": ["ordering_order_payment_disputes"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
