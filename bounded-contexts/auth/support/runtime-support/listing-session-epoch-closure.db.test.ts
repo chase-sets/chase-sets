@@ -17,6 +17,7 @@ import type { AppendToStreamInput, EventStoreContext } from "@chase-sets/event-c
 import { module as authModule } from "../../index";
 import * as epochModule from "../../features/sessions/api/owner-epochs";
 import { createAuthSessionEpochs, type AuthSessionEpochs } from "../../features/sessions/api/owner-epochs";
+import { createSessionClosureRecovery } from "../../features/sessions/api/closure-recovery";
 import { createAuthSessionAuthority } from "../../features/sessions/api/session-authority";
 import { upsertSessionToken } from "../auth-support/store";
 import { upsertSessionToken as seedToken } from "../seed-support/store";
@@ -54,6 +55,10 @@ const writers = [
   { name: "seed token", mutant: "REMOVE_SEED_TOKEN_ENROLLMENT" },
 ] as const;
 type Writer = (typeof writers)[number];
+const endings = writers.filter(({ name }) =>
+  ["revoke", "logout", "explicit expiry", "retained recovery append"].includes(name),
+);
+const changes = writers.filter((writer) => !endings.includes(writer));
 
 function commitTerminal(store: ReturnType<typeof createPostgresEventStore>, input: AppendToStreamInput) {
   return store.appendToStreams!([input]);
@@ -188,7 +193,7 @@ describeDb("Listing Session acknowledged epoch closure", () => {
     },
   );
 
-  it.each(writers)("$name: terminal-first installs only after consumer COMMIT", async (writer) => {
+  it.each(changes)("$name: terminal-first installs only after consumer COMMIT", async (writer) => {
     const f = await fixture();
     const before = await f.row();
     const client = await terminalPool.connect();
@@ -230,7 +235,7 @@ describeDb("Listing Session acknowledged epoch closure", () => {
     expect(await f.terminalStore.readStream({ streamId: f.terminal.streamId })).toHaveLength(1);
   });
 
-  it.each(writers)(
+  it.each(changes)(
     "$name: unavailable route retains CLOSING, no business effects, then recovery installs",
     async (writer) => {
       const f = await fixture();
@@ -245,6 +250,60 @@ describeDb("Listing Session acknowledged epoch closure", () => {
       await expect(commitTerminal(f.terminalStore, f.terminal)).rejects.toMatchObject({ code: "concurrency_conflict" });
     },
   );
+
+  it.each(endings)("$name: counts at once while the consumer cannot answer, and closes afterwards", async (writer) => {
+    const f = await fixture();
+    await f.write(writer, createAuthSessionEpochs(pool));
+
+    expect((await f.row()).history.map(({ eventType }) => eventType)).toEqual([
+      "auth.session.started",
+      writer.name === "explicit expiry" ? "auth.session.expired" : "auth.session.revoked",
+    ]);
+    expect((await f.authority.capture(input)).kind).toBe("denied");
+    const source = await f.epochs.source();
+    expect((await source.status(key)).status).toBe("BLOCKED");
+
+    const unreachable = createSessionClosureRecovery(pool, createAuthSessionEpochs(pool));
+    await expect(unreachable()).rejects.toThrow("session_closure_recovery_pending");
+    const recover = createSessionClosureRecovery(pool, f.epochs);
+    expect(await recover()).toBe(1);
+    expect(await source.status(key)).toMatchObject({ status: "OPEN", epoch: f.captured.grant.epoch + 1 });
+    await expect(commitTerminal(f.terminalStore, f.terminal)).rejects.toMatchObject({ code: "concurrency_conflict" });
+    expect(await recover()).toBe(0);
+  });
+
+  it.each(endings)("$name: counts before a commit the consumer has under way", async (writer) => {
+    const f = await fixture();
+    const client = await terminalPool.connect();
+    let writing: Promise<unknown> | undefined;
+    try {
+      await client.query("BEGIN");
+      await f.terminalStore.appendToStreamsInTransaction(client, [f.terminal]);
+      writing = f.write(writer);
+      for (let attempt = 0; attempt < 100 && (await f.row()).history.length < 2; attempt++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      expect((await f.row()).history).toHaveLength(2);
+      await client.query("COMMIT");
+      await writing;
+      expect(await (await f.epochs.source()).status(key)).toMatchObject({
+        status: "OPEN",
+        epoch: f.captured.grant.epoch + 1,
+      });
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+      if (writing) await writing;
+    }
+  });
+
+  it("leaves a closure alone while its Session goes on", async () => {
+    const f = await fixture();
+    await expect(f.write(changes[0], createAuthSessionEpochs(pool))).rejects.toMatchObject({
+      code: "concurrency_conflict",
+    });
+    expect(await createSessionClosureRecovery(pool, f.epochs)()).toBe(0);
+    expect((await (await f.epochs.source()).status(key)).status).toBe("BLOCKED");
+  });
 
   it("checks expiry at the terminal store clock under lock, without a timer or closing the grant", async () => {
     const f = await fixture();
@@ -451,7 +510,10 @@ describeDb("Listing Session acknowledged epoch closure", () => {
         status = await f.source.status(f.targetKey);
       }
       expect(status.status).toBe("PENDING");
-      expect(await f.services.eventStore.readStream({ streamId: f.targetStream })).toHaveLength(1);
+      // An expiry counts at once. A switch waits for the consumer.
+      expect(await f.services.eventStore.readStream({ streamId: f.targetStream })).toHaveLength(
+        writer.name === "expiry reconciliation" ? 2 : 1,
+      );
       await client.query("COMMIT");
       await writing;
       expect(await f.services.eventStore.readStream({ streamId: f.targetStream })).toHaveLength(2);
