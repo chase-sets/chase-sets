@@ -128,6 +128,7 @@ describe("Listing refusals a seller can put right", () => {
     ["a price that is not money", { priceAmount: "ten" }],
     ["a price of nothing", { priceAmount: "0" }],
     ["no quantity", { quantityCap: 0 }],
+    ["more units than can be kept", { quantityCap: 2_147_483_648 }],
     ["part of a card as a purchase limit", { purchaseLimits: { maxUnitsPerOrder: 1.5 } }],
     ["a page on another site", { sourcePath: "//elsewhere.example" }],
     ["no item", { catalogItemId: " " }],
@@ -153,6 +154,13 @@ describe("Listing refusals a seller can put right", () => {
     ["/account/listings/lst_1/price", "10.001"],
   ])("refuses at %s the price '%s'", async (path, priceAmount) => {
     expect(await post(path, { priceAmount, priceCurrencyCode: "USD" })).toEqual({ status: 400, body: refused });
+  });
+
+  it("refuses more open orders than can be kept", async () => {
+    expect(await post("/account/order-capacity", { maxOpenOrders: 2_147_483_648 })).toMatchObject({
+      status: 400,
+      body: { error: { code: "order_capacity_invalid" } },
+    });
   });
 
   it("refuses a price that its own sales fee would use up", async () => {

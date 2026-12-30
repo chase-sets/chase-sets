@@ -559,6 +559,24 @@ describe("marketplace listing no-op suppression", () => {
       ).toThrow("Quantity increases require current fee terms");
     });
 
+    it("offers at most the units a Listing's page can keep", () => {
+      const tooMany = "Listing quantity cap must be at most 2147483647.";
+      expect(() =>
+        decideMarketplaceListing(initialMarketplaceListingState, {
+          ...createListingCommand,
+          quantityCap: 2_147_483_648,
+        }),
+      ).toThrow(tooMany);
+      const raise = (quantityCap: number) =>
+        decideMarketplaceListing(createdListing(), {
+          type: "UpdateListingQuantityCap",
+          quantityCap,
+          addedUnitsFeeLock: feeLock({ unitCount: quantityCap - createdListing().quantityCap }),
+        });
+      expect(raise(2_147_483_647)[0]?.data).toMatchObject({ quantityCap: 2_147_483_647 });
+      expect(() => raise(2_147_483_648)).toThrow(tooMany);
+    });
+
     it("records following stock only when it starts or stops", () => {
       const limits = { maxUnitsPerOrder: 1, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
       const [created] = decideMarketplaceListing(initialMarketplaceListingState, {

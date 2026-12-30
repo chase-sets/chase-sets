@@ -61,6 +61,15 @@ function ensurePositiveInteger(value: number, message: string): number {
   return value;
 }
 
+/** The most units a Listing can offer: what the read models can store. */
+export const MAX_LISTING_QUANTITY = 2_147_483_647;
+
+function ensureListingQuantity(value: number): number {
+  ensurePositiveInteger(value, "Listing quantity cap must be a positive whole number.");
+  assert(value <= MAX_LISTING_QUANTITY, `Listing quantity cap must be at most ${MAX_LISTING_QUANTITY}.`);
+  return value;
+}
+
 function normalizeMoneyAmount(
   value: string,
   options: Readonly<{ fieldName?: string; allowZero?: boolean }> = {},
@@ -853,10 +862,7 @@ export function decideMarketplaceListing(
   switch (command.type) {
     case "CreateListing": {
       assert(state.listingId === null, "Listing has already been created.");
-      const quantityCap = ensurePositiveInteger(
-        command.quantityCap,
-        "Listing quantity cap must be a positive whole number.",
-      );
+      const quantityCap = ensureListingQuantity(command.quantityCap);
       const publicationScope = command.publicationScope ?? "native";
       assert(
         publicationScope === "native" || publicationScope === "channel-only",
@@ -1046,10 +1052,7 @@ export function decideMarketplaceListing(
     case "UpdateListingQuantityCap": {
       assert(state.listingId !== null, "Listing must be created first.");
       assert(state.status !== "withdrawn", "Withdrawn listings cannot be updated.");
-      const quantityCap = ensurePositiveInteger(
-        command.quantityCap,
-        "Listing quantity cap must be a positive whole number.",
-      );
+      const quantityCap = ensureListingQuantity(command.quantityCap);
       const purchaseLimits = normalizePurchaseLimits(command.purchaseLimits ?? state.purchaseLimits, quantityCap);
       const soldOut = isListingQuantitySold(state);
       // Every unit of a used-up quantity is sold, so all the units offered now are new ones.

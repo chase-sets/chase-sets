@@ -70,6 +70,7 @@ import {
   initialMarketplaceListingState,
   isListingInboundDark,
   isListingQuantitySold,
+  MAX_LISTING_QUANTITY,
   normalizeListingPriceCurrencyCode,
   type ListingQuantityUse,
   type SellListingQuantityCommand,
@@ -977,7 +978,7 @@ function normalizeSelectedOptions(value: unknown): readonly { dimensionId: strin
 
 function normalizePositiveInteger(value: unknown, message: string) {
   const numeric = Number(value);
-  assert(Number.isInteger(numeric) && numeric > 0, message);
+  assert(Number.isInteger(numeric) && numeric > 0 && numeric <= MAX_LISTING_QUANTITY, message);
   return numeric;
 }
 

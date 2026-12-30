@@ -581,7 +581,8 @@ function parseAvailableAgainAt(value: unknown) {
 
 function parseMaxOpenOrders(value: unknown) {
   const numeric = Number(value);
-  if (!Number.isInteger(numeric) || numeric < 1) {
+  // The read model keeps it in a PostgreSQL integer.
+  if (!Number.isInteger(numeric) || numeric < 1 || numeric > 2_147_483_647) {
     throw new MarketplaceListingRequestError(
       "order-capacity-invalid",
       "Order capacity must be a whole number of at least 1.",
