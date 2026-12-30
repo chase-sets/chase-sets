@@ -3947,6 +3947,51 @@ describe("payment runtime", () => {
     });
   });
 
+  it.each(["setup-required", "removed"])(
+    "refuses to pay for an order with a stored bank account that is %s",
+    async (readiness) => {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const processorGateway = createProcessorGateway();
+      const services = createPaymentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: createOrderInputDb({
+          savedCheckoutInstrumentRows: [
+            {
+              instrument_id: "sci_bank_1",
+              account_id: "acc_buyer",
+              payment_method_category: "bank-account",
+              provider: "stripe",
+              provider_customer_reference: "cus_buyer",
+              provider_reference: "pm_bank_1",
+              confirmation_experience: "off-session-token",
+              readiness,
+            },
+          ],
+        }) as never,
+        processorGateway,
+      });
+      const input = {
+        accountId: "acc_buyer" as never,
+        orderIds: ["ord_1" as never],
+        paymentMethodCategory: "bank-account" as const,
+      };
+      const status = await services.getCheckoutStatus(input);
+      await expect(
+        services.createAccountPayment(
+          {
+            ...input,
+            marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint,
+            savedCheckoutInstrumentId: "sci_bank_1",
+          },
+          context,
+        ),
+      ).rejects.toThrow("Saved checkout instrument is not ready for checkout.");
+      expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+      expect(readAllEvents()).toEqual([]);
+    },
+  );
+
   it.each(["lost-reply", "definite-rejection"])(
     "keeps the original saved-card Payment and key after %s",
     async (outcome) => {
