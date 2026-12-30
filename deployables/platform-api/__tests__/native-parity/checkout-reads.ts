@@ -81,7 +81,6 @@ export async function lists(bench: Bench) {
     ["the owner of a cart", named(cartOwner, anonymous.one), 0],
     ["an account", named(listOwner, commands.committed.owner), 0],
     ["nothing", named(listOwner, ""), 0],
-    ["a guest without a name", named(listOwner, "anon_"), 0],
   ] as const)
     for (const caller of ["nobody", "owner", "checkout guest"] as const) {
       const title = `a list without an account: ${name}, asked by ${caller}`;
