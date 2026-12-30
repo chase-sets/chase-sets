@@ -29,6 +29,15 @@ and quarantine. Each fact does what
    these facts first, while `catalog_items` may already hold every item.
 4. A display template fact only queues every item's recompute.
 
+An import stores up to ten facts of one item in a row. Such a run refreshes the pages
+once, for its last fact (`Projection::leaves`), because each refresh folds the item's
+whole history again. Every fact still queues its recompute and records its patch. A
+creation, an `aliases-resolved` and the fact before a `metadata-revised` refresh too:
+the first two read the item's rows, and a revision can change the language, whose
+identity is a row of its own. If a value named a reference record that a later fact of
+the run took away, the last version that named it is refreshed as well, because that
+record alone could refuse the item.
+
 A refresh resolves each item's display identity (`src/identity.rs`: the best
 active template, rendered over the item, its fields and the records they
 name, with an accepted alias in front; the authoring jobs and the API resolve it there too), stores it in
@@ -111,7 +120,9 @@ wait and its resume, each dependents lookup alone, aliases, template changes,
 sub-millisecond times, handback in both directions, truncating replay,
 operator rebuild, a refresh of 1,100 items whose aliases are reached in a
 different order, unlinked references, repeated option dimensions, throws and rejections with retries that fail and succeed,
-the stalls applied on handback, and a replay over stalled facts.
+the stalls applied on handback, a replay over stalled facts, and runs of one item's
+facts: how often each side refreshes, a language change, and a record that is replaced
+or refuses the item within the run.
 
 Before wiring, census the stored facts for the stalling shapes above, confirm
 that the group has no blocked stream and that its generation is `active`, and
