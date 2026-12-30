@@ -23,31 +23,38 @@ import { changed, prepare } from "./marketplace-seller-settings";
 import { card, cards, listing, product, words, type Row } from "./marketplace-words";
 import * as strikes from "./platform-operations-feedback";
 
-const seller = "stranger";
-const account = accounts[seller];
-type Step = "price" | "purchase-limits" | "certification-number" | "pause" | "withdraw";
+export const seller = "stranger";
+export const account = accounts[seller];
+export type Step =
+  | "price"
+  | "purchase-limits"
+  | "certification-number"
+  | "pause"
+  | "withdraw"
+  | "quantity-cap"
+  | "publish";
 type Named = Readonly<Record<string, string>>;
 
 /** How many listings were made here. Each has a number of its own. */
 let made = 4_000;
 /** A listing of the seller's with these events after its first. */
-async function listed({ databases }: Bench, told: readonly Told[] = [], change: Row = {}) {
+export async function listed({ databases }: Bench, told: readonly Told[] = [], change: Row = {}) {
   const n = (made += 1);
   const first = created(n, { accountId: account, ...change });
   for (const side of sides) await appendListing(databases.on(side, context), n, [first, ...told], account);
   return listing(n);
 }
-const onSale: Told = ["published", { ...published(1)[1], sellerAccountId: account }];
-const pausedFor = (reason: string, more: Row = {}): Told => ["paused", { reason, ...more }];
-const withdrawn: Told = ["withdrawn", {}];
+export const onSale: Told = ["published", { ...published(1)[1], sellerAccountId: account }];
+export const pausedFor = (reason: string, more: Row = {}): Told => ["paused", { reason, ...more }];
+export const withdrawn: Told = ["withdrawn", {}];
 /** A card in a slab, whose number nobody gave yet. */
-const slab = {
+export const slab = {
   catalogItemId: card(cards.slab),
   productId: product(cards.slab),
   gradedCard: { gradingCompany: "PSA", grade: "10", certificationNumber: null, note: words },
 } as const;
 /** A listing that was made for a channel and is on none. */
-const elsewhere = {
+export const elsewhere = {
   schemaVersion: 2,
   publicationScope: "channel-only",
   nativeVisibility: "disabled",
@@ -68,16 +75,17 @@ const elsewhere = {
   ),
 } as const;
 
-const post = ({ at }: Bench, one: string, step: Step, body?: unknown, headers: Named = {}): Ask => {
+export const post = ({ at }: Bench, one: string, step: Step, body?: unknown, headers: Named = {}): Ask => {
   const ask = at(`${all}/${one}/${step}`, seller, { method: "POST", ...(body === undefined ? {} : { body }) });
   return { ...ask, headers: { ...ask.headers, ...headers } };
 };
-const named = (more: Row = {}): Row => ({ idempotencyKey: attempt(), ...more });
+export const named = (more: Row = {}): Row => ({ idempotencyKey: attempt(), ...more });
 const costs = (priceAmount: unknown, more: Row = {}) => named({ priceAmount, priceCurrencyCode: "USD", ...more });
 const numbered = (certificationNumber: unknown) => named({ certificationNumber });
 const steps = ["price", "purchase-limits", "certification-number", "pause", "withdraw"] as const;
+type Own = (typeof steps)[number];
 /** A body each change is made with. */
-const good: Readonly<Record<Step, () => Row>> = {
+const good: Readonly<Record<Own, () => Row>> = {
   price: () => costs("19.99"),
   "purchase-limits": () => named({ maxUnitsPerDay: 2 }),
   "certification-number": () => numbered("12345678"),
@@ -202,7 +210,7 @@ export async function listingRefusals(bench: Bench) {
 }
 
 /** What is told of a change that is made. */
-const done = (id: string, version: number, status: string): Row => ({ id, version, status });
+export const done = (id: string, version: number, status: string): Row => ({ id, version, status });
 
 /** What a listing costs, asked for at one host and changed at the other. */
 export async function pricesChanged(bench: Bench) {
@@ -359,7 +367,7 @@ export async function offSale(bench: Bench) {
 }
 
 /** `canonicalMarketplaceRequest`, hashed. The names of a request are in the order of the alphabet here. */
-const sha = (request: Row) => createHash("sha256").update(JSON.stringify(request)).digest("hex");
+export const sha = (request: Row) => createHash("sha256").update(JSON.stringify(request)).digest("hex");
 const unlimited = { maxUnitsPerCustomerAccount: null, maxUnitsPerDay: null, maxUnitsPerOrder: null };
 
 /** A name under which a form said what it would send is of that alone, at either host. */
@@ -404,7 +412,7 @@ export async function listingsPrepared(bench: Bench) {
 }
 
 /** What Marketplace calls its own store, which either side makes up for itself. */
-async function storeOf({ databases }: Bench, side: Side) {
+export async function storeOf({ databases }: Bench, side: Side) {
   const db = databases.on(side, context);
   const { rows } = await db.query<{ incarnation: string }>(
     `INSERT INTO event_configuration_store_identity (singleton, store_id, incarnation) VALUES (true, $1, 'parity')
@@ -414,7 +422,7 @@ async function storeOf({ databases }: Bench, side: Side) {
   return { storeId: context, incarnation: rows[0]!.incarnation };
 }
 /** Has a request rest on what a listing is. What it answers opens the request, which nobody can end until then. */
-async function decide(bench: Bench, side: Side, one: string, request: string) {
+export async function decide(bench: Bench, side: Side, one: string, request: string) {
   const db = bench.databases.on(side, context);
   const predicate = ownerPredicateKey("repricing-listing", one);
   const consumer = await storeOf(bench, side);
@@ -577,7 +585,7 @@ export async function listingsHeldUp(bench: Bench) {
 export async function listingsBroken(bench: Bench) {
   const { compare } = bench;
   const of = { of: context, status: 200 } as const;
-  const make = async (step: Step) => post(bench, await listed(bench, [onSale]), step, good[step]());
+  const make = async (step: Own) => post(bench, await listed(bench, [onSale]), step, good[step]());
   for (const [step, kind] of [
     ["price", "price-updated"],
     ["purchase-limits", "purchase-limits-updated"],
@@ -602,7 +610,7 @@ export async function listingsBroken(bench: Bench) {
 }
 
 /** Everything stored on both sides, and nothing private in what the native host tells others. */
-export async function listingsStored(bench: Bench) {
+export async function listingsStored(bench: Bench, step: Step = "purchase-limits") {
   const { compare, databases, fixture, hosts } = bench;
   await bench.sync();
   for (const [table, key] of [
@@ -621,7 +629,7 @@ export async function listingsStored(bench: Bench) {
   await strikes.gaps(bench, context, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
-    ["what was exported", hosts.exported(), `/api/marketplace${all}/{id}/purchase-limits`],
+    ["what was exported", hosts.exported(), `/api/marketplace${all}/{id}/${step}`],
   ] as const) {
     compare.note(name, text.includes(word) ? null : `do not hold ${word}`);
     for (const secret of fixture.secrets)

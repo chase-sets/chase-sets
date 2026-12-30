@@ -1,0 +1,564 @@
+import type { PgPoolClient } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
+import { atOnce, everyCaller, type Bench } from "./bench";
+import { accounts, id, insert } from "./callers";
+import type { Ask } from "./compare";
+import { sides, type Side } from "./databases";
+import { after } from "./freshness";
+import * as identity from "./identity-attempts";
+import { policy, policyKey, rules } from "./marketplace-fixtures";
+import { contextOf, type Told } from "./marketplace-histories";
+import * as own from "./marketplace-listing-changes";
+import {
+  account,
+  done,
+  elsewhere,
+  listed,
+  named,
+  onSale,
+  pausedFor,
+  post,
+  seller,
+  sha,
+  slab,
+} from "./marketplace-listing-changes";
+import { inForce } from "./marketplace-offer-changes";
+import { held, schedule } from "./marketplace-previews";
+import { all, availability } from "./marketplace-reads";
+import { broken } from "./marketplace-review-states";
+import { align, attempt, context, doors, events, last, refused, storing, whyNot } from "./marketplace-review-told";
+import { changed, prepare } from "./marketplace-seller-settings";
+import { card, cards, listing, place, product, raw, type Row } from "./marketplace-words";
+import * as strikes from "./platform-operations-feedback";
+
+const [quantity, publish] = ["quantity-cap", "publish"] as const;
+const [set, published] = ["quantity-cap-updated", "published"] as const;
+const [no, noStock, tooMany, stale, unnamed, taken] = [
+  "listing_command_rejected",
+  "inventory_item_not_found",
+  "listing_quantity_exceeds_stock",
+  "fee_quote_stale",
+  "invalid_attempt",
+  "attempt_conflict",
+] as const;
+const conflict = { status: 409 } as const;
+/** What a listing needs to go on sale. */
+const measured = {
+  productMeasureSnapshot: {
+    catalogItemId: card(cards.whole),
+    productId: product(cards.whole),
+    selectedOptions: raw,
+    measureVersion: "1",
+    ...{ unitLengthInches: 3.5, unitWidthInches: 2.5, unitHeightInches: 0.02, unitWeightOunces: 0.07 },
+    physicalFlags: [],
+    stackBehavior: "stackable-thickness",
+    source: "profile",
+    confidence: "measured",
+  },
+} as const;
+
+const itemOf = (one: string) => one.replace("lst_", "inv_");
+let holds = 7_000;
+/** A listing of five, of an item of its own with this many in stock, some of them held. */
+async function stocked(bench: Bench, total: number, told: readonly Told[] = [], change: Row = {}, taken = 0) {
+  const one = await listed(bench, told, { ...measured, ...change });
+  const hold = id("hld", (holds += 1));
+  for (const side of sides) {
+    const db = bench.databases.on(side, context);
+    await insert(db, "marketplace_supply_items", {
+      item_id: itemOf(one),
+      account_id: account,
+      catalog_catalog_item_id: card(cards.whole),
+      product_id: product(cards.whole),
+      selected_options: JSON.stringify(raw),
+      storage_location_id: place(4),
+      total_quantity: total,
+    });
+    if (taken > 0)
+      await insert(db, "marketplace_supply_holds", {
+        hold_id: hold,
+        account_id: account,
+        item_id: itemOf(one),
+        quantity: taken,
+        status: "active",
+      });
+  }
+  return one;
+}
+
+/** The standard terms are in force and nothing is asked of a listing's evidence. Tells the fee at the price of all. */
+async function begin(bench: Bench, evidence: unknown = null): Promise<string> {
+  await held(bench, [schedule(1)]);
+  await inForce(bench, policyKey, evidence);
+  const ask = bench.at(`${all}/preview`, seller, { method: "POST", body: { priceAmount: "25.00" } });
+  const { native } = await bench.compare.same("the fee of the price", 200, ask);
+  return native.json<{ fee_quote_fingerprint: string }>().fee_quote_fingerprint;
+}
+const of = (quantityCap: unknown, feeQuoteFingerprint: string | null = null, more: Row = {}) =>
+  named({ quantityCap, feeQuoteFingerprint, ...more });
+
+export async function stockCallers(bench: Bench) {
+  const one = await stocked(bench, 5);
+  await everyCaller(
+    bench,
+    "listings.manage",
+    [quantity, publish].map((step) => ["POST", `${all}/${one}/${step}`, 400] as const),
+  );
+}
+
+/** Nothing is stored for what cannot be, and what is wrong first is told first. */
+export async function stockRefusals(bench: Bench) {
+  const { compare, at } = bench;
+  const fee = await begin(bench);
+  const one = await stocked(bench, 9, [onSale]);
+  const draft = await stocked(bench, 9);
+  const gone = await stocked(bench, 9, [own.withdrawn]);
+  const paused = await stocked(bench, 6, [onSale, pausedFor("seller")]);
+  const nowhere = await listed(bench, [onSale], measured);
+  const single = await listed(bench, [], elsewhere);
+  const unpriced = await stocked(bench, 9, [], { priceAmount: null, priceCurrencyCode: null, feeLocks: [] });
+  const sold = await stocked(bench, 9, [onSale, pausedFor("quantity-sold")]);
+  const unmeasured = await stocked(bench, 9, [], { productMeasureSnapshot: null });
+  const unnumbered = await stocked(bench, 9, [], slab);
+  const foreign = await listed(bench, [], { accountId: accounts.owner });
+  const bodies = [undefined, "", "{", "[]", "7", '"text"', "null", '{"quantityCap":3'] as const;
+  await storing(bench, "changes that are refused", 0, async () => {
+    for (const step of [quantity, publish]) {
+      const good = () => (step === quantity ? of(3) : named());
+      for (const body of bodies)
+        await refused(bench, `${step} of ${body}`, whyNot(body, unnamed), post(bench, one, step, body));
+      const short = { ...good(), idempotencyKey: "short" };
+      for (const other of ["lst%20x", "x".repeat(1_025), "%20", "lst%2Fx"]) {
+        const ask = post(bench, other, step, short);
+        await refused(bench, `${step} of ${other.slice(0, 20)}`, "listing_request_id_invalid", ask);
+      }
+      for (const other of [foreign, listing(999), `${one}x`])
+        await refused(bench, `${step} of ${other}`, "listing_not_found", post(bench, other, step, good()), {
+          status: 404,
+        });
+      await refused(bench, `${step} under a short name`, unnamed, post(bench, one, step, short));
+      const hashed = { ...good(), requestHash: "0".repeat(64) };
+      await refused(bench, `${step} with another hash`, taken, post(bench, one, step, hashed), conflict);
+      await refused(bench, `${step} of one for a channel`, no, post(bench, single, step, good()));
+      await refused(bench, `${step} of one without a price`, no, post(bench, unpriced, step, good()));
+      await refused(bench, `${step} of one that is gone`, no, post(bench, gone, step, good()));
+    }
+    for (const where of [one, draft])
+      for (const [n, body] of [
+        ...[0, -1, 1.5, "ten", "", false, [], [1, 2], {}, "1e999", 5.5].map((cap) => of(cap, fee)),
+        named({ feeQuoteFingerprint: fee }),
+        ...[{ maxUnitsPerOrder: 4 }, { maxUnitsPerDay: 0 }, { maxUnitsPerOrder: 3, maxUnitsPerDay: 2 }].map(
+          (purchaseLimits) => of(3, null, { purchaseLimits }),
+        ),
+      ].entries())
+        await refused(bench, `a quantity that is none ${n}`, no, post(bench, where, quantity, body));
+    const silent = { toString: 1, valueOf: 1 };
+    await compare.same("a quantity that says nothing", 500, post(bench, one, quantity, of(silent)));
+    // The fee is looked at before the stock is.
+    for (const [n, shown] of [undefined, null, "", "other", ` ${fee}`, 7].entries())
+      for (const where of [one, draft, paused, sold]) {
+        const ask = post(bench, where, quantity, named({ quantityCap: 99, feeQuoteFingerprint: shown }));
+        await refused(bench, `units at a fee nobody saw ${n}`, stale, ask, conflict);
+      }
+    for (const where of [one, sold])
+      await refused(bench, "more than there is", tooMany, post(bench, where, quantity, of(10, fee)));
+    await refused(bench, "more than there is of one paused", tooMany, post(bench, paused, quantity, of(7, fee)));
+    await refused(bench, "fewer of an item nobody has", noStock, post(bench, nowhere, quantity, of(3)));
+    await refused(
+      bench,
+      "one that sold, on sale",
+      "listing_quantity_sold",
+      post(bench, sold, publish, named()),
+      conflict,
+    );
+    await refused(bench, "one nobody measured, on sale", no, post(bench, unmeasured, publish, named()));
+    const code = "listing_certification_number_required";
+    await refused(
+      bench,
+      "a slab without its number, on sale",
+      code,
+      post(bench, unnumbered, publish, named()),
+      conflict,
+    );
+  });
+  await compare.alone(
+    "more than a page can hold",
+    "native",
+    post(bench, draft, quantity, of(2_147_483_648, fee)),
+    "front",
+    400,
+  );
+  await align(bench);
+  // What is asked of its evidence stays with a listing that does not go on sale after all.
+  await storing(bench, "listings that go on sale in vain", 2, async () => {
+    await refused(bench, "one on sale, on sale", no, post(bench, one, publish, named()));
+    await refused(bench, "one of an item nobody has, on sale", no, post(bench, nowhere, publish, named()));
+  });
+  await align(bench);
+  await bench.sync();
+  await compare.same("the seller's listings are as they were", 200, at(all, seller));
+}
+
+/** How many units a listing offers, set at one host and at the other. */
+export async function quantitiesSet(bench: Bench) {
+  const { compare } = bench;
+  const fee = await begin(bench);
+  for (const [here, there] of doors) {
+    const by = (name: string) => `${name}, ${here}`;
+    const put = (one: string, body: Row) => post(bench, one, quantity, body);
+    // A draft may offer what is not there yet.
+    const draft = await listed(bench, [], measured);
+    const first = put(draft, of("9", fee));
+    await changed(bench, by("four more"), 1, first, done(draft, 2, set), here);
+    const other = put(draft, { ...(first.body as Row), quantityCap: 8 });
+    await refused(bench, by("the name of four more for three"), taken, other, { status: 409, door: there });
+    const fewer = of(4, null, { purchaseLimits: { max_units_per_order: "4" } });
+    await changed(bench, by("five fewer"), 1, put(draft, fewer), done(draft, 3, set), there);
+    await changed(bench, by("as many as there are"), 0, put(draft, of([4], fee)), done(draft, 3, set), here);
+    const lifted = of(4, null, { purchaseLimits: {} });
+    await changed(bench, by("as many without limits"), 1, put(draft, lifted), done(draft, 4, set), here);
+    await changed(bench, by("all there is of nothing"), 1, put(draft, of(null)), done(draft, 5, set), there);
+    await changed(bench, by("all there is once more"), 0, put(draft, of(null)), done(draft, 5, set), here);
+    await changed(bench, by("no longer all"), 1, put(draft, of(4)), done(draft, 6, set), there);
+
+    const one = await stocked(bench, 10, [onSale], {}, 2);
+    await changed(bench, by("three more on sale"), 3, put(one, of(8, fee)), done(one, 3, set), here);
+    await changed(bench, by("one fewer on sale"), 2, put(one, of(7)), done(one, 4, set), there);
+    const beside = await listed(bench, [], { ...measured, inventoryItemId: itemOf(one) });
+    await changed(bench, by("one beside it"), 1, put(beside, of(1)), done(beside, 2, set), there);
+    await changed(
+      bench,
+      by("one beside it on sale"),
+      4,
+      post(bench, beside, publish, named()),
+      done(beside, 4, published),
+    );
+    await storing(bench, by("more than the other leaves"), 0, async () => {
+      for (const where of [one, beside])
+        await refused(bench, by(`${where} takes too many`), tooMany, put(where, of(8, fee)), { door: there });
+    });
+    await align(bench);
+    await changed(bench, by("all the other leaves"), 2, put(one, of(null)), done(one, 5, set), here);
+    await changed(bench, by("two fewer"), 2, put(one, of(5)), done(one, 6, set), there);
+    await changed(bench, by("the rest"), 2, put(beside, of(null, fee)), done(beside, 5, set), here);
+
+    const page = `${all}/${beside}`;
+    const read = after(bench, page, { [context]: await last(bench) }, seller);
+    await compare.same(by("a quantity before its page"), 503, read);
+    await bench.sync();
+    await compare.same(by("a quantity at last"), 200, read);
+
+    const paused = await stocked(bench, 6, [onSale, pausedFor("inventory-capacity")]);
+    await changed(bench, by("one more of one paused"), 1, put(paused, of(6, fee)), done(paused, 4, set), here);
+    // Fewer than were on sale need not all be there.
+    const partly = await stocked(bench, 1, [onSale]);
+    await changed(bench, by("fewer of one partly sold"), 3, put(partly, of(3)), done(partly, 3, set), there);
+  }
+  // The highest price, and one the terms leave nothing of.
+  for (const [priceAmount, status] of [
+    ["9999999999.99", 409],
+    ["0.01", 500],
+  ] as const) {
+    const one = await listed(bench, [], { priceAmount });
+    await compare.same(`more at ${priceAmount}`, status, post(bench, one, quantity, of(6, fee)));
+  }
+  await align(bench);
+  await bench.sync();
+}
+
+/** Listings that sold all they offered. A new quantity puts them back on sale, or says what they wait for. */
+export async function soldAndMore(bench: Bench) {
+  const sold = (more: Row = {}): readonly Told[] => [onSale, pausedFor("quantity-sold", more)];
+  const strict = policy(rules);
+  const away = (step: "disable" | "enable") =>
+    bench.at(`${availability}/${step}`, seller, {
+      method: "POST",
+      body: named(step === "disable" ? { reasonCategory: "travel" } : {}),
+    });
+  let fee = await begin(bench);
+  for (const [n, [name, told, change, count, version]] of (
+    [
+      ["by orders alone", sold(), {}, 6, 7],
+      ["and was paused by its seller", sold({ reasonBeforeSold: "seller" }), {}, 4, 5],
+      ["and has no currency", sold(), { priceCurrencyCode: null }, 5, 6],
+      ["and was never measured", sold(), { productMeasureSnapshot: null }, 5, 6],
+      ["and is a slab without its number", sold(), slab, 5, 6],
+    ] as const satisfies readonly (readonly [string, readonly Told[], Row, number, number])[]
+  ).entries()) {
+    const one = await stocked(bench, 5, told, change);
+    const ask = post(bench, one, quantity, of(5, fee));
+    await changed(bench, `more of one that sold ${name}`, count, ask, done(one, version, set), doors[n % 2]![0]);
+  }
+  // It is off sale for another reason, so nobody counts them.
+  const many = await stocked(bench, 5, sold({ reasonBeforeSold: "policy-input-missing" }));
+  await changed(bench, "more than there is", 4, post(bench, many, quantity, of(50, fee)), done(many, 5, set));
+  const rest = await stocked(bench, 3, sold(), {}, 1);
+  await changed(
+    bench,
+    "all there is of one that sold",
+    6,
+    post(bench, rest, quantity, of(null, fee)),
+    done(rest, 7, set),
+  );
+
+  await changed(bench, "a seller who leaves", 1, away("disable"));
+  const left = await stocked(bench, 5, sold());
+  await changed(bench, "more while away", 5, post(bench, left, quantity, of(2, fee)), done(left, 6, set), "back");
+  await changed(bench, "a seller who is back", 1, away("enable"));
+  fee = await begin(bench, strict);
+  const bare = await stocked(bench, 5, sold());
+  await changed(bench, "more without photos", 5, post(bench, bare, quantity, of(2, fee)), done(bare, 6, set), "front");
+  await begin(bench);
+  await bench.sync();
+}
+
+/** Listings that go on sale, for the first time and again. */
+export async function putOnSale(bench: Bench) {
+  const { compare } = bench;
+  await begin(bench);
+  const go = (one: string, more: Row = {}) => post(bench, one, publish, named(more));
+  for (const [here, there] of doors) {
+    const by = (name: string) => `${name}, ${here}`;
+    const draft = await stocked(bench, 7, [], {}, 2);
+    const first = go(draft, { feeQuoteFingerprint: 7 });
+    await changed(bench, by("a draft"), 4, first, done(draft, 3, published), here);
+    await changed(bench, by("the end of one on sale"), 1, post(bench, draft, "pause", named()), {}, there);
+    await changed(bench, by("the draft, as it was told"), 0, first, done(draft, 3, published), there);
+    await changed(bench, by("one that was paused"), 3, go(draft), done(draft, 6, published), there);
+
+    const short = await stocked(bench, 4);
+    const follows = await stocked(bench, 1, [], { followsStock: true });
+    const partly = await stocked(bench, 1, [onSale, pausedFor("policy-input-missing")]);
+    const none = await stocked(bench, 1, [onSale, pausedFor("seller")], {}, 1);
+    const beside = await listed(bench, [onSale, pausedFor("seller")], { ...measured, inventoryItemId: itemOf(draft) });
+    const gone = await listed(bench, [], measured);
+    await changed(bench, by("one that offers what there is"), 4, go(follows), done(follows, 3, published), here);
+    await changed(bench, by("one that is partly sold"), 4, go(partly), done(partly, 5, published), there);
+    await storing(bench, by("listings nobody has the stock for"), 4, async () => {
+      for (const [one, reason] of [
+        [short, tooMany],
+        [none, tooMany],
+        [beside, tooMany],
+        [gone, noStock],
+      ] as const)
+        await refused(bench, by(`${reason} for ${one}`), reason, go(one), { door: there });
+    });
+    await align(bench);
+    // It goes on sale once there are fewer of it, under the same name.
+    const again = go(short);
+    await refused(bench, by("one more than there is"), tooMany, again, { door: here });
+    await align(bench);
+    const fewer = post(bench, short, quantity, of(4));
+    await changed(bench, by("one fewer"), 1, fewer, done(short, 4, set), there);
+    await changed(bench, by("all of it"), 4, again, done(short, 6, published), here);
+  }
+  await begin(bench, policy(rules));
+  for (const [n, change] of [{}, { evidence: null }, slab].entries()) {
+    const number = { gradedCard: { ...slab.gradedCard, certificationNumber: "12345678" } };
+    const one = await stocked(bench, 9, [], change === slab ? { ...slab, ...number } : change);
+    const name = `one without its photos ${n}`;
+    await storing(bench, name, 1, () => refused(bench, name, "listing_evidence_incomplete", go(one), conflict));
+    await align(bench);
+    await bench.sync();
+    await compare.same(`${name}, afterwards`, 200, bench.at(`${all}/${one}`, seller));
+  }
+  await begin(bench);
+  await bench.sync();
+}
+
+/** A name under which a form said what it would send is of that alone, at either host. */
+export async function stockPrepared(bench: Bench) {
+  await begin(bench);
+  for (const [here, there] of doors)
+    for (const [step, name, family, body, request, told, count] of [
+      [
+        quantity,
+        "updateListingQuantityCap",
+        "listing.update-quantity",
+        { quantityCap: 3 },
+        { purchaseLimits: null, quantityCap: 3 },
+        [onSale],
+        3,
+      ],
+      [publish, "publishListing", "listing.publish", {}, {}, [], 4],
+    ] as const) {
+      const by = (what: string) => `${step} ${what}, ${here}`;
+      const [one, other] = [await stocked(bench, 9, told), await stocked(bench, 9, told)];
+      const idempotencyKey = `${attempt()}_${name}`;
+      const hash = sha({ listingId: one, ...request });
+      await prepare(bench, idempotencyKey, "prepared", { hash, target: one, family, of: "listing" });
+      const wrong = { status: 409, door: there };
+      await storing(bench, by("that was not prepared"), 0, async () => {
+        await refused(bench, by("of another"), taken, post(bench, other, step, { ...body, idempotencyKey }), wrong);
+        for (const [at, as] of [
+          [quantity, { quantityCap: 2 }],
+          ["pause", {}],
+        ] as const)
+          await refused(bench, by(`taken for ${at}`), taken, post(bench, one, at, { ...as, idempotencyKey }), wrong);
+      });
+      const ask = post(bench, one, step, { ...body, idempotencyKey });
+      await changed(bench, by("that was prepared"), count, ask, { id: one, version: 3 }, here);
+    }
+  await bench.sync();
+}
+
+/** Requests that rest on what a listing is are settled before that changes, and events nobody writes are not read. */
+export async function stockDecidedOn(bench: Bench) {
+  const { compare, databases } = bench;
+  await begin(bench);
+  const [typescript, native] = await Promise.all(sides.map((side) => own.storeOf(bench, side)));
+  if (typescript!.incarnation !== native!.incarnation) compare.twins.pair(typescript!.incarnation, native!.incarnation);
+  for (const [here] of doors)
+    for (const [name, step, body, told, count] of [
+      ["a quantity on sale", quantity, { quantityCap: 3 }, [onSale], 3],
+      ["a quantity of a draft", quantity, { quantityCap: 3 }, [], 1],
+      ["one that goes on sale", publish, {}, [], 4],
+    ] as const) {
+      const one = await stocked(bench, 9, told);
+      const request = `a request before ${name}, ${here}`;
+      for (const open of await Promise.all(sides.map((side) => own.decide(bench, side, one, request)))) await open();
+      await changed(bench, `${name} after a request, ${here}`, count, post(bench, one, step, named(body)), {}, here);
+      for (const side of sides) {
+        const sql = "SELECT status FROM event_request_terminals WHERE request_id = $1";
+        const { rows } = await databases.on(side, context).query<{ status: string }>(sql, [request]);
+        compare.note(`${request} of ${side}`, rows[0]?.status === "ABORTED" ? null : `is ${rows[0]?.status}`);
+      }
+    }
+  const one = await stocked(bench, 9, [onSale]);
+  await changed(bench, "a quantity before the damage", 3, post(bench, one, quantity, of(4)));
+  const parked = "event_type = 'marketplace.listing.parked'";
+  await broken(bench, "marketplace.listing.quantity-cap-updated", parked, async () => {
+    for (const [step, body] of [
+      [quantity, of(3)],
+      [publish, named()],
+    ] as const)
+      await compare.same(`${step} after an event nobody writes`, 500, post(bench, one, step, body));
+  });
+  await align(bench);
+  await bench.sync();
+}
+
+/** Somebody else changes a listing, or another of its item, between the read of a change and its write. */
+export async function stockHeldUp(bench: Bench) {
+  const { compare, databases } = bench;
+  await begin(bench);
+  type Hold = (client: PgPoolClient, side: Side) => Promise<unknown>;
+  const append =
+    (streamId: string, expectedVersion: number, eventType: string, payload: Row): Hold =>
+    (client, side) => {
+      const store = createPostgresEventStore({ pool: databases.on(side, context) });
+      return store.appendToStreamsInTransaction(client, [
+        { streamId, expectedVersion, context: contextOf(account), events: [{ eventType, payload }] },
+      ] as unknown as Parameters<typeof store.appendToStreamsInTransaction>[1]);
+    };
+  const behind = async (name: string, hold: Hold, count: number, ask: Ask, right: Row) => {
+    await storing(bench, name, count, () =>
+      identity.blocking(
+        bench,
+        hold,
+        async (release) => {
+          const answer = compare.same(name, 200, ask);
+          await identity.waiting(bench, context);
+          await release();
+          const { native } = await answer;
+          const { version } = native.json<Row>();
+          compare.note(name, version === right.version ? null : `is told version ${String(version)}`);
+        },
+        context,
+      ),
+    );
+    await align(bench);
+  };
+  const [refreshed, limited] = ["evidence-requirements-refreshed", "purchase-limits-updated"].map(
+    (kind) => `marketplace.listing.${kind}`,
+  );
+  const purchaseLimits = { maxUnitsPerOrder: 1, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+  for (const [name, told, count] of [
+    ["on sale", [onSale], 4],
+    ["of a draft", [], 2],
+  ] as const) {
+    const one = await stocked(bench, 9, told);
+    const stream = `marketplace.listing-${one}`;
+    const ask = post(bench, one, quantity, of(3));
+    const more = told.length + 1;
+    await behind(`a quantity ${name} behind limits`, append(stream, more, limited!, { purchaseLimits }), count, ask, {
+      version: more + 2,
+    });
+    const late = post(bench, one, quantity, of(2));
+    const none = append(stream, more + 2, refreshed!, { evidenceRequirements: null });
+    await behind(`a quantity ${name} behind another`, none, count - (told.length ? 1 : 0), late, { version: more + 4 });
+  }
+  // The item's own stream is what listings of one item meet at.
+  const [one, item] = [await stocked(bench, 9, [onSale]), "marketplace.inventory-listing-capacity"];
+  await changed(bench, "the first of an item", 3, post(bench, one, quantity, of(4)));
+  const beside = await listed(bench, [], { ...measured, inventoryItemId: itemOf(one) });
+  const committed = { inventoryItemId: itemOf(one), listingId: beside, quantityCap: 5 };
+  const other = append(`${item}-${itemOf(one)}`, 2, `${item}.committed`, committed);
+  await behind("a quantity behind another listing", other, 3, post(bench, one, quantity, of(3)), { version: 4 });
+  await bench.sync();
+}
+
+/** The host dies while a change is stored, or when all of it is, and a caller leaves before the answer. */
+export async function stockBroken(bench: Bench) {
+  const { compare } = bench;
+  await begin(bench);
+  const made = { of: context, status: 200 } as const;
+  const make = async (step: typeof quantity | typeof publish) =>
+    step === quantity
+      ? post(bench, await stocked(bench, 9, [onSale]), step, of(3))
+      : post(bench, await stocked(bench, 9), step, named());
+  for (const [step, kind, count] of [
+    [quantity, set, 3],
+    [publish, published, 4],
+  ] as const)
+    for (const [n, death] of strikes.deaths(`marketplace.listing.${kind}`).entries()) {
+      const ask = await make(step);
+      await strikes.dies(bench, death, ask, 500, made);
+      const before = await events(bench);
+      const name = `${step} after a death at ${death[0]}`;
+      for (const door of ["front", "back"] as const) await compare.same(`${name}, ${door}`, 200, ask, { door });
+      const more = (await events(bench)) - before;
+      compare.note(name, more === (n === 0 ? count : 0) ? null : `stored ${more} events`);
+      await align(bench);
+    }
+  const [[, inserted]] = strikes.deaths(`marketplace.listing.${set}`);
+  const left = await make(quantity);
+  await strikes.leaves(bench, inserted, left, 3, made);
+  await storing(bench, "the quantity of a caller who left", 0, () =>
+    compare.same("the quantity of a caller who left", 200, left, { door: "back" }),
+  );
+  await bench.sync();
+}
+
+/** Everything stored on both sides. */
+export const stockStored = (bench: Bench) => own.listingsStored(bench, quantity);
+
+/** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
+export async function stockRaces(bench: Bench) {
+  const { compare, databases } = bench;
+  const fee = await begin(bench);
+  for (let round = 0; round < 3; round += 1) {
+    const one = await stocked(bench, 50, [onSale]);
+    const ask = post(bench, one, quantity, of(6, fee));
+    const same = strikes.times(() => ask);
+    const answers = await strikes.crowd(bench, "one quantity many times", [200, 500], same, () => 3, context);
+    const told = answers.filter(({ status }) => status === 200).map(({ text }) => text);
+    compare.note("one quantity", new Set(told).size === 1 ? null : "is told as many");
+    const many = strikes.times((n) => post(bench, one, quantity, of(10 + n, fee)));
+    await strikes.crowd(bench, "many quantities", [200, 500], many, (count) => 2 * count, context);
+
+    // Two listings of an item there is enough of for one.
+    const first = await stocked(bench, 7);
+    const second = await listed(bench, [], { ...measured, inventoryItemId: itemOf(first) });
+    const both = strikes.times((n) => post(bench, n % 4 < 2 ? first : second, publish, named()));
+    await atOnce(bench, "two listings of one item", [200, 400, 500], both);
+    const { rows } = await databases.on("native", context).query<{ count: string }>(
+      `SELECT count(DISTINCT stream_id) FROM event_store_events
+        WHERE event_type = 'marketplace.listing.published' AND stream_id = ANY($1)`,
+      [[first, second].map((one) => `marketplace.listing-${one}`)],
+    );
+    compare.note("two listings of one item", rows[0]!.count === "1" ? null : `${rows[0]!.count} are on sale`);
+  }
+  await strikes.gaps(bench, context, 1);
+  await bench.sync();
+}

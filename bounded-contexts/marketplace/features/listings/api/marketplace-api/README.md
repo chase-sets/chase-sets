@@ -411,7 +411,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 `deployables/platform-api/__tests__/native-marketplace-parity.test.ts` sends the same requests to the
 TypeScript API and to this host in front of a second one, on two copies of the same databases. It
 compares the status, headers and body of each answer. `native-marketplace-writes-parity.test.ts` beside it
-does the same for the changes. So do `native-marketplace-listing-changes-parity.test.ts` for those of a listing,
+does the same for the changes. So do `native-marketplace-listing-changes-parity.test.ts` and `native-marketplace-listing-stock-parity.test.ts` for
+those of a listing,
 `native-marketplace-offers-parity.test.ts` for those of offers, `native-marketplace-offer-policies-parity.test.ts`
 for policies and `native-marketplace-offer-payments-parity.test.ts` for how offers are paid. They compare what the
 two sides stored, and end hosts while they store. All of them are run like the one for
