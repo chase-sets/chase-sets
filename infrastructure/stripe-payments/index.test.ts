@@ -1212,6 +1212,19 @@ describe("Stripe payment processor gateway", () => {
     },
   );
 
+  // Stripe attaches a method to the customer once its setup succeeds. Until then it reports no customer.
+  it.each([
+    [null, { readiness: "setup-required", removed: true, providerCustomerReference: null }],
+    ["cus_123", { readiness: "ready", removed: false, providerCustomerReference: "cus_123" }],
+  ])("only calls a bank account ready once it belongs to a customer (%s)", async (customer, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => stripeResponse({ id: "pm_123", type: "us_bank_account", customer })),
+    );
+    await expect(stripeGateway().retrieveSavedPaymentMethod("pm_123")).resolves.toMatchObject(expected);
+    vi.unstubAllGlobals();
+  });
+
   it("still detaches a method of a type it no longer saves", async () => {
     vi.stubGlobal(
       "fetch",

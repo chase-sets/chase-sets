@@ -452,6 +452,28 @@
     "intentIds": ["ordering.account-sale", "inventory.account-inventory-item"]
   },
   {
+    "id": "bounded-contexts/notifications/features/notification-center/integrations/source-events/payment-dispute-notifications.ts::mapPaymentDisputeToNotification",
+    "classification": "business-navigation",
+    "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",
+    "messageTypes": ["`payments.payment-dispute.${notice}`"],
+    "sourceDigest": "07149ef1308a5d3ca5a477dff386baea2d19e79875308f7dd1ad1dea4cdc2f58",
+    "fields": [
+      {
+        "field": "actionHref",
+        "expression": "actionHref"
+      },
+      {
+        "field": "orderHref",
+        "expression": "actionHref"
+      },
+      {
+        "field": "actionHref",
+        "expression": "actionHref"
+      }
+    ],
+    "intentIds": ["ordering.account-sale"]
+  },
+  {
     "id": "bounded-contexts/notifications/features/notification-center/integrations/source-events/pricing-repricing-notifications.ts::mapRepricingDigestToNotification",
     "classification": "business-navigation",
     "reason": "Owner-defined typed navigation; authorization is re-evaluated by the destination.",

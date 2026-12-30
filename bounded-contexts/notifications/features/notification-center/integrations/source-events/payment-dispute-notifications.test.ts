@@ -30,10 +30,10 @@ const payouts = [
 
 async function sent(...events: readonly TransportEvent[]) {
   const enqueueNotification = vi.fn(async (input: EnqueueNotificationInput) => ({
-    deliveryId: createNotificationDeliveryId(input.message.idempotencyKey, "web"),
+    deliveryId: createNotificationDeliveryId(input.message, input.message.channels[0]!, 0),
   }));
   const handlers = buildNotificationsPaymentDisputeProjectionHandlers({ enqueueNotification } as never);
-  for (const event of events) await handlers["payments.payment-disputed"]!(event);
+  for (const event of events) await handlers["payments.payment-disputed"]!(event as never);
   return enqueueNotification.mock.calls.map(([input]) => input.message);
 }
 
