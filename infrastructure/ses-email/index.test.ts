@@ -10,6 +10,16 @@ import {
 } from ".";
 import type { TransactionalEmailMessage } from "@chase-sets/outbound-messaging";
 
+const subscription = {
+  Type: "SubscriptionConfirmation",
+  Message: "You have chosen to subscribe to the topic.",
+  MessageId: "sns_msg_subscription",
+  SubscribeURL: "https://sns.us-east-2.amazonaws.com/?Action=ConfirmSubscription&Token=token_123",
+  Timestamp: "2026-05-09T00:00:00.000Z",
+  Token: "token_123",
+  TopicArn: "arn:aws:sns:us-east-2:123456789012:ses-transactional",
+} as const;
+
 describe("ses email adapter", () => {
   const templateRenderer = {
     render: (message: TransactionalEmailMessage) => ({
@@ -282,6 +292,69 @@ describe("ses email adapter", () => {
     ).rejects.toThrow("SNS subscription confirmation URL is not trusted.");
   });
 
+  const certificate = "SimpleNotificationService-0a1b2c.pem";
+  it.each([
+    ["another path", "https://sns.us-east-2.amazonaws.com/other.pem"],
+    ["a longer path", `https://sns.us-east-2.amazonaws.com/a/${certificate}`],
+    ["a name that is not hexadecimal", "https://sns.us-east-2.amazonaws.com/SimpleNotificationService-xyz.pem"],
+    ["a query", `https://sns.us-east-2.amazonaws.com/${certificate}?a=.pem`],
+    ["a fragment", `https://sns.us-east-2.amazonaws.com/${certificate}#a`],
+    ["a port", `https://sns.us-east-2.amazonaws.com:8443/${certificate}`],
+    ["a user", `https://user@sns.us-east-2.amazonaws.com/${certificate}`],
+    ["plain HTTP", `http://sns.us-east-2.amazonaws.com/${certificate}`],
+    ["a host that names no region", `https://sns.topic.amazonaws.com/${certificate}`],
+    ["another host", `https://sns.us-east-2.amazonaws.com.example.com/${certificate}`],
+    ["a line break", `https://sns.us-east-2.amazonaws.com/${certificate}\n`],
+  ])("asks for no certificate at an address with %s", async (_name, SigningCertURL) => {
+    const body = buildSignedSnsEnvelope({ ...subscription, SigningCertURL });
+    const fetchCertificate = vi.fn(async () => body.publicKey);
+    const gateway = createSesEmailWebhookGateway({ fetchCertificate, confirmSubscription: vi.fn() });
+
+    await expect(
+      gateway.processEmailWebhook({ rawBody: body.rawBody, contentType: "application/json" }),
+    ).rejects.toThrow("SNS notification signing certificate URL is not trusted.");
+    expect(fetchCertificate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another path", "https://sns.us-east-2.amazonaws.com/a?Action=ConfirmSubscription&Token=token_123"],
+    ["a fragment", "https://sns.us-east-2.amazonaws.com/?Action=ConfirmSubscription&Token=token_123#a"],
+    ["a port", "https://sns.us-east-2.amazonaws.com:8443/?Action=ConfirmSubscription&Token=token_123"],
+    ["a user", "https://user@sns.us-east-2.amazonaws.com/?Action=ConfirmSubscription&Token=token_123"],
+    ["a host that names no region", "https://sns.topic.amazonaws.com/?Action=ConfirmSubscription&Token=token_123"],
+    ["a second action", "https://sns.us-east-2.amazonaws.com/?Action=ConfirmSubscription&Action=Publish"],
+  ])("confirms no subscription at an address with %s", async (_name, SubscribeURL) => {
+    const body = buildSignedSnsEnvelope({ ...subscription, SubscribeURL });
+    const confirmSubscription = vi.fn(async () => undefined);
+    const gateway = createSesEmailWebhookGateway({ fetchCertificate: async () => body.publicKey, confirmSubscription });
+
+    await expect(
+      gateway.processEmailWebhook({ rawBody: body.rawBody, contentType: "application/json" }),
+    ).rejects.toThrow("SNS subscription confirmation URL is not trusted.");
+    expect(confirmSubscription).not.toHaveBeenCalled();
+  });
+
+  it("asks AWS without following redirects", async () => {
+    const body = buildSignedSnsEnvelope(subscription);
+    const fetch = vi.fn(async () => new Response(body.publicKey));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      await createSesEmailWebhookGateway().processEmailWebhook({
+        rawBody: body.rawBody,
+        contentType: "application/json",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(fetch.mock.calls).toEqual([
+      [
+        "https://sns.us-east-2.amazonaws.com/SimpleNotificationService-0a1b2c.pem",
+        expect.objectContaining({ redirect: "error" }),
+      ],
+      [subscription.SubscribeURL, expect.objectContaining({ redirect: "error" })],
+    ]);
+  });
+
   it("rejects unsigned SES webhook payloads when SNS signature verification is required", async () => {
     const gateway = createSesEmailWebhookGateway();
 
@@ -389,7 +462,7 @@ function buildSignedSnsEnvelope(input: Readonly<SignedSnsEnvelopeInput>) {
     Timestamp: input.Timestamp,
     TopicArn: input.TopicArn,
     SignatureVersion: "2",
-    SigningCertURL: "https://sns.us-east-2.amazonaws.com/SimpleNotificationService.pem",
+    SigningCertURL: input.SigningCertURL ?? "https://sns.us-east-2.amazonaws.com/SimpleNotificationService-0a1b2c.pem",
     ...(input.SubscribeURL ? { SubscribeURL: input.SubscribeURL } : {}),
     ...(input.Token ? { Token: input.Token } : {}),
   };
@@ -416,6 +489,7 @@ type SignedSnsEnvelopeInput = Readonly<{
   Type?: "Notification" | "SubscriptionConfirmation";
   Message: string;
   MessageId: string;
+  SigningCertURL?: string;
   SubscribeURL?: string;
   Timestamp: string;
   Token?: string;

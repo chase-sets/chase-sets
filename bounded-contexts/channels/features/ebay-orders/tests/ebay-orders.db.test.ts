@@ -272,6 +272,7 @@ describe("eBay sales", () => {
     expect(shop.recorder.mock.calls[0]![0]).toMatchObject({
       accountId: owner,
       inventoryItemId: "item-a",
+      listingId: "listing-a",
       storageLocationId: "storage-1",
       requestedQuantity: 1,
       unitPriceAmount: "15.00",

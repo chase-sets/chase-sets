@@ -389,32 +389,19 @@ function assertSnsString(value: unknown, field: string) {
   return value;
 }
 
-/** The address when it is a plain HTTPS address on an AWS SNS host, or null. */
-function snsUrl(value: string) {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  const trusted =
-    url.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    /^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.hostname);
-  return trusted ? url : null;
-}
+const SNS_ORIGIN = String.raw`https://sns\.[a-z]{2}(?:-[a-z]+)+-\d{1,2}\.amazonaws\.com(?:\.cn)?`;
+const SNS_SIGNING_CERT_URL = new RegExp(`^${SNS_ORIGIN}/SimpleNotificationService-[0-9a-f]+\\.pem$`);
+const SNS_SUBSCRIBE_URL = new RegExp(`^${SNS_ORIGIN}/\\?[^#\\s\\\\]+$`);
 
 function assertTrustedSnsSigningCertUrl(value: string) {
-  const url = snsUrl(value);
-  if (!url || url.search || url.hash || !url.pathname.endsWith(".pem")) {
+  if (!SNS_SIGNING_CERT_URL.test(value)) {
     throw refusedNotice("schema-mismatch", "SNS notification signing certificate URL is not trusted.");
   }
 }
 
 function assertTrustedSnsSubscribeUrl(value: string) {
-  if (snsUrl(value)?.searchParams.get("Action") !== "ConfirmSubscription") {
+  const actions = SNS_SUBSCRIBE_URL.test(value) ? new URL(value).searchParams.getAll("Action") : [];
+  if (actions.length !== 1 || actions[0] !== "ConfirmSubscription") {
     throw refusedNotice("schema-mismatch", "SNS subscription confirmation URL is not trusted.");
   }
 }

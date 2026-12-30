@@ -57,7 +57,13 @@ type Observation = {
   sale_started: readonly string[];
   sale_targets: readonly SaleTarget[];
 };
-type SaleTarget = Readonly<{ identity: string; inventoryItemId: string; storageLocationId: string }>;
+type SaleTarget = Readonly<{
+  identity: string;
+  inventoryItemId: string;
+  storageLocationId: string;
+  /** Absent when an earlier release began recording the line. */
+  listingId?: string;
+}>;
 type LineOutcome = Readonly<{
   identity: string;
   state: "sale" | "gap";
@@ -451,7 +457,12 @@ async function interpretOrder(
             observation.provider_event_id,
             identity,
             JSON.stringify([
-              { identity, inventoryItemId: target.inventoryItemId, storageLocationId: target.storageLocationId },
+              {
+                identity,
+                inventoryItemId: target.inventoryItemId,
+                storageLocationId: target.storageLocationId,
+                listingId: target.listingId,
+              },
             ]),
           ],
         );
@@ -461,6 +472,7 @@ async function interpretOrder(
     const result = await recordMappedChannelSale(deps.channelSaleRecorder, {
       accountId,
       inventoryItemId: target.inventoryItemId,
+      ...(target.listingId === undefined ? {} : { listingId: target.listingId }),
       storageLocationId: target.storageLocationId,
       saleKey,
       requestedQuantity: line.quantity,
