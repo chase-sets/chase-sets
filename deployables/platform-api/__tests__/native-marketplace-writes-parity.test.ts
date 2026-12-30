@@ -40,6 +40,7 @@ describeParity(
     "settings that are refused": async () => (await settings()).settingRefusals,
     "how many orders at once": async () => (await settings()).limitsSet,
     "time away": async () => (await settings()).timeAway,
+    "names a form prepared": async () => (await settings()).settingsPrepared,
     "settings that broke off": async () => (await settings()).settingsBroken,
     "everyone who would change a review of stock": async () => (await stock()).reviewCallers,
     "reviews of stock that are refused": async () => (await stock()).reviewRefusals,

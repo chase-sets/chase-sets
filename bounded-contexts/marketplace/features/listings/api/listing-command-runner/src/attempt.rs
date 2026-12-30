@@ -214,6 +214,11 @@ impl Attempt {
         Self::of(mutation, account, key, account, request)
     }
 
+    /// `mutationKind`.
+    pub fn kind(&self) -> &'static str {
+        self.mutation.kind
+    }
+
     /// Whether what is asked for has this hash.
     pub fn asks(&self, hash: &str) -> bool {
         self.request == hash

@@ -5,7 +5,9 @@
 //! changes (`listing-attempt.ts`), so a change that stored nothing is decided anew when it is sent again.
 
 use crate::{
-    NAME, batches,
+    NAME,
+    attempts::Trouble,
+    batches,
     changes::{Maker, REJECTED, Stop, fields, odd, text_of},
     streams::{self, History},
     time_away::{self, Leave, Plan, REASONS},
@@ -105,12 +107,12 @@ pub async fn change(
         },
     };
     match named(maker.account(), step, headers, &body) {
-        Ok((asked, attempt)) => made(db, maker, &asked, &attempt?).await,
+        Ok((asked, name, attempt)) => made(db, maker, &asked, &name, &attempt?).await,
         Err(refused) => Ok(refused.told()),
     }
 }
 
-type Named = (Asked, Result<Attempt, Failed>);
+type Named = (Asked, Key, Result<Attempt, Failed>);
 
 /// What is asked for, and then the name it is given.
 fn named(account: &str, step: Step, headers: &HeaderMap, body: &Value) -> Result<Named, Refused> {
@@ -137,7 +139,7 @@ fn named(account: &str, step: Step, headers: &HeaderMap, body: &Value) -> Result
         return Err(Refused::Conflict);
     }
     let attempt = attempt.ok_or_else(|| Failed("an account no attempt can name".into()));
-    Ok((asked, attempt))
+    Ok((asked, name, attempt))
 }
 
 impl Asked {
@@ -303,14 +305,20 @@ fn limit(facts: &[Fact]) -> Result<Option<f64>, Stop> {
     Ok(limit)
 }
 
-/// `runListingAttempt` of `appendAttemptCommand`
+/// `runBoundListingAttempt` of `appendAttemptCommand`
 async fn made(
     db: &Pool,
     maker: &Maker,
     asked: &Asked,
+    name: &Key,
     attempt: &Attempt,
 ) -> Result<Answer, Failed> {
     let account = maker.account();
+    match batches::bound(db, account, name, account, attempt).await {
+        Ok(()) => {}
+        Err(Trouble::Reused) => return Ok(Refused::Conflict.told()),
+        Err(_) => return Ok(Refused::Incomplete.told()),
+    }
     let stream = asked.stream(account);
     let Ok(history) = streams::whole(db, &stream, None).await else {
         return Ok(Refused::Incomplete.told());
@@ -451,7 +459,7 @@ mod tests {
         if let Some(body) = body.as_object_mut() {
             body.entry("idempotencyKey").or_insert(NAME.into());
         }
-        let (asked, attempt) = named(ACCOUNT, step, &HeaderMap::new(), &body)?;
+        let (asked, _, attempt) = named(ACCOUNT, step, &HeaderMap::new(), &body)?;
         Ok((asked, attempt.unwrap()))
     }
 
