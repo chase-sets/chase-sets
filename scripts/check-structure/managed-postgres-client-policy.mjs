@@ -215,7 +215,7 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "3095341ffc5953396a3e26c9852b99c495257880d0925a24f23cf75adf8340e3",
   statements: {
-    "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
+    "src/recovery.rs": "8e210d5e4370357fa4a4b73f2f1c81b2f48786cd3f751fa01759298bf2c9fe84",
     "src/lib.rs": "9175937a37ef8467a3e9aef8ea86af4b79077e246165d7ae5ca6a597fcfccf50",
     // The append lock, stream heads, stream names and commit notice every native writer shares.
     "src/event_store.rs": "f08506c30a13d040bd097cc8d4935c3609081fa9bba749c108335e1cafa898d4",
@@ -276,7 +276,7 @@ const projectionRunner = {
       "217ea16b80ba8985ca90e3c6c9cb45e84f89b4da7e5946737d88d6371ebc4770",
   },
   consumers: {
-    "src/postgres/recovery.rs": "22fd50ed3ebb7834a6a837892fa662c490484198ee6882789a666e3663b67ca7",
+    "src/postgres/recovery.rs": "97f04b817007e1e1be8ac209b78e07ff6e5be12caaaa61c265eb63c9101dfb61",
     "src/postgres/retry.rs": "968ff3ea99bf7e9ec2e585892476a39d1f0f060abc5ecf9771a0de02c3b30834",
     // How long a pass and each of its statements may take.
     "src/postgres/clock.rs": "972659e5342bb52eae4e36ba3fd565bb9f138cb89b5ae7d0a4dcab07c2173444",
@@ -291,7 +291,7 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "7163d67da8cb4153c10681e9519d8398c728249658bb7369e242c8a3c89c124b",
-    "src/postgres/target.rs": "f20294fd34f873ae76557ba43a438136d5a1eda0c231a66e60c1555a0388ac50",
+    "src/postgres/target.rs": "2870b9d0784ee108b25c341da3cb7b78801e3f059a8fee62a4b7c772a9995804",
     // Reads what is stored of a context's groups in one statement, for a worker whose groups rest.
     "src/postgres/idle.rs": "5dcb22f40e107829c888147b1e14c705437d66cc1fb9a5431d0feda78439f8d9",
     "src/postgres/lease.rs": "3ba623a3e5f3dba128db567ddc24d32fbf582449e08373049509a96fdb1ed993",
