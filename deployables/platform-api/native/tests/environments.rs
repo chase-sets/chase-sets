@@ -29,6 +29,11 @@ const CHANGES: &[&str] = &[
 
 /// The changes only previews make natively.
 const IN_PREVIEWS: &[&str] = &[
+    "POST /api/marketplace/account/product-alert-intents/{id}/claim",
+    "POST /api/marketplace/account/product-alerts",
+    "POST /api/marketplace/account/product-alerts/{id}/delete",
+    "POST /api/marketplace/account/product-alerts/{id}/pause",
+    "POST /api/marketplace/account/product-alerts/{id}/resume",
     "POST /api/marketplace/account/purchases/{id}/cancel",
     "POST /api/marketplace/account/sales/{id}/cancel",
     "POST /api/marketplace/admin/postage-policies",
@@ -36,6 +41,10 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/admin/postage-policies/{id}/activate",
     "POST /api/marketplace/admin/postage-policies/{id}/clone",
     "POST /api/marketplace/admin/postage-policies/{id}/retire",
+    "POST /api/marketplace/google-shopping/diagnostics/refresh-jobs",
+    "POST /api/marketplace/google-shopping/maintenance/sync-jobs",
+    "POST /api/marketplace/google-shopping/sync-jobs",
+    "POST /api/marketplace/guest/product-alert-intents",
     "PUT /api/marketplace/admin/postage-policies/{id}",
 ];
 
