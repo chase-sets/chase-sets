@@ -16,6 +16,20 @@ const LANDS: &str = include_str!("../../../promotion/magic-basic-land-rarity.ts"
 const CHUNKS: &str = include_str!("../../../../domain/source-observation-payload-chunks.ts");
 const DOMAIN: &str = include_str!("../../../../domain/domain.ts");
 const SCRYFALL: &str = include_str!("../../../providers/scryfall/adapter.ts");
+const TCGDEX: &str = include_str!("../../../providers/tcgdex/adapter.ts");
+const OPTIONS: &str = include_str!("../../../providers/provider-option-query-resolver.ts");
+const QUERIES: &str = include_str!("../../../providers/provider-option-queries.ts");
+const TCGDEX_CLIENT: &str = include_str!("../../../providers/tcgdex-client.ts");
+const SHARED: &str = include_str!(
+    "../../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
+const TCGDEX_CORRECTED: &str = include_str!("../../../providers/tcgdex/card-corrections.ts");
+const TCGDEX_VARIANTS: &str = include_str!("../../../providers/tcgdex/card-variants.ts");
+const NAMES_TAKEN: &str = include_str!("../../../providers/tcgdex-alias-intake.ts");
+const NAMES: &str = include_str!("../../../providers/tcgdex-alias-extraction.ts");
+const GOVERNED: &str = include_str!("../../../governance/catalog-integration-data-governance.ts");
+const REFERENCES: &str =
+    include_str!("../../../promotion/provider-external-reference-extractor.ts");
 const GATHERED: &str = include_str!("../../../source-observation-merge-candidate-runtime.ts");
 const MATCHER: &str = include_str!("../../../promotion/catalog-merge-candidate-matcher.ts");
 const CANDIDATE: &str = include_str!("../../../../domain/catalog-merge-candidate.ts");
@@ -376,6 +390,140 @@ fn the_rules_are_the_incumbent_text() {
             "function scryfallEnvelope(",
             "\nfunction optionalMetadata(",
             0x7e15_9f15_b21a_d893,
+        ),
+        (
+            TCGDEX,
+            "    async planImport(scope) {",
+            "\n    async getTransportDiagnostics(",
+            0x7e1e_e80c_9506_d7e9,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "export async function fetchTcgdexSetObservationPayloads(",
+            "\n/** An id+name pair",
+            0xabc7_8a41_d92f_e41d,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "async function toObservations(",
+            "\nexport async function normalizeTcgdexImageAsset(",
+            0x278b_e481_4d7d_1036,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function sanitizeTcgdexCardPayload(",
+            "\nfunction toJsonValue(",
+            0xec53_db0a_8467_3617,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "async function fetchJson<",
+            "\nfunction requireTcgdexConnector(",
+            0xdde2_d26e_1762_ae79,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "/** An id+name pair",
+            "\nfunction toExpansionOption(",
+            0xb846_0a4d_aa1e_63c7,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "export async function fetchTcgdexExpansionOptions(",
+            "\nasync function toObservations(",
+            0x6da7_d8b2_e0c9_e01b,
+        ),
+        (
+            TCGDEX,
+            "  if (optionKind === \"expansions\"",
+            "\n  }\n",
+            0xcc5a_55f8_b04c_af65,
+        ),
+        (
+            TCGDEX,
+            "function toOptionItem(",
+            "\n}\n",
+            0x3d43_8797_8b37_6a0b,
+        ),
+        (
+            OPTIONS,
+            "export async function listCatalogProviderIntegrationOptionsFromProfiles(",
+            "\n}\n",
+            0x0d84_5604_a1ec_4440,
+        ),
+        (
+            OPTIONS,
+            "function mapOptionRecords(",
+            "\n}\n",
+            0x5a1a_1ad1_9aca_bb30,
+        ),
+        (
+            OPTIONS,
+            "function stringForMapping(",
+            "\nfunction unsupportedQueryError(",
+            0xde0f_5a6b_88d9_bbdb,
+        ),
+        (
+            OPTIONS,
+            "function valueAtPath(",
+            "\n}\n",
+            0x4833_eb17_cdb3_2a1e,
+        ),
+        (
+            QUERIES,
+            "export function tcgdexExpansionOptionRecord(",
+            "\n}\n",
+            0xc1b3_7703_fa6e_4a45,
+        ),
+        (
+            IMPORTS,
+            "  async function listProviderImportTargetOptions(",
+            "\n  }\n",
+            0x433e_c02f_019f_cd95,
+        ),
+        (
+            TCGDEX_CLIENT,
+            "function tcgdexUrl(",
+            "\n}\n",
+            0xb3bc_eed6_f9df_fb7b,
+        ),
+        (
+            SHARED,
+            "export function tcgplayerSharedProductKey(",
+            "\n}\n",
+            0x56b6_77a1_f915_d47e,
+        ),
+        (
+            TCGDEX_CORRECTED,
+            "",
+            "the corrections",
+            0x951d_8cf9_55e1_06cd,
+        ),
+        (TCGDEX_VARIANTS, "", "the variants", 0x05b5_b42a_e282_96f5),
+        (REFERENCES, "", "the references", 0xc47c_6c98_68fe_23ad),
+        (
+            NAMES_TAKEN,
+            "",
+            "the names that are kept",
+            0xce53_d839_1021_6006,
+        ),
+        (
+            NAMES,
+            "",
+            "the names of an observation",
+            0x51c5_560a_005c_46fe,
+        ),
+        (
+            GOVERNED,
+            "export function decideCatalogAliasAcceptance(",
+            "\n}\n",
+            0x94d6_beb8_0cd2_5fb0,
+        ),
+        (
+            IMPORTS,
+            "  async function ingestAliasCandidatesForImportedTarget(",
+            "\n  }\n",
+            0xbdb4_a6bd_787e_1d05,
         ),
     ];
     let moved = pins.iter().filter_map(|&(text, from, to, pin)| {

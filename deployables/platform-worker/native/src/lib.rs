@@ -38,6 +38,11 @@ pub mod dispatchers;
 #[path = "projections/import_batches.rs"]
 pub mod import_batches;
 
+/// What each context's realtime outbox no longer keeps.
+#[cfg(feature = "discovery-projections")]
+#[path = "projections/realtime_outbox.rs"]
+pub mod realtime_outbox;
+
 /// What the wake scheduler leaves behind in the control plane.
 #[cfg(feature = "discovery-projections")]
 #[path = "projections/work_signals.rs"]

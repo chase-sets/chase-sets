@@ -34,6 +34,7 @@ const approved = {
   "bounded-contexts/catalog/features/fields/api/mcp.ts": 1,
   "bounded-contexts/catalog/features/operator-session/api/route.ts": 1,
   "bounded-contexts/catalog/features/product-contents/api/mcp.ts": 1,
+  "bounded-contexts/catalog/features/product-measures/api/mcp.ts": 1,
   "bounded-contexts/catalog/features/provider-scope-discovery/api/mcp.ts": 1,
   "bounded-contexts/catalog/features/provider-scope-mapping/api/mcp.ts": 2,
   "bounded-contexts/catalog/features/reference-data/api/mcp.ts": 2,
