@@ -251,7 +251,7 @@ fn the_rules_are_the_incumbent_text() {
             "function stableFailureReason(",
             0x5b95_9fd8_c6ae_cc2e,
         ),
-        (ORDER_GROUPS, "", "", 0xab2a_3f50_79b3_d2e4),
+        (ORDER_GROUPS, "", "", 0xd3ca_5c8a_07a5_cc12),
         (
             TYPED_IDS,
             "export function parseShipmentId(",

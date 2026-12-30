@@ -153,6 +153,7 @@ const REMOVAL_MEMBERS: Members = &[
                 "support-cancel-order",
                 "seller-cannot-fulfill",
                 "payment-deadline",
+                "payment-dispute-lost",
                 "inventory-unavailable",
                 "fraud",
                 "compensating",
