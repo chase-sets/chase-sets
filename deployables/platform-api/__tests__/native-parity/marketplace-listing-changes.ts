@@ -55,10 +55,14 @@ const elsewhere = {
   productMeasureSnapshot: null,
   shippingAllowancePercentageBps: 0,
   feeLocks: [],
+  shipFromAddress: {
+    ...Object.fromEntries(["company", "line2", "phone", "email"].map((name) => [name, null])),
+    ...{ name: "A Seller", line1: "1 Main St", city: "Town", state: "CA", postalCode: "90001", country: "US" },
+  },
   ...Object.fromEntries(
     [
       ...["itemLanguageCode", "itemTitle", "itemSubtitle", "productSummary", "storageLocationName", "shipFromCode"],
-      ...["shipFromAddress", "marketplaceSalesFeeUnitAmount", "sellerNetUnitAmount", "termsScheduleId"],
+      ...["marketplaceSalesFeeUnitAmount", "sellerNetUnitAmount", "termsScheduleId"],
       ...["termsAgreementId", "termsResolvedAt", "feeQuoteFingerprint", "evidenceRequirements"],
     ].map((name) => [name, null]),
   ),
