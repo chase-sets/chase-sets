@@ -7,11 +7,12 @@
 
 use crate::{
     channel_skus::{self, PRINTING},
+    column,
     mutations::text as bind,
     review_looks::{self, Look, Seen},
 };
 use chase_sets_api_mounts::{Answer, Body, Call, Failed, coerce, rows};
-use chase_sets_event_store::{FromSql, Param, Pool, Row, Session, Type, now};
+use chase_sets_event_store::{Param, Pool, Row, Session, Type, now};
 use chase_sets_inventory_channel_sku_rematch_runner::{
     links::{Card, GRADED, ITEM, REFERENCES, STATE_FORM, Written},
     resolution::{Form, Statement, resolve},
@@ -206,10 +207,6 @@ async fn fields(body: Body) -> Result<Option<Map<String, Value>>, Answer> {
 
 fn misread() -> Answer {
     Answer::refused(StatusCode::BAD_REQUEST, channel_skus::REFUSED, None)
-}
-
-fn column<'a, T: FromSql<'a>>(row: &'a Row, name: &str) -> Result<T, Failed> {
-    row.try_get(name).map_err(|_| rows::unread())
 }
 
 fn parsed(json: &str) -> Result<Value, Failed> {

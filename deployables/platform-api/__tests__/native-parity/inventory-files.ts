@@ -315,6 +315,8 @@ export const fileTables: readonly (readonly [string, readonly Row[]])[] = [
       mapping(4, "card-4", cards.plain, []),
       mapping(5, "Card-4", cards.accented, []),
       mapping(6, "card-1", cards.whole, raw, accounts.stranger),
+      // Nobody has one of these.
+      mapping(7, "card-5", cards.plain, [{ dimensionId: "form", optionId: "none" }]),
     ],
   ],
   ["inventory_switch_runs", runRows],
