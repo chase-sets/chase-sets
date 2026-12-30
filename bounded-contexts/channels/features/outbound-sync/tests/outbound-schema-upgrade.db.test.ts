@@ -57,6 +57,13 @@ describeDb("outbound-sync schema upgrades", () => {
         staged_hold_count: 0,
         staged_hold_at: null,
         staged_hold_revision: null,
+        sent_payload: null,
+        sent_payload_digest: null,
+        sent_claim_generation: null,
+        no_raise_claim_generation: null,
+        shown_quantity: null,
+        shown_price_amount_minor: null,
+        shown_at: null,
       })),
     });
     const upgradedLedger = await outboundLedger();

@@ -541,6 +541,30 @@ describe("product asset normalization", () => {
     expect(storedAssets).toHaveLength(7);
     expect(JSON.stringify(assetSet)).not.toContain("https://images.lorcanajson.org/cards/en/1/041.webp");
   });
+
+  it("stops waiting for a Lorcana picture that does not arrive in time", async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(limit.signal);
+    const picture = normalizeLorcanaImageAsset({
+      shape: "pokemon-card",
+      providerKey: "lorcanajson",
+      imageUrls: ["https://images.lorcanajson.org/cards/en/1/041.webp"],
+      observedAt: "2026-06-23T00:00:00.000Z",
+      storageBaseKey: "catalog/items/cat_lorcana/product-image",
+      fetcher: (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) return reject(new Error("the request has no time limit"));
+          signal.addEventListener("abort", () => reject(signal.reason as Error));
+        }),
+      assetStorage: { putObject: async ({ key }) => ({ key, publicUrl: `https://synthetic.invalid/${key}` }) },
+    });
+    limit.abort(new DOMException("The operation timed out.", "TimeoutError"));
+
+    await expect(picture).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(15_000);
+    timeout.mockRestore();
+  });
 });
 
 async function flatPicture(width: number, height: number, ground: string, drawn = ""): Promise<Uint8Array> {
