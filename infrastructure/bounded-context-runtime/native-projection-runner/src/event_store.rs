@@ -9,6 +9,25 @@ use serde_json::json;
 pub const APPEND_LOCK: i64 = -8_041_932_795_057_830_931;
 /// `EVENT_STORE_MAX_PAYLOAD_BYTES`.
 pub const PAYLOAD_LIMIT: usize = 64 * 1024;
+/// `EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES`.
+pub const LARGE_PAYLOAD_LIMIT: usize = 1024 * 1024;
+/// `LARGE_EVENT_TYPES`.
+const LARGE_EVENTS: &[&str] = &[
+    "checkout.session.fulfillment-preview-recorded",
+    "checkout.session.reservations-recorded",
+    "ordering.order.created",
+    "ordering.order.cancelled",
+    "fulfillment.shipment.created",
+    "payments.payment.creation-recorded.v1",
+    "payments.payment-created",
+    "payments.payment-captured",
+    "payments.payment-failed",
+    "payments.payment-refunded",
+    "payments.payment-disputed",
+    "payments.payment-fraud-warning-received",
+    "payments.payment-fraud-review-opened",
+    "payments.payment-fraud-review-closed",
+];
 /// `EVENT_STORE_WAKE_NOTIFICATION_MAX_PAYLOAD_BYTES`.
 pub const WAKE_LIMIT: usize = 4 * 1024;
 
@@ -20,6 +39,15 @@ pub const SHARE_APPEND: &str = "SELECT pg_advisory_xact_lock_shared($1::bigint)"
 pub const MOVE_HEAD: &str = "UPDATE event_store_streams SET current_version = $2, updated_at = $3::text::timestamptz WHERE stream_id = $1";
 /// Sends a `wake`.
 pub const NOTIFY: &str = "SELECT pg_notify('platform_event_store_commits', $1)";
+
+/// `eventStoreMaxPayloadBytes`.
+pub fn payload_limit(kind: &str) -> usize {
+    if LARGE_EVENTS.contains(&kind) {
+        LARGE_PAYLOAD_LIMIT
+    } else {
+        PAYLOAD_LIMIT
+    }
+}
 
 /// `streamContextName`: the text before the first dot, unless that is empty.
 pub fn context_name(stream: &str) -> &str {
@@ -101,6 +129,25 @@ mod tests {
         assert_eq!(wake(&"t".repeat(room)).unwrap().len(), WAKE_LIMIT);
         assert_eq!(wake(&"t".repeat(room + 1)), None);
         assert_eq!(wake(&"\u{e9}".repeat(room / 2 + 1)), None);
+    }
+
+    /// `event-store.ts` has the only list. When this fails, take its list and its limits.
+    #[test]
+    fn the_events_that_may_be_large_are_the_ones_the_event_store_lists() {
+        let store = include_str!("../../../event-core-postgres/event-store.ts").replace('\r', "");
+        for text in [
+            "export const EVENT_STORE_MAX_PAYLOAD_BYTES = 64 * 1024;",
+            "export const EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES = 1024 * 1024;",
+            "return LARGE_EVENT_TYPES.has(eventType) ? EVENT_STORE_LARGE_EVENT_MAX_PAYLOAD_BYTES : EVENT_STORE_MAX_PAYLOAD_BYTES;",
+        ] {
+            assert!(store.contains(text), "{text}");
+        }
+        let (_, list) = store.split_once("const LARGE_EVENT_TYPES").unwrap();
+        let (list, _) = list.split_once("]);").unwrap();
+        let listed: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        assert_eq!(listed, LARGE_EVENTS);
+        assert_eq!(payload_limit("ordering.order.created"), LARGE_PAYLOAD_LIMIT);
+        assert_eq!(payload_limit("checkout.session.started"), PAYLOAD_LIMIT);
     }
 
     #[test]

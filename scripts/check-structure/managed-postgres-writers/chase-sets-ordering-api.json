@@ -14,7 +14,7 @@
   ],
   "consumers": {
     "src/cancel.rs": "51a8c1b3e6f2c1b60fd95c828f9e5edfdceb7f0a3f06b8b6f0074449996fe816",
-    "src/changes.rs": "3224fe20b2e762d98dee9ae54f699934bb50b1af9e89075ac19c77c729382fc4",
+    "src/changes.rs": "76384e50150dc93b5c6d30ce31d56851f406612993738d8d64ede7f2ba0fd568",
     "src/checkout.rs": "ac4e6fa7fe5edd95015585c0b6eccf0b6d21829bc2da810b98e00f4a5d250694",
     "src/checkout/asked.rs": "722ceff9c5bff5345cf5c62f283ee0406c6c1f196ca3f3aa6022ae2dc16ba94a",
     "src/checkout/claims.rs": "b9c0758ab3995588416d2b14182ad2a3c2cfeec864ac383e9cb3d7183623ba9a",
