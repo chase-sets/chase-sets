@@ -1557,8 +1557,9 @@ fn restock(stand: &Stand, method: &Method, rest: &str, headers: &HeaderMap, body
 }
 
 /// Starting checkout, as the stand-in answers it: the readiness is read again with the posted
-/// decision (`cr_fresh`); `buyer`'s session starts as `chk_1` with a receipt, and `blocked`'s is
-/// refused as the API refuses a cart that changed. A guest cart merges one line. An entry key says
+/// decision (`cr_fresh`); `buyer`'s session starts as `chk_1` with a receipt, `blocked`'s is refused
+/// as the API refuses a cart that changed, and `collector`'s as it refuses one that is too large. A
+/// guest cart merges one line. An entry key says
 /// what else happens: `chkentry_lost_`'s session opens as `chk_lost` and its answer is lost (the
 /// attempt is kept), `chkentry_unknown_`'s answer is lost and nothing is kept, and
 /// `chkentry_closed_`'s is refused as Checkout refuses a closed checkout.
@@ -1610,6 +1611,9 @@ fn checkout(stand: &Stand, session: &str, method: &Method, path: &str, body: &st
             "readiness_snapshot_stale",
             "Cart readiness changed. Review your cart before checkout.",
         ),
+        "/api/marketplace/account/checkout-sessions" if session == "collector" => {
+            refusal(StatusCode::BAD_REQUEST, "cart_too_large", CART_TOO_LARGE)
+        }
         "/api/marketplace/account/checkout-sessions" => {
             let receipt = r#"[{"sourceContextName":"checkout","maxGlobalPosition":"9","eventIds":["evt_1"]}]"#;
             let receipt = percent_encoding::utf8_percent_encode(receipt, percent_encoding::NON_ALPHANUMERIC).to_string();
@@ -39619,6 +39623,26 @@ async fn checkout_start_for_the_cart_reads_its_readiness_and_a_refusal_shows_its
     assert!(html.contains(r#"href="/account/cart""#), "{html}");
     // How many items the cart holds was not read, so the page does not say.
     assert!(!page.contains("1 item"), "{page}");
+}
+
+/// Checkout's words for a cart that does not fit in one checkout.
+const CART_TOO_LARGE: &str = "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.";
+
+#[tokio::test]
+async fn a_cart_too_large_for_one_checkout_says_to_split_it() {
+    let pilot = Pilot::new().await;
+    // From checkout start: what to do, the way back to the cart, and no form to try the same cart again.
+    let (status, _, html) = pilot.send(post("/checkout/buy/readiness", "collector", "source=cart", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    let page = text(&html);
+    assert!(page.contains("This cart is too large for one checkout"), "{page}");
+    assert!(page.contains("Remove some items, check out, and then buy the rest. Nothing was ordered or charged."), "{page}");
+    assert!(html.contains(r#"href="/account/cart""#) && !html.contains("entryAttemptKey"), "{html}");
+    assert!(!page.contains("Event payload"), "{page}");
+    // From the cart: Checkout's own words, on the cart.
+    let (status, _, html) = pilot.send(post(CHECK_OUT, "collector", DECLINED, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains(CART_TOO_LARGE), "{html}");
 }
 
 #[tokio::test]
