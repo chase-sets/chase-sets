@@ -98,7 +98,7 @@ describe("product asset normalization", () => {
           }),
       );
       await vi.waitFor(() => expect(waiting).toHaveLength(7));
-      for (const finish of waiting.toReversed()) finish();
+      for (const finish of waiting.reverse()) finish();
 
       const { source, variants } = await picture;
       expect(source.storageKey).toMatch(/^card\/source-/);
