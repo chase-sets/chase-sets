@@ -285,7 +285,7 @@ pub fn seller_features(session: Option<&Session>) -> bool {
 /// (`ensureAnonymousSellListId`).
 fn guest_sell_list(headers: &HeaderMap) -> String {
     cookie::get(headers, ANONYMOUS_SELL_LIST_COOKIE)
-        .filter(|id| id.starts_with("anon_"))
+        .filter(|id| crate::cart::is_guest(id))
         .map(str::to_owned)
         .unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple()))
 }

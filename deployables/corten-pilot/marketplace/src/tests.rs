@@ -18317,11 +18317,13 @@ async fn a_guests_draft_is_claimed_into_the_form_and_one_it_cannot_claim_says_so
     let sent = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.starts_with(CLAIMS)).cloned().expect("the claim");
     assert_eq!(sent.headers["x-marketplace-anonymous-listing-draft-id"], "anon_cmd_1");
     assert!(html.contains(r#"value="45.00""#) && text(&html).contains("Twilight Masquerade Elite Trainer Box"), "{html}");
-    // Without the guest's owner nothing is asked.
-    let (status, _, html) = pilot.send(claim("other=1")).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.starts_with(CLAIMS)).count(), 1);
-    assert!(!html.contains(r#"value="45.00""#), "{html}");
+    // Without the guest's owner nothing is asked, and the prefix alone names no guest.
+    for cookie in ["other=1", "chase_sets_anonymous_listing_drafts=anon_"] {
+        let (status, _, html) = pilot.send(claim(cookie)).await;
+        assert_eq!(status, StatusCode::OK, "{cookie}");
+        assert_eq!(pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.starts_with(CLAIMS)).count(), 1, "{cookie}");
+        assert!(!html.contains(r#"value="45.00""#), "{html}");
+    }
 }
 
 #[tokio::test]

@@ -653,7 +653,7 @@ pub(crate) async fn page(
     // A guest's listing draft, claimed after registering (`claimAnonymousListingDraftIntent`).
     let mut claim_failed = None;
     if !draft.claim.is_empty() {
-        let owner = cookie::get(&headers, ANONYMOUS_LISTING_DRAFT_COOKIE).filter(|id| id.starts_with("anon_"));
+        let owner = cookie::get(&headers, ANONYMOUS_LISTING_DRAFT_COOKIE).filter(|id| crate::cart::is_guest(id));
         match owner {
             None => claim_failed = Some(t.route_listing_draft_not_found().to_owned()),
             Some(owner) => match caller.claim_draft(owner, &draft.claim).await {

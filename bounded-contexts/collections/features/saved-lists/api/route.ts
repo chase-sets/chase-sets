@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { createPolicyBackedRateLimiter, type RateLimitRuleResolver } from "@chase-sets/http/rate-limit";
 import { Hono } from "hono";
 import type { CollectionsApiEnv } from "../../../api";
@@ -274,7 +275,7 @@ function parseSurface(value: unknown): SavedListDiscoverySurface {
 function readAnonymousOwnerId(value: string | undefined) {
   try {
     const normalized = savedListCanonicalIdentifier(value);
-    return normalized.startsWith("anon_") ? normalized : null;
+    return isGuestOwnerId(normalized) ? normalized : null;
   } catch {
     return null;
   }

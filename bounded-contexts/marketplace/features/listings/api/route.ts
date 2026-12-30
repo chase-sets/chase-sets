@@ -1,7 +1,7 @@
 import { MarketplaceListingRequestError } from "./listing-request-error";
 import { createHash } from "node:crypto";
 import { getCookie } from "hono/cookie";
-import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf } from "@chase-sets/auth-context";
+import { AUTH_SESSION_COOKIE_NAME, currentAuthSessionIdOf, isGuestOwnerId } from "@chase-sets/auth-context";
 import {
   acceptListingTargetPriceSchema,
   activateListingForChannelSchema,
@@ -94,7 +94,7 @@ function requireListingAccess(
 
 function requireAnonymousListingDraftOwnerId(c: { req: { header(name: string): string | undefined } }) {
   const ownerId = c.req.header("x-marketplace-anonymous-listing-draft-id")?.trim() ?? "";
-  return ownerId.startsWith("anon_") ? ownerId : null;
+  return isGuestOwnerId(ownerId) ? ownerId : null;
 }
 
 /**

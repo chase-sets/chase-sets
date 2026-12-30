@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import { t } from "@chase-sets/localization";
 import { Hono, type Context } from "hono";
 import type { CheckoutApiEnv } from "../../../api";
@@ -110,7 +111,7 @@ export function createGuestCommandAttemptRoutes(
     const sellList = c.req.query("kind")?.startsWith("sell-list-");
     const ownerKey =
       c.req.header(sellList ? "x-checkout-anonymous-sell-list-id" : "x-checkout-anonymous-cart-id")?.trim() ?? "";
-    if (!ownerKey.startsWith("anon_")) {
+    if (!isGuestOwnerId(ownerKey)) {
       return c.json(
         {
           error: {

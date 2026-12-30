@@ -145,6 +145,26 @@ export async function replacePolicyDocument<Value>(
   return { documentId, version: 1 };
 }
 
+/** For seeding: another pass may have stored the policy already, which the read model does not show yet. */
+export async function createPolicyDocumentUnlessStored<Value>(
+  policies: Readonly<{
+    createPolicyDocument: <V>(
+      definition: PolicyDefinition<V>,
+      params: Omit<CreatePolicyDocumentParams<V>, "documentId">,
+      context: EventStoreContext,
+    ) => Promise<unknown>;
+  }>,
+  definition: PolicyDefinition<Value>,
+  params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
+  context: EventStoreContext,
+): Promise<void> {
+  try {
+    await policies.createPolicyDocument(definition, params, context);
+  } catch (error) {
+    if (!(error instanceof PlatformPolicyDomainError && error.message === POLICY_CHANGED_MESSAGE)) throw error;
+  }
+}
+
 type ActivePolicyWindow = Readonly<{
   documentId: string;
   value: unknown;

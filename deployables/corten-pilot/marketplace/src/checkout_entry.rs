@@ -90,7 +90,7 @@ pub fn payload(body: &Value, anonymous_cart: Option<&str>) -> Value {
             "readinessSourceRevision": text(source, &["readinessSourceRevision"]),
             "readinessDecisions": decisions(source.get("readinessDecisions")),
         });
-        if let Some(id) = anonymous_cart.map(str::trim).filter(|id| id.starts_with("anon_")) {
+        if let Some(id) = anonymous_cart.map(str::trim).filter(|id| crate::cart::is_guest(id)) {
             cart["presentedAnonymousCartId"] = id.into();
         }
         return json!({ "source": cart, "shippingOption": shipping, "optimizationGoal": goal });

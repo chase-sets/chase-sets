@@ -2,6 +2,7 @@ import type { BcSeedOptions, EnvironmentDataProfile } from "@chase-sets/bounded-
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { identitySeedIds } from "@chase-sets/identity-seed";
 import { buildCreatePolicyDocumentCommand } from "@chase-sets/platform-policy/commands";
+import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import { commercialTermsSeedIds } from "../seed-support/ids";
 import { createCommercialTermsServices, type CommercialTermsServices } from "./services";
 import { agreementStreamId } from "./policy-runtime";
@@ -173,7 +174,8 @@ async function seedMarketplaceSalesFeeScheduleIfMissing(
   if (await policyDocumentExistsByKey(services.db, marketplaceSalesFeeSchedulePolicy.policyKey)) {
     return;
   }
-  await services.policies.createPolicyDocument(
+  await createPolicyDocumentUnlessStored(
+    services.policies,
     marketplaceSalesFeeSchedulePolicy,
     {
       value: MARKETPLACE_SALES_FEE_SCHEDULE_LAUNCH_POLICY_VALUE,
@@ -203,7 +205,8 @@ async function seedCheckoutProcessingFeePolicyIfMissing(
     return;
   }
 
-  await services.policies.createPolicyDocument(
+  await createPolicyDocumentUnlessStored(
+    services.policies,
     checkoutProcessingFeePolicy,
     {
       value: CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,

@@ -8,6 +8,7 @@ import {
   createAuthBootstrapContext,
   isAgentOAuthOperatorScope,
   isAgentOAuthScope,
+  isGuestOwnerId,
   normalizeAgentOAuthScopes,
   parseCookieHeader,
   readAuthSessionToken,
@@ -18,6 +19,13 @@ import {
   permissionAwaitsEmailVerification,
   type ResolvedActor,
 } from "./index";
+
+describe("guest ids", () => {
+  it("names a guest only when something follows the prefix", () => {
+    expect(["anon_cmd_1", "anon_x"].filter(isGuestOwnerId)).toEqual(["anon_cmd_1", "anon_x"]);
+    expect([null, undefined, "", "anon", "anon_", "anon_ ", "acc_1", " anon_1"].some(isGuestOwnerId)).toBe(false);
+  });
+});
 
 describe("acting as a platform admin", () => {
   const agentGrant = {

@@ -4,6 +4,7 @@ import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-po
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { identitySeedIds } from "@chase-sets/identity-seed";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
+import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import type { AccountId, OrderId, SupportRequestId, TenantId, UserId } from "@chase-sets/primitives/typed-ids";
 import { createPlatformOperationsServices, type PlatformOperationsServices } from "./services";
 import {
@@ -111,7 +112,8 @@ async function seedPolicyDocumentIfMissing<Value>(
     return;
   }
 
-  await services.policies.createPolicyDocument(
+  await createPolicyDocumentUnlessStored(
+    services.policies,
     definition,
     {
       value,

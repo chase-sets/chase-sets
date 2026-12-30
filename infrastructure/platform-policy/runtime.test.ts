@@ -14,6 +14,7 @@ import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/
 import { createPolicyCache } from "./cache";
 import { gracePeriodPolicy } from "./examples/grace-period-policy";
 import { buildPolicyDocumentProjectionHandlers } from "./projection";
+import { createPolicyDocumentUnlessStored } from "./replacement";
 import { createPolicyRuntime } from "./runtime";
 import { definePolicy } from "./define-policy";
 
@@ -279,6 +280,28 @@ function createFakePolicyDb(options: Readonly<{ overlappingDocumentId?: string }
         return { rows: options.overlappingDocumentId ? [{ document_id: options.overlappingDocumentId }] : [] };
       }
 
+      if (sql.includes("AS active_revisions")) {
+        const [policyKey] = params;
+        const active_revisions = String(
+          history.filter((row) => row.policy_key === policyKey && row.status === "active").length,
+        );
+        const active = [...documents.values()].filter((row) => row.policy_key === policyKey && row.status === "active");
+        if (options.overlappingDocumentId) {
+          active.push({
+            document_id: options.overlappingDocumentId,
+            value: {},
+            effective_from: "2020-01-01T00:00:00.000Z",
+            effective_until: null,
+            stream_version: 1,
+          });
+        }
+        return {
+          rows: active.length
+            ? active.map((row) => ({ ...row, active_revisions }))
+            : [{ active_revisions, document_id: null }],
+        };
+      }
+
       if (sql.includes("DISTINCT ON (policy_key)")) {
         return { rows: [...documents.values()] };
       }
@@ -335,13 +358,12 @@ describe("platform policy runtime (define -> create -> revise -> resolve -> inva
         await runtime.createPolicyDocument(gracePeriodPolicy, createParams, context);
         return getEventCommitMetadata().sources.map((source) => source.sourceContextName);
       });
-    const { eventStore } = createInMemoryEventStore();
-    const { db } = createFakePolicyDb();
+    const deps = () => ({ eventStore: createInMemoryEventStore().eventStore, db: createFakePolicyDb().db });
 
-    expect(
-      await receiptSources(createPolicyRuntime({ eventStore, db, commitSourceContextName: "marketplace" })),
-    ).toEqual(["marketplace"]);
-    expect(await receiptSources(createPolicyRuntime({ eventStore, db }))).toEqual(["platform-policy"]);
+    expect(await receiptSources(createPolicyRuntime({ ...deps(), commitSourceContextName: "marketplace" }))).toEqual([
+      "marketplace",
+    ]);
+    expect(await receiptSources(createPolicyRuntime(deps()))).toEqual(["platform-policy"]);
   });
 
   it("resolves the compiled default before any document exists", async () => {
@@ -869,7 +891,7 @@ describe("caller-chosen policy document creation", () => {
     expect(allEvents).toHaveLength(0);
   });
 
-  it("keeps the random-id create's projection overlap rejection unchanged", async () => {
+  it("refuses a create that overlaps the policy in force, and appends nothing", async () => {
     const { eventStore, allEvents } = createInMemoryEventStore();
     const { db } = createFakePolicyDb({ overlappingDocumentId: "pol_existing" });
 
@@ -879,6 +901,22 @@ describe("caller-chosen policy document creation", () => {
       `Active policy document pol_existing already covers policy '${gracePeriodPolicy.policyKey}' for that effective window.`,
     );
     expect(allEvents).toHaveLength(0);
+  });
+});
+
+describe("seeding a policy", () => {
+  it("leaves alone a policy another pass has just stored, and reports any other refusal", async () => {
+    const { eventStore, allEvents } = createInMemoryEventStore();
+    const { db } = createFakePolicyDb();
+    const seed = (runtime: ReturnType<typeof createPolicyRuntime>, params = createParams) =>
+      createPolicyDocumentUnlessStored(runtime, gracePeriodPolicy, params, context);
+
+    await seed(createPolicyRuntime({ eventStore, db }));
+    await seed(createPolicyRuntime({ eventStore, db }));
+    expect(allEvents).toHaveLength(1);
+
+    const covered = createFakePolicyDb({ overlappingDocumentId: "pol_existing" });
+    await expect(seed(createPolicyRuntime({ eventStore, db: covered.db }))).rejects.toThrow("already covers policy");
   });
 });
 

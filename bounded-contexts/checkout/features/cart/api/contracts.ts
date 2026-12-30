@@ -1,3 +1,4 @@
+import { isGuestOwnerId } from "@chase-sets/auth-context";
 import type { CheckoutCartReadAuthority } from "../domain/domain";
 import type { CheckoutCartLineRow } from "../read-model/queries";
 import type { CheckoutCartLine } from "../ui/contracts";
@@ -39,7 +40,7 @@ export function cartLineToSessionLine(line: CheckoutCartLineRow): CheckoutSessio
 
 export function normalizePresentedAnonymousCartId(value: string | null | undefined) {
   const normalized = value?.trim() ?? "";
-  return normalized.startsWith("anon_") ? normalized : null;
+  return isGuestOwnerId(normalized) ? normalized : null;
 }
 
 /**

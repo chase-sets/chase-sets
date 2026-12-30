@@ -2,6 +2,7 @@ import {
   AUTH_GUEST_CHECKOUT_COOKIE_NAME,
   CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME,
   parseCookieHeader,
+  isGuestOwnerId,
 } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
 import { createId } from "@chase-sets/primitives/typed-ids";
@@ -13,7 +14,7 @@ const ONE_DAY_SECONDS = 60 * 60 * 24;
 
 export function readAnonymousCartId(request: Request) {
   const value = parseCookieHeader(request.headers.get("cookie")).get(CHECKOUT_ANONYMOUS_CART_COOKIE_NAME) ?? null;
-  return value?.startsWith("anon_") ? value : null;
+  return isGuestOwnerId(value) ? value : null;
 }
 
 export function ensureAnonymousCartId(request: Request) {
@@ -22,7 +23,7 @@ export function ensureAnonymousCartId(request: Request) {
 
 export function readAnonymousSellListId(request: Request) {
   const value = parseCookieHeader(request.headers.get("cookie")).get(CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME) ?? null;
-  return value?.startsWith("anon_") ? value : null;
+  return isGuestOwnerId(value) ? value : null;
 }
 
 export function ensureAnonymousSellListId(request: Request) {

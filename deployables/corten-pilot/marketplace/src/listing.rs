@@ -128,7 +128,7 @@ fn register_href(intent: &str) -> String {
 /// (`ensureAnonymousListingDraftOwnerId`).
 fn guest_owner(headers: &HeaderMap) -> String {
     cookie::get(headers, ANONYMOUS_LISTING_DRAFT_COOKIE)
-        .filter(|id| id.starts_with("anon_"))
+        .filter(|id| crate::cart::is_guest(id))
         .map(str::to_owned)
         .unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple()))
 }

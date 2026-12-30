@@ -13,6 +13,10 @@ import type {
   LegacyScheduleCreatedEvent,
   LegacyScheduleRevisedEvent,
 } from "./legacy-policy-events";
+import {
+  CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
+  checkoutProcessingFeePolicy,
+} from "../../features/checkout-processing-fee/domain/policy";
 import { commercialTermsSchedulePolicy } from "./terms-policy";
 import { DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS } from "./common";
 
@@ -139,6 +143,34 @@ describe("commercial terms policy command consistency", () => {
         },
       ],
     });
+  });
+
+  it("puts one of two policies created at the same moment in force", async () => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const runtime = createCommercialTermsPolicyRuntime({
+      eventStore,
+      db: { query: async () => ({ rows: [] }) } as never,
+    });
+    const create = (effectiveFrom: string) =>
+      runtime.createPolicyDocument(
+        checkoutProcessingFeePolicy,
+        {
+          value: CHECKOUT_PROCESSING_FEE_LAUNCH_POLICY_VALUE,
+          status: "active",
+          effectiveFrom,
+          effectiveUntil: null,
+          actorUserId: "usr_admin",
+        },
+        {
+          tenantId: "tnt_test" as never,
+          audit: { performedByUserId: "usr_admin" as never, forAccountId: "acc_admin" as never },
+        },
+      );
+
+    const outcomes = await Promise.allSettled([create("2027-01-01T00:00:00.000Z"), create("2027-02-01T00:00:00.000Z")]);
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(allEvents).toHaveLength(1);
   });
 });
 

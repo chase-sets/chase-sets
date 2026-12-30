@@ -230,6 +230,35 @@ describeDb("Listing Evidence Policy drafts on a real database", () => {
     expect(await events()).toHaveLength(before + (inForce ? 3 : 2));
   });
 
+  it("lets one of two people creating a policy at once through", async () => {
+    const create = (by: PolicyRuntime, effectiveFrom = startsAt, status: "active" | "inactive" = "active") =>
+      by.createPolicyDocument(
+        marketplaceListingEvidencePolicy,
+        {
+          value: { ...LISTING_EVIDENCE_LAUNCH_POLICY_VALUE, rules, lifecycle: "active" },
+          status,
+          effectiveFrom,
+          effectiveUntil: null,
+          actorUserId: "usr_admin",
+        },
+        context,
+      );
+
+    const outcomes = await Promise.allSettled([create(staffMember().policies), create(staffMember().policies)]);
+
+    expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = outcomes.find((outcome) => outcome.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason.message).toContain("changed a moment ago");
+    // The read model does not show the first one yet, and a second try still cannot get past it.
+    await expect(create(policies)).rejects.toThrow("changed a moment ago");
+    expect(await events()).toHaveLength(1);
+    await project();
+    await expect(create(policies)).rejects.toThrow("already covers policy");
+    // Policies that are not in force may be stored side by side.
+    await Promise.all([create(policies, startsAt, "inactive"), create(policies, startsAt, "inactive")]);
+    expect(await events()).toHaveLength(3);
+  });
+
   it("replaces a policy an earlier release ended without a successor", async () => {
     const old = await policyInForce(startsAt);
     const draft = await validatedDraft("Successor");

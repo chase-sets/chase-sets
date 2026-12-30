@@ -23,6 +23,7 @@ import { identitySeedIds } from "@chase-sets/identity-seed";
 import { paymentsReservedSeedIds } from "@chase-sets/payments/seed-support/ids";
 import { settlementReservedSeedIds } from "@chase-sets/settlement/seed-support/ids";
 import type { PolicyDefinition } from "@chase-sets/platform-policy/define-policy";
+import { createPolicyDocumentUnlessStored } from "@chase-sets/platform-policy/replacement";
 import { normalizeCurrencyCode } from "./common";
 import { createSettlementServices, type SettlementServices } from "./services";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
@@ -643,7 +644,8 @@ async function seedSettlementPolicyDocumentIfMissing<Value>(
     return;
   }
 
-  await services.policies.createPolicyDocument(
+  await createPolicyDocumentUnlessStored(
+    services.policies,
     definition,
     {
       value,

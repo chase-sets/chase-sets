@@ -181,6 +181,10 @@ export type PolicyRuntime = Readonly<{
     context: EventStoreContext,
   ) => Promise<ValidatedConsentActivationAuthoritySnapshot>;
   commandHandler: CommandHandler<PolicyDocumentCommand, PolicyDocumentState, PolicyDocumentEvent>;
+  /**
+   * An active document goes through `replacePolicyDocument` with nothing to
+   * replace, so two created at the same moment cannot both be in force.
+   */
   createPolicyDocument: <Value>(
     definition: PolicyDefinition<Value>,
     params: Omit<CreatePolicyDocumentParams<Value>, "documentId">,
@@ -438,14 +442,11 @@ export function createPolicyRuntime(deps: PolicyRuntimeDeps): PolicyRuntime {
       return consentActivation.read(definition.policyKey);
     },
     async createPolicyDocument(definition, params, context) {
+      if (params.status === "active") {
+        return replacePolicyDocument(deps, definition, { ...params, replacesDocumentId: null }, context);
+      }
       const documentId = createId("pol");
       const command = buildCreatePolicyDocumentCommand(definition, { ...params, documentId });
-      await assertNoActiveOverlap({
-        policyKey: definition.policyKey,
-        status: params.status,
-        effectiveFrom: params.effectiveFrom,
-        effectiveUntil: params.effectiveUntil,
-      });
       const result = await commandHandler({
         streamId: policyDocumentStreamId(documentId),
         command,

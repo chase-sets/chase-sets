@@ -429,13 +429,10 @@ export function createCommercialTermsPolicyRuntime(
   return {
     commandHandler,
     async createPolicyDocument(definition, params, context) {
+      if (params.status === "active") {
+        return replacePolicyDocument(deps, definition, { ...params, replacesDocumentId: null }, context);
+      }
       const documentId = createId("pol");
-      await assertNoActiveOverlap(deps.db, {
-        policyKey: definition.policyKey,
-        status: params.status,
-        effectiveFrom: params.effectiveFrom,
-        effectiveUntil: params.effectiveUntil,
-      });
       const command = buildCreatePolicyDocumentCommand(definition, { ...params, documentId });
       const result = await commandHandler({ streamId: policyDocumentStreamId(documentId), command, context });
       return { documentId, version: result.version };

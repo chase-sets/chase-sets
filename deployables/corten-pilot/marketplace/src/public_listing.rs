@@ -322,7 +322,7 @@ pub(crate) async fn report(
     if details.chars().count() > MOST_DETAILS {
         return again(refused(p.listing_report_details_too_long()), StatusCode::UNPROCESSABLE_ENTITY).await;
     }
-    let kept = cookie::get(&headers, ANONYMOUS_REPORT_COOKIE).filter(|id| id.starts_with("anon_")).map(str::to_owned);
+    let kept = cookie::get(&headers, ANONYMOUS_REPORT_COOKIE).filter(|id| crate::cart::is_guest(id)).map(str::to_owned);
     let anonymous = kept.clone().unwrap_or_else(|| format!("anon_cmd_{}", uuid::Uuid::new_v4().simple()));
     let Some(attempt) = marketplace_attempt::presented(field(&raw, ATTEMPT)) else {
         let t: ListingMsg = req.t();
