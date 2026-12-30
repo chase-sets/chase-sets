@@ -591,7 +591,7 @@ it.skipIf(!config)(
           await resolve(id, { resolutionType: "return-for-refund", refundAmount: "9.00", resolvedAt: at(8) });
           await support(id, "return-condition-disputed", { supportRequestId: id, disputedAt: at(8) });
         }
-        for (const [id, decision] of Object.entries(decided)) if (decision) await decide(id, ...decision);
+        for (const [id, decision] of Object.entries(decided)) if (decision) await decide(id, decision[0], decision[1]);
         await decide("dec_twice", "none", null, 10);
         await decide("dec_unknown", "none", null);
         await support("dec_part", "closed", { supportRequestId: "dec_part", closedAt: at(11) });
