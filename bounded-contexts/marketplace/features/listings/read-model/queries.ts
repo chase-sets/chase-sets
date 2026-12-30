@@ -307,9 +307,9 @@ const supplyProductColumnsSql = `(
         LIMIT 1
       ) AS product_measure_snapshot`;
 
-/** A seller's Listing with what is left to sell. A Listing whose stock is unknown has none. */
+/** A seller's Listing with what is left to sell. One whose stock is unknown, or whose own quantity has sold, has none. */
 const sellerListingColumnsSql = `listing.*, COALESCE((
-         SELECT LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0))
+         SELECT CASE WHEN listing.pause_reason = 'quantity-sold' THEN 0 ELSE LEAST(listing.quantity_cap, GREATEST(item.total_quantity - active_holds.held_quantity, 0)) END
          FROM marketplace_supply_items AS item${activeSupplyHoldQuantityJoinSql}
          WHERE item.item_id = listing.inventory_item_id
        ), 0) AS visible_quantity`;

@@ -2021,6 +2021,7 @@ export function createAccountListingRoutes(
         "listing-not-found",
         "inventory-item-not-found",
         "quantity-exceeds-stock",
+        "quantity-sold",
         "command-rejected",
         "certification-number-required",
         "evidence-incomplete",

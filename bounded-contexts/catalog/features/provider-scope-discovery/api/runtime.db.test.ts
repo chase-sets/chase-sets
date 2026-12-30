@@ -16,6 +16,7 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as catalogModule } from "../../../index";
 import type { ReferenceRecordId } from "../../../ids";
 import { createCatalogServices } from "../../../support/authoring-support/services";
+import { requestEvents } from "../../../tests/request-events";
 import { localizedTextMapFromEnglish } from "../../../support/runtime-support/common";
 import { createProviderScopeMappingRuntime } from "../../provider-scope-mapping/api/runtime";
 import { providerScopeMappingStreamId } from "../../provider-scope-mapping/domain/domain";
@@ -130,6 +131,8 @@ describeDb("provider scope discovery runtime db", () => {
     cadenceConfig?: readonly ProviderRefreshCadenceConfig[];
     failQueryKinds?: readonly string[];
     failMappingFor?: string;
+    /** What the refused mapping throws, or null to let it through this time. */
+    mappingFailure?: () => Error | null;
     queryIntegrationOptions?: ProviderScopeDiscoveryPorts["queryIntegrationOptions"];
   }) {
     const eventStore = createPostgresEventStore({ pool: pools.catalog });
@@ -201,7 +204,8 @@ describeDb("provider scope discovery runtime db", () => {
               command.command.type === "ProposeProviderScopeMapping" &&
               command.command.candidate.evidence.externalId === input.failMappingFor
             ) {
-              throw new Error("mapping refused");
+              const failure = input.mappingFailure ? input.mappingFailure() : new Error("mapping refused");
+              if (failure) throw failure;
             }
             return commandHandler(command);
           };
@@ -901,6 +905,36 @@ INSERT INTO catalog_provider_scope_observations (
     await expect(kept()).resolves.toEqual({ observations: 2, proposals: 2, mappings: 2 });
 
     await expect(refresh()).resolves.toMatchObject({ status: "succeeded", mappingsProposed: 0 });
+  });
+
+  describe("the events a manual run names", () => {
+    const refresh = (mappingFailure: () => Error | null) =>
+      requestEvents(pools.catalog, () =>
+        buildRuntime({
+          optionPagesByQueryKind: {
+            expansions: [
+              { value: "sv04.5", label: "Paldean Fates", parentValue: "sv", metadata: { abbreviation: "PAF" } },
+              { value: "sv06", label: "Twilight Masquerade", parentValue: "sv", metadata: { abbreviation: "TWM" } },
+            ],
+          },
+          failMappingFor: "sv06",
+          mappingFailure,
+        }).runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT }),
+      );
+
+    it("leaves out a mapping that was rolled back because the next one was refused", async () => {
+      const refused = await refresh(() => new Error("mapping refused"));
+      expect(refused).toMatchObject({ result: { status: "failed" }, named: [], kept: [] });
+    });
+
+    it("leaves out a try that was rolled back and written again", async () => {
+      const failures = [Object.assign(new Error("synthetic concurrent change"), { code: "40001" })];
+      const repeated = await refresh(() => failures.shift() ?? null);
+      expect(repeated.result).toMatchObject({ status: "succeeded", mappingsProposed: 2 });
+      expect(failures).toEqual([]);
+      expect(repeated.kept).toHaveLength(2);
+      expect(repeated.named).toEqual(repeated.kept);
+    });
   });
 
   it("supports an explicit manual run for manual-only providers", async () => {

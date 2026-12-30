@@ -5,6 +5,6 @@
   "consumers": {
     "src/lib.rs": "39dd7443373179a1582a8f5c10ca80c7fa98a7894604099a341c97fd2e118732",
     "src/postgres.rs": "0d41143c2889627242e3818162afdb6448dcd6a84f43eced751540744938b508",
-    "src/tests.rs": "9bf7bd37d2ace4f53620f1bbe52cb376a16fc6dc8a6ff8b84ec06d0e3244e4c5"
+    "src/tests.rs": "c708990f6b27e8a3001f4575d1c463ad98341e54dd31d58899f2828e3638145b"
   }
 }

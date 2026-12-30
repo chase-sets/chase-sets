@@ -110,7 +110,7 @@ fn the_rules_are_the_incumbent_text() {
             SNAPSHOT,
             "const valueKeys",
             "export type InventoryImportSnapshotInput",
-            0x9427_fe7f_74d9_6503,
+            0xd0ce_3f6d_0b4a_e935,
         ),
         (
             SNAPSHOT,
