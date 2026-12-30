@@ -57,10 +57,12 @@ import type {
   CreateProcessorPaymentInput,
   PaymentProcessorGateway,
   PaymentProcessorPublicConfig,
+  PaymentProcessorWebhookEvent,
   ProcessorPaymentReconciliationResult,
   ProcessorWebhookEventKind,
 } from "@chase-sets/payment-processing";
 import type { BalanceCreditResolver } from "./balance-credit-resolver";
+import { lookUpNamedIntent, webhookKindsNamedByIntent } from "./webhook-intent-lookup";
 import { retireFailedPaymentReservation, sweepPaymentCreationReservations } from "./reservation-sweep";
 import {
   attachPaymentCreation,
@@ -369,19 +371,6 @@ const attachingWebhookOutcomes: Partial<
   "payment-failed": "failed",
   "payment-cancelled": "cancelled",
 };
-
-/**
- * What the processor reports against its payment intent only. A payment made through a Checkout Session keeps the
- * session's reference, so the session has to say whether the intent is its own. The other intent events of such a
- * payment are left alone, because the session reports the payment's result itself.
- */
-const webhookKindsNamedByIntent: ReadonlySet<ProcessorWebhookEventKind> = new Set([
-  "payment-refunded",
-  "payment-disputed",
-  "payment-early-fraud-warning",
-  "payment-fraud-review-opened",
-  "payment-fraud-review-closed",
-]);
 
 function paymentCommandFromProviderResult(result: ProcessorPaymentReconciliationResult): PaymentCommand | null {
   switch (result.outcome) {
@@ -1492,7 +1481,10 @@ export type PaymentServices = Readonly<{
     context?: EventStoreContext,
   ) => Promise<PaymentReconciliationResult>;
   processWebhook: (
-    params: Readonly<{ rawBody: string; signatureHeader: string | null }>,
+    /** A signed report, or one that was read from the processor itself because it never arrived. */
+    params:
+      | Readonly<{ rawBody: string; signatureHeader: string | null }>
+      | Readonly<{ foundReport: PaymentProcessorWebhookEvent }>,
     context: EventStoreContext,
   ) => Promise<PaymentWebhookResult>;
   submitDisputeEvidence: (
@@ -3502,12 +3494,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       return result;
     },
     async processWebhook(params, context) {
+      // A report that was looked up is no delivery, so it counts in the job that found it.
+      const recordTelemetry = "foundReport" in params ? () => undefined : recordWebhookTelemetry;
       let webhookEvent;
       try {
-        webhookEvent = await deps.processorGateway.parseWebhook(params);
+        webhookEvent = "foundReport" in params ? params.foundReport : await deps.processorGateway.parseWebhook(params);
       } catch (error) {
         const classified = paymentWebhookErrorFromUnknown(error);
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: classified.failureClass,
           outcome: classified.retryable ? "failed" : "ignored",
@@ -3520,7 +3514,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         throw classified;
       }
       if (!webhookEvent) {
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: "unknown-event",
           outcome: "ignored",
@@ -3545,6 +3539,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 webhookEvent.providerObjectReference ??
                 webhookEvent.processorPaymentReference),
         };
+        const namedIntent = await lookUpNamedIntent(deps, webhookEvent);
         await deps.cardDeclineStore.record(webhookEvent);
         const outerDeps = deps;
         let operationKey: string | null = null;
@@ -3659,36 +3654,26 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
 
           const namedByIntent = webhookKindsNamedByIntent.has(webhookEvent.kind);
-          let paymentId: string | null =
+          // What was asked about before the locks. The payment is read again here, under them.
+          const paymentId =
             webhookEvent.internalPaymentId ??
             (await findPaymentIdByProcessorReference(
               deps.db,
               webhookEvent.processorName,
               webhookEvent.processorPaymentReference,
-            ));
-          // A dispute does not carry our payment id and names an intent we may not have stored. The intent has the id.
-          // A refund of ours always carries it.
+            )) ??
+            namedIntent.paymentId;
           if (
-            !paymentId &&
-            namedByIntent &&
-            webhookEvent.kind !== "payment-refunded" &&
-            webhookEvent.processorPaymentKind === "payment-intent"
+            !webhookEvent.internalPaymentId &&
+            paymentId?.startsWith("wfp_") &&
+            deps.walletFunding &&
+            (await deps.walletFunding.processWebhook(
+              { ...webhookEvent, internalPaymentId: paymentId as PaymentId },
+              context,
+              transaction,
+            ))
           ) {
-            const intent = await deps.processorGateway.retrievePaymentResult(webhookEvent.processorPaymentReference);
-            if (intent?.processorPaymentReference === webhookEvent.processorPaymentReference) {
-              paymentId = intent.internalPaymentId ?? null;
-            }
-            if (
-              paymentId?.startsWith("wfp_") &&
-              deps.walletFunding &&
-              (await deps.walletFunding.processWebhook(
-                { ...webhookEvent, internalPaymentId: paymentId as PaymentId },
-                context,
-                transaction,
-              ))
-            ) {
-              return { received: true, ignored: false };
-            }
+            return { received: true, ignored: false };
           }
 
           if (!paymentId) {
@@ -3775,10 +3760,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 payment.processor_payment_kind === "checkout-session" &&
                 payment.processor_payment_reference
               ) {
-                const intentReference = await deps.processorGateway.retrieveCheckoutSessionPaymentIntentReference?.(
-                  payment.processor_payment_reference,
-                );
-                // No answer about the session says nothing about the intent, so the report has to come again.
+                // No answer about this session says nothing about the intent, so the report has to come again. That is
+                // also so when the payment got its session only after it was looked up.
+                const intentReference =
+                  namedIntent.session?.reference === payment.processor_payment_reference
+                    ? namedIntent.session.intentReference
+                    : null;
                 if (!intentReference) {
                   throw new PaymentsDomainError(
                     "Payment webhook session did not name its payment intent.",
@@ -4127,7 +4114,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           return { received: true, ignored: false };
         });
         if (operationKey && !committed.result.ignored) await tryWebhookProviderOperation(deps, operationKey);
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: committed.result.failure_class ?? null,
           outcome: committed.result.ignored ? "ignored" : "processed",
@@ -4144,7 +4131,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           providerEventId: webhookEvent.eventId,
           eventKind: webhookEvent.kind,
         });
-        recordWebhookTelemetry({
+        recordTelemetry({
           endpoint: "payments",
           failureClass: classified.failureClass,
           outcome: classified.retryable ? "failed" : "ignored",
