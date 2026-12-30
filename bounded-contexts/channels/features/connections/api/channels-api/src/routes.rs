@@ -20,6 +20,7 @@ use std::sync::Arc;
 const CONNECTIONS: &str = "/api/channels/connections";
 const HOLDS: &str = "/api/channels/connections/sync/holds";
 const CONNECTION: &str = "/api/channels/connections/{id}";
+const PAUSE: &str = "/api/channels/connections/{id}/pause";
 const ATTENTION: &str = "/api/channels/connections/{connectionId}/attention";
 const DRIFT: &str = "/api/channels/connections/{connectionId}/drift";
 const KEEP: &str = "/api/channels/connections/{connectionId}/drift/{channelListingId}/accept";
@@ -104,9 +105,11 @@ pub static CONTEXT: Context = Context {
             read(PUBLICATIONS, Waits::All),
             read(PUBLICATION, Waits::On(&["channel-owned-publication-state"])),
             read(EARNINGS, Waits::All),
+            change(Method::POST, PAUSE),
             change(Method::POST, KEEP),
             change(Method::POST, RESTORE),
             change(Method::POST, DIFFERENCES),
+            change(Method::POST, HISTORY),
             change(Method::POST, SALES),
             change(Method::POST, TO_CHECK),
             change(Method::PUT, SETTINGS),
@@ -173,7 +176,7 @@ impl Answers for Routes {
 impl Routes {
     async fn change(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
         let (db, caller, body) = (&self.db, call.signed_in()?.clone(), call.body);
-        // As in the TypeScript, no answer tells a caller what to wait for.
+        // As in the TypeScript, only a paused connection tells a caller what to wait for.
         let context = &made_by(&caller, call.trace);
         let id = call.params.get("connectionId");
         let which = Which {
@@ -182,9 +185,15 @@ impl Routes {
         };
         let listing = call.params.get("channelListingId");
         match rule.path {
+            PAUSE => {
+                let id = call.params.get("id");
+                let which = Which { id, ..which };
+                Ok(connections::pause(db, which, body, context, &call.commits).await)
+            }
             KEEP => answers::one(db, which, listing, Choice::Keep, body, context).await,
             RESTORE => answers::one(db, which, listing, Choice::Restore, body, context).await,
             DIFFERENCES => answers::many(db, which, body, context).await,
+            HISTORY => history::upload(db, &caller, &call.headers, body).await,
             SALES => sale_changes::switch(db, &caller, id, body).await,
             TO_CHECK => sale_changes::answer(db, &caller, id, body).await,
             SETTINGS => configuration::settings(db, which, body, context).await,
@@ -229,7 +238,7 @@ fn unhandled() -> Failed {
 mod tests {
     use super::*;
     use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
-    use http::{HeaderMap, StatusCode, header};
+    use http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
     use serde_json::json;
     use std::{collections::HashMap, time::Duration};
 
@@ -242,6 +251,9 @@ mod tests {
         "payouts.view",
     ];
 
+    const FILE: &str = "Order Number,Order Time,Status,SKU ID,Quantity,Unit Price USD\n\
+        24A,2026-07-01T10:00:00Z,Shipped,,1,1.00";
+
     /// What a route answers over a database that never does.
     async fn answered(
         rule: &'static Rule,
@@ -251,6 +263,7 @@ mod tests {
     ) -> Result<Answer, Failed> {
         let body = match rule.path {
             _ if rule.method == Method::GET => json!(null),
+            PAUSE => return asked(rule, id, query, permissions, String::new()).await,
             KEEP => json!({
                 "operationId": "op_1",
                 "expectedDecisionRevision": 0,
@@ -259,6 +272,7 @@ mod tests {
             }),
             RESTORE => json!({ "operationId": "op_1", "expectedDecisionRevision": 0 }),
             DIFFERENCES => json!({ "decision": "keep", "keys": ["a"] }),
+            HISTORY => return asked(rule, id, query, permissions, FILE.into()).await,
             SALES => json!({ "enabled": true }),
             TO_CHECK => json!({ "orderNumber": "24A", "outcome": "handled" }),
             SETTINGS => json!({ "expectedStreamVersion": 0, "settings": {
@@ -319,7 +333,17 @@ mod tests {
             }),
             params: rule.params(&path.collect::<Vec<_>>().join("/")),
             query: Query::parse(Some(query)),
-            headers: HeaderMap::new(),
+            headers: if rule.path == HISTORY {
+                HeaderMap::from_iter([
+                    (header::CONTENT_TYPE, HeaderValue::from_static("text/csv")),
+                    (
+                        HeaderName::from_static("idempotency-key"),
+                        HeaderValue::from_static("0aa1b2c3-d4e5-4f60-ab12-0123456789ab"),
+                    ),
+                ])
+            } else {
+                HeaderMap::new()
+            },
             body: Body::new(async move { Ok(body.into()) }),
             trace: None,
             commits: Commits::default(),
@@ -341,11 +365,11 @@ mod tests {
             let failed = match rule.path {
                 KEEP | RESTORE => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
                 DIFFERENCES => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+                CONNECTION | PAUSE => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
                 _ if rule.method != Method::GET => {
                     assert!(told.is_err(), "{} {}", rule.method, rule.path);
                     continue;
                 }
-                CONNECTION => (StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
                 DRIFT => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
@@ -393,13 +417,15 @@ mod tests {
     async fn a_change_that_says_nothing_is_refused_without_the_database() {
         let mut changes = 0;
         for rule in CONTEXT.mount.rules {
-            if rule.method == Method::GET {
+            // A pause is what says nothing.
+            if rule.method == Method::GET || rule.path == PAUSE {
                 continue;
             }
             changes += 1;
             let code = match rule.path {
                 SETTINGS | MESSAGE | MAPPING => "invalid_input",
                 KEEP | RESTORE | DIFFERENCES => "invalid-command",
+                HISTORY => "invalid-history-file",
                 _ => "invalid-input",
             };
             for body in ["", "{", "null", "[]", "{}", r#"{"more":1}"#] {
@@ -413,12 +439,31 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 9);
+        assert_eq!(changes, 10);
+    }
+
+    #[tokio::test]
+    async fn a_pause_says_nothing_besides() {
+        let long = "a".repeat(129);
+        for (id, body, status) in [
+            ("chn_1", "", StatusCode::INTERNAL_SERVER_ERROR),
+            ("chn_1", "\u{feff}", StatusCode::INTERNAL_SERVER_ERROR),
+            ("chn_1", "\u{feff}\u{feff}", StatusCode::BAD_REQUEST),
+            ("chn_1", " ", StatusCode::BAD_REQUEST),
+            ("chn_1", "{}", StatusCode::BAD_REQUEST),
+            (long.as_str(), "", StatusCode::BAD_REQUEST),
+        ] {
+            let told = asked(rule(PAUSE), id, "", &ALL, body.into()).await.unwrap();
+            assert_eq!(told.status, status, "{id} {body:?}");
+        }
     }
 
     #[tokio::test]
     async fn a_change_may_ask_for_more_than_the_mount_does() {
         for (method, path, needs) in [
+            (Method::POST, HISTORY, "orders.view"),
+            (Method::POST, HISTORY, "listings.view"),
+            (Method::POST, HISTORY, "orders.manage"),
             (Method::POST, SALES, "orders.view"),
             (Method::POST, SALES, "orders.manage"),
             (Method::POST, TO_CHECK, "orders.view"),

@@ -42,6 +42,10 @@ const PAST: &str = include_str!("../../../../tcgplayer-orders/domain/history.ts"
 const ABSORBED: &str = include_str!("../../../../tcgplayer-orders/domain/absorption.ts");
 const ORDER_CONTRACTS: &str = include_str!("../../../../tcgplayer-orders/domain/contracts.ts");
 const HISTORY_ROUTES: &str = include_str!("../../../../tcgplayer-orders/api/history-route.ts");
+const HISTORY_FILE: &str = include_str!("../../../../tcgplayer-orders/domain/history-file.ts");
+const HISTORY_STORE: &str = include_str!("../../../../tcgplayer-orders/read-model/history.ts");
+const SELLERS: &str = include_str!("../../../../tcgplayer-orders/read-model/seller-binding.ts");
+const CSV: &str = include_str!("../../../../tcgplayer-csv/domain/csv.ts");
 const HISTORY: &str = include_str!("../../../../tcgplayer-orders/read-model/history-summary.ts");
 const COVERAGE_ROUTES: &str = include_str!("../../../../connector-feed/api/market-coverage.ts");
 const COVERAGE: &str = include_str!("../../../../connector-feed/read-model/market-coverage.ts");
@@ -153,6 +157,24 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/:id\", async (c) => {",
             "\n  });\n",
             0xb618_c2d7_a3fb_b8e7,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/:id/pause\", async (c) => {",
+            "\n  });\n",
+            0x91fc_68f2_2097_e5a7,
+        ),
+        (
+            ROUTES,
+            "async function hasEmptyBody(",
+            "\n}\n",
+            0x47fd_024d_da75_cc39,
+        ),
+        (
+            RUNTIME,
+            "pauseChannelConnection: async (",
+            "\n    },\n",
+            0x0844_f6d3_9424_8e47,
         ),
         (
             ROUTES,
@@ -488,6 +510,60 @@ fn the_typescript_is_the_one_this_follows() {
             "export function historyRoutes(",
             "\n  app.use(\"/\", bodyLimit",
             0x5145_e442_c3c4_f6f2,
+        ),
+        (
+            HISTORY_ROUTES,
+            "  app.use(\"/\", bodyLimit",
+            "",
+            0xa437_4351_a3ea_86f1,
+        ),
+        (
+            HISTORY_FILE,
+            "const ORDER_NUMBER =",
+            "",
+            0x7679_a17e_84e8_3c62,
+        ),
+        (
+            CSV,
+            "export function tokenizeLogicalRecords(",
+            "\n}\n",
+            0xf910_1c4f_dec1_28f1,
+        ),
+        (
+            HISTORY_STORE,
+            "export async function recordHistory(",
+            "\n}\n",
+            0xf390_9c04_6170_43c0,
+        ),
+        (
+            HISTORY_STORE,
+            "export async function recordHistoryFile(",
+            "\n}\n",
+            0xecb4_2a17_3f3a_f87b,
+        ),
+        (
+            SELLERS,
+            "export async function lockTcgplayerSellerAccount(",
+            "\n}\n",
+            0xca04_fa97_dcd1_84f4,
+        ),
+        (
+            PAST,
+            "export function assertHistoricalOrder(",
+            "\n}\n",
+            0x9fa0_1957_955d_a4a2,
+        ),
+        (
+            ORDER_CONTRACTS,
+            "export const tcgplayerOrderLimits =",
+            ";",
+            0xe545_7a21_4d58_c800,
+        ),
+        (
+            ORDER_CONTRACTS,
+            "export function assertTcgplayerOrderRecord(",
+            "\n}\n",
+            0x282e_ff58_e20c_699a,
         ),
         (HISTORY, "const pageSize =", "", 0xed47_458a_9836_fc6b),
         (
@@ -1131,10 +1207,19 @@ fn a_change_is_the_typescript_ones() {
         use answers::sending::{CURRENT, LANE, LANE_LOCK, LATEST};
         [CURRENT, LANE, LANE_LOCK, LATEST].map(|sql| (sql, OUTBOUND))
     };
+    let of_files = {
+        use history::upload::{COUNTED, RECEIPT, TAKEN};
+        [COUNTED, RECEIPT, TAKEN].map(|sql| (sql, HISTORY_STORE))
+    };
+    let of_sellers = {
+        use history::upload::{CLOSED, SELLER};
+        [CLOSED, SELLER].map(|sql| (sql, SELLERS))
+    };
     let of_drift = of_drift.into_iter().chain(of_others).chain(of_channels);
     let of_sales = of_sales.into_iter().chain(of_orders);
+    let of_sales = of_sales.chain(of_files).chain(of_sellers);
     for (statement, source) in of_sales.chain(of_drift) {
-        let told = statement.replace("::timestamptz", "");
+        let told = statement.replace("::timestamptz", "").replace("::uuid", "");
         let source = source.replace('\r', "");
         let is_there = ['`', '"'].map(|quote| source.contains(&format!("{quote}{told}{quote}")));
         assert!(is_there.contains(&true), "{told}");

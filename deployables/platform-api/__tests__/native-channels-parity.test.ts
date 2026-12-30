@@ -6,6 +6,8 @@ const changes = () => import("./native-parity/channels-changes");
 const writes = () => import("./native-parity/channels-writes");
 const limits = () => import("./native-parity/channels-write-limits");
 const answers = () => import("./native-parity/channels-answers");
+const pauses = () => import("./native-parity/channels-pauses");
+const uploads = () => import("./native-parity/channels-uploads");
 
 describeParity(
   "the native host answers for Channels",
@@ -44,8 +46,17 @@ describeParity(
     "every caller on every answer": async () => (await answers()).writers,
     "answers that wait": async () => (await answers()).heldUp,
     "a host that dies while it answers": async () => (await answers()).failures,
+    "a connection that is paused": async () => (await pauses()).pauses,
+    "pauses nobody can make": async () => (await pauses()).refusals,
+    "pauses that wait, and a host that dies": async () => (await pauses()).failures,
+    "files of orders": async () => (await uploads()).uploads,
+    "files nobody can read": async () => (await uploads()).refusals,
+    "every caller with a file": async () => (await uploads()).uploaders,
+    "files that wait, and a host that dies": async () => (await uploads()).failures,
     "everything stored": async () => (await changes()).stored,
     "many changes at once": async () => (await limits()).races,
     "many answers at once": async () => (await answers()).races,
+    "many files at once": async () => (await uploads()).races,
+    "many pauses at once": async () => (await pauses()).races,
   },
 );

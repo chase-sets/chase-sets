@@ -1,6 +1,6 @@
 # Channels API
 
-Thirteen reads and nine changes of a seller's sales channels under `/api/channels`, for the
+Thirteen reads and eleven changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -21,9 +21,11 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `GET /publication` | `publication.rs` |
 | `GET /publication/{connectionId}` | `publication.rs` |
 | `GET /sale-earnings` | `earnings.rs` |
+| `POST /connections/{id}/pause` | `connections.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/accept` | `answers.rs` |
 | `POST /connections/{connectionId}/drift/{channelListingId}/repush` | `answers.rs` |
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
+| `POST /order-history` | `history/upload.rs` and `history/file.rs` |
 | `POST /connections/{connectionId}/automatic-sales` | `sale_changes.rs` |
 | `POST /connections/{connectionId}/orders-to-check` | `sale_changes.rs` |
 | `PUT /publication/{connectionId}/settings` | `configuration.rs` |
@@ -41,8 +43,8 @@ context's reads among them, and these are the reasons:
    through the connector's authority, which may end a pairing.
 4. The count for staff reads the table that keeps the credentials.
 
-Every other change stays there too: connecting, pausing and ending a connection, pairing a connector, a sync
-by hand, an uploaded order history, and everything of eBay but the answer to a difference. So does
+Every other change stays there too: connecting and ending a connection, selling through it again, pairing a
+connector, a sync by hand, and everything of eBay but a pause and the answer to a difference. So does
 `attention/resolve`, because it also applies a changed health policy, which is the worker's.
 
 A read the TypeScript gains fails that test until it is added here or there. The connector's own routes and
@@ -57,7 +59,8 @@ what channels send have prefixes of their own and stay with the TypeScript API.
    `payouts.view`, because costs and fees together show a seller's margins. As in the TypeScript API, the handler asks for these, so a
    caller without one is refused after the wait for what it named.
 3. Every change needs `channels.manage`. The two of sales need `orders.view` and `orders.manage` too, and
-   what a stamp costs needs what `sale-earnings` does. A connection of another account is not found, and
+   what a stamp costs needs what `sale-earnings` does. An uploaded history needs `orders.view`,
+   `orders.manage` and `listings.view`. A connection of another account is not found, and
    neither is one to another channel than TCGplayer where the change is of its sales or its message.
 4. Where a credential is kept is no part of any answer. A connection is told without it.
 
@@ -103,8 +106,16 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
 8. For eBay an answer is kept with the look it is for, and says `sending` where something was queued. A listing
    that ended there can only be marked as seen. What is to be sent is queued before the answer is kept, each in
    a transaction of its own. The same answer again finds what was queued and queues nothing twice.
-9. A change waits for nothing the caller names, and no answer carries a receipt of what was stored, as in the
-   TypeScript API.
+9. A file of past orders adds those nobody has told of: neither an earlier file, nor a connector, nor a sale that
+   was read. It is one transaction under the lock of the account's row in `channel_tcgplayer_seller_binding_accounts`,
+   which an account that closes takes too, and is 409 `attempt-conflict` after that. The caller names an upload
+   by a random UUID in `Idempotency-Key`. The same name with the same orders is answered as before, and with
+   others it is 409 too. No stock changes, and nothing is an event.
+10. A pause is an event of `channels.connection-{id}`, and the answer tells the connection as it is after it, with
+    the receipt of that event. One that is paused already stores nothing. One that never sold is 409
+    `invalid-transition`, and one that ended is 409 `connection-disconnected`.
+11. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+    the TypeScript API.
 
 ## Database access
 
@@ -146,7 +157,9 @@ The changes need these too:
    rows an answer only locks.
 3. `SELECT` and `INSERT` on `channel_drift_decision_operations`, and `SELECT` and `UPDATE` on
    `channel_order_consumer`, whose row is only locked, and on `channel_order_history_members`.
-4. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
+4. `INSERT` on `channel_order_history`, `SELECT` and `INSERT` on `channel_order_history_revisions`, and
+   `SELECT`, `INSERT` and `UPDATE` on `channel_order_history_files` and `channel_tcgplayer_seller_binding_accounts`.
+5. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
 In the other contexts it needs `SELECT` on:
@@ -187,6 +200,12 @@ In the other contexts it needs `SELECT` on:
    There half a surrogate pair is `invalid-command`, also in a key, which the TypeScript finds nobody has.
 10. A change asks for the connection alone, where the TypeScript reads a page of its publication first. So
     rows of that page that cannot be read do not stop a change here.
+11. A file of past orders is `text/csv` of at most 262,144 bytes, 500 lines and 100 orders. Any other kind is 415,
+    and more bytes are 413, where the TypeScript answers 500. What is wrong with a file is 400 `invalid-history-file` with the reason, the row and
+    the column. The name of a column is told up to 80 UTF-16 units, and one that would end in half a character
+    ends before it. The TypeScript tells the half.
+12. A pause looks at the connection once more where somebody changed it between the look and the event, and
+    answers what it is then. The TypeScript answers 500, and the same pause sent again finds what was stored.
 
 ## Proof
 

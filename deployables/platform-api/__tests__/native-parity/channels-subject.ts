@@ -26,6 +26,10 @@ export const channels: Subject = {
       "SELECT, INSERT ON channel_drift_decision_operations",
       "UPDATE ON channel_order_attention, channel_order_observations",
       "SELECT, UPDATE ON channel_order_consumer, channel_order_history_members",
+      // The files of orders they upload.
+      "INSERT ON channel_order_history",
+      "SELECT, INSERT ON channel_order_history_revisions",
+      "SELECT, INSERT, UPDATE ON channel_order_history_files, channel_tcgplayer_seller_binding_accounts",
       "SELECT ON channel_fulfillment_orders, channel_order_lines, channels_ebay_order_lines",
       "SELECT ON channels_ebay_listing_looks, channels_ebay_sale_links",
       `SELECT ON channel_connection_health, channel_connection_attention, channel_live_export_operations,

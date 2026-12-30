@@ -1,6 +1,11 @@
 //! The orders a seller had on TCGplayer before Chase Sets, or read from a file:
 //! `tcgplayer-orders/read-model/history-summary.ts`.
 
+pub mod file;
+pub mod upload;
+
+pub use upload::upload;
+
 use crate::{Row, coded, column, count, refused, safe, told, unkept, whole};
 use chase_sets_api_mounts::{
     Answer, Caller, Failed, Query, coerce,

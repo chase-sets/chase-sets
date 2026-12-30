@@ -332,7 +332,7 @@ export async function relayed(bench: Bench) {
     ["the providers there are", 200, at("/connections/providers", "owner")],
     ["the providers there are, to nobody", 401, at("/connections/providers", "nobody")],
     ["a connection that is added", 401, at(all, "nobody", post)],
-    ["one that is paused", 401, at(`${one(selling)}/pause`, "nobody", post)],
+    ["one that sells again", 401, at(`${one(selling)}/resume`, "nobody", post)],
     ["how a connector is paired", 401, at(`${one(selling)}/connector-pairing`, "nobody")],
     ["a sync by hand", 401, at(`${one(selling)}/manual-sync`, "nobody")],
     ["a connection to eBay", 401, at(`/ebay/connections/${named(ebay)}`, "nobody")],

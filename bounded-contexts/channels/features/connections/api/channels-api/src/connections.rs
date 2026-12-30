@@ -1,16 +1,18 @@
 //! A seller's channel connections: `connections/api/route.ts` over `connections/read-model/queries.ts`,
 //! and one of them as its events tell it, `loadOwned` of `runtime.ts`.
 
-use crate::{NAME, Row, cursor, refused, text, told};
+use crate::{NAME, Row, configuration::Which, cursor, refused, text, told};
 use chase_sets_api_mounts::{
-    Answer, Failed, Query,
+    Answer, Body, Commits, Failed, Query,
     rows::{self, Bind},
 };
 use chase_sets_channels_connection_runner::{
     ACTIVATED, CONNECTED, Connected, DISCONNECTED, PAUSED, RESUMED, activated, connected,
     connection_only,
 };
-use chase_sets_event_store::{Pool, read_stream};
+use chase_sets_event_store::{
+    Append, Context, Expected, NewEvent, Pool, StoreError, append, read_stream,
+};
 use http::StatusCode;
 use serde_json::{Value, json};
 
@@ -243,6 +245,16 @@ enum Untold {
     Malformed,
 }
 
+impl Untold {
+    /// `routeError`
+    fn answer(self) -> Answer {
+        match self {
+            Self::Absent => refused(StatusCode::NOT_FOUND, "connection-not-found"),
+            Self::Malformed => refused(StatusCode::BAD_REQUEST, "invalid-request"),
+        }
+    }
+}
+
 /// `loadOwned`, `evolveChannelConnection` and `toPublicChannelConnection`
 fn folded(events: &[(String, Value)], account: &str, id: &str) -> Result<Value, Untold> {
     let mut known: Option<Connected<'_>> = None;
@@ -290,20 +302,87 @@ pub async fn committed(db: &Pool, account: &str, id: &str) -> Answer {
         return refused(StatusCode::BAD_REQUEST, "invalid-request");
     }
     match events(db, id).await {
-        Err(_) => refused(StatusCode::INTERNAL_SERVER_ERROR, "internal-error"),
-        Ok(events) => match folded(&events, account, id) {
-            Ok(connection) => Answer::ok(connection),
-            Err(Untold::Absent) => refused(StatusCode::NOT_FOUND, "connection-not-found"),
-            Err(Untold::Malformed) => refused(StatusCode::BAD_REQUEST, "invalid-request"),
-        },
+        Err(_) => failed(),
+        Ok((events, _)) => folded(&events, account, id).map_or_else(Untold::answer, Answer::ok),
     }
 }
 
-async fn events(db: &Pool, id: &str) -> Result<Vec<(String, Value)>, Failed> {
-    let stream = format!("{NAME}.connection-{id}");
-    let stored = read_stream(&mut db.session().await?, &stream, usize::MAX).await?;
+fn failed() -> Answer {
+    refused(StatusCode::INTERNAL_SERVER_ERROR, "internal-error")
+}
+
+fn stream(id: &str) -> String {
+    format!("{NAME}.connection-{id}")
+}
+
+/// A connection's events, and the version of the last.
+async fn events(db: &Pool, id: &str) -> Result<(Vec<(String, Value)>, i64), StoreError> {
+    let stored = read_stream(&mut db.session().await?, &stream(id), usize::MAX).await?;
+    let version = stored.last().map_or(0, |event| event.version);
     let told = stored.into_iter().map(|event| (event.kind, event.payload));
-    Ok(told.collect())
+    Ok((told.collect(), version))
+}
+
+/// `POST /connections/{id}/pause`
+pub async fn pause(
+    db: &Pool,
+    which: Which<'_>,
+    body: Body,
+    context: &Context,
+    commits: &Commits,
+) -> Answer {
+    match body.read().await {
+        // A text is read without the mark that may stand at its start.
+        Ok(body) if matches!(&body[..], b"" | b"\xef\xbb\xbf") => {}
+        Ok(_) => return refused(StatusCode::BAD_REQUEST, "invalid-request"),
+        Err(refused) => return refused,
+    }
+    if !is_opaque(which.account) || !is_opaque(which.id) {
+        return refused(StatusCode::BAD_REQUEST, "invalid-request");
+    }
+    // Whoever changed it between the look and the event may have paused or ended it.
+    match paused(db, which, context, commits).await {
+        Err(StoreError::Conflict) => paused(db, which, context, commits).await,
+        answered => answered,
+    }
+    .unwrap_or_else(|_| failed())
+}
+
+/// `decideChannelConnection` of a pause, stored unless the connection is paused already.
+async fn paused(
+    db: &Pool,
+    Which { account, id }: Which<'_>,
+    context: &Context,
+    commits: &Commits,
+) -> Result<Answer, StoreError> {
+    let (mut events, version) = events(db, id).await?;
+    let connection = match folded(&events, account, id) {
+        Ok(connection) => connection,
+        Err(untold) => return Ok(untold.answer()),
+    };
+    match connection["status"].as_str() {
+        Some("active") => {}
+        Some("paused") => return Ok(Answer::ok(connection)),
+        Some("disconnected") => {
+            return Ok(refused(StatusCode::CONFLICT, "connection-disconnected"));
+        }
+        _ => return Ok(refused(StatusCode::CONFLICT, "invalid-transition")),
+    }
+    let event = NewEvent {
+        kind: PAUSED,
+        payload: json!({ "connectionId": id }),
+        metadata: Value::Null,
+    };
+    let appending = Append {
+        stream: &stream(id),
+        expected: Expected::Version(version),
+        context,
+        events: std::slice::from_ref(&event),
+    };
+    let stored = append(&mut db.session().await?, appending).await?;
+    commits.record(NAME, &stored);
+    events.push((event.kind.to_owned(), event.payload));
+    Ok(folded(&events, account, id).map_or_else(Untold::answer, Answer::ok))
 }
 
 #[cfg(test)]

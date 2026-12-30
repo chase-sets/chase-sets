@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/channels/features/connections/api/channels-api",
-  "holds": "The native Channels routes read a seller's connections, what each has to sync or settle, and the orders and listings behind them. They store how a connection publishes, whether its sales are recorded, what a seller answers of an order or of a difference on a channel, what is sent there again for it, and what a stamp costs. For what a sale earned they read Fulfillment, Inventory, Ordering and Settlement too.",
+  "holds": "The native Channels routes read a seller's connections, what each has to sync or settle, and the orders and listings behind them. They store that a connection is paused, how it publishes, whether its sales are recorded, what a seller answers of an order or of a difference on a channel, what is sent there again for it, the past orders a seller uploads, and what a stamp costs. For what a sale earned they read Fulfillment, Inventory, Ordering and Settlement too.",
   "manifest": "1c804e00242538fc2e060f1ce593377fb8f3f4cd114a81534ffa10eab0d5abde",
   "through": [
     "chase-sets-api-mounts",
@@ -20,7 +20,7 @@
     "src/configuration.rs": "e01251d14323892992354fe73761a86f08988681df652eea7d0222b5620e1f2e",
     "src/configuration/history.rs": "557c6705a8e4eb4f1565bd6ee26816296fe9a3e4473020608f41c9bd5c35953a",
     "src/configuration/history/tests.rs": "59dd32f17d842e2ef7e041d755f55e016951691a7fd0be9264e1a16a2f03ee17",
-    "src/connections.rs": "daf53a46c28870c59fce2b4834271c2b0989b88a020d81b019727c680a684335",
+    "src/connections.rs": "2c0873671c810a138f78911d89999bebbc09cb4c012cdcd4a63950a697879ee6",
     "src/coverage.rs": "d345ceb63e84740f478f25c7360344906f7879623a2708ddc2502dbb2c9e18f0",
     "src/cursor.rs": "83ed1b375b716580af72bccb0f12cfc94871b8a2ad4a4ea1f105da58d0e55172",
     "src/differences.rs": "55050df13c9ea2d8866b8d5733bf883b763f609c36312566bd5983c1816e2a68",
@@ -33,14 +33,16 @@
     "src/earnings/stamp.rs": "f7271e99f7477051f466fef8ad0990d5b03af2a925372af5e3805295f3767cfe",
     "src/earnings/tests.rs": "e6586fa627dbfcdcf7d7a8558d27524e594a0a2daa4dd2ba30c52e6701527a0e",
     "src/ebay.rs": "e788756c087f943d35ebc7033f72477f5837fcc2f1c1f6704019953214ec9592",
-    "src/history.rs": "2f0a53f312aba95be39dcc56bb1f36e86cec62d80d978c528234f73d264a499b",
+    "src/history.rs": "3270c197d83566d4acfda4b71779b9490a8f218b5e6d8b7e8664fea618f6e853",
+    "src/history/file.rs": "22e5b8d514351b9e7f4c27a81dc3d83e668234878bca8261942e1efed4f16560",
+    "src/history/upload.rs": "5f666162e043de3189c893f9d2767e0c819a1cf66d1295eaaadce43799802024",
     "src/holds.rs": "7edf54cfd086b4519accdb96ccd4ac9766879cf178e5bf210f8cb88242e8871f",
-    "src/incumbent_tests.rs": "708580b5ef0e265b3bd2f70667ad62baad6770a0032448c14e3e5a0062a2f5f8",
+    "src/incumbent_tests.rs": "be5857fc7ff344423df7a0417d12622b562e775e6068b1590c97426803df2bab",
     "src/lib.rs": "5325428fb766d981091f2e475514c23089235fa1be95dad7bf4465e726011ffd",
     "src/operations.rs": "466f73f6ceec5b4afdf3e939847c22a127d8f5b55b268fc2a65ac92a73d3edc7",
     "src/outbound_tests.rs": "0df5af5d0bf67a5b64a4beab1a30e1cd83ac7e4cd36baf1449f2c5009f1231ba",
     "src/publication.rs": "d6e814d3fddbf24766351c7d884f4f33d3c4c204af38cb627cf0773b6e09db78",
-    "src/routes.rs": "ddca09e1503274e21f3923e3a6f6622a9a027d21dd71350614cdaa6766d8a878",
+    "src/routes.rs": "4fd68080995df9dc60a9e97842ccef1f4689bfe4233e0bc301d68b5cd6d48610",
     "src/sale_changes.rs": "ae5e25acea9a839b83bcfd8f0a24e7c4f59ea586ae5b1415a012718aceb34b08",
     "src/sales.rs": "afd6b5c8baacb6495f6d95a24c9fc2dc340133ffc949ff02d4f55335acdfdcd5"
   }
