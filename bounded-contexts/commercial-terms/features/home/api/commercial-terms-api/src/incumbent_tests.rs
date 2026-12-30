@@ -306,7 +306,7 @@ fn the_typescript_is_the_one_this_follows() {
             COMMON,
             "export function applyFeeFormula(",
             "\nfunction numberToCents(",
-            0x7114_df2a_8123_3033,
+            0x796c_5e82_19b6_4a15,
         ),
         (
             TERMS,

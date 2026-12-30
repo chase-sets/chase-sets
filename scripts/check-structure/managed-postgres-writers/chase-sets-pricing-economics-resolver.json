@@ -18,6 +18,6 @@
     "src/postgres.rs": "4ab8f0bc1d2a75db6bf93f86a796ffefff47ff0e6c4e0e8c9805be1affda9750",
     "src/resolution.rs": "7e77c4da8e9cf92dbf8eecfbf0687b0c596b3f24d84c2f03aa7a545dab48fad3",
     "src/terms.rs": "65eb8edc0a91112829982d4b2ea053279a114c409209420e8271af41236431de",
-    "src/tests.rs": "d0e7aa17779f102cdbba97e0286fd064ebb4c9dbdaed382e6463c685ae027599"
+    "src/tests.rs": "a26970a581bf4b98685305b2feecde32d7597f1f4edb036fa931879c8437a68a"
   }
 }

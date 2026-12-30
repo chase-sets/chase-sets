@@ -613,14 +613,14 @@ fn the_typescript_is_the_one_this_follows() {
             OFFER_FACTS,
             "const id =",
             "\nconst codec =",
-            0x2c62_64c2_0857_65ed,
+            0x370b_68ae_4ee6_61d6,
         ),
         (OFFER_EVIDENCE, "const text =", "", 0x02c3_17f0_6467_ec45),
         (
             OFFER_POLICY_ROUTES,
             "  app.use(\"*\"",
             "\n  app.post(",
-            0xc631_a8b0_5f2d_2ea1,
+            0x4cf9_553e_af5c_d18b,
         ),
         (
             OFFER_PAYMENT_ROUTES,

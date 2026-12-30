@@ -275,8 +275,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
                 "export function applyFeeFormula(",
                 "function numberToCents(",
             ),
-            524,
-            0x49a7_6e39_6eca_f0db,
+            468,
+            0x096e_b611_b0bf_f2ad,
         ),
         (
             "fee amounts",
