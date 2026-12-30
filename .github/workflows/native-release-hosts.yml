@@ -92,4 +92,4 @@ jobs:
           name: native-${{ matrix.host }}-${{ matrix.digest }}
           path: ${{ runner.temp }}/host
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
