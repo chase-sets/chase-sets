@@ -4,12 +4,11 @@
 use super::{
     ABSENT, INVALID, Said, Stop, TCGPLAYER, UNAVAILABLE,
     end::{Theirs, is_empty},
-    listings::{self, Ended},
     run::Run,
 };
 use crate::{
     configuration::Which, connections, count, holds, holds::Hold, inbound::Inbound, millis,
-    read_on, refused, sales::PORTAL, text, told,
+    read_on, refused, sales::SITE, text, told,
 };
 use chase_sets_api_mounts::{
     Answer, Body, Commits, Failed,
@@ -102,29 +101,35 @@ impl Shown<'_> {
         let connection = self.connection().await?;
         let began = Instant::now();
         for row in rows::all(self.db, HOLDING, &self.holding()).await? {
-            let id = text(&row, "run_id")?;
-            let mut session = self.db.session().await?;
-            let run = Run::read(&mut session, id).await?;
-            drop(session);
-            let Some(run) = run else { continue };
             // One that is being rebuilt may not have ended yet as its own row has it.
-            if !ENDS.contains(&run.text("state")?) {
-                continue;
-            }
-            let theirs = Theirs {
-                db: self.db,
-                marketplace: self.marketplace,
-                which: self.which,
-                run: id,
-                context: self.context,
-                commits: self.commits,
-            };
-            listings::offer_back(theirs, Ended::of(&run)?, began).await;
+            let theirs = self.theirs(text(&row, "run_id")?);
+            theirs.offer_ended_back(began).await;
         }
         self.latest(connection).await
     }
 
-    async fn connection(&self) -> Result<Value, Stop> {
+    /// One run of the connection.
+    pub(super) fn theirs<'a>(&'a self, run: &'a str) -> Theirs<'a> {
+        Theirs {
+            db: self.db,
+            marketplace: self.marketplace,
+            which: self.which,
+            run,
+            context: self.context,
+            commits: self.commits,
+        }
+    }
+
+    pub(super) fn inbound(&self) -> Inbound<'_> {
+        Inbound {
+            db: self.db,
+            auth: self.auth,
+            which: self.which,
+            commits: self.commits,
+        }
+    }
+
+    pub(super) async fn connection(&self) -> Result<Value, Stop> {
         let found = connections::projected(self.db, self.which.account, self.which.id).await?;
         found.ok_or(ABSENT)
     }
@@ -151,13 +156,7 @@ impl Shown<'_> {
 
     /// `buildPanel`
     pub(super) async fn panel(self, connection: Value, run: Option<Run>) -> Result<Value, Stop> {
-        let inbound = Inbound {
-            db: self.db,
-            auth: self.auth,
-            which: self.which,
-            commits: self.commits,
-        };
-        let coverage = inbound.coverage().await.map_err(|_| UNAVAILABLE)?;
+        let coverage = self.inbound().coverage().await.map_err(|_| UNAVAILABLE)?;
         let mut session = self.db.session().await?;
         let (mut attends, mut candidate) = (None, Value::Null);
         if let Some(run) = &run {
@@ -299,7 +298,7 @@ fn staged(run: Option<(&str, &str)>, holds: &[Hold]) -> Value {
         "kind": "held",
         "action": action,
         "holds": holds.iter().map(Hold::named).collect::<Vec<_>>(),
-        "recoveryUrl": is_there.then_some(PORTAL),
+        "recoveryUrl": is_there.then_some(SITE),
     })
 }
 
@@ -343,7 +342,7 @@ mod tests {
         let of = |holds: &[Hold]| staged(None, holds);
         let told = of(&[hold("batch", false, None), hold("signIn", true, None)]);
         assert_eq!(told["action"], "sign-in");
-        assert_eq!(told["recoveryUrl"], PORTAL);
+        assert_eq!(told["recoveryUrl"], SITE);
         let names: Vec<&String> = told["holds"][0].as_object().unwrap().keys().collect();
         assert_eq!(names, ["reason", "heldListings", "summary", "nextAction"]);
         for (reason, more, action) in [

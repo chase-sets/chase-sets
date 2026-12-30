@@ -3,6 +3,7 @@
 
 mod attempt;
 mod bind;
+mod download;
 mod end;
 mod ingest;
 mod listings;
@@ -10,10 +11,13 @@ mod panel;
 mod run;
 mod sheet;
 mod snapshot;
+mod step;
 mod verify;
 
 pub use attempt::attempted;
 use bind::Said;
+#[cfg(test)]
+pub use download::{NEEDLESS, RECORD, REOPEN};
 pub use end::Theirs;
 pub use ingest::{LARGEST, ingest};
 #[cfg(test)]

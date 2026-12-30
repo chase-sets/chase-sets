@@ -23,9 +23,9 @@ pub const STATUS: &str = "UPDATE channels_manual_sync_clamp_status
         SET state=$4,run_revision=$5,requested_listing_count=$6,affected_listing_count=$7,updated_at=now()
       WHERE run_id=$1 AND connection_id=$2 AND account_id=$3 AND run_revision <= $5";
 /// After this long no further listing is begun, so that the caller has their answer in time.
-const UNTIL: Duration = Duration::from_secs(12);
+pub const UNTIL: Duration = Duration::from_secs(12);
 
-/// A run that has ended, and the listings it was over.
+/// A run at one revision, and the listings it is over.
 pub struct Ended {
     revision: i64,
     listings: Vec<String>,
@@ -41,10 +41,14 @@ impl Ended {
             listings: listings.ok_or_else(rows::unread)?,
         })
     }
+
+    pub fn listings(&self) -> &[String] {
+        &self.listings
+    }
 }
 
 /// Why it stopped. What is still paused stays on record, and the seller can ask for it again.
-enum Stop {
+pub enum Stop {
     /// The predicates that were still reserved.
     Unsettled(Vec<String>),
     /// This listing could not be decided on.
@@ -83,16 +87,26 @@ impl From<Error> for Stop {
 }
 
 /// What each transaction on Marketplace is about, which work on a thread of its own keeps for itself.
-struct Job {
-    context: Context,
-    account: String,
+pub struct Job {
+    pub context: Context,
+    pub account: String,
     connection: String,
     run: String,
-    listings: Vec<String>,
+    pub listings: Vec<String>,
 }
 
 impl Job {
-    fn run(&self) -> Held<'_> {
+    pub fn of(of: Theirs<'_>, context: Context, listings: Vec<String>) -> Self {
+        Self {
+            context,
+            account: of.which.account.to_owned(),
+            connection: of.which.id.to_owned(),
+            run: of.run.to_owned(),
+            listings,
+        }
+    }
+
+    pub fn run(&self) -> Held<'_> {
         Held {
             account: &self.account,
             connection: &self.connection,
@@ -115,13 +129,7 @@ async fn put_listings_back(of: Theirs<'_>, ended: Ended, began: Instant) -> Resu
     if paused.is_empty() {
         return Ok(());
     }
-    let job = Arc::new(Job {
-        context: acting(of.context),
-        account: of.which.account.to_owned(),
-        connection: of.which.id.to_owned(),
-        run: of.run.to_owned(),
-        listings: ended.listings,
-    });
+    let job = Arc::new(Job::of(of, acting(of.context), ended.listings));
     let held = marketplace(of.marketplace, &job, async |handler, job| {
         let run = job.run();
         if !run.takes(&job.listings) {
@@ -171,7 +179,7 @@ async fn put_listings_back(of: Theirs<'_>, ended: Ended, began: Instant) -> Resu
 
 /// One transaction on Marketplace, done once more when others had reserved what it changes. With it come the events
 /// it stored.
-async fn marketplace<T, F>(
+pub async fn marketplace<T, F>(
     pool: &Pool,
     job: &Arc<Job>,
     work: F,

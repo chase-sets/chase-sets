@@ -48,6 +48,7 @@ const HISTORY_FILE: &str = include_str!("../../../../tcgplayer-orders/domain/his
 const HISTORY_STORE: &str = include_str!("../../../../tcgplayer-orders/read-model/history.ts");
 const SELLERS: &str = include_str!("../../../../tcgplayer-orders/read-model/seller-binding.ts");
 const CSV: &str = include_str!("../../../../tcgplayer-csv/domain/csv.ts");
+const COMPOSING: &str = include_str!("../../../../tcgplayer-csv/domain/composition.ts");
 const HISTORY: &str = include_str!("../../../../tcgplayer-orders/read-model/history-summary.ts");
 const COVERAGE_ROUTES: &str = include_str!("../../../../connector-feed/api/market-coverage.ts");
 const COVERAGE: &str = include_str!("../../../../connector-feed/read-model/market-coverage.ts");
@@ -1440,6 +1441,78 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/runs/:runId/download\"",
+            "\n  });\n",
+            0xa896_4d4f_c38b_f29a,
+        ),
+        (
+            MANUAL_ROUTES,
+            "app.post(\"/:connectionId/manual-sync/runs/:runId/retry-clamp\"",
+            "\n",
+            0xfa4a_d86f_72d0_77e8,
+        ),
+        (
+            MANUAL,
+            "claimAndDownload: async (input, context) => {",
+            "\n    },\n",
+            0x471c_894a_7d01_057a,
+        ),
+        (
+            MANUAL,
+            "retryClamp: async (input, context) => {",
+            "\n    },\n",
+            0xfb3b_b998_fab9_b864,
+        ),
+        (
+            MANUAL,
+            "async function pauseRunListings(",
+            "\n}\n",
+            0x25b1_27c6_fa78_e26c,
+        ),
+        (
+            MANUAL,
+            "async function reopenEndedRun(",
+            "\n}\n",
+            0x08cc_ab6b_051d_6e32,
+        ),
+        (
+            MANUAL,
+            "async function readRunHeader(",
+            "\n}\n",
+            0x5170_159a_5022_dea2,
+        ),
+        (
+            MANUAL,
+            "async function recordClampStatus(",
+            "\n}\n",
+            0x832c_059d_9e2d_35db,
+        ),
+        (
+            RUNS,
+            "claimRun: (input, context) => {",
+            "\n    },\n",
+            0xbe5f_1ef3_d433_edc5,
+        ),
+        (
+            COMPOSING,
+            "export function planStagedImportBatches(",
+            "\n}\n",
+            0xa6aa_3a8e_9956_a54d,
+        ),
+        (
+            CSV,
+            "export function serializeCsv(",
+            "\n}\n",
+            0x6c1f_5e57_5038_2ad6,
+        ),
+        (
+            CSV,
+            "function quoteCsvField(",
+            "\n}\n",
+            0x6972_fbcb_7de0_394c,
+        ),
+        (
+            MANUAL_ROUTES,
             "app.get(\"/:connectionId/manual-sync\"",
             "\n  });\n",
             0x355f_64cb_364d_a4c7,
@@ -1863,8 +1936,8 @@ fn a_change_is_the_typescript_ones() {
         (attention::STANDS, ATTENTION_RUNTIME),
     ];
     let of_ends = {
-        use manual::{LATEST, PAUSE, PAUSED, STATUS};
-        [LATEST, PAUSE, PAUSED, STATUS].map(|sql| (sql, MANUAL))
+        use manual::{LATEST, NEEDLESS, PAUSE, PAUSED, RECORD, STATUS};
+        [LATEST, NEEDLESS, PAUSE, PAUSED, RECORD, STATUS].map(|sql| (sql, MANUAL))
     };
     let of_runs = {
         use manual::{ENDED, HELD, LOCK, NEXT, PIN, ROWS, SNAPSHOT};
@@ -1912,6 +1985,8 @@ fn the_runs_that_hold_listings_are_the_typescript_ones() {
             .replace('\r', "")
             .contains(&format!("`{}`", manual::CANDIDATE))
     );
+    let reopened = format!("`{} RETURNING run_id`", manual::REOPEN);
+    assert!(MANUAL.replace('\r', "").contains(&reopened));
     for told in [
         "`SELECT held.run_id ${endedRunsHoldingListingsSql} ORDER BY held.run_id`",
         "`SELECT 1 ${endedRunsHoldingListingsSql} LIMIT 1`",
@@ -2001,7 +2076,7 @@ fn a_constant_is_the_typescript_ones() {
     let shipped = constant(SHIPPED, "export const defaultShippedMessageTemplate");
     assert_eq!(shipped, publication::SHIPPED);
     let portal = constant(HOLD, "export const tcgplayerSellerPortalUrl");
-    assert_eq!(portal, sales::PORTAL);
+    assert_eq!(portal, sales::SITE);
     let most = configuration::history::MOST_INCREASE;
     assert!(INCREASE.contains(&format!("MAX_PRICE_INCREASE_PERCENT = {most};")));
     let longest = configuration::history::LONGEST_MESSAGE;

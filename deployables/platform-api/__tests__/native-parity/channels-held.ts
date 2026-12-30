@@ -14,7 +14,7 @@ import { ago, day } from "./times";
 import { writesIn } from "./writes";
 
 const market = "marketplace";
-const { align, stored, dies } = writesIn(market);
+export const { align, stored, dies } = writesIn(market);
 const services = (bench: Bench, side: Side): MarketplaceServices =>
   marketplaceModule.createServices(createProjectionAwarePool(bench.databases.on(side, market)), {});
 export const everywhere = async ({ databases }: Bench, sql: string, values: readonly unknown[] = []) => {
@@ -22,7 +22,7 @@ export const everywhere = async ({ databases }: Bench, sql: string, values: read
 };
 
 type Command = Parameters<MarketplaceServices["listings"]["commandHandler"]>[0]["command"];
-async function commanded(bench: Bench, side: Side, n: number, command: Command) {
+export async function commanded(bench: Bench, side: Side, n: number, command: Command) {
   const streamId = `marketplace.listing-${listing(n)}`;
   const { rows } = await bench.databases.on(side, market).query<{
     version: number;
@@ -46,7 +46,7 @@ const evidenceRequirements = {
     buyerAcknowledgment: "none",
   },
 } as const;
-const feeLock = {
+export const feeLock = {
   unitCount: 1,
   terms: {
     marketplaceSalesFeePercentageBps: 500,
@@ -77,9 +77,9 @@ const card = id("cat", 950);
 const place = id("loc", 950);
 
 const made = new WeakSet<Bench>();
-/** Puts a listing on sale on both sides, of an item of its own that the seller has this many of. */
-async function onSale(bench: Bench, n: number, stock: number) {
-  const item = id("inv", 5_000 + n);
+/** Puts a listing on sale on both sides, of an item of its own that the seller has this many of, or of another's. */
+export async function onSale(bench: Bench, n: number, stock: number, of = n) {
+  const item = id("inv", 5_000 + of);
   if (!made.has(bench)) {
     made.add(bench);
     for (const side of sides)
@@ -96,17 +96,18 @@ async function onSale(bench: Bench, n: number, stock: number) {
   const product = { catalogItemId: card, productId: `${card}::`, selectedOptions: [] };
   for (const side of sides) {
     const db = bench.databases.on(side, market);
-    await insert(db, "marketplace_supply_items", {
-      item_id: item,
-      account_id: accounts.owner,
-      catalog_catalog_item_id: card,
-      product_id: product.productId,
-      selected_options: "[]",
-      storage_location_id: place,
-      total_quantity: stock,
-      last_stream_version: 1,
-      updated_at: ago(3 * day),
-    });
+    if (of === n)
+      await insert(db, "marketplace_supply_items", {
+        item_id: item,
+        account_id: accounts.owner,
+        catalog_catalog_item_id: card,
+        product_id: product.productId,
+        selected_options: "[]",
+        storage_location_id: place,
+        total_quantity: stock,
+        last_stream_version: 1,
+        updated_at: ago(3 * day),
+      });
     await commanded(bench, side, n, {
       type: "CreateListing",
       listingId: listing(n) as never,
@@ -170,7 +171,7 @@ async function onSale(bench: Bench, n: number, stock: number) {
   }
 }
 
-type Run = Awaited<ReturnType<typeof begun>>;
+export type Run = Awaited<ReturnType<typeof begun>>;
 /** What the run says it holds paused. */
 export async function says(
   bench: Bench,
@@ -197,7 +198,7 @@ export async function pausing(bench: Bench, stock = 3) {
   await engage(bench, of, of.runId);
   return of;
 }
-async function engage(bench: Bench, of: Run, runId: string) {
+export async function engage(bench: Bench, of: Run, runId: string) {
   for (const side of sides) {
     const input = {
       accountId: accounts.owner,

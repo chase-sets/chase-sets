@@ -16,18 +16,18 @@ import { deaths, times } from "./writes";
 const { composed, met, refused, lease } = sync;
 
 /** What a run's member is of beyond its row there: what its change waits for, and what somebody wants since. */
-type Special = Readonly<{ kind: Row; sent?: Row; next?: "waits" | "is known" }>;
-const usual: readonly Special[] = [composed, met, refused].map((kind) => ({ kind }));
+export type Special = Readonly<{ kind: Row; sent?: Row; next?: "waits" | "is known" }>;
+export const usual: readonly Special[] = [composed, met, refused].map((kind) => ({ kind }));
 
 let last = 3_000;
 const next = () => (last += 1);
 /** A run of changes that are on their way to TCGplayer, whose file the seller has downloaded. */
-export async function begun(bench: Bench, special: readonly Special[] = usual, change: Row = {}) {
+export async function begun(bench: Bench, special: readonly Special[] = usual, change: Row = {}, versions = 2) {
   const listings = special.map(next);
   const of = await sync.run(
     bench,
     { basis_snapshot_generation: 1, ...change },
-    2,
+    versions,
     special.map(({ kind }, at) => ({
       ...kind,
       channelListingId: onChannel(listings[at]!),

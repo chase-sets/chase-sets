@@ -1,7 +1,8 @@
-//! Puts back on sale the listings that an ended channel sync run still holds
-//! paused: `recover` of Marketplace's channel inbound clamp. Channels' live
-//! export job calls `postgres::recover`, and its API the parts of it, one
-//! transaction each. The library has no lease, checkpoint or schedule of its own.
+//! Marketplace's channel inbound clamp. `recover` puts back on sale the listings
+//! that an ended channel sync run still holds paused, and `engage` pauses those
+//! of a run that begins. Channels' live export job calls `postgres::recover`, and
+//! its API the parts of both, one transaction each. The library has no lease,
+//! checkpoint or schedule of its own.
 use chase_sets_marketplace_inventory_supply_runner::{
     Stop,
     listing::{Listing, PAUSED, PUBLISHED},

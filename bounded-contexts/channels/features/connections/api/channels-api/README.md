@@ -1,6 +1,6 @@
 # Channels API
 
-Fourteen reads and twenty changes of a seller's sales channels under `/api/channels`, for the
+Fourteen reads and twenty-two changes of a seller's sales channels under `/api/channels`, for the
 [native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `channels`. `channels:writes` in
 `PLATFORM_API_NATIVE_EXCEPT` leaves the changes to them. Both read and write the same tables and events under
@@ -31,7 +31,9 @@ the same locks, so requests may be split between them. Nothing here asks a chann
 | `POST /connections/{connectionId}/listing-differences` | `answers.rs`, and `answers/ebay.rs` for eBay |
 | `POST /connections/{connectionId}/manual-sync/resume-listings` | `manual/panel.rs` and `manual/listings.rs` |
 | `POST /connections/{connectionId}/manual-sync/ingest` | `manual/ingest.rs`, `manual/sheet.rs` and `manual/snapshot.rs` |
-| `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/run.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp` | `manual/download.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/download` | `manual/download.rs` and `manual/step.rs` |
+| `POST /connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt` | `manual/attempt.rs` and `manual/step.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/release` | `manual/end.rs` and `manual/listings.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled` | `manual/end.rs` and `manual/listings.rs` |
 | `POST /connections/{connectionId}/manual-sync/runs/{runId}/verify` | `manual/end.rs` and `manual/verify.rs` |
@@ -53,7 +55,7 @@ context's reads among them, and these are the reasons:
 4. The count for staff reads the table that keeps the credentials.
 
 Every other change stays there too: choosing where a new connection sells from, ending one, pairing a connector,
-the rest of a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
+composing a sync by hand, and everything of eBay but a pause and the answer to a difference. A connection to eBay that is
 to sell again is handed on by the route itself, because only the TypeScript API can say whether eBay still takes
 the seller's credential.
 
@@ -169,7 +171,17 @@ read by the statements of the context that owns it, which `incumbent_tests.rs` c
     connection's stream closes the pairing, stores its event and moves its liveness on. A host that stops
     between the two leaves a pairing without a grant, and who asks next closes it. `channels:writes` does not
     leave this to the TypeScript API, because the panel is a `GET`.
-22. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
+22. The file of a composed run is given once, at the revision the caller names, and the run is then `claimed`. The
+    answer's `x-channel-sync-run-revision` is the revision after it. The file has a row for each card that changes,
+    under the headings of the seller's own staged file. A file whose answer was lost is not given again: the run is
+    released, and another one composed.
+23. While sales on TCGplayer do not reach Chase Sets by themselves, every listing on sale of the items in a run is
+    paused before its file is given, and stays so until the run ends. What is to be paused is recorded in
+    `channels_manual_sync_clamp_status` first, so that a pause which outlives its request is found and undone. Where
+    one listing could not be paused the answer is 409 `inbound-clamp-recovery` and no file is given. `retry-clamp`
+    does the same without giving the file, and answers with the panel. A run that ended meanwhile gives its listings
+    back.
+24. A change waits for nothing the caller names, and no other answer carries a receipt of what was stored, as in
     the TypeScript API.
 
 ## Database access
@@ -232,7 +244,7 @@ The changes need these too:
    `UPDATE` on `channel_sync_runs`.
 8. `DELETE` on `channel_outbound_operations`, `SELECT` on `channel_tracking_writeback_operations`, `SELECT` and
    `INSERT` on `channels_channel_publication_operations` and `channel_outbound_reservation_settlements`, and
-   `UPDATE` on the latter and on `channels_manual_sync_clamp_status`.
+   `UPDATE` on the latter, and `INSERT` and `UPDATE` on `channels_manual_sync_clamp_status`.
 9. `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, `INSERT` on `event_store_events`, and `USAGE`
    on `event_store_events_global_position_seq`.
 
@@ -299,8 +311,9 @@ names.
 16. The listings of an ended run are put back one after another, and none is begun after 12 seconds, so that the
     caller has their answer in time. The rest stays on record as paused. What puts one listing back is one
     transaction, where the TypeScript commits each part by itself.
-
-17. The panel of a sync by hand is 503 `manual-sync-unavailable` where the pairing or its grant cannot be read or
+17. It is the same with pausing them. No listing is begun after 12 seconds either: the answer is then 409
+    `inbound-clamp-recovery`, and asked again it goes on with the rest.
+18. The panel of a sync by hand is 503 `manual-sync-unavailable` where the pairing or its grant cannot be read or
     ended, and `resume-listings` is 400 with the same code, as in the TypeScript API. Whether the person who gave the
     grant is still a member is not asked here, because no answer tells it.
 

@@ -44,7 +44,7 @@ const actions = ({ actions }: Panel) => actions;
 const reason = ({ inboundCoverage }: Panel) => inboundCoverage.reason;
 
 const anew = ["ingest-live", "ingest-staged", "compose"];
-const later = "2099-01-01T00:00:00Z";
+export const later = "2099-01-01T00:00:00Z";
 const upload = { upload_attempted_at: "2026-12-01T09:40:00Z", upload_file_name: "import.csv" };
 const extension = { claimant_kind: "connector", manual_claim_lease_policy_snapshot: null };
 
@@ -116,17 +116,21 @@ export async function panels(bench: Bench) {
 const auth = "auth";
 let pairings = 0;
 type Grant = Row | null;
-/** A pairing of a connection of its own, with the grant its extension has in Auth, on both sides. */
-async function paired(
+/** A pairing of a connection of its own, or of one that is there, with the grant its extension has in Auth, on both sides. */
+export async function paired(
   bench: Bench,
   change: Row = {},
   grant: Grant = {},
-  { then = ["activated"], isSeen = true }: Readonly<{ then?: readonly string[]; isSeen?: boolean }> = {},
+  {
+    then = ["activated"],
+    isSeen = true,
+    of,
+  }: Readonly<{ then?: readonly string[]; isSeen?: boolean; of?: number }> = {},
 ) {
   pairings += 1;
   const n = pairings;
-  const connection = 5_000 + n;
-  await sync.connect(bench, connection, then);
+  const connection = of ?? 5_000 + n;
+  if (of === undefined) await sync.connect(bench, connection, then);
   const pairingId = `shown-${n}`;
   const state = String(change.state ?? "paired");
   const revision = state === "code" ? 1 : state === "paired" ? 2 : 3;

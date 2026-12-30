@@ -1,6 +1,6 @@
 //! One run of a sync, as `readRun` of `tcgplayer-csv/read-model/queries.ts` tells it.
 
-use super::Said;
+use super::{ACTION, Said, Stop};
 use crate::{Row, count, read_on, text, told};
 use chase_sets_api_mounts::{Failed, rows};
 use chase_sets_channels_sync_run_runner::{
@@ -130,6 +130,15 @@ impl Run {
     /// Its rows, as an answer tells them.
     pub fn members(&self) -> &[Value] {
         &self.members
+    }
+
+    /// `readRunHeader`
+    pub fn header(&self) -> Result<Vec<&str>, Stop> {
+        let header = self.row.get("csv_header").and_then(Value::as_array);
+        let names = header.and_then(|header| header.iter().map(Value::as_str).collect());
+        names
+            .filter(|names: &Vec<&str>| !names.is_empty())
+            .ok_or(ACTION)
     }
 
     /// `membershipCompleteness`

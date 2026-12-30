@@ -39,6 +39,8 @@ const LISTINGS: &str = "/api/channels/connections/{connectionId}/manual-sync/res
 const INGEST: &str = "/api/channels/connections/{connectionId}/manual-sync/ingest";
 const ATTEMPT: &str =
     "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/upload-attempt";
+const DOWNLOAD: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/download";
+const RETRY: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/retry-clamp";
 const RELEASE: &str = "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/release";
 const CANCEL: &str =
     "/api/channels/connections/{connectionId}/manual-sync/runs/{runId}/validation-cancelled";
@@ -151,6 +153,8 @@ pub static CONTEXT: Context = Context {
             change(Method::PUT, STAMP),
             change(Method::POST, INGEST),
             change(Method::POST, ATTEMPT),
+            change(Method::POST, DOWNLOAD),
+            change(Method::POST, RETRY),
             change(Method::POST, RELEASE),
             change(Method::POST, CANCEL),
             change(Method::POST, VERIFY),
@@ -295,9 +299,14 @@ impl Routes {
             STAMP => earnings::stamp::save(db, &caller, body, context).await,
             INGEST => manual::ingest(db, which, &call.query, &call.headers, body).await,
             ATTEMPT => manual::attempted(db, which, call.params.get("runId"), body, context).await,
-            LISTINGS => {
+            LISTINGS | DOWNLOAD | RETRY => {
                 let shown = self.shown(which, context, &call.commits);
-                shown.resume(body).await
+                let run = call.params.get("runId");
+                match rule.path {
+                    DOWNLOAD => shown.download(run, &call.query, body).await,
+                    RETRY => shown.retry(run, &call.query, body).await,
+                    _ => shown.resume(body).await,
+                }
             }
             RELEASE | CANCEL | VERIFY => {
                 let theirs = manual::Theirs {
@@ -428,7 +437,7 @@ mod tests {
                 "uploadAttemptedAt": "2026-07-01T10:00:00Z",
                 "fileName": "import.csv",
             }),
-            RELEASE | CANCEL => {
+            DOWNLOAD | RETRY | RELEASE | CANCEL => {
                 return asked(rule, id, "expectedRevision=1", permissions, String::new()).await;
             }
             VERIFY => json!({
@@ -604,7 +613,7 @@ mod tests {
                 assert_eq!(refused.body["error"]["code"], code, "{} {body}", rule.path);
             }
         }
-        assert_eq!(changes, 17);
+        assert_eq!(changes, 19);
     }
 
     #[tokio::test]

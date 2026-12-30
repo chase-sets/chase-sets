@@ -80,7 +80,7 @@ impl Theirs<'_> {
     }
 
     /// `runFence`: the revision the caller saw.
-    fn fence(&self, query: &Query) -> Result<i64, Stop> {
+    pub(super) fn fence(&self, query: &Query) -> Result<i64, Stop> {
         required(Some(self.which.id))?;
         required(Some(self.run))?;
         let seen = query.get("expectedRevision").ok_or(INVALID)?;
@@ -120,7 +120,7 @@ impl Theirs<'_> {
     }
 
     /// `authorizeRun` and `assertManualRunAction`: the run, while it is as the caller saw it.
-    async fn begin(&self, revision: i64, state: &str) -> Result<(Session, Run), Stop> {
+    pub(super) async fn begin(&self, revision: i64, state: &str) -> Result<(Session, Run), Stop> {
         changes_only_databases();
         authorized(self.db, self.which).await?;
         let mut session = self.db.session().await?;

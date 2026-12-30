@@ -44,7 +44,8 @@ export const channels: Subject = {
       `SELECT ON channel_tracking_writeback_operations, channels_channel_publication_operations,
         channel_outbound_reservation_settlements`,
       "INSERT ON channels_channel_publication_operations, channel_outbound_reservation_settlements",
-      "UPDATE ON channel_outbound_reservation_settlements, channels_manual_sync_clamp_status",
+      "UPDATE ON channel_outbound_reservation_settlements",
+      "INSERT, UPDATE ON channels_manual_sync_clamp_status",
       // What they answer to what waits, by the health policy in force, whose table the answer locks.
       "INSERT, UPDATE ON channel_connection_health, channel_connection_attention",
       "SELECT, UPDATE ON platform_policy_documents",
@@ -81,7 +82,8 @@ export const channels: Subject = {
     marketplace: [
       "SELECT, INSERT ON event_configuration_store_identity, event_configuration_guard_history",
       "SELECT, INSERT, UPDATE ON event_configuration_journal_heads",
-      // What a sync by hand held paused goes back on sale.
+      // What a sync by hand pauses, and what of it goes back on sale.
+      "INSERT, DELETE ON marketplace_channel_inbound_clamps",
       "SELECT, UPDATE ON marketplace_channel_inbound_clamps, event_owner_stream_reservations, event_request_terminals",
       `SELECT ON marketplace_listing_pages, marketplace_supply_items, marketplace_supply_locations,
         marketplace_supply_holds, marketplace_catalog_items, marketplace_account_pages, platform_policy_documents,

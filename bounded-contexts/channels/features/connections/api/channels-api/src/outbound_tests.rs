@@ -103,7 +103,9 @@ fn no_route_opens_a_connection_or_starts_a_program() {
             "chase_sets_marketplace_inbound_clamp_releaser",
             "chase_sets_projection_runner",
         ] {
-            source = source.replace(&format!("use {runner}::postgres::{{"), "");
+            for used in ["{", "Handler;"] {
+                source = source.replace(&format!("use {runner}::postgres::{used}"), "");
+            }
         }
         for word in [
             "::net",
@@ -126,6 +128,7 @@ fn no_route_opens_a_connection_or_starts_a_program() {
     // The link to the seller's own portal, which an answer tells.
     assert_eq!(addresses, ["sales.rs"]);
     let (_, sales) = found.iter().find(|(name, _)| name == "sales.rs").unwrap();
-    assert_eq!(sales.matches("PORTAL").count(), 2);
+    assert_eq!(sales.matches("PORTAL").count(), 3);
+    assert_eq!(sales.matches("const SITE: &str = PORTAL;").count(), 1);
     assert_eq!(sales.matches("then_some(PORTAL)").count(), 1);
 }

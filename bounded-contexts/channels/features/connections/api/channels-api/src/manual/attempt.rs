@@ -1,19 +1,15 @@
 //! What a seller says of a run whose file they gave to TCGplayer: `recordUploadAttempt`.
 
 use super::{
-    ACTION, INVALID, STALE, Said, Stop, authorized, instant, required, revision, run::Run,
+    ACTION, INVALID, STALE, Stop, authorized, instant, required, revision,
+    run::Run,
+    step::{self, Step},
 };
-use crate::{configuration::Which, millis, read_on, sent, text};
-use chase_sets_api_mounts::{Answer, Body, Failed, rows};
-use chase_sets_channels_sync_run_runner::{Plan, TRANSITIONED, plan};
-use chase_sets_event_store::{
-    Append, Context, Expected, NewEvent, Pool, Session, Stored, append,
-    room::changes_only_databases,
-};
-use chase_sets_projection_runner::{Fact, js};
-use serde_json::{Value, json};
-
-const WRITTEN: &str = "SELECT recorded_at FROM event_store_events WHERE event_id=$1";
+use crate::{configuration::Which, millis, sent};
+use chase_sets_api_mounts::{Answer, Body, Failed};
+use chase_sets_event_store::{Context, Pool, room::changes_only_databases};
+use chase_sets_projection_runner::js;
+use serde_json::Value;
 
 /// What a caller says of their upload.
 struct Attempt<'a> {
@@ -85,73 +81,18 @@ async fn recorded(
     if at > millis(run.text("lease_expires_at")?)? {
         return Err(STALE);
     }
-    let event = NewEvent {
-        kind: TRANSITIONED,
-        payload: json!({
-            "runId": id,
-            "reservationId": run.text("reservation_id")?,
-            "expectedRevision": attempt.revision,
-            "fromState": "claimed",
-            "toState": "awaiting-verification",
-            "verificationSnapshotId": null,
-            "verificationSnapshotGeneration": null,
-            "uploadAttemptedAt": attempt.at,
-            "uploadFileName": attempt.file,
-            "importSummary": null,
-            "stagedReadback": null,
-        }),
-        metadata: Value::Null,
+    let step = Step::Uploaded {
+        at: attempt.at,
+        file: attempt.file,
     };
-    let stream = &format!("channels.tcgplayer-sync-run-{id}");
-    session.begin().await?;
-    let stored = append(
-        &mut session,
-        Append {
-            stream,
-            // A run begins with its first event, and each other is a revision of it.
-            expected: Expected::Version(attempt.revision + 1),
-            context,
-            events: &[event],
-        },
-    )
-    .await?;
-    let stored = stored.into_iter().next().ok_or_else(rows::unread)?;
-    project(&mut session, stream, stored).await?;
-    let run = run.again(&mut session).await?;
-    session.commit().await?;
+    let run = step::take(&mut session, run, step, context).await?;
     Ok(run.told()?)
-}
-
-/// `projectChannelSyncRunTransitioned`, as the projection does it.
-async fn project(session: &mut Session, stream: &str, stored: Stored) -> Result<(), Failed> {
-    let of = [stored.id.as_str()].map(Said::from);
-    let written = read_on(session, WRITTEN, &Said::all(&of)).await?;
-    let at = text(written.first().ok_or_else(rows::unread)?, "recorded_at")?;
-    let fact = Fact {
-        recorded_at: at.to_owned(),
-        occurred_at: at.to_owned(),
-        id: stored.id,
-        stream: stream.to_owned(),
-        version: stored.version,
-        position: stored.position,
-        kind: stored.kind,
-        payload: stored.payload,
-        trace_id: None,
-    };
-    let Ok(Some(Plan::Change { update, .. })) = plan(&fact) else {
-        return Err(Failed("an upload is none the projection takes".into()));
-    };
-    let values = update.values.iter();
-    let said: Vec<Said<'_>> = values.map(|value| Said(value.as_deref())).collect();
-    match session.execute(update.sql, &Said::all(&said)).await? {
-        1 => Ok(()),
-        _ => Err(Failed("a run is not at the version of its events".into())),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn an_upload_says_these_three_and_nothing_else() {

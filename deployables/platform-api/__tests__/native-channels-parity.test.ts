@@ -14,6 +14,7 @@ const manual = () => import("./native-parity/channels-manual");
 const endings = () => import("./native-parity/channels-endings");
 const paused = () => import("./native-parity/channels-held");
 const panel = () => import("./native-parity/channels-panel");
+const downloads = () => import("./native-parity/channels-downloads");
 
 describeParity(
   "the native host answers for Channels",
@@ -76,6 +77,10 @@ describeParity(
     "pairings of the seller's extension": async () => (await panel()).pairs,
     "listings the seller puts back": async () => (await panel()).offered,
     "a pairing nobody can end": async () => (await panel()).failures,
+    "the file of a sync": async () => (await downloads()).files,
+    "listings a sync pauses": async () => (await downloads()).pauses,
+    "files of a sync nobody gets": async () => (await downloads()).refusals,
+    "a file that waits, and a host that dies": async () => (await downloads()).failures,
     "a connection that sells again": async () => (await closures()).resumes,
     "a connection that is made": async () => (await closures()).connects,
     "what Marketplace was granted": async () => (await closures()).grants,
@@ -88,6 +93,7 @@ describeParity(
     "many files at once": async () => (await uploads()).races,
     "a sync many ask for at once": async () => (await manual()).races,
     "many ends of a sync at once": async () => (await endings()).races,
+    "many who ask for a file at once": async () => (await downloads()).races,
     "many looks at a pairing at once": async () => (await panel()).races,
     "many pauses at once": async () => (await pauses()).races,
     "a host that dies while Marketplace is asked": async () => (await closures()).failures,
