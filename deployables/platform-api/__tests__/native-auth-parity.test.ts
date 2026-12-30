@@ -5,6 +5,7 @@ const changes = () => import("./native-parity/auth-changes");
 const current = () => import("./native-parity/auth-current");
 const sessions = () => import("./native-parity/auth-sessions");
 const signingIn = () => import("./native-parity/auth-signing-in");
+const guests = () => import("./native-parity/auth-guests");
 
 describeParity("the native host answers for Auth", async () => (await import("./native-parity/auth-subject")).auth, {
   "where a user is signed in": async () => (await reads()).own,
@@ -30,8 +31,11 @@ describeParity("the native host answers for Auth", async () => (await import("./
   "a sign-in that ends as it begins": async () => (await signingIn()).endedMeanwhile,
   "too many wrong passwords": async () => (await signingIn()).tooMany,
   "sign-ins that are lost": async () => (await signingIn()).lostSignIns,
+  "a checkout as a guest": async () => (await guests()).guests,
+  "a guest who leaves and is not told": async () => (await guests()).lostGuests,
   "relayed requests": async () => (await changes()).relayed,
   "everything stored": async () => (await changes()).stored,
   "many at once": async () => (await sessions()).rush,
   "many who sign in at once": async () => (await signingIn()).rushToSignIn,
+  "many who leave at once": async () => (await guests()).rushOfGuests,
 });

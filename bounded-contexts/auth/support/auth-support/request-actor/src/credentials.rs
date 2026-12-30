@@ -43,7 +43,8 @@ impl Credentials {
             .or_else(|| self.bearer().map(str::to_owned))
     }
 
-    pub(crate) fn guest_token(&self) -> Option<String> {
+    /// The token of a checkout as a guest.
+    pub fn guest_token(&self) -> Option<String> {
         self.cookie(GUEST_COOKIE)
     }
 

@@ -9,19 +9,20 @@
     "chase-sets-owner-writes"
   ],
   "consumers": {
-    "src/attempts.rs": "40c019c47956f11e4a9084fb8a690edfb062f0d770e3350ddf3482bdb7ae763c",
-    "src/changes.rs": "49999ffc296171dc66a9d0365453497799e6f03b52cd9d9255125ed0da80c963",
+    "src/attempts.rs": "39de14215d0cc169d9bc8ffac5c3324eb69943da62be90de7617cc83091cfbc2",
+    "src/changes.rs": "a296730c2bedc20da2b75333bcccc8bac2a42479a7bfa6979b701aae84feb7f1",
     "src/choosing.rs": "69615b93138fa67020effa8cabf35b99f7ed60bdf7072fc0cf9b0ddfedcbab51",
     "src/current.rs": "3edc1dfcceabd890659b835c0679ab5cf81452f14992969746855f0e3a7d41bb",
     "src/destinations.rs": "df9e97de70ba719c0a572cdd5a93d3da9b0b333d5da2d06fddcd51c81a8d4cc4",
-    "src/incumbent_tests.rs": "5576d1224f7f1159857a61d63cdd6165daa9435f6d6d2279d9f7eedcc72e0ca3",
-    "src/lib.rs": "f84500bc09418b910478c40e58da93c80a11d796096c8f4402a96bfacc2196a3",
+    "src/guests.rs": "c7ec474d4ce10d909e6d8a46072b02d42745372ec9106dbc4bf2467bb4f88e2f",
+    "src/incumbent_tests.rs": "6edfbea24d2ab974ae56d662d1eb646318d9276c9fd4a2e4e4675408f4d4d11f",
+    "src/lib.rs": "51b0551a119a10376bd7551f97b86bd85ce8e20d5aff1b10eae6cf36b4036061",
     "src/passkeys.rs": "9e8cbf200c1c5113851a302b26a7129943ef3a48d9b95e5daeeddd95aa12a2f2",
     "src/passwords.rs": "86943e77d2f8fce4e651efd1a8511b10746fe5a57f5fff27a80571d3ced264b0",
     "src/providers.rs": "9ddfc607ee687419e4de482e4284c6287468d7f412cbdf0c8e3c6b1459853152",
-    "src/routes.rs": "652a91da16bfd81a2d6e6c9aa9db9582d9f4be8f5068e4389728e6e157293dc7",
-    "src/secrets.rs": "053100815c826ceedbaad0bc27f2603a4a3a4feb17a2f3b1e88d95b1e8ac9f5a",
+    "src/routes.rs": "58b6def3f821a4115844d5d1f2f71f75c003f39b53da7f409ecc8868a9c5b972",
+    "src/secrets.rs": "b520f60a93ba8cf805f1a0ab3ae15714e24d0e6a3db58837ebffc9ebb0e92ea3",
     "src/sessions.rs": "3ea17759f4bc070c62955b805ec38f65ff6a3d72eb9302e3739fbcbe70f417f3",
-    "src/starting.rs": "a10591c350ce380f875733cb12f73bf6d8fabb63a9c6c1bde7f089c531badaae"
+    "src/starting.rs": "5a8d6ad88b6702ebbda9739c3177443b347bf6a66ed387c2ec3eda2b18d0c4f9"
   }
 }

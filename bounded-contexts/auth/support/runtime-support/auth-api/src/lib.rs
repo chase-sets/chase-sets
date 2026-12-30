@@ -10,6 +10,7 @@ mod changes;
 mod choosing;
 mod current;
 mod destinations;
+mod guests;
 #[cfg(test)]
 mod incumbent_tests;
 mod passkeys;

@@ -18,6 +18,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/password-sign-in` | `passwords.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
+| `GET /api/auth/guest-checkout/contact` | `guests.rs` |
+| `POST /api/auth/guest-checkout/exit` | `guests.rs` |
 | `GET /api/auth/session` | `current.rs` |
 | `GET /api/auth/admin/session` | `current.rs` |
 | `GET /api/auth/passkeys` | `passkeys.rs` |
@@ -27,10 +29,9 @@ write the same tables, so requests may be split between them.
 The host relays the rest:
 
 1. Every other write: signing in in another way, registering, one-time links and codes, passkeys,
-   invitations, and changing a password.
+   invitations, changing a password, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
-3. `GET /api/auth/registration-consent`, which Identity signs, and
-   `GET /api/auth/guest-checkout/contact`, which is between services.
+3. `GET /api/auth/registration-consent`, which Identity signs.
 
 A test reads the TypeScript routes and fails when one of them is neither here nor named as left.
 Another fails when a sign-in gains a column, until somebody says whether it is told.
@@ -54,11 +55,14 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 8. Who is signed in is told to whoever asks, about themselves alone. The admin site's own route knows no
    guest and no agent, and of the sign-ins with a company's login only those by Google that were made for
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
-9. Anybody may sign in and choose an account. Whoever is signed in already is the one the events name.
+9. A guest is told the email and the name they gave, and nobody else is: with a sign-in or a grant beside the
+   guest's cookie the answer is 401. Leaving ends the checkout whose cookie comes along, for anybody who is known,
+   and does not say whether there was one.
+10. Anybody may sign in and choose an account. Whoever is signed in already is the one the events name.
 
 ## Secrets and personal data
 
-1. The crate names ten tables of Auth and names each column. A test fails when its code names another
+1. The crate names eleven tables of Auth and names each column. A test fails when its code names another
    one. Who is signed in is looked up by the
    [request actor](../../auth-support/request-actor/README.md), which reads its own and looks for a token by
    its hash.
@@ -87,7 +91,8 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
    the event stored, with all of it in the journals of both. A change that could not get that far is answered
    409, and the next try goes on from there.
 5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored. Only where the commit
-   itself takes longer does nobody know. Asking again is safe either way.
+   itself takes longer does nobody know. Asking again is safe either way. Where it was the events that could not
+   be written in time, the words are those of item 3, and the TypeScript has others.
 6. A guest or an agent has no sign-in of their own. To sign out is 500 for them, as it is in the TypeScript.
 7. No limit counts these requests, on either host.
 
@@ -147,6 +152,8 @@ For the changes it needs:
 3. To sign somebody in, `INSERT` and `UPDATE` on `identity_session_tokens`, `SELECT`, `INSERT` and `UPDATE` on
    `identity_account_selection_tokens`, and `UPDATE` on `identity_password_credentials`, of which `secret_hash`
    and `updated_at` are enough.
+4. To end a checkout as a guest, `UPDATE` on `identity_guest_checkout_tokens`, of which `revoked_at` and
+   `updated_at` are enough.
 
 A read may wait for what Auth does about events of Identity, Ordering, Fulfillment and Payments. For
 that it needs nothing in their databases.
@@ -165,9 +172,10 @@ Also see that the environment has both the id and the secret of a company, or ne
 10 minutes where they are not set. The TypeScript API does not start with a time below or above what it allows.
 Here such a time counts as none.
 
-`CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED`, for the
-surfaces `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES`, change the limit of wrong passwords as
-they do there.
+`CHASE_SETS_RATE_LIMITS_DISABLED` and `CHASE_SETS_RATE_LIMIT_<surface>_MAX`, `_WINDOW_MS` and `_DISABLED` change the
+limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
+passwords, and `AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION` and `AUTH_GUEST_CHECKOUT_CONTACT_READ_IP` for reading a
+guest's contact, which one checkout may do 60 times an hour and one place 300 times.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares.
 

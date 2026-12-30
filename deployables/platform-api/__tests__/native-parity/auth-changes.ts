@@ -1,5 +1,6 @@
 import { invented, noted, session, sources } from "./auth-fixtures";
 import { all, current, currentStaff, of, passkeys, password, providers } from "./auth-reads";
+import { contact } from "./auth-guests";
 import { isIssued } from "./auth-signing-in";
 import type { Bench } from "./bench";
 import { accounts, id } from "./callers";
@@ -46,6 +47,7 @@ export async function readAfterWrite(bench: Bench) {
   // The permission is looked at behind the wait, and who is there before it.
   await compare.same("a viewer behind", 503, fresh.after(bench, all, everything, "viewer"));
   await compare.same("a guest behind", 503, fresh.after(bench, passkeys, everything, "checkout guest"));
+  await compare.same("a guest's contact, behind", 503, fresh.after(bench, contact, everything, "checkout guest"));
   for (const path of [all, passkeys, password])
     await compare.same(`nobody behind ${path}`, 401, fresh.after(bench, path, everything, "nobody"));
   for (const path of [current, currentStaff, providers])
@@ -72,6 +74,7 @@ export async function readAfterWrite(bench: Bench) {
   }
   await compare.same("a viewer when all is there", 403, fresh.after(bench, all, everything, "viewer"));
   await compare.same("a guest when all is there", 403, fresh.after(bench, passkeys, everything, "checkout guest"));
+  await compare.same("a contact when all is there", 200, fresh.after(bench, contact, everything, "checkout guest"));
 }
 
 /** A sign-in that is ended, as the reads tell it before and after that is applied. */
@@ -126,7 +129,7 @@ export async function relayed(bench: Bench) {
     ["one passkey", 404, at(`${passkeys}/${id("pky", 1)}`, "owner")],
     ["what is no provider's", 404, at(`${providers}/nothing`, "nobody")],
     ["a provider nobody knows", 404, at("/social/nothing/start", "nobody")],
-    ["a guest's address", 401, at("/guest-checkout/contact", "nobody")],
+    ["giving a guest's address", 401, at("/guest-checkout/contact", "nobody", post)],
     ["asking for a link by null", 500, at("/magic-link/request", "nobody", { method: "POST", body: "null" })],
     ["what is no part of a sign-in", 404, at(`${of(session.current)}/nothing`, "owner")],
     ["a path with a slash at its end", 404, at(`${all}/`, "owner")],
@@ -158,6 +161,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["identity_sessions", "session_id"],
     ["identity_session_tokens", "session_id"],
     ["identity_account_selection_tokens", "token_id"],
+    ["identity_guest_checkout_tokens", "token_id"],
     ["identity_passkey_credentials", "credential_id"],
     ["auth_first_contact_proofs", "user_id"],
     ["auth_identity_accounts", "account_id"],

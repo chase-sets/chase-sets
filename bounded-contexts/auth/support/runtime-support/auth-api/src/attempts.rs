@@ -22,21 +22,32 @@ pub struct Attempts {
     from: Counted,
 }
 
-struct Counted {
+/// What is counted by itself.
+pub struct Counted {
     surface: &'static str,
     limiter: Limiter,
 }
 
+impl Counted {
+    pub fn new(hosted: &Hosted, Surface { name, key }: Surface, limit: Limit) -> Self {
+        let limit = limit.configured(key, |name| hosted.setting(name));
+        Self {
+            surface: name,
+            limiter: Limiter::new(name, limit),
+        }
+    }
+
+    /// Counts one more, and is what somebody is answered who had none left.
+    pub async fn one_more(&self, key: &str) -> Option<Answer> {
+        let seconds = self.limiter.limited_as_made(key)?;
+        Some(too_many(self.surface, seconds))
+    }
+}
+
 impl Attempts {
     pub fn new(hosted: &Hosted, limit: Limit, [who, from]: [Surface; 2]) -> Self {
-        let counted = |Surface { name, key }| Counted {
-            surface: name,
-            limiter: Limiter::new(name, limit.configured(key, |name| hosted.setting(name))),
-        };
-        Self {
-            who: counted(who),
-            from: counted(from),
-        }
+        let [who, from] = [who, from].map(|surface| Counted::new(hosted, surface, limit));
+        Self { who, from }
     }
 
     /// What somebody is answered who has no try left. Looking counts nothing.

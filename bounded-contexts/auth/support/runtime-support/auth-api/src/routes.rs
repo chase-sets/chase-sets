@@ -6,7 +6,9 @@ use crate::{
     FORBIDDEN, NAME, SIGNED_OUT,
     attempts::{Attempts, Surface},
     changes::{self, Changes, Command, Ended},
-    choosing, current, passkeys,
+    choosing, current,
+    guests::{self, Asking, Guests},
+    passkeys,
     passwords::{self, SignIn},
     providers::{self, Providers},
     secrets::Passwords,
@@ -33,6 +35,8 @@ const SIGN_OUT: &str = "/api/auth/sign-out";
 pub const PASSWORD_SIGN_IN: &str = "/api/auth/password-sign-in";
 pub const CHOICES: &str = "/api/auth/account-selection/resolve";
 pub const CHOOSE: &str = "/api/auth/account-selection/complete";
+const CONTACT: &str = "/api/auth/guest-checkout/contact";
+const EXIT: &str = "/api/auth/guest-checkout/exit";
 const PASSKEYS: &str = "/api/auth/passkeys";
 const PASSWORD: &str = "/api/auth/password";
 pub const PROVIDERS: &str = "/api/auth/social/providers";
@@ -133,6 +137,12 @@ pub const SETTINGS: &[Setting] = &[
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_MAX"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_WINDOW_MS"),
     optional("CHASE_SETS_RATE_LIMIT_AUTH_SIGN_IN_IP_FAILURES_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_SESSION_DISABLED"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_MAX"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_WINDOW_MS"),
+    optional("CHASE_SETS_RATE_LIMIT_AUTH_GUEST_CHECKOUT_CONTACT_READ_IP_DISABLED"),
 ];
 
 const fn projection(name: &'static str, subscriptions: &'static [Subscription]) -> Projection {
@@ -226,6 +236,8 @@ pub static CONTEXT: Context = Context {
             proof(PASSWORD_SIGN_IN),
             proof(CHOICES),
             proof(CHOOSE),
+            read(CONTACT, Waits::All),
+            write(EXIT),
             read(PASSKEYS, Waits::On(&["auth-identity-user-projection"])),
             read(PASSWORD, Waits::All),
             open(CURRENT, WHO),
@@ -246,6 +258,7 @@ struct Routes {
     marketplace: Pool,
     providers: Providers,
     password: SignIn,
+    guests: Guests,
 }
 
 impl Routes {
@@ -260,6 +273,7 @@ impl Routes {
                 attempts: Attempts::new(hosted, WRONG_PASSWORDS, [BY_WHOM, BY_PLACE]),
                 lifetimes: Lifetimes::of(hosted),
             },
+            guests: Guests::new(hosted),
         }
     }
 }
@@ -292,6 +306,13 @@ impl Routes {
             CURRENT_STAFF => {
                 let told = current::staff(&self.actors, &call.headers).await;
                 return told.map(unkept);
+            }
+            CONTACT | EXIT => {
+                let asking = Asking::of(&call, acting.as_ref());
+                return match rule.path {
+                    EXIT => guests::exit(&self.db, asking).await,
+                    _ => self.guests.contact(&self.db, asking).await,
+                };
             }
             PASSWORD_SIGN_IN | CHOICES | CHOOSE => {
                 return answered(self.prove(rule.path, call).await);
@@ -477,8 +498,9 @@ mod tests {
         for rule in CONTEXT.mount.rules {
             let told = answered(rule, &["accounts.view", NEEDED], owner()).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            // Which providers there are is no secret and in no table.
-            assert_eq!(told.is_ok(), rule.path == PROVIDERS, "{}", rule.path);
+            // Which providers there are is no secret and in no table, and an owner is no guest.
+            let is_told = [PROVIDERS, CONTACT, EXIT].contains(&rule.path);
+            assert_eq!(told.is_ok(), is_told, "{}", rule.path);
         }
     }
 

@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, passkeys, passwords, providers,
-    routes, sessions, starting,
+    CONTEXT, FORBIDDEN, SIGNED_OUT, attempts, changes, choosing, guests, passkeys, passwords,
+    providers, routes, sessions, starting,
 };
 use chase_sets_api_mounts::{Access, Waits};
 use http::Method;
@@ -456,6 +456,7 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0x5d4e_84df_86b5_2c5b,
         ),
+        (SERVICES, "function isAuthMethod(", "\n}\n", 0xeae5_f0f8_d639_2125),
         (
             SERVICES,
             "function toSessionRowFromState(",
@@ -570,6 +571,48 @@ fn the_typescript_is_the_one_this_follows() {
             "    magicLinkTtlMs",
             0x966e_c984_1193_6541,
         ),
+        (
+            GUESTS,
+            "  app.get(\"/guest-checkout/contact\",",
+            "  app.post(\"/guest-checkout/claim-context\",",
+            0xf968_c60f_2d3a_f656,
+        ),
+        (
+            GUESTS,
+            "async function requireGuestCheckoutContext(",
+            "\n}\n",
+            0x14de_caf0_2e49_17d5,
+        ),
+        (
+            GUESTS,
+            "function readBoundGuestContact(",
+            "\n}\n",
+            0x00fb_68c0_43a4_8661,
+        ),
+        (
+            GUESTS,
+            "function requireGuestCheckoutActor(",
+            "\n}\n",
+            0xada1_cc2b_2407_d9ae,
+        ),
+        (
+            GUESTS,
+            "function readGuestCheckoutToken(",
+            "\n}\n",
+            0x3c7e_af9c_f360_b52b,
+        ),
+        (
+            GUESTS,
+            "function enforceGuestCheckoutContactReadIpLimit(",
+            "\nasync function requireGuestCheckoutContext(",
+            0x3793_71cb_dde5_5441,
+        ),
+        (
+            STORE,
+            "export async function getGuestCheckoutTokenByHash(",
+            "export async function revokeGuestCheckoutTokensForAccount(",
+            0x6d91_49d1_44cd_4ecb,
+        ),
         (SECRETS, "import { createHash", "", 0xe0fa_2e0c_439a_9990),
         (
             PAGES,
@@ -603,24 +646,22 @@ fn the_typescript_is_the_one_this_follows() {
 const BASE: &str = "/api/auth";
 
 /// Between services, or a step of a sign-in that writes, sets a cookie or takes a secret.
-const LEFT: [&str; 6] = [
+const LEFT: [&str; 5] = [
     "/api/auth/admin/pilot/social/google/start",
     "/api/auth/admin/social/google/start",
-    "/api/auth/guest-checkout/contact",
     "/api/auth/registration-consent",
     "/api/auth/social/{provider}/callback",
     "/api/auth/social/{provider}/start",
 ];
 
 /// A write that has not been moved.
-const LEFT_WRITES: [&str; 24] = [
+const LEFT_WRITES: [&str; 23] = [
     "/api/auth/guest-checkout/claim-context",
     "/api/auth/guest-checkout/claim-link/request",
     "/api/auth/guest-checkout/claim-with-continuation",
     "/api/auth/guest-checkout/claim-with-magic-link",
     "/api/auth/guest-checkout/claim-with-passkey",
     "/api/auth/guest-checkout/contact",
-    "/api/auth/guest-checkout/exit",
     "/api/auth/guest-checkout/start",
     "/api/auth/invitations/accept",
     "/api/auth/invitations/acceptance-link/request",
@@ -798,6 +839,7 @@ fn only_these_tables_are_read() {
         "auth_passkey_removal",
         "auth_password_change",
         "identity_account_selection_tokens",
+        "identity_guest_checkout_tokens",
         "identity_passkey_credentials",
         "identity_password_credentials",
         "identity_session_tokens",
@@ -1068,6 +1110,10 @@ fn a_caller_reads_the_same_words() {
             choosing::INCOMPLETE,
         ),
         (
+            "support.apiSupport.guestCheckoutRoutes.guest.checkout.token.required",
+            guests::NOT_A_GUEST,
+        ),
+        (
             "features.accountSelection.readModel.role.member",
             choosing::ANY_ROLE,
         ),
@@ -1140,10 +1186,38 @@ fn tries_are_counted_as_the_typescript_counts_them() {
         (limit.max, limit.window_ms, limit.disabled),
         (5, 300_000, false)
     );
+    for (surface, limit, max) in [
+        (guests::OF_ONE, guests::READS_OF_ONE, 60),
+        (guests::BY_PLACE, guests::READS_BY_PLACE, 300),
+    ] {
+        let made = part(GUESTS, &format!("  \"{}\",\n", surface.name), ");\n");
+        let rule = format!("\n  {{ max: {max}, windowMs: 60 * 60 * 1000 }},\n");
+        assert!(
+            made.ends_with(&rule) || made.contains(rule.trim()),
+            "{}",
+            surface.name
+        );
+        assert_eq!(
+            (limit.max, limit.window_ms, limit.disabled),
+            (max, 3_600_000, false)
+        );
+    }
     let is_set = |name: &str| routes::SETTINGS.iter().any(|setting| setting.name == name);
     assert!(is_set("CHASE_SETS_RATE_LIMITS_DISABLED"));
-    for surface in [routes::BY_WHOM, routes::BY_PLACE] {
-        assert_eq!(pair.matches(&format!("\"{}\"", surface.name)).count(), 1);
+    for (surface, source) in [
+        (routes::BY_WHOM, &pair[..]),
+        (routes::BY_PLACE, &pair[..]),
+        (guests::OF_ONE, GUESTS),
+        (guests::BY_PLACE, GUESTS),
+    ] {
+        let named = source.matches(&format!("\"{}\"", surface.name)).count();
+        // Once where it is made, and once where it refuses.
+        assert_eq!(
+            named,
+            if source == GUESTS { 2 } else { 1 },
+            "{}",
+            surface.name
+        );
         let key = surface.name.to_uppercase().replace(['.', '-'], "_");
         assert_eq!(surface.key, key);
         for of in ["MAX", "WINDOW_MS", "DISABLED"] {
