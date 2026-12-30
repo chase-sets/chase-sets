@@ -3,11 +3,13 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, command_center, preferences, recovery, returns,
-    routes::{RECOVERS, TAKE_IN},
+    CONTEXT, changes, command_center, intake,
+    packing::{self, Command},
+    pick_list, pick_queue, pick_session, pick_sources, preferences, recovery, returns,
+    routes::{MANAGES, RECOVERS, TAKE_IN, TAKES_IN},
     shipments,
 };
-use chase_sets_api_mounts::{Access, Waits};
+use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -19,10 +21,46 @@ const QUERIES: &str = include_str!("../../../read-model/queries.ts");
 const COMMAND_CENTER: &str = include_str!("../../../read-model/command-center.ts");
 const ACTIONS: &str = include_str!("../../../domain/shipment-action.ts");
 const ATTEMPT: &str = include_str!("../../../domain/mutation-attempt.ts");
+const SHIPMENT: &str = include_str!("../../../domain/domain.ts");
+const RULES: &str = include_str!("../../../domain/common.ts");
 const LABEL_WORK: &str = include_str!("../../../read-model/postage-operation-authority.ts");
+const HOST: &str = include_str!("../../../../../../../deployables/platform-api/src/app.ts");
 const PICKS: &str = include_str!("../../../../channel-fulfillment/api/pick-route.ts");
+const PICK_SESSION: &str = include_str!("../../../../channel-fulfillment/api/pick-session.ts");
+const PICK_CONTRACT: &str = include_str!("../../../../channel-fulfillment/api/pick-contract.ts");
+const PICK_QUEUE: &str = include_str!("../../../../channel-fulfillment/read-model/pick-queue.ts");
+const PICK_SUMMARY: &str =
+    include_str!("../../../../channel-fulfillment/read-model/pick-projection.ts");
+const PICK_ORDERS: &str = include_str!("../../../../channel-fulfillment/read-model/pick-orders.ts");
+const PICK_LIST: &str = include_str!("../../../../channel-fulfillment/read-model/pick-list.ts");
+const CARDS: &str = include_str!("../../../../channel-fulfillment/read-model/card-details.ts");
+const SNAPSHOT: &str = include_str!("../../../../channel-fulfillment/integrations/snapshot.ts");
+const PRODUCTS: &str =
+    include_str!("../../../../../../catalog/features/product-measures/read-model/pick-products.ts");
+const ALIASES: &str = include_str!(
+    "../../../../../../catalog/features/catalog-items/read-model/display-alias-policy.ts"
+);
+const ALIAS_STATES: &str =
+    include_str!("../../../../../../catalog/features/alias-equivalence/domain/alias.ts");
+const SKU_WORDS: &str = include_str!(
+    "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
+const SEED: &str = include_str!("../../../../../../../contracts/catalog-seed/ids.ts");
+const SKU_LINKS: &str =
+    include_str!("../../../../../../inventory/features/channel-sku-links/read-model/store.ts");
+const LOCATIONS: &str =
+    include_str!("../../../../../../inventory/features/storage-locations/read-model/queries.ts");
 const POSTAGE: &str = include_str!("../../../../channel-fulfillment/api/postage-route.ts");
 const PACKAGES: &str = include_str!("../../../../channel-fulfillment/api/package-route.ts");
+const PACKAGE_WORK: &str = include_str!("../../../../channel-fulfillment/api/packages.ts");
+const PACKAGE_RULES: &str =
+    include_str!("../../../../channel-fulfillment/domain/package-shipping.ts");
+const PACKAGE_EVENTS: &str =
+    include_str!("../../../../channel-fulfillment/integrations/package-events.ts");
+const CHANNEL_RUNTIME: &str = include_str!("../../../../channel-fulfillment/api/runtime.ts");
+const BATCHES: &str = include_str!("../../../../channel-fulfillment/api/postage.ts");
+const BATCH_LIMITS: &str = include_str!("../../../../channel-fulfillment/api/postage-contract.ts");
+const BATCH_RULES: &str = include_str!("../../../../channel-fulfillment/domain/postage.ts");
 const PREFERENCES: &str =
     include_str!("../../../../channel-fulfillment/api/shipping-preferences-route.ts");
 const SAVED_PREFERENCES: &str =
@@ -38,10 +76,31 @@ const POLICY_RUNTIME: &str =
     include_str!("../../../../../../ordering/features/postage-policies/api/runtime.ts");
 const UNSHIPPED: &str =
     include_str!("../../../../channel-fulfillment/api/unshipped-orders-route.ts");
+const UNSHIPPED_ORDERS: &str =
+    include_str!("../../../../channel-fulfillment/read-model/unshipped-orders.ts");
+const RECORD: &str = include_str!("../../../../channel-fulfillment/domain/record.ts");
+const CHANNEL_ORDERS: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/read-model/pick-sales.ts"
+);
+const CHANNEL_ORDER_TABLES: &str = include_str!(
+    "../../../../../../channels/features/order-fulfillment-observations/read-model/schema.ts"
+);
+const OPERATORS: &str =
+    include_str!("../../../../../../identity/features/memberships/api/operator-authority.ts");
+const MEMBERSHIPS: &str =
+    include_str!("../../../../../../identity/features/memberships/domain/domain.ts");
 const RETURNS: &str = include_str!("../../../../return-shipments/api/route.ts");
 const RETURN_RUNTIME: &str = include_str!("../../../../return-shipments/api/runtime.ts");
 const RETURN_QUERIES: &str = include_str!("../../../../return-shipments/read-model/queries.ts");
 const RETURN_EVENTS: &str = include_str!("../../../../return-shipments/domain/domain.ts");
+const INTAKE: &str = include_str!("../../../../return-shipments/domain/facility-intake.ts");
+const UNNAMED: &str = include_str!("../../../../return-shipments/domain/unidentified-package.ts");
+const RETURN_RULES: &str = include_str!("../../../../return-shipments/domain/common.ts");
+const COMMAND_KEY: &str = include_str!("../../../../../../../contracts/primitives/command-key.ts");
+const COMMANDS: &str =
+    include_str!("../../../../../../../contracts/event-core/command-handler-internal.ts");
+const EVENT_STORE: &str =
+    include_str!("../../../../../../../infrastructure/event-core-postgres/event-store.ts");
 const SETUP: &str = include_str!("../../../../seller-checkout-readiness/api/route.ts");
 const SETUP_RUNTIME: &str = include_str!("../../../../seller-checkout-readiness/api/runtime.ts");
 const SETUP_RULES: &str =
@@ -449,6 +508,594 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xf3a1_c4a2_da6f_522a,
         ),
+        (
+            RETURNS,
+            "function requireContext(",
+            "\n}\n",
+            0xc8ee_8148_8685_310a,
+        ),
+        (
+            RETURNS,
+            "function isConcurrencyConflict(",
+            "\n}\n",
+            0x2d80_e3a0_c21f_1631,
+        ),
+        (
+            RETURNS,
+            "function refusalResponse(",
+            "\n}\n",
+            0xf699_4090_7358_2601,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/:returnShipmentId/corrections\"",
+            "\n  });\n",
+            0x49ec_13bf_81fe_eca9,
+        ),
+        (
+            RETURNS,
+            "  app.post(\"/unidentified/:unidentifiedPackageId/reconcile\"",
+            "\n  });\n",
+            0x1b6a_a869_2ebc_85e8,
+        ),
+        (
+            RETURN_RUNTIME,
+            "export function unidentifiedReturnPackageStreamId(",
+            "\n}\n",
+            0x809e_6eab_eb82_9c88,
+        ),
+        (
+            RETURN_RUNTIME,
+            "  const { commandHandler, repository } = createAggregateCommandHandler(",
+            "\n  const labelPurchase",
+            0xddc2_65d6_5816_b3e0,
+        ),
+        (
+            RETURN_QUERIES,
+            "export async function getUnidentifiedReturnPackage(",
+            "\n}\n",
+            0x59be_7910_3a2b_8789,
+        ),
+        (
+            RETURN_EVENTS,
+            "function normalizeMetadata(",
+            "\n}\n",
+            0xb7c7_9550_cbb0_e95f,
+        ),
+        (
+            RETURN_EVENTS,
+            "    case \"CorrectReturnShipmentFacilityIntake\": {",
+            "\n    case \"",
+            0x9fda_5e1a_fbd2_b995,
+        ),
+        (
+            RETURN_EVENTS,
+            "export const evolveReturnShipment:",
+            "",
+            0x0d62_550d_1a76_ff40,
+        ),
+        (
+            INTAKE,
+            "export function normalizeReturnShipmentIntakeCorrection(",
+            "",
+            0xe261_c7cf_ecda_f120,
+        ),
+        (
+            UNNAMED,
+            "    case \"ReconcileUnidentifiedReturnPackage\":",
+            "\n    default:",
+            0x25cb_7717_ad08_37a4,
+        ),
+        (
+            UNNAMED,
+            "export const evolveUnidentifiedReturnPackage:",
+            "",
+            0x7c1f_f516_0792_8f62,
+        ),
+        (
+            RETURN_RULES,
+            "export function normalizeRequiredText(",
+            "",
+            0x61d2_2c62_11bb_e383,
+        ),
+        (
+            COMMAND_KEY,
+            "export const COMMAND_KEY_MAX_LENGTH",
+            "",
+            0x5f95_0a37_38a3_e36e,
+        ),
+        (
+            COMMANDS,
+            "export function createCommandHandler<",
+            "",
+            0x9696_553f_aa11_7bea,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/packing/start\"",
+            "\n  });\n",
+            0x1449_dbfc_5085_dc1d,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/packing/lines/:lineId\"",
+            "\n  });\n",
+            0x875e_1511_ed2d_2b7a,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/pack\"",
+            "\n  });\n",
+            0x0fa4_97bc_7ede_9939,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/cancel\"",
+            "\n  });\n",
+            0x8c66_e8f6_c270_ef35,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/dispatch\"",
+            "\n  });\n",
+            0x721f_9166_d9e6_c351,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/deliver\"",
+            "\n  });\n",
+            0xd591_f450_b518_3c21,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/return\"",
+            "\n  });\n",
+            0xacc8_9cfc_c202_388e,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/sales/shipments/:id/exception\"",
+            "\n  });\n",
+            0x0235_036b_4950_15b0,
+        ),
+        (
+            RUNTIME,
+            "async function hasActivePaymentFraudReviewHold(",
+            "\n}\n",
+            0xabf5_0e91_6a4c_e6dd,
+        ),
+        (
+            RUNTIME,
+            "  async function requireSellerShipment(",
+            "\n  function buildPurchaseUspsLabelOperationKey(",
+            0x7f48_1deb_b8b6_74ac,
+        ),
+        (
+            RUNTIME,
+            "    cancelShipment: async (params, context) =>",
+            "\n    purchaseUspsLabel:",
+            0xe7a0_809d_b3ae_6509,
+        ),
+        (
+            RUNTIME,
+            "    dispatchShipment: async (params, context) =>",
+            "\n    chooseNextStep:",
+            0xc6be_db5c_b126_545e,
+        ),
+        (
+            ACTIONS,
+            "export function assertShipmentActionAllowed(",
+            "\nexport type ",
+            0xaeb3_cf0f_1bc3_b640,
+        ),
+        (
+            ATTEMPT,
+            "function compareCodePointStrings(",
+            "\nexport function fulfillmentMutationKeyDigest(",
+            0xfc73_01d8_0cdf_1b1c,
+        ),
+        (
+            ATTEMPT,
+            "export function fulfillmentMutationRequestHash(",
+            "\n}\n",
+            0x1127_bcd0_7c4f_1193,
+        ),
+        (
+            ATTEMPT,
+            "function stableFailureReason(",
+            "\n}\n",
+            0x70c7_91b6_7b1f_e7b5,
+        ),
+        (
+            ATTEMPT,
+            "function parseAttemptReceipt(",
+            "\n}\n",
+            0x0640_1ee6_0402_28cf,
+        ),
+        (
+            ATTEMPT,
+            "export async function loadSellerShipment(",
+            "\n}\n",
+            0xf637_32aa_7c38_5614,
+        ),
+        (
+            ATTEMPT,
+            "export async function executeFulfillmentMutationAttempt(",
+            "\n}\n",
+            0xac84_e0a0_69a2_b5f3,
+        ),
+        (
+            SHIPMENT,
+            "function normalizeShipmentLines(",
+            "\n}\n",
+            0x9918_4423_d412_5d18,
+        ),
+        (
+            SHIPMENT,
+            "export const decideFulfillmentShipment:",
+            "\n    case \"CreateShipment\":",
+            0xf1d9_25ad_cb26_8ee0,
+        ),
+        (
+            SHIPMENT,
+            "    case \"PrepareShipmentPackage\":",
+            "\n    case \"RecordShipmentLabelPurchaseFailed\":",
+            0x837f_c5b4_c533_539e,
+        ),
+        (
+            SHIPMENT,
+            "    case \"CancelShipment\":",
+            "\nexport const evolveFulfillmentShipment:",
+            0x2017_6217_9cd5_17d3,
+        ),
+        (
+            SHIPMENT,
+            "export const evolveFulfillmentShipment:",
+            "",
+            0x5c5e_1770_ed95_cf21,
+        ),
+        (
+            RULES,
+            "export class ShipmentAdmissionBusyError",
+            "\n}\n",
+            0x2f5e_82fb_b94f_fb52,
+        ),
+        (
+            RULES,
+            "export function normalizeRequiredText(",
+            "\nexport function normalizeShippingMethod(",
+            0x62b8_c6d0_0bb3_4a04,
+        ),
+        (
+            RULES,
+            "export function normalizeShipmentExceptionType(",
+            "",
+            0x6e6e_d8cc_e6ef_1248,
+        ),
+        (
+            PREFERENCES,
+            "const refusals = {",
+            "\n/** How a seller packs",
+            0x8dd7_8ead_5780_d02b,
+        ),
+        (
+            PREFERENCES,
+            "  app.put(\"/\"",
+            "\n  });\n",
+            0x0376_e2c3_7abb_8052,
+        ),
+        (
+            SAVED_PREFERENCES,
+            "    /**\n     * Saves the whole set",
+            "\nexport type ChannelShippingPreferencesService",
+            0xdd71_bf2c_f848_ae7e,
+        ),
+        (
+            PREFERENCE_RULES,
+            "/** The first preference the limits",
+            "\n/**\n",
+            0x8974_d407_d048_5cc1,
+        ),
+        (
+            SETUP,
+            "  function save(",
+            "\n  return app;",
+            0xb367_c6d7_9fb1_df70,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  async function platformAdmin(",
+            "\n  /** Turns shipping on",
+            0x105d_33dc_9617_b8cf,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  async function startShipping(",
+            "\n  }\n",
+            0x8314_d245_2aeb_be6a,
+        ),
+        (
+            SETUP_RUNTIME,
+            "  async function mutate(",
+            "\n    async readSetup(",
+            0xc6f1_7006_a57e_bb5b,
+        ),
+        (
+            SETUP_RUNTIME,
+            "    async saveSetup(",
+            "\n    async resolveOrigin(",
+            0x3b88_056d_5a22_d2e5,
+        ),
+        (
+            SETUP_RULES,
+            "export const launchedShippingSupport",
+            "\n};\n",
+            0x36e5_5f1c_d7f9_7791,
+        ),
+        (
+            SETUP_RULES,
+            "export function sameShippingOrigin(",
+            "",
+            0x52ca_eec1_239b_9d60,
+        ),
+        (
+            UNSHIPPED,
+            "export function createUnshippedOrderRoutes(",
+            "",
+            0x46e4_15ce_a204_1264,
+        ),
+        (
+            UNSHIPPED_ORDERS,
+            "export async function readUnshippedOrders(",
+            "",
+            0xd443_613d_dec8_8c61,
+        ),
+        (
+            RECORD,
+            "export function channelFulfillmentRecordId(",
+            "\n}\n",
+            0xad56_5e03_0496_c7b1,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "export const acceptedReadyToShipSql",
+            "\n\n",
+            0x7d24_c325_e3e2_b35b,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "export async function listUnshippedChannelOrders(",
+            "\n}\n",
+            0x5e90_140f_fea0_4b27,
+        ),
+        (
+            CHANNEL_ORDER_TABLES,
+            "export const openEbayOrderSql",
+            ";\n",
+            0xdb1c_8338_0aaa_bbcd,
+        ),
+        (
+            OPERATORS,
+            "export function createIdentityOperatorAuthority(",
+            "\n}\n",
+            0x223a_037c_adfc_0265,
+        ),
+        (
+            MEMBERSHIPS,
+            "export const evolveMembership:",
+            "\n};\n",
+            0x7674_9314_1304_b6d9,
+        ),
+        (PICKS, "function isSelection(", "", 0x98a3_071b_182d_3ed8),
+        (PICK_SESSION, "const prefix =", "", 0x7d46_ea02_fdae_c805),
+        (
+            PICK_CONTRACT,
+            "export const pickSorts",
+            "\n",
+            0x1338_20bd_723c_f358,
+        ),
+        (PICK_QUEUE, "const pageSize =", "", 0xf7fb_5392_fba9_d049),
+        (
+            PICK_SUMMARY,
+            "export const pickRepairDue",
+            "\n// Build only",
+            0x2c68_dcd8_39f3_41aa,
+        ),
+        (
+            PICK_ORDERS,
+            "async function readRecordEntry(",
+            "\n/**\n * Which of these records",
+            0xa0dc_b737_4b47_38ec,
+        ),
+        (
+            PICK_ORDERS,
+            "export async function readChannelRecords(",
+            "\n}\n",
+            0xf023_dc89_dd95_1820,
+        ),
+        (
+            PICK_ORDERS,
+            "async function resolveOrders(",
+            "",
+            0xfba4_4679_0dea_3597,
+        ),
+        (
+            PICK_LIST,
+            "export function productKey(",
+            "",
+            0x5b26_aff4_8f1b_5cc1,
+        ),
+        (
+            CARDS,
+            "export function listedCard(",
+            "\n}\n",
+            0x8d89_bb0c_4840_93e1,
+        ),
+        (
+            SNAPSHOT,
+            "export function readChannelRecordSnapshot(",
+            "",
+            0xaeae_c506_6ed4_a7f4,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "export async function listReadyChannelPickOrders(",
+            "\nexport async function listUnshippedChannelOrders(",
+            0xc8ed_bc1a_ba04_1b8e,
+        ),
+        (
+            CHANNEL_ORDERS,
+            "function acceptedSku(",
+            "",
+            0xef04_8386_52dd_88d5,
+        ),
+        (
+            PRODUCTS,
+            "const conditionCodes =",
+            "",
+            0x0cb1_1bd6_3e42_b9f8,
+        ),
+        (
+            ALIASES,
+            "const ENGLISH_LANGUAGE_PREFIX",
+            "\nexport async function loadCatalogItemDisplayAlias(",
+            0xaf00_56c0_06bd_5946,
+        ),
+        (
+            ALIAS_STATES,
+            "export const CATALOG_ALIAS_PUBLISHABLE_REVIEW_STATES",
+            ";\n",
+            0x5a15_eca8_fceb_822c,
+        ),
+        (
+            SKU_WORDS,
+            "export const tcgplayerConditionSynonyms",
+            "];\n",
+            0x115f_b5c9_de70_5442,
+        ),
+        (
+            SKU_LINKS,
+            "export async function readChannelSkuLabels(",
+            "\n}\n",
+            0xfd3b_bdf2_1fa7_d857,
+        ),
+        (
+            LOCATIONS,
+            "export async function getStorageLocation(",
+            "\n}\n",
+            0x01b2_1a92_f916_9f38,
+        ),
+        (PACKAGES, "function requestBody(", "", 0xe610_cd51_17d1_03d4),
+        (PACKAGE_WORK, "const packageIdOf", "", 0x4998_a549_c047_3b01),
+        (
+            PACKAGE_RULES,
+            "export class PackageShippingError",
+            "",
+            0x07b7_e439_bddb_a392,
+        ),
+        (PACKAGE_EVENTS, "function base(", "", 0xd961_7e0f_0b6b_f8b1),
+        (
+            CHANNEL_RUNTIME,
+            "const packageShipping = createChannelPackages({",
+            "\n  });\n",
+            0xace9_5b4a_feed_0274,
+        ),
+        (
+            BATCH_LIMITS,
+            "export const maxPostageOrders",
+            "\n",
+            0x881a_5133_0b98_2d5b,
+        ),
+        (
+            BATCH_RULES,
+            "export function postageBatchId(",
+            "\n}\n",
+            0x387d_8955_82c4_bb01,
+        ),
+        (
+            BATCH_RULES,
+            "export function packageKeyDigest(",
+            "\n}\n",
+            0xd346_7a9b_a822_3f1d,
+        ),
+        (
+            BATCH_RULES,
+            "export function packageState(",
+            "\n    case \"invoking\":",
+            0xe3e8_f6e7_17e1_fe39,
+        ),
+        (
+            BATCHES,
+            "function normalizedBatch(",
+            "\n}\n",
+            0x858a_ea29_fd5a_30f5,
+        ),
+        (
+            BATCHES,
+            "const batchPrefix =",
+            "\nconst maxPayloadBytes",
+            0x64f6_645c_e081_8b90,
+        ),
+        (
+            BATCHES,
+            "function joinedConfirmation(",
+            "\n}\n",
+            0x7bb2_1894_beff_d7ff,
+        ),
+        (
+            BATCHES,
+            "  async function readConfirmation(",
+            "\n  /**\n   * Whether a confirmation",
+            0x7e26_b1bf_b07b_9020,
+        ),
+        (
+            BATCHES,
+            "  async function ledger(",
+            "\n  }\n",
+            0x760f_c64f_77a4_005e,
+        ),
+        (
+            BATCHES,
+            "  async function progress(",
+            "\n    // The batch that replaces a label is named",
+            0xc04f_b44d_b22e_62df,
+        ),
+        (
+            BATCHES,
+            "...(state === \"bought\" && operation && replaced.has(",
+            "paidCents:",
+            0x13a6_bb6e_a363_7ea0,
+        ),
+        (
+            LABEL_WORK,
+            "export async function findPostageOperationsByDigests(",
+            "\n}\n",
+            0xd83c_6f98_a88e_8cb3,
+        ),
+        (
+            LABEL_WORK,
+            "export async function findActivePostagePurchases(",
+            "\n}\n",
+            0x54ea_2fc6_cfc9_0d38,
+        ),
+        (
+            LABEL_WORK,
+            "export function channelLabelVoidDigest(",
+            "\n}\n",
+            0x45a8_a3c8_f18f_0b1c,
+        ),
+        (
+            LABEL_WORK,
+            "export async function lockShippableChannelLabel(",
+            "\n}\n",
+            0x7c19_f518_8b7c_a2d8,
+        ),
+        (
+            HOST,
+            "channelPickProductResolver:",
+            "\n            },\n",
+            0x7d51_5582_85b9_b2c4,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
@@ -533,14 +1180,32 @@ fn what_can_happen_to_a_return_is_named() {
 
 const BASE: &str = "/api/marketplace";
 
-/// The reads the TypeScript still answers.
-const LEFT: [&str; 4] = [
-    "/api/marketplace/account/sales/channel-picks/ready",
-    "/api/marketplace/operations/accounts/{accountId}/seller-shipping-support",
-    "/api/marketplace/operations/accounts/{accountId}/unshipped-orders",
-    "/api/marketplace/operations/return-intake/evidence/{attachmentId}",
+/// What the TypeScript still answers. It buys, prices and gives back postage, and keeps files.
+const LEFT: [&str; 23] = [
+    "GET /api/marketplace/operations/return-intake/evidence/{attachmentId}",
+    "POST /api/marketplace/account/sales/channel-postage/batch",
+    "POST /api/marketplace/account/sales/channel-postage/buy",
+    "POST /api/marketplace/account/sales/channel-postage/check",
+    "POST /api/marketplace/account/sales/channel-postage/documents",
+    "POST /api/marketplace/account/sales/channel-postage/drop",
+    "POST /api/marketplace/account/sales/channel-postage/labels",
+    "POST /api/marketplace/account/sales/channel-postage/preview",
+    "POST /api/marketplace/account/sales/channel-postage/ready",
+    "POST /api/marketplace/account/sales/channel-postage/return-label",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/buy",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/check",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/find",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/review",
+    "POST /api/marketplace/account/sales/channel-postage/return-label/void",
+    "POST /api/marketplace/account/sales/channel-postage/ship-to",
+    "POST /api/marketplace/account/sales/channel-postage/ship-to/correct",
+    "POST /api/marketplace/account/sales/channel-postage/void",
+    "POST /api/marketplace/account/sales/shipments/{id}/label/purchase",
+    "POST /api/marketplace/account/sales/shipments/{id}/label/void",
+    "POST /api/marketplace/operations/return-intake/evidence",
+    "POST /api/marketplace/operations/return-intake/unidentified",
+    "POST /api/marketplace/operations/return-intake/{returnShipmentId}/complete",
 ];
-
 /// The function that registers the routes of each part, and the file that has it.
 const PARTS: [(&str, &str); 9] = [
     ("createAccountShipmentRoutes", ROUTES),
@@ -554,11 +1219,15 @@ const PARTS: [(&str, &str); 9] = [
     ("createSellerShippingSetupRoutes", SETUP),
 ];
 
-/// The paths a function registers a `GET` for, with its parameters as a rule writes them.
-fn reads(under: &str, code: &str) -> Vec<String> {
-    let registered = code.split("app.get(").skip(1);
+/// What a function registers, each with its method, and with its parameters as a rule writes them.
+fn routes(under: &str, code: &str) -> Vec<String> {
+    let registered = code.split("\n  app.").skip(1);
     registered
-        .map(|rest| {
+        .filter_map(|rest| {
+            let (method, rest) = rest.split_once('(').unwrap();
+            if ["use", "onError"].contains(&method) {
+                return None;
+            }
             let path = rest.split('"').nth(1).unwrap();
             let segments = path
                 .split('/')
@@ -568,14 +1237,13 @@ fn reads(under: &str, code: &str) -> Vec<String> {
                 });
             let path = segments.collect::<Vec<_>>().join("/");
             let (under, path) = (under.trim_end_matches('/'), path.trim_end_matches('/'));
-            format!("{BASE}{under}{path}")
+            Some(format!("{} {BASE}{under}{path}", method.to_uppercase()))
         })
         .collect()
 }
-
-/// A read the TypeScript gains must be moved here, or be left to it on purpose.
+/// A route the TypeScript gains must be moved here, or be left to it on purpose.
 #[test]
-fn every_read_is_here_or_left_on_purpose() {
+fn every_route_is_here_or_left_on_purpose() {
     let mounts = part(API, "export function buildFulfillmentApi(", "\n}\n");
     let mounts: String = mounts.split_whitespace().collect();
     let (mut offered, mut mounted) = (Vec::new(), Vec::new());
@@ -587,24 +1255,24 @@ fn every_read_is_here_or_left_on_purpose() {
             .find(|(name, _)| *name == function)
             .unwrap_or_else(|| panic!("{function} is not known here"));
         let code = part(source, &format!("export function {function}("), "\n}\n");
-        offered.extend(reads(under, &code));
+        offered.extend(routes(under, &code));
         mounted.push(function);
     }
     assert_eq!(mounted, PARTS.map(|(name, _)| name));
     offered.sort_unstable();
     let rules = CONTEXT.mount.rules;
     for left in LEFT {
-        assert!(!rules.iter().any(|rule| takes(rule.path, left)), "{left}");
+        let (method, path) = left.split_once(' ').unwrap();
+        let taken = |rule: &Rule| rule.method == method && takes(rule.path, path);
+        assert!(!rules.iter().any(taken), "{left}");
     }
-    let here = rules.iter().map(|rule| {
-        assert_eq!(rule.method, Method::GET);
-        rule.path
-    });
-    let mut here: Vec<&str> = here.chain(LEFT).collect();
+    let here = rules
+        .iter()
+        .map(|rule| format!("{} {}", rule.method, rule.path));
+    let mut here: Vec<String> = here.chain(LEFT.map(str::to_owned)).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
 }
-
 /// Whether a path is one a pattern stands for, whose parameters begin with a brace or a colon.
 fn takes(pattern: &str, path: &str) -> bool {
     let (wanted, given) = (pattern.split('/'), path.split('/'));
@@ -661,7 +1329,7 @@ fn the_projections_are_those_the_workers_run() {
 }
 
 /// A read waits for the projections that own the tables `context.json` names for its path, and for
-/// all of them where it names none.
+/// all of them where it names none. A change waits for nothing.
 #[test]
 fn a_read_waits_for_what_the_context_names() {
     let context = json(CONTEXT_JSON);
@@ -675,6 +1343,10 @@ fn a_read_waits_for_what_the_context_names() {
     };
     let mut named = Vec::new();
     for rule in CONTEXT.mount.rules {
+        if rule.method != Method::GET {
+            assert_eq!(rule.waits, Waits::None, "{}", rule.path);
+            continue;
+        }
         let path = rule.path.strip_prefix(BASE).unwrap();
         let mut routes = routes.iter();
         let route = routes.find(|route| takes(route["routePath"].as_str().unwrap(), path));
@@ -708,9 +1380,9 @@ fn a_caller_reads_the_same_words() {
     };
     let rules = CONTEXT.mount.rules.iter();
     let refused = rules.filter(|rule| matches!(rule.access, Access::Permission(_)));
-    for rule in refused.chain([&RECOVERS]) {
+    for rule in refused.chain([&RECOVERS, &MANAGES]) {
         let refusals = &rule.refusals;
-        if rule.access == TAKE_IN {
+        if [TAKE_IN, TAKES_IN].contains(&rule.access) {
             for told in [refusals.signed_out, refusals.forbidden] {
                 let told = format!("\"{}\"", told.unwrap());
                 assert!(RETURNS.contains(&told), "{told}");
@@ -723,9 +1395,33 @@ fn a_caller_reads_the_same_words() {
     for told in [returns::NO_FACILITY, returns::NO_IDENTIFIER] {
         assert!(RETURNS.contains(&format!("\"{told}\"")), "{told}");
     }
+    for (source, told) in [
+        (RETURNS, &[intake::NO_RETURN, intake::NO_PACKAGE][..]),
+        (RETURNS, &[intake::NOT_EXPECTED, intake::POLICY]),
+        (EVENT_STORE, &[intake::OVERTAKEN]),
+        (
+            RETURN_EVENTS,
+            &[intake::NOT_ASKED_FOR, intake::NOT_TAKEN_IN],
+        ),
+        (RETURN_EVENTS, &[intake::TOO_EARLY, intake::ANOTHER_REMEDY]),
+        (
+            INTAKE,
+            &[intake::NOTHING_NEW, intake::NO_REASON, intake::NO_CORRECTOR],
+        ),
+        (UNNAMED, &[intake::NOT_RECORDED, intake::ANOTHER_RETURN]),
+        (UNNAMED, &[intake::NO_RECONCILER, intake::NO_RECONCILING]),
+    ] {
+        for told in told {
+            let is_said = source.contains(&format!("\"{told}\""));
+            assert!(is_said, "{told}");
+        }
+    }
     said("idempotency.key.required", recovery::NO_KEY);
     said("request.failed", recovery::FAILED);
     for (source, told) in [
+        (RUNTIME, changes::UNDER_REVIEW),
+        (ATTEMPT, shipments::NOT_FOUND),
+        (RULES, packing::BUSY),
         (RUNTIME, recovery::UNAVAILABLE),
         (ATTEMPT, recovery::POISONED),
         (ATTEMPT, recovery::CONFLICTING),
@@ -736,12 +1432,25 @@ fn a_caller_reads_the_same_words() {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    for (key, told) in [
+    for (key, (_, _, message, next)) in [
+        ("invalid", preferences::INVALID),
+        ("overLimit", preferences::OVER_LIMIT),
+        ("changed", preferences::CHANGED),
         ("unavailable", preferences::UNAVAILABLE),
-        ("unavailableAction", preferences::NEXT),
     ] {
-        let key = format!("fulfillment.features.channelFulfillment.shippingPreferences.{key}");
-        let line = format!("\"{key}\": \"{told}\",");
+        for (key, told) in [(key.to_owned(), message), (format!("{key}Action"), next)] {
+            let key = format!("fulfillment.features.channelFulfillment.shippingPreferences.{key}");
+            let line = format!("\"{key}\": \"{told}\",");
+            assert_eq!(words.matches(&line).count(), 1, "{key}");
+        }
+    }
+    let picks = [
+        &pick_list::WORDS[..],
+        &pick_queue::WORDS,
+        &pick_session::WORDS,
+    ];
+    for (key, told) in picks.into_iter().flatten() {
+        let line = format!("\"fulfillment.features.channelFulfillment.picks.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
     said("shipment.not.found", shipments::NOT_FOUND);
@@ -751,4 +1460,60 @@ fn a_caller_reads_the_same_words() {
         "packing.slips.too.many.shipments",
         shipments::TOO_MANY_SLIPS,
     );
+}
+
+/// The receipt of a change is found by these names, whichever host made it.
+#[test]
+fn a_change_is_called_the_same() {
+    let runtime = RUNTIME.replace('\r', "");
+    for command in [
+        Command::Start,
+        Command::Confirm(String::new()),
+        Command::Unconfirm(String::new()),
+        Command::SetQuantity(String::new(), 1.0),
+        Command::Pack(1.0),
+        Command::Dispatch,
+        Command::Deliver,
+        Command::Return(None),
+        Command::Except {
+            kind: String::new(),
+            notes: None,
+        },
+        Command::Cancel,
+    ] {
+        let (kind, status) = command.names();
+        let from = format!("commandKind: \"{kind}\",");
+        let made = part(&runtime, &from, "context,");
+        let status = format!("successStatus: \"{status}\",");
+        assert!(made.contains(&status), "{kind}");
+        let of_a_line = command.target().is_some();
+        assert_eq!(made.contains("target: params.lineId,"), of_a_line, "{kind}");
+        for (field, _) in command.request().as_object().unwrap() {
+            let of = format!("{field}: params.{field}");
+            assert!(made.contains(&of), "{kind} {field}");
+        }
+    }
+}
+
+/// What TCGplayer calls each condition, and the fields of a card that Catalog's own seed names.
+#[test]
+fn a_card_is_known_by_the_same_words() {
+    let groups = part(SKU_WORDS, "export const tcgplayerConditionSynonyms", "];\n");
+    let mut told = BTreeSet::new();
+    for group in groups.split("optionKey: ").skip(1) {
+        let mut words = group.split('"').skip(1).step_by(2);
+        let code = words.next().unwrap();
+        told.extend(words.map(|word| (word.to_lowercase(), code)));
+    }
+    let known = pick_sources::CONDITIONS.map(|(word, code)| (word.to_owned(), code));
+    assert_eq!(BTreeSet::from(known), told);
+    for (name, id) in [
+        ("cardNumber", "fld_seed_card_number"),
+        ("set", "fld_seed_set"),
+        ("expansion", "fld_seed_expansion"),
+        ("cardVariant", "fld_seed_card_variant"),
+    ] {
+        let line = format!(" {name}: \"{id}\" as SeedFieldId,");
+        assert_eq!(SEED.matches(&line).count(), 1, "{name}");
+    }
 }

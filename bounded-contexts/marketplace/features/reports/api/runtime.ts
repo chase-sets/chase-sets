@@ -279,6 +279,8 @@ export function createMarketplaceReportRuntime(
       if (
         payload.targetType !== "listing" ||
         payload.targetId !== listingId ||
+        // Only a signed-in account counts. A visitor's report goes to the moderation queue, for a person to decide.
+        payload.reporterKind !== "account" ||
         typeof payload.submittedAt !== "string" ||
         !Number.isFinite(Date.parse(payload.submittedAt)) ||
         Date.parse(payload.submittedAt) < windowStartsAt
@@ -288,10 +290,7 @@ export function createMarketplaceReportRuntime(
         throw new MarketplaceAttemptError("history_incomplete", "Report threshold history is invalid.");
       const key = payload.recovery
         ? payload.reporterKey
-        : marketplaceReporterFingerprint(
-            payload.reporterKind as MarketplaceReporterKind,
-            payload.reporterKey.replace(/^(account|visitor):/, ""),
-          );
+        : marketplaceReporterFingerprint("account", payload.reporterKey.replace(/^account:/, ""));
       reporterKeys.add(key);
       if (reporterKeys.size >= distinctReporterThreshold)
         eligibleReports.push({ reportId: payload.reportId, submittedAt: payload.submittedAt });
