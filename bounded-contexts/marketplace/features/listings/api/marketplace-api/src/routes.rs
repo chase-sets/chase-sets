@@ -1,16 +1,17 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    IDENTITY, NAME, TERMS, account, authoring, batches,
+    CONTROL, IDENTITY, NAME, TERMS, account, authoring, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_payment,
-    offer_policies, offers, previews, public, reports, reviews,
+    drafts, evidence, evidence_policy, fees, gate, listings, metrics, offer_changes,
+    offer_lifecycle::{self, Admission},
+    offer_payment, offer_policies, offers, previews, public, reports, reviews,
     seller_settings::{self, Step},
     supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter, Limits,
-    Mount, Projection, Refusals, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter,
+    Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -41,9 +42,15 @@ const RETURN: &str = "/api/marketplace/account/listing-availability/enable";
 const WINDOW: &str = "/api/marketplace/account/listing-availability/away-window";
 const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
 const SUBMITTED_ONE: &str = "/api/marketplace/account/offers/submitted/{id}";
+const OFFER_PRICE: &str = "/api/marketplace/account/offers/submitted/{id}/price";
+const PAUSE: &str = "/api/marketplace/account/offers/submitted/{id}/pause";
+const RESUME: &str = "/api/marketplace/account/offers/submitted/{id}/resume";
+const WITHDRAW_OFFER: &str = "/api/marketplace/account/offers/submitted/{id}/withdraw";
+const BULK: &str = "/api/marketplace/account/offers/submitted/bulk";
 const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
 const MATCHES: &str = "/api/marketplace/account/offers/matches";
 const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
+const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
 const POLICIES: &str = "/api/marketplace/account/offer-policies";
 const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
 const PAYMENT: &str = "/api/marketplace/account/offer-payment";
@@ -112,6 +119,7 @@ const fn read(path: &'static str, waits: Waits) -> Rule {
 }
 
 const LISTINGS_VIEW: &str = "listings.view";
+const OFFERS_MANAGE: &str = "offers.manage";
 pub const REPUTATION_VIEW: &str = "reputation.view";
 
 /// Those of stock that is not on sale have a code for their words.
@@ -189,6 +197,17 @@ const fn change(
 /// A read of offers.
 const fn offer_read(path: &'static str, waits: Waits) -> Rule {
     permitted(path, "offers.view", WORDS, waits)
+}
+
+/// What a buyer does with their own offers, which the handler lets some do who may not manage offers yet.
+const fn offer_change(method: Method, path: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::SignedIn,
+        refusals: WORDS,
+        waits: Waits::None,
+    }
 }
 
 /// A read of the reviews an account wrote or was given.
@@ -305,10 +324,17 @@ pub static CONTEXT: Context = Context {
             read(FEES, Waits::All),
             read(BATCH, Waits::All),
             offer_read(SUBMITTED, Waits::All),
+            offer_change(Method::POST, SUBMITTED),
+            offer_change(Method::POST, BULK),
+            offer_change(Method::PATCH, OFFER_PRICE),
+            offer_change(Method::POST, PAUSE),
+            offer_change(Method::POST, RESUME),
+            offer_change(Method::POST, WITHDRAW_OFFER),
             offer_read(SUBMITTED_ONE, Waits::On(&["marketplace-offer-projection"])),
             offer_read(OFFER, Waits::All),
             offer_read(MATCHES, MATCHED),
             offer_read(MATCH, MATCHED),
+            change(Method::POST, DECLINE, OFFERS_MANAGE, WORDS),
             standing_read(POLICIES),
             standing_read(POLICY),
             standing_read(PAYMENT),
@@ -382,13 +408,14 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY],
+    reads: &[TERMS, IDENTITY, CONTROL],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
         setting(ENVIRONMENT),
         setting(CATALOG_BASE),
         setting(PROFILE),
+        setting(offer_lifecycle::OPEN),
         setting("CHASE_SETS_RATE_LIMITS_DISABLED"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REVIEW_AUTHORING_WINDOW_MS"),
@@ -396,6 +423,12 @@ pub static CONTEXT: Context = Context {
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_WINDOW_MS"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_DISABLED"),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -412,27 +445,47 @@ struct Routes {
     drafted: Limiter,
     /// What anyone at one address asks of the standard terms.
     quoted: Limiter,
+    /// The offers an account makes, and those that come from one address.
+    offering: Limiter,
+    offered_from: Limiter,
+    /// Whether offers can be paused, resumed and withdrawn.
+    admission: Admission,
     limits: Arc<Limits>,
 }
 
 impl Routes {
     fn new(hosted: &Hosted) -> Self {
-        let in_ten_minutes = |max| Limit {
+        const MINUTE: i64 = 60 * 1000;
+        let within = |window_ms, max| Limit {
             max,
-            window_ms: 10 * 60 * 1000,
+            window_ms,
             disabled: false,
         };
-        let per_ten_minutes = |surface, key, max| {
-            let limit = in_ten_minutes(max).configured(key, |name| hosted.setting(name));
-            Limiter::new(surface, limit)
+        let in_ten_minutes = |max| within(10 * MINUTE, max);
+        let configured = |surface, key, limit: Limit| {
+            Limiter::new(surface, limit.configured(key, |name| hosted.setting(name)))
         };
         Self {
             // These two a policy can change.
             drafted: Limiter::new(drafts::SURFACE, in_ten_minutes(30)),
             quoted: Limiter::new(previews::SURFACE, in_ten_minutes(previews::MOST)),
             limits: hosted.limits.clone(),
-            authored: per_ten_minutes(authoring::SURFACE, authoring::LIMIT_KEY, 30),
-            reported: per_ten_minutes(reports::SURFACE, reports::LIMIT_KEY, 5),
+            authored: configured(authoring::SURFACE, authoring::LIMIT_KEY, in_ten_minutes(30)),
+            reported: configured(reports::SURFACE, reports::LIMIT_KEY, in_ten_minutes(5)),
+            offering: configured(
+                offer_changes::BY_ACCOUNT,
+                offer_changes::ACCOUNT_KEY,
+                within(24 * 60 * MINUTE, 50),
+            ),
+            offered_from: configured(
+                offer_changes::BY_ADDRESS,
+                offer_changes::ADDRESS_KEY,
+                within(60 * MINUTE, 20),
+            ),
+            admission: Admission {
+                is_open: hosted.setting(offer_lifecycle::OPEN).is_some_and(is_on),
+                control: hosted.database(CONTROL),
+            },
             db: hosted.database(NAME),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
@@ -445,12 +498,26 @@ impl Routes {
 
 impl Answers for Routes {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
-        Box::pin(async move { self.handle(rule, call).await })
+        self.answer_acting(rule, call, None)
+    }
+
+    fn answer_acting(
+        self: Arc<Self>,
+        rule: &'static Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Answering {
+        Box::pin(async move { self.handle(rule, call, acting).await })
     }
 }
 
 impl Routes {
-    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn handle(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
         let (db, query, photos) = (&self.db, &call.query, self.photos.as_ref());
         let named = |name| call.params.get(name);
         if let Some(step) = step(rule) {
@@ -459,6 +526,11 @@ impl Routes {
             return seller_settings::change(db, &maker, step, &call.headers, call.body).await;
         }
         match rule.path {
+            SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
+                if rule.method != Method::GET =>
+            {
+                return self.offer(rule, call, acting).await;
+            }
             GATE | GATE_ONE | DRAFTS | ROLLBACK if rule.method != Method::GET => {
                 return self.decide(rule, call).await;
             }
@@ -503,9 +575,7 @@ impl Routes {
         let account = &caller.account_id;
         // A match tells of the seller's own listings and stock.
         if matches!(rule.path, MATCHES | MATCH) && !caller.may(LISTINGS_VIEW) {
-            let refused =
-                Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN);
-            return Ok(refused);
+            return Ok(forbidden());
         }
         match rule.path {
             TARGETS => Ok(targets::read(db, account, query.get("targets")).await),
@@ -540,6 +610,57 @@ impl Routes {
             SELECTORS => evidence_policy::selectors(db).await,
             _ => Err(unhandled()),
         }
+    }
+
+    /// What a buyer changes of their own offers, and what a seller says no to.
+    async fn offer(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let may = match rule.path {
+            DECLINE => caller.may(LISTINGS_VIEW),
+            SUBMITTED => match &acting {
+                Some(acting) if acting.role_key == GUEST => return Ok(unregistered()),
+                // A person needs no more than an account to make an offer, and an agent does.
+                acting => {
+                    let is_person = acting.as_ref().is_some_and(|by| by.session_id.is_some());
+                    is_person || caller.may(OFFERS_MANAGE)
+                }
+            },
+            // Those who made one before their email was verified may change it as well.
+            _ => {
+                let is_withheld = |by: &Acting| by.withheld.contains(&OFFERS_MANAGE);
+                caller.may(OFFERS_MANAGE) || acting.as_ref().is_some_and(is_withheld)
+            }
+        };
+        if !may {
+            return Ok(forbidden());
+        }
+        if rule.path == SUBMITTED {
+            let key = format!("account:{}", caller.account_id);
+            if let Some(seconds) = self.offering.limited_as_made(&key) {
+                return Ok(limited(offer_changes::BY_ACCOUNT, seconds));
+            }
+            if let Some(seconds) = self.offered_from.limited_as_made(&call.address()) {
+                return Ok(limited(offer_changes::BY_ADDRESS, seconds));
+            }
+        }
+        let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+        let (db, admission, id) = (&self.db, &self.admission, call.params.get("id"));
+        let step = match rule.path {
+            SUBMITTED => return offer_changes::submit(db, &maker, call.body).await,
+            OFFER_PRICE => return offer_changes::price(db, &maker, id, call.body).await,
+            DECLINE => return offer_changes::decline(db, &maker, id, call.body).await,
+            BULK => return offer_lifecycle::many(db, admission, &maker, call.body).await,
+            PAUSE => offer_lifecycle::Step::Pause,
+            RESUME => offer_lifecycle::Step::Resume,
+            WITHDRAW_OFFER => offer_lifecycle::Step::Withdraw,
+            _ => return Err(unhandled()),
+        };
+        offer_lifecycle::change(db, admission, &maker, step, id).await
     }
 
     /// What an operator changes of the policies.
@@ -610,6 +731,27 @@ fn step(rule: &Rule) -> Option<Step> {
     })
 }
 
+/// The role of whoever checks out without an account.
+const GUEST: &str = "guest-buyer";
+
+fn unregistered() -> Answer {
+    Answer::error(
+        StatusCode::FORBIDDEN,
+        "account_registration_required",
+        "Register or sign in before submitting an offer.",
+    )
+}
+
+fn forbidden() -> Answer {
+    Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN)
+}
+
+/// `getBooleanEnv`
+fn is_on(setting: &str) -> bool {
+    let setting = setting.trim().to_lowercase();
+    matches!(setting.as_str(), "1" | "true" | "yes" | "on")
+}
+
 fn unhandled() -> Failed {
     Failed("a rule has no handler".into())
 }
@@ -625,7 +767,8 @@ mod tests {
 
     /// What a route answers over a database that never does.
     async fn answered(rule: &'static Rule, query: &str) -> Result<Answer, Failed> {
-        answered_to(rule, query, vec!["listings.view", "offers.view"]).await
+        let permissions = vec!["listings.view", "offers.view", "offers.manage"];
+        answered_to(rule, query, permissions).await
     }
 
     async fn answered_to(
@@ -647,7 +790,7 @@ mod tests {
         let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
         let settings = settings.iter();
         Hosted::new(
-            HashMap::from([NAME, TERMS, IDENTITY].map(|name| (name, pool.clone()))),
+            HashMap::from([NAME, TERMS, IDENTITY, CONTROL].map(|name| (name, pool.clone()))),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))
                 .collect(),
@@ -705,11 +848,17 @@ mod tests {
                     assert_eq!(told.status, StatusCode::CONFLICT);
                     assert_eq!(told.body["error"]["code"], "history_incomplete");
                 }
+                // No setting opens them.
+                PAUSE | RESUME | WITHDRAW_OFFER => {
+                    let told = told.unwrap();
+                    assert_eq!(told.status, StatusCode::SERVICE_UNAVAILABLE);
+                }
+                SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
                 CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
                 SUBMIT | UPDATE | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
                 | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM | READINESS
-                | PREVIEW | STANDARD => {
+                | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -755,6 +904,102 @@ mod tests {
             let refused = refused.unwrap();
             assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
             assert_eq!(refused.body["error"]["code"], "authorization_forbidden");
+        }
+    }
+
+    /// A person makes an offer with an account alone, and an agent as the agent may. Whoever made one before
+    /// their email was verified may change it too.
+    #[tokio::test]
+    async fn an_offer_is_made_and_changed_by_whoever_may() {
+        let withheld = || Acting {
+            withheld: vec![OFFERS_MANAGE],
+            ..acting("owner", Some("ses_1"))
+        };
+        let (guest, person) = (acting(GUEST, None), acting("viewer", Some("ses_1")));
+        let (none, manage) = (Vec::new, || vec![OFFERS_MANAGE]);
+        for (path, acting, permissions, status) in [
+            (SUBMITTED, guest, none(), 403),
+            (SUBMITTED, person.clone(), none(), 400),
+            (SUBMITTED, acting("owner", None), none(), 403),
+            (SUBMITTED, acting("owner", None), manage(), 400),
+            (OFFER_PRICE, person.clone(), none(), 403),
+            (OFFER_PRICE, withheld(), none(), 400),
+            (OFFER_PRICE, acting("owner", None), manage(), 400),
+            (BULK, person.clone(), none(), 403),
+            (BULK, withheld(), none(), 400),
+            (PAUSE, person, none(), 403),
+            (PAUSE, withheld(), none(), 503),
+            // Declining is a seller's, who sees the listings too.
+            (DECLINE, withheld(), manage(), 403),
+            (DECLINE, withheld(), vec![LISTINGS_VIEW, OFFERS_MANAGE], 400),
+        ] {
+            let rule = changing(path);
+            let call = call(rule, "", permissions);
+            let answers = (CONTEXT.answers)(&hosted(&[]));
+            let told = answers.answer_acting(rule, call, Some(acting)).await;
+            assert_eq!(told.unwrap().status, status, "{path}");
+        }
+        let call = call(changing(SUBMITTED), "", Vec::new());
+        let answers = (CONTEXT.answers)(&hosted(&[]));
+        let told = answers.answer_acting(changing(SUBMITTED), call, Some(acting(GUEST, None)));
+        let told = told.await.unwrap();
+        assert_eq!(told.body["error"]["code"], "account_registration_required");
+    }
+
+    fn acting(role: &str, session: Option<&str>) -> Acting {
+        Acting {
+            membership_id: "mbr_1".into(),
+            role_key: role.into(),
+            session_id: session.map(str::to_owned),
+            withheld: Vec::new(),
+        }
+    }
+
+    fn changing(path: &str) -> &'static Rule {
+        let mut rules = CONTEXT.mount.rules.iter();
+        rules
+            .find(|rule| rule.path == path && rule.method != Method::GET)
+            .unwrap()
+    }
+
+    /// An account makes so many offers a day from wherever it is, and an address so many an hour for whomever.
+    #[tokio::test]
+    async fn offers_are_counted_by_account_and_by_address() {
+        let few = [
+            (
+                "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_MAX",
+                "3",
+            ),
+            ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX", "2"),
+        ];
+        for (settings, by_account, by_address) in [(&[][..], 50, 20), (&few, 3, 2)] {
+            let answers = (CONTEXT.answers)(&hosted(settings));
+            let surface = async |account: &str, address: &str| {
+                let rule = changing(SUBMITTED);
+                let mut call = call(rule, "", vec![OFFERS_MANAGE]);
+                call.headers
+                    .insert("x-forwarded-for", address.parse().unwrap());
+                call.caller.as_mut().unwrap().account_id = account.into();
+                let told = answers.clone().answer(rule, call).await.unwrap();
+                told.body["error"]["surface"].clone()
+            };
+            for n in 0..by_account {
+                let address = format!("192.0.2.{n}");
+                assert_eq!(surface("acc_1", &address).await, serde_json::Value::Null);
+            }
+            let refused = surface("acc_1", "192.0.2.200").await;
+            assert_eq!(refused, offer_changes::BY_ACCOUNT);
+            for n in 0..by_address {
+                let account = format!("acc_of_{n}");
+                let told = surface(&account, "192.0.2.201").await;
+                assert_eq!(told, serde_json::Value::Null);
+            }
+            let refused = surface("acc_2", "192.0.2.201").await;
+            assert_eq!(refused, offer_changes::BY_ADDRESS);
+            assert_eq!(
+                surface("acc_2", "192.0.2.202").await,
+                serde_json::Value::Null
+            );
         }
     }
 

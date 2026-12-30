@@ -15,6 +15,7 @@ pub const UNREADABLE: &str = "The request body could not be read.";
 /// What a seller is told of a change nobody can make: `command-rejected` of `listingErrorContract`.
 pub const REJECTED: &str =
     "This listing change is not available. Check the listing details and try again.";
+const TOO_LARGE: &str = "The request says more than can be kept.";
 const LIMITED: &str = "Too many requests. Please retry after the rate-limit window.";
 
 /// Why a change was not made.
@@ -29,15 +30,26 @@ pub enum Stop {
     Attempt(Trouble),
     /// This account reported it before.
     Reported,
+    /// The caller is told this.
+    Told(Box<Answer>),
     /// Another writer was first.
     Overtaken,
     Failed(Failed),
+}
+
+impl Stop {
+    pub fn told(status: StatusCode, code: &str, words: &str) -> Self {
+        Self::Told(Box::new(Answer::error(status, code, words)))
+    }
 }
 
 impl From<StoreError> for Stop {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::Conflict => Self::Overtaken,
+            StoreError::PayloadTooLarge => {
+                Self::told(StatusCode::BAD_REQUEST, "validation_failed", TOO_LARGE)
+            }
             error => Self::Failed(error.into()),
         }
     }
@@ -134,6 +146,12 @@ pub fn text_of<'a>(body: &'a Value, name: &str) -> Option<&'a str> {
 /// `String(value ?? "")`. The TypeScript fails where a value has no text.
 pub fn text(body: &Value, name: &str) -> Result<String, Stop> {
     coerce::text(body.get(name)).ok_or(Stop::Refused(UNREADABLE))
+}
+
+/// `Number(value ?? 0)`
+pub fn number(body: &Value, name: &str) -> Result<f64, Stop> {
+    let number = body.get(name).map_or(Some(0.0), coerce::number);
+    number.ok_or(Stop::Refused(UNREADABLE))
 }
 
 /// `rateLimitExceededJsonResponse`

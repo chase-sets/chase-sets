@@ -34,16 +34,16 @@ const PAGE: &str = "SELECT state->>'policyId' AS named FROM marketplace_buyer_of
 
 /// A policy as its events leave it.
 #[derive(Debug, PartialEq)]
-struct Policy {
-    id: Option<String>,
-    buyer: Option<String>,
-    status: &'static str,
-    revision: i64,
+pub struct Policy {
+    pub id: Option<String>,
+    pub buyer: Option<String>,
+    pub status: &'static str,
+    pub revision: i64,
     /// Of the terms last allowed, and kept for good.
-    currency: Value,
-    authority: Value,
+    pub currency: Value,
+    pub authority: Value,
     preview: Value,
-    version: i64,
+    pub version: i64,
 }
 
 impl Policy {
@@ -59,7 +59,7 @@ impl Policy {
     };
 
     /// None for a history no command writes.
-    fn read(facts: &[Fact]) -> Option<Self> {
+    pub fn read(facts: &[Fact]) -> Option<Self> {
         let mut policy = Self::NONE;
         for fact in facts {
             let told = decode(&fact.kind, fact.payload.as_object()?)?;
@@ -147,6 +147,11 @@ fn versions(offers: &Offers, ids: &[&str], buyer: &str) -> Value {
         .into()
 }
 
+/// The stream of a policy.
+pub fn stream(id: &str) -> String {
+    format!("marketplace.offer-policy-{id}")
+}
+
 /// `buyerOfferPolicyIdSchema`
 fn is_identity(id: &str) -> bool {
     let is_known = |one: u8| one.is_ascii_alphanumeric() || matches!(one, b'_' | b'-');
@@ -172,10 +177,7 @@ async fn owned(
     if !ids.iter().all(|id| is_identity(id)) {
         return Err(invalid(StatusCode::BAD_REQUEST));
     }
-    let names: Vec<String> = ids
-        .iter()
-        .map(|id| format!("marketplace.offer-policy-{id}"))
-        .collect();
+    let names: Vec<String> = ids.iter().map(|id| stream(id)).collect();
     let named: Vec<&str> = names.iter().map(String::as_str).collect();
     let mut found = Vec::new();
     for named in named.chunks(streams::AT_ONCE) {

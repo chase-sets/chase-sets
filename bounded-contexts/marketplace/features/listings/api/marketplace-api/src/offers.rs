@@ -188,14 +188,20 @@ pub async fn matched(db: &Pool, seller: &str, query: &Query) -> Result<Answer, F
 
 /// `GET /account/offers/matches/{id}`
 pub async fn matched_one(db: &Pool, seller: &str, id: &str) -> Result<Answer, Failed> {
-    // The seller is `$1` there.
-    let sql = format!("{} AND offer.offer_id = $2", *MATCHES);
-    let id = match named(id) {
+    let id = match named(id, "offerId") {
         Ok(id) => id,
         Err(refused) => return Ok(refused),
     };
+    let found = match_of(db, seller, id).await?;
+    first(found.into_iter().collect(), offer_match, MATCH_MISSING)
+}
+
+/// What the seller could fill an offer with, as its row says: a listing before stock.
+pub async fn match_of(db: &Pool, seller: &str, id: &str) -> Result<Option<Row>, Failed> {
+    // The seller is `$1` there.
+    let sql = format!("{} AND offer.offer_id = $2", *MATCHES);
     let found = rows::all(db, &sql, &[Bind::Text(seller), Bind::Text(id)]).await?;
-    first(found, offer_match, MATCH_MISSING)
+    Ok(found.into_iter().next())
 }
 
 /// The products a caller names, each once.
@@ -206,15 +212,15 @@ fn products(given: &str) -> Vec<&str> {
     named.filter(|product| seen.insert(*product)).collect()
 }
 
-/// An offer's identity as `parseTypedIdBoundary` takes it.
-fn named(id: &str) -> Result<&str, Answer> {
+/// An offer's identity as `parseTypedIdBoundary` takes it from the field called so.
+pub fn named<'a>(id: &'a str, field: &str) -> Result<&'a str, Answer> {
     let id = js::trim(id);
     match id.starts_with("off_") {
         true => Ok(id),
         false => Err(Answer::error(
             StatusCode::BAD_REQUEST,
             "validation_failed",
-            "offerId must start with off_.",
+            &format!("{field} must start with off_."),
         )),
     }
 }
@@ -230,7 +236,7 @@ async fn one(
     told: Told,
     missing: &str,
 ) -> Result<Answer, Failed> {
-    let id = match named(id) {
+    let id = match named(id, "offerId") {
         Ok(id) => id,
         Err(refused) => return Ok(refused),
     };
@@ -326,10 +332,12 @@ mod tests {
 
     #[test]
     fn an_offer_is_named_by_its_kind() {
-        assert_eq!(named(" off_1 "), Ok("off_1"));
-        assert_eq!(named("off_"), Ok("off_"));
+        assert_eq!(named(" off_1 ", "offerId"), Ok("off_1"));
+        assert_eq!(named("off_", "offerId"), Ok("off_"));
         for id in ["", "lst_1", "OFF_1", "off-1"] {
-            let refused = named(id).unwrap_err();
+            let refused = named(id, "offerIds[3]").unwrap_err();
+            let words = "offerIds[3] must start with off_.";
+            assert_eq!(refused.body["error"]["message"], words, "{id}");
             assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{id}");
             assert_eq!(refused.body["error"]["code"], "validation_failed", "{id}");
         }

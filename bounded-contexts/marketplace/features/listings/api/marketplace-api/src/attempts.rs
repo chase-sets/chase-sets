@@ -23,7 +23,13 @@ use serde_json::{Value, json};
 pub const MOST: usize = 10_000;
 
 const COMPLETED: &str = "marketplace.mutation-attempt.completed";
-const NO_TARGET: &str = "What this is about has no name anything here has.";
+pub const NO_TARGET: &str = "What this is about has no name anything here has.";
+
+/// What a name of anything here is made of, and how long it is.
+pub fn is_identity(name: &str) -> bool {
+    let is_plain = |one: u8| one.is_ascii_alphanumeric() || b"_:.,=|%-".contains(&one);
+    (1..=1024).contains(&name.len()) && name.bytes().all(is_plain)
+}
 
 /// A kind of change that can be sent again.
 #[derive(Debug, Eq, PartialEq)]
@@ -51,6 +57,24 @@ pub static REPORT: Kind = Kind {
     of: "review",
     id: "reportId",
 };
+pub static OFFER_SUBMIT: Kind = Kind {
+    name: "offer.submit",
+    of: "product",
+    id: "offerId",
+};
+pub static OFFER_PRICE: Kind = Kind {
+    name: "offer.update-price",
+    of: "offer",
+    id: "offerId",
+};
+pub static OFFER_DECLINE: Kind = Kind {
+    name: "offer.decline",
+    of: "offer",
+    id: "offerId",
+};
+
+/// Where an offer can stand: `offerPriceAttemptResultSchema`.
+const STATUSES: [&str; 5] = ["draft", "submitted", "paused", "withdrawn", "accepted"];
 
 /// `MarketplaceAttemptError`
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +82,9 @@ pub enum Trouble {
     Unnamed,
     /// The name is of another change.
     Reused,
-    /// The same of a report, whose own event says so.
+    /// The caller's own hash is of another change.
+    Unmatched,
+    /// The same as `Reused`, of a report, whose own event says so.
     ReportReused,
     HistoryIncomplete,
     ReportIncomplete,
@@ -76,6 +102,10 @@ impl Trouble {
             Self::Reused => (
                 "attempt_conflict",
                 "Marketplace attempt identity was already used for a different command.",
+            ),
+            Self::Unmatched => (
+                "attempt_conflict",
+                "The Marketplace request hash does not match the command.",
             ),
             Self::ReportReused => (
                 "attempt_conflict",
@@ -98,13 +128,15 @@ impl Trouble {
 }
 
 /// What a change came to.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Done {
-    /// The review, or the report.
+    /// The review, the report or the offer.
     pub id: String,
     /// The reply, where the change made one.
     pub reply: Option<String>,
-    /// The version of the stream of `id`.
+    /// Where the offer stands, where its price was changed.
+    pub status: Option<&'static str>,
+    /// The version of the stream that was changed.
     pub version: i64,
 }
 
@@ -113,6 +145,9 @@ impl Done {
         let mut result = json!({ kind.id: self.id, "version": self.version });
         if let Some(reply) = &self.reply {
             result["replyId"] = json!(reply);
+        }
+        if let Some(status) = self.status {
+            result["status"] = status.into();
         }
         result
     }
@@ -123,13 +158,18 @@ impl Done {
             let id = result.get(name)?.as_str()?;
             (!id.is_empty()).then(|| id.to_owned())
         };
+        let status = result.get("status").and_then(Value::as_str);
         let done = Self {
             id: named(kind.id)?,
             reply: named("replyId"),
+            status: status.and_then(|status| STATUSES.into_iter().find(|known| *known == status)),
             version: result.get("version")?.as_i64()?,
         };
+        // A price that stood already changed nothing of the offer.
+        let least = i64::from(kind.id != OFFER_SUBMIT.id);
         let is_whole = done.reply.is_some() == (*kind == REPLY)
-            && done.version > 0
+            && done.status.is_some() == (*kind == OFFER_PRICE)
+            && done.version >= least
             && done.result(kind) == *result;
         is_whole.then_some(done)
     }
@@ -164,7 +204,8 @@ fn trimmed(text: &Value) -> Value {
     }
 }
 
-/// `marketplaceCanonicalRequest` of a kind, for what was asked for or what an event says of it.
+/// `marketplaceCanonicalRequest` of a kind, for what was asked for or what an event says of it. What is asked
+/// of an offer comes as it is hashed.
 pub fn request(kind: &Kind, data: &Value) -> Value {
     let words = |name: &str| trimmed(&data[name]);
     match kind.name {
@@ -175,11 +216,12 @@ pub fn request(kind: &Kind, data: &Value) -> Value {
             "feedback": words("feedback"),
         }),
         "review.reply" => json!({ "reviewId": data["reviewId"], "feedback": words("feedback") }),
-        _ => json!({
+        "review.report" => json!({
             "targetId": data["targetId"],
             "reason": data["reason"],
             "details": words("details"),
         }),
+        _ => data.clone(),
     }
 }
 
@@ -192,12 +234,27 @@ impl Attempt {
         id: &str,
         asked: &Value,
     ) -> Result<Self, Stop> {
-        let plain =
-            |more: &'static [u8]| move |one: u8| one.is_ascii_alphanumeric() || more.contains(&one);
-        if !(22..=128).contains(&id.len()) || !id.bytes().all(plain(b"_-")) {
+        Self::matching(kind, account, target, id, None, asked)
+    }
+
+    /// The same, where its caller may say what the hash of it is.
+    pub fn matching(
+        kind: &'static Kind,
+        account: &str,
+        target: &str,
+        id: &str,
+        hash: Option<&str>,
+        asked: &Value,
+    ) -> Result<Self, Stop> {
+        let is_plain = |one: u8| one.is_ascii_alphanumeric() || b"_-".contains(&one);
+        if !(22..=128).contains(&id.len()) || !id.bytes().all(is_plain) {
             return Err(Stop::Attempt(Trouble::Unnamed));
         }
-        if !(1..=1024).contains(&target.len()) || !target.bytes().all(plain(b"_:.,=|%-")) {
+        let request = hashed(&request(kind, asked));
+        if hash.is_some_and(|hash| hash != request) {
+            return Err(Stop::Attempt(Trouble::Unmatched));
+        }
+        if !is_identity(target) {
             return Err(Stop::Refused(NO_TARGET));
         }
         Ok(Self {
@@ -205,7 +262,7 @@ impl Attempt {
             account: account.to_owned(),
             target: target.to_owned(),
             fingerprint: fingerprint(account, kind.name, kind.of, target, id),
-            request: hashed(&request(kind, asked)),
+            request,
             as_sent: None,
         })
     }
@@ -294,8 +351,12 @@ impl Attempt {
         Ok(done)
     }
 
-    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`.
+    /// Whether the events of the change itself say the same: `validateReviewReportOutcome`. Of an offer they
+    /// are not asked.
     async fn is_proved(&self, session: &mut Session, done: &Done) -> Result<bool, Stop> {
+        if self.kind.id == OFFER_SUBMIT.id {
+            return Ok(true);
+        }
         if *self.kind == REPORT {
             let told = reports::stored(session, self).await;
             return match told {
@@ -421,6 +482,7 @@ pub mod tests {
             id: REVIEW.into(),
             reply: reply.map(str::to_owned),
             version,
+            ..Done::default()
         }
     }
 

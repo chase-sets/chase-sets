@@ -137,6 +137,7 @@ fn refused(stop: Stop) -> Result<Answer, Failed> {
         }
         Stop::Overtaken => return Err(Failed(BEHIND.into())),
         Stop::Failed(failed) => return Err(failed),
+        Stop::Told(answer) => return Ok(*answer),
         // A report is not held, and its words are for operators alone.
         Stop::Held | Stop::Unsafe(_) => return Err(Failed("a report has no such refusal".into())),
     };
@@ -202,8 +203,8 @@ async fn made(db: &Pool, maker: &Maker, attempt: &Attempt, report: &Report) -> R
     match maker.put(db, &own, 0, &[event(SUBMITTED, submitted)]).await {
         Ok(_) => Ok(Done {
             id,
-            reply: None,
             version: 1,
+            ..Done::default()
         }),
         // Another send of it was first.
         Err(Stop::Overtaken) => prior(db, attempt).await?.ok_or(Stop::Overtaken),
@@ -263,8 +264,8 @@ fn told(events: Option<&[Stored]>, attempt: &Attempt) -> Result<Option<Done>, St
     let id = text_of(&event.payload, "reportId").ok_or(incomplete)?;
     Ok(Some(Done {
         id: id.to_owned(),
-        reply: None,
         version: event.version,
+        ..Done::default()
     }))
 }
 
@@ -398,8 +399,8 @@ mod tests {
         let stored = report(&own);
         let done = Done {
             id: "rpt_1".into(),
-            reply: None,
             version: 1,
+            ..Done::default()
         };
         let told = |events: Option<&[Stored]>, attempt| told(events, attempt);
         assert_eq!(told(Some(&[]), &own), Ok(None));

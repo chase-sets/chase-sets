@@ -10,6 +10,7 @@ mod authored_text;
 mod authoring;
 mod batches;
 mod changes;
+mod collation;
 mod consent;
 mod documents;
 mod drafts;
@@ -24,6 +25,8 @@ mod listing;
 mod listings;
 mod metrics;
 mod offer;
+mod offer_changes;
+mod offer_lifecycle;
 mod offer_payment;
 mod offer_policies;
 mod offers;
@@ -53,6 +56,8 @@ const NAME: &str = "marketplace";
 const TERMS: &str = "commercial-terms";
 /// Who has the accounts that Commercial Terms does not have yet.
 const IDENTITY: &str = "identity";
+/// Where the platform keeps which workers there are, and what each reads.
+const CONTROL: &str = "control";
 
 type Row = Map<String, Value>;
 

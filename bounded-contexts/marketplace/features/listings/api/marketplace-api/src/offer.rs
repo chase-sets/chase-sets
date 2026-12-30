@@ -4,7 +4,9 @@
 use crate::{Row, batches::sha256, streams};
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::Pool;
-use chase_sets_marketplace_managed_offer_work_runner::offer::{ACCEPTED, fold, moment, submitted};
+use chase_sets_marketplace_managed_offer_work_runner::offer::{
+    self, ACCEPTED, PAUSED, RESUMED, SUBMITTED, WITHDRAWN, fold, moment, submitted,
+};
 use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
@@ -36,10 +38,7 @@ impl Offers {
             .filter(|id| !self.0.contains_key(*id) && seen.insert(*id))
             .collect();
         for ids in ids.chunks(streams::AT_ONCE) {
-            let names: Vec<String> = ids
-                .iter()
-                .map(|id| format!("marketplace.offer-{id}"))
-                .collect();
+            let names: Vec<String> = ids.iter().map(|id| stream(id)).collect();
             let named: Vec<&str> = names.iter().map(String::as_str).collect();
             let found = streams::several(db, &named, MOST_EVENTS).await?;
             for (id, name) in ids.iter().zip(&names) {
@@ -58,15 +57,44 @@ impl Offers {
     }
 }
 
+/// The stream of an offer.
+pub fn stream(id: &str) -> String {
+    format!("marketplace.offer-{id}")
+}
+
+/// An offer as whoever changes it has to know it.
+#[derive(Debug, PartialEq)]
+pub struct Standing {
+    pub offer: offer::Offer,
+    /// `OfferStatus`
+    pub status: &'static str,
+}
+
 /// None for a history no command writes, and in it none for an offer never submitted.
-fn read(facts: &[Fact]) -> Option<Option<Offer>> {
+pub fn standing(facts: &[Fact]) -> Option<Option<Standing>> {
     // The runner leaves an acceptance unchecked.
     let mut accepted = facts.iter().filter(|fact| fact.kind == ACCEPTED);
     if !accepted.all(|fact| fact.payload.as_object().is_some_and(is_accepted)) {
         return None;
     }
+    let told = facts
+        .iter()
+        .rev()
+        .find_map(|fact| match fact.kind.as_str() {
+            SUBMITTED | RESUMED => Some("submitted"),
+            PAUSED => Some("paused"),
+            WITHDRAWN => Some("withdrawn"),
+            ACCEPTED => Some("accepted"),
+            _ => None,
+        });
     let offer = fold(facts).ok()?;
-    Some(offer.map(|offer| Offer {
+    let standing = offer.zip(told);
+    Some(standing.map(|(offer, status)| Standing { offer, status }))
+}
+
+fn read(facts: &[Fact]) -> Option<Option<Offer>> {
+    let standing = standing(facts)?;
+    Some(standing.map(|Standing { offer, .. }| Offer {
         id: offer.id,
         buyer: offer.buyer,
         policy: offer.policy,

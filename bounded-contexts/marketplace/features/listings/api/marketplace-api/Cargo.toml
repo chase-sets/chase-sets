@@ -21,9 +21,13 @@ chase-sets-marketplace-review-support-runner = { path = "../../../reviews/integr
 chase-sets-marketplace-review-sweeps-runner = { path = "../../../reviews/api/review-sweeps-runner" }
 chase-sets-marketplace-seller-availability-sweeps-runner = { path = "../seller-availability-sweeps-runner" }
 chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics/integrations/source/seller-metrics-runner" }
+chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
+chase-sets-product-selection = { path = "../../../../../../infrastructure/bounded-context-runtime/native-product-selection" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 http = "1"
+icu_collator = "=2.4.0"
+icu_locale_core = "2.4"
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
 tracing = "0.1"
