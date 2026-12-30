@@ -1,0 +1,24 @@
+import { limits } from "./native-parity/marketplace-offer-limits";
+import { describeParity } from "./native-parity/spec";
+
+const writes = () => import("./native-parity/marketplace-offer-payment-writes");
+
+/** How buyers let their offers be paid for, on databases of their own. */
+describeParity(
+  "the native host stores what buyers allow to be charged",
+  async () => (await import("./native-parity/marketplace-subject")).marketplace,
+  {
+    "every caller": async () => (await writes()).paymentCallers,
+    "changes that are refused": async () => (await writes()).paymentRefusals,
+    "what can pay": async () => (await writes()).paymentSources,
+    "from the first consent to the last end": async () => (await writes()).paymentLives,
+    "operations and their names": async () => (await writes()).paymentOperations,
+    "what changes before a buyer allows it": async () => (await writes()).paymentsOvertaken,
+    "authorizations nobody can read": async () => (await writes()).paymentsDamaged,
+    "changes behind another": async () => (await writes()).paymentsHeldUp,
+    "changes that broke off": async () => (await writes()).paymentsBroken,
+    "everything stored": async () => (await writes()).paymentsStored,
+    "many at once": async () => (await writes()).paymentRaces,
+  },
+  limits,
+);
