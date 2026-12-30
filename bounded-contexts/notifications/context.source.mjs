@@ -124,6 +124,7 @@ export const contextManifest = {
         "support.support-request.response-reminder-emitted",
         "support.support-request.return-delivered",
         "support.support-request.return-condition-disputed",
+        "support.support-request.return-decided",
         "support.support-request.return-refund-released",
       ],
       order: 80,

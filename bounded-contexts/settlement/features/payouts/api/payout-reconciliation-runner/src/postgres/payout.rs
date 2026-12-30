@@ -202,6 +202,11 @@ impl Named {
         self.payout.as_deref().or(self.transfer.as_deref())
     }
 
+    /// Whether it was sent from another account than `connected`.
+    fn elsewhere(&self, connected: &str) -> bool {
+        self.payout.as_deref().is_some_and(|sent| sent != connected)
+    }
+
     /// Where the next of these for it is made.
     fn next(&self, transfer: bool) -> Option<&str> {
         let own = self.transfer.as_deref();
@@ -212,6 +217,37 @@ impl Named {
     }
 }
 
+/// What a payout's own records contradict each other in, if they do.
+pub(crate) fn contradiction(payout: &Payout, made: &[Operation]) -> Option<Refused> {
+    if Named::by(made).differ() {
+        return Some(TWO_ACCOUNTS);
+    }
+    other_request(payout, made, false).then_some(OTHER_REQUEST)
+}
+
+/// Whether Stripe was asked for something else before than for this payout
+/// (`recordedRequestDiffers`): in its transfer or payout, or in what `returns` the transfer.
+fn other_request(payout: &Payout, made: &[Operation], returns: bool) -> bool {
+    let own = [
+        ("payoutId", &*payout.id),
+        ("accountId", &*payout.account),
+        ("amount", &*payout.net),
+        ("currencyCode", USD),
+    ];
+    let mut kin = made.iter().filter(|before| match &*before.kind {
+        TRANSFER | PAYOUT => !returns,
+        RETURN => returns,
+        _ => false,
+    });
+    kin.any(|before| {
+        own.iter().any(|(field, own)| {
+            before.request[*field]
+                .as_str()
+                .is_some_and(|was| was != *own)
+        })
+    })
+}
+
 /// Settles one payout as far as Stripe lets it, on behalf of `owner`.
 pub(super) async fn settle(
     steps: &mut Steps<'_>,
@@ -220,7 +256,7 @@ pub(super) async fn settle(
     owner: &str,
 ) -> Result<Settled, Fault> {
     if let Some(reference) = &claimed.reference {
-        return ask(steps, stripe, claimed, reference).await;
+        return check(steps, stripe, claimed, reference, None).await;
     }
     let held = |statement: &'static str| {
         async move |handler: &mut Handler<'_>| {
@@ -238,40 +274,30 @@ pub(super) async fn settle(
     settled
 }
 
-/// `check` of a payout that names the one at Stripe, for a caller that does not hold it.
-pub(super) async fn ask(
-    steps: &mut Steps<'_>,
-    stripe: &Stripe,
-    claimed: &Claimed,
-    reference: &str,
-) -> Result<Settled, Fault> {
-    let named = async |handler: &mut Handler<'_>| {
-        let made = operations(handler, &claimed.id).await?;
-        Ok(Named::by(&made))
-    };
-    let named = transact(steps, false, named).await?;
-    check(steps, stripe, claimed, &named, reference, None).await
-}
-
 /// Asks Stripe how its payout `reference` stands, and settles ours by that
 /// (`reconcileProviderPayout`). `attempt` is the hold this pass has on the payout, if any.
-async fn check(
+///
+/// When our own records contradict each other a person is asked, and Stripe still is: that it
+/// paid what was asked for is what happened. That it failed gives no money back then
+/// (`Failing::record`).
+pub(super) async fn check(
     steps: &mut Steps<'_>,
     stripe: &Stripe,
     claimed: &Claimed,
-    named: &Named,
     reference: &str,
     attempt: Option<&str>,
 ) -> Result<Settled, Fault> {
-    let mut asked = None;
-    if named.differ() {
-        let at = now()?;
-        let review = async |handler: &mut Handler<'_>| {
-            let own = own(handler, &claimed.id).await?;
-            Ok(review(handler, &own.payout, TWO_ACCOUNTS, &at).await?)
+    let at = now()?;
+    let (named, asked) = transact(steps, false, async |handler| {
+        let own = own(handler, &claimed.id).await?;
+        let made = operations(handler, &claimed.id).await?;
+        let asked = match contradiction(&own.payout, &made) {
+            Some(why) => review(handler, &own.payout, why, &at).await?.asked,
+            None => None,
         };
-        asked = transact(steps, false, review).await?.asked;
-    }
+        Ok((Named::by(&made), asked))
+    })
+    .await?;
     let sent_from = named.sent_from();
     let Some(connected) = sent_from.or(claimed.connected.as_deref()) else {
         return overdue(steps, claimed, NOWHERE_TO_CHECK, NO_ACCOUNT.into()).await;
@@ -379,7 +405,10 @@ fn same(payout: &Payout, found: &Found) -> bool {
     is(&payout.payout, &found.reference)
         && is(&found.payout_id, &payout.id)
         && found.amount == Some(payout.cents)
-        && found.currency.as_deref() == Some(USD)
+        && found
+            .currency
+            .as_deref()
+            .is_some_and(|told| told.eq_ignore_ascii_case(USD))
 }
 
 /// What this pass learned of a payout that its record does not say.
@@ -444,12 +473,7 @@ async fn advance(
                 if !matches!(order.kind, Kind::Payout(_)) {
                     return close(steps, stripe, claimed, attempt).await;
                 }
-                let named = Named {
-                    transfer: None,
-                    payout: Some(order.connected.clone()),
-                };
-                let reference = &made.reference;
-                return check(steps, stripe, claimed, &named, reference, Some(attempt)).await;
+                return check(steps, stripe, claimed, &made.reference, Some(attempt)).await;
             }
             // What was made is on record, for the next pass if it failed.
             Recorded::Over(_) => return Ok(Settled::NOTHING),
@@ -526,9 +550,9 @@ async fn decide(
         let (name, _) = kind.names();
         let current = claimed.connected.as_deref();
         let order = match named.next(name == TRANSFER).or(current) {
-            _ if named.differ() => Err(TWO_ACCOUNTS),
             None if !payout.overdue(&at) => return Err(NO_ACCOUNT.into()),
             None => Err(NOWHERE_TO_SEND),
+            Some(connected) if named.elsewhere(connected) => Err(TWO_ACCOUNTS),
             Some(connected) => Order::new(kind, payout, connected, &made),
         };
         let order = match order {
@@ -598,22 +622,7 @@ impl Order {
         made: &[Operation],
     ) -> Result<Self, Refused> {
         let (name, part) = kind.names();
-        let returns = name == RETURN;
-        let differs = |field: &str, own: &str| {
-            let mut kin = made.iter().filter(|before| match &*before.kind {
-                TRANSFER | PAYOUT => !returns,
-                RETURN => returns,
-                _ => false,
-            });
-            kin.any(|before| before.request[field].as_str().is_some_and(|was| was != own))
-        };
-        let same = [
-            ("payoutId", &*payout.id),
-            ("accountId", &*payout.account),
-            ("amount", &*payout.net),
-            ("currencyCode", USD),
-        ];
-        if same.into_iter().any(|(field, own)| differs(field, own)) {
+        if other_request(payout, made, name == RETURN) {
             return Err(OTHER_REQUEST);
         }
         let before = made.iter().find(|operation| operation.kind == name);
@@ -977,11 +986,16 @@ impl Failing<'_> {
             }
             failed => failed?,
         };
-        if let Ending::Reported(found) = self.ending
-            && !same(payout, found)
-        {
-            let review = review(handler, payout, MISMATCH, at).await?;
-            return Ok(Failed::Settled(review));
+        if let Ending::Reported(found) = self.ending {
+            if !same(payout, found) {
+                let review = review(handler, payout, MISMATCH, at).await?;
+                return Ok(Failed::Settled(review));
+            }
+            let made = operations(handler, self.id).await?;
+            if contradiction(payout, &made).is_some() {
+                // The money may be somewhere these records do not say. `check` asked a person.
+                return Ok(Failed::Settled(Settled::NOTHING));
+            }
         }
         let changed = failed.is_some();
         let writes = vec![released(handler, payout, at).await?, own.write(failed)];

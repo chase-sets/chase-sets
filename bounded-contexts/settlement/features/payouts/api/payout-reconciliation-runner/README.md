@@ -49,12 +49,16 @@ names the Stripe account with `chase_sets_stripe::keep` and Payments with
   Whoever takes it later reads the failure and sends nothing. One who had it already may
   be sending, so the money is given back by them or by a later pass.
 - A payout stays with the account at Stripe that its transfer and its payout were asked
-  for, whatever the seller connects later. When those two differ, a person is asked and
-  nothing more is sent.
+  for, whatever the seller connects later. When those two differ, or its transfer would go
+  to another account than its payout was asked for on, a person is asked and nothing more
+  is sent.
 - When nobody heard whether a failed payout's transfer was made, Stripe is asked. If it
   has none fifteen minutes after it was asked for, the wallet is credited without a return.
 - What is asked again has to be what was asked before. Otherwise a person is asked and
   nothing is sent.
+- Where a payout's own records contradict each other in one of these ways, Stripe is still
+  asked how its payout stands. One that was paid completes it. One that failed gives no
+  money back.
 - Stripe's payout has to be the one on record, for the same amount, before it completes
   or fails anything. Otherwise a person is asked.
 - What Stripe did and what follows from it are recorded together. So are a failure and its
@@ -136,10 +140,9 @@ A person is asked about these:
   pass tries again
 - `request-differs`: it is not what was asked of Stripe before
 
-Payout Reviews in `docs/runbooks/money-operations.md` says who settles each reason. Three
-are the native job's alone: `payout-mismatch` and `request-differs`, which a person settles
-with finance, and `credit-refused`, which a later pass settles once the wallet takes the
-credit.
+Payout Reviews in `docs/runbooks/money-operations.md` says who settles each reason. One is
+the native job's alone: `credit-refused`, which a later pass settles once the wallet takes
+the credit.
 
 Nobody is asked about these. A later pass looks again at a payout that is not settled:
 
