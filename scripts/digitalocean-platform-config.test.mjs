@@ -1111,14 +1111,14 @@ describe("operator inputs before shell parsing (#8993)", () => {
       const [, , image] = block.bindings[2];
       expect(result.trace).toBe(
         [
-          "git <fetch> <origin> <production> <--tags>",
+          "git <fetch> <origin> <refs/heads/production> <--tags>",
           `git <cat-file> <-e> <${operatorSha}^{commit}>`,
-          `git <merge-base> <--is-ancestor> <${operatorSha}> <origin/production>`,
+          `git <merge-base> <--is-ancestor> <${operatorSha}> <refs/remotes/origin/production>`,
           `git <rev-parse> <--verify> <--quiet> <refs/tags/${tag}^{commit}>`,
           `git <rev-list> <-n> <1> <${tag}>`,
           "doctl <registry> <login> <--expiry-seconds> <3600>",
           `docker <buildx> <imagetools> <inspect> <${image}>`,
-          "git <rev-parse> <origin/production>",
+          "git <rev-parse> <refs/remotes/origin/production>",
           "",
         ].join("\n"),
       );
@@ -4103,7 +4103,7 @@ describe("DigitalOcean platform configuration", () => {
         input: [
           "terraform() { return 98; }",
           "git() {",
-          '  if [ "$*" = "rev-parse --verify origin/production" ] && [ -n "$PRODUCTION_MARKER" ]; then',
+          '  if [ "$*" = "rev-parse --verify refs/remotes/origin/production" ] && [ -n "$PRODUCTION_MARKER" ]; then',
           '    echo "$PRODUCTION_MARKER"',
           "    return",
           "  fi",
@@ -6722,7 +6722,7 @@ cat "$GITHUB_OUTPUT"`,
 
     expect(authenticateStep).toContain("git/ref/heads/main");
     expect(authenticateStep).toContain('if [ "$GITHUB_SHA" != "$current_main" ]');
-    expect(authenticateStep).toContain('marker_commit="$(git rev-parse origin/production)"');
+    expect(authenticateStep).toContain('marker_commit="$(git rev-parse refs/remotes/origin/production)"');
     expect(authenticateStep).toContain('if [ "$marker_commit" != "$RECOVERY_MARKER_COMMIT" ]');
     expect(authenticateStep).toContain('tag_commit="$(git rev-list -n 1 "$RECOVERY_RELEASE_TAG")"');
     expect(contextStep).toContain("doks/production.tfstate");
