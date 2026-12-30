@@ -204,6 +204,40 @@ pub async fn match_of(db: &Pool, seller: &str, id: &str) -> Result<Option<Row>, 
     Ok(found.into_iter().next())
 }
 
+/// The same with one listing of the seller's, whoever made the offer: `getOfferMatchForListing`.
+static MATCHED: LazyLock<[String; 2]> = LazyLock::new(|| {
+    let (offers, listed) = halves(&MATCHES, "WHERE listing.account_id = $1");
+    let (open, rest) = halves(listed, "AND NOT EXISTS (");
+    let (away, rest) = halves(rest, "AND offer.buyer_account_id <> $1");
+    let of = |away: &str| {
+        format!(
+            "{offers}WHERE listing.account_id = $1 AND listing.listing_id = $3{open}{away}{rest} \
+             AND matched_listing.listing_id IS NOT NULL AND offer.offer_id = $2"
+        )
+    };
+    [of(""), of(&format!("AND NOT EXISTS ({away}"))]
+});
+
+/// What one listing of the seller's could fill an offer with, as its row says. The offers of a buyer who is away
+/// are left out where that is asked.
+pub async fn match_for(
+    db: &Pool,
+    seller: &str,
+    id: &str,
+    listing: &str,
+    is_present: bool,
+) -> Result<Option<Row>, Failed> {
+    let binds = [Bind::Text(seller), Bind::Text(id), Bind::Text(listing)];
+    let found = rows::all(db, &MATCHED[usize::from(is_present)], &binds).await?;
+    Ok(found.into_iter().next())
+}
+
+/// Whether a match can be accepted now.
+pub fn can_fulfill(found: Row) -> Result<bool, Failed> {
+    let told = offer_match(found).map_err(|_| rows::unread())?;
+    Ok(told.get("can_fulfill") == Some(&Value::Bool(true)))
+}
+
 /// The products a caller names, each once.
 fn products(given: &str) -> Vec<&str> {
     let mut seen = HashSet::new();

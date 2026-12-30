@@ -5,8 +5,8 @@
 use crate::{
     CONTEXT, authored_text::Rejection, authoring, batch_changes, batch_prepare, batches, commands,
     consent, drafts, evidence_policy, gate, listing, listing_changes, listing_reports, listings,
-    offers, previews, public, reports, reviews, routes, seller_settings, time_away, unlisted,
-    unlisted_changes,
+    offer_acceptance, offer_changes, offers, previews, public, reports, reviews, routes,
+    seller_settings, time_away, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{Access, Refusals, Rule, Waits};
 use chase_sets_marketplace_listing_runner::LISTING;
@@ -29,6 +29,8 @@ const COVERAGE: &str = include_str!("../../../domain/evidence-coverage.ts");
 const VALUES: &str = include_str!("../../../domain/public-values.ts");
 const GALLERY: &str = include_str!("../../../domain/evidence-gallery.ts");
 const DOMAIN: &str = include_str!("../../../domain/domain.ts");
+const SOLD: &str = include_str!("../../../domain/evidence-snapshot.ts");
+const SHOWN: &str = include_str!("../../../domain/active-listing-photos.ts");
 const AWAY: &str = include_str!("../../../domain/seller-listing-availability.ts");
 const CAPACITY: &str = include_str!("../../../domain/seller-order-capacity.ts");
 const SHELF: &str = include_str!("../../../domain/inventory-listing-capacity.ts");
@@ -2114,6 +2116,115 @@ fn the_typescript_is_the_one_this_follows() {
             "\n};\n",
             0x57db_071a_3e0f_0c72,
         ),
+        (
+            ATTEMPT_CONTRACTS,
+            "export const marketplaceAcceptanceKeySchema",
+            ";\n",
+            0xc329_63ea_c48c_4733,
+        ),
+        (
+            ATTEMPT,
+            "const acceptanceBindingSchema",
+            "\nexport function hashMarketplaceRequest(",
+            0x250a_840c_2f58_0443,
+        ),
+        (
+            OFFER_ROUTES,
+            "function parseAcceptanceBatchOffers(",
+            "\n}\n",
+            0x66c2_1f44_f3ae_ca12,
+        ),
+        (
+            OFFER_ROUTES,
+            "const offerAcceptanceAccountRateLimiter",
+            "\nfunction rateLimitAccountCommand(",
+            0x8929_7547_34a8_0834,
+        ),
+        (
+            OFFER_ROUTES,
+            "  app.get(\"/offers/matches/:id/terms-preview\", ",
+            "\n  });\n",
+            0xaba6_da25_eb19_76da,
+        ),
+        (
+            OFFER_ROUTES,
+            "  app.post(\"/offers/matches/:id/accept\", ",
+            "\n  });\n",
+            0xfeae_a69a_61a2_b914,
+        ),
+        (
+            OFFER_RESULTS,
+            "\nexport const offerAcceptanceResultSchema",
+            "",
+            0x116c_cc10_a6ac_9253,
+        ),
+        (
+            OFFER_AUTHORITY,
+            "  async function acceptance(",
+            "\n  }\n",
+            0xb11b_73a2_51b4_f525,
+        ),
+        (
+            OFFER_RUNTIME,
+            "export class MarketplaceOfferFeeQuoteStaleError",
+            "\nexport class MarketplaceOfferSubmissionAwayError",
+            0x2155_e0ca_4f73_c7db,
+        ),
+        (
+            OFFER_RUNTIME,
+            "export class MarketplaceOfferAcceptanceReadinessError",
+            "\nexport class MarketplaceOfferLifecycleError",
+            0x9f22_0166_b198_adc9,
+        ),
+        (
+            OFFER_RUNTIME,
+            "export const MARKETPLACE_ACCEPTANCE_BATCH_OFFER_LIMIT",
+            "\n",
+            0x3e94_299f_c32c_2396,
+        ),
+        (
+            OFFER_RUNTIME,
+            "  async function quoteOfferAcceptanceTerms(",
+            "\n  }\n",
+            0x082c_592d_90d8_445e,
+        ),
+        (
+            OFFER_RUNTIME,
+            "  /** The first acceptance",
+            "\n  async function applyManagedOffer(",
+            0x1d4b_f020_9386_d0a3,
+        ),
+        (
+            OFFER_RUNTIME,
+            "    previewOfferAcceptanceTerms: async (",
+            "\n    listSubmittedOffers:",
+            0xa22c_0c62_5a67_77e0,
+        ),
+        (
+            OFFER_DOMAIN,
+            "    case \"AcceptOffer\":",
+            "\n    case \"PauseOffer\":",
+            0x1c24_59fa_b5da_ce1b,
+        ),
+        (
+            OFFER_QUERIES,
+            "\nexport async function getOfferMatchForListing(",
+            "\n}\n",
+            0xd086_8a66_b6d7_ded1,
+        ),
+        (SOLD, "function snapshotAssets(", "", 0x425a_d952_b7ed_0105),
+        (
+            SHOWN,
+            "export function activeListingPhotos(",
+            "",
+            0xb4e4_0ef0_2159_e558,
+        ),
+        (
+            DOMAIN,
+            "    case \"RefreshListingEvidenceRequirements\":",
+            "\n    case ",
+            0x2415_a7d6_bde7_0149,
+        ),
         (OFFER_ABUSE, "", "", 0x49f0_e977_daa5_11c0),
         (
             OFFER_VERSIONS,
@@ -2936,18 +3047,16 @@ fn a_listing_is_read_with_the_same_columns() {
 
 const BASE: &str = "/api/marketplace";
 
-/// A photo from the file store, the terms a sale would have and the seller's desk, which ask other contexts,
-/// and what became of an attempt, which goes with the last of the writes that take one.
-const LEFT: [&str; 4] = [
+/// A photo from the file store and the seller's desk, which ask other contexts, and what became of an attempt,
+/// which goes with the last of the writes that take one.
+const LEFT: [&str; 3] = [
     "GET /account/listings/{id}/photos/{photoId}/jpeg",
-    "GET /account/offers/matches/{id}/terms-preview",
     "GET /account/seller-attention-queue",
     "GET /mutation-attempts/{attemptId}",
 ];
 
 /// What the TypeScript still changes.
-const LEFT_CHANGES: [&str; 10] = [
-    "POST /account/offers/matches/{id}/accept",
+const LEFT_CHANGES: [&str; 9] = [
     "POST /account/listings/{id}/target-price",
     "POST /account/listings/{id}/activate-channel",
     "POST /account/listings/{id}/photos",
@@ -3290,7 +3399,7 @@ fn a_change_asks_for_what_its_handler_asks_for() {
             // The handlers here ask whether a caller may, where a permission alone does not say it.
             let (asks, access) = match own {
                 "/offers/submitted" => ("requireOfferSubmitAccess(c)", Access::SignedIn),
-                "/offers/matches/:id/decline" => {
+                "/offers/matches/:id/decline" | "/offers/matches/:id/accept" => {
                     let asks = "requireOfferAccess(c, \"offers.manage\")";
                     (asks, Access::Permission("offers.manage"))
                 }
@@ -3411,18 +3520,33 @@ fn a_review_and_a_report_are_refused_in_the_same_words() {
     for (surface, key) in [
         (authoring::SURFACE, authoring::LIMIT_KEY),
         (reports::SURFACE, reports::LIMIT_KEY),
+        (offer_changes::BY_ACCOUNT, offer_changes::ACCOUNT_KEY),
+        (offer_changes::BY_ADDRESS, offer_changes::ADDRESS_KEY),
+        (offer_acceptance::BY_ACCOUNT, offer_acceptance::ACCOUNT_KEY),
+        (offer_acceptance::BY_ADDRESS, offer_acceptance::ADDRESS_KEY),
     ] {
         // `rateLimitEnvKey`
         let named = surface.replace(['.', '-'], "_").to_uppercase();
         assert_eq!(named, key);
         let quoted = format!("\"{surface}\"");
-        assert!(REVIEW_ROUTES.contains(&quoted) || REPORT_ROUTES.contains(&quoted));
+        let mut sources = [REVIEW_ROUTES, REPORT_ROUTES, OFFER_ROUTES].iter();
+        assert!(sources.any(|source| source.contains(&quoted)));
         for name in ["MAX", "WINDOW_MS", "DISABLED"] {
             let name = format!("CHASE_SETS_RATE_LIMIT_{key}_{name}");
             let mut settings = CONTEXT.settings.iter();
             assert!(settings.any(|setting| setting.name == name), "{name}");
         }
     }
+}
+
+/// What an acceptance is refused with where the order has no place.
+#[test]
+fn an_order_without_a_place_is_refused_in_the_same_words() {
+    for words in offer_acceptance::tests::placeless() {
+        assert_eq!(WORDS.matches(&format!("\"{words}\"")).count(), 1, "{words}");
+    }
+    let words = "\"We can't accept offers right now. Try again in a few minutes.\"";
+    assert_eq!(WORDS.matches(words).count(), 1);
 }
 
 /// What a seller's settings and the changes of a listing are refused with, by the names of the TypeScript.

@@ -9,7 +9,7 @@ use crate::{
     NAME,
     batches::{is_hash, sha256},
     changes::{Maker, Stop, event},
-    offer_policies, payment_changes, reports,
+    offer_acceptance, offer_policies, payment_changes, reports,
 };
 use chase_sets_api_mounts::Failed;
 use chase_sets_event_store::{
@@ -82,6 +82,13 @@ pub static OFFER_PRICE: Kind = Kind {
 };
 pub static OFFER_DECLINE: Kind = Kind {
     name: "offer.decline",
+    of: "offer",
+    id: "offerId",
+    invalid: NO_TARGET,
+};
+
+pub static OFFER_ACCEPT: Kind = Kind {
+    name: "offer.accept",
     of: "offer",
     id: "offerId",
     invalid: NO_TARGET,
@@ -171,8 +178,8 @@ pub struct Done {
     pub reply: Option<String>,
     /// Where the offer stands, where its price was changed.
     pub status: Option<&'static str>,
-    /// All that is told of a policy, of how a buyer pays or of what reports of a listing come to, as the change
-    /// left it.
+    /// All that is told of a policy, of how a buyer pays, of what reports of a listing come to or of an offer
+    /// that is accepted, as the change left it.
     pub whole: Option<Value>,
     /// The version of the stream that was changed.
     pub version: i64,
@@ -208,6 +215,7 @@ impl Done {
                 .and_then(|status| STATUSES.into_iter().find(|known| *known == status)),
             whole: match kind.id {
                 _ if *kind == LISTING_REPORT => reports::result(result),
+                _ if *kind == OFFER_ACCEPT => offer_acceptance::stored(result),
                 id if id == OFFER_POLICY.id => offer_policies::stored(result),
                 id if id == OFFER_PAYMENT.id => payment_changes::stored(result),
                 _ => None,
@@ -236,6 +244,8 @@ pub struct Attempt {
     request: String,
     /// The hash of the same as it was sent, by which an earlier release may have stored it.
     as_sent: Option<String>,
+    /// The batch an offer is accepted in, and how many are in it, as they were sent.
+    batch: [Value; 2],
 }
 
 /// `hashMarketplaceRequest`
@@ -285,6 +295,21 @@ pub fn is_name(name: &str) -> bool {
     (22..=128).contains(&name.len()) && is_plain(name, b"_-")
 }
 
+/// `marketplaceAcceptanceKeySchema`: the name of an acceptance can also say which sale it is of.
+fn is_acceptance_name(name: &str) -> bool {
+    let is_part = |part: &str| {
+        (1..=128).contains(&part.len()) && part.bytes().all(|one| one.is_ascii_graphic())
+    };
+    let parts: Vec<&str> = name.split(':').collect();
+    let is_of_a_sale = match parts[..] {
+        ["sell-confirm", sale, line, "selected" | "match", offer] => {
+            [sale, line, offer].into_iter().all(is_part)
+        }
+        _ => false,
+    };
+    is_name(name) || is_of_a_sale
+}
+
 /// `normalizeId`: whether something can be stored under this id.
 pub fn is_id(id: &str) -> bool {
     (1..=1024).contains(&id.len()) && is_plain(id, b"_:.,=|%-")
@@ -293,7 +318,8 @@ pub fn is_id(id: &str) -> bool {
 impl Kind {
     /// Whether its result is all that is told of what it changed.
     fn is_told_whole(&self) -> bool {
-        [OFFER_POLICY.id, OFFER_PAYMENT.id].contains(&self.id) || *self == LISTING_REPORT
+        [OFFER_POLICY.id, OFFER_PAYMENT.id].contains(&self.id)
+            || [&LISTING_REPORT, &OFFER_ACCEPT].contains(&self)
     }
 
     /// Refuses an id nothing it is about can have.
@@ -326,7 +352,13 @@ impl Attempt {
         hash: Option<&str>,
         asked: &Value,
     ) -> Result<Self, Stop> {
-        if !is_name(id) {
+        let is_accepting = *kind == OFFER_ACCEPT;
+        let is_known = if is_accepting {
+            is_acceptance_name(id)
+        } else {
+            is_name(id)
+        };
+        if !is_known {
             return Err(Stop::Attempt(Trouble::Unnamed));
         }
         let request = hashed(&request(kind, asked));
@@ -338,9 +370,14 @@ impl Attempt {
             kind,
             account: account.to_owned(),
             target: target.to_owned(),
-            fingerprint: fingerprint(account, kind.name, kind.of, target, id),
+            // The name of an acceptance is one for all accounts and offers.
+            fingerprint: match is_accepting {
+                true => sha256(id),
+                false => fingerprint(account, kind.name, kind.of, target, id),
+            },
             request,
             as_sent: None,
+            batch: ["acceptanceBatchId", "acceptanceBatchSize"].map(|name| asked[name].clone()),
         })
     }
 
@@ -366,7 +403,11 @@ impl Attempt {
 
     /// `marketplaceAttemptStream`
     fn stream(&self) -> String {
-        format!("marketplace.offer-attempt-v1-{}", self.fingerprint)
+        let of = match *self.kind == OFFER_ACCEPT {
+            true => "offer-acceptance-attempt",
+            false => "offer-attempt",
+        };
+        format!("marketplace.{of}-v1-{}", self.fingerprint)
     }
 
     /// What is stored of it before anything is known to have come of it.
@@ -386,7 +427,12 @@ impl Attempt {
         let mut recovery = self.recovery();
         recovery["ownerStatus"] = "committed".into();
         recovery["ownerReceipt"] = json!({ "id": done.id, "version": done.version });
-        json!({ "recovery": recovery, "result": done.result(self.kind) })
+        let mut completed = json!({ "recovery": recovery, "result": done.result(self.kind) });
+        if *self.kind == OFFER_ACCEPT {
+            completed["acceptance"] =
+                offer_acceptance::bound(&self.account, &self.request, &self.batch, done);
+        }
+        completed
     }
 
     /// What it came to when it was sent before. The answer names its event again, so that a read can wait
@@ -414,19 +460,36 @@ impl Attempt {
             let done = Done::read(self.kind, stored.get("result")?)?;
             let request = stored["recovery"]["canonicalRequestHash"].as_str()?;
             // The stream is of this name of this account's for this target, so only what was asked for can
-            // be another.
+            // be another. That of an acceptance is of the name alone.
+            let is_accepting = *self.kind == OFFER_ACCEPT;
+            let accepted = &stored["acceptance"];
+            let target = stored["recovery"]["target"]["id"].as_str()?;
             let as_asked = Self {
+                account: match is_accepting {
+                    true => event.for_account_id.clone(),
+                    false => self.account.clone(),
+                },
+                target: match is_accepting {
+                    true => target.to_owned(),
+                    false => self.target.clone(),
+                },
                 request: request.to_owned(),
+                batch: ["batchId", "batchSize"].map(|name| accepted[name].clone()),
                 ..self.clone()
             };
-            let is_whole = event.kind == COMPLETED
-                && event.for_account_id == self.account
+            let is_bound = !is_accepting || (is_id(target) && offer_acceptance::is_bound(accepted));
+            let is_whole = is_bound
+                && event.kind == COMPLETED
+                && event.for_account_id == as_asked.account
                 && is_hash(request)
                 && *stored == as_asked.completed(&done);
-            is_whole.then_some((done, as_asked.request))
+            is_whole.then_some((done, as_asked))
         };
-        let (done, request) = read().ok_or(Trouble::HistoryIncomplete)?;
-        if request != self.request && Some(request) != self.as_sent {
+        let (done, first) = read().ok_or(Trouble::HistoryIncomplete)?;
+        let is_same = first.account == self.account
+            && first.target == self.target
+            && (first.request == self.request || Some(first.request) == self.as_sent);
+        if !is_same {
             return Err(Trouble::Reused);
         }
         Ok(done)

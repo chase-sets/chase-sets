@@ -36,6 +36,7 @@ mod listing_stock;
 mod listings;
 mod metrics;
 mod offer;
+mod offer_acceptance;
 mod offer_changes;
 mod offer_lifecycle;
 mod offer_payment;
@@ -73,6 +74,8 @@ const IDENTITY: &str = "identity";
 const PRICING: &str = "pricing";
 /// Who says what a seller has in stock now.
 const INVENTORY: &str = "inventory";
+/// Where the order of an accepted offer takes its place.
+const ORDERING: &str = "ordering";
 /// Where the platform keeps which workers there are, and what each reads.
 const CONTROL: &str = "control";
 

@@ -1,11 +1,11 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, INVENTORY, NAME, PRICING, TERMS, account, authoring, batch_changes,
-    batch_prepare, batches,
+    CONTROL, IDENTITY, INVENTORY, NAME, ORDERING, PRICING, TERMS, account, authoring,
+    batch_changes, batch_prepare, batches,
     changes::{Maker, limited},
     drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create,
-    listing_photo_changes, listing_stock, listings, metrics, offer_changes,
+    listing_photo_changes, listing_stock, listings, metrics, offer_acceptance, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports::{self, Reporter},
@@ -69,6 +69,8 @@ const OFFER: &str = "/api/marketplace/account/offers/public/{id}";
 const MATCHES: &str = "/api/marketplace/account/offers/matches";
 const MATCH: &str = "/api/marketplace/account/offers/matches/{id}";
 const DECLINE: &str = "/api/marketplace/account/offers/matches/{id}/decline";
+const ACCEPT: &str = "/api/marketplace/account/offers/matches/{id}/accept";
+const ACCEPT_TERMS: &str = "/api/marketplace/account/offers/matches/{id}/terms-preview";
 const POLICIES: &str = "/api/marketplace/account/offer-policies";
 const POLICY: &str = "/api/marketplace/account/offer-policies/{id}";
 const COMMAND: &str = "/api/marketplace/account/offer-policies/{id}/commands";
@@ -391,7 +393,9 @@ pub static CONTEXT: Context = Context {
             offer_read(OFFER, Waits::All),
             offer_read(MATCHES, MATCHED),
             offer_read(MATCH, MATCHED),
+            offer_read(ACCEPT_TERMS, Waits::All),
             change(Method::POST, DECLINE, OFFERS_MANAGE, WORDS),
+            change(Method::POST, ACCEPT, OFFERS_MANAGE, WORDS),
             standing_read(POLICIES),
             standing_read(POLICY),
             standing_change(COMMAND),
@@ -473,7 +477,7 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY, PRICING, INVENTORY, CONTROL],
+    reads: &[TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CONTROL],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -494,6 +498,12 @@ pub static CONTEXT: Context = Context {
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_WINDOW_MS"),
         setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_DISABLED"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_MAX"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_WINDOW_MS"),
+        setting("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_DISABLED"),
     ],
     answers: |hosted| Arc::new(Routes::new(hosted)),
 };
@@ -504,6 +514,8 @@ struct Routes {
     market: Pool,
     /// What sellers have in stock.
     stock: Pool,
+    /// Where the orders of accepted offers take their places.
+    orders: Pool,
     terms: previews::Terms,
     photos: Option<Base>,
     /// What an account writes in reviews.
@@ -517,6 +529,9 @@ struct Routes {
     /// The offers an account makes, and those that come from one address.
     offering: Limiter,
     offered_from: Limiter,
+    /// The same of the offers an account accepts.
+    accepting: Limiter,
+    accepted_from: Limiter,
     /// Whether offers can be paused, resumed and withdrawn.
     admission: Admission,
     limits: Arc<Limits>,
@@ -551,6 +566,16 @@ impl Routes {
                 offer_changes::ADDRESS_KEY,
                 within(60 * MINUTE, 20),
             ),
+            accepting: configured(
+                offer_acceptance::BY_ACCOUNT,
+                offer_acceptance::ACCOUNT_KEY,
+                within(24 * 60 * MINUTE, 100),
+            ),
+            accepted_from: configured(
+                offer_acceptance::BY_ADDRESS,
+                offer_acceptance::ADDRESS_KEY,
+                within(60 * MINUTE, 60),
+            ),
             admission: Admission {
                 is_open: hosted.setting(offer_lifecycle::OPEN).is_some_and(is_on),
                 control: hosted.database(CONTROL),
@@ -558,6 +583,7 @@ impl Routes {
             db: hosted.database(NAME),
             market: hosted.database(PRICING),
             stock: hosted.database(INVENTORY),
+            orders: hosted.database(ORDERING),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
@@ -635,7 +661,7 @@ impl Routes {
                     _ => batch_changes::retry(db, &maker, body).await,
                 };
             }
-            SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
+            SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE | ACCEPT
             | COMMAND | PAYMENT_COMMAND
                 if rule.method != Method::GET =>
             {
@@ -685,7 +711,7 @@ impl Routes {
         let caller = call.signed_in()?;
         let account = &caller.account_id;
         // A match tells of the seller's own listings and stock.
-        if matches!(rule.path, MATCHES | MATCH) && !caller.may(LISTINGS_VIEW) {
+        if matches!(rule.path, MATCHES | MATCH | ACCEPT_TERMS) && !caller.may(LISTINGS_VIEW) {
             return Ok(forbidden());
         }
         match rule.path {
@@ -705,6 +731,10 @@ impl Routes {
             OFFER => offers::public_one(db, named("id")).await,
             MATCHES => offers::matched(db, account, query).await,
             MATCH => offers::matched_one(db, account, named("id")).await,
+            ACCEPT_TERMS => {
+                let (terms, id) = (&self.terms, named("id"));
+                offer_acceptance::preview(db, terms, account, id, query).await
+            }
             POLICIES => offer_policies::list(db, account, query).await,
             POLICY => Ok(offer_policies::single(db, account, named("id")).await),
             PAYMENT => offer_payment::read(db, account).await,
@@ -732,7 +762,7 @@ impl Routes {
     ) -> Result<Answer, Failed> {
         let caller = call.signed_in()?;
         let may = match rule.path {
-            DECLINE => caller.may(LISTINGS_VIEW),
+            DECLINE | ACCEPT => caller.may(LISTINGS_VIEW),
             SUBMITTED => match &acting {
                 Some(acting) if acting.role_key == GUEST => return Ok(unregistered()),
                 // A person needs no more than an account to make an offer, and an agent does.
@@ -750,13 +780,24 @@ impl Routes {
         if !may {
             return Ok(forbidden());
         }
-        if rule.path == SUBMITTED {
+        let limiters = match rule.path {
+            SUBMITTED => Some([
+                (&self.offering, offer_changes::BY_ACCOUNT),
+                (&self.offered_from, offer_changes::BY_ADDRESS),
+            ]),
+            ACCEPT => Some([
+                (&self.accepting, offer_acceptance::BY_ACCOUNT),
+                (&self.accepted_from, offer_acceptance::BY_ADDRESS),
+            ]),
+            _ => None,
+        };
+        if let Some([(by_account, account), (by_address, address)]) = limiters {
             let key = format!("account:{}", caller.account_id);
-            if let Some(seconds) = self.offering.limited_as_made(&key) {
-                return Ok(limited(offer_changes::BY_ACCOUNT, seconds));
+            if let Some(seconds) = by_account.limited_as_made(&key) {
+                return Ok(limited(account, seconds));
             }
-            if let Some(seconds) = self.offered_from.limited_as_made(&call.address()) {
-                return Ok(limited(offer_changes::BY_ADDRESS, seconds));
+            if let Some(seconds) = by_address.limited_as_made(&call.address()) {
+                return Ok(limited(address, seconds));
             }
         }
         let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
@@ -765,6 +806,15 @@ impl Routes {
             SUBMITTED => return offer_changes::submit(db, &maker, call.body).await,
             OFFER_PRICE => return offer_changes::price(db, &maker, id, call.body).await,
             DECLINE => return offer_changes::decline(db, &maker, id, call.body).await,
+            ACCEPT => {
+                let market = offer_acceptance::Market {
+                    db,
+                    prices: &self.market,
+                    terms: &self.terms,
+                    orders: &self.orders,
+                };
+                return offer_acceptance::accept(market, &maker, id, call.body).await;
+            }
             COMMAND => {
                 let market = &self.market;
                 return policy_changes::command(db, market, &maker, id, call.body).await;
@@ -973,7 +1023,7 @@ mod tests {
         let settings = settings.iter();
         Hosted::new(
             HashMap::from(
-                [NAME, TERMS, IDENTITY, PRICING, INVENTORY, CONTROL]
+                [NAME, TERMS, IDENTITY, PRICING, INVENTORY, ORDERING, CONTROL]
                     .map(|name| (name, pool.clone())),
             ),
             settings
@@ -1046,9 +1096,9 @@ mod tests {
                 GATE | GATE_ONE | SUBMIT | REPLY | REPORT | REPORT_LISTING | DRAFTS | CAPACITY
                 | LEAVE | RETURN | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM
                 | DRAFT | CLAIM | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE
-                | DECLINE | BULK | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS
-                | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH
-                | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
+                | DECLINE | ACCEPT | ACCEPT_TERMS | BULK | COMMAND | PAYMENT_COMMAND | PRICE
+                | PURCHASE_LIMITS | CERTIFICATION | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY
+                | PUBLISH | LISTINGS | PRICES | BATCHED | PREPARE | RETRY => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
@@ -1089,7 +1139,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_match_is_told_to_who_may_see_the_listings_too() {
-        for path in [MATCHES, MATCH] {
+        for path in [MATCHES, MATCH, ACCEPT_TERMS] {
             let refused = answered_to(rule(path), "", vec!["offers.view"]).await;
             let refused = refused.unwrap();
             assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
@@ -1122,6 +1172,8 @@ mod tests {
             // Declining is a seller's, who sees the listings too.
             (DECLINE, withheld(), manage(), 403),
             (DECLINE, withheld(), vec![LISTINGS_VIEW, OFFERS_MANAGE], 400),
+            (ACCEPT, withheld(), manage(), 403),
+            (ACCEPT, withheld(), vec![LISTINGS_VIEW, OFFERS_MANAGE], 400),
         ] {
             let rule = changing(path);
             let call = call(rule, "", permissions);
@@ -1152,7 +1204,8 @@ mod tests {
             .unwrap()
     }
 
-    /// An account makes so many offers a day from wherever it is, and an address so many an hour for whomever.
+    /// An account makes and accepts so many offers a day from wherever it is, and an address so many an hour for
+    /// whomever.
     #[tokio::test]
     async fn offers_are_counted_by_account_and_by_address() {
         let few = [
@@ -1161,12 +1214,24 @@ mod tests {
                 "3",
             ),
             ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX", "2"),
+            (
+                "CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_ACCOUNT_MAX",
+                "2",
+            ),
+            ("CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_ACCEPT_IP_MAX", "4"),
         ];
-        for (settings, by_account, by_address) in [(&[][..], 50, 20), (&few, 3, 2)] {
+        let making = [offer_changes::BY_ACCOUNT, offer_changes::BY_ADDRESS];
+        let accepting = [offer_acceptance::BY_ACCOUNT, offer_acceptance::BY_ADDRESS];
+        for (path, surfaces, settings, by_account, by_address) in [
+            (SUBMITTED, making, &[][..], 50, 20),
+            (SUBMITTED, making, &few, 3, 2),
+            (ACCEPT, accepting, &[], 100, 60),
+            (ACCEPT, accepting, &few, 2, 4),
+        ] {
             let answers = (CONTEXT.answers)(&hosted(settings));
             let surface = async |account: &str, address: &str| {
-                let rule = changing(SUBMITTED);
-                let mut call = call(rule, "", vec![OFFERS_MANAGE]);
+                let rule = changing(path);
+                let mut call = call(rule, "", vec![LISTINGS_VIEW, OFFERS_MANAGE]);
                 call.headers
                     .insert("x-forwarded-for", address.parse().unwrap());
                 call.caller.as_mut().unwrap().account_id = account.into();
@@ -1178,14 +1243,14 @@ mod tests {
                 assert_eq!(surface("acc_1", &address).await, serde_json::Value::Null);
             }
             let refused = surface("acc_1", "192.0.2.200").await;
-            assert_eq!(refused, offer_changes::BY_ACCOUNT);
+            assert_eq!(refused, surfaces[0]);
             for n in 0..by_address {
                 let account = format!("acc_of_{n}");
                 let told = surface(&account, "192.0.2.201").await;
                 assert_eq!(told, serde_json::Value::Null);
             }
             let refused = surface("acc_2", "192.0.2.201").await;
-            assert_eq!(refused, offer_changes::BY_ADDRESS);
+            assert_eq!(refused, surfaces[1]);
             assert_eq!(
                 surface("acc_2", "192.0.2.202").await,
                 serde_json::Value::Null

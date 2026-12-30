@@ -153,7 +153,7 @@ pub async fn earlier(db: &Pool, maker: &Maker, attempt: &Attempt) -> Result<Opti
 }
 
 /// `String(value)`, where a value was sent at all.
-fn hash(body: &Value) -> Result<Option<String>, Stop> {
+pub fn hash(body: &Value) -> Result<Option<String>, Stop> {
     let hash = body.get("requestHash").map(coerce::string);
     hash.map(|hash| hash.ok_or(Stop::Refused(UNREADABLE)))
         .transpose()
@@ -671,7 +671,7 @@ fn repriced(
 }
 
 /// `assertBuyerOfferPolicyAdmission`, of the offer at a price.
-fn admit(
+pub fn admit(
     policy: &Policy,
     standing: &Standing,
     price: &str,

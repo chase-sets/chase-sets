@@ -117,7 +117,7 @@ fn is_accepted(data: &Row) -> bool {
 }
 
 /// `offerEvidenceSnapshotSchema`
-fn is_evidence(snapshot: &Value) -> bool {
+pub fn is_evidence(snapshot: &Value) -> bool {
     let named = [
         "schemaVersion",
         "policyHash",
@@ -192,7 +192,7 @@ fn is_asset(asset: &Value) -> bool {
 }
 
 /// The longest text of the evidence.
-const LONG: usize = 4_096;
+pub const LONG: usize = 4_096;
 
 /// An object of these members and no other.
 fn closed<'a>(value: &'a Value, named: &[&str]) -> Option<&'a Row> {
@@ -202,7 +202,7 @@ fn closed<'a>(value: &'a Value, named: &[&str]) -> Option<&'a Row> {
 }
 
 /// `z.string().min(1).max(most)`
-fn is_text(value: Option<&Value>, most: usize) -> bool {
+pub fn is_text(value: Option<&Value>, most: usize) -> bool {
     let text = value.and_then(Value::as_str);
     text.is_some_and(|text| (1..=most).contains(&js::zod_length(text)))
 }

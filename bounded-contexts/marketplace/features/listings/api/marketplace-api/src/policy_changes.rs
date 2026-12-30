@@ -34,7 +34,10 @@ use chase_sets_projection_runner::{
 };
 use http::StatusCode;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    slice,
+};
 
 /// `loadBuyerOfferMarketPrices`
 const PRICES: &str = "SELECT estimate.catalog_catalog_item_id AS catalog_item_id, estimate.product_id, \
@@ -470,6 +473,22 @@ async fn outcomes(
         },
     );
     outcomes.collect()
+}
+
+/// The amount an offer of an active policy would ask for now, or none while it is held.
+pub async fn target(
+    market: &Pool,
+    policy: &Policy,
+    offer: &Standing,
+) -> Result<Option<String>, Stop> {
+    let mut terms = policy.authority.clone();
+    // The policy may name other offers too, each at its own maximum.
+    if let Some(offers) = terms["offers"].as_array_mut() {
+        offers.retain(|named| named["offerId"] == *offer.offer.id);
+    }
+    let outcomes = outcomes(market, policy, &terms, slice::from_ref(offer)).await?;
+    let amount = &outcomes[0]["result"]["unitItemAmount"];
+    Ok(amount.as_str().map(str::to_owned))
 }
 
 fn price(row: &crate::Row) -> Result<Price, Failed> {

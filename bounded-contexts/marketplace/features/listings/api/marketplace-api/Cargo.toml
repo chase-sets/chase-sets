@@ -23,6 +23,7 @@ chase-sets-marketplace-review-support-runner = { path = "../../../reviews/integr
 chase-sets-marketplace-review-sweeps-runner = { path = "../../../reviews/api/review-sweeps-runner" }
 chase-sets-marketplace-seller-availability-sweeps-runner = { path = "../seller-availability-sweeps-runner" }
 chase-sets-marketplace-seller-metrics-runner = { path = "../../../seller-metrics/integrations/source/seller-metrics-runner" }
+chase-sets-ordering-offer-order-admission = { path = "../../../../../ordering/features/orders/api/native-offer-order-admission" }
 chase-sets-owner-writes = { path = "../../../../../../infrastructure/event-core-postgres/native-owner-writes" }
 chase-sets-platform-runtime = { path = "../../../../../../infrastructure/platform-runtime/native" }
 chase-sets-policy-documents = { path = "../../../../../../infrastructure/platform-policy/native-policy-documents" }
