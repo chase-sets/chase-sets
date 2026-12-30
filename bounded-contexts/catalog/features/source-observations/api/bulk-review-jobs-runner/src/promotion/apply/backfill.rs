@@ -11,6 +11,7 @@ use super::{
         item::{self, DISPLAY_RESOLVED, FIELD_SET, Item, Written},
         list,
         mapping::Mapping,
+        operator,
         pictures::{self, Made, Order},
         plan::{self, Mode, card_back, localized},
         profile::{Pinned, known, same},
@@ -576,8 +577,9 @@ fn has(history: &[Entry], kind: &str) -> bool {
 fn lacks_picture(item: &Item, history: &[Entry]) -> bool {
     item.is_open()
         && list(&item.told, "productAssetSets").is_empty()
-        // An operator can give the Item a picture by its address alone.
+        // An operator can give the Item a picture by its address alone, or take it away.
         && list(&item.told, "imageUrls").is_empty()
+        && !operator::removed(history)
         && !has(history, item::ASSETS_SET)
 }
 

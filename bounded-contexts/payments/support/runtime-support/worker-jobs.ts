@@ -94,6 +94,15 @@ export function createPaymentsWalletFundingReconciliationRunners({
         input.paymentReconciliationIntervalMs,
         controlPlane,
         async () => {
+          // First, so that a scan that fails does not keep a dispute unknown.
+          const disputes = await payments.recordMissedDisputeReports(SYSTEM_CONTEXT);
+          if (disputes.asked) {
+            const level = disputes.attention.length > 0 ? "warn" : "info";
+            logger[level]("Dispute reports that never arrived were looked up.", {
+              type: "payments.missed-dispute-reports",
+              result: disputes,
+            });
+          }
           const result = await payments.payments.scanPaymentsNeedingReconciliation(
             {
               limit: 100,

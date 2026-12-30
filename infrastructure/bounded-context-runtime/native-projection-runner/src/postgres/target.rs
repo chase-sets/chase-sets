@@ -26,6 +26,18 @@ enum State {
     Open,
     Uncertain,
 }
+/// A fact that leaves work to the next, or takes it over, has no cascade of its own: the
+/// page's other facts would commit or roll back with its cursor. Refused as a transient
+/// error, so that each runs alone.
+fn plain(
+    done: (SubscriptionHandlerProgress, bool),
+) -> Result<(SubscriptionHandlerProgress, bool), Error> {
+    match done {
+        (SubscriptionHandlerProgress::Complete { .. }, false) => Ok(done),
+        _ => Err(Error::State),
+    }
+}
+
 pub(crate) struct Target<'a> {
     session: Session,
     member: Member<'a>,
@@ -585,6 +597,8 @@ impl<'a> Target<'a> {
             self.deferred.ask(row);
         }
         let result = applied.and_then(|()| handler.finish());
+        let run = self.may_leave || !self.left.is_empty();
+        let result = result.and_then(|done| if run { plain(done) } else { Ok(done) });
         if std::mem::take(&mut self.may_leave) {
             self.left.push(row.clone());
         } else {
@@ -912,5 +926,21 @@ impl SubscriptionPageTarget<Fact> for Target<'_> {
             .await?
             .map(|row| row.try_get(0).map_err(|_| Error::Database))
             .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fact_with_a_cascade_shares_no_work_with_its_neighbours() {
+        let complete = || SubscriptionHandlerProgress::Complete {
+            output_global_positions: None,
+        };
+        let cut = SubscriptionHandlerProgress::CascadeIncomplete { refreshed: 0 };
+        assert!(plain((complete(), false)).is_ok());
+        assert!(matches!(plain((complete(), true)), Err(Error::State)));
+        assert!(matches!(plain((cut, true)), Err(Error::State)));
     }
 }

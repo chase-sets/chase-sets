@@ -334,8 +334,8 @@ it.each([
   ],
   [
     "local replacement for a mounted owner factory",
-    "createMountedOrderingApiBindings(\n    runtime.services.ordering,",
-    "createLocalOrderingApiBindings(\n    runtime.services.ordering,",
+    "createMountedOrderingApiBindings(runtime.services.ordering)",
+    "createLocalOrderingApiBindings(runtime.services.ordering)",
     "UCP product service selection and Checkout cross-context reads: missing value use from @chase-sets/ordering/server:createMountedOrderingApiBindings",
   ],
   [

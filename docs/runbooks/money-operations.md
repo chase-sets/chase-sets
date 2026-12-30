@@ -808,8 +808,48 @@ response body, structured logs, and
 - `handler-failure`: enrichment, projection readiness, wallet, or command
   processing failed after parsing. The endpoint returns 400 so Stripe retries;
   the log includes the provider event id and event kind when available.
+  One case is acknowledged with 200 instead: `outcome=ignored` with
+  `cause_code=payment_webhook_reference_mismatch` means a refund, dispute, fraud
+  review or fraud warning named a payment of ours but a payment intent that is
+  not that payment's. Nothing was recorded. Compare the event with the payment
+  in Stripe by its provider event id.
 - `inbox-conflict`: the provider event was already recorded or won an insert
   race. The endpoint acknowledges it with 200 and no effect is replayed.
+
+A dispute whose webhook never arrives is still recorded. Once an hour the
+`payments.reconciliation` job lists Stripe's own dispute reports of the last 30
+days, which is as long as Stripe keeps them, for all payments at once. It
+leaves out reports of the last 15 minutes and those already recorded, and
+handles the rest as the webhook would, under the same provider event id. If the
+webhook still arrives, it is an `inbox-conflict`. One lookup handles at most 20
+reports and reads at most 500; the next ones handle the rest. Early fraud
+warnings and fraud reviews are not looked up.
+
+Each lookup writes a `payments_reconciliation_runs` row of kind
+`processor-dispute-reports`. `checked_count` says how many reports had been
+missed, and `summary` lists the provider event ids that were `recorded` and
+the `attention` items, the ids `waiting` because no payment of ours is known for
+them yet, and those `left_out` for good. A recorded id means that a webhook did not arrive or came
+late: if it happens more than once, check the deliveries and the enabled events
+of the payment webhook destination in Stripe. The worker logs the same result
+with `type=payments.missed-dispute-reports`, as a warning when there is
+something to look at:
+
+- `dispute-reports-not-listed`: Stripe did not answer, or its answer could not
+  be read. No row is written and the next pass asks again. If it stays, check
+  that the Stripe key may read events.
+- `dispute-report-list-incomplete`: there were more than 500 reports. The oldest
+  were not read. Compare the disputes in Stripe with the recorded ones.
+- `dispute-of-another-payment`: the report names a payment intent that is not our
+  payment's. Compare it with the payment in Stripe by its provider event id. It
+  is listed once and not looked at again.
+- `dispute-of-no-payment`: the report is a day old and no payment of ours belongs
+  to its payment intent. Look the dispute up in Stripe by its provider event id
+  and find out who charged the card. It is listed once and not looked at again.
+  If its webhook is sent again, it is still handled.
+- `dispute-report-not-recorded:<cause>`: handling failed. It is tried again every
+  hour for as long as Stripe lists the report. If it stays, look the dispute up
+  in Stripe by its provider event id and escalate to the Payments owner.
 
 Open Grafana's **Platform API Overview** panel, then filter the **Stripe Webhook
 Alerts** rules by `endpoint`. A signature-failure alert usually means a
@@ -858,7 +898,9 @@ Look at the last column before anything else. **Where a run settles the payout, 
 | A payout has not been sent after repeated attempts. | An hour after its request the transfer or bank payout is still not made. Runs keep trying. | The stored run's error for the payout. If Stripe answers with a saved error, wait for the key to expire. If the earlier attempt cannot be looked up, check the connected account still exists. | A run sends it. Never correct the wallet. |
 | A payout has no provider account to be sent to. / A payout has no provider account to be checked on. | The seller's payout setup names no Stripe account, and none is on record for the payout. Nothing more is sent or returned until there is an account. For "checked on", a transfer and a bank payout already exist. | Why the account is gone from payout setup. Have the seller finish payout setup again. | A run sends or checks it once there is an account. Never correct the wallet. |
 | The provider has no payout by this reference / The provider refused to report on this payout | Stripe answers 404, or 401/403, for the bank payout on the account it was sent from (or on the seller's account when none is on record). Runs keep asking. | Whether the connected account was disconnected or deleted, and the payout's state in Stripe on that account. Restore access if it was lost. If Stripe can never answer again, hand the payout to engineering. | A run, once Stripe answers: a payout reported failed is returned and credited. Never correct the wallet. |
-| A payout's transfer and provider payout name different provider accounts. | See Payouts Naming Two Accounts below. | Both accounts in Stripe. | A person, for an open payout only. Follow the steps below. |
+| A payout's transfer and provider payout name different provider accounts. | See Payouts Naming Two Accounts below. Nothing more is created. A run still reads a bank payout on record: a matching paid one completes the payout, a failed one credits nothing. | Both accounts in Stripe. | A person, for an open payout only. Follow the steps below. |
+| Stripe's payout does not match this one. | Stripe reports the bank payout on record paid or failed, but its reference, amount, currency or `payout_id` metadata is not this payout's, or Stripe did not say the amount or currency. Nothing is settled, returned or credited, and runs keep asking. The reason is the same when Stripe sent the report itself (`payout.paid`, `payout.failed`), also when a failed bank payout is another one than the payout has on record. | The bank payout in Stripe against the payout's net amount, and which payout its metadata names. Establish which bank payout is this payout's, and whether the seller was paid. | A person, with engineering: the reference on record has to be put right. Never correct the wallet before that, because a run settles the payout once the records agree. |
+| This payout is not what was asked of Stripe before. | The recorded request for the payout's transfer or bank payout has another payout, account, amount or currency than the payout. Nothing more is sent, returned or credited. A run still reads a bank payout on record: a matching paid one completes the payout, a failed one credits nothing. | The `platform-transfer-create` and `connected-account-payout-create` rows of the payout against its page, the transfer group `payout:<payout id>` and payouts with metadata `payout_id` in Stripe. | A person, with engineering: the record has to be put right first. Never correct the wallet before that. |
 | An earlier transfer attempt could not be confirmed. / An earlier payout attempt could not be confirmed. The rest of the reason says "is incomplete". | Stripe returned only part of the list. Nothing is sent or credited on that answer, and runs ask again. | The transfer group `payout:<payout id>`, and payouts with metadata `payout_id` on the account. If the reason stays after several runs, hand it to engineering. | A run, as soon as an answer is complete: it sends an open payout and credits a failed one. Never correct the wallet. |
 | The same two reasons, containing "more than one", "does not match" or "was returned". | Stripe holds something for this payout that a run must not guess about. Nothing is sent or credited while Stripe answers this. | The same places. Establish where the money is, and whether the seller was paid. | A person. Correct the wallet only when every transfer for the payout is confirmed returned in full and no bank payout was made. |
 | A payout that must not be sent has a transfer on record. | A payout that failed, or whose amount the wallet never took, has a transfer or a bank payout attempt on record that its failure does not explain. The wallet is not credited. | Whether the transfer and a bank payout exist in Stripe. If the bank payout was paid, the seller has the money. If one exists and is not paid yet, change nothing and hand it to engineering: it can still be paid, or fail and be credited by a run. If one failed and no transfer is on record, hand it to engineering too. | A person, only when Stripe has no bank payout. The transfer must be returned in full first. Do not credit a payout the wallet was never debited for. |
@@ -905,14 +947,14 @@ WHERE t.operation_kind = 'platform-transfer-create'
 GROUP BY p.status;
 ```
 
-Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provider_object_reference AS transfer, t.request_json->>'providerReference' AS transfer_account, o.provider_object_reference AS bank_payout, o.request_json->>'providerReference' AS payout_account` and drop `GROUP BY` to list them. Leave the ones whose status is `failed` to the runs: a run can still return the transfer and credit the wallet, so a correction would credit it twice. For each one whose status is `requested` or `in-transit`:
+Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provider_object_reference AS transfer, t.request_json->>'providerReference' AS transfer_account, o.provider_object_reference AS bank_payout, o.request_json->>'providerReference' AS payout_account` and drop `GROUP BY` to list them. Leave the ones whose status is `failed` and that have no bank payout reference to the runs: a run can still return the transfer and credit the wallet, so a correction would credit it twice. With a bank payout reference, a run returns and credits nothing: hand those to engineering, and do not correct the wallet first. For each one whose status is `requested` or `in-transit`:
 
 1. In Stripe, open the transfer and confirm which account received it and whether it was reversed.
 2. On both accounts, look for a payout with metadata `payout_id` equal to the payout.
-3. If a bank payout exists and is paid, the seller has the money: hand the payout to engineering to record it. Do not credit the wallet.
-4. If a bank payout exists and is not paid yet, change nothing and hand the payout to engineering: it can still be paid or fail.
+3. If a bank payout exists and is paid, the seller has the money. A run completes the payout when that bank payout is the one on record; otherwise hand the payout to engineering to record it. Do not credit the wallet.
+4. If a bank payout exists and is not paid yet, change nothing and hand the payout to engineering: it can still be paid or fail, and a failed one is not credited by a run.
 5. If no bank payout exists on either account, the money is in the first account's Stripe balance and the wallet is still debited. Finance decides between paying it out from that account in Stripe and reversing the transfer; only after a reversal is confirmed may the wallet be corrected.
-6. Record what was done where the team tracks payout reviews. Nothing in the app moves these open payouts by itself.
+6. Record what was done where the team tracks payout reviews. Nothing in the app sends, returns or credits these open payouts by itself.
 
 ## Duplicate Webhook
 

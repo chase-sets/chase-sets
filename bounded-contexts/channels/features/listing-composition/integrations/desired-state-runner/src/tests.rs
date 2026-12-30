@@ -9,6 +9,10 @@ const CONTRACT: &str = include_str!("../../../../../tests/worker-graph.contract.
 const MANIFEST: &str = include_str!("../../../../../context.json");
 const REACTIONS: &str = include_str!("../../reactions.ts");
 const RUNTIME: &str = include_str!("../../../api/runtime.ts");
+const GATE: &str = include_str!("../../facts-gate.ts");
+const DEPENDENCY: &str = include_str!(
+    "../../../../../../../infrastructure/bounded-context-runtime/projection-dependency.ts"
+);
 const WANTED: &str = include_str!("../../../../reconciliation/read-model/source.ts");
 
 fn fact(kind: &str, payload: Value) -> Fact {
@@ -130,6 +134,46 @@ fn the_context_declares_a_group_that_replays_and_owns_nothing() {
             "resetStrategy": "replay-only",
         })]
     );
+}
+
+/// What `afterPublicationFacts` wraps: the types the source's facts group is
+/// subscribed to, without what this group appends itself.
+#[test]
+fn a_change_waits_for_the_group_that_writes_it_down() {
+    let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
+    let mut waits = 0;
+    for (replay, facts) in [
+        (MARKETPLACE, MARKETPLACE_FACTS_KEY),
+        (CATALOG, CATALOG_FACTS_KEY),
+        (INVENTORY, INVENTORY_FACTS_KEY),
+        (CHANNELS, CHANNELS_FACTS_KEY),
+    ] {
+        let source = replay.source;
+        let projection = facts.split_once(':').unwrap().0;
+        assert!(GATE.contains(&format!("  {source}: \"{projection}\",\n")));
+        let found: Vec<&Value> = manifest["eventSubscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| {
+                s["projectionName"] == json!(projection) && s["sourceContextName"] == json!(source)
+            })
+            .collect();
+        let [subscription] = found.as_slice() else {
+            panic!("one {source} facts subscription");
+        };
+        let version = &subscription["subscriptionVersion"];
+        assert_eq!(facts, format!("{projection}:{source}:v{version}"));
+        let written = subscription["eventTypes"].as_array().unwrap();
+        for kind in replay.event_types {
+            let own = kind.starts_with("channels.channel-listing.")
+                || kind.starts_with("channels.channel-listing-reconciliation.");
+            let expected = (written.contains(&json!(kind)) && !own).then_some(facts);
+            assert_eq!(written_by(kind), expected, "{kind}");
+            waits += usize::from(expected.is_some());
+        }
+    }
+    assert_eq!(waits, 33);
 }
 
 #[test]
@@ -1371,6 +1415,7 @@ fn the_statements_are_the_incumbents() {
             ],
         ),
         (RUNTIME, &[RESERVE, RESERVED]),
+        (DEPENDENCY, &[STOPPED]),
         (
             include_str!("../../../../ebay-connection/read-model/listing-matches.ts"),
             &[SCOPE],
@@ -1413,7 +1458,17 @@ fn the_decisions_are_the_incumbents() {
         (
             "reactions.ts",
             REACTIONS,
-            "047c3c7f6e97af7dc8b1bfcabcc470ec170143f6cff5c6174a9484ddd80c1660",
+            "6aa3621e0c2d617ad353dcf4e0374552685c2b06fa36476f5704812758321119",
+        ),
+        (
+            "facts-gate.ts",
+            GATE,
+            "5b647a7efd3c5c0b74c515fbb3c31916b02f4756b00d407011cffba88b2f9cbe",
+        ),
+        (
+            "projection-dependency.ts",
+            DEPENDENCY,
+            "ddd25ac19a7b8780dd7b6193f8bc8e08eaac33519dcf0556dc7d4d106bf7fd61",
         ),
         (
             "listing-publication-application.ts",
@@ -1436,7 +1491,16 @@ fn the_decisions_are_the_incumbents() {
                 "    drainChannelListingDesiredStateReconciliation: async (input, context) => {\n",
                 "    resolveChannelPublishableQuantity: async (input) =>\n",
             ),
-            "497c7ce25fa9bfc551d120ade4f045d7d6f54ec639e24e900b23e19f3d71a6ec",
+            "764b131be34dfdeea6c5780bb9cb36bf24ffe5bdd098819f8480755c40464f0b",
+        ),
+        (
+            "a write another change got ahead of",
+            between(
+                RUNTIME,
+                "export function requireChannelListingWrite(",
+                "function assertClosed(",
+            ),
+            "a2d87ec2b3f07643bc458567749b1d6decbaa8801c2311438374f2dc4e990366",
         ),
         (
             "an existing listing",

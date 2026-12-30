@@ -4163,6 +4163,7 @@ describeDb("Channel Reconciliation guarded production path", () => {
       expect.objectContaining({
         accountId: "account-1",
         inventoryItemId: "item-repairable",
+        listingId: "listing-repairable",
         storageLocationId: "location-1",
         requestedQuantity: 1,
         connectionAuditReference: "connection-1",

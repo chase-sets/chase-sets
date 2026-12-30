@@ -1,12 +1,13 @@
 //! One message accepted in one transaction of Marketplace's database.
 use crate::{
-    Authority, Message, Refused,
-    draft::{self, Described, Found},
+    Authority, Message, Refused, address,
+    draft::{self, Described, Found, ShipsFrom},
     receipt::{self, Source, Stored},
+    supply::{Recorded, Row as Supply, options},
 };
 use chase_sets_marketplace_inventory_supply_runner::{
     Statement, listing,
-    postgres::{CREATED, Offered, Required, column, read, required, run},
+    postgres::{CREATED, Catalog, Offered, Required, column, read, required, run},
     truthy,
 };
 use chase_sets_marketplace_listing_stock_runner::{
@@ -63,6 +64,7 @@ const DRAFT: &str =
     "SELECT event_type, tenant_id, for_account_id, performed_by_user_id, stream_version, payload
      FROM event_store_events WHERE stream_id = $1 ORDER BY stream_version LIMIT 2";
 
+/// A location Inventory's facts have reached keeps its values, because the message can be older.
 pub(crate) const LOCATION: &str = "INSERT INTO marketplace_supply_locations (
          storage_location_id,
          account_id,
@@ -70,14 +72,16 @@ pub(crate) const LOCATION: &str = "INSERT INTO marketplace_supply_locations (
          ship_from_code,
          ship_from_address,
          is_archived,
+         last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, false, now())
+       ) VALUES ($1, $2, $3, $4, $5, false, 0, now())
        ON CONFLICT (storage_location_id) DO UPDATE SET
-         name = EXCLUDED.name,
-         ship_from_code = EXCLUDED.ship_from_code,
-         ship_from_address = EXCLUDED.ship_from_address,
-         is_archived = false,
-         updated_at = EXCLUDED.updated_at
+         name = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.name ELSE EXCLUDED.name END,
+         ship_from_code = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_code ELSE EXCLUDED.ship_from_code END,
+         ship_from_address = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.ship_from_address ELSE EXCLUDED.ship_from_address END,
+         is_archived = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.is_archived ELSE false END,
+         last_stream_version = COALESCE(marketplace_supply_locations.last_stream_version, 0),
+         updated_at = CASE WHEN marketplace_supply_locations.last_stream_version > 0 THEN marketplace_supply_locations.updated_at ELSE EXCLUDED.updated_at END
        WHERE marketplace_supply_locations.account_id = EXCLUDED.account_id
        RETURNING storage_location_id";
 pub(crate) const ITEM: &str = "INSERT INTO marketplace_supply_items (
@@ -93,7 +97,7 @@ pub(crate) const ITEM: &str = "INSERT INTO marketplace_supply_items (
          acquisition_cost_currency_code,
          last_stream_version,
          updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 0, now())
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
        ON CONFLICT (item_id) DO UPDATE SET
          catalog_catalog_item_id = EXCLUDED.catalog_catalog_item_id,
          product_id = EXCLUDED.product_id,
@@ -103,11 +107,24 @@ pub(crate) const ITEM: &str = "INSERT INTO marketplace_supply_items (
          total_quantity = EXCLUDED.total_quantity,
          acquisition_cost_amount = EXCLUDED.acquisition_cost_amount,
          acquisition_cost_currency_code = EXCLUDED.acquisition_cost_currency_code,
+         last_stream_version = EXCLUDED.last_stream_version,
          updated_at = EXCLUDED.updated_at
        WHERE marketplace_supply_items.account_id = EXCLUDED.account_id
+         AND marketplace_supply_items.last_stream_version < EXCLUDED.last_stream_version
        RETURNING item_id";
-/// The part of `getInventoryItemSupply` the message does not say itself. The
-/// last two columns are `supplyProductColumnsSql`.
+pub(crate) const OWNED: &str =
+    "SELECT item_id FROM marketplace_supply_items WHERE item_id = $1 AND account_id = $2";
+/// What `getInventoryItemSupply` has of the item itself.
+pub(crate) const SUPPLIED: &str =
+    "SELECT item.catalog_catalog_item_id, item.product_id, item.selected_options, item.graded_card,
+       location.name, location.ship_from_code, location.ship_from_address
+     FROM marketplace_supply_items AS item
+     INNER JOIN marketplace_supply_locations AS location
+       ON location.storage_location_id = item.storage_location_id
+     WHERE item.item_id = $1
+       AND item.account_id = $2";
+/// What `getInventoryItemSupply` has of the item's Catalog Item. The last two
+/// columns are `supplyProductColumnsSql`.
 pub(crate) const DESCRIBED: &str = "SELECT
        catalog_item.language_code AS item_language_code,
        catalog_item.title AS item_title,
@@ -175,8 +192,8 @@ impl From<Error> for Fault {
 /// `accept`: the receipt of the message `input`, delivered for `authority`, which
 /// is the one it was given before if it was accepted already.
 ///
-/// `recorded` is the card Inventory recorded for the item, null for one without,
-/// and `None` for an item Inventory does not have for that account.
+/// `recorded` is what Inventory recorded of the item (see `Recorded`), and `None`
+/// for an item Inventory does not have for that account.
 ///
 /// Only a lost lease or an unconfirmed end of a transaction on the job's own
 /// context is an error, and ends the pass. Where Marketplace's own commit is not
@@ -323,8 +340,9 @@ async fn create(
 ) -> Result<String, Fault> {
     let snapshot = &message.snapshot;
     let account = &message.authority.account_id;
-    let recorded = recorded.ok_or(Refused::Failed)?;
-    supply(handler, message, recorded).await?;
+    let recorded = Recorded::read(recorded.ok_or(Refused::Failed)?)?;
+    supply(handler, message, &recorded).await?;
+    let row = supplied(handler, message).await?;
     let described = describe(handler, &snapshot.inventory_item_id).await?;
     if !matches!(described.measure, Value::Object(_) | Value::Array(_)) {
         return Err(Refused::Rejected.into());
@@ -346,28 +364,33 @@ async fn create(
     let Parsed::Ms(at) = time::parse(&evaluated) else {
         return Err(Error::State.into());
     };
-    let options: Vec<_> = snapshot
-        .selected_options
-        .iter()
-        .map(|option| (&*option.dimension_id, &*option.option_id))
+    let chosen = row.options.iter();
+    let options: Vec<_> = chosen
+        .map(|(dimension, option)| (&**dimension, &**option))
         .collect();
     let offered = Offered {
         account,
-        catalog_item: &snapshot.catalog_item_id,
-        product: &snapshot.product_id,
+        catalog_item: &row.catalog_item,
+        product: &row.product,
         options: Some(&options),
-        graded: matches!(recorded, Value::Object(_) | Value::Array(_)),
+        graded: matches!(row.card, Value::Object(_) | Value::Array(_)),
         price,
     };
     let Required {
         snapshot: asked, ..
-    } = required(handler, &offered, &evaluated, at).await?;
+    } = required(handler, &offered, &evaluated, at, Catalog::Known).await?;
     let asked = asked.ok_or(Refused::Failed)?;
 
     let (version, unregistered) = registry(handler, message, capacity).await?;
-    let graded = draft::imported(recorded, snapshot, &asked.certificates)?;
-    let faithful = draft::faithful(recorded, &graded);
-    let payload = draft::created(message, &described, graded, &lock, &asked.stored);
+    let graded = draft::imported(&row.card, snapshot, &asked.certificates)?;
+    let faithful = draft::faithful(&recorded.card, &graded) && row.is_of(message);
+    let options = row.selected();
+    let ships = ShipsFrom {
+        address: address::normalize(&row.ships.address).ok_or(Refused::Failed)?,
+        ..row.ships
+    };
+    let (lock, asked) = (&lock, &asked.stored);
+    let payload = draft::created(message, &ships, &described, options, graded, lock, asked);
     let context = Context {
         audit: Audit {
             performed_by_user_id: message.authority.performed_by_user_id.clone(),
@@ -404,16 +427,21 @@ async fn create(
     Ok(fingerprint)
 }
 
-/// `upsertBatchInventorySnapshot`: the item and its location as the message has
-/// them, unless either row is another account's.
-async fn supply(handler: &Handler<'_>, message: &Message, recorded: &Value) -> Result<(), Fault> {
+/// `upsertBatchInventorySnapshot`: the location as the message has it, and the item
+/// as Inventory recorded it, unless either row is another account's. An item's row
+/// that is as new already stays as it is.
+async fn supply(
+    handler: &Handler<'_>,
+    message: &Message,
+    recorded: &Recorded,
+) -> Result<(), Fault> {
     let snapshot = &message.snapshot;
-    let account = Some(message.authority.account_id.clone());
+    let account = &message.authority.account_id;
     let location = Statement {
         sql: LOCATION,
         values: vec![
             Some(snapshot.storage_location_id.clone()),
-            account.clone(),
+            Some(account.clone()),
             Some(snapshot.storage_location_name.clone()),
             Some(snapshot.ship_from_code.clone()),
             Some(js::stringify(&snapshot.ship_from_address)),
@@ -423,24 +451,49 @@ async fn supply(handler: &Handler<'_>, message: &Message, recorded: &Value) -> R
         sql: ITEM,
         values: vec![
             Some(snapshot.inventory_item_id.clone()),
-            account,
-            Some(snapshot.catalog_item_id.clone()),
-            Some(snapshot.product_id.clone()),
+            Some(account.clone()),
+            Some(recorded.catalog_item.clone()),
+            Some(recorded.product.clone()),
+            // An item recorded before selections were kept has none of its own.
             Some(js::stringify(message.options())),
-            truthy(recorded).then(|| js::stringify(recorded)),
-            Some(snapshot.storage_location_id.clone()),
-            Some(snapshot.total_quantity.to_string()),
-            snapshot.acquisition_cost_amount.clone(),
-            // The message is amount-only, so its cost denomination stays unknown.
-            None,
+            truthy(&recorded.card).then(|| js::stringify(&recorded.card)),
+            Some(recorded.location.clone()),
+            Some(recorded.quantity.to_string()),
+            recorded.cost.0.clone(),
+            recorded.cost.1.clone(),
+            Some(recorded.version.to_string()),
         ],
     };
-    for statement in [location, item] {
-        if run(handler, &statement).await?.is_empty() {
-            return Err(Refused::Failed.into());
-        }
+    if run(handler, &location).await?.is_empty() {
+        return Err(Refused::Failed.into());
+    }
+    if !run(handler, &item).await?.is_empty() {
+        return Ok(());
+    }
+    // The account's row is as new already, or the row is another account's.
+    let owned = rows(handler, OWNED, &[&snapshot.inventory_item_id, account]).await?;
+    if owned.is_empty() {
+        return Err(Refused::Failed.into());
     }
     Ok(())
+}
+
+/// The row the draft is made from, whoever wrote it.
+async fn supplied(handler: &Handler<'_>, message: &Message) -> Result<Supply, Fault> {
+    let item = &message.snapshot.inventory_item_id;
+    let found = rows(handler, SUPPLIED, &[item, &message.authority.account_id]).await?;
+    let row = found.first().ok_or(Refused::Failed)?;
+    Ok(Supply {
+        catalog_item: column(row, 0)?,
+        product: column(row, 1)?,
+        options: options(&column(row, 2)?).ok_or(Refused::Failed)?,
+        card: column::<Option<Value>>(row, 3)?.unwrap_or_default(),
+        ships: ShipsFrom {
+            name: column(row, 4)?,
+            code: column(row, 5)?,
+            address: column(row, 6)?,
+        },
+    })
 }
 
 /// What Marketplace's copy of the Catalog says of an item it has.

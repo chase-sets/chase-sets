@@ -76,7 +76,9 @@ export function createStagedImportDispatchPolicyReader(eventStore: EventStore, a
         // and only while the exact claimed desire is still current.
         const members = await db.query<Record<string, unknown>>(
           `SELECT o.operation_id AS "operationId", o.attempt_id AS "attemptId",
-                  o.claim_generation::text AS "claimGeneration", o.payload_digest AS "payloadDigest",
+                  o.claim_generation::text AS "claimGeneration",
+                  CASE WHEN o.sent_claim_generation=o.claim_generation THEN o.sent_payload_digest
+                    ELSE o.payload_digest END AS "payloadDigest",
                   o.source_desired_state_sequence::text AS "desiredStateSequence",
                   o.channel_listing_id AS "channelListingId", o.listing_revision::text AS "listingRevision",
                   l.external_listing_id AS "externalListingId", l.listing_id IS NOT NULL AS "current"

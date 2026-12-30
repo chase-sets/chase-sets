@@ -193,9 +193,22 @@ dependencies = [
  "chase-sets-object-storage",
  "chase-sets-projection-runner",
  "chase-sets-support-cleanup-locator-runner",
+ "chase-sets-support-request-page-runner",
  "serde_json",
  "sha2",
  "tokio",
+ "url",
+]
+
+[[package]]
+name = "chase-sets-support-request-page-runner"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
  "url",
 ]
 

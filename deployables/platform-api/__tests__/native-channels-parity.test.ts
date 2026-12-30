@@ -19,6 +19,7 @@ describeParity(
     "every caller on every route": async () => (await reads()).callers,
     "rows nobody can read": async () => (await changes()).unread,
     "what else asks for the seller": async () => (await changes()).asked,
+    "quantities that may not go up": async () => (await changes()).raises,
     "how a scan stands": async () => (await changes()).scans,
     "reads after a write": async () => (await changes()).readAfterWrite,
     "relayed requests": async () => (await changes()).relayed,

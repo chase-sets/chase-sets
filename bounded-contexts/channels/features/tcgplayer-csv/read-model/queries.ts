@@ -230,8 +230,10 @@ export async function lockConnectorReadbackRunOperations(
     claimed_until: string | Date | null;
     held: boolean;
   }>(
-    `SELECT o.operation_id,o.attempt_id,o.claim_generation,o.source_desired_state_sequence,o.payload_digest,
-            o.channel_listing_id,o.listing_id,o.listing_revision,o.payload,o.claimed_until,
+    `SELECT o.operation_id,o.attempt_id,o.claim_generation,o.source_desired_state_sequence,
+            CASE WHEN o.sent_claim_generation=o.claim_generation THEN o.sent_payload_digest ELSE o.payload_digest END AS payload_digest,
+            CASE WHEN o.sent_claim_generation=o.claim_generation THEN o.sent_payload ELSE o.payload END AS payload,
+            o.channel_listing_id,o.listing_id,o.listing_revision,o.claimed_until,
             (o.connection_id=$2 AND o.claimant_kind='connector' AND o.claim_owner_id=$3 AND o.status='in-flight'
               AND o.claimed_until > $4) AS held,
             l.external_listing_id

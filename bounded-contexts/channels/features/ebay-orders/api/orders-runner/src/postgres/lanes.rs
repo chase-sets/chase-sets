@@ -20,6 +20,9 @@ pub(crate) const CARRY_AFTER: i32 = 150;
 pub(crate) const CARRY_UP_TO: i32 = 120;
 /// How many seconds after eBay refused a change it is sent again.
 pub(crate) const RETRY_REFUSED: f64 = 21_600.0;
+/// How many seconds after its stock ran out a listing eBay keeps up is still tried again in
+/// every pass.
+pub(crate) const STOCK_GONE_MARGIN: f64 = 600.0;
 
 pub(crate) const CARRY: &str = "UPDATE channels_ebay_sale_links link SET sold_from=now()-make_interval(days=>$2),
        sold_base=link.sold_base+coalesce((SELECT sum(line.quantity) FROM channels_ebay_order_lines line
@@ -29,7 +32,7 @@ pub(crate) const CARRY: &str = "UPDATE channels_ebay_sale_links link SET sold_fr
      WHERE link.ended_at IS NULL AND coalesce(link.sold_from,link.sales_from)<now()-make_interval(days=>$1)";
 pub(crate) const STOPPED: &str = r#"SELECT stopped.connection_id AS "connectionId",stopped.channel_listing_id AS "channelListingId",stopped.revision,
        stopped.pending
-     FROM (SELECT lane.*,link.publish_state,EXISTS (SELECT 1 FROM channel_outbound_operations operation WHERE operation.connection_id=lane.connection_id
+     FROM (SELECT lane.*,link.publish_state,link.listing_id,connection.account_id,EXISTS (SELECT 1 FROM channel_outbound_operations operation WHERE operation.connection_id=lane.connection_id
        AND operation.channel_listing_id=lane.channel_listing_id AND operation.status='pending') AS pending
        FROM channel_outbound_lanes lane
        JOIN channels_channel_listing_links link ON link.connection_id=lane.connection_id
@@ -37,8 +40,16 @@ pub(crate) const STOPPED: &str = r#"SELECT stopped.connection_id AS "connectionI
        AND connection.provider_key='ebay' AND connection.environment=$1 AND connection.status='active'
        WHERE lane.blocked_operation_id IS NOT NULL) stopped
      WHERE stopped.pending OR (stopped.publish_state<>'blocked' AND stopped.blocked_reason<>'not-found'
-       AND stopped.blocked_at<now()-CASE WHEN stopped.blocked_reason='outcome-unknown' THEN interval '5 minutes'
-         ELSE make_interval(secs=>$2) END)
+       AND (stopped.blocked_at<now()-CASE WHEN stopped.blocked_reason='outcome-unknown' THEN interval '5 minutes'
+           ELSE make_interval(secs=>$2) END
+         OR (stopped.blocked_reason='validation' AND EXISTS (SELECT 1 FROM channels_listing_publication_facts listing
+           JOIN channels_inventory_item_facts item ON item.item_id=listing.inventory_item_id
+             AND item.account_id=listing.account_id
+           CROSS JOIN LATERAL (SELECT coalesce(sum(hold.quantity),0) AS quantity,max(hold.updated_at) AS changed_at
+             FROM channels_inventory_hold_facts hold WHERE hold.item_id=item.item_id AND hold.status='active') held
+           WHERE listing.listing_id=stopped.listing_id AND listing.account_id=stopped.account_id
+             AND item.total_quantity<=held.quantity
+             AND greatest(item.updated_at,held.changed_at)>stopped.blocked_at-make_interval(secs=>$3)))))
      ORDER BY stopped.blocked_at,stopped.connection_id,stopped.channel_listing_id LIMIT 200"#;
 pub(crate) const CHECKS: &str = r#"SELECT sale.connection_id AS "connectionId",link.channel_listing_id AS "channelListingId",
        sale.external_listing_id AS "externalListingId",sale.variation,sale.check_due_at::text AS "dueAt",
@@ -156,8 +167,9 @@ pub(super) async fn run(pass: &Pass<'_, '_>) {
 
 /// `readStoppedEbayListings`
 async fn stopped(handler: &Handler<'_>, environment: Environment) -> Result<Vec<Stopped>, Stop> {
+    let environment = environment.as_str();
     let rows = handler
-        .rows(STOPPED, &[&environment.as_str(), &RETRY_REFUSED])
+        .rows(STOPPED, &[&environment, &RETRY_REFUSED, &STOCK_GONE_MARGIN])
         .await?;
     let lane = |row| {
         Ok(Stopped {

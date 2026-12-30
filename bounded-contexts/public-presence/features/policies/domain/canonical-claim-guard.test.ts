@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3026-3071",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3032-3077",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1984-2034",
+    ref: "infrastructure/stripe-payments/index.ts:1984-2035",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3764-3817",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3807-3865",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:374-407",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:377-410",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1868-1913",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1874-1919",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -1386,7 +1386,7 @@ describe("canonical claim consistency guard", () => {
     const registry = withPaymentsTermsCanonicalClaims("charge-timing-and-statement-descriptor", [
       {
         claimId: "payment-charge-timing-and-capture",
-        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:504-522"],
+        productTruthRefs: ["bounded-contexts/payments/features/payments/api/runtime.ts:507-525"],
       },
     ]);
 

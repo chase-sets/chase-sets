@@ -91,7 +91,7 @@ pub(crate) const BUCKETS: [&str; 4] = [
 pub(crate) const DESIGNED: [&str; 2] = ["support-cancel-order", "seller-cannot-fulfill"];
 
 /// `localeCompare(right, "en")` of the API's Node release.
-fn compared(left: &str, right: &str) -> Ordering {
+pub(crate) fn compared(left: &str, right: &str) -> Ordering {
     static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
         Collator::try_new(locale!("en").into(), CollatorOptions::default())
             .expect("the collation is compiled in")

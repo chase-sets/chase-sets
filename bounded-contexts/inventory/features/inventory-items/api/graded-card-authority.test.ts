@@ -42,6 +42,17 @@ function created(itemId: string, recorded: Readonly<Record<string, unknown>>) {
   };
 }
 
+/** What `created` records besides the details and the selection. */
+const recordedFacts = {
+  catalogItemId: "cat_1",
+  productId: "cat_1::",
+  storageLocationId: "location",
+  totalQuantity: 2,
+  acquisitionCostAmount: null,
+  acquisitionCostCurrencyCode: null,
+  streamVersion: 1,
+};
+
 /** The authority over an in-memory store; the pool refuses every query, so only the stream can answer. */
 function fixture() {
   const memory = createInMemoryEventStore();
@@ -89,6 +100,7 @@ describe("Inventory Item Graded Card Authority", () => {
     await expect(
       authority.resolveInventoryItemGradedCard({ accountId: "owner", inventoryItemId: "item" }),
     ).resolves.toEqual({
+      ...recordedFacts,
       gradedCard: expected,
       selectedOptions: [],
     });
@@ -100,7 +112,7 @@ describe("Inventory Item Graded Card Authority", () => {
 
     await expect(
       authority.resolveInventoryItemGradedCard({ accountId: "owner", inventoryItemId: "item" }),
-    ).resolves.toEqual({ gradedCard, selectedOptions: selection });
+    ).resolves.toEqual({ ...recordedFacts, gradedCard, selectedOptions: selection });
   });
 
   it("returns only the dimension and Option of each recorded entry", async () => {
@@ -111,7 +123,7 @@ describe("Inventory Item Graded Card Authority", () => {
 
     await expect(
       authority.resolveInventoryItemGradedCard({ accountId: "owner", inventoryItemId: "item" }),
-    ).resolves.toEqual({ gradedCard: null, selectedOptions: selection });
+    ).resolves.toEqual({ ...recordedFacts, gradedCard: null, selectedOptions: selection });
   });
 
   it.each([
@@ -129,21 +141,33 @@ describe("Inventory Item Graded Card Authority", () => {
 
     await expect(
       authority.resolveInventoryItemGradedCard({ accountId: "owner", inventoryItemId: "item" }),
-    ).resolves.toEqual({ gradedCard, selectedOptions: [] });
+    ).resolves.toEqual({ ...recordedFacts, gradedCard, selectedOptions: [] });
   });
 
-  it("keeps answering from the creation event after later events on the stream", async () => {
+  it("returns the total quantity and the version it was read at, with the details recorded at creation", async () => {
     const { append, authority } = fixture();
     await append("inventory.item-item", [
-      created("item", { gradedCard, selectedOptions: selection }),
-      { eventType: "inventory.item.adjusted", payload: { itemId: "item", quantityDelta: -1, reason: "sold" } },
+      created("item", {
+        gradedCard,
+        selectedOptions: selection,
+        totalQuantity: 7,
+        acquisitionCostAmount: "4.50",
+        acquisitionCostCurrencyCode: "USD",
+      }),
+      { eventType: "inventory.item.adjusted", payload: { itemId: "item", quantityDelta: -5, reason: "sold" } },
+      { eventType: "inventory.item.adjusted", payload: { itemId: "item", quantityDelta: 1, reason: "found" } },
     ]);
 
     await expect(
       authority.resolveInventoryItemGradedCard({ accountId: "owner", inventoryItemId: "item" }),
     ).resolves.toEqual({
+      ...recordedFacts,
       gradedCard,
       selectedOptions: selection,
+      totalQuantity: 3,
+      acquisitionCostAmount: "4.50",
+      acquisitionCostCurrencyCode: "USD",
+      streamVersion: 3,
     });
   });
 
@@ -169,7 +193,7 @@ describe("Inventory Item Graded Card Authority", () => {
     }
   });
 
-  it("issues one read limited to one event per answer, queries no projection and appends nothing", async () => {
+  it("reads only the item's own stream, queries no projection and appends nothing", async () => {
     const { allEvents, append, appendToStream, authority, query, readStream } = fixture();
     await append("inventory.item-item", [
       created("item", { gradedCard }),
@@ -178,21 +202,15 @@ describe("Inventory Item Graded Card Authority", () => {
     const stored = allEvents.length;
     appendToStream.mockClear();
 
-    for (const [index, input] of [
+    for (const input of [
       { accountId: "owner", inventoryItemId: "item" },
       { accountId: "foreign", inventoryItemId: "item" },
       { accountId: "owner", inventoryItemId: "missing" },
-    ].entries()) {
+    ]) {
+      readStream.mockClear();
       await authority.resolveInventoryItemGradedCard(input);
-      expect(readStream).toHaveBeenCalledTimes(index + 1);
-      expect(readStream).toHaveBeenLastCalledWith({
-        streamId: `inventory.item-${input.inventoryItemId}`,
-        fromVersion: 1,
-        limit: 1,
-      });
-      await expect(readStream.mock.results[index]!.value).resolves.toHaveLength(
-        input.inventoryItemId === "item" ? 1 : 0,
-      );
+      const streams = readStream.mock.calls.map(([read]) => read.streamId);
+      expect(new Set(streams)).toEqual(new Set([`inventory.item-${input.inventoryItemId}`]));
     }
 
     expect(appendToStream).not.toHaveBeenCalled();

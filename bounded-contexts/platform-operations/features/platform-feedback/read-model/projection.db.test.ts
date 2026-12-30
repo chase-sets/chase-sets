@@ -1,3 +1,4 @@
+import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   composeModuleSchemaSql,
@@ -14,7 +15,9 @@ import {
 import { createPostgresEventStore } from "@chase-sets/event-core-postgres";
 import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { module as platformOperations } from "../../../index";
+import { registerPlatformFeedbackOperatorRoutes, type ExperienceApiEnv } from "../api/http";
 import { createPlatformFeedbackRuntime } from "../api/runtime";
+import { listPlatformFeedbackForExport } from "./queries";
 import { platformFeedbackSchemaSql } from "./schema";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
@@ -38,6 +41,37 @@ const submission = {
 };
 
 describeDb("platform feedback about one thing", () => {
+  it("exports every feedback the filters name, newest first", async () => {
+    await db().query(
+      `INSERT INTO experience_platform_feedback_pages
+         (feedback_id, user_id, account_id, rating, topic, workflow, source_route_path, status, submitted_at, updated_at)
+       SELECT 'pfb_' || lpad(n::text, 4, '0'), 'usr_test', 'acc_test', 4, 'ease-of-use', 'listing-publish', '/',
+              CASE WHEN n = 1 THEN 'archived' ELSE 'new' END, now() + n * interval '1 minute', now()
+       FROM generate_series(1, 501) AS n`,
+    );
+    const app = new Hono<ExperienceApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { userId: "usr_staff", permissions: ["platform-feedback.export"] } as never);
+      await next();
+    });
+    registerPlatformFeedbackOperatorRoutes(app, feedback());
+    const exported = async (query: string) =>
+      (await (await app.request(`/export${query}`)).text())
+        .split("\n")
+        .slice(1)
+        .map((line) => /pfb_\d+/.exec(line)![0]);
+
+    const all = await exported("");
+    expect(all).toHaveLength(501);
+    expect(new Set(all).size).toBe(501);
+    expect([all[0], all.at(-1)]).toEqual(["pfb_0501", "pfb_0001"]);
+    expect(await exported("?status=new")).toHaveLength(500);
+
+    const cut = await listPlatformFeedbackForExport(db(), {}, 500);
+    expect([cut.hasMore, cut.items.length, cut.items.at(-1)!.feedback_id]).toEqual([true, 500, "pfb_0002"]);
+    expect((await listPlatformFeedbackForExport(db(), {}, 501)).hasMore).toBe(false);
+  });
+
   let pools: ReturnType<typeof createMultiContextTestPools<"platform-operations">>;
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(baseUrl!, ["platform-operations"], "platform_feedback_once");

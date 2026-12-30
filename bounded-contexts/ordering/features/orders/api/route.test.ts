@@ -1,12 +1,9 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createEvidenceWindowSourceAdmissionMiddleware,
-  type EvidenceWindowById,
-} from "@chase-sets/platform-runtime/control-plane";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { OrderingApiEnv } from "../../../api";
 import { createAccountPurchaseOrderRoutes, createAccountSaleOrderRoutes } from "./route";
-import type { OrderingOrderServices } from "./runtime";
+import type { OrderingEvidenceWindowSourceAdmissionContext, OrderingOrderServices } from "./runtime";
 
 function buildApp(
   options: Readonly<{
@@ -967,6 +964,41 @@ describe("ordering purchase routes", () => {
     });
   });
 
+  it("says what to do about a cart whose order is too large, without the size of its event", async () => {
+    const services = {
+      ...createServices(),
+      createOrdersFromCheckout: vi.fn(async () => {
+        throw createEventStoreError("payload_too_large", "Event payload is 1048577 bytes.");
+      }),
+    } as unknown as OrderingOrderServices;
+    const app = buildApp({
+      actor: {
+        sessionId: "ses_buyer",
+        tenantId: "tnt_identity",
+        userId: "usr_buyer",
+        accountId: "acc_buyer",
+        membershipId: "mbr_buyer",
+        roleKey: "owner",
+        permissions: ["orders.manage"],
+      },
+      services,
+    });
+
+    const response = await app.request("/account/purchases/checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checkoutSessionId: "chk_1", sourceType: "cart-checkout", lines: [] }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: {
+        code: "cart_too_large",
+        message: "This cart is too large to check out at once. Remove some items, check out, and then buy the rest.",
+      },
+    });
+  });
+
   it("returns sign-in-required when guest confirmation hits account-scoped limits", async () => {
     const services = {
       ...createServices(),
@@ -1024,7 +1056,7 @@ describe("ordering purchase routes", () => {
   });
 });
 
-describe("checkout evidence-window admission through the host middleware (#6755 F3)", () => {
+describe("checkout evidence-window admission stamped by the host (#6755 F3)", () => {
   const windowId = "abcdef0123456789abcdef0123456789";
   const buyer: NonNullable<OrderingApiEnv["Variables"]["actor"]> = {
     sessionId: "ses_1",
@@ -1035,15 +1067,11 @@ describe("checkout evidence-window admission through the host middleware (#6755 
     roleKey: "owner",
     permissions: ["orders.manage"],
   };
-  const openRegistration = (): EvidenceWindowById => ({
-    windowId,
-    openedAt: "2026-09-26T00:00:00.000Z",
-    expiresAt: new Date(Date.now() + 60_000).toISOString(),
-    state: "open",
-    observedMode: "test",
-  });
+  const admitted: OrderingEvidenceWindowSourceAdmissionContext = {
+    source: { windowId, subInvocation: "2a", windowOpenedAt: "2026-09-26T00:00:00.000Z" },
+  };
   // The body carries forged identity and timing; only the actor and the
-  // registration may reach the runtime.
+  // admission may reach the runtime.
   const forgedBody = {
     checkoutSessionId: "chk_http",
     sourceType: "cart-checkout",
@@ -1059,15 +1087,11 @@ describe("checkout evidence-window admission through the host middleware (#6755 
 
   function admittedApp(
     options: Readonly<{
-      mode?: "test" | "live";
+      admission?: OrderingEvidenceWindowSourceAdmissionContext;
       actor?: OrderingApiEnv["Variables"]["actor"];
-      registrationById?: (id: string) => Promise<EvidenceWindowById | null>;
     }>,
   ) {
     const services = createServices();
-    const registrationById = vi.fn(
-      options.registrationById ?? (async (id: string) => (id === windowId ? openRegistration() : null)),
-    );
     const actor = options.actor === undefined ? buyer : options.actor;
     const app = new Hono<OrderingApiEnv>();
     app.use("*", async (c, next) => {
@@ -1081,20 +1105,9 @@ describe("checkout evidence-window admission through the host middleware (#6755 
             }
           : null,
       );
+      if (options.admission) c.set("evidenceWindowSourceAdmission", options.admission);
       await next();
     });
-    if (options.mode) {
-      app.use(
-        "/account/purchases/checkout",
-        createEvidenceWindowSourceAdmissionMiddleware({
-          authority: {
-            effectiveMode: options.mode,
-            gatewayKinds: { paymentProcessor: "stripe", moneyMovement: "stripe" },
-          },
-          registrationById,
-        }),
-      );
-    }
     app.route("/account", createAccountPurchaseOrderRoutes(services));
     const checkout = (headers: Record<string, string> = {}) =>
       app.fetch(
@@ -1104,14 +1117,13 @@ describe("checkout evidence-window admission through the host middleware (#6755 
           body: JSON.stringify(forgedBody),
         }),
       );
-    return { checkout, registrationById, createOrders: vi.mocked(services.createOrdersFromCheckout) };
+    return { checkout, createOrders: vi.mocked(services.createOrdersFromCheckout) };
   }
 
-  it("admits the header pair through the registration and hands the runtime the actor's identity", async () => {
-    const { checkout, registrationById, createOrders } = admittedApp({ mode: "test" });
+  it("takes the admitted source of the header pair and hands the runtime the actor's identity", async () => {
+    const { checkout, createOrders } = admittedApp({ admission: admitted });
     const response = await checkout(pair());
     expect(response.status).toBe(201);
-    expect(registrationById).toHaveBeenCalledExactlyOnceWith(windowId);
     expect(createOrders.mock.calls[0]![0]).toMatchObject({
       buyerAccountId: "acc_buyer",
       checkoutSessionId: "chk_http",
@@ -1133,23 +1145,13 @@ describe("checkout evidence-window admission through the host middleware (#6755 
     expect(input.buyerAccountId).toBe("acc_buyer");
   });
 
-  it("stamps nothing in production mode: the pair is refused and no-header checkout stays ungoverned", async () => {
-    const { checkout, registrationById, createOrders } = admittedApp({ mode: "live" });
-    expect((await checkout(pair())).status).toBe(409);
-    expect(registrationById).not.toHaveBeenCalled();
-    expect(createOrders).not.toHaveBeenCalled();
-    expect((await checkout()).status).toBe(201);
-    expect(createOrders.mock.calls[0]![0]).not.toHaveProperty("evidenceWindowSourceAdmissionConfigured");
-  });
-
-  it.each([
-    ["expired", async () => ({ ...openRegistration(), expiresAt: new Date(Date.now() - 1).toISOString() })],
-    ["closed", async () => ({ ...openRegistration(), state: "closed" as const })],
-    ["unknown", async () => null],
-    ["unreadable", async () => Promise.reject(new Error("registration storage unavailable"))],
-  ])("refuses a %s registration before any runtime call", async (_label, registrationById) => {
-    const { checkout, createOrders } = admittedApp({ mode: "test", registrationById });
-    const response = await checkout(pair());
+  it.each<[string, OrderingEvidenceWindowSourceAdmissionContext, Record<string, string>]>([
+    ["no source", { source: null }, pair()],
+    ["another sub-invocation", admitted, pair("2b")],
+    ["another window", admitted, { ...pair(), "x-evidence-window-id": "0".repeat(32) }],
+  ])("refuses a header pair when the host admitted %s, before any runtime call", async (_label, admission, headers) => {
+    const { checkout, createOrders } = admittedApp({ admission });
+    const response = await checkout(headers);
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({ error: { code: "evidence-window-source-failed" } });
     expect(createOrders).not.toHaveBeenCalled();
@@ -1160,26 +1162,23 @@ describe("checkout evidence-window admission through the host middleware (#6755 
     [{ "x-evidence-window-sub-invocation": "2a" }],
     [pair("2c")],
     [{ "x-evidence-window-id": "ABCDEF", "x-evidence-window-sub-invocation": "2a" }],
-  ])("refuses partial or malformed headers %j with no registration read", async (headers) => {
-    const { checkout, registrationById, createOrders } = admittedApp({ mode: "test" });
+  ])("refuses partial or malformed headers %j", async (headers) => {
+    const { checkout, createOrders } = admittedApp({ admission: admitted });
     const response = await checkout(headers);
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: { code: "evidence-window-source-admission-refused" } });
-    expect(registrationById).not.toHaveBeenCalled();
     expect(createOrders).not.toHaveBeenCalled();
   });
 
   it("admits nothing without an authenticated actor", async () => {
-    const { checkout, registrationById, createOrders } = admittedApp({ mode: "test", actor: null });
+    const { checkout, createOrders } = admittedApp({ admission: admitted, actor: null });
     expect((await checkout(pair())).status).toBe(401);
-    expect(registrationById).not.toHaveBeenCalled();
     expect(createOrders).not.toHaveBeenCalled();
   });
 
   it("carries the configured admission on a same-source no-header retry so the runtime can fence it", async () => {
-    const { checkout, registrationById, createOrders } = admittedApp({ mode: "test" });
+    const { checkout, createOrders } = admittedApp({ admission: { source: null } });
     expect((await checkout()).status).toBe(201);
-    expect(registrationById).not.toHaveBeenCalled();
     const input = createOrders.mock.calls[0]![0];
     expect(input).not.toHaveProperty("evidenceWindowSource");
     expect(input).toMatchObject({ evidenceWindowSourceAdmissionConfigured: true, checkoutSessionId: "chk_http" });

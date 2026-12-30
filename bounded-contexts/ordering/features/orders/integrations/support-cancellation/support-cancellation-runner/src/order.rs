@@ -27,6 +27,8 @@ pub struct Order {
     destination: Option<Value>,
     pub requests: Vec<Map<String, Value>>,
     pub status: Option<&'static str>,
+    /// Since when the order awaits its payment.
+    pub pending: Option<Value>,
 }
 
 /// `===` between two stored values: an array or object equals only itself.
@@ -102,6 +104,7 @@ impl Order {
                         .map(requested)
                         .collect::<Option<_>>()?,
                     status: Some("pending-reservation"),
+                    pending: None,
                 };
             }
             "ordering.order.line-item-amounts-published" => {}
@@ -114,7 +117,10 @@ impl Order {
             "ordering.order.reservation-released" => {
                 self.settle(data, "released", "releasedAt", data.get("releasedAt"));
             }
-            "ordering.order.pending-payment-recorded" => self.status = Some("pending-payment"),
+            "ordering.order.pending-payment-recorded" => {
+                self.status = Some("pending-payment");
+                self.pending = data.get("pendingPaymentAt").cloned();
+            }
             "ordering.order.ready-for-fulfillment-recorded" => {
                 self.status = Some("ready-for-fulfillment");
             }

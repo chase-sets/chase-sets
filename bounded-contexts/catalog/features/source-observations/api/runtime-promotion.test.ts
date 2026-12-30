@@ -1687,6 +1687,79 @@ describe("source observation runtime: promotion and reapply", () => {
     ]);
   });
 
+  describe("a refresh of an Item whose picture address an operator set", () => {
+    const observations = {
+      Pokemon: {},
+      Magic: {
+        providerKey: "scryfall",
+        externalKey: "card:0000579f-7b35-4ed3-b44c-db2a538066fe",
+        sourceUrl: "https://api.scryfall.com/cards/0000579f-7b35-4ed3-b44c-db2a538066fe",
+        sourceProfileKey: "mtg-card-print-reference-data",
+        sourceProfileVersion: "2026.06.19",
+        sourceMappingFingerprint: "fingerprint:scryfall:2026.06.19",
+        normalized: magicCardPrintObservation({ externalCatalogItemReferences: [] }),
+      },
+      "One Piece": {
+        providerKey: "scrydex",
+        externalKey: "sealed:op01-booster-box",
+        sourceProfileKey: "scrydex-one-piece-sealed-product",
+        sourceProfileVersion: "2026.06.22",
+        sourceMappingFingerprint: "fingerprint:scrydex:one-piece-sealed:2026.06.22",
+        normalized: onePieceSealedProductObservation(),
+      },
+      Lorcana: {
+        providerKey: "lorcanajson",
+        externalKey: "card:TFC:41",
+        sourceUrl: "https://lorcanajson.org/files/current/en/sets/setdata.TFC.json",
+        sourceProfileKey: "lorcana-card-reference-data",
+        sourceProfileVersion: "2026.06.23",
+        sourceMappingFingerprint: "fingerprint:lorcanajson:lorcana-card:2026.06.23",
+        normalized: lorcanaCardPrintObservation(),
+      },
+    } as const;
+    const addressSet = (...imageUrls: string[]) => ({
+      eventType: "catalog.catalog-item.image-urls-set",
+      payload: { imageUrls },
+    });
+    const noAssetSet = { eventType: "catalog.catalog-item.product-asset-sets-set", payload: { productAssetSets: [] } };
+
+    async function plannedTypes(
+      game: keyof typeof observations,
+      itemHistory: readonly (ReturnType<typeof addressSet> | typeof noAssetSet)[],
+    ) {
+      const harness = createChangedObservationRefreshHarness({
+        ...observations[game],
+        status: "promoted",
+        promotedCatalogItemId: "cat_existing",
+        itemHistory,
+      });
+      const services = createSourceObservationRuntime(harness.deps, harness.items, harness.referenceData);
+      const result = await services.reapplyObservations({
+        observationIds: ["obs_changed"],
+        context,
+        reapplyProfileMode: "current-active-profile",
+      });
+      expect(result).toMatchObject({ reapplied: 1, failed: 0 });
+      return harness.itemCommands.map(({ command }) => command.type);
+    }
+
+    it.each(["Pokemon", "Magic", "One Piece", "Lorcana"] as const)("keeps that address (%s)", async (game) => {
+      const types = await plannedTypes(game, [addressSet(), noAssetSet, addressSet("https://assets.example/own.webp")]);
+      expect(types).toContain("ReviseCatalogItemMetadata");
+      expect(types).not.toContain("SetCatalogItemImageUrls");
+      expect(types).not.toContain("SetCatalogItemProductAssetSets");
+    });
+
+    it.each(["Pokemon", "Magic", "One Piece", "Lorcana"] as const)(
+      "still writes the picture when only promotions wrote one before (%s)",
+      async (game) => {
+        const types = await plannedTypes(game, [addressSet(), noAssetSet]);
+        expect(types).toContain("SetCatalogItemImageUrls");
+        expect(types).toContain("SetCatalogItemProductAssetSets");
+      },
+    );
+  });
+
   it("reapplies promoted MTGJSON Magic set-reference observations without Catalog Item commands", async () => {
     const harness = createChangedObservationRefreshHarness({
       providerKey: "mtgjson",

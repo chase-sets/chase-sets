@@ -78,6 +78,7 @@ import {
   createIdentityTermsAcceptanceResolver,
   createIdentityWalletFundingEligibilityResolver,
   createIdentityClosedAccountsReader,
+  createIdentityUserAccountsReader,
   createIdentityPolicyConsoleSource,
   readIdentityAccounts,
   readIdentityListingActivationAuthority,
@@ -185,6 +186,7 @@ import {
   lookupWalletAdjustmentBySupportId,
   lookupWalletAdjustmentBySupportReference,
   type ClosedAccountsPort,
+  type OperatorAccountsPort,
 } from "@chase-sets/settlement/server";
 import type { PayoutReviewHoldCrossContextPort } from "@chase-sets/platform-operations/server";
 import {
@@ -211,12 +213,7 @@ import {
   type ReadinessCheck,
 } from "@chase-sets/platform-runtime/health";
 import { createApiHost, resolveApiHostMounts, type ApiHostRuntime } from "@chase-sets/platform-runtime/api";
-import {
-  createEvidenceWindowRegistrationRoutes,
-  type EvidenceWindowRoutesOptions,
-  type EvidenceWindowSourceRecoveryRoutesOptions,
-  type PlatformControlPlane,
-} from "@chase-sets/platform-runtime/control-plane";
+import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import {
   buildMcpHandlersFromModules,
   createMcpOAuthProtectedResourceMetadataRoutes,
@@ -302,8 +299,6 @@ export type BuildPlatformApiOptions = Readonly<{
   adminRegistrationEnabled?: boolean;
   checkoutClosed?: boolean;
   controlPlane?: PlatformControlPlane;
-  evidenceWindowRegistration?: EvidenceWindowRoutesOptions;
-  evidenceWindowSourceRecovery?: Omit<EvidenceWindowSourceRecoveryRoutesOptions, "sources">;
   workSignalStore?: ProjectionWakeStatusWorkSignalStore;
   readConsistencyAuditLogger?: Readonly<{
     info: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
@@ -639,6 +634,12 @@ export function createPlatformApiHost(
             closedAccounts: ClosedAccountsPort;
           }>)
         : {}),
+      // An operator who belongs to the buyer's or seller's account does not end the hold on that sale.
+      ...(settlementPool && identityPool
+        ? ({ operatorAccounts: createIdentityUserAccountsReader(identityPool) } satisfies Readonly<{
+            operatorAccounts: OperatorAccountsPort;
+          }>)
+        : {}),
       // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
       // a Settlement database Payments keeps its own defaults, which refuse every refund and funding.
       ...(settlementPool
@@ -794,10 +795,7 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     discovery?: Pick<DiscoveryServices, "items">;
     payments?: Pick<PaymentsServices, "publicConfig" | "payments">;
   }> = runtime.services;
-  const orderingBindings = createMountedOrderingApiBindings(
-    runtime.services.ordering,
-    options.evidenceWindowSourceRecovery,
-  );
+  const orderingBindings = createMountedOrderingApiBindings(runtime.services.ordering);
   const discoveryUcpHandlers = discoveryServices?.items
     ? createDiscoveryUcpHandlers(discoveryServices.items)
     : undefined;
@@ -859,28 +857,22 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
   app.use("/api/channels/staff/*", createReceiptLookupActorMiddleware(options.receiptLookupActor));
   const connectorChannels = runtime.services.channels;
   if (isChannelsServices(connectorChannels)) app.use("/api/channels/*", connectorAuditMiddleware(connectorChannels.db));
-  app.route(
-    "/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
-  app.route(
-    "/api/health",
-    createHealthRoutes({
-      getProjectionReplay: options.getProjectionReplay,
-      readinessChecks: options.readinessChecks,
-      isDraining: options.isDraining,
-    }),
-  );
-  if (options.evidenceWindowRegistration) {
-    app.route("/internal/evidence-windows", createEvidenceWindowRegistrationRoutes(options.evidenceWindowRegistration));
-  }
-  if (orderingBindings.evidenceWindowRecoveryRoutes) {
-    app.route("/internal/evidence-windows", orderingBindings.evidenceWindowRecoveryRoutes);
-  }
+  // One instance, so both aliases share their readings.
+  const healthRoutes = createHealthRoutes({
+    getProjectionReplay: options.getProjectionReplay,
+    readinessChecks: options.readinessChecks,
+    isDraining: options.isDraining,
+    onCheckFailure: (check, error) =>
+      getObservabilityRuntime().logger.warn("Platform API health check failed.", {
+        type: "health.check.failed",
+        check,
+        // A refused connection can be an AggregateError with an empty message and only a code.
+        error: error instanceof Error ? error.message || error.name : String(error),
+        errorCode: (error as Readonly<{ code?: unknown }> | null)?.code,
+      }),
+  });
+  app.route("/health", healthRoutes);
+  app.route("/api/health", healthRoutes);
   if (marketplacePlatformRoutesEnabled) {
     app.get("/internal/realtime/status", async (c) =>
       c.json(
@@ -1018,11 +1010,6 @@ export function buildPlatformApiApp(runtime: ApiHostRuntime, options: BuildPlatf
     apiMounts.filter((mount) => mount.contextName === "catalog" && mount.requiresAuth).map((mount) => mount.mountPath),
     catalogApiPermissionMiddleware,
   );
-  if (orderingBindings.evidenceWindowSourceAdmission) {
-    for (const mount of apiMounts.filter((entry) => entry.contextName === "ordering")) {
-      app.use(`${mount.mountPath}/account/purchases/checkout`, orderingBindings.evidenceWindowSourceAdmission);
-    }
-  }
 
   attachWriteConsistencyMiddleware(app, apiMounts, runtime.projectionGroups, {
     enabled: options.projectionInlineApplyEnabled ?? false,

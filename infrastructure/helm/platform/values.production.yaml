@@ -337,10 +337,6 @@ components:
       - name: "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
         secret: true
         secretKey: "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
-      - name: "EVIDENCE_WINDOW_ADMISSION_SECRET"
-        secret: true
-        secretKey: "EVIDENCE_WINDOW_ADMISSION_SECRET"
-        optional: true
       - name: "DATABASE_URL_CHANNELS"
         secret: true
         secretKey: "DATABASE_URL_CHANNELS"
@@ -534,8 +530,11 @@ components:
         value: "true"
       - name: "EBAY_LISTING_STOCK_ENABLED"
         value: "true"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
     envOverrides:
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"production\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     command: "cd deployables/platform-api && exec node --enable-source-maps dist/main.js"
     nativeHost:
       enabled: true
@@ -681,10 +680,6 @@ components:
       - name: "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
         secret: true
         secretKey: "EBAY_ACCOUNT_DELETION_VERIFICATION_TOKEN"
-      - name: "EVIDENCE_WINDOW_ADMISSION_SECRET"
-        secret: true
-        secretKey: "EVIDENCE_WINDOW_ADMISSION_SECRET"
-        optional: true
       - name: "DATABASE_URL_CHANNELS"
         secret: true
         secretKey: "DATABASE_URL_CHANNELS"
@@ -976,9 +971,14 @@ components:
       - name: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
         secret: true
         secretKey: "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"
+      - name: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
+        secret: true
+        secretKey: "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"
       - name: "WORKER_NATIVE_JOBS"
         value: "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer"
       - name: "WORKER_NATIVE_IDLE_CHECK"
+        value: "native"
+      - name: "WORKER_NATIVE_SCHEDULER"
         value: "native"
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
@@ -988,4 +988,6 @@ components:
       - name: "EBAY_LISTING_LABELS_ENABLED"
         value: "true"
       - name: "EBAY_LISTING_STOCK_ENABLED"
+        value: "true"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
         value: "true"
