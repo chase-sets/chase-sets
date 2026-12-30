@@ -3,8 +3,8 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_state, offer_match, payments,
-    readiness, routes, sell_list,
+    CONTEXT, attempts, cart, cart_attempt, cart_commands, cart_merge, cart_state, offer_match,
+    payments, readiness, routes, sell_list,
 };
 use chase_sets_api_mounts::Waits;
 use http::Method;
@@ -27,6 +27,7 @@ const OWNER_READS: &str =
     include_str!("../../../../sell-list/read-model/seller-checkout-owner-reads.ts");
 const CART_ROUTES: &str = include_str!("../../../../cart/api/route.ts");
 const CART_RUNTIME: &str = include_str!("../../../../cart/api/runtime.ts");
+const CART_MERGE: &str = include_str!("../../../../cart/api/cart-merge.ts");
 const CART_CONTRACTS: &str = include_str!("../../../../cart/api/contracts.ts");
 const CART_DOMAIN: &str = include_str!("../../../../cart/domain/domain.ts");
 const CART_QUERIES: &str = include_str!("../../../../cart/read-model/queries.ts");
@@ -529,6 +530,36 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0xb835_1f2a_463d_2fa2,
         ),
+        (
+            CART_ROUTES,
+            "app.post(\"/cart/merge-to-account\"",
+            "\n  });\n",
+            0x452b_0d76_73c9_6796,
+        ),
+        (
+            CART_RUNTIME,
+            "mergeCartIntoAccount: (params, context) =>",
+            "\n      ),\n",
+            0xe5fd_a311_4154_1f20,
+        ),
+        (
+            CART_MERGE,
+            "function isEventStoreConflict(",
+            "",
+            0x5e0b_f543_5c65_56f8,
+        ),
+        (
+            CART_DOMAIN,
+            "case \"CheckoutCart\":",
+            "\n    case \"ClaimCart\"",
+            0xce5c_6484_1717_6333,
+        ),
+        (
+            PROFILES,
+            "state: \"cart-merge-best-effort-failed\"",
+            "\n  }),\n",
+            0x5363_4d65_1277_09ed,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -726,6 +757,13 @@ fn a_cart_is_told_in_the_same_words() {
             ),
         ),
         (
+            CART_MERGE,
+            format!(
+                "const CART_MERGE_MAX_REDECISIONS = {};",
+                cart_merge::DECIDED_AGAIN
+            ),
+        ),
+        (
             CART_ROUTES,
             format!("performedByUserId: \"{}\"", routes::GUEST_USER),
         ),
@@ -767,9 +805,6 @@ const NOT_HERE: [&str; 6] = [
     "/api/marketplace/guest/sell-list/composite-review",
     "/api/marketplace/guest/sell-list/offer-reviews",
 ];
-
-/// It takes one cart into another line by line, over two streams.
-const NOT_CHANGED_HERE: &str = "/api/marketplace/guest/cart/merge-to-account";
 
 /// The paths a function registers for a method under a mount, with its parameters as a rule writes
 /// them.
@@ -846,7 +881,7 @@ fn every_read_of_a_buyer_or_a_seller_is_here_or_left_on_purpose() {
         offered.extend(paths("post", under, &code));
     }
     offered.sort_unstable();
-    let mut here: Vec<&str> = of(Method::POST).chain([NOT_CHANGED_HERE]).collect();
+    let mut here: Vec<&str> = of(Method::POST).collect();
     here.sort_unstable();
     assert_eq!(here, offered);
     let count = of(Method::GET).count() + of(Method::POST).count();

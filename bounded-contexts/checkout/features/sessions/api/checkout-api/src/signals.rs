@@ -1,5 +1,6 @@
 //! What is counted of a cart that was asked whether it can be checked out: that it had lines nobody can
 //! send yet, and what its buyer decided about a cheaper Listing. `cart-readiness-observability.ts`.
+//! And that a guest's cart could not be taken into an account's.
 //! No label says whose cart it was or what is in it.
 
 use crate::readiness::{CONTRACT, Snapshot};
@@ -27,10 +28,55 @@ impl Signals {
     /// `recordCartReadinessObservability`
     pub fn judged(&self, snapshot: &Snapshot, actor: Actor) {
         for labels in events(snapshot, actor) {
-            let labels = labels.map(|(name, value)| KeyValue::new(name, value));
-            self.0.add(1, &labels);
+            self.count(labels);
         }
     }
+
+    /// The buyer goes on with both carts.
+    pub fn unmerged(&self, actor: Actor) {
+        self.count(unmerged(actor));
+    }
+
+    fn count(&self, labels: Labels) {
+        let labels = labels.map(|(name, value)| KeyValue::new(name, value));
+        self.0.add(1, &labels);
+    }
+}
+
+impl Actor {
+    fn mode(self) -> &'static str {
+        match self {
+            Self::Guest => "guest",
+            Self::SignedIn => "signed-in",
+        }
+    }
+}
+
+fn unmerged(actor: Actor) -> Labels {
+    const NONE: &str = "none";
+    [
+        ("context", "checkout"),
+        ("event_name", "checkout.entry.cart_merge_best_effort_failed"),
+        ("telemetry_class", "checkout-entry"),
+        ("alert_class", "event-only"),
+        ("entry_source", "cart"),
+        ("actor_mode", actor.mode()),
+        ("scenario_state", "reconciliation"),
+        ("visible_state", "entry-continues"),
+        ("side_effect_status", "merge-failed"),
+        ("operator_signal_required", "false"),
+        ("readiness_contract", NONE),
+        ("readiness_snapshot_state", NONE),
+        ("source_revision_state", NONE),
+        ("fresh_write_receipt_presence", NONE),
+        ("support_reference_present", "false"),
+        ("performance_budget_id", NONE),
+        ("provider_category", NONE),
+        ("risk_category", NONE),
+        ("downstream_status", NONE),
+        ("capability_decision", NONE),
+        ("fresh_state_scan_result", NONE),
+    ]
 }
 
 fn events(snapshot: &Snapshot, actor: Actor) -> Vec<Labels> {
@@ -83,17 +129,13 @@ struct Event {
 impl Event {
     /// `checkoutObservabilityEventAttributes`
     fn labels(&self, snapshot: &Snapshot, actor: Actor) -> Labels {
-        let actor = match actor {
-            Actor::Guest => "guest",
-            Actor::SignedIn => "signed-in",
-        };
         [
             ("context", "checkout"),
             ("event_name", self.name),
             ("telemetry_class", "readiness"),
             ("alert_class", self.alert),
             ("entry_source", "buy-cart-readiness"),
-            ("actor_mode", actor),
+            ("actor_mode", actor.mode()),
             ("scenario_state", self.scenario),
             ("visible_state", self.visible),
             ("side_effect_status", "not-attempted"),
@@ -123,6 +165,18 @@ mod tests {
 
     fn of<'a>(labels: &'a Labels, name: &str) -> &'a str {
         labels.iter().find(|(label, _)| *label == name).unwrap().1
+    }
+
+    #[test]
+    fn a_cart_that_is_not_taken_over_is_counted_with_the_same_labels() {
+        let odd = Snapshot {
+            decision: "declined",
+            ..snapshot(&[], &Decisions::default(), None).unwrap()
+        };
+        let names = |labels: &Labels| labels.map(|(name, _)| name);
+        let told = unmerged(Actor::Guest);
+        assert_eq!(names(&told), names(&events(&odd, Actor::Guest)[0]));
+        assert_eq!(of(&told, "actor_mode"), "guest");
     }
 
     #[test]

@@ -15,6 +15,7 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `POST /account/cart`, `/bulk`, `/commands` | `cart_commands.rs`, `cart_attempt.rs` |
 | `POST /account/cart/{lineId}/quantity`, `/fulfillment`, `/remove` | `cart_commands.rs`, `cart_attempt.rs` |
 | the same six under `/guest/cart` | `cart_commands.rs`, `cart_attempt.rs` |
+| `POST /guest/cart/merge-to-account` | `cart_merge.rs` |
 | `GET /account/sell-list` | `sell_list.rs` |
 | `GET /account/sell-list/payout-readiness` | `sell_list.rs` |
 | `GET /account/sell-list/ship-from-addresses` | `sell_list.rs` |
@@ -26,15 +27,16 @@ write the same tables, so requests may be split between them. Nothing here asks 
 | `GET /guest/sell-list` | `sell_list.rs` |
 | `GET /guest/command-attempts/{attemptId}` | `attempts.rs` |
 
-The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest: what joins two
-carts, every other write, what a cart costs delivered, a Checkout Session itself, the review of a Sell List with its terms, its confirmations,
+The two `POST` of `/readiness` ask with a body and change nothing. The host relays the rest:
+every other write, what a cart costs delivered, a Checkout Session itself, the review of a Sell List with its terms, its confirmations,
 and the lookup for support.
 
 ## Who may read what
 
 1. The routes under `/account` need a session. A guest, who has `guest-checkout.manage`, reads its cart,
    what its payment came to, what confirms it and its payment methods, and looks up only the command that
-   opened its own Checkout Session. It changes no cart of an account.
+   opened its own Checkout Session. It changes no cart of an account, but for the lines it takes into the
+   cart of the account its own session is of.
 2. Everything is of the session's account. Another account's payment or session is not found. An Offer
    is shown only beside a Listing of the account that can sell what it asks for.
 3. The routes under `/guest` are open to everyone. Whose list it is, is what the caller says in
@@ -66,6 +68,12 @@ and the lookup for support.
 5. A cart without an account holds 50 lines.
 6. A cart whose events cannot be read is not changed, and its sender is told 500. The TypeScript API says 400
    of an account's own cart, and refuses only the command of a claimed one.
+
+7. A guest's cart is taken into that of the account it signed in to, under `merge-to-account`: both are read
+   from their events, and what one gains and the other loses is one transaction. A line that is of a
+   Listing of the account stays where it is, and one the account has already is only taken out. Where a cart
+   changed meanwhile both are read again, four times in all. Whatever goes wrong is 500 `cart_merge_failed`,
+   stores nothing and is counted, and the buyer goes on with both carts.
 
 ## Settings
 
@@ -117,9 +125,12 @@ To make changes it needs besides:
    is 500. The TypeScript route answers it without that name. Nothing writes one.
 9. A stored claim without an account, or with a snapshot that is `false`, `0` or an empty text, still closes
    its cart here. Nothing writes one.
-10. While `checkout:writes` stays with the TypeScript API, carts are applied inside the request where that is
-    on. A native write applies nothing itself, so a cart then shows a change only once the worker has applied
-    it. Measure an addition until the cart shows it on both paths before that exception goes.
+10. A change is not applied to the cart's page inside the request, which the TypeScript API does where
+    `PROJECTION_INLINE_APPLY_ENABLED` is `true`. That is the best effort of
+    [ADR 0025](../../../../../../docs/adr/0025-write-path-inline-projection-apply.md): the worker applies
+    every change on both paths, and a read that names a change waits for it. So with the setting on, a cart
+    can show a native change later. Before `checkout:writes` leaves the exceptions of an environment that has
+    it on, measure there how long an addition takes until the cart shows it.
 
 ## Proof
 

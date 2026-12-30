@@ -209,11 +209,11 @@ impl Buyer<'_> {
 const OWN: usize = 0;
 
 /// A cart as it was read, and as the commands so far leave it.
-struct Cart {
+pub(crate) struct Cart {
     owner: String,
-    stream: String,
-    version: i64,
-    state: State,
+    pub stream: String,
+    pub version: i64,
+    pub state: State,
     events: Vec<NewEvent>,
 }
 
@@ -241,19 +241,7 @@ impl Carts<'_> {
         if let Some(at) = self.read.iter().position(|cart| cart.owner == owner) {
             return Ok(at);
         }
-        let stream = format!("{STREAM}{owner}");
-        let history = {
-            let mut db = self.db.session().await?;
-            read_stream(&mut db, &stream, usize::MAX).await?
-        };
-        let state = State::of(&history);
-        self.read.push(Cart {
-            owner: owner.to_owned(),
-            stream,
-            version: history.last().map_or(0, |event| event.version),
-            state: state.ok_or_else(|| Failed("a cart's history cannot be read".into()))?,
-            events: Vec::new(),
-        });
+        self.read.push(Cart::read(self.db, owner).await?);
         Ok(self.read.len() - 1)
     }
 
@@ -309,6 +297,23 @@ impl Carts<'_> {
 }
 
 impl Cart {
+    /// What a cart is after all its events.
+    pub async fn read(db: &Pool, owner: &str) -> Result<Self, Failed> {
+        let stream = format!("{STREAM}{owner}");
+        let history = {
+            let mut db = db.session().await?;
+            read_stream(&mut db, &stream, usize::MAX).await?
+        };
+        let state = State::of(&history);
+        Ok(Self {
+            owner: owner.to_owned(),
+            stream,
+            version: history.last().map_or(0, |event| event.version),
+            state: state.ok_or_else(|| Failed("a cart's history cannot be read".into()))?,
+            events: Vec::new(),
+        })
+    }
+
     fn take(&mut self, event: NewEvent) {
         let data = event.payload.as_object();
         data.and_then(|data| self.state.take(event.kind, data))

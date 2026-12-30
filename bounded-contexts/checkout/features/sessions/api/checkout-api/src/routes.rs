@@ -7,13 +7,13 @@ use crate::{
     cart,
     cart_attempt::Buyer,
     cart_commands::{self, Way},
-    offer_match, payments,
+    cart_merge, offer_match, payments,
     readiness::Decisions,
     sell_list,
     signals::{Actor, Signals},
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Limit,
+    Access, Acting, Answer, Answering, Answers, Body, Call, Caller, Context, Failed, Hosted, Limit,
     Limiter, Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
 use chase_sets_event_store::{self as store, Pool};
@@ -36,6 +36,7 @@ const GUEST_CART_COMMANDS: &str = "/api/marketplace/guest/cart/commands";
 const GUEST_CART_QUANTITY: &str = "/api/marketplace/guest/cart/{lineId}/quantity";
 const GUEST_CART_FULFILLMENT: &str = "/api/marketplace/guest/cart/{lineId}/fulfillment";
 const GUEST_CART_REMOVE: &str = "/api/marketplace/guest/cart/{lineId}/remove";
+const GUEST_CART_MERGE: &str = "/api/marketplace/guest/cart/merge-to-account";
 const LIST: &str = "/api/marketplace/account/sell-list";
 const READINESS: &str = "/api/marketplace/account/sell-list/payout-readiness";
 const ADDRESSES: &str = "/api/marketplace/account/sell-list/ship-from-addresses";
@@ -159,6 +160,7 @@ pub static CONTEXT: Context = Context {
             asked(GUEST_CART_QUANTITY, Access::Optional, None),
             asked(GUEST_CART_FULFILLMENT, Access::Optional, None),
             asked(GUEST_CART_REMOVE, Access::Optional, None),
+            asked(GUEST_CART_MERGE, Access::SignedIn, Some(SIGNED_OUT)),
             signed_in(
                 LIST,
                 Waits::On(&[
@@ -276,17 +278,26 @@ impl Routes {
         }
         let account = &caller.account_id;
         let named = |name| call.params.get(name);
+        let actor = match acting {
+            Some(acting) if acting.role_key == GUEST_BUYER => Actor::Guest,
+            _ => Actor::SignedIn,
+        };
         match rule.path {
             CART => cart::account(db, account, owner(&call, CART_OWNER)).await,
             CART_READINESS => {
-                let is_guest = acting.is_some_and(|acting| acting.role_key == GUEST_BUYER);
-                let actor = if is_guest {
-                    Actor::Guest
-                } else {
-                    Actor::SignedIn
-                };
                 let (account, presented) = (account.clone(), owner(&call, CART_OWNER));
                 self.judged(&account, presented, actor, call.body).await
+            }
+            GUEST_CART_MERGE => {
+                let Some(guest) = owner(&call, CART_OWNER) else {
+                    return Ok(cart_merge::told(0));
+                };
+                let context = by(caller, &call);
+                let merged = cart_merge::merge(db, &call.commits, &context, &guest);
+                Ok(merged.await.unwrap_or_else(|failed| {
+                    self.signals.unmerged(actor);
+                    cart_merge::failed(&failed)
+                }))
             }
             LIST => sell_list::account(db, account).await,
             READINESS => sell_list::payout_readiness(db, account).await,
@@ -326,12 +337,7 @@ impl Routes {
             caller.account_id.clone()
         };
         let context = match &call.caller {
-            Some(caller) => store::Context {
-                tenant_id: caller.tenant_id.clone(),
-                performed_by_user_id: caller.user_id.clone(),
-                for_account_id: caller.account_id.clone(),
-                trace: call.trace.clone(),
-            },
+            Some(caller) => by(caller, &call),
             None => store::Context {
                 tenant_id: GUEST_TENANT.into(),
                 performed_by_user_id: GUEST_USER.into(),
@@ -374,6 +380,16 @@ impl Routes {
         let snapshot = cart::readiness(&self.db, cart, presented, &decisions).await?;
         self.signals.judged(&snapshot, actor);
         Ok(Answer::ok(json!({ "readiness": snapshot.body })))
+    }
+}
+
+/// Whoever is signed in, as who changes something.
+fn by(caller: &Caller, call: &Call) -> store::Context {
+    store::Context {
+        tenant_id: caller.tenant_id.clone(),
+        performed_by_user_id: caller.user_id.clone(),
+        for_account_id: caller.account_id.clone(),
+        trace: call.trace.clone(),
     }
 }
 
@@ -436,7 +452,7 @@ fn unhandled() -> Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chase_sets_api_mounts::{Body, Caller, Commits, Limits, Query};
+    use chase_sets_api_mounts::{Body, Commits, Limits, Query};
     use http::{HeaderMap, HeaderValue};
     use std::{collections::HashMap, time::Duration};
 
@@ -505,7 +521,10 @@ mod tests {
             };
             let told = answered(rule, &[], "cart.commands", Some((header, " anon_1"))).await;
             assert_ne!(told, Err(unhandled()), "{}", rule.path);
-            assert!(told.is_err(), "{}", rule.path);
+            // A cart that cannot be taken over has an answer of its own.
+            let is_unmerged =
+                told.is_ok_and(|told| told == cart_merge::failed(&Failed(String::new())));
+            assert_eq!(is_unmerged, rule.path == GUEST_CART_MERGE, "{}", rule.path);
         }
     }
 

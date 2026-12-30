@@ -36,6 +36,7 @@ const IN_PREVIEWS: &[&str] = &[
     "POST /api/marketplace/guest/cart",
     "POST /api/marketplace/guest/cart/bulk",
     "POST /api/marketplace/guest/cart/commands",
+    "POST /api/marketplace/guest/cart/merge-to-account",
     "POST /api/marketplace/guest/cart/{lineId}/fulfillment",
     "POST /api/marketplace/guest/cart/{lineId}/quantity",
     "POST /api/marketplace/guest/cart/{lineId}/remove",

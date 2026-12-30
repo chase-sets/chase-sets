@@ -1,6 +1,14 @@
 import { atOnce, everyCaller, type Bench } from "./bench";
-import { accounts, id, insert, type CallerName } from "./callers";
-import { carts, lineId, listingId, toAdd } from "./checkout-cart-fixtures";
+import { accounts, id, insert, refusal, type CallerName } from "./callers";
+import {
+  added as lineAdded,
+  carts,
+  claimed as claimedBy,
+  lineId,
+  listingId,
+  noted,
+  toAdd,
+} from "./checkout-cart-fixtures";
 import { cart, guestCart } from "./checkout-reads";
 import { strike } from "./collections-failures";
 import { readable, type Answer, type Answers, type Ask, type Door } from "./compare";
@@ -506,6 +514,108 @@ export async function claimed(bench: Bench) {
   await compare.same("the cart with those it claimed", 200, bench.at(cart, "owner"), { told });
 }
 
+/** Takes the cart of somebody without an account into the one of the caller. */
+const taking = (bench: Bench, owner: string, caller: CallerName = "owner") =>
+  guests(bench, owner, "/merge-to-account", undefined, caller);
+
+/** A guest's cart whose lines an account takes over, or keeps where they are. */
+export async function merged(bench: Bench) {
+  const { compare, databases, sync } = bench;
+  const take = async (name: string, status: number, owner: string, count?: number, caller?: CallerName) => {
+    const { native } = await compare.same(name, status, taking(bench, owner, caller));
+    if (count !== undefined) expected(bench, name, native.json<{ mergedLineCount: number }>().mergedLineCount, count);
+  };
+  const fill = (owner: string, lines: readonly Row[]) =>
+    compare.same(`the cart ${owner}`, 200, guests(bench, owner, "/bulk", { attemptId: another(), lines }));
+  const of = (change: Row = {}) => ({ ...toAdd, ...change });
+
+  for (const [n, [name, who]] of Object.entries(bench.fixture.callers).entries()) {
+    const caller = name as CallerName;
+    const owner = `anon_taken-by-${n}`;
+    await fill(owner, [of(), of({ sellerPreferenceId: "slr_1" })]);
+    const refused = refusal(who, "a caller");
+    for (const count of [2, 0])
+      await take(`${count} lines taken by ${caller}`, refused ?? 200, owner, refused ? undefined : count, caller);
+  }
+  for (const owner of ["", "acc_1", accounts.owner, "anon_nobody-has-it"])
+    await take(`the cart of ${owner} taken`, 200, owner, 0);
+
+  // Every kind of line there is.
+  const every = goodAdds.map(([, change]) => of(change));
+  await fill("anon_every", every);
+  await take("every kind of line", 200, "anon_every");
+  await take("every kind of line once more", 200, "anon_every", 0);
+  // Its seller is the one who takes it.
+  await fill("anon_own-listing", [of(), of(seen({ sellerAccountId: accounts.owner })), of(mint)]);
+  await take("a cart with a Listing of the account", 200, "anon_own-listing", 2);
+  await take("what is left of it", 200, "anon_own-listing", 0);
+  await take("what is left of it, by a stranger", 200, "anon_own-listing", 1, "stranger");
+
+  // The first line is in both, and none is as a request would leave it.
+  const account = accounts.recovery;
+  const seeds: readonly (readonly [string, Parameters<typeof noted>[2]])[] = [
+    [
+      "anon_in-both",
+      [
+        lineAdded("anon_in-both", 301, "sold"),
+        lineAdded("anon_in-both", 302, "sold", { quantity: 9, availabilityState: "changed" }),
+      ],
+    ],
+    ["anon_all-in-both", [lineAdded("anon_all-in-both", 301, "sold")]],
+    ["anon_mine", [lineAdded("anon_mine", 303, "sold"), claimedBy("anon_mine", accounts.owner)]],
+    [
+      "anon_mine-in-part",
+      [
+        lineAdded("anon_mine-in-part", 304, "sold"),
+        lineAdded("anon_mine-in-part", 305, "sold", {
+          ...seen({ listingId: listingId(101), sellerAccountId: accounts.owner }),
+        }),
+        claimedBy("anon_mine-in-part", accounts.owner),
+      ],
+    ],
+    [
+      "anon_no-title",
+      [lineAdded("anon_no-title", 306, "sold"), lineAdded("anon_no-title", 307, "sold", { itemTitle: " " })],
+    ],
+    ["anon_no-options", [lineAdded("anon_no-options", 308, "sold", { selectedOptions: null })]],
+    ["anon_none-of-it", [lineAdded("anon_none-of-it", 309, "sold", { quantity: 0 })]],
+    [
+      "anon_other-name",
+      [
+        lineAdded("anon_another-name", 310, "sold"),
+        lineAdded("anon_another-name", 311, "sold", {
+          ...seen({ listingId: listingId(101), sellerAccountId: accounts.owner }),
+        }),
+      ],
+    ],
+  ];
+  for (const side of sides) {
+    const db = databases.on(side, "checkout");
+    const version = await count(bench, ofCart(account), side);
+    await noted(db, account, [lineAdded(account, 301, "sold", { quantity: 4 })], version);
+    for (const [owner, history] of seeds) await noted(db, owner, history);
+  }
+  await take("a line the account has too", 200, "anon_in-both", 2, "recovery");
+  await take("only a line the account has too", 200, "anon_all-in-both", 1, "recovery");
+  await take("a cart the account has claimed", 200, "anon_mine", 1);
+  await take("a claimed cart with a Listing of the account", 200, "anon_mine-in-part", 1);
+  for (const [name, owner] of [
+    ["another's", carts.ofAnother],
+    ["not readable", carts.odd],
+    ["spoiled", carts.spoiled],
+    ["without a title", "anon_no-title"],
+    ["without options", "anon_no-options"],
+    ["of nothing", "anon_none-of-it"],
+    ["filled under another name", "anon_other-name"],
+  ] as const) {
+    const before = await count(bench, ofCart(owner));
+    await take(`a cart that is ${name}`, 500, owner);
+    expected(bench, `the events of a cart that is ${name}`, await count(bench, ofCart(owner)), before);
+  }
+  await sync();
+  await compare.same("the cart that took them", 200, bench.at(cart, "owner"), { told });
+}
+
 /** How much a guest may put in a cart, and how often. */
 export async function limited(bench: Bench) {
   const { compare } = bench;
@@ -642,5 +752,71 @@ export async function failures(bench: Bench) {
     }
     expected(bench, `${name}, again`, lines.size, 1);
     expected(bench, `${name}, afterwards`, await count(bench, ofCart(owner)), 1);
+  }
+}
+
+/** One cart asked for by many while its guest goes on, and by a host that dies. No line is lost or doubled. */
+export async function taken(bench: Bench) {
+  const { databases } = bench;
+  /** How often each line of these carts is in one of them, by the events. */
+  const held = async (carts: readonly string[]) => {
+    const { rows } = await databases.on("native", "checkout").query<{ line: string; count: number }>(
+      `SELECT line, count(*)::int AS count FROM (
+          SELECT added.payload->>'lineId' AS line, added.stream_id
+          FROM event_store_events AS added
+          WHERE added.stream_id = ANY ($1) AND added.event_type = 'checkout.cart.line-added'
+            AND NOT EXISTS (
+              SELECT 1 FROM event_store_events AS gone
+              WHERE gone.stream_id = added.stream_id AND gone.stream_version > added.stream_version
+                AND (gone.event_type = 'checkout.cart.checked-out'
+                  OR gone.event_type = 'checkout.cart.line-removed' AND gone.payload->>'lineId' = added.payload->>'lineId')
+            )
+        ) AS held GROUP BY line`,
+      [carts.map((owner) => `checkout.cart-${owner}`)],
+    );
+    return new Map(rows.map(({ line, count }) => [line, count]));
+  };
+  const line = (n: number) => ({ ...toAdd, attemptId: another(), sellerPreferenceId: `slr_t${n}` });
+  const owner = "anon_taken-at-once";
+  const both = [owner, accounts.stranger];
+  const before = await held([accounts.stranger]);
+  const put = new Set<string>();
+  for (let n = 0; n < 5; n += 1) {
+    const answer = await bench.compare.alone(
+      "a line to take",
+      "native",
+      guests(bench, owner, "", line(n)),
+      "front",
+      201,
+    );
+    put.add(answer.json<Told>().id);
+  }
+  const answers = await atOnce(
+    bench,
+    "one cart taken many times",
+    [200, 201, 409, 500],
+    times((n) => (n % 3 ? taking(bench, owner, "stranger") : guests(bench, owner, "", line(10 + n)))),
+  );
+  for (const answer of answers) if (answer.status === 201) put.add(answer.json<Told>().id);
+  const some = answers.some(({ status, text }) => status === 200 && !text.includes('"mergedLineCount":0'));
+  expected(bench, "whether anybody took it", some, true);
+  const after = await held(both);
+  const wrong = [...put].filter((id) => after.get(id) !== 1);
+  expected(bench, "lines that are lost or doubled", wrong.length, 0);
+  expected(bench, "lines in either cart", after.size, before.size + put.size);
+
+  const removed = "checkout.cart.checked-out";
+  for (const isStored of [false, true]) {
+    const name = `${isStored ? "as" : "before"} a cart is taken`;
+    const guest = `anon_struck-taken-${isStored}`;
+    await bench.compare.alone(name, "native", guests(bench, guest, "", line(50)), "front", 201);
+    const lines = await count(bench, ofCart(accounts.stranger));
+    const ask = taking(bench, guest, "stranger");
+    await strike(bench, "checkout", name, ask, isStored ? committing(removed) : inserted(removed), isStored);
+    expected(bench, name, await count(bench, ofCart(guest)), isStored ? 2 : 1);
+    expected(bench, `${name}, the account`, await count(bench, ofCart(accounts.stranger)), lines + Number(isStored));
+    const again = await bench.compare.alone(`${name}, again`, "native", ask, "back", 200);
+    expected(bench, `${name}, again`, again.text, `{"mergedLineCount":${isStored ? 0 : 1}}`);
+    expected(bench, `${name}, afterwards`, await count(bench, ofCart(accounts.stranger)), lines + 1);
   }
 }

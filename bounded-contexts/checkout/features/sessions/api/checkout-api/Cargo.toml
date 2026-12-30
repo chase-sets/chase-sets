@@ -15,6 +15,7 @@ icu_locale_core = "2.4"
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

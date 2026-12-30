@@ -127,6 +127,9 @@ const listings: readonly Row[] = [
   listing(200, "sold", { product_id: plain }),
 ];
 
+/** An event of a cart, and what it says. */
+type Fact = readonly [kind: string, data: Row];
+
 export const lineId = (n: number) => id("cli", n);
 const line = (n: number, of: ProductName, cart: string, change: Row = {}): Row => ({
   buyer_account_id: cart,
@@ -236,7 +239,7 @@ const claims: readonly Row[] = [carts.claimed, carts.ofAnother, carts.onlyNoted,
   account_id: accounts.owner,
 }));
 
-const added = (cart: string, n: number, of: ProductName, change: Row = {}) => [
+export const added = (cart: string, n: number, of: ProductName, change: Row = {}): Fact => [
   "checkout.cart.line-added",
   {
     buyerAccountId: cart,
@@ -253,7 +256,7 @@ const added = (cart: string, n: number, of: ProductName, change: Row = {}) => [
     ...change,
   },
 ];
-const claimed = (cart: string, account: string) => [
+export const claimed = (cart: string, account: string): Fact => [
   "checkout.cart.claimed-by-account",
   { sourceOwnerKey: cart, accountId: account, claimedAt: "2026-12-01T10:00:00.000Z" },
 ];
@@ -262,7 +265,7 @@ const chosen = (change: Row) => ({
   lockedListingId: listingId(101),
   selectedListingSnapshot: { listingId: listingId(101), priceAmount: "5.00", priceCurrencyCode: "usd", ...change },
 });
-const histories: Readonly<Record<string, readonly unknown[][]>> = {
+const histories: Readonly<Record<string, readonly Fact[]>> = {
   [carts.open]: [
     added(carts.open, 20, "sold", chosen({ listingStreamVersion: 2 })),
     ["checkout.cart.line-quantity-set", { lineId: lineId(20), quantity: 3 }],
@@ -286,6 +289,19 @@ const histories: Readonly<Record<string, readonly unknown[][]>> = {
   ],
 };
 
+/** Stores what happened to a cart, after as many events as it has. */
+export async function noted(db: PgTransactionalPool, cart: string, history: readonly Fact[], version = 0) {
+  await createPostgresEventStore({ pool: db }).appendToStream({
+    streamId: `checkout.cart-${cart}`,
+    expectedVersion: version || "no_stream",
+    context: {
+      tenantId: "tnt_identity",
+      audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
+    } as unknown as EventStoreContext,
+    events: history.map(([eventType, payload]) => ({ eventType, payload: payload as Record<string, never> })),
+  });
+}
+
 export async function seedCarts(db: PgTransactionalPool) {
   const tables: readonly (readonly [string, readonly Row[]])[] = [
     ["checkout_cart_line_pages", lines],
@@ -295,20 +311,7 @@ export async function seedCarts(db: PgTransactionalPool) {
     ["checkout_seller_accounts", sellerAccounts],
   ];
   for (const [table, rows] of tables) for (const row of rows) await insert(db, table, row);
-  const store = createPostgresEventStore({ pool: db });
-  for (const [cart, history] of Object.entries(histories))
-    await store.appendToStream({
-      streamId: `checkout.cart-${cart}`,
-      expectedVersion: "no_stream",
-      context: {
-        tenantId: "tnt_identity",
-        audit: { performedByUserId: id("usr", 1), forAccountId: accounts.owner },
-      } as unknown as EventStoreContext,
-      events: history.map(([eventType, payload]) => ({
-        eventType: eventType as string,
-        payload: payload as Record<string, never>,
-      })),
-    });
+  for (const [cart, history] of Object.entries(histories)) await noted(db, cart, history);
   // What an item that can be added is called.
   await insert(db, "checkout_catalog_items", {
     catalog_item_id: id("cat", products.sold),

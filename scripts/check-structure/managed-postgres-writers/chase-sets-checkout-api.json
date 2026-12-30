@@ -1,21 +1,22 @@
 {
   "dir": "bounded-contexts/checkout/features/sessions/api/checkout-api",
-  "holds": "The native Checkout routes read Sell Lists, payout readiness, ship-from addresses, Offer matches, payment summaries, saved methods and command attempts.",
-  "manifest": "96b5481d777b8aaf86deade52f0dd321a0d143e4c44378b85cc62e322bd03cdd",
+  "holds": "The native Checkout routes read and change Buy Carts, and read Sell Lists, payout readiness, ship-from addresses, Offer matches, payment summaries, saved methods and command attempts.",
+  "manifest": "0bfcb36989280b331244ddcc0f1f3fb12e2c2408f139e5cda9256d113ab85a4d",
   "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/attempts.rs": "271bb0c6732df5d6771e4f8b7ee7bb96ff2c0e21603dbcf152f3515aa074fe9b",
     "src/cart.rs": "f5c12e79bd1dbcf5706ca1c168cd1131612593d201d158df87b25944973ec753",
-    "src/cart_attempt.rs": "4746d26059796e8f41c6ada6c47fbecffe3106d74e4220e1b86076d6d1a1f4c4",
+    "src/cart_attempt.rs": "eb236eff1b1f93a5794572346f3da6775fafaeb44cb01adc5de93b8fb1502d23",
     "src/cart_commands.rs": "c7a5c32474b6d55e953e44954f3d0411b475ac032b0487fd9d09012edc46b116",
-    "src/cart_state.rs": "e726f760f98088003db915d0be012dccfe1785be38a1be70fe4a8ba8e02f8440",
-    "src/incumbent_tests.rs": "5a30776bf13e575442fee5d8cf28873692e452fc8ecdef2ef54ad94d6b6fb19d",
-    "src/lib.rs": "8eb6347937d95bee7cb69cf737f8395f4349002d4bd3da83d666975ccd29956d",
+    "src/cart_merge.rs": "e3aeeb02dd38a5b6ba704c259fbd9d86fbbfea8290e666f6dabfc62a8d28a9c7",
+    "src/cart_state.rs": "1414360e10d01df33e57200ae7b22b586c275e1edaaf7d313fa1afe83251e892",
+    "src/incumbent_tests.rs": "a6058cf5a9d9d97eba80776daef133c73ade5d60272abba66c0d986cdd0f626a",
+    "src/lib.rs": "68eec0b34e437e27aef805da3802e18eab56a28f0a85b3b14b12cee706d5093e",
     "src/offer_match.rs": "1831645a8daeb3e8c2ad64496132c596711f87a4fbf64d59e290211141347c6f",
     "src/payments.rs": "e26751eda4e2deee71ae9ca5d3d1be1ed3a302b47c7842b5d82e98076e8d92e6",
     "src/readiness.rs": "77ba7b9d4f58a28e6969bad22debebf5bbeab256a1237c5939e86b9e46166fd8",
-    "src/routes.rs": "751895c23ee4e6cc8105e853068af536b261962328faefbfcfd8e06255c55026",
+    "src/routes.rs": "15a22c8d01ad9164f28fb412a77bcde23440ca0cb762a774d12dcfb721283ff6",
     "src/sell_list.rs": "e0157384ec95a6ce3cbd701d7e45b5bf7326f458e61999453fe511e1054069a2",
-    "src/signals.rs": "a6565456d3aec3a5b0276da5d698a68966c5ac0869916427fbd1ea395d0409f3"
+    "src/signals.rs": "189fde16fbfe46c0b0e4bd3b0c4ea85dddbd14723e75b998110612f2fc257db6"
   }
 }

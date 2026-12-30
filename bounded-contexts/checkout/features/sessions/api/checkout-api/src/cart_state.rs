@@ -11,7 +11,7 @@ const ADDED: &str = "checkout.cart.line-added";
 const QUANTITY: &str = "checkout.cart.line-quantity-set";
 const FULFILLMENT: &str = "checkout.cart.line-fulfillment-set";
 const REMOVED: &str = "checkout.cart.line-removed";
-const CHECKED_OUT: &str = "checkout.cart.checked-out";
+pub(crate) const CHECKED_OUT: &str = "checkout.cart.checked-out";
 const CLAIMED: &str = "checkout.cart.claimed-by-account";
 const LOCKED: &str = "locked-listing";
 
@@ -32,6 +32,10 @@ pub struct Line {
     pub listing: Option<String>,
     pub preference: Option<String>,
     pub quantity: f64,
+    /// Who sells the Listing that was chosen.
+    pub seller: Option<String>,
+    /// All its events say of it, for a cart that takes it over.
+    pub said: Map<String, Value>,
 }
 
 /// `CheckoutCartState`
@@ -104,7 +108,7 @@ impl State {
                 }
                 let listing = optional(data, "lockedListingId")?.map(str::to_owned);
                 let preference = optional(data, "sellerPreferenceId")?.map(str::to_owned);
-                seen(data)?;
+                let seller = seen(data)?.and_then(|seen| seen.seller);
                 self.filled_by = said("buyerAccountId");
                 self.lines.push(Line {
                     id,
@@ -114,19 +118,23 @@ impl State {
                     listing,
                     preference,
                     quantity: quantity(data),
+                    seller,
+                    said: data.clone(),
                 });
             }
             QUANTITY => {
                 for line in self.lines.iter_mut().filter(|line| line.id == id) {
                     line.quantity = quantity(data);
+                    line.hear(data, &["quantity"]);
                 }
             }
             FULFILLMENT => {
                 for line in self.lines.iter_mut().filter(|line| line.id == id) {
-                    seen(data)?;
+                    line.seller = seen(data)?.and_then(|seen| seen.seller);
                     line.is_locked = is_locked(data);
                     line.listing = said("lockedListingId");
                     line.preference = said("sellerPreferenceId");
+                    line.hear(data, &CHOICE);
                 }
             }
             REMOVED => self.lines.retain(|line| line.id != id),
@@ -268,6 +276,16 @@ impl State {
     }
 }
 
+impl Line {
+    /// What an event says of these is what holds from then on.
+    fn hear(&mut self, data: &Map<String, Value>, names: &[&str]) {
+        for name in names {
+            let now = data.get(*name).cloned().unwrap_or_default();
+            self.said.insert((*name).to_owned(), now);
+        }
+    }
+}
+
 /// Whether an owner is an account, which may have claimed the carts of others: `ownerKeyCanHoldClaims`.
 pub fn is_account(owner: &str) -> bool {
     owner.starts_with(ACCOUNT)
@@ -275,7 +293,7 @@ pub fn is_account(owner: &str) -> bool {
 
 pub(crate) const ACCOUNT: &str = "acc_";
 
-fn event(kind: &'static str, payload: Value) -> NewEvent {
+pub(crate) fn event(kind: &'static str, payload: Value) -> NewEvent {
     NewEvent {
         kind,
         payload,
@@ -287,7 +305,7 @@ fn mode(is_locked: bool) -> &'static str {
     if is_locked { LOCKED } else { "optimize" }
 }
 
-fn is_locked(data: &Map<String, Value>) -> bool {
+pub(crate) fn is_locked(data: &Map<String, Value>) -> bool {
     data.get("fulfillmentMode")
         .is_some_and(|mode| mode == LOCKED)
 }
@@ -388,6 +406,15 @@ fn cents(amount: &str) -> Option<i64> {
     is_amount.then(|| money::cents(amount)).flatten()
 }
 
+/// What a change of who sells a line says.
+const CHOICE: [&str; 5] = [
+    "fulfillmentMode",
+    "lockedListingId",
+    "sellerPreferenceId",
+    "selectedListingSnapshot",
+    "availabilityState",
+];
+
 const PICTURE: [&str; 4] = [
     "itemImageSrcSet",
     "itemImageLoadingUrl",
@@ -396,17 +423,17 @@ const PICTURE: [&str; 4] = [
 ];
 
 /// `normalizeOptionalText`, which takes a text or nothing. None for anything else.
-fn optional<'a>(data: &'a Map<String, Value>, name: &str) -> Option<Option<&'a str>> {
+pub(crate) fn optional<'a>(data: &'a Map<String, Value>, name: &str) -> Option<Option<&'a str>> {
     match data.get(name) {
         None | Some(Value::Null) => Some(None),
         Some(value) => Some(trimmed(Some(value.as_str()?))),
     }
 }
 
-/// None where what an event says of the Listing that was chosen is refused.
-fn seen(data: &Map<String, Value>) -> Option<()> {
+/// The Listing that was chosen, if any. None where what an event says of it is refused.
+pub(crate) fn seen(data: &Map<String, Value>) -> Option<Option<Seen>> {
     let said = match data.get("selectedListingSnapshot") {
-        None | Some(Value::Null) => return Some(()),
+        None | Some(Value::Null) => return Some(None),
         Some(said) => said.as_object()?,
     };
     let text = |name| Some(optional(said, name)?.map(str::to_owned));
@@ -424,7 +451,8 @@ fn seen(data: &Map<String, Value>) -> Option<()> {
         },
     };
     let locked = optional(data, "lockedListingId")?;
-    recorded(Some(&seen), locked).ok().map(|_| ())
+    recorded(Some(&seen), locked).ok()?;
+    Some(Some(seen))
 }
 
 #[cfg(test)]
