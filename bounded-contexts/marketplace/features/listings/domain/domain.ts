@@ -18,7 +18,7 @@ import {
   type MarketplaceListingEnforcementData,
   type MarketplaceListingOperatorUnlistedPayload,
 } from "@chase-sets/event-core";
-import { normalizeAddressSnapshot, type AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
+import { normalizeShipFromAddress, type AddressSnapshot } from "./ship-from-address";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import { centsToMoneyAmount, moneyToCents, roundRational, tryMoneyToCents } from "@chase-sets/primitives/money";
 import type {
@@ -925,7 +925,7 @@ export function decideMarketplaceListing(
           ),
           storageLocationName: command.storageLocationName?.trim() ?? null,
           shipFromCode: command.shipFromCode?.trim() ?? null,
-          shipFromAddress: normalizeAddressSnapshot(command.shipFromAddress, "Ship-from address"),
+          shipFromAddress: normalizeShipFromAddress(command.shipFromAddress),
           priceAmount: normalizeMoneyAmount(command.priceAmount),
           priceCurrencyCode: normalizeListingPriceCurrencyCode(command.priceCurrencyCode),
           ...(feeLock
