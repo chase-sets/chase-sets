@@ -30,10 +30,7 @@
         "priorityLane": "bulk",
         "eventStoreWakeNotificationsEnabled": false,
         "relayFanOutEnabled": false,
-        "affectedProjectionNames": [
-          "auth:auth-session-projection",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection"
-        ],
+        "affectedProjectionNames": ["auth:auth-session-projection"],
         "disabledReason": null,
         "optOutReason": null
       },
@@ -199,7 +196,6 @@
         "eventStoreWakeNotificationsEnabled": false,
         "relayFanOutEnabled": false,
         "affectedProjectionNames": [
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "discovery:discovery-product-alert-page-projection",
           "discovery:platform-policy-document-projection"
         ],
@@ -217,7 +213,6 @@
         "affectedProjectionNames": [
           "auth:auth-agent-order-webhook-projection",
           "channels:channel-tracking-writeback",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "fulfillment:fulfillment-channel-record-projection",
           "fulfillment:fulfillment-return-shipment-projection",
           "fulfillment:fulfillment-shipment-projection",
@@ -260,7 +255,6 @@
           "checkout:checkout-seller-accounts-projection",
           "commercial-terms:commercial-terms-account-projection",
           "commercial-terms:commercial-terms-founders-window-reaction",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "discovery:discovery-market-projection",
           "fulfillment:fulfillment-account-projection",
           "identity:identity-account-projection",
@@ -303,7 +297,6 @@
           "channels:channel-inventory-publication-facts",
           "channels:channel-listing-desired-state-reaction",
           "checkout:checkout-inventory-supply-projection",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "discovery:discovery-market-projection",
           "inventory:inventory-channel-stock-allocation-projection",
           "inventory:inventory-hold-collision-projection",
@@ -343,7 +336,6 @@
           "checkout:checkout-seller-accounts-projection",
           "checkout:checkout.offer-standing-projection",
           "checkout:checkout.sell-list-projection",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "discovery:discovery-listing-photo-projection",
           "discovery:discovery-market-projection",
           "discovery:discovery-product-alert-notification-projection",
@@ -438,7 +430,6 @@
           "auth:auth-agent-order-webhook-projection",
           "checkout:checkout.payment-affordance-projection",
           "checkout:checkout.payment-summary-projection",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "fulfillment:fulfillment-payment-fraud-source-projection",
           "marketplace:marketplace.buyer-payment-instrument-projection",
           "ordering:ordering-order-money-timeline-projection",
@@ -473,7 +464,6 @@
         "eventStoreWakeNotificationsEnabled": true,
         "relayFanOutEnabled": true,
         "affectedProjectionNames": [
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "fulfillment:fulfillment-support-return-source-projection",
           "identity:identity-profile-redaction-reaction",
           "marketplace:marketplace-listing-moderation-reaction",
@@ -551,7 +541,6 @@
         "relayFanOutEnabled": true,
         "affectedProjectionNames": [
           "checkout:checkout.sell-list-projection",
-          "customer-feedback:customer-feedback-csat-outcome-fact-projection",
           "marketplace:marketplace-settlement-negative-balance-projection",
           "notifications:notifications-source-facts-outbox-projection",
           "ordering:ordering-order-money-timeline-projection",
@@ -572,10 +561,10 @@
   },
   "migration": {
     "summary": {
-      "projectionCount": 215,
+      "projectionCount": 214,
       "statusCounts": [
         { "status": "push-enabled", "count": 160 },
-        { "status": "push-eligible", "count": 55 },
+        { "status": "push-eligible", "count": 54 },
         { "status": "disabled", "count": 0 },
         { "status": "opted-out", "count": 0 }
       ],
@@ -1309,29 +1298,6 @@
         "enabledSourceContextCount": 0,
         "sourceContextNames": ["customer-feedback"],
         "consumesDurableWakeIntents": false,
-        "optOutReason": null,
-        "optOutReviewBy": null
-      },
-      {
-        "projectionKey": "customer-feedback:customer-feedback-csat-outcome-fact-projection",
-        "targetContextName": "customer-feedback",
-        "projectionName": "customer-feedback-csat-outcome-fact-projection",
-        "owner": "Customer Feedback",
-        "status": "push-eligible",
-        "sourceContextCount": 9,
-        "enabledSourceContextCount": 6,
-        "sourceContextNames": [
-          "auth",
-          "discovery",
-          "fulfillment",
-          "identity",
-          "inventory",
-          "marketplace",
-          "payments",
-          "platform-operations",
-          "settlement"
-        ],
-        "consumesDurableWakeIntents": true,
         "optOutReason": null,
         "optOutReviewBy": null
       },
