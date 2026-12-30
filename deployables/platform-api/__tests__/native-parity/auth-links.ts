@@ -81,8 +81,8 @@ export async function usingALink(bench: Bench) {
   const [had, has] = [await person(bench, plain), await person(bench, plain)];
   await letIn(bench, "a link to somebody", use(bench, await sent(bench, had.email, { user_id: had.user })));
   const moved = await sent(bench, has.email, { user_id: had.user });
-  await letIn(bench, "a link to somebody who has another address now", use(bench, moved), true);
-  await recorded(bench, "a link to somebody who has another address now", had.user, [noPasskeys]);
+  await letIn(bench, "a link to somebody who has another address now", use(bench, moved));
+  await recorded(bench, "a link to somebody who has another address now", had.user, []);
   for (const by of ["owner", "agent", "checkout guest", "expired session"] as const) {
     const link = await sent(bench, (await person(bench, plain)).email);
     await letIn(bench, `a link used by the ${by}`, use(bench, link, {}, elsewhere(), by));
