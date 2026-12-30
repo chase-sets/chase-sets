@@ -504,4 +504,18 @@ describe("managed Offer application and commitment", () => {
     );
     await expect(update("10.00")).rejects.toThrow("active");
   });
+
+  it.each([
+    ["refresh_required", "managed_offer_refresh_required"],
+    ["held", "managed_offer_held"],
+    ["unavailable", "managed_offer_held"],
+  ])("blames the policy's price, not the seller's stock, when the read says %s", async (managed_status, code) => {
+    const f = await managedFixture(createInMemoryEventStore().eventStore);
+    const params = await f.acceptance();
+    const row = (await f.db.query()).rows[0]!;
+    f.db.query.mockResolvedValue({ rows: [{ ...row, managed_status } as typeof row], rowCount: 1 });
+    await expect(
+      f.offers.acceptOffer(params, { ...context, audit: { ...context.audit, forAccountId: params.sellerAccountId } }),
+    ).rejects.toMatchObject({ code });
+  });
 });
