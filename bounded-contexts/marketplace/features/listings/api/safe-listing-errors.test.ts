@@ -159,6 +159,7 @@ const table = [
     "listing_quantity_exceeds_stock",
     "quantityExceedsStock",
   ],
+  ["quantity-sold", "/account/listings/lst_1/publish", "publishListing", 409, "listing_quantity_sold", "quantitySold"],
   [
     "item-details-loading",
     "/account/listings/lst_1/publish",
@@ -218,6 +219,7 @@ function tableError(code: (typeof table)[number][0]): Error {
     case "inventory-item-not-found":
     case "shipping-measure-missing":
     case "quantity-exceeds-stock":
+    case "quantity-sold":
     case "command-rejected":
       return new MarketplaceListingDomainError(code, "postgres password=secret");
     case "item-details-loading":

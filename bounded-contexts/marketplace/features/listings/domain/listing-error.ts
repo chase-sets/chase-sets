@@ -9,6 +9,7 @@ export type MarketplaceListingDomainErrorCode =
   | "already-listed"
   | "out-of-stock"
   | "quantity-exceeds-stock"
+  | "quantity-sold"
   | "command-rejected";
 
 /** A stored photo rule cannot be judged before the item's Catalog facts arrive. Nothing was stored; the same request can be sent again. */

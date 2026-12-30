@@ -92,6 +92,11 @@ export const listingErrorContract = {
     code: "listing_item_details_loading",
     copy: "marketplace.features.listings.api.route.error.itemDetailsLoading",
   },
+  "quantity-sold": {
+    status: 409,
+    code: "listing_quantity_sold",
+    copy: "marketplace.features.listings.api.route.error.quantitySold",
+  },
   "command-rejected": {
     status: 400,
     code: "listing_command_rejected",
