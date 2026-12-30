@@ -1342,17 +1342,21 @@ it.skipIf(!config)(
             other.release();
           }
         };
-        const overtakes = async (tag: string, change: readonly [string, string, JsonObject]) => {
+        const overtakes = async (tag: string, reason: string, change: readonly [string, string, JsonObject]) => {
           const receipt = await overtaken(native, change, () => probe());
           note(tag, tally(receipt)?.join(" ") ?? receipt);
-          await expect(overtaken(inc, change, () => ts())).rejects.toThrow("was recorded first.");
+          await expect(overtaken(inc, change, () => ts())).rejects.toThrow(reason);
           expect(await quarantine(native)).toEqual(await quarantine(inc));
           await both(tag + "-again");
         };
         await listed("l-a", { price_amount: "36" });
         await marketplace("l-a", "price-updated");
         const published = await report("a", "l-a");
-        await overtakes("o-listing", [published.streamId, "channel-listing.publication-recorded", published.payload]);
+        await overtakes("o-listing", "was recorded first.", [
+          published.streamId,
+          "channel-listing.publication-recorded",
+          published.payload,
+        ]);
         const [connection] = await all(
           native,
           "SELECT stream_id,max(stream_version)::int AS version FROM event_store_events WHERE stream_id=(SELECT stream_id FROM event_store_events WHERE payload->>'scope'='connection' AND payload->>'scopeKey'='a2' LIMIT 1) GROUP BY 1",
@@ -1365,7 +1369,11 @@ it.skipIf(!config)(
           scopeKey: "a2",
         });
         await channels(run, "channel-listing-reconciliation.run-enqueued", enqueued(1));
-        await overtakes("o-run", [run, "channel-listing-reconciliation.run-enqueued", enqueued(2)]);
+        await overtakes("o-run", "was asked for again during a page.", [
+          run,
+          "channel-listing-reconciliation.run-enqueued",
+          enqueued(2),
+        ]);
         console.info("o: a listing or run another change got to first is decided again");
 
         // What the incumbent refuses quarantines the fact's stream until it is corrected.
