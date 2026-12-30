@@ -390,7 +390,7 @@ function isDocsOnlyFile(filePath) {
   return matchesAny(filePath, docsOnlyPatterns);
 }
 
-function isTestOnlyOrDocumentationFile(filePath) {
+export function isTestOnlyOrDocumentationFile(filePath) {
   return (
     /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(filePath) ||
     /(?:^|\/)(?:__tests__|tests|test-support)\//.test(filePath) ||

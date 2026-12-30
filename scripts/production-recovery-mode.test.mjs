@@ -76,6 +76,31 @@ describe("production-recovery-mode", () => {
     ]);
   });
 
+  it("needs no fork when only tests and documents of a money context changed", () => {
+    const testFiles = [
+      "bounded-contexts/payments/features/payments/domain/domain.test.ts",
+      "bounded-contexts/settlement/features/payouts/tests/payout.db.test.ts",
+      "bounded-contexts/checkout/AGENTS.md",
+      "infrastructure/event-core-postgres/event-store.db.test.ts",
+    ];
+    const classify = (changedFiles) =>
+      classifyProductionRecoveryMode({
+        releaseCommit: RELEASE_COMMIT,
+        changedFilesJson: JSON.stringify(changedFiles),
+        forceRestorePoint: false,
+        recoveryReason: "",
+        checkedAt: "2026-07-01T12:00:00.000Z",
+      }).record;
+
+    expect(classify(testFiles)).toMatchObject({ mode: "pitr", matchedRules: [], changedFiles: testFiles });
+
+    const runtimeFile = "bounded-contexts/payments/features/payments/domain/domain.ts";
+    expect(classify([...testFiles, runtimeFile])).toMatchObject({
+      mode: "precreated-fork",
+      matchedRules: [{ filePath: runtimeFile, ruleId: "live-money-provider" }],
+    });
+  });
+
   it("supports manual hold only with an operator reason", () => {
     const result = classifyProductionRecoveryMode({
       releaseCommit: RELEASE_COMMIT,
