@@ -11,6 +11,7 @@ import { createPayoutBoundsPolicyRoutes } from "./features/payouts/api/payout-bo
 import { createPayoutReadinessRoutes } from "./features/payout-readiness/api/route";
 import { buildPayoutSetupProgress } from "./features/payout-readiness/domain/setup-progress";
 import { createPayoutReviewHoldRoutes } from "./features/wallets/api/payout-review-hold-route";
+import { createSupportHoldOperatorReleaseRoutes } from "./features/wallets/api/support-hold-operator-release-route";
 import { buildPayoutAvailability } from "./features/payouts/read-model/payout-summary";
 
 export type SettlementApiEnv = AuthenticatedApiEnv;
@@ -104,6 +105,7 @@ export function buildSettlementApi(services: SettlementServices) {
 
   app.route("/", createWalletRoutes(services.wallets, services.walletFundingRefundAttention));
   app.route("/", createPayoutReviewHoldRoutes(services.payoutReviewHold));
+  app.route("/", createSupportHoldOperatorReleaseRoutes(services.supportHoldOperatorRelease));
   app.route("/", createWalletAdjustmentRoutes(services.walletAdjustments, services.wallets));
   app.route("/", createStagingProofCreditRoutes(services.stagingProofCredits));
   app.route("/", createPayoutReadinessRoutes(services.payoutReadiness));

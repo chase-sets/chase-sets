@@ -80,6 +80,7 @@ Buyer and seller self-service cancellation are documented in [Self-Service Purch
 11. Order creation validates line multiplication, item-subtotal summation, buyer-charge summation, and Marketplace fee/seller-net splits with integer-cent arithmetic before recording an order.
 12. Order detail owns fulfillment and cancellation status but serves Marketplace's canonical directional Review facts from an Ordering-owned projection; it does not duplicate review eligibility, hold, reveal, or response policy.
 13. Offers accepted together carry one acceptance batch, and Ordering waits for the whole batch so that Offers with the same buyer, destination, seller and origin share one order and one shipping quote. When Checkout records that the sale ended with part of a batch accepted, Ordering records how many Offers that was and orders them as soon as it has that many. Neither fact waits for the other. An Offer accepted beyond that number gets its own order.
+14. Orders in progress never take more units of a Listing than the quantity its seller typed. Ordering claims the units under a lock on the Listing before it creates a checkout's orders, and before Marketplace accepts an Offer. A Listing with too few units left refuses the whole checkout, or the Offer. The claim ends in the transaction that stores the quantity Marketplace counted the order in, when the order is cancelled, or after 15 minutes. An accepted Offer always gets its order. A Listing that offers everything in stock is guarded by Inventory's holds instead.
 
 ## Order Outcome
 

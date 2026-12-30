@@ -44,51 +44,47 @@
     "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:404 directly synchronizes payments_return_label_sources from an incoming projection or command fact; no prior row state decides this write."
   },
   {
-    "id": "exception-a5ae273f923aa5a7",
+    "id": "exception-e0bfae7ea4321e9a",
     "binding": {
       "module": "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts",
       "kind": "UPDATE",
       "table": "payments_support_refund_effects",
-      "digest": "1f342767667f8b7082553b8b5010cd6e771f256fec5f0779943fe61f005f7195",
-      "boundary": "\"support.support-request.refund-released.v1\""
+      "digest": "9a48cf916d922c10b620bb14c4db3649ceb77bdfa56d3f432dbb9f97dc639afa"
     },
     "classification": "key-only but safe",
-    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:553 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
+    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:586 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
   },
   {
-    "id": "exception-ece18eea607fbcb0",
+    "id": "exception-88f8f4523ad23caf",
     "binding": {
       "module": "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts",
       "kind": "UPDATE",
       "table": "payments_support_refund_effects",
-      "digest": "f0755315fbcf9e751b89e09c2963d07b0dc320e62ceecb0fa17dc903c5245f6a",
-      "boundary": "\"support.support-request.refund-released.v1\""
+      "digest": "8ad87e2b97ee34638269554a7b8c0103006856fe04f9f94d123bc86e5a75d205"
     },
     "classification": "key-only but safe",
-    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:566 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
+    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:610 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
   },
   {
-    "id": "exception-0f2d892653fb6715",
+    "id": "exception-8ee984742f17dcd1",
     "binding": {
       "module": "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts",
       "kind": "UPDATE",
       "table": "payments_support_refund_effects",
-      "digest": "1f342767667f8b7082553b8b5010cd6e771f256fec5f0779943fe61f005f7195",
-      "boundary": "\"support.support-request.return-refund-released\""
+      "digest": "1f342767667f8b7082553b8b5010cd6e771f256fec5f0779943fe61f005f7195"
     },
     "classification": "key-only but safe",
-    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:687 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
+    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:770 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
   },
   {
-    "id": "exception-e352f1de622cd379",
+    "id": "exception-0253ce4d0115cfb7",
     "binding": {
       "module": "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts",
       "kind": "UPDATE",
       "table": "payments_support_refund_effects",
-      "digest": "f0755315fbcf9e751b89e09c2963d07b0dc320e62ceecb0fa17dc903c5245f6a",
-      "boundary": "\"support.support-request.return-refund-released\""
+      "digest": "f0755315fbcf9e751b89e09c2963d07b0dc320e62ceecb0fa17dc903c5245f6a"
     },
     "classification": "key-only but safe",
-    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:708 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
+    "reason": "UPDATE at bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts:784 directly synchronizes payments_support_refund_effects from an incoming projection or command fact; no prior row state decides this write."
   }
 ]
