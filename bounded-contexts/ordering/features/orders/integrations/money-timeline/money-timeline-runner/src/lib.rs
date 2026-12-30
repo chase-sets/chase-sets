@@ -19,6 +19,7 @@ pub const REFUND_FAILED: &str = "payments.refund-failed";
 pub const PAYMENT_REFUNDED: &str = "payments.payment-refunded";
 pub const OPENED: &str = "support.support-request.opened";
 pub const RESOLVED: &str = "support.support-request.resolved";
+pub const RETURN_DECIDED: &str = "support.support-request.return-decided";
 pub const CLOSED: &str = "support.support-request.closed";
 pub const CANCELLED: &str = "support.support-request.cancelled";
 pub const COVERAGE_SETTLED: &str = "settlement.protection-coverage.settled.v1";
@@ -29,7 +30,7 @@ pub const PAYMENTS_EVENT_TYPES: [&str; 4] = [
     REFUND_FAILED,
     PAYMENT_REFUNDED,
 ];
-pub const SUPPORT_EVENT_TYPES: [&str; 4] = [OPENED, RESOLVED, CLOSED, CANCELLED];
+pub const SUPPORT_EVENT_TYPES: [&str; 5] = [OPENED, RESOLVED, RETURN_DECIDED, CLOSED, CANCELLED];
 pub const SETTLEMENT_EVENT_TYPES: [&str; 1] = [COVERAGE_SETTLED];
 /// The subscriptions' manifest orders.
 pub const PAYMENTS_ORDER: u32 = 74;
@@ -129,6 +130,13 @@ pub const RESOLVED_SQL: &str = r#"UPDATE ordering_order_support_money_pages
              last_stream_version = $6
          WHERE support_request_id = $1
            AND last_stream_version < $6"#;
+pub const RETURN_DECIDED_SQL: &str = r#"UPDATE ordering_order_support_money_pages
+         SET refund_amount = COALESCE($2, refund_amount),
+             active_hold = CASE WHEN $3 THEN FALSE ELSE active_hold END,
+             released_at = CASE WHEN $3 THEN $4 ELSE released_at END,
+             last_stream_version = $5
+         WHERE support_request_id = $1
+           AND last_stream_version < $5"#;
 pub const CLOSED_SQL: &str = r#"UPDATE ordering_order_support_money_pages
          SET status = 'closed',
              active_hold = CASE
@@ -310,6 +318,7 @@ pub fn plan(fact: &Fact) -> Option<Result<Vec<Statement>, Stop>> {
         PAYMENT_REFUNDED => refunded(data),
         OPENED => opened(data, &version),
         RESOLVED => resolved(data, &version),
+        RETURN_DECIDED => return_decided(data, &version),
         CLOSED => keyed(CLOSED_SQL, data, "supportRequestId", "closedAt", &version),
         CANCELLED => keyed(
             CANCELLED_SQL,
@@ -437,6 +446,26 @@ fn resolved(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, 
             )?,
             Some(hold.to_string()),
             bind(prop(resolution, "resolvedAt", "resolution")?, "resolvedAt")?,
+            Some(version.to_owned()),
+        ],
+    )])
+}
+
+/// Support's decision on a return: its amount, unless it names none. One that refunds nothing
+/// also ends the hold.
+fn return_decided(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, Stop> {
+    let nothing = data.get("outcome").and_then(Value::as_str) == Some("none");
+    let amount = match nothing {
+        true => Some("0.00".to_owned()),
+        false => bind(data.get("refundAmount"), "refundAmount")?,
+    };
+    Ok(vec![run(
+        RETURN_DECIDED_SQL,
+        vec![
+            bind(data.get("supportRequestId"), "supportRequestId")?,
+            amount,
+            Some(nothing.to_string()),
+            bind(data.get("decidedAt"), "decidedAt")?,
             Some(version.to_owned()),
         ],
     )])
