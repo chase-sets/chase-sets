@@ -259,8 +259,10 @@ pub struct Account {
     pub status: Option<&'static str>,
     /// Each once and in order.
     pub badges: BTreeSet<String>,
+    /// `accountType`
+    pub sort: String,
+    pub display_name: String,
     name: String,
-    display_name: String,
 }
 
 impl Account {
@@ -282,8 +284,11 @@ impl Account {
                 self.badges.remove(badge);
             }
         }
+        let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
+        if kind == "created" {
+            self.sort = text("accountType");
+        }
         if ["created", "profile-updated"].contains(&kind) {
-            let text = |name: &str| payload[name].as_str().unwrap_or_default().to_owned();
             self.name = text("name");
             self.display_name = text("displayName");
         }
@@ -348,6 +353,8 @@ pub struct Contact {
     /// `email` or `phone`.
     pub sort: String,
     pub value: String,
+    /// Whether they have shown that it is theirs.
+    pub is_verified: bool,
 }
 
 impl User {
@@ -368,11 +375,13 @@ impl User {
                         id: text(first, "contactMethodId"),
                         sort: text(first, "type"),
                         value: text(first, "value"),
+                        is_verified: !first["verifiedAt"].is_null(),
                     },
                     None => Contact {
                         id: format!("{id}-primary-email"),
                         sort: "email".into(),
                         value: text(payload, "primaryEmail"),
+                        is_verified: false,
                     },
                 };
                 if kind == "created" && !first.value.is_empty() {
@@ -383,7 +392,14 @@ impl User {
                 id: text(payload, "contactMethodId"),
                 sort: text(payload, "contactMethodType"),
                 value: text(payload, "value"),
+                is_verified: false,
             }),
+            "contact-method-verified" => {
+                let id = text(payload, "contactMethodId");
+                for contact in self.contacts.iter_mut().filter(|it| it.id == id) {
+                    contact.is_verified = true;
+                }
+            }
             "auth-method-enabled" => {
                 self.ways.insert(text(payload, "authMethod"));
             }

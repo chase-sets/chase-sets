@@ -30,6 +30,7 @@ mod memberships;
 mod names;
 mod owners;
 mod preferences;
+mod registering;
 mod reports;
 mod routes;
 mod shapes;

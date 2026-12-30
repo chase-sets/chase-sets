@@ -5,14 +5,19 @@
 //! person may do what it records, and has stored its own part. Each can be called again: what is so already is not
 //! recorded twice.
 
-pub use crate::logins::Owner as LoginOwner;
+/// What Auth asks for before it ends what an agent may do for somebody: `delegationTransaction`.
+pub use crate::closing::{begin, close, delegation, drive};
 use crate::{
     commands::{Commands, Ended, Told, refused},
     logins,
     owners::{self, Invitation, Owner, PROVABLE, User, event},
-    user_commands::{UNMADE, sign_in_by},
+    registering,
+    user_commands::{BY_CODE, UNMADE, VERIFIED, sign_in_by},
 };
-use chase_sets_api_mounts::{Commits, Failed};
+pub use crate::{
+    logins::Owner as LoginOwner, owners::Contact, registering::Registered, user_commands::Sort,
+};
+use chase_sets_api_mounts::{Answer, Commits, Failed};
 use chase_sets_event_store::{Context, Pool, Trace, read_stream};
 use chase_sets_projection_runner::time;
 use serde_json::json;
@@ -116,13 +121,61 @@ impl<'a> ForAuth<'a> {
 
     /// `verifyInvitationAcceptanceTokenForAuth`: whether what has this `hash` lets somebody accept an invitation now.
     pub async fn is_invited_by(&self, invitation: &str, hash: &str) -> Result<bool, Failed> {
-        let kind = Invitation::KIND;
-        let mut session = self.commands.db.session().await?;
-        let history = read_stream(&mut session, &kind.stream(invitation), usize::MAX).await?;
-        let read = |_: owners::Invalid| Failed("an identity stream cannot be read".into());
-        let owner = Owner::of(kind, invitation, history.iter()).map_err(read)?;
         let now = now()?;
+        let owner = self.read::<Invitation>(invitation).await?;
         Ok(Invitation::of(&owner).is_some_and(|it| it.is_proven_by(hash, now)))
+    }
+
+    /// `createPersonalIdentityForAuth`: somebody new, once they have proved this address or number. Who is there
+    /// already is told as they are. An answer says why they are not registered.
+    pub async fn register(
+        &self,
+        proven: (Sort, &str),
+        name: &str,
+    ) -> Result<Result<Registered, Answer>, Failed> {
+        match registering::register(&self.commands, proven, name).await {
+            Ok(registered) => Ok(Ok(registered)),
+            Err(Ended::Told(answer)) => Ok(Err(answer)),
+            Err(Ended::Failed(failed)) => Err(failed),
+        }
+    }
+
+    /// `GET /internal/auth/users/:id/contact-proof`: where they are reached, and which of that they have shown to
+    /// be theirs.
+    pub async fn contacts(&self, user: &str) -> Result<Vec<Contact>, Failed> {
+        let owner = self.read::<User>(user).await?;
+        Ok(User::of(&owner)
+            .map(|user| user.contacts.clone())
+            .unwrap_or_default())
+    }
+
+    /// `verifyContactMethodForAuth`: that they have shown it to be theirs. Nothing is stored of one they do not have.
+    pub async fn verify(&self, user: &str, (sort, value): (Sort, &str)) -> Result<(), Failed> {
+        let at = time::iso(now()?).ok_or_else(|| Failed("a time out of its range".into()))?;
+        let verified = self.commands.carry_out(user, |it: &User| {
+            let mut contacts = it.contacts.iter();
+            let own = contacts.find(|own| own.sort == sort.name() && own.value == value);
+            let verified = own.filter(|own| !own.is_verified).map(|own| {
+                let verified = json!({ "contactMethodId": own.id, "verifiedAt": at });
+                event(VERIFIED, verified)
+            });
+            Ok(verified)
+        });
+        verified.await.map(drop).map_err(undone)
+    }
+
+    /// `enableSmsCodeForAuth`: that a code to their phone signs them in.
+    pub async fn sign_in_by_code(&self, user: &str) -> Result<(), Failed> {
+        let added = sign_in_by(&self.commands, user, Some(BY_CODE), true).await;
+        added.map(drop).map_err(undone)
+    }
+
+    /// One as it is now, or before it is made.
+    async fn read<T: Told>(&self, id: &str) -> Result<Owner, Failed> {
+        let mut session = self.commands.db.session().await?;
+        let history = read_stream(&mut session, &T::KIND.stream(id), usize::MAX).await?;
+        let unread = |_: owners::Invalid| Failed("an identity stream cannot be read".into());
+        Owner::of(T::KIND, id, history.iter()).map_err(unread)
     }
 
     /// These are two changes, so the first may be all there is of it until it is called again.
