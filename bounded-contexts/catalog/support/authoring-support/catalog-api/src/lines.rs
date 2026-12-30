@@ -431,7 +431,12 @@ fn is_circular(start: &str, edges: &[(String, String)]) -> bool {
 
 /// `stableHash`
 fn hashed(value: &Value) -> String {
-    let digest = Sha256::digest(canonical(value));
+    sha256(&canonical(value))
+}
+
+/// In hexadecimal digits.
+pub fn sha256(text: &str) -> String {
+    let digest = Sha256::digest(text);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

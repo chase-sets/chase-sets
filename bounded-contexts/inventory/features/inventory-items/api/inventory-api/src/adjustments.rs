@@ -80,6 +80,8 @@ struct Change {
     code: Option<String>,
     /// None where nothing is said, and then the event says nothing either.
     note: Option<Option<String>>,
+    /// The order whose stock came back, if any.
+    source: Value,
     what: What,
 }
 
@@ -192,6 +194,7 @@ impl Change {
             reason: js::trim(&reason).to_owned(),
             code: code.map(str::to_owned),
             note,
+            source: Value::Null,
             what,
         })
     }
@@ -203,8 +206,13 @@ impl Change {
             "accountId": js::trim(&self.account),
             "itemId": js::trim(&self.item),
             "quantityDelta": 0,
-            "sourceRef": null,
+            "sourceRef": self.source,
         });
+        if let Some(source) = intent["sourceRef"].as_object_mut() {
+            for named in source.values_mut() {
+                *named = named.as_str().map(js::trim).into();
+            }
+        }
         self.say(&mut intent);
         match &self.what {
             What::Correction { entry, cost } => {
@@ -254,7 +262,7 @@ impl Change {
         let mut payload = json!({
             "itemId": self.item,
             "quantityDelta": delta,
-            "sourceRef": null,
+            "sourceRef": self.source,
         });
         self.say(&mut payload);
         payload
@@ -294,7 +302,7 @@ pub async fn adjust(
     let done = async {
         loop {
             let mut work = making.begin().await?;
-            let done = make(&mut work, &change).await;
+            let done = make(&mut work, &change, "").await;
             if let Some(done) = making.finish(work, done).await? {
                 return Ok::<_, Stop>(done);
             }
@@ -306,9 +314,34 @@ pub async fn adjust(
     }
 }
 
-async fn make(work: &mut Work<'_>, change: &Change) -> Result<Value, Stop> {
+/// Puts what came back from an order in stock again, as a part of the change that says so.
+pub async fn restock(
+    work: &mut Work<'_>,
+    account: &str,
+    item: &str,
+    quantity: i64,
+    source: &Value,
+    reason: &str,
+) -> Result<(), Stop> {
+    let change = Change {
+        account: account.to_owned(),
+        item: item.to_owned(),
+        reason: reason.to_owned(),
+        code: Some(reason.to_owned()),
+        note: None,
+        source: source.clone(),
+        what: What::More {
+            quantity,
+            cost: None,
+            acquired: Acquired::read(None)?,
+        },
+    };
+    make(work, &change, "/restock-stock").await.map(|_| ())
+}
+
+async fn make(work: &mut Work<'_>, change: &Change, path: &str) -> Result<Value, Stop> {
     let step = Step {
-        path: "",
+        path,
         family: "item-adjust",
         target: &change.item,
         intent: change.intent(),
@@ -398,7 +431,10 @@ async fn add(
     let mut payload = change.adjusted(quantity);
     payload["acquisitionOccurrence"] = acquired.fact(ms)?;
     payload["receipt"] = cost.unwrap_or(&Cost::Unknown).fact(quantity);
-    needs_reason(&change.reason)?;
+    // Only what a return puts back says where it is from.
+    if change.source.is_null() {
+        needs_reason(&change.reason)?;
+    }
     stock::close(work, account, id).await?;
     if total <= 0 {
         certificates::claim(work, account, id, &stock.card).await?;
