@@ -176,10 +176,11 @@ describeDb("an order's open support case", () => {
   it("asks for two approvals of a split remedy whatever kind the proposal names", async () => {
     const { id } = await open("ord_1", buyer);
     await project();
+    // A refund that waits for the return has not been made, so a remedy can still be proposed.
     await db().query(
       `UPDATE support_request_pages
        SET status = 'resolved',
-           resolution = '{"resolutionType":"full-refund","refundAmount":"24.00","resolvedAt":"2026-10-12T12:00:00.000Z"}'
+           resolution = '{"resolutionType":"return-for-refund","refundAmount":"24.00","resolvedAt":"2026-10-12T12:00:00.000Z"}'
        WHERE support_request_id = $1`,
       [id],
     );
