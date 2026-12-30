@@ -70,6 +70,8 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
         "ordering.fulfillment-order-group-admission-subscription": () =>
           services.shipments.shipmentGroupAdmissionHandlers,
         "identity.fulfillment-account-projection": () => buildFulfillmentAccountProjectionHandlers(services.db),
+        "payments.fulfillment-payment-dispute-source-projection": () =>
+          buildFulfillmentPaymentDisputeSourceProjectionHandlers(services.db),
         "ordering.fulfillment-order-source-projection": () =>
           buildFulfillmentOrderProjectionHandlers(services.db, {
             onReadyForFulfillment: async (params) => {
@@ -97,8 +99,6 @@ const contextModule = defineBoundedContextModule<FulfillmentServices, PgTransact
               });
             },
           }),
-        "payments.fulfillment-payment-dispute-source-projection": () =>
-          buildFulfillmentPaymentDisputeSourceProjectionHandlers(services.db),
         "platform-operations.fulfillment-support-return-source-projection": () =>
           buildFulfillmentSupportReturnSourceProjectionHandlers(services.db),
       },
