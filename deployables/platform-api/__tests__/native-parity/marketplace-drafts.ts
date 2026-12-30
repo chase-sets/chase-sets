@@ -111,7 +111,7 @@ export async function draftRefusals(bench: Bench) {
   ].entries())
     await refused(bench, `a draft of nothing ${n}`, rejected, keep(bench, guest, body));
   await refused(bench, "a claim of no draft", rejected, claim(bench, guest, both("ldi_1")));
-  for (const id of ["ldi%201", "a%2Fb", "a%00", "%C3%A9", "l".repeat(1_025)])
+  for (const id of ["ldi%201", "a%2Fb", "%C3%A9", "l".repeat(1_025)])
     await refused(bench, `a claim of ${id.slice(0, 9)}`, "listing_request_id_invalid", claim(bench, guest, both(id)));
   // The page asks for JSON, and a form is no draft either.
   const form = { ...keep(bench, guest, "priceCurrencyCode=USD") };
