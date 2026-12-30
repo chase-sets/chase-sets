@@ -12,5 +12,6 @@ pub mod record;
 pub mod scryfall;
 pub mod sync;
 pub mod target;
+pub mod tcgdex;
 #[cfg(test)]
 mod tests;
