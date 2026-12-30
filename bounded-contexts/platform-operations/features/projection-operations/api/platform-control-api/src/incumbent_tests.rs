@@ -46,14 +46,17 @@ fn the_typescript_is_the_one_this_follows() {
     let method = |name: &str| part(STORE, &format!("\n    {name}: async ("), "\n    },\n");
     let signal = |name: &str| part(SIGNALS, &format!("\n    async {name}() {{"), "\n    },\n");
     let pins = [
-        (part(ROUTES, "app.get(\"/wake-status\"", "\n  });\n"), 0),
+        (
+            part(ROUTES, "app.get(\"/wake-status\"", "\n  });\n"),
+            0x4601_4a48_2ab3_5c3c,
+        ),
         (
             part(
                 ROUTES,
                 "app.post(\"/:projectionKey/blocked-streams/:streamId/retry\"",
                 "app.get(\"/operations/:operationId/events\"",
             ),
-            0,
+            0x5417_b865_bd74_2d14,
         ),
         (
             part(
@@ -61,49 +64,94 @@ fn the_typescript_is_the_one_this_follows() {
                 "app.post(\"/operations/:operationId/cancel\"",
                 "\n  });\n",
             ),
-            0,
+            0xef45_8b8f_f39b_2bfd,
         ),
-        (function(ROUTES, "loadWakeStatus"), 0),
-        (function(ROUTES, "readWakeStoreStatus"), 0),
-        (function(ROUTES, "readWakeRelayStatus"), 0),
-        (function(ROUTES, "readWakeSchedulerStatus"), 0),
-        (function(ROUTES, "readStructuralMetadataString"), 0),
-        (function(ROUTES, "readFiniteNumber"), 0),
-        (function(ROUTES, "toAgeMs"), 0),
-        (function(ROUTES, "requireProjectionOperationsActor"), 0),
-        (function(ROUTES, "classifyWorkerHeartbeats"), 0),
-        (function(ROUTES, "readJsonBody"), 0),
-        (function(ROUTES, "readLimit"), 0),
-        (function(ROUTES, "readProjectionOperationState"), 0),
-        (function(ROUTES, "enqueueProjectionOperation"), 0),
-        (function(ROUTES, "readProjectionKeyContextName"), 0),
+        (function(ROUTES, "loadWakeStatus"), 0xff8f_ea5a_46a1_b00d),
+        (
+            function(ROUTES, "readWakeStoreStatus"),
+            0xc5ad_b0f3_e59e_2cad,
+        ),
+        (
+            function(ROUTES, "readWakeRelayStatus"),
+            0x45e0_a431_cb0d_d9e9,
+        ),
+        (
+            function(ROUTES, "readWakeSchedulerStatus"),
+            0x997c_be38_dca0_8d04,
+        ),
+        (
+            function(ROUTES, "readStructuralMetadataString"),
+            0x34fe_03a1_42ae_3ccd,
+        ),
+        (function(ROUTES, "readFiniteNumber"), 0xc453_cc09_573b_e43e),
+        (function(ROUTES, "toAgeMs"), 0x3ff4_8868_4b0e_b39d),
+        (
+            function(ROUTES, "requireProjectionOperationsActor"),
+            0xdd5c_a0f8_e87a_1c28,
+        ),
+        (
+            function(ROUTES, "classifyWorkerHeartbeats"),
+            0xb1dd_c94e_0448_90dc,
+        ),
+        (function(ROUTES, "readJsonBody"), 0xf95e_0f9b_b0b8_d95f),
+        (function(ROUTES, "readLimit"), 0xccd7_5619_9c52_d37e),
+        (
+            function(ROUTES, "readProjectionOperationState"),
+            0x9c02_5024_f808_ea8d,
+        ),
+        (
+            function(ROUTES, "enqueueProjectionOperation"),
+            0xfc40_ba21_fcb1_09c6,
+        ),
+        (
+            function(ROUTES, "readProjectionKeyContextName"),
+            0x4e82_2abd_7c86_9e42,
+        ),
         (
             part(STORE, "const readWorkerHeartbeatHistory = ", "\n  };\n"),
-            0,
+            0x575c_8700_0c42_fee0,
         ),
-        (part(STORE, "const MINUTE_MS", "\n/**"), 0),
-        (method("enqueueProjectionOperation"), 0),
-        (method("cancelProjectionOperation"), 0),
-        (method("getProjectionOperation"), 0),
-        (method("listProjectionOperations"), 0),
-        (method("summarizeProjectionOperations"), 0),
-        (method("listProjectionWakeRelayCursors"), 0),
+        (
+            part(STORE, "const MINUTE_MS", "\n/**"),
+            0x7e1a_15fc_e5cf_2410,
+        ),
+        (method("enqueueProjectionOperation"), 0xb80c_d301_15a4_6469),
+        (method("cancelProjectionOperation"), 0xcac0_ede1_dfc8_c05f),
+        (method("getProjectionOperation"), 0x6355_1c3d_5cbe_dd9c),
+        (method("listProjectionOperations"), 0xde13_d23d_8d4e_a228),
+        (
+            method("summarizeProjectionOperations"),
+            0xc492_2857_a4de_37bc,
+        ),
+        (
+            method("listProjectionWakeRelayCursors"),
+            0xdb99_da88_706b_f37b,
+        ),
         (
             part(
                 STORE,
                 "function buildProjectionOperationPredicates(",
                 "\nasync function listProjectionOperationEvents(",
             ),
-            0,
+            0xaa24_4138_8492_2c21,
         ),
-        (function(STORE, "readJsonRecord"), 0),
-        (signal("summarizeProjectionWakeIntents"), 0),
-        (signal("summarizeProjectionWakeIntentBreakdown"), 0),
-        (signal("summarizeCheckpointSignals"), 0),
-        (function(NOTICES, "createWorkSignalEnvelope"), 0),
+        (function(STORE, "readJsonRecord"), 0x43dd_2e9c_1c94_3cc1),
+        (
+            signal("summarizeProjectionWakeIntents"),
+            0x83be_466e_3b40_8668,
+        ),
+        (
+            signal("summarizeProjectionWakeIntentBreakdown"),
+            0x0f7d_d4fa_f5a5_38a4,
+        ),
+        (signal("summarizeCheckpointSignals"), 0xee47_da14_6ca9_17bb),
+        (
+            part(NOTICES, "function createWorkSignalEnvelope<", "\n}\n"),
+            0xa1e4_efb2_c092_f31b,
+        ),
         (
             function(REGISTRY, "isEventStoreWakeNotificationEmissionEnabled"),
-            0,
+            0xb786_0d30_2947_c5ce,
         ),
         (
             part(
@@ -111,9 +159,12 @@ fn the_typescript_is_the_one_this_follows() {
                 "export const PROJECTION_WAKE_RELAY_ACTIVE_LEASE_NAME",
                 ";\n",
             ),
-            0,
+            0x3844_9f53_2ef5_a809,
         ),
-        (function(ATTENTION, "buildWakeAttentionItems"), 0),
+        (
+            function(ATTENTION, "buildWakeAttentionItems"),
+            0x622e_e0aa_c82a_5fe2,
+        ),
     ];
     let changed: Vec<String> = pins
         .iter()
