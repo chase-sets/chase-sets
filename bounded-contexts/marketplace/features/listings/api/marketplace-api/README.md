@@ -320,10 +320,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     `listing_command_rejected`, and so are one too many and a claim of a draft that is gone or another's.
     A claim by an id nothing can be stored under is 400 `listing_request_id_invalid`.
 22. What a price would leave a seller is 400 `listing_command_rejected` for a price that is none or nothing,
-    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for such
-    a price. An item
-    no item is named like is 400 `listing_request_id_invalid`, and one the account does not have 400
-    `inventory_item_not_found`.
+    and 500 where there are no terms. Where only the evidence is asked for, no rule about prices holds for
+    such a price. An item no item is named like is 400 `listing_request_id_invalid`, and one the account does
+    not have 400 `inventory_item_not_found`.
 23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
     400 `validation_failed`. A body that is no JSON or is `null` is told in words of our own, and so is a product
     no product is named like. A text with a NUL is refused. A card whose dimensions cannot be read is 500.

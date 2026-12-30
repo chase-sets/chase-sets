@@ -856,10 +856,12 @@ mod tests {
                 }
                 SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
-                CAPACITY | UNLISTED if rule.method == Method::GET => assert!(told.is_err()),
-                SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN | WINDOW
-                | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM | READINESS
-                | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK => {
+                GATE | GATE_ONE | CAPACITY | UNLISTED if rule.method == Method::GET => {
+                    assert!(told.is_err())
+                }
+                GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
+                | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
+                | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }
