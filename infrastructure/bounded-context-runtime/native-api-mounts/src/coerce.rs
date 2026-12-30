@@ -13,6 +13,12 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
     serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
 }
 
+/// `isGuestOwnerId`: whether an id names one guest. Its prefix alone names nobody.
+pub fn is_guest(id: &str) -> bool {
+    let named = id.strip_prefix("anon_");
+    named.is_some_and(|name| name.starts_with(|first| !js::is_whitespace(first)))
+}
+
 /// `decodeURIComponent`. None where it throws.
 pub fn decode_uri_component(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
@@ -257,6 +263,25 @@ mod tests {
         ] {
             assert_eq!(encode_uri_component(text), escaped);
             assert_eq!(decode_uri_component(escaped).as_deref(), Some(text));
+        }
+    }
+
+    #[test]
+    fn an_id_names_a_guest_by_more_than_its_prefix() {
+        for id in ["anon_1", "anon__", "anon_\u{85}", "anon_\u{1f409} x"] {
+            assert!(is_guest(id), "{id:?}");
+        }
+        for id in [
+            "",
+            "anon_",
+            "anon_ 1",
+            "anon_\u{feff}1",
+            "anon_\u{a0}",
+            " anon_1",
+            "Anon_1",
+            "acc_1",
+        ] {
+            assert!(!is_guest(id), "{id:?}");
         }
     }
 }

@@ -88,6 +88,7 @@ async function refused(bench: Bench, name: string, ask: AskOf, message: string, 
 }
 
 const unmade = "Policy document must be created before it can be revised.";
+const moved = "This policy was changed a moment ago. Look at it again, then repeat your change.";
 const meets = {
   [allSchedules]:
     "Another active schedule already covers this account type on some of these dates. Change the dates, or end that schedule first.",
@@ -265,6 +266,15 @@ export async function across(bench: Bench) {
         door,
       );
     }
+    // A fee is put in force only beside what the page shows as it is.
+    if (index(path) === 0)
+      await refused(
+        bench,
+        `${path}: made while its page is behind`,
+        post(bench, path, { ...body, ...during(2_051) }),
+        moved,
+      );
+    await bench.sync();
     // Two that only touch do not meet.
     await make(bench, `${path}: the year after`, path, { ...body, ...during(2_051) });
     await make(bench, `${path}: one that is not in force`, path, { ...body, status: "inactive" });

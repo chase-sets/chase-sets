@@ -81,6 +81,7 @@ export async function lists(bench: Bench) {
     ["the owner of a cart", named(cartOwner, anonymous.one), 0],
     ["an account", named(listOwner, commands.committed.owner), 0],
     ["nothing", named(listOwner, ""), 0],
+    ["a guest without a name", named(listOwner, "anon_"), 0],
   ] as const)
     for (const caller of ["nobody", "owner", "checkout guest"] as const) {
       const title = `a list without an account: ${name}, asked by ${caller}`;
@@ -248,6 +249,7 @@ export async function attempts(bench: Bench) {
   await asks("another's cart", anothers, ["not-observed"]);
   for (const [name, path, headers] of [
     ["a cart by nobody", attempt(anonymousCart, "guest"), {}],
+    ["a cart by a guest without a name", attempt(anonymousCart, "guest"), named(cartOwner, "anon_ ")],
     ["a cart by the owner of a list", attempt(anonymousCart, "guest"), named(listOwner, anonymous.one)],
     ["a list by the owner of a cart", attempt(anonymousList, "guest"), named(cartOwner, anonymous.one)],
     ["a cart of an account", attempt(committed, "guest"), named(cartOwner, committed.owner)],

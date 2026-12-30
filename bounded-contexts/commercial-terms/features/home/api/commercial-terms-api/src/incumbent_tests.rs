@@ -311,7 +311,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  function isConcurrencyConflict(",
             "    resolvePolicy: resolver",
-            0x0b9f_4ab9_ba8c_7602,
+            0x998b_0aec_8640_45ef,
         ),
         (
             WINDOWS,

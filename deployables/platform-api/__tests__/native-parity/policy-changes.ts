@@ -48,6 +48,7 @@ export const during = (year: number) => ({
 const good = ({ body }: Kind, year: number): Line => ({ ...body, ...during(year) });
 
 export const unmade = "Policy document must be created before it can be revised.";
+const moved = "This policy was changed a moment ago. Look at it again, then repeat your change.";
 const covered = (one: string, { key }: Kind) =>
   `Active policy document ${one} already covers policy '${key}' for that effective window.`;
 /** Times something cannot begin or end at. */
@@ -63,6 +64,7 @@ const audit = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
 } as unknown as EventStoreContext;
+const created = "platform-policy.document.created";
 const revised = "platform-policy.document.revised";
 type Told = Readonly<{ eventType: string; payload: Data }>;
 
@@ -94,7 +96,7 @@ export function policyChanges(
     compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
   }
 
-  /** Of what is in force only the documents the others are read against, from now until 2028. */
+  /** Of what is in force only the documents the others are read against, from now until 2028. None has an event. */
   async function settled(bench: Bench) {
     const keys = kinds.map(({ key }) => key);
     const documents = kinds.map(({ document }) => document);
@@ -105,7 +107,7 @@ export function policyChanges(
     );
     await everywhere(
       bench,
-      "UPDATE platform_policy_documents SET status = 'active', effective_until = '2028-01-01' WHERE document_id = ANY($1)",
+      "UPDATE platform_policy_documents SET status = 'active', effective_until = '2028-01-01', stream_version = 0 WHERE document_id = ANY($1)",
       [documents],
     );
   }
@@ -187,6 +189,12 @@ export function policyChanges(
         await compare.same(`${which}: one without an end, ${door}`, 400, post(bench, kind, first), { door });
         await version(`its own window, ${door}`, change(body), door === "front" ? 4 : 5, door);
       }
+      // One is put in force only beside what the page shows as it is.
+      for (const door of ["front", "back"] as const) {
+        const name = `${which}: made while its page is behind, ${door}`;
+        await refused(bench, name, post(bench, kind, good(kind, 2_051)), moved, door);
+      }
+      await bench.sync();
       // Two that only touch do not meet, and one that is not in force meets nothing.
       await compare.same(`${which}: the year after`, 201, post(bench, kind, good(kind, 2_051)));
       await compare.same(`${which}: one that is not in force`, 201, post(bench, kind, ended));
@@ -330,6 +338,41 @@ export function policyChanges(
         );
         await align(bench);
       }
+      // One more is put in force only after what holds another that is.
+      await bench.sync();
+      const more = await begun(bench, kind);
+      const other = `platform-policy.document-${more.one}`;
+      const next = post(bench, kind, good(kind, 2_250 + made));
+      const change = (client: PgPoolClient, side: Side) =>
+        createPostgresEventStore({ pool: databases.on(side, context) }).appendToStreamsInTransaction(client, [
+          {
+            streamId: other,
+            expectedVersion: 1,
+            context: audit,
+            events: [{ eventType: revised, payload: own(kind, more.one, more.year) }],
+          },
+        ]);
+      const look = (client: PgPoolClient) =>
+        client.query("SELECT FROM event_store_streams WHERE stream_id = $1 FOR UPDATE", [other]);
+      for (const [name, hold, status] of [
+        ["while another changes", change, 400],
+        ["while another is held", look, 201],
+      ] as const) {
+        await held.blocking(
+          bench,
+          hold,
+          async (release) => {
+            const answer = compare.same(`${kind.name}: made ${name}`, status, next);
+            await held.waiting(bench, context);
+            await release();
+            const { native } = await answer;
+            if (status === 400) says(bench, `${kind.name}: made ${name}`, native, moved);
+          },
+          context,
+        );
+        await align(bench);
+        await bench.sync();
+      }
     }
     await bench.sync();
   }
@@ -355,6 +398,17 @@ export function policyChanges(
     await leaves(bench, all[0][1], ask, 1);
     await again("changed after a caller left", ask, 3);
     await bench.sync();
+
+    // One that is made is made once, whatever its caller heard. The page is behind until it is told.
+    for (const [n, death] of deaths(created).entries()) {
+      const next = post(bench, kind, good(kind, 2_290 + n));
+      await dies(bench, death, next, 400, 201);
+      if (death[2]) await refused(bench, `made again after a death at ${death[0]}`, next, moved);
+      else await compare.same(`made after a death at ${death[0]}`, 201, next);
+      await bench.sync();
+      const { native } = await compare.same(`made once more after ${death[0]}`, 400, next);
+      compare.note(`made once more after ${death[0]}`, native.text.includes("already covers") ? null : native.text);
+    }
   }
 
   /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
@@ -367,8 +421,20 @@ export function policyChanges(
       const versions = answers.filter(({ status }) => status === 200).map((answer) => answer.json<Made>().version);
       const inOrder = versions.sort((left, right) => left - right).every((version, n) => version === n + 2);
       compare.note(`${kind.name}: versions`, inOrder ? null : versions.join());
-      const many = times((n) => post(bench, kind, good(kind, 2_300 + 100 * which + n)));
-      await crowd(bench, `${kind.name}: many are made`, [201], many, (done) => done);
+      await bench.sync();
+      // They saw the same policy, so one of them is put in force. Those that are not are no matter.
+      for (const [name, year] of [
+        ["one for the same time", () => 2_300 + 100 * which],
+        ["one for a time of its own", (n: number) => 2_310 + 100 * which + n],
+      ] as const) {
+        const many = times((n) => post(bench, kind, good(kind, year(n))));
+        const told = await crowd(bench, `${kind.name}: many make ${name}`, [201, 400], many, (done) => done);
+        const done = told.filter(({ status }) => status === 201).length;
+        compare.note(`${kind.name}: many make ${name}`, done === 1 ? null : `${done} are in force`);
+        await bench.sync();
+      }
+      const idle = times((n) => post(bench, kind, { ...good(kind, 2_340 + 100 * which + n), status: "inactive" }));
+      await crowd(bench, `${kind.name}: many are made that are not in force`, [201], idle, (done) => done);
     }
     await bench.sync();
     await gaps(bench);

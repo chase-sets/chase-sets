@@ -19,6 +19,7 @@ use chase_sets_event_store::{
 use chase_sets_projection_runner::{event_store::PAYLOAD_LIMIT, js};
 use http::StatusCode;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// What the streams of these documents, and the events in them, are named after in every context.
 pub const SOURCE: &str = "platform-policy";
@@ -33,6 +34,20 @@ WHERE policy_key = $1 AND status = 'active' AND ($4::text IS NULL OR document_id
   AND tstzrange(effective_from, COALESCE(effective_until, 'infinity'::timestamptz), '[)') \
     && tstzrange($2::timestamptz, COALESCE($3::timestamptz, 'infinity'::timestamptz), '[)') \
 LIMIT 1";
+
+/// The documents of a policy that are in force, and how often one was put in force or changed while it was. That
+/// count only grows. One statement reads both, so that they are of one moment.
+const IN_FORCE: &str = "\
+SELECT revisions.active_revisions, document.document_id, document.stream_version::bigint, \
+  floor(extract(epoch FROM document.effective_from) * 1000)::bigint, \
+  floor(extract(epoch FROM document.effective_until) * 1000)::bigint \
+FROM (SELECT count(*)::text AS active_revisions FROM platform_policy_document_history \
+  WHERE policy_key = $1 AND status = 'active') AS revisions \
+LEFT JOIN platform_policy_documents AS document ON document.policy_key = $1 AND document.status = 'active'";
+
+/// `POLICY_CHANGED_MESSAGE`
+const CHANGED: &str =
+    "This policy was changed a moment ago. Look at it again, then repeat your change.";
 
 /// What is said of a time a document may not begin or end at, where a route has no words of its own.
 const WORDS: Words = Words {
@@ -169,6 +184,17 @@ impl Maker {
         source: &'static str,
         events: &[(&str, usize, NewEvent)],
     ) -> Result<(), Stop> {
+        self.append_beside(db, source, events, &[]).await
+    }
+
+    /// The same, as long as each stream of `held` still has the version it is given with.
+    async fn append_beside(
+        &self,
+        db: &Pool,
+        source: &'static str,
+        events: &[(&str, usize, NewEvent)],
+        held: &[(String, i64)],
+    ) -> Result<(), Stop> {
         for (_, _, event) in events {
             let bytes = js::stringify(&event.payload).len();
             if bytes > PAYLOAD_LIMIT {
@@ -177,15 +203,19 @@ impl Maker {
                 )));
             }
         }
-        let appends: Vec<Append<'_>> = events
-            .iter()
-            .map(|(stream, version, event)| Append {
-                stream,
-                expected: Expected::Version(*version as i64),
-                context: &self.context,
-                events: std::slice::from_ref(event),
-            })
-            .collect();
+        let given = events.iter().map(|(stream, version, event)| Append {
+            stream,
+            expected: Expected::Version(*version as i64),
+            context: &self.context,
+            events: std::slice::from_ref(event),
+        });
+        let held = held.iter().map(|(stream, version)| Append {
+            stream,
+            expected: Expected::Version(*version),
+            context: &self.context,
+            events: &[],
+        });
+        let appends: Vec<Append<'_>> = given.chain(held).collect();
         let mut session = db.session().await?;
         let stored = append_all(&mut session, &appends).await;
         let stored = stored.map_err(|error| match error {
@@ -323,6 +353,97 @@ pub struct Definition {
     pub source: &'static str,
 }
 
+/// A document in force, as its page has it.
+#[derive(Clone, Debug, PartialEq)]
+struct Held {
+    id: String,
+    version: i64,
+    /// In milliseconds, and without an end where nothing ends it.
+    begins: i64,
+    ends: Option<i64>,
+}
+
+impl Held {
+    fn read(row: &Row) -> Result<Option<Self>, DbError> {
+        let Some(id) = column(row, 1)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            id,
+            version: column(row, 2)?,
+            begins: column(row, 3)?,
+            ends: column(row, 4)?,
+        }))
+    }
+
+    /// `overlaps`
+    fn meets(&self, window: &Window) -> bool {
+        let before = |at: i64, end: Option<i64>| end.is_none_or(|end| at < end);
+        before(self.begins, window.ends) && before(window.begins, self.ends)
+    }
+}
+
+/// `nextDocumentId`: two that saw the same policy make the same document, and only one of them can.
+fn next_id(policy: &str, revisions: &str) -> String {
+    let digest = Sha256::digest(format!("{policy}\n{revisions}"));
+    let digits: String = digest.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!("pol_0{}", &digits[..25])
+}
+
+fn stream(id: &str) -> String {
+    format!("{SOURCE}.document-{id}")
+}
+
+fn covered(id: &str, policy: Definition) -> Stop {
+    Stop::Refused(format!(
+        "Active policy document {id} already covers policy '{}' for that effective window.",
+        policy.key
+    ))
+}
+
+/// `createPolicyDocument`. One in force is made as `replacePolicyDocument` makes one in place of none: its pages can
+/// be behind, so nothing is stored unless every document they show in force is still at the version they show.
+async fn create(
+    db: &Pool,
+    policy: Definition,
+    change: &Change<'_>,
+    maker: &Maker,
+) -> Result<String, Stop> {
+    let Definition {
+        context,
+        key,
+        schema,
+        source,
+    } = policy;
+    let make = async |id: &str, held: &[(String, i64)]| {
+        let document = Document::new(id.to_owned(), key, context, schema);
+        let event = maker.document(&document, change);
+        let events = [(&*stream(id), 0, event)];
+        maker.append_beside(db, source, &events, held).await
+    };
+    if !change.is_active {
+        let id = create_id("pol");
+        make(&id, &[]).await?;
+        return Ok(id);
+    }
+    let rows = rows(db, IN_FORCE, &[(&key, Type::TEXT)]).await?;
+    let revisions = rows.first().map(|row| column(row, 0)).transpose()?;
+    let held = rows.iter().map(Held::read).collect::<Result<Vec<_>, _>>()?;
+    let held: Vec<Held> = held.into_iter().flatten().collect();
+    if let Some(other) = held.iter().find(|held| held.meets(change.window)) {
+        return Err(covered(&other.id, policy));
+    }
+    let id = next_id(key, revisions.unwrap_or("0"));
+    let held: Vec<_> = held
+        .iter()
+        .map(|held| (stream(&held.id), held.version))
+        .collect();
+    match make(&id, &held).await {
+        Err(Stop::Overtaken) => Err(Stop::refused(CHANGED)),
+        made => made.map(|()| id),
+    }
+}
+
 /// `createPolicyDocument`, and `revisePolicyDocument` of the document that has `id`. The value has to be
 /// one of the policy.
 pub async fn change(
@@ -332,46 +453,26 @@ pub async fn change(
     change: &Change<'_>,
     maker: &Maker,
 ) -> Result<Answer, Stop> {
-    if change.is_active
-        && let Some(other) = overlap(db, policy.key, change.window, id).await?
-    {
-        return Err(Stop::Refused(format!(
-            "Active policy document {other} already covers policy '{}' for that effective window.",
-            policy.key
-        )));
-    }
-    let made = id.map_or_else(|| create_id("pol"), str::to_owned);
-    let stream = format!("{SOURCE}.document-{made}");
-    let (document, version) = match id {
-        None => {
-            let Definition {
-                context,
-                key,
-                schema,
-                ..
-            } = policy;
-            (Document::new(made.clone(), key, context, schema), 0)
-        }
-        Some(_) => {
-            let history = history(db, &stream).await?;
-            let document = Document::stored(&history)?;
-            of_policy(&document, policy)?;
-            (document, history.len())
-        }
+    let Some(id) = id else {
+        let id = create(db, policy, change, maker).await?;
+        let made = json!({ "id": id, "version": 1 });
+        return Ok(Answer::new(StatusCode::CREATED, made));
     };
+    if change.is_active
+        && let Some(other) = overlap(db, policy.key, change.window, Some(id)).await?
+    {
+        return Err(covered(&other, policy));
+    }
+    let stream = stream(id);
+    let history = history(db, &stream).await?;
+    let document = Document::stored(&history)?;
+    of_policy(&document, policy)?;
     let event = maker.document(&document, change);
+    let version = history.len();
     maker
         .append(db, policy.source, &[(&stream, version, event)])
         .await?;
-    let status = if id.is_some() {
-        StatusCode::OK
-    } else {
-        StatusCode::CREATED
-    };
-    Ok(Answer::new(
-        status,
-        json!({ "id": made, "version": version + 1 }),
-    ))
+    Ok(Answer::ok(json!({ "id": id, "version": version + 1 })))
 }
 
 /// [`change`] to what a body says, whose `value` is read already: `documentCommandBody` of the routes that take
@@ -455,6 +556,40 @@ mod tests {
         let document = Document::held("pol_1", "a.b".into());
         assert_eq!(of_policy(&document, policy("a.b")), Ok(()));
         assert_eq!(of_policy(&document, policy("a.c")), Err(missing()));
+    }
+
+    /// The id is `nextDocumentId`'s for the same policy and count.
+    #[test]
+    fn a_document_in_force_is_named_by_how_often_one_was() {
+        assert_eq!(next_id("a.b", "0"), "pol_02C9620E447C4096140828CD89");
+        assert_eq!(next_id("a.b", "12"), "pol_02D3A5612150E42053843A5C4C");
+    }
+
+    #[test]
+    fn a_window_meets_what_is_in_force_at_one_of_its_times() {
+        let held = |begins, ends| Held {
+            id: "pol_1".into(),
+            version: 1,
+            begins,
+            ends,
+        };
+        let window = |begins, ends| Window {
+            from: String::new(),
+            until: None,
+            begins,
+            ends,
+        };
+        for (one, other, meets) in [
+            (held(0, Some(5)), window(5, None), false),
+            (held(0, Some(5)), window(4, None), true),
+            (held(5, None), window(0, Some(5)), false),
+            (held(5, None), window(0, Some(6)), true),
+            (held(5, None), window(9, None), true),
+            (held(0, Some(9)), window(3, Some(4)), true),
+            (held(3, Some(4)), window(0, Some(9)), true),
+        ] {
+            assert_eq!(one.meets(&other), meets, "{one:?} {other:?}");
+        }
     }
 
     #[test]

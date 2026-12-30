@@ -1,13 +1,14 @@
 //! The TypeScript this crate follows. When one of the pinned parts changes, carry the change over, or see that
 //! nothing here depends on it, and then take the hash the failure names.
 
-use crate::consent;
+use crate::{CHANGED, consent};
 
 const COMMANDS: &str = include_str!("../../commands.ts");
 const CONSENT: &str = include_str!("../../consent-activation-authority.ts");
 const DEFINITION: &str = include_str!("../../define-policy.ts");
 const DOCUMENTS: &str = include_str!("../../domain.ts");
 const POLICIES: &str = include_str!("../../queries.ts");
+const REPLACEMENT: &str = include_str!("../../replacement.ts");
 const RESOLVER: &str = include_str!("../../resolver.ts");
 const RUNTIME: &str = include_str!("../../runtime.ts");
 const STREAMS: &str = include_str!("../../policy-document-stream.ts");
@@ -77,7 +78,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    async createPolicyDocument(",
             "\n    },\n",
-            0xf4f5_93c2_b51b_557b,
+            0x7fb2_725a_f57f_4344,
         ),
         (
             RUNTIME,
@@ -163,6 +164,30 @@ fn the_typescript_is_the_one_this_follows() {
             "",
             0x5e3d_0489_0665_cc8a,
         ),
+        (
+            REPLACEMENT,
+            "export async function replacePolicyDocument<Value>(",
+            FUNCTION,
+            0xc08f_2c7d_0d67_b4fb,
+        ),
+        (
+            REPLACEMENT,
+            "async function readActivePolicyWindows(",
+            FUNCTION,
+            0x5c56_1603_fb0e_5133,
+        ),
+        (
+            REPLACEMENT,
+            "function overlaps(",
+            FUNCTION,
+            0xd812_a37e_cec2_a7f5,
+        ),
+        (
+            REPLACEMENT,
+            "function nextDocumentId(",
+            FUNCTION,
+            0x7e4e_55b9_86f0_ab1f,
+        ),
         (STREAMS, "export const", "", 0x8223_a18e_543b_f669),
     ];
     let moved: Vec<String> = pins
@@ -182,4 +207,10 @@ fn a_consent_is_kept_in_the_same_stream() {
         consent::STREAMS
     );
     assert_eq!(CONSENT.matches(&line).count(), 1);
+}
+
+#[test]
+fn a_policy_that_moved_is_refused_in_the_same_words() {
+    let said = format!("export const POLICY_CHANGED_MESSAGE =\n  \"{CHANGED}\";\n");
+    assert!(REPLACEMENT.replace('\r', "").contains(&said));
 }

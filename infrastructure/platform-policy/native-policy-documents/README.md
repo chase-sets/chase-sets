@@ -14,7 +14,9 @@ A context brings:
 `change` does the rest:
 
 1. No two documents in force may be of one policy at one time. The table is asked, and not a stream, as in the
-   TypeScript.
+   TypeScript. It can be behind, so a new document in force is stored only while every one the table shows in force
+   is still at the version it shows. Its id comes from the key and from how often a document of the policy was in
+   force, so two that are made at once are one document, and the second is refused.
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.
 3. The event is stored after the version that was read. When another writer was first, the change is refused.
@@ -38,7 +40,6 @@ and never by a policy document. A history that no command writes is a failure (5
 `body` reads a request as JavaScript does. One that is no JSON fails (500), and so does one with half of a
 surrogate pair. `instant` reads the forms of a time that `isIsoInstant` takes and PostgreSQL reads the same way.
 
-Its login needs what the README of each context lists: `SELECT` on `platform_policy_documents` and, for the
-reads, on `platform_policy_document_history`, `SELECT` and
-`INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
-`event_store_events_global_position_seq`.
+Its login needs what the README of each context lists: `SELECT` on `platform_policy_documents` and
+`platform_policy_document_history`, `SELECT` and `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on
+`event_store_streams`, and `USAGE` on `event_store_events_global_position_seq`.
