@@ -621,6 +621,8 @@ it.skipIf(!config)(
             },
           },
         );
+        // The spaces around b's order id would have it wait.
+        await aged(reservation("b"));
         await released("other", { releaseReason: "order-cancelled" });
         await released("other", { releaseReason: null });
         await appendFact("other", "confirmed", { reservationRequestId: "other" });
@@ -983,17 +985,22 @@ it.skipIf(!config)(
         await parity();
         for (const label of ["c1", "c2"]) expect(await steps(label)).toEqual(whole);
         // One whose order never comes waits until 15 minutes after it was recorded,
-        // and so does one that names none.
+        // and so does one that names none, or has spaces around the id.
+        await placed("c5");
         await released("c3");
         await released("c4", { orderId: null });
+        await released("c5", { orderId: " ord_c5 " });
         await waiting("c-unplaced");
         await aged(reservation("c3"));
         await waiting("c-unnamed", 1);
         await aged(reservation("c4"));
+        await waiting("c-spaced", 1);
+        await aged(reservation("c5"));
         note("c-late", await probe());
         await ts();
         await parity();
         for (const label of ["c3", "c4"]) expect(await steps(label)).toEqual([]);
+        expect(await steps("c5")).toEqual(whole);
         expect((await quarantineDetail(native)).blocked.map((b) => b.stream_id)).toEqual(
           expect.arrayContaining([reservation("c3"), reservation("c4")]),
         );

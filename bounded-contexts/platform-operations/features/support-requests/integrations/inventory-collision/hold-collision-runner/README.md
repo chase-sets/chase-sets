@@ -31,6 +31,8 @@ A release whose order has no row in `support_order_sources` yet waits for it for
 to 15 minutes from when Inventory recorded the release, and the group's later
 releases wait behind it. Each pass rolls the release back and asks again, so a
 restart does not begin the 15 minutes anew. After them the release is quarantined.
+The order is first looked for by its id as recorded. A release whose order id has
+spaces around it therefore waits the 15 minutes out, and is then taken up without them.
 
 ## Grants
 

@@ -104,6 +104,11 @@ impl Projection for HoldCollision {
             Err(Stop::Poison) => return Err(missing()),
             Err(stop) => return Err(stopped(stop)),
         };
+        // Whether it is there is asked with the id as it was recorded, so spaces around it
+        // cost the wait too.
+        if row.payload["orderId"] != release.order && input_may_follow(&row.recorded_at) {
+            return Err(Error::Source);
+        }
         let order = order(handler, release.order).await?.ok_or_else(missing)?;
         release.sold_by(&order).map_err(stopped)?;
         let hours = review_hours(handler).await?;
