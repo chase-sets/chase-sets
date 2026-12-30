@@ -47,16 +47,16 @@ use serde_json::json;
 
 use crate::{
     api::{
-        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, ConsentCalls as _,
-        DeliveryEstimate, FulfillmentPreview, IDENTITY, PaymentPreview, PaymentStart, PaymentSummary, ReasonDetail, SavedAddress,
-        SavedInstrument, SessionAddress, ShortLine, Wallet,
+        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, DeliveryEstimate,
+        FulfillmentPreview, PaymentPreview, PaymentStart, PaymentSummary, SavedAddress, SavedInstrument, SessionAddress,
+        ShortLine, Wallet,
     },
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
     email_verification::{self, Purpose},
-    payment_start::{ACCEPT_TERMS, terms_reason},
+    payment_start::terms_reason,
     printing::{Printings, named},
-    text::{CheckoutMsg, PaymentStartMsg, Pilot},
+    text::{CheckoutMsg, Pilot},
     views::{self, Layout},
 };
 
@@ -527,8 +527,6 @@ pub struct Screen {
     pub recorded_payment: Option<PaymentSummary>,
     pub wallet: Option<Wallet>,
     pub wallet_unavailable: bool,
-    /// Payments' quote has not caught up with the terms the buyer just accepted.
-    pub wallet_pending: bool,
     pub addresses: Vec<SavedAddress>,
     pub address: SessionAddress,
     pub methods: Vec<String>,
@@ -678,16 +676,15 @@ fn contact_defaults((email, name): (&str, &str)) -> crate::payment::Defaults {
 
 /// Whether the balance Payments applies leaves nothing to pay another way.
 fn balance_covers(quote: &PaymentPreview) -> bool {
+    let credit = &quote.wallet_credit;
     let cents = |amount: &str| platform::money::cents(amount);
-    cents(&quote.wallet_credit.applied_amount).is_some_and(|c| c > 0) && cents(&quote.wallet_credit.external_amount) == Some(0)
+    cents(&credit.applied_amount).is_some_and(|c| c > 0) && cents(&credit.external_amount) == Some(0)
 }
 
 /// What the reads found, before the page is worked out.
 pub struct Reads {
     pub session: CheckoutSession,
     pub wallet: WalletRead,
-    /// The quote was read without the acceptance the address names, which it has not caught up with.
-    pub wallet_pending: bool,
     pub addresses: Vec<SavedAddress>,
     pub instruments: Vec<SavedInstrument>,
     pub payment: Option<PaymentPreview>,
@@ -798,7 +795,6 @@ impl Screen {
         let Reads {
             session,
             wallet,
-            wallet_pending,
             addresses,
             instruments,
             payment,
@@ -964,7 +960,6 @@ impl Screen {
             recorded_payment,
             wallet,
             wallet_unavailable,
-            wallet_pending,
             addresses,
             address,
             methods,
@@ -1077,12 +1072,11 @@ impl Screen {
         })
     }
 
-    /// Why Payments keeps the buyer's balance out of this payment until they accept the current
-    /// terms, while Pay now has yet to start one.
-    pub fn balance_awaits_terms(&self) -> Option<&ReasonDetail> {
-        let positive = self.wallet.as_ref().and_then(|w| platform::money::cents(w.balance())).is_some_and(|c| c > 0);
-        let open = positive && !self.offer && !self.expired && !self.cancelled && self.session.payment_id.is_none();
-        self.payment.as_ref().filter(|_| open).and_then(terms_reason)
+    /// Whether the buyer has a balance that Payments keeps out of this payment until they accept the
+    /// current terms. The published ones cannot be accepted yet, so the page only says that the
+    /// balance does not pay.
+    pub fn balance_withheld(&self) -> bool {
+        self.payment.as_ref().is_some_and(|quote| terms_reason(quote).is_some())
     }
 
     /// Only Payments quotes the payable total. Fulfillment's preview excludes the checkout fee.
@@ -1190,10 +1184,7 @@ async fn render(
     answer: Answer,
 ) -> HtmlResult {
     let receipt = Receipt::from_param(place.after_write.as_deref());
-    // Accepting the terms is Identity's write, which only Payments' quote waits for.
-    let accepted = receipt.as_ref().filter(|r| r.has_source(IDENTITY));
-    let receipt = receipt.as_ref().filter(|_| accepted.is_none());
-    let waiting = config.platform.caller(headers, config.proto, receipt);
+    let waiting = config.platform.caller(headers, config.proto, receipt.as_ref());
     let caller = config.platform.caller(headers, config.proto, None);
     let mut session = match waiting.checkout_session(id).await {
         Ok(session) => session,
@@ -1221,7 +1212,7 @@ async fn render(
         }
     };
     if let Some(offer) = &session.submitted_offer_id {
-        return req.redirect(&submitted_offer(offer, receipt));
+        return req.redirect(&submitted_offer(offer, receipt.as_ref()));
     }
     let offer = session.source_type == "offer-intent";
     let expired = expired(&session, SystemTime::now());
@@ -1321,7 +1312,6 @@ async fn render(
         .as_ref()
         .or_else(|| committed_quote(&session))
         .and_then(|p| p.totals.total_amount.clone());
-    let mut wallet_pending = false;
     let payment = match (&total, &wallet, expired || session.payment_id.is_some()) {
         (Some(_), WalletRead::Unavailable, _) | (None, _, _) | (_, _, true) => None,
         (Some(total), wallet, false) => {
@@ -1330,18 +1320,12 @@ async fn render(
                 _ => ("usd", "0.00"),
             };
             let method = asked_method(&place, &instruments);
-            let after_terms = config.platform.caller(headers, config.proto, accepted);
-            let read = match after_terms.payment_preview(total, currency, credit, &method).await {
-                Err(error) if accepted.is_some() && error.catching_up() => {
-                    wallet_pending = true;
-                    caller.payment_preview(total, currency, credit, &method).await
-                }
-                read => read,
-            };
+            let mut read = caller.payment_preview(total, currency, credit, &method).await;
             // A balance that does not cover the order is not offered alone, so the page shows a card's
             // fee, not the balance's.
-            let short = method == "platform-credit" && read.as_ref().is_ok_and(|quote| !balance_covers(quote));
-            let read = if short { caller.payment_preview(total, currency, credit, "card").await } else { read };
+            if method == "platform-credit" && read.as_ref().is_ok_and(|quote| !balance_covers(quote)) {
+                read = caller.payment_preview(total, currency, credit, "card").await;
+            }
             read.map_err(|error| tracing::warn!("the payment quote could not be read: {error}")).ok()
         }
     };
@@ -1351,7 +1335,6 @@ async fn render(
     let reads = Reads {
         session,
         wallet,
-        wallet_pending,
         addresses,
         instruments,
         payment,
@@ -1407,7 +1390,7 @@ async fn render(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_checkout_marketplace()} head={head}>
-            <views::CheckoutPage t={t} p={req.t()} pm={req.t()} ps={req.t()} screen={&screen} />
+            <views::CheckoutPage t={t} p={req.t()} pm={req.t()} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -1616,20 +1599,6 @@ pub(crate) async fn write(
     let back = |place: Place| req.redirect(&url::BuyCheckout { id: &id, place });
     if form.intent == "retry-wallet-balance" {
         return back(Place::after(None, &paying));
-    }
-    // Accept Terms of Service: Identity records it, and the page is read again after its write. An
-    // answer that does not confirm the write is the page again, saying so.
-    if form.intent == ACCEPT_TERMS {
-        match caller.accept_terms().await {
-            Ok(Some(accepted)) => return back(Place::after(Some(&accepted), &paying)),
-            Ok(None) => tracing::warn!("Identity did not confirm accepting the Terms of Service"),
-            Err(error) if ended(&error) => return sign_in(&req),
-            Err(error) => tracing::warn!("accepting the Terms of Service failed: {error}"),
-        }
-        let said = req.t::<PaymentStartMsg>().terms_accept_failed().to_owned();
-        let place = Place::after(None, &paying);
-        let answer = Answer::Refused(StatusCode::UNPROCESSABLE_ENTITY, said);
-        return render(&req, &viewer, &config, &headers, client, &id, place, answer).await;
     }
     // The cart is where the buyer goes on, whatever came of letting the stock go: a hold that was
     // not released ends by itself.
@@ -2086,7 +2055,6 @@ mod tests {
         Reads {
             session: session(),
             wallet: WalletRead::NotAsked,
-            wallet_pending: false,
             addresses,
             instruments: Vec::new(),
             payment: payment.then(|| PaymentPreview {

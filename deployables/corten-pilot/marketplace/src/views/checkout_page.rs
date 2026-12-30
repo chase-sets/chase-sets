@@ -31,9 +31,8 @@ use crate::{
         CheckoutForm, ConfirmationScreen, ContactProblem, DeferredCard, Edit, MANUAL, NEW_METHOD, Notice, Place, Recovery,
         SHIPPING, Screen, signature, support_reference,
     },
-    payment_start::ACCEPT_TERMS,
     search::Terms,
-    text::{CheckoutMsg, PaymentMsg, PaymentStartMsg, Pilot},
+    text::{CheckoutMsg, PaymentMsg, Pilot},
 };
 use platform::{
     buttons::{outline, primary},
@@ -212,7 +211,7 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, p: Pilot, kind: Recovery, sign_in: &
 
 /// The page.
 #[component(css, js)]
-pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, ps: PaymentStartMsg, screen: &'a Screen) -> impl Render {
+pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let empty = screen.session.lines.is_empty();
     let copy = payment_copy(t, p, screen.recorded_payment.as_ref());
     let items = item_count(t, screen);
@@ -312,7 +311,7 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, ps: PaymentSta
                             if let Some(payment) = &screen.session.payment_id {
                                 <Confirmation t={t} screen={screen} payment={payment} copy={copy} />
                             } else {
-                                <CheckoutFormPart t={t} p={p} pm={pm} ps={ps} screen={screen} />
+                                <CheckoutFormPart t={t} p={p} pm={pm} screen={screen} />
                             }
                         }
                     </section>
@@ -527,7 +526,7 @@ fn PageNotice<'a>(t: CheckoutMsg, p: Pilot, screen: &'a Screen) -> impl Render {
 /// The checkout form: its hidden fields, the ready steps' rows, each open step, Pay now and the
 /// policies.
 #[component(css = CheckoutPage, js = CheckoutPage)]
-fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, ps: PaymentStartMsg, screen: &'a Screen) -> impl Render {
+fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let f = CheckoutForm::FIELDS;
     let s = &screen.session;
     let id = s.session_id.as_str();
@@ -758,7 +757,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, ps: PaymentSta
                     value={offer.map_or("", |o| o.quote_fingerprint.as_str())}
                 >
             }
-            <PaymentPart t={t} p={p} pm={pm} ps={ps} screen={screen} />
+            <PaymentPart t={t} p={p} pm={pm} screen={screen} />
             <div class={CommitRow}>
                 // When a cart's line cannot be bought, the way on beside this is the cart itself.
                 if !screen.settled && (screen.can_confirm || screen.buy_now().is_some()) {
@@ -806,7 +805,7 @@ fn TextField<'a, N: AttrValue>(label: &'a str, name: N, value: &'a str, auto: &'
 /// The Payment step: the method, a saved method, a new card's fields, saving this one, and what
 /// comes next.
 #[component(css = CheckoutPage)]
-fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, ps: PaymentStartMsg, screen: &'a Screen) -> impl Render {
+fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let f = CheckoutForm::FIELDS;
     let retry = html! {
         if screen.wallet_unavailable {
@@ -820,25 +819,10 @@ fn PaymentPart<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, ps: PaymentStartMsg
                 </p>
             </div>
         }
-        if let Some(reason) = screen.balance_awaits_terms() {
-            <div class={Callout::WARNING} role="status">
-                <p class={Strong}>{ps.wallet_unavailable()}</p>
-                if screen.wallet_pending {
-                    <p>{ps.wallet_catching_up()}</p>
-                    <p>
-                        <button type="submit" class={outline()} name={f.intent} value="retry-wallet-balance" formnovalidate>
-                            {ps.wallet_refresh()}
-                        </button>
-                    </p>
-                } else {
-                    <p>{&reason.message}</p>
-                    <p class={Row}>
-                        <a class={outline()} href={on_public("/terms")}>{ps.terms_review()}</a>
-                        <button type="submit" class={outline()} name={f.intent} value={ACCEPT_TERMS} formnovalidate>
-                            {ps.terms_accept()}
-                        </button>
-                    </p>
-                }
+        if screen.balance_withheld() {
+            <div class={Callout::INFO} role="status">
+                <p class={Strong}>{p.checkout_balance_unusable()}</p>
+                <p>{p.checkout_balance_unusable_text()}</p>
             </div>
         }
     };

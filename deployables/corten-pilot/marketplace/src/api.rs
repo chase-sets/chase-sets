@@ -5423,7 +5423,7 @@ pub struct PostageProviderEvent {
     pub status_detail: Option<String>,
 }
 
-pub(crate) const IDENTITY: &str = "identity";
+const IDENTITY: &str = "identity";
 /// Identity's lookup of an account-management attempt (`GET ..?action=&target=`, the attempt as
 /// `Idempotency-Key`), which always answers 200 with an `outcome`.
 const ACCOUNT_ATTEMPTS: &str = "/api/identity/account-management/attempts";
