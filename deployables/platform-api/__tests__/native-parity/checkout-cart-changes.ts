@@ -158,7 +158,13 @@ const goodAdds: readonly (readonly [name: string, change: Row])[] = [
     {
       ...raw,
       productId: `\ufeff${raw.productId} `,
-      selectedOptions: [null, 5, "dim_form", { dimensionId: "dim_form" }, { dimensionId: " dim_form ", optionId: ["raw"] }],
+      selectedOptions: [
+        null,
+        5,
+        "dim_form",
+        { dimensionId: "dim_form" },
+        { dimensionId: " dim_form ", optionId: ["raw"] },
+      ],
     },
   ],
   ["a quantity in a text", { quantity: " 0x10 " }],
@@ -217,7 +223,9 @@ export async function writers(bench: Bench) {
   for (const side of sides)
     await bench.databases
       .on(side, "checkout")
-      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [[carts.ofAnother, carts.onlyNoted]]);
+      .query("DELETE FROM checkout_cart_claims WHERE source_owner_key = ANY ($1)", [
+        [carts.ofAnother, carts.onlyNoted],
+      ]);
   const line = lineId(999);
   const one = { ...toAdd, attemptId: attempt("callers") };
   // A guest changes no cart of an account.
@@ -239,7 +247,11 @@ export async function writers(bench: Bench) {
   ]);
   expected(bench, "a guest", guest.may?.join(), "guest-checkout.manage");
   for (const path of ["", "/bulk", "/commands", `/${line}/quantity`, `/${line}/fulfillment`, `/${line}/remove`])
-    await bench.compare.same(`${path} of an account, by a guest`, 403, post(bench, `${cart}${path}`, one, "checkout guest"));
+    await bench.compare.same(
+      `${path} of an account, by a guest`,
+      403,
+      post(bench, `${cart}${path}`, one, "checkout guest"),
+    );
   for (const caller of ["nobody", "owner", "stranger", "checkout guest", "expired session", "agent"] as const)
     await bench.compare.same(`a guest's cart, by ${caller}`, 201, guests(bench, "anon_by-callers", "", one, caller));
   for (const owner of ["", "acc_1", accounts.owner, "ANON_1", "line_1"])
@@ -286,7 +298,11 @@ export async function added(bench: Bench) {
         await compare.same(`${name} in a cart, by ${door}`, status, guests(bench, refusing, "", body), { door });
     }
   await compare.same("an item nobody can read", 400, guests(bench, refusing, "", line({ catalogItemId: items.odd })));
-  await compare.same("an account's own Listing", 400, post(bench, cart, line(seen({ sellerAccountId: accounts.owner }))));
+  await compare.same(
+    "an account's own Listing",
+    400,
+    post(bench, cart, line(seen({ sellerAccountId: accounts.owner }))),
+  );
   expected(bench, "refused lines", await count(bench, ofCart(refusing)), 0);
 
   for (const [n, [name, change]] of goodAdds.entries()) {
@@ -296,7 +312,11 @@ export async function added(bench: Bench) {
     const doors: readonly Door[] = n % 2 ? ["front", "back", "front"] : ["back", "front", "back"];
     for (const door of doors)
       await compare.same(`${name} in a cart, by ${door}`, 201, guests(bench, owner, "", body), { door });
-    const again = await compare.same(`${name} once more`, 201, guests(bench, owner, "", { ...body, attemptId: another() }));
+    const again = await compare.same(
+      `${name} once more`,
+      201,
+      guests(bench, owner, "", { ...body, attemptId: another() }),
+    );
     expected(bench, `${name}: its version`, again.native.json<Told>().version, 2);
     expected(bench, `${name}: its events`, await count(bench, ofCart(owner)), 2);
   }
@@ -314,11 +334,17 @@ export async function added(bench: Bench) {
   await compare.same("the attempt by a stranger", 201, post(bench, cart, own, "stranger"));
   await compare.same("the attempt at a guest's", 201, guests(bench, "anon_known", "", own));
   // Another kind of change has ids of its own.
-  await compare.same("the attempt for many", 200, post(bench, `${cart}/bulk`, { attemptId: own.attemptId, lines: [own] }));
+  await compare.same(
+    "the attempt for many",
+    200,
+    post(bench, `${cart}/bulk`, { attemptId: own.attemptId, lines: [own] }),
+  );
   await bench.sync();
   await compare.same("the cart with these lines", 200, bench.at(cart, "owner"), { told });
   for (const n of goodAdds.keys())
-    await compare.same(`the guest's cart ${n}`, 200, bench.at(guestCart, "nobody", { headers: by(`anon_good-${n}`) }), { told });
+    await compare.same(`the guest's cart ${n}`, 200, bench.at(guestCart, "nobody", { headers: by(`anon_good-${n}`) }), {
+      told,
+    });
 }
 
 /** Lines that are changed: counted, sold in another way, and removed. */
@@ -374,7 +400,12 @@ export async function changed(bench: Bench) {
   await step("a line nobody has", 409, () => lineId(998), "quantity", { quantity: 1 });
   // The host leaves a path that somebody escaped to the TypeScript API.
   const spaced = { attemptId: another(), quantity: 2 };
-  await compare.same("a line in spaces", 200, change((side) => `%20${two(side)}%09`, "quantity", spaced), { relayed: true });
+  await compare.same(
+    "a line in spaces",
+    200,
+    change((side) => `%20${two(side)}%09`, "quantity", spaced),
+    { relayed: true },
+  );
   await step("what is no line", 400, () => "sll_1", "quantity", { quantity: 1 });
   await step("a long line", 400, () => `cli_${"x".repeat(125)}`, "remove");
 
@@ -451,7 +482,11 @@ export async function claimed(bench: Bench) {
       await compare.same(`${what} a cart that is ${name}`, 400, ask);
     }
   }
-  await compare.same("added to a cart nobody has claimed", 201, guests(bench, carts.open, "", { ...toAdd, attemptId: another() }));
+  await compare.same(
+    "added to a cart nobody has claimed",
+    201,
+    guests(bench, carts.open, "", { ...toAdd, attemptId: another() }),
+  );
   await compare.alone(
     "added to a cart nobody can read",
     "native",
@@ -479,13 +514,23 @@ export async function limited(bench: Bench) {
   await compare.same("more of what is there", 200, bulk("anon_full", lines(0, 2)));
   const body = { ...toAdd, attemptId: another(), sellerPreferenceId: "slr_50" };
   await compare.same("one more alone", 400, guests(bench, "anon_full", "", body));
-  await compare.same("as many as an account wants", 200, post(bench, `${cart}/bulk`, { attemptId: another(), lines: lines(0, 60) }));
+  await compare.same(
+    "as many as an account wants",
+    200,
+    post(bench, `${cart}/bulk`, { attemptId: another(), lines: lines(0, 60) }),
+  );
 
   // Each host counts what it is asked itself.
   const address = "parity-in-a-hurry";
   const ask = (path: string, own: Row) => post(bench, `${guestCart}${path}`, own, "nobody", by("anon_hurry", address));
   for (let n = 0; n < 30; n += 1) {
-    const [path, status] = ([["", 201], ["/bulk", 200], ["/commands", 400]] as const)[n % 3]!;
+    const [path, status] = (
+      [
+        ["", 201],
+        ["/bulk", 200],
+        ["/commands", 400],
+      ] as const
+    )[n % 3]!;
     const own = { ...toAdd, lines: [toAdd], attemptId: another() };
     await compare.same(`the capture ${n}`, status, ask(path, own));
   }
@@ -496,7 +541,11 @@ export async function limited(bench: Bench) {
   ] as const)
     await compare.same(`${name} too often`, 429, ask(path, { ...toAdd, attemptId: another() }));
   await compare.same("a line removed all the same", 200, ask(`/${lineId(996)}/remove`, { attemptId: another() }));
-  await compare.same("a guest at another address", 201, guests(bench, "anon_hurry", "", { ...toAdd, attemptId: another() }));
+  await compare.same(
+    "a guest at another address",
+    201,
+    guests(bench, "anon_hurry", "", { ...toAdd, attemptId: another() }),
+  );
 }
 
 /** Everything stored on both sides. */
@@ -534,7 +583,11 @@ export async function crowds(bench: Bench) {
     return answers.filter(({ status }) => status < 300).map((answer) => answer.json<Told>());
   };
   const same = { ...toAdd, attemptId: attempt("crowd") };
-  const once = await told("one attempt many times", [201], times(() => guests(bench, owner, "", same)));
+  const once = await told(
+    "one attempt many times",
+    [201],
+    times(() => guests(bench, owner, "", same)),
+  );
   expected(bench, "the lines of one attempt", new Set(once.map(({ id: line }) => line)).size, 1);
   expected(bench, "the events of one attempt", await count(bench, ofCart(owner)), 1);
 
@@ -546,12 +599,10 @@ export async function crowds(bench: Bench) {
   );
   expected(bench, "the events of many attempts", await count(bench, ofCart(owner)), 1 + many.length);
   const line = once[0]!.id;
-  const last = await bench.databases
-    .on("native", "checkout")
-    .query<{ quantity: number }>(
-      `SELECT (payload->>'quantity')::int AS quantity FROM event_store_events WHERE ${ofCart(owner)}
+  const last = await bench.databases.on("native", "checkout").query<{ quantity: number }>(
+    `SELECT (payload->>'quantity')::int AS quantity FROM event_store_events WHERE ${ofCart(owner)}
         ORDER BY stream_version DESC LIMIT 1`,
-    );
+  );
   expected(bench, "what the cart counts", last.rows[0]!.quantity, 1 + many.length);
   const gone = await told(
     "one line removed many times",
