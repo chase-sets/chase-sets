@@ -1,5 +1,5 @@
-//! What reports of a listing come to: where enough of them come from enough reporters within so many days, the
-//! listing goes off sale. `repairListingThreshold` of the reports' `runtime.ts`, by the policy of
+//! What reports of a listing come to: where enough accounts reported it within so many days, the listing goes
+//! off sale. What a visitor reports is for the operators alone. `repairListingThreshold` of the reports' `runtime.ts`, by the policy of
 //! `listing-report-auto-unlist-policy.ts`.
 
 use crate::{
@@ -33,15 +33,16 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 /// How often a listing that changes meanwhile is looked at.
 const PASSES: usize = 3;
 
-/// Every report of a listing, in the order they were stored.
+/// Every report of a listing that an account made, in the order they were stored.
 const REPORTS: &str = "SELECT payload->'reportId' AS id, payload->'submittedAt' AS at, \
-    payload->'reporterKind' AS kind, payload->'reporterKey' AS reporter, \
+    payload->'reporterKey' AS reporter, \
     COALESCE(payload->'recovery', 'null'::jsonb) <> 'null'::jsonb AS is_named \
     FROM event_store_events WHERE event_type = 'marketplace.report.submitted' \
     AND payload->'targetType' = '\"listing\"'::jsonb AND payload->'targetId' = to_jsonb($1::text) \
+    AND payload->'reporterKind' = '\"account\"'::jsonb \
     ORDER BY global_position";
 
-/// How many reporters within how many days take a listing off sale.
+/// How many accounts within how many days take a listing off sale.
 #[derive(Debug, PartialEq)]
 struct Policy {
     reporters: i64,
@@ -103,7 +104,7 @@ fn ms(at: &str) -> Option<i64> {
     }
 }
 
-/// How many reported it since `since`, and each report from the one on with which they were enough.
+/// How many accounts reported it since `since`, and each report from the one on with which they were enough.
 fn counted(reports: &[Row], enough: i64, since: i64) -> Result<(i64, Vec<Enough>), Stop> {
     let mut reporters = HashSet::new();
     let mut eligible = Vec::new();
@@ -122,10 +123,8 @@ fn counted(reports: &[Row], enough: i64, since: i64) -> Result<(i64, Vec<Enough>
             reporter.to_owned()
         } else {
             // It was stored before reporters were known by their fingerprints alone.
-            let name = ["account:", "visitor:"]
-                .into_iter()
-                .find_map(|kind| reporter.strip_prefix(kind));
-            fingerprint(said("kind").unwrap_or_default(), name.unwrap_or(reporter))
+            let name = reporter.strip_prefix("account:");
+            fingerprint("account", name.unwrap_or(reporter))
         });
         if reporters.len() as i64 >= enough {
             eligible.push(Enough {
@@ -285,22 +284,22 @@ mod tests {
     }
 
     fn report(id: &str, reporter: &str, at: &str) -> Row {
-        let row = json!({ "id": id, "at": at, "kind": "visitor", "reporter": reporter, "is_named": true });
+        let row = json!({ "id": id, "at": at, "reporter": reporter, "is_named": true });
         row.as_object().unwrap().clone()
     }
 
     #[test]
-    fn each_reporter_counts_once_within_the_window() {
+    fn each_account_counts_once_within_the_window() {
         let since = ms("2026-12-01T00:00:00.000Z").unwrap();
-        let named = fingerprint("visitor", "anon_1");
-        let mut older = report("r3", "visitor:anon_1", "2026-12-02T00:00:00.000Z");
+        let named = fingerprint("account", "acc_1");
+        let mut older = report("r3", "account:acc_1", "2026-12-02T00:00:00.000Z");
         older.insert("is_named".into(), false.into());
         let reports = [
-            report("r0", "visitor:0", "2026-11-30T23:59:59.999Z"),
-            report("r1", "visitor:0", "yesterday"),
+            report("r0", "account:0", "2026-11-30T23:59:59.999Z"),
+            report("r1", "account:0", "yesterday"),
             report("r2", &named, "2026-12-01T00:00:00.000Z"),
             older,
-            report("r4", "visitor:b", "2026-12-03T00:00:00.000Z"),
+            report("r4", "account:b", "2026-12-03T00:00:00.000Z"),
             report("r5", &named, "2026-12-04T00:00:00.000Z"),
         ];
         let (reporters, eligible) = counted(&reports, 2, since).unwrap();

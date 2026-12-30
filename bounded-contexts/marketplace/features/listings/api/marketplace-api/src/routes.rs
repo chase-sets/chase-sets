@@ -679,7 +679,7 @@ impl Routes {
             }
             CHIPS => return metrics::chips(db, named("accountId")).await,
             SUBMIT | UPDATE | WITHDRAW | REPLY => return self.write(rule, call).await,
-            REPORT | REPORT_LISTING => return self.report(rule, call).await,
+            REPORT | REPORT_LISTING => return self.report(rule, call, acting).await,
             _ => {}
         }
         let caller = call.signed_in()?;
@@ -829,19 +829,30 @@ impl Routes {
     }
 
     /// What somebody says is wrong with a review or a listing. Both are counted together.
-    async fn report(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+    async fn report(
+        &self,
+        rule: &Rule,
+        call: Call,
+        acting: Option<Acting>,
+    ) -> Result<Answer, Failed> {
+        // Whoever checks out without an account reports a listing as a visitor does.
+        let is_guest = rule.path == REPORT_LISTING && acting.as_ref().is_some_and(is_checkout);
         let by = match &call.caller {
             Some(caller) if caller.account_id.is_empty() => return Err(unhandled()),
-            Some(caller) => {
+            Some(caller) if !is_guest => {
                 let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
                 Reporter::account(maker)
             }
-            None => match Reporter::visitor(&call) {
-                Ok(visitor) => visitor,
-                Err(refused) => return Ok(refused),
-            },
+            guest => {
+                let guest = guest.as_ref().map(|guest| &*guest.account_id);
+                match Reporter::visitor(&call, guest) {
+                    Ok(visitor) => visitor,
+                    Err(refused) => return Ok(refused),
+                }
+            }
         };
-        if let Some(seconds) = self.reported.limited_as_made(&by.key()) {
+        let key = by.counted(&call.address());
+        if let Some(seconds) = self.reported.limited_as_made(&key) {
             return Ok(limited(reports::SURFACE, seconds));
         }
         let about = match rule.path {
@@ -898,6 +909,11 @@ fn stock_step(rule: &Rule) -> Option<listing_stock::Step> {
 
 /// The role of whoever checks out without an account.
 const GUEST: &str = "guest-buyer";
+
+/// `sessionProvenance` of `guest-checkout`: a person in that role has a session, and a checkout has none.
+fn is_checkout(acting: &Acting) -> bool {
+    acting.role_key == GUEST && acting.session_id.is_none()
+}
 
 fn unregistered() -> Answer {
     Answer::error(

@@ -115,14 +115,15 @@ impl Reporter {
         Self { maker, name }
     }
 
-    /// A visitor is known by a fingerprint, which stands where the account of anyone else does.
-    pub fn visitor(call: &Call) -> Result<Self, Answer> {
+    /// A visitor is known by a fingerprint, which stands where the account of anyone else does. `guest` is the
+    /// account of a checkout without one of its own, whose holder is a visitor too.
+    pub fn visitor(call: &Call, guest: Option<&str>) -> Result<Self, Answer> {
         let header = call.header(VISITOR).unwrap_or_default();
-        let name = js::trim(&header);
-        if !name.starts_with("anon_") {
+        let name = Some(js::trim(&header)).filter(|name| name.starts_with("anon_"));
+        let Some(name) = name.or(guest) else {
             let (status, code) = (StatusCode::BAD_REQUEST, "reporter_required");
             return Err(Answer::error(status, code, REPORTER_REQUIRED));
-        }
+        };
         Ok(Self::called(name, call.commits.clone()))
     }
 
@@ -139,9 +140,18 @@ impl Reporter {
         }
     }
 
-    /// The kind of one, and the name of it as it was stored before attempts had names, and as it is counted.
-    pub fn key(&self) -> String {
+    /// The kind of one, and the name of it as it was stored before attempts had names.
+    fn key(&self) -> String {
         format!("{}:{}", kind(self.maker.account()), js::trim(&self.name))
+    }
+
+    /// Whose reports are counted together. A visitor chooses the name, and not the address.
+    pub fn counted(&self, address: &str) -> String {
+        let account = self.maker.account();
+        match kind(account) {
+            "visitor" => format!("visitor:{address}"),
+            kind => format!("{kind}:{account}"),
+        }
     }
 }
 
@@ -602,6 +612,7 @@ mod tests {
         );
         assert_eq!((kind(account), &*reporter(account)), ("visitor", account));
         assert_eq!(by.key(), "visitor:anon_1");
+        assert_eq!(by.counted("203.0.113.7"), "visitor:203.0.113.7");
         assert_eq!(by.maker.context.tenant_id, TENANT);
 
         let asked = json!({ "targetId": "lst_1", "reason": "other", "details": null });

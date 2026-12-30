@@ -144,7 +144,8 @@ A route the TypeScript gains fails that test until it is added here or there.
 13. Writing in reviews needs `reputation.manage`. An account writes of an order it was in, once in each
     direction, changes only what it wrote and only until that is shown, and answers only what is about it.
     Every account may report a review anyone can see, but not its own, and once. So may every account report a
-    listing that is not its own, and so may a visitor, of whom only a fingerprint is stored.
+    listing that is not its own, and so may a visitor, of whom only a fingerprint is stored. Whoever checks out
+    without an account reports a listing as a visitor.
 14. How many drafts and photos a listing may have is changed with `platform-policy.manage`, and a policy of
     evidence is drafted with `listing-evidence-policy.draft`. A draft is not in force. Checking, rejecting and
     activating one is the TypeScript API's.
@@ -191,9 +192,9 @@ in Inventory.
    name (`attempts.rs`). The same request sent again, to either host, is answered from it and stores
    nothing. Another request under the same name is refused.
 2. A report is a stream of what it is of and of who made it, stored before its name is. A send that ended between
-   the two is finished by the next one. A listing that as many reported as the policy
+   the two is finished by the next one. A listing that as many accounts reported as the policy
    `marketplace.listing-report-auto-unlist` asks for, within its days, goes off sale (`listing_reports.rs`): 3 in 7
-   days unless that policy says otherwise. That is an append of its own between the two, which settles what rests on
+   days unless that policy says otherwise. What a visitor reports is for the operators, and is not counted. That is an append of its own between the two, which settles what rests on
    the listing first and is tried up to three times. A report made before the listing last went on sale does not take
    it off again, unless it is the one that is sent.
 3. A review is decided from its own events, and appended at the version they were read at. Which review an
@@ -295,7 +296,8 @@ without photos, and a seller's with the addresses they were stored with.
    reviews, updates and replies an account may send, 30 in ten minutes unless set. Taking one back is not
    counted.
 5. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_REPORT_LISTING_SUBMIT_MAX`, `_WINDOW_MS` and `_DISABLED`: how many
-   reports of reviews and listings together an account or a visitor may send, 5 in ten minutes unless set.
+   reports of reviews and listings together an account may send, 5 in ten minutes unless set. As many reports
+   of listings are taken from one address for all its visitors.
 6. `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_ACCOUNT_MAX` and `CHASE_SETS_RATE_LIMIT_MARKETPLACE_OFFER_SUBMIT_IP_MAX`,
    with `_WINDOW_MS` and `_DISABLED`: how many offers an account may send, 50 in a day unless set, and one
    address, 20 in an hour. `CHASE_SETS_RATE_LIMITS_DISABLED` lifts all these limits.

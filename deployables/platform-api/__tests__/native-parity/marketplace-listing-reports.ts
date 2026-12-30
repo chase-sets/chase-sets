@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
+import { resolveRolePermissions } from "@chase-sets/auth-context";
 import type { Bench } from "./bench";
-import { accounts, id, type CallerName } from "./callers";
+import { accounts, id, insert, type CallerName } from "./callers";
 import type { Answers, Ask, Door } from "./compare";
-import type { Side } from "./databases";
+import { sides, type Side } from "./databases";
 import type { Told } from "./marketplace-histories";
 import { most } from "./marketplace-limits";
 import {
@@ -42,20 +44,74 @@ const conflict = { status: 409 } as const;
 const policyKey = "marketplace.listing-report-auto-unlist";
 
 type Visitor = `anon_${string}`;
-type By = CallerName | Visitor;
+/** An agent of an account that is only here. */
+type Agent = `Bearer ${string}`;
+type By = CallerName | Visitor | Agent;
 const named = "x-marketplace-anonymous-report-id";
 let visitors = 0;
 /** What a page calls somebody who is not signed in. Nobody else may read it. */
 const secret = "anon_parity_";
 const visitor = (): Visitor => `${secret}${String((visitors += 1)).padStart(4, "0")}`;
 const isVisitor = (by: By): by is Visitor => by.startsWith("anon_");
+const isAgent = (by: By): by is Agent => by.startsWith("Bearer ");
+/** Only accounts are counted, and whoever checks out without one is a visitor. */
+const counts = (by: By) => !isVisitor(by) && by !== "checkout guest";
 
-const calling = (ask: Ask, name: string): Ask => ({ ...ask, headers: { ...ask.headers, [named]: name } });
-const report = ({ at }: Bench, one: string, body: unknown, by: By = "owner"): Ask => {
+let addresses = 0;
+/** Visitors are limited by where they send from, so each request comes from somewhere else. */
+const anywhere = () => `2001:db8:5e11::${(addresses += 1).toString(16)}`;
+const calling = (ask: Ask, name: string, from = anywhere()): Ask => ({
+  ...ask,
+  headers: { ...ask.headers, [named]: name, "x-forwarded-for": from },
+});
+const report = ({ at }: Bench, one: string, body: unknown, by: By = "owner", from?: string): Ask => {
   const request = { method: "POST", ...(body === undefined ? {} : { body }) };
-  const ask = at(`/listings/${one}/report`, isVisitor(by) ? "nobody" : by, request);
-  return isVisitor(by) ? calling(ask, by) : ask;
+  const path = `/listings/${one}/report`;
+  if (isVisitor(by)) return calling(at(path, "nobody", request), by, from);
+  if (isAgent(by)) return at(path, "nobody", { ...request, headers: { authorization: by } });
+  return at(path, by, { ...request, headers: { "x-forwarded-for": from ?? anywhere() } });
 };
+
+let joined = 0;
+/** So many accounts that reported nothing yet, each with an agent that asks for it. */
+async function members({ databases }: Bench, many: number) {
+  const made: { account: string; by: Agent }[] = [];
+  while (made.length < many) {
+    const n = 500 + (joined += 1);
+    const [account, user, secret] = [id("acc", n), id("usr", n), `ucp_at_reporter_${n}`];
+    const own = { user_id: user, account_id: account, status: "active" };
+    for (const side of sides) {
+      const auth = databases.on(side, "auth");
+      await insert(auth, "auth_identity_accounts", {
+        account_id: account,
+        name: `reporter-${n}`,
+        display_name: `Reporter ${n}`,
+        account_type: "personal",
+        status: "active",
+      });
+      await insert(auth, "auth_identity_user_memberships", {
+        ...own,
+        membership_id: id("mbr", n),
+        role_key: "owner",
+        role_permissions: resolveRolePermissions("owner"),
+      });
+      await insert(databases.on(side, "identity"), "identity_linked_platform_authorizations", {
+        ...own,
+        authorization_id: id("upa", n),
+        platform_profile_url: "https://agent.example.test/profile",
+        client_id: "parity-reporter",
+        scopes: ["account:read"],
+        access_token_hash: createHash("sha256").update(secret).digest("hex"),
+        access_token_expires_at: "2099-01-01T00:00:00.000Z",
+        granted_at: "2026-12-01T00:00:00.000Z",
+      });
+    }
+    made.push({ account, by: `Bearer ${secret}` });
+  }
+  return made;
+}
+/** One of them. */
+const member = async (bench: Bench) => (await members(bench, 1))[0]!;
 const concern = (more: Row = {}): Row => ({
   attemptId: attempt(),
   reason: "counterfeit-concern",
@@ -72,8 +128,10 @@ async function taken(bench: Bench, name: string, count: number, ask: Ask, right:
 }
 /** Reports of a listing that are too few, one of each of these. */
 async function few(bench: Bench, one: string, reporters: readonly By[], before = 0) {
+  let reportCount = before;
   for (const [n, by] of reporters.entries()) {
-    const right = { targetId: one, reportCount: before + n + 1, autoUnlisted: false };
+    if (counts(by)) reportCount += 1;
+    const right = { targetId: one, reportCount, autoUnlisted: false };
     await taken(bench, `report ${before + n + 1} of ${one}`, 2, report(bench, one, concern(), by), right);
   }
 }
@@ -94,7 +152,7 @@ const tellListing = (bench: Bench, one: string, version: number, told: readonly 
     version,
   );
 
-/** Whoever is known is an account, and whoever is not is asked what the page calls them. */
+/** Whoever is not known is asked what the page calls them. */
 export async function reportCallers(bench: Bench) {
   const { compare, fixture } = bench;
   const one = await listed(bench);
@@ -121,7 +179,7 @@ export async function reportRefusals(bench: Bench) {
   const long = "Report details must be 1000 characters or fewer.";
   const badId = "That listing ID isn't valid. Open the listing and try again.";
   const tooLong = { details: "a".repeat(1_001) };
-  for (const by of ["owner", visitor()] as const) {
+  for (const by of ["owner", "checkout guest", visitor()] as const) {
     const who = isVisitor(by) ? "a visitor" : by;
     await storing(bench, `reports of ${who} that are refused`, 0, async () => {
       for (const body of [undefined, "", "{", "[]", '"other"', "7", "null", '{"reason":"other"']) {
@@ -177,10 +235,11 @@ export async function reportsMade(bench: Bench) {
   ].entries()) {
     const [here, there] = doors[n % 2]!;
     const one = await listed(bench, [onSale]);
-    for (const [who, by] of (["owner", visitor()] as const).entries()) {
+    for (const [who, by] of (["owner", visitor(), "checkout guest"] as const).entries()) {
       const body = concern({ reason: ` ${reason}\n`, details: n === 0 ? undefined : ` Reason ${n}.\t` });
       const name = `a report for ${reason}, ${here}, ${who}`;
-      const right = { targetId: one, reportCount: who + 1, threshold: 3, autoUnlisted: false };
+      // Only the first of them is an account.
+      const right = { targetId: one, reportCount: 1, threshold: 3, autoUnlisted: false };
       const first = await taken(bench, name, 2, report(bench, one, body, by), right, here);
       // Where it was sent from is not a part of what is asked for.
       await again(bench, name, first, report(bench, one, { ...body, reason, sourceRoutePath: undefined }, by));
@@ -206,29 +265,34 @@ export async function reportsMade(bench: Bench) {
   const by = visitor();
   const mine = concern({ reason: ["other"], details: 7, sourceRoutePath: 7 });
   const spaced = calling(report(bench, one, mine, "nobody"), ` \t${by} `);
-  const second = await taken(bench, "a visitor with spaces", 2, spaced, { reportCount: 2 });
+  const second = await taken(bench, "a visitor with spaces", 2, spaced, { reportCount: 1 });
   await again(bench, "a visitor without spaces", second, report(bench, one, mine, by));
   const over = calling(report(bench, one, mine, "expired session"), by);
   await again(bench, "a visitor whose session is over", second, over);
-  await few(bench, one, ["platform admin", "checkout guest", "recovery", "anon_", "anon_caf\u00e9"], 2);
+  // One who checks out is known by what the page calls them, where it does.
+  const guest = calling(report(bench, one, mine, "checkout guest"), by);
+  await again(bench, "a visitor who checks out", second, guest);
+  await few(bench, one, ["platform admin", "checkout guest", "recovery", "anon_", "anon_caf\u00e9"], 1);
   await bench.sync();
   await compare.same("a draft that many reported", 200, at(`${all}/${one}`, seller));
 }
 
-/** Enough reporters take a listing off sale, each time it is on sale. */
+/** Enough accounts take a listing off sale, each time it is on sale. */
 export async function enoughReports(bench: Bench) {
   const { at, compare } = bench;
   const page = (one: string) => at(`${all}/${one}`, seller);
   for (const [here, there] of doors) {
     const one = await listed(bench, [onSale]);
     const of = (name: string) => `${name}, ${here}`;
+    const [second, third, fourth] = await members(bench, 3);
     const firstly = report(bench, one, concern());
     const first = await taken(bench, of("the first"), 2, firstly, { reportCount: 1, autoUnlisted: false }, there);
-    await few(bench, one, [visitor()], 1);
-    const lastly = report(bench, one, concern(), visitor());
+    // Any number of visitors are not enough.
+    await few(bench, one, [visitor(), second!.by, visitor(), "checkout guest", visitor()], 1);
+    const lastly = report(bench, one, concern(), third!.by);
     const last = await taken(bench, of("the last"), 3, lastly, { reportCount: 3, autoUnlisted: true }, here);
     await again(bench, of("the last"), last, lastly);
-    await few(bench, one, [visitor()], 3);
+    await few(bench, one, [fourth!.by, visitor()], 3);
     await bench.sync();
     await compare.same(of("a listing that went off sale"), 200, page(one));
 
@@ -236,6 +300,7 @@ export async function enoughReports(bench: Bench) {
     await tellListing(bench, one, 3, [onSale]);
     await again(bench, of("the last after that"), last, lastly);
     await again(bench, of("the first after that"), first, firstly);
+    await few(bench, one, [visitor()], 4);
     const anew = report(bench, one, concern(), "recovery");
     await taken(bench, of("one after that"), 3, anew, { reportCount: 5, autoUnlisted: true }, there);
     await bench.sync();
@@ -252,11 +317,11 @@ export async function enoughReports(bench: Bench) {
     ["one that is gone", [onSale, withdrawn], {}],
   ] as const satisfies readonly (readonly [string, readonly Told[], Row])[]) {
     const one = await listed(bench, told, change);
-    await few(bench, one, ["owner", visitor(), visitor(), visitor()]);
+    await few(bench, one, ["owner", "recovery", "platform admin", visitor()]);
     if (told !== paused) continue;
     await tellListing(bench, one, 3, [onSale]);
-    const next = report(bench, one, concern(), visitor());
-    await taken(bench, `${name}, on sale again`, 3, next, { reportCount: 5, autoUnlisted: true });
+    const next = report(bench, one, concern(), (await member(bench)).by);
+    await taken(bench, `${name}, on sale again`, 3, next, { reportCount: 4, autoUnlisted: true });
   }
   await bench.sync();
 }
@@ -280,21 +345,24 @@ const since = (length: number) => ago(length).replace(/\d{3}Z$/u, "Z");
 /** Reports count for so many days, those from before attempts had names among them. */
 export async function olderReports(bench: Bench) {
   const one = await listed(bench, [onSale]);
-  const [mine, other] = [visitor(), visitor()];
-  await older(bench, one, `visitor:${mine}`, since(7 * day - hour));
+  const [mine, other, nobody] = [await member(bench), await member(bench), visitor()];
+  await older(bench, one, `account:${mine.account}`, since(7 * day - hour));
   // One that is told twice counts once.
-  await older(bench, one, `visitor:${mine}`, since(day), {}, "twice");
-  await older(bench, one, `visitor:${other}`, since(7 * day + hour));
-  await older(bench, one, "visitor:no_time", "yesterday");
-  await older(bench, one, "visitor:a_number", 7);
-  await older(bench, one, "visitor:a_review", since(day), { targetType: "review" });
-  await older(bench, one, "visitor:another", since(day), { targetId: listing(999) });
+  await older(bench, one, `account:${mine.account}`, since(day), {}, "twice");
+  await older(bench, one, `account:${other.account}`, since(7 * day + hour));
+  await older(bench, one, "account:no_time", "yesterday");
+  await older(bench, one, "account:a_number", 7);
+  await older(bench, one, "account:a_review", since(day), { targetType: "review" });
+  await older(bench, one, "account:another", since(day), { targetId: listing(999) });
+  // What a visitor reported is not counted, and so is not looked at either.
+  await older(bench, one, `visitor:${nobody}`, since(day));
+  await older(bench, one, "visitor:no_id", since(day), { reportId: 7 });
   for (const door of ["front", "back"] as const)
-    for (const by of [mine, other]) {
+    for (const by of [mine.by, other.by, nobody]) {
       const ask = report(bench, one, concern(), by);
       await refused(bench, `one more after an old one, ${door}`, twice, ask, { ...conflict, door });
     }
-  await few(bench, one, [visitor()], 1);
+  await few(bench, one, [(await member(bench)).by], 1);
   // An account that reported it before is the same one.
   await older(bench, one, `account:${accounts.recovery}`, since(hour));
   const second = report(bench, one, concern({ details: "a".repeat(1_001) }), "recovery");
@@ -303,13 +371,16 @@ export async function olderReports(bench: Bench) {
 
   // Those from before it was on sale are enough only together with a new one.
   const early = await listed(bench, [onSale]);
-  for (const n of [1, 2, 3]) await older(bench, early, `visitor:${n}`, since(hour));
+  for (const n of [1, 2, 3]) await older(bench, early, `account:${n}`, since(hour));
+  await few(bench, early, [visitor()], 3);
   const right = { reportCount: 4, autoUnlisted: true };
-  await taken(bench, "one after enough old ones", 3, report(bench, early, concern(), visitor()), right);
+  await taken(bench, "one after enough old ones", 3, report(bench, early, concern()), right);
   // It goes off sale for the first with which there were enough since it was on sale.
   const late = await listed(bench, [onSale]);
-  for (const n of [1, 2, 3, 4]) await older(bench, late, `visitor:${n}`, "2099-01-01T00:00:00.000Z");
-  const next = report(bench, late, concern(), visitor());
+  // Its kind alone says that one is an account.
+  for (const key of ["account:1", "account:2", "account:3", "visitor:4"])
+    await older(bench, late, key, "2099-01-01T00:00:00.000Z", { reporterKind: "account" });
+  const next = report(bench, late, concern());
   await taken(bench, "one after enough that count already", 3, next, { reportCount: 5, autoUnlisted: false });
 
   // One nobody can count holds up those after it, which are kept.
@@ -318,9 +389,9 @@ export async function olderReports(bench: Bench) {
     ["a reporter", "reporterKey", null],
   ] as const) {
     const held = await listed(bench, [onSale]);
-    const own = `visitor:${held}`;
+    const own = `account:${held}`;
     await older(bench, held, own, since(day), { [key]: value });
-    const ask = report(bench, held, concern(), visitor());
+    const ask = report(bench, held, concern());
     for (const [n, door] of (["front", "back"] as const).entries())
       await storing(bench, `one after one without ${name}, ${door}`, 1 - n, () =>
         refused(bench, `one after one without ${name}, ${door}`, incomplete, ask, { status: 503, door }),
@@ -343,17 +414,17 @@ export async function otherNumbers(bench: Bench) {
   });
   await inForce(bench, policyKey, numbers(2, 1));
   const one = await listed(bench, [onSale]);
-  await older(bench, one, "visitor:1", since(day + hour));
+  await older(bench, one, "account:1", since(day + hour));
   const first = { reportCount: 1, threshold: 2, autoUnlisted: false };
-  await taken(bench, "the first of two", 2, report(bench, one, concern(), visitor()), first);
+  await taken(bench, "the first of two", 2, report(bench, one, concern(), "recovery"), first);
   const last = { reportCount: 2, threshold: 2, autoUnlisted: true };
   await taken(bench, "the second of two", 3, report(bench, one, concern()), last);
 
   await inForce(bench, policyKey, numbers(4, 90));
   const other = await listed(bench, [onSale]);
-  await older(bench, other, "visitor:1", since(89 * day));
-  await older(bench, other, "visitor:2", since(91 * day));
-  await few(bench, other, [visitor(), visitor()], 1);
+  await older(bench, other, "account:1", since(89 * day));
+  await older(bench, other, "account:2", since(91 * day));
+  await few(bench, other, ["recovery", "platform admin", visitor()], 1);
   const fourth = { reportCount: 4, threshold: 4, autoUnlisted: true };
   await taken(bench, "the fourth of four", 3, report(bench, other, concern()), fourth);
 
@@ -389,16 +460,23 @@ export async function reportsDecidedOn(bench: Bench) {
     const one = await listed(bench, [onSale]);
     const request = `a request before reports, ${here}`;
     for (const open of await both(one, request)) await open();
-    await few(bench, one, ["owner", visitor()]);
+    await few(bench, one, ["owner", "recovery"]);
     await outcome(request, "OPEN");
-    await taken(bench, `enough after a request, ${here}`, 3, report(bench, one, concern(), visitor()), enough, here);
+    await taken(
+      bench,
+      `enough after a request, ${here}`,
+      3,
+      report(bench, one, concern(), "platform admin"),
+      enough,
+      here,
+    );
     await outcome(request, "ABORTED");
 
     const other = await listed(bench, [onSale]);
     const lost = `a request whose end is not known, ${here}`;
     const opening = await both(other, lost);
-    await few(bench, other, ["owner", visitor()]);
-    const ask = report(bench, other, concern(), visitor());
+    await few(bench, other, ["owner", "recovery"]);
+    const ask = report(bench, other, concern(), "platform admin");
     for (const [n, door] of [here, there].entries())
       await storing(bench, `enough before ${lost}, ${door}`, 1 - n, () =>
         compare.same(`enough before ${lost}, ${door}`, 500, ask, { door }),
@@ -418,7 +496,9 @@ export async function reportsDamaged(bench: Bench) {
     const who = isVisitor(by) ? "a visitor" : by;
     const one = await listed(bench, [onSale]);
     const ask = report(bench, one, concern(), by);
-    const first = await taken(bench, `a report of ${who} before the damage`, 2, ask, { reportCount: 1 });
+    const first = await taken(bench, `a report of ${who} before the damage`, 2, ask, {
+      reportCount: counts(by) ? 1 : 0,
+    });
     const later = report(bench, one, concern(), by);
     for (const [name, set, second] of [
       ["says more", "payload = payload || '{\"more\": 1}'", incomplete],
@@ -479,8 +559,8 @@ export async function reportsDamaged(bench: Bench) {
 /** A listing that one more report takes off sale. */
 async function almost(bench: Bench) {
   const one = await listed(bench, [onSale]);
-  await few(bench, one, ["owner", visitor()]);
-  return [one, report(bench, one, concern(), visitor())] as const;
+  await few(bench, one, ["owner", "recovery"]);
+  return [one, report(bench, one, concern(), "platform admin")] as const;
 }
 const enough = { reportCount: 3, autoUnlisted: true };
 
@@ -536,6 +616,14 @@ export async function reportsBroken(bench: Bench) {
   await taken(bench, "a report from before it was on sale", 2, ask, enough, "back");
   await align(bench);
 
+  // Whoever reports it next ends what enough accounts began, a visitor too.
+  const [begun, third] = await almost(bench);
+  await strikes.dies(bench, strikes.deaths(unlisted)[0], third, 500, of);
+  const visit = report(bench, begun, concern(), visitor());
+  await taken(bench, "a visitor after enough accounts", 3, visit, { reportCount: 3, autoUnlisted: false });
+  await taken(bench, "the account whose report was enough", 1, third, enough, "back");
+  await align(bench);
+
   const [, left] = await almost(bench);
   await strikes.leaves(bench, strikes.deaths(submitted)[0][1], left, 3, of);
   await storing(bench, "the report of a caller who left", 0, () =>
@@ -578,7 +666,10 @@ export async function reportRaces(bench: Bench) {
     const more = () => report(bench, one, concern(), by);
     await crowd("many reports of one visitor", [201, 409], more, () => 2);
     const others = () => report(bench, one, concern(), visitor());
-    const many = await crowd("many visitors", [201], others, (done) => 2 * done + 1);
+    await crowd("many visitors", [201], others, (done) => 2 * done);
+    const crew = await members(bench, strikes.crowded);
+    const each = (n: number) => report(bench, one, concern(), crew[n]!.by);
+    const many = await crowd("many accounts", [201], each, (done) => 2 * done + 1);
     const sources = many.filter(({ json }) => json<Row>().autoUnlisted === true).length;
     compare.note("who took it off sale", sources <= 1 ? null : `are ${sources}`);
   }
@@ -586,25 +677,26 @@ export async function reportRaces(bench: Bench) {
   await bench.sync();
 }
 
-/** A visitor sends as many as an account does, and no more. */
+/** As many come from an address as from an account, and no more, whatever its visitors are called. */
 export async function reportsLimited(bench: Bench) {
   const { compare } = bench;
-  const by = visitor();
-  const nothing = (who: By, body: unknown = {}) => report(bench, listing(999), body, who);
+  const [by, from] = [visitor(), anywhere()];
+  const nothing = (who: By, body: unknown = {}, address = from) => report(bench, listing(999), body, who, address);
   const passed: Record<Side, number> = { typescript: 0, native: 0 };
   for (let sent = 0; sent <= most.reported; sent += 20)
-    for (const answers of await Promise.all(Array.from({ length: 20 }, () => compare.ask(nothing(by)))))
+    for (const answers of await Promise.all(Array.from({ length: 20 }, () => compare.ask(nothing(visitor())))))
       for (const side of ["typescript", "native"] as const) passed[side] += answers[side].status === 429 ? 0 : 1;
   for (const [side, sent] of Object.entries(passed))
-    compare.note(`how many a visitor may send, ${side}`, sent === most.reported ? null : `is ${sent}`);
+    compare.note(`how many an address may send, ${side}`, sent === most.reported ? null : `is ${sent}`);
   for (const [name, ask] of [
     ["one of too many", nothing(by)],
     ["one that cannot be read, of too many", nothing(by, "{")],
-    ["one of too many with spaces", calling(nothing("nobody"), ` ${by} `)],
+    ["one of too many behind a proxy", nothing(by, {}, ` ${from} , 10.0.0.1`)],
+    ["one of too many of a guest", nothing("checkout guest")],
   ] as const)
     await compare.same(name, 429, ask, { told: soon });
   await storing(bench, "those who may still send", 0, async () => {
-    await refused(bench, "one of another visitor", invalid, nothing(visitor()));
+    await refused(bench, "one from somewhere else", invalid, nothing(by, {}, anywhere()));
     await refused(bench, "one of an account", invalid, nothing("viewer"));
   });
 }

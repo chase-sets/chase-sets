@@ -534,7 +534,7 @@ export async function failures(bench: Bench) {
   await bench.sync();
 }
 
-const crowded = 12;
+export const crowded = 12;
 export const times = (ask: (n: number) => Ask) => Array.from({ length: crowded }, (_, n) => ask(n));
 
 /** All of it at once, half at either host. The first of the statuses is that of one who did something. */

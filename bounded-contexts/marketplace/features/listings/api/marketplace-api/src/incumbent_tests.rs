@@ -1533,13 +1533,13 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_ROUTES,
             "function visitorReporterKey(",
             "\nexport function createMarketplaceReportRoutes(",
-            0xe13e_14b7_66fe_b0cc,
+            0x743d_1ef0_184b_6532,
         ),
         (
             REPORT_ROUTES,
             "app.post(\"/listings/:id/report\", async (c) => {",
             "\n  });\n",
-            0xa8b0_2ed7_81fe_41c4,
+            0x57bb_dcdf_123c_f973,
         ),
         (
             REPORT_ROUTES,
@@ -1563,7 +1563,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORTS,
             "  async function resolveListingReportAutoUnlistPolicy(",
             "\n  return {\n    commandHandler,",
-            0x00f8_de2d_4d15_6a3b,
+            0xc97f_268a_ef2a_5931,
         ),
         (
             REPORTS,
@@ -1575,7 +1575,7 @@ fn the_typescript_is_the_one_this_follows() {
             REPORT_POLICY,
             "const defaultListingReportAutoUnlistPolicyValue",
             "",
-            0x84a3_22fd_1fcc_4945,
+            0x0fec_adc9_d8d1_0e3e,
         ),
         (
             REPORT_FACT,
