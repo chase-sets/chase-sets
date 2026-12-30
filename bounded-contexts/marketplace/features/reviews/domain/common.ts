@@ -70,7 +70,8 @@ export function assert(condition: unknown, message: string): asserts condition {
 }
 
 export function assertNever(value: never): never {
-  throw new ReputationDomainError(unhandledVariantMessage(value));
+  // Not a refusal of what the caller asked: this release does not know the value.
+  throw new Error(unhandledVariantMessage(value));
 }
 
 export function normalizeRequiredText(value: string, message: string): string {

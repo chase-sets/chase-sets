@@ -209,6 +209,8 @@ describe("report error responses", () => {
 
   it.each([
     ["listings/lst_1", { details: "x".repeat(1001) }, "Report details must be 1000 characters or fewer."],
+    ["listings/lst_1", { details: "😀".repeat(501) }, "Report details must be 1000 characters or fewer."],
+    ["reviews/rev_1", { details: "😀".repeat(501) }, "Report details must be 1000 characters or fewer."],
     ["reviews/rev_1", { sourceRoutePath: " " }, "Source route path is required."],
   ] as const)("keeps the domain validation message for %s", async (target, body, message) => {
     const fixture = await createFixture();
