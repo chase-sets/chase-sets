@@ -8,6 +8,7 @@
     "chase-sets-inventory-channel-sku-rematch-runner",
     "chase-sets-inventory-order-reservation-runner",
     "chase-sets-owner-writes",
+    "chase-sets-product-selection",
     "chase-sets-projection-runner"
   ],
   "consumers": {
