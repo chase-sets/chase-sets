@@ -1,9 +1,13 @@
 import { extractIdFromStreamId } from "@chase-sets/event-core";
-import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
+import { createTransientProjectionError, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { EventStoreContext, GlobalPosition } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { JsonObject } from "@chase-sets/primitives/json";
-import type { ChannelListingCompositionServices } from "../api/runtime";
+import {
+  isConcurrencyConflict,
+  requireChannelListingWrite,
+  type ChannelListingCompositionServices,
+} from "../api/runtime";
 import { channelListingEventCodec } from "../domain/codecs";
 import { CATALOG_ITEM_STREAM_PREFIX, projectChannelInventoryAllocationFact } from "../read-model/facts-projection";
 import type { OutboundSyncServices } from "../../outbound-sync/domain/contracts";
@@ -95,9 +99,11 @@ export function buildChannelMarketplaceDesiredStateReactionHandlers(
         [listingId],
       );
       for (const connection of connections.rows) {
-        await services.recordChannelListingDesiredState(
-          { connectionId: connection.connection_id, listingId },
-          context(event),
+        requireChannelListingWrite(
+          await services.recordChannelListingDesiredState(
+            { connectionId: connection.connection_id, listingId },
+            context(event),
+          ),
         );
       }
     };
@@ -110,13 +116,15 @@ export function buildChannelMarketplaceDesiredStateReactionHandlers(
         [accountId],
       );
       for (const connection of connections.rows) {
-        await services.enqueueChannelListingDesiredStateReconciliation(
-          {
-            connectionId: connection.connection_id,
-            scope: "account",
-            scopeKey: accountId,
-          },
-          context(event),
+        requireChannelListingWrite(
+          await services.enqueueChannelListingDesiredStateReconciliation(
+            {
+              connectionId: connection.connection_id,
+              scope: "account",
+              scopeKey: accountId,
+            },
+            context(event),
+          ),
         );
       }
     };
@@ -145,9 +153,11 @@ export function buildChannelInventoryDesiredStateReactionHandlers(
         if (!itemId) return;
         const connections = await connectionsForInventoryItem(db, itemId);
         for (const connectionId of connections) {
-          await services.enqueueChannelListingDesiredStateReconciliation(
-            { connectionId, scope: "inventory-item", scopeKey: itemId },
-            context(event),
+          requireChannelListingWrite(
+            await services.enqueueChannelListingDesiredStateReconciliation(
+              { connectionId, scope: "inventory-item", scopeKey: itemId },
+              context(event),
+            ),
           );
         }
       },
@@ -172,13 +182,15 @@ export function buildChannelCatalogDesiredStateReactionHandlers(
           [catalogItemId],
         );
         for (const row of result.rows) {
-          await services.enqueueChannelListingDesiredStateReconciliation(
-            {
-              connectionId: row.connection_id,
-              scope: "catalog-item",
-              scopeKey: catalogItemId,
-            },
-            context(event),
+          requireChannelListingWrite(
+            await services.enqueueChannelListingDesiredStateReconciliation(
+              {
+                connectionId: row.connection_id,
+                scope: "catalog-item",
+                scopeKey: catalogItemId,
+              },
+              context(event),
+            ),
           );
         }
       },
@@ -195,35 +207,45 @@ export function buildChannelOwnedDesiredStateReactionHandlers(
     handlers[eventType] = async (value) => {
       const event = value as unknown as SignalEvent;
       const connectionId = String(event.data.connectionId);
-      await services.enqueueChannelListingDesiredStateReconciliation(
-        {
-          connectionId,
-          scope: "connection",
-          scopeKey: connectionId,
-        },
-        context(event),
+      requireChannelListingWrite(
+        await services.enqueueChannelListingDesiredStateReconciliation(
+          {
+            connectionId,
+            scope: "connection",
+            scopeKey: connectionId,
+          },
+          context(event),
+        ),
       );
     };
   for (const eventType of configurationEvents)
     handlers[eventType] = async (value) => {
       const event = value as unknown as SignalEvent;
       const connectionId = String(event.data.connectionId);
-      await services.enqueueChannelListingDesiredStateReconciliation(
-        {
-          connectionId,
-          scope: "connection",
-          scopeKey: connectionId,
-        },
-        context(event),
+      requireChannelListingWrite(
+        await services.enqueueChannelListingDesiredStateReconciliation(
+          {
+            connectionId,
+            scope: "connection",
+            scopeKey: connectionId,
+          },
+          context(event),
+        ),
       );
     };
   for (const eventType of reconciliationEvents)
     handlers[eventType] = async (value) => {
       const event = value as unknown as SignalEvent;
-      await services.drainChannelListingDesiredStateReconciliation(
-        { runId: String(event.data.runId), limit: 100 },
-        context(event),
-      );
+      try {
+        await services.drainChannelListingDesiredStateReconciliation(
+          { runId: String(event.data.runId), limit: 100 },
+          context(event),
+        );
+      } catch (error) {
+        // Asked for again while this page was worked through: the next try starts the run over.
+        if (!isConcurrencyConflict(error)) throw error;
+        throw createTransientProjectionError("The run was asked for again during a page.", { cause: error });
+      }
     };
   handlers["channels.channel-listing.desired-state-changed"] = async (value) => {
     const source = value as unknown as SignalEvent;

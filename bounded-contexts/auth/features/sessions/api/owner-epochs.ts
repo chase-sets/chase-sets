@@ -72,9 +72,11 @@ export function createAuthSessionEpochs(pool: PgTransactionalPool, consumers: Au
     return db ? readSource(db) : withConfigurationEpochTransaction(pool, readSource);
   }
 
-  async function enroll(db: PgQueryable, keys: readonly string[]) {
+  /** `ending` names the keys whose Session this write ends. It waits for no consumer; the rest do. Returns those still open there. */
+  async function enroll(db: PgQueryable, keys: readonly string[], ending: ReadonlySet<string> = new Set()) {
     const epochs = await source(db);
     const pending: string[] = [];
+    const following: string[] = [];
     for (const key of [...new Set(keys)].sort()) {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended('configuration_epoch:' || $1::text, 0))", [key]);
       const existing = await db.query("SELECT stream_id FROM event_store_streams WHERE stream_id = $1", [
@@ -83,19 +85,28 @@ export function createAuthSessionEpochs(pool: PgTransactionalPool, consumers: Au
       // Creation has no prior grant. Pre-enrollment Sessions are OPEN at creation epoch zero.
       if (!existing.rows.length) continue;
       const status = await epochs.beginClosureInTransaction(db, key);
-      if (status.pendingConsumers.length) pending.push(key);
+      if (status.pendingConsumers.length) (ending.has(key) ? following : pending).push(key);
       else await epochs.installClosureInTransaction(db, key);
     }
     if (pending.length) throw new SessionClosureRequired(pending);
+    return following;
   }
 
-  async function transaction<T>(keys: readonly string[], work: (db: PgQueryable) => Promise<T>): Promise<T> {
+  /**
+   * A write that ends a Session counts when it commits, and its consumers are closed right after. A consumer that
+   * cannot answer is left to `closeEndedSession`, which the closure recovery job calls again.
+   */
+  async function transaction<T>(
+    keys: readonly string[],
+    work: (db: PgQueryable) => Promise<T>,
+    ending: ReadonlySet<string> = new Set(),
+  ): Promise<T> {
     async function attempt() {
       return withConfigurationEpochTransaction(pool, async (db) => {
         await db.query("SAVEPOINT auth_session_work");
         try {
-          await enroll(db, keys);
-          return { kind: "applied" as const, value: await work(db) };
+          const following = await enroll(db, keys, ending);
+          return { kind: "applied" as const, value: await work(db), following };
         } catch (error) {
           if (!(error instanceof SessionClosureRequired)) throw error;
           await db.query("ROLLBACK TO SAVEPOINT auth_session_work");
@@ -105,12 +116,29 @@ export function createAuthSessionEpochs(pool: PgTransactionalPool, consumers: Au
         }
       });
     }
-    const first = await attempt();
-    if (first.kind === "applied") return first.value;
-    await driveClosures(first.keys);
-    const retry = await attempt();
-    if (retry.kind !== "applied") throw new ConfigurationEpochError("Auth Session writer PENDING during retry");
-    return retry.value;
+    let result = await attempt();
+    if (result.kind !== "applied") {
+      await driveClosures(result.keys);
+      result = await attempt();
+    }
+    if (result.kind !== "applied") throw new ConfigurationEpochError("Auth Session writer PENDING during retry");
+    for (const key of result.following) await closeEndedSession(key).catch(() => false);
+    return result.value;
+  }
+
+  /** Closes what consumers hold for a Session that has ended. False while one of them cannot answer. */
+  async function closeEndedSession(key: string): Promise<boolean> {
+    const epochs = await source();
+    if ((await epochs.status(key)).status === "OPEN") return true;
+    try {
+      if ((await epochs.driveClosure(key)).pendingConsumers.length) return false;
+      await epochs.installClosure(key);
+      return true;
+    } catch (error) {
+      // Another driver may have finished this closure meanwhile, which refuses ours.
+      if ((await epochs.status(key)).status === "OPEN") return true;
+      throw error;
+    }
   }
 
   async function driveClosures(keys: readonly string[]) {
@@ -140,10 +168,16 @@ export function createAuthSessionEpochs(pool: PgTransactionalPool, consumers: Au
     });
     await driveClosures(keys);
   }
-  return { source, transaction, enrollOnClient, settleClosure };
+  return { source, transaction, enrollOnClient, settleClosure, closeEndedSession };
 }
 
 export type AuthSessionEpochs = ReturnType<typeof createAuthSessionEpochs>;
+
+export const sessionEndingEventTypes = ["auth.session.revoked", "auth.session.expired"] as const;
+
+function isSessionEnding({ eventType }: Readonly<{ eventType: string }>) {
+  return (sessionEndingEventTypes as readonly string[]).includes(eventType);
+}
 
 /** All production and seed Session appends, including retained retries, enter here. */
 export function createAuthSessionPersistence(store: PostgresEventStore, epochs: AuthSessionEpochs): EventStore {
@@ -155,7 +189,12 @@ export function createAuthSessionPersistence(store: PostgresEventStore, epochs: 
         return key ? [key] : [];
       });
     if (!keys.length) return store.appendToStreams!(inputs);
-    return epochs.transaction(keys, (db) => store.appendToStreamsInTransaction(db, inputs));
+    const ending = inputs.filter(({ events }) => events.length > 0 && events.every(isSessionEnding));
+    return epochs.transaction(
+      keys,
+      (db) => store.appendToStreamsInTransaction(db, inputs),
+      new Set(ending.flatMap(({ streamId }) => sessionOwnerKey(streamId) ?? [])),
+    );
   }
   return {
     readStream: (input) => store.readStream(input),

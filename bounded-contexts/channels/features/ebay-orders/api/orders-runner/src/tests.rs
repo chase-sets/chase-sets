@@ -1512,7 +1512,8 @@ async fn every_page_of_a_list_is_asked_for_as_the_incumbent_asks() {
         assert!(request.starts_with(&line), "{request}");
         assert!(request.contains("\r\nauthorization: Bearer synthetic-token\r\n"));
         assert!(request.contains("\r\naccept: application/json\r\n"));
-        assert!(!request.contains("language"));
+        assert!(request.contains("\r\naccept-language: en-US\r\n"));
+        assert!(!request.contains("content-language"));
     }
 }
 
@@ -1893,10 +1894,18 @@ mod job {
             format!("carryUpToDays: {CARRY_UP_TO},"),
             "const day = 86_400_000;".into(),
             "retryRefusedMs: day / 4,".into(),
+            "stockGoneMarginMs: 10 * 60_000,".into(),
         ] {
             assert!(stock.contains(&rule), "{rule}");
         }
         assert_eq!(RETRY_REFUSED, 86_400.0 / 4.0);
+        assert_eq!(STOCK_GONE_MARGIN, 10.0 * 60.0);
+        found(
+            &flat(LISTINGS_TS),
+            &[
+                "[environment, ebayStockChecks.retryRefusedMs / 1000, ebayStockChecks.stockGoneMarginMs / 1000],",
+            ],
+        );
         assert_eq!(shipments::TELLING, Duration::from_secs(20));
         // A shipment claimed last still has its whole time with eBay.
         assert_eq!(CLAIMED + shipments::TELLING, ASKED);

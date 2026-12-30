@@ -62,6 +62,7 @@ import {
   type AgentGrantSpendCapPolicyOptions,
 } from "@chase-sets/platform-runtime/agent-guardrails";
 import type { RateLimitRule } from "@chase-sets/http/rate-limit";
+import { isSnsTopicArn } from "@chase-sets/ses-email";
 import { STRIPE_API_VERSION, stripeWebhookEventsForConnectAccountsApi } from "@chase-sets/stripe-config";
 import type {
   ReadConsistencyExactDependencyMode,
@@ -149,7 +150,6 @@ export type PlatformApiBaseConfig = Readonly<{
   pool?: PlatformApiPoolConfig;
   port: number;
   internalAuthSecret?: string;
-  evidenceWindowAdmissionSecret?: string;
   realtime?: PlatformApiRealtimeConfig;
   mcpToolCallLimits?: PlatformApiMcpToolCallLimitsConfig;
   agentGrantRateLimit?: RateLimitRule;
@@ -270,6 +270,8 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
     moneyMovement: PlatformApiMoneyMovementConfig;
     stripeEffectiveMode: PlatformStripeEffectiveMode;
     mobileMessaging: PlatformApiMobileMessagingConfig;
+    /** The SNS topic our email delivery events come from, or null while none is configured. */
+    sesEventTopicArn: string | null;
     postage: PlatformApiPostageConfig;
     socialLogin: PlatformApiSocialLoginConfig;
     adminGoogleWorkspaceSso: PlatformApiAdminGoogleWorkspaceSsoConfig | null;
@@ -607,7 +609,6 @@ function loadBaseConfig(): PlatformApiBaseConfig {
       productionLike,
       productionMissingSecretError: `${PLATFORM_INTERNAL_AUTH_SECRET_ENV} is required for internal platform API capabilities in production.`,
     }),
-    evidenceWindowAdmissionSecret: getOptionalEnv("EVIDENCE_WINDOW_ADMISSION_SECRET") ?? undefined,
     realtime: {
       batchSize: getPositiveNumberEnv("REALTIME_BATCH_SIZE", 100),
       pollIntervalMs: getPositiveNumberEnv("REALTIME_POLL_INTERVAL_MS", 1_000),
@@ -728,6 +729,10 @@ export function loadConfig(): PlatformApiConfig {
   const mobileMessagingProvider = resolveMobileMessagingProvider(getOptionalEnv("MOBILE_MESSAGING_PROVIDER"));
   const twilioAuthToken = getOptionalEnv("TWILIO_AUTH_TOKEN");
   const twilioRequireWebhookSignature = getBooleanEnv("TWILIO_WEBHOOK_SIGNATURE_REQUIRED", true);
+  const sesEventTopicArn = getOptionalEnv("SES_EVENT_TOPIC_ARN")?.trim() || null;
+  if (sesEventTopicArn && !isSnsTopicArn(sesEventTopicArn)) {
+    throw new Error("SES_EVENT_TOPIC_ARN must be the full ARN of an Amazon SNS topic.");
+  }
   const ucpBusinessSigningKeys = loadUcpBusinessSigningKeys(productionLike);
   const ucpSignatureCreatedFreshnessWindowMs = getRequiredPositiveNumberEnv(
     "UCP_SIGNATURE_CREATED_FRESHNESS_WINDOW_MS",
@@ -864,6 +869,7 @@ export function loadConfig(): PlatformApiConfig {
       deploymentEnvironment: observedDeploymentEnvironment,
     },
     mobileMessaging,
+    sesEventTopicArn,
     postage,
     stripeGoLive: {
       apiVersion: STRIPE_API_VERSION,
