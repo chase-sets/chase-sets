@@ -1,6 +1,5 @@
 //! The sign-ins: `features/sessions/api/route.ts` and `features/sessions/read-model/queries.ts`.
 
-use crate::FORBIDDEN;
 use chase_sets_api_mounts::{
     Acting, Answer, Caller, Failed, Query, coerce,
     rows::{self, Bind},
@@ -71,27 +70,26 @@ pub async fn all(db: &Pool, whose: Option<&str>, query: &Query) -> Result<Answer
 /// `GET /sessions/{id}`
 pub async fn one(db: &Pool, whose: Option<&str>, id: &str) -> Result<Answer, Failed> {
     let found = found(db, whose, id).await?;
-    Ok(found.map_or_else(|refused| refused, |row| Answer::ok(Value::Object(row))))
+    Ok(found.map_or_else(missing, |row| Answer::ok(Value::Object(row))))
 }
 
-/// The sign-in a request names, or what is said instead: one that is somebody else's is refused, and one nobody
-/// has is not there.
+/// `findManagedSession`: the sign-in a request names. One that is somebody else's is as one nobody has.
 pub async fn found(
     db: &Pool,
     whose: Option<&str>,
     id: &str,
-) -> Result<Result<Map<String, Value>, Answer>, Failed> {
+) -> Result<Option<Map<String, Value>>, Failed> {
     let sql = format!("SELECT {COLUMNS} FROM {FROM} WHERE sessions.session_id = $1");
     let row = rows::all(db, &sql, &[Bind::Text(id)]).await?.pop();
-    let missing = || Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND);
-    Ok(row.ok_or_else(missing).and_then(|row| theirs(whose, row)))
+    Ok(row.filter(|row| is_theirs(whose, row)))
 }
 
-fn theirs(whose: Option<&str>, row: Map<String, Value>) -> Result<Map<String, Value>, Answer> {
-    let of = row.get("user_id").and_then(Value::as_str);
-    let is_theirs = whose.is_none_or(|user| of == Some(user));
-    let refused = || Answer::error(StatusCode::FORBIDDEN, "authorization_forbidden", FORBIDDEN);
-    is_theirs.then_some(row).ok_or_else(refused)
+pub fn missing() -> Answer {
+    Answer::error(StatusCode::NOT_FOUND, "not_found", NOT_FOUND)
+}
+
+fn is_theirs(whose: Option<&str>, row: &Map<String, Value>) -> bool {
+    whose.is_none_or(|user| row.get("user_id").and_then(Value::as_str) == Some(user))
 }
 
 /// What holds a list to its rows, and the texts it binds. An empty text asks for nothing.
@@ -204,21 +202,19 @@ mod tests {
     }
 
     #[test]
-    fn somebody_else_s_sign_in_is_refused() {
-        let row = || {
-            let row = json!({ "session_id": "ses_2", "user_id": "usr_2" });
-            row.as_object().cloned().unwrap()
-        };
-        assert_eq!(theirs(None, row()), Ok(row()));
-        assert_eq!(theirs(Some("usr_2"), row()), Ok(row()));
-        for refused in [theirs(Some("usr_1"), row()), theirs(Some(""), Map::new())] {
-            let refused = refused.unwrap_err();
-            assert_eq!(refused.status, StatusCode::FORBIDDEN);
-            assert_eq!(
-                refused.body.to_string(),
-                r#"{"error":{"code":"authorization_forbidden","message":"Forbidden."}}"#
-            );
-        }
+    fn somebody_else_s_sign_in_is_as_one_nobody_has() {
+        let row = json!({ "session_id": "ses_2", "user_id": "usr_2" });
+        let row = row.as_object().unwrap();
+        assert!(is_theirs(None, row));
+        assert!(is_theirs(Some("usr_2"), row));
+        assert!(!is_theirs(Some("usr_1"), row));
+        assert!(!is_theirs(Some(""), &Map::new()));
+        let missing = missing();
+        assert_eq!(missing.status, StatusCode::NOT_FOUND);
+        assert_eq!(
+            missing.body.to_string(),
+            r#"{"error":{"code":"not_found","message":"Session not found."}}"#
+        );
     }
 
     #[test]

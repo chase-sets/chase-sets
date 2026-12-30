@@ -43,6 +43,14 @@ impl Credentials {
             .or_else(|| self.bearer().map(str::to_owned))
     }
 
+    /// The same, unless a connector asks, who has no Session.
+    pub(crate) fn own_session_token(&self) -> Option<String> {
+        let is_connector = self
+            .bearer()
+            .is_some_and(|token| token.starts_with(crate::CONNECTOR));
+        self.session_token().filter(|_| !is_connector)
+    }
+
     /// The token of a checkout as a guest.
     pub fn guest_token(&self) -> Option<String> {
         self.cookie(GUEST_COOKIE)
@@ -84,6 +92,24 @@ fn decoded(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_connector_has_no_session_of_its_own() {
+        let asked = |cookie: Option<&str>, authorization: Option<&str>| {
+            let held = Credentials {
+                cookie: cookie.map(str::to_owned),
+                authorization: authorization.map(str::to_owned),
+            };
+            held.own_session_token()
+        };
+        let cookie = Some("chase_sets_session=one");
+        assert_eq!(asked(cookie, None).as_deref(), Some("one"));
+        assert_eq!(asked(cookie, Some("Bearer two")).as_deref(), Some("one"));
+        assert_eq!(asked(None, Some("Bearer two")).as_deref(), Some("two"));
+        assert_eq!(asked(cookie, Some("Bearer cc_three")), None);
+        assert_eq!(asked(None, Some("Bearer cc_three")), None);
+        assert_eq!(asked(None, None), None);
+    }
+
     use super::*;
 
     fn cookies(header: &str) -> Credentials {

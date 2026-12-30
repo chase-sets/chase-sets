@@ -48,14 +48,16 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 2. A platform administrator who signed in is told of everybody's sign-ins, and can search them. Anybody
    else is told of their own user's alone, under any account, and what they search for is not looked at.
    An agent is anybody else, whoever linked it.
-3. A sign-in of somebody else is 403 `authorization_forbidden`. One nobody has is 404 `not_found`.
+3. A sign-in of somebody else is answered as one nobody has: 404 `not_found`.
 4. Passkeys, and whether there is a password, are told to a person's own session, whatever its role, and
    only their own. A guest and an agent are answered 403 `session_required`. No cache keeps either answer.
 5. Which companies' logins are taken is open to everybody.
 6. Whoever may read a sign-in may end it and move it to another of its accounts. An agent may do that for the
    user it acts for. The sign-in has to be in the list already, and its row says whose it is. Whether it can be
    done is decided on its stream.
-7. Everybody with a sign-in may sign out, without any permission.
+7. Whoever has a sign-in may sign out, without any permission. Somebody whom their sign-in lets in no more, since
+   they left the account or a guest checkout took its place, may still end it: the one the request's own token
+   names, while it lasts. An agent, a connector and whoever has none are 401.
 8. Who is signed in is told to whoever asks, about themselves alone. The admin site's own route knows no
    guest and no agent, and of the sign-ins with a company's login only those by Google that were made for
    that site. No cache keeps its answer. Nobody is 401 with `{"error":"Authentication required."}`.
@@ -87,17 +89,20 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 
 1. Each change stores one event at the version it was decided on, and is answered with the id, the version and
    the status. Ending one that was ended stores nothing and is answered the same.
-2. Moving one asks, in this order, whether the body is JSON, whether the sign-in still lasts, and whether the
-   account is a text, one of its accounts, and another than the one it is in.
+2. Moving one asks, in this order, whether the body is JSON, whether its person is a member of the account it
+   names now, whether the sign-in still lasts, and whether the account is a text, one of its accounts, and another
+   than the one it is in.
 3. Who comes second is answered 409 `conflict`, and has to ask again.
-4. Marketplace puts a listing on sale by a grant that rests on a sign-in. Before the change its grants are
+4. Marketplace puts a listing on sale by a grant that rests on a sign-in. Before a sign-in moves its grants are
    closed: this store says that they are closing, Marketplace says that it takes none any more, and only then is
-   the event stored, with all of it in the journals of both. A change that could not get that far is answered
+   the event stored, with all of it in the journals of both. A move that could not get that far is answered
    409, and the next try goes on from there.
-5. Every step has 5 seconds. One that takes longer is 409 as well, and nothing is stored. Only where the commit
+5. An end waits for nobody. It is stored together with the word that the grants are closing, and Marketplace is
+   asked right after it. The answer is the same whatever comes of that. What is left open the TypeScript worker's
+   job `auth.session-closure-recovery` closes.
+6. Every step until the change is stored has 5 seconds. One that takes longer is 409 as well, and nothing is stored. Only where the commit
    itself takes longer does nobody know. Asking again is safe either way. Where it was the events that could not
    be written in time, the words are those of item 3, and the TypeScript has others.
-6. A guest or an agent has no sign-in of their own. To sign out is 500 for them, as it is in the TypeScript.
 7. No limit counts these requests, on either host.
 
 A sign-in is looked up for each request, so what one host ended lets nobody in at the other.

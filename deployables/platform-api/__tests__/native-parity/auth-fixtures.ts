@@ -65,7 +65,7 @@ export const session = {
   "of the platform admin": id("ses", 114),
   nobodys: id("ses", 999),
 } as const;
-/** Who has sign-ins to end and to move: an owner here, a viewer there, and nobody in the third of the accounts. */
+/** Who has sign-ins to end and to move: an owner here, and a viewer in the two others. */
 export const mover = 21;
 const spares = [
   "witness",
@@ -78,6 +78,9 @@ const spares = [
   "over",
   "relied on",
   "relied on and moved",
+  "relied on to the end",
+  "crash after the end",
+  "left everywhere",
   "held",
   "held at its events",
   "crash journal",
@@ -219,6 +222,7 @@ async function seedSpares(db: PgTransactionalPool) {
   for (const [n, account_id, role_key] of [
     [121, accounts.owner, "owner"],
     [122, accounts.stranger, "viewer"],
+    [123, accounts.recovery, "viewer"],
   ] as const)
     await insert(db, "auth_identity_user_memberships", {
       membership_id: id("mbr", n),

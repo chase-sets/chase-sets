@@ -30,5 +30,8 @@ only a member with a verified email has, the permissions withheld until then, an
 goes. For the admin site neither a guest nor an agent is anybody, and neither is a Session of a social sign-in,
 unless it was Google's and made for that site. These take one more read, so no other request pays for them.
 
+A route that ends a Session asks for the one the request's own token names, whether or not its User may still
+act for the account. A route that moves one asks whether its User is a member of the other account.
+
 Not here until a native route needs it: the names a screen shows. Connector and staff receipt-lookup credentials are resolved
 elsewhere.

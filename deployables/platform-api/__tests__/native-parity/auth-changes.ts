@@ -98,7 +98,7 @@ export async function ended(bench: Bench) {
   if (!other) return;
 
   const revoke = (caller: "owner" | "stranger") => at(`${of(other)}/revoke`, caller, { method: "POST", body: {} });
-  await compare.same("ending somebody else's", 403, revoke("stranger"));
+  await compare.same("ending somebody else's", 404, revoke("stranger"));
   await compare.same("ending one's own", 200, revoke("owner"));
   const position = await last();
   const { native: before } = await compare.same("one that ended, as its row has it", 200, at(of(other), "owner"));
@@ -175,7 +175,7 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
   }
   // What was to be signed is another on each side.
   const asked = "SELECT (to_jsonb(row) - 'challenge_value')::text AS row FROM identity_auth_challenges row";
-  await compare.rows("challenges", (side) => databases.on(side, "auth"), `${asked} ORDER BY challenge_id`);
+  await compare.rows("challenges", (side) => databases.on(side, "auth"), `${asked} ORDER BY created_at`);
   // Of a password that was hashed anew, only how.
   const how = "SELECT credential_id || ' ' || coalesce(set_aside_at::text, '') || ' ' || left(secret_hash, 22) AS row";
   const passwords = `${how} FROM identity_password_credentials ORDER BY credential_id`;

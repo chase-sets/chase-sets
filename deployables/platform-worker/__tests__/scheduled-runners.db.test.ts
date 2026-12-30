@@ -56,8 +56,8 @@ if (!adminDatabaseUrl && process.env.CI) {
 }
 
 const describeDatabase = adminDatabaseUrl ? describe : describe.skip;
-// Includes the context-owned seller compliance, eBay deletion, eBay seller setup, unlisted stock, refund decision and carrier event runners.
-const EXPECTED_REGISTERED_RUNNER_COUNT = 50;
+// Includes the context-owned seller compliance, eBay deletion, eBay seller setup, unlisted stock, refund decision, carrier event and Session closure runners.
+const EXPECTED_REGISTERED_RUNNER_COUNT = 51;
 // Dispatch-scheduled runners keep their own schedule and never claim platform_scheduled_runners.
 const SELF_SCHEDULED_RUNNER_NAMES = new Set(["channels.ebay-seller-setup-reconciliation"]);
 const NEGATIVE_CONTROL_RUNNER_NAME = "negative-control.ambiguous-joined-sql";
@@ -227,6 +227,7 @@ describeDatabase("registered platform-worker scheduled runners", () => {
     expect(names.filter((name) => name === "channels.ebay-account-deletion-receipt-expiry")).toHaveLength(1);
     expect(names.filter((name) => name === "channels.ebay-account-deletion-consumer")).toHaveLength(1);
     expect(names.filter((name) => name === "inventory.certificate-records")).toHaveLength(1);
+    expect(names.filter((name) => name === "auth.session-closure-recovery")).toHaveLength(1);
     expect(names.filter((name) => name === "marketplace.unlisted-stock-work")).toHaveLength(1);
     expect(names.filter((name) => name === "payments.refund-decisions")).toHaveLength(1);
     expect(names).not.toContain("pricing.tcgplayer-market-capture");

@@ -309,16 +309,16 @@ export async function lostRequests(bench: Bench) {
 
 const links = `SELECT (to_jsonb(row) - 'token_hash' - 'delivery_token')::text || ' ' ||
     (encode(sha256(delivery_token::bytea), 'hex') = token_hash) || ' ' || (delivery_token ~ '^magic_[0-9a-f]{36}$') AS row
-  FROM identity_magic_link_tokens row ORDER BY token_id`;
+  FROM identity_magic_link_tokens row ORDER BY created_at`;
 const codes = `SELECT (to_jsonb(row) - 'code_hash' - 'delivery_code')::text || ' ' ||
     (encode(sha256((phone || ':' || delivery_code)::bytea), 'hex') = code_hash) || ' ' ||
     (delivery_code ~ '^[1-9][0-9]{5}$') AS row
-  FROM identity_phone_code_tokens row ORDER BY token_id`;
+  FROM identity_phone_code_tokens row ORDER BY created_at`;
 /** Of a message everything but the code, which is the one that was kept. */
 const messages = `SELECT replace((to_jsonb(row) - 'outbox_id' - 'delivery_id')::text, delivery_code, 'the code') || ' ' ||
     (delivery_id = 'notification-delivery:v1:auth%3Aphone-code%3A' || source_event_id || ':sms:1') AS row
   FROM notification_outbox row JOIN identity_phone_code_tokens tokens ON tokens.token_id = source_event_id
-  ORDER BY source_event_id`;
+  ORDER BY tokens.created_at`;
 
 /** What both kept of all that, and that none of it is in what the native host tells others. */
 export async function storedRequests({ compare, databases, hosts }: Bench) {

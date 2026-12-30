@@ -70,9 +70,9 @@ export async function changers(bench: Bench) {
     ["an agent of a colleague's", agent],
     ["an administrator's agent", { headers: administers }],
   ] as const) {
-    await refused(bench, `ending another's by ${name}`, 403, "authorization_forbidden", revoke(bench, one, by));
+    await refused(bench, `ending another's by ${name}`, 404, "not_found", revoke(bench, one, by));
     // Whose it is comes before what is asked.
-    await refused(bench, `moving another's by ${name}`, 403, "authorization_forbidden", move(bench, one, "{", by));
+    await refused(bench, `moving another's by ${name}`, 404, "not_found", move(bench, one, "{", by));
   }
   // The route turns away who may manage no sign-ins before it looks whose this one is.
   for (const [name, ask] of [
@@ -97,7 +97,13 @@ export async function changers(bench: Bench) {
   await compare.same("one that never began, by an agent", 500, revoke(bench, session.current, agent));
   await compare.same("nobody signs out", 401, signOut(bench, "nobody"));
   for (const by of ["checkout guest", "agent", "agent that sells"] as const)
-    await compare.same(`${by} signs out`, 500, signOut(bench, by));
+    await compare.same(`${by} signs out`, 401, signOut(bench, by));
+  // An agent's own request never ends the sign-in it came with, and neither does a connector's.
+  const { headers } = spare.witness;
+  await compare.same("an agent beside a sign-in", 401, signOut(bench, { headers: { ...headers, ...manages } }));
+  const connector = { ...headers, authorization: "Bearer cc_somebody" };
+  await compare.same("a connector beside a sign-in", 401, signOut(bench, { headers: connector }));
+  await compare.same("the sign-in beside them", 200, bench.at(all, "nobody", { headers }));
 }
 
 export async function moved(bench: Bench) {
@@ -129,15 +135,9 @@ export async function moved(bench: Bench) {
       );
   };
   await bad("while it lasts");
-  for (const account of [
-    accounts.platform,
-    "acc",
-    ` ${accounts.stranger}`,
-    "x".repeat(70_000),
-    "\u0000",
-    "\ud83d\ude00",
-  ])
+  for (const account of [accounts.platform, "acc", ` ${accounts.stranger}`, "x".repeat(70_000), "\ud83d\ude00"])
     await refused(bench, "moved where it may not go", 400, "session_account_unavailable", body(to(account)));
+  await compare.same("moved to what no database takes", 500, body(to("\u0000")));
   await refused(bench, "moved to where it is", 409, "session_account_current", body(to(accounts.owner)));
   const before = await events(bench, one);
   compare.note("moves that are refused", before === 1 ? null : `stored ${before - 1}`);
@@ -172,6 +172,13 @@ export async function moved(bench: Bench) {
   await shut(bench, "over");
 }
 
+/** Whether whoever moves is a member of this account, on both sides. */
+async function belongs({ databases }: Bench, account: string, is: boolean) {
+  const sql = "UPDATE auth_identity_user_memberships SET status = $1 WHERE user_id = $2 AND account_id = $3";
+  for (const side of sides)
+    await databases.on(side, "auth").query(sql, [is ? "active" : "revoked", id("usr", mover), account]);
+}
+
 /** What a sign-in may do goes by the account it is in now, whichever host moved it. */
 export async function carried(bench: Bench) {
   const { compare, at } = bench;
@@ -185,18 +192,30 @@ export async function carried(bench: Bench) {
   await told(bench, "signs out where it is", signOut(bench, away), 3, "revoked");
   await shut(bench, "moves away");
 
+  // The list a sign-in began with still names an account they have left since.
   const strands = spare.strands;
-  await told(
-    bench,
-    "moves where they are nobody",
-    move(bench, strands.sessionId, to(accounts.recovery), strands),
-    2,
-    "active",
-  );
+  const there = move(bench, strands.sessionId, to(accounts.recovery), strands);
+  await belongs(bench, accounts.recovery, false);
+  for (const door of doors)
+    await refused(bench, `moves where they are nobody, ${door}`, 400, "session_account_unavailable", there, door);
+  await belongs(bench, accounts.recovery, true);
+  await told(bench, "moves where they are somebody", there, 2, "active");
+  await belongs(bench, accounts.recovery, false);
   for (const door of doors) await compare.same(`where they are nobody, ${door}`, 401, list(strands.headers), { door });
-  await compare.same("signs out where they are nobody", 401, signOut(bench, strands));
   await told(bench, "is fetched back", move(bench, strands.sessionId, to(accounts.owner), spare.witness), 3, "active");
   await compare.same("once it is back", 200, list(strands.headers));
+  // It lets nobody in, and whoever holds its token can still end it.
+  await belongs(bench, accounts.owner, false);
+  for (const door of doors) await compare.same(`left everywhere, ${door}`, 401, list(strands.headers), { door });
+  const guest = bench.fixture.callers["checkout guest"].headers;
+  const both = { headers: { cookie: `${guest.cookie}; ${strands.headers.cookie}` } };
+  await told(bench, "a guest signs out of it", signOut(bench, both), 4, "revoked");
+  await compare.same("a guest signs out of it again", 401, signOut(bench, both));
+  await told(bench, "signs out where they are nobody", signOut(bench, spare["left everywhere"]), 2, "revoked", "back");
+  await belongs(bench, accounts.owner, true);
+  await belongs(bench, accounts.recovery, true);
+  await shut(bench, "strands");
+  await shut(bench, "left everywhere");
 
   // Either host lets nobody in with what the other one ended.
   await told(bench, "signs out", signOut(bench, spare.left), 2, "revoked");
@@ -205,15 +224,36 @@ export async function carried(bench: Bench) {
   await shut(bench, "left behind");
 }
 
+/** What the TypeScript does about the grants of sign-ins, on either side. */
+const epochsOf = ({ databases }: Bench) =>
+  sides.map((side) => {
+    const consumers = [{ identity: store("marketplace"), pool: databases.on(side, "marketplace") }];
+    return authModule.createServices(databases.on(side, "auth"), { sessionConsumers: consumers }).sessionEpochs!;
+  });
+
 /** Marketplace was given a grant that rests on this sign-in. */
-async function relied({ databases }: Bench, one: string) {
-  const identity = store("marketplace");
-  for (const side of sides) {
-    const consumers = [{ identity, pool: databases.on(side, "marketplace") }];
-    const services = authModule.createServices(databases.on(side, "auth"), { sessionConsumers: consumers });
-    const source = await services.sessionEpochs!.source();
-    await source.registerConsumer(`session/${one}`, identity);
+async function relied(bench: Bench, one: string) {
+  for (const epochs of epochsOf(bench)) {
+    const source = await epochs.source();
+    await source.registerConsumer(`session/${one}`, store("marketplace"));
   }
+}
+
+/** Whether the grants that rest on a sign-in are closed, on both sides. */
+async function closed(bench: Bench, name: string, one: string, wanted: "OPEN" | "PENDING" | "BLOCKED") {
+  for (const epochs of epochsOf(bench)) {
+    const { status } = await (await epochs.source()).status(`session/${one}`);
+    bench.compare.note(name, status === wanted ? null : `are ${status}`);
+  }
+}
+
+/** The worker's job closes what the end of a sign-in could not. */
+async function recovered(bench: Bench, name: string, one: string) {
+  for (const epochs of epochsOf(bench)) {
+    const done = await epochs.closeEndedSession(`session/${one}`);
+    bench.compare.note(name, done ? null : "stay open");
+  }
+  await closed(bench, name, one, "OPEN");
 }
 
 /** Marketplace is without one of its tables while `during` runs. */
@@ -231,28 +271,51 @@ export async function relying(bench: Bench) {
   const one = spare["relied on"].sessionId;
   await relied(bench, one);
   await told(bench, "one others rely on, moved", move(bench, one, to(accounts.stranger)), 2, "active");
-  for (const [table, ask, version, status] of [
-    ["event_configuration_guard_history", move(bench, one, to(accounts.owner)), 3, "active"],
-    ["event_configuration_store_identity", revoke(bench, one), 4, "revoked"],
-  ] as const) {
-    await without(bench, table, async () => {
-      for (const door of doors) await refused(bench, `a change without ${table}, ${door}`, 409, "conflict", ask, door);
-    });
-    const stored = await events(bench, one);
-    compare.note(`a change without ${table}`, stored === version - 1 ? null : `left ${stored} events`);
-    await told(bench, `a change with ${table} again`, ask, version, status, version === 3 ? "back" : "front");
-  }
-  await shut(bench, "relied on");
+  await closed(bench, "the grants of one that moved", one, "OPEN");
+  // One that moves stays as it is, and so do its grants, until they are closed.
+  const back = move(bench, one, to(accounts.owner));
+  await without(bench, "event_configuration_guard_history", async () => {
+    for (const door of doors) await refused(bench, `a move that has to wait, ${door}`, 409, "conflict", back, door);
+  });
+  const stored = await events(bench, one);
+  compare.note("a move that has to wait", stored === 2 ? null : `left ${stored} events`);
+  await told(bench, "a move that waited", back, 3, "active", "back");
 
-  // It stays as it is, and so do its grants, until they are closed.
+  // One that ends waits for nobody.
+  await without(bench, "event_configuration_store_identity", async () => {
+    await told(bench, "an end that others are not told of", revoke(bench, one), 4, "revoked");
+    await told(bench, "the same end again", revoke(bench, one), 4, "revoked", "back");
+    await shut(bench, "relied on");
+  });
+  await closed(bench, "the grants of one that ended alone", one, "BLOCKED");
+  await recovered(bench, "the grants of one that ended alone, later", one);
+
   const other = spare["relied on and moved"];
   await relied(bench, other.sessionId);
   await without(bench, "event_configuration_journal_heads", async () => {
-    await refused(bench, "signing out while others rely on it", 409, "conflict", signOut(bench, other));
-    await compare.same("who could not sign out", 200, bench.at(all, "nobody", { headers: other.headers }));
+    await told(bench, "signing out while others rely on it", signOut(bench, other), 2, "revoked");
+    await shut(bench, "relied on and moved");
   });
-  await told(bench, "signing out at last", signOut(bench, other), 2, "revoked");
-  await shut(bench, "relied on and moved");
+  await recovered(bench, "the grants of who signed out", other.sessionId);
+
+  const third = spare["relied on to the end"];
+  await relied(bench, third.sessionId);
+  await told(bench, "signing out where others are told", signOut(bench, third), 2, "revoked");
+  await closed(bench, "the grants of who signed out at once", third.sessionId, "OPEN");
+
+  // The host dies once the end is stored and before others were told.
+  const last = spare["crash after the end"];
+  await relied(bench, last.sessionId);
+  const ask = signOut(bench, last);
+  await compare.alone("an end on the other side", "typescript", ask, "front", 200);
+  const closing = {
+    table: "event_configuration_guard_history",
+    on: "BEFORE INSERT ON event_configuration_guard_history",
+    when: `NEW.key = 'session/${last.sessionId}'`,
+  };
+  await strike(bench, "marketplace", "the host that told others", ask, closing, false);
+  await shut(bench, "crash after the end");
+  await recovered(bench, "the grants the host left", last.sessionId);
 }
 
 export async function stalled(bench: Bench) {

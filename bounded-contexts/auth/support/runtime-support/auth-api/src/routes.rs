@@ -5,7 +5,7 @@
 use crate::{
     FORBIDDEN, NAME, SIGNED_OUT, admission,
     attempts::{Attempts, Surface},
-    changes::{self, Changes, Command, Ended},
+    changes::{self, Changes, Command, Ended, Refused},
     choosing, current, guests, passkey_sign_in, passkeys,
     passwords::{self, SignIn},
     providers::{self, Providers},
@@ -19,7 +19,7 @@ use chase_sets_api_mounts::{
     Access, Acting, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, LARGEST_BODY,
     Limit, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits, coerce,
 };
-use chase_sets_auth_request_actor::Actors;
+use chase_sets_auth_request_actor::{Actors, Credentials};
 use chase_sets_event_store::{Context as EventContext, Pool};
 use http::{HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ const SESSIONS: &str = "/api/auth/sessions";
 const SESSION: &str = "/api/auth/sessions/{id}";
 const REVOKE: &str = "/api/auth/sessions/{id}/revoke";
 const SWITCH: &str = "/api/auth/sessions/{id}/switch-account";
-const SIGN_OUT: &str = "/api/auth/sign-out";
+pub const SIGN_OUT: &str = "/api/auth/sign-out";
 pub const PASSWORD_SIGN_IN: &str = "/api/auth/password-sign-in";
 pub const CHOICES: &str = "/api/auth/account-selection/resolve";
 pub const CHOOSE: &str = "/api/auth/account-selection/complete";
@@ -94,7 +94,8 @@ const fn open(path: &'static str, waits: Waits) -> Rule {
     }
 }
 
-/// For somebody who has yet to show who they are. Whoever is somebody already is named by the event.
+/// For somebody who has yet to show who they are, or whom their own sign-in lets in no more. Whoever is somebody
+/// already is named by the event.
 const fn proof(path: &'static str) -> Rule {
     Rule {
         method: Method::POST,
@@ -250,7 +251,7 @@ pub static CONTEXT: Context = Context {
             read(SESSION, Waits::On(&["auth-session-projection"])),
             write(REVOKE),
             write(SWITCH),
-            write(SIGN_OUT),
+            proof(SIGN_OUT),
             proof(PASSWORD_SIGN_IN),
             proof(CHOICES),
             proof(CHOOSE),
@@ -330,6 +331,7 @@ impl Routes {
                 let told = current::staff(&self.actors, &call.headers).await;
                 return told.map(unkept);
             }
+            SIGN_OUT => return self.sign_out(call, acting).await,
             EXIT => return guests::exit(&self.db, &call.headers).await,
             PASSWORD_SIGN_IN | CHOICES | CHOOSE | CHALLENGE | PASSKEY_SIGN_IN | LINK | CODE => {
                 return answered(self.prove(rule.path, call).await);
@@ -345,14 +347,6 @@ impl Routes {
             PASSKEYS => return Ok(theirs(passkeys::listed(db, &self.providers, user).await?)),
             PASSWORD if !is_own => return Ok(not_theirs(passwords::OWN_SESSION)),
             PASSWORD => return Ok(theirs(passwords::stands(db, user).await?)),
-            SIGN_OUT => {
-                let own = acting.session_id.as_deref();
-                let own = own.ok_or_else(|| Failed("a caller without a sign-in".into()))?;
-                let context = changes::context(caller, call.trace.clone());
-                let changes = self.changes(&call, context);
-                let ended = changes.carry_out(own, Command::Revoke).await;
-                return answered(ended);
-            }
             _ => {}
         }
         if !caller.may(NEEDED) {
@@ -365,13 +359,40 @@ impl Routes {
             SESSION => sessions::one(&self.db, whose, call.params.get("id")).await,
             REVOKE | SWITCH => {
                 let id = call.params.get("id").to_owned();
-                if let Err(refused) = sessions::found(&self.db, whose, &id).await? {
-                    return Ok(refused);
-                }
-                answered(self.change(rule.path, &id, call).await)
+                let Some(row) = sessions::found(&self.db, whose, &id).await? else {
+                    return Ok(sessions::missing());
+                };
+                let of = row.get("user_id").and_then(Value::as_str);
+                let of = of.ok_or_else(|| Failed("a sign-in of nobody".into()))?;
+                answered(self.change(rule.path, (&id, of), call).await)
             }
             _ => Err(unhandled()),
         }
+    }
+
+    /// An agent and a guest at checkout act without a sign-in of their own. One whose person can no longer act lets
+    /// nobody in, and still ends.
+    async fn sign_out(&self, call: Call, acting: Option<Acting>) -> Result<Answer, Failed> {
+        let is_agent = acting.as_ref().is_some_and(|it| it.grant_id.is_some());
+        let (id, context) = if let Some(id) = acting.and_then(|it| it.session_id) {
+            (id, changes::context(call.signed_in()?, call.trace.clone()))
+        } else {
+            let own = match is_agent {
+                true => None,
+                false => {
+                    let held = Credentials::of(&call.headers);
+                    let own = self.actors.own_session(&held).await;
+                    own.map_err(|why| Failed(why.to_string()))?
+                }
+            };
+            let Some(own) = own else {
+                let body = json!({ "error": SIGNED_OUT });
+                return Ok(Answer::new(StatusCode::UNAUTHORIZED, body));
+            };
+            (own.id.clone(), changes::context_of(own))
+        };
+        let changes = self.changes(&call, context);
+        answered(changes.carry_out(&id, Command::Revoke).await)
     }
 
     async fn prove(&self, path: &str, mut call: Call) -> Result<Answer, Ended> {
@@ -411,7 +432,12 @@ impl Routes {
     }
 
     /// The body is read after whose sign-in it is.
-    async fn change(&self, path: &str, id: &str, mut call: Call) -> Result<Answer, Ended> {
+    async fn change(
+        &self,
+        path: &str,
+        (id, of): (&str, &str),
+        mut call: Call,
+    ) -> Result<Answer, Ended> {
         let context = changes::context(call.signed_in()?, call.trace.clone());
         if path == REVOKE {
             let changes = self.changes(&call, context);
@@ -421,8 +447,16 @@ impl Routes {
             Ok(body) => body,
             Err(unread) => return Ok(unread),
         };
-        let command = Command::Switch(&body["accountId"]);
-        self.changes(&call, context).carry_out(id, command).await
+        let account = &body["accountId"];
+        // The list a sign-in began with may name an account they have left since.
+        if let Some(asked) = account.as_str().filter(|asked| !asked.is_empty()) {
+            let is_member = self.actors.is_member(of, asked).await;
+            if !is_member.map_err(|why| Failed(why.to_string()))? {
+                return Err(Ended::Refused(Refused::AccountUnavailable));
+            }
+        }
+        let changes = self.changes(&call, context);
+        changes.carry_out(id, Command::Switch(account)).await
     }
 
     fn changes<'a>(&'a self, call: &'a Call, context: EventContext) -> Changes<'a> {
@@ -556,18 +590,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn anybody_who_signed_in_may_sign_out() {
+    async fn whoever_has_a_sign_in_may_sign_out() {
         let mut rules = CONTEXT.mount.rules.iter();
         let rule = rules.find(|rule| rule.path == SIGN_OUT).unwrap();
-        let without = owner().map(|acting| Acting {
-            session_id: None,
-            ..acting
-        });
-        let none = answered(rule, &[], without).await;
-        assert_eq!(none, Err(Failed("a caller without a sign-in".into())));
-        // It got as far as the database, which is not there.
-        assert!(answered(rule, &[], owner()).await.is_err());
-        assert_ne!(answered(rule, &[], owner()).await, none);
+        let acting = |grant: Option<&str>| {
+            owner().map(|acting| Acting {
+                session_id: None,
+                grant_id: grant.map(str::to_owned),
+                ..acting
+            })
+        };
+        let agent = answered(rule, &[], acting(Some("upa_1"))).await.unwrap();
+        assert_eq!(agent.status, StatusCode::UNAUTHORIZED);
+        let told = r#"{"error":"Authentication required."}"#;
+        assert_eq!(agent.body.to_string(), told);
+        // The others got as far as the database, which is not there: a guest and nobody may hold a token.
+        for acting in [owner(), acting(None), None] {
+            assert!(answered(rule, &[], acting).await.is_err());
+        }
     }
 
     #[tokio::test]

@@ -3,11 +3,13 @@
 //! stores it. What it begins with is in `starting.rs`.
 //!
 //! Marketplace puts a listing on sale by a grant that rests on the sign-in of whoever asked for it. So before a
-//! sign-in changes, every store that holds one says that it takes none any more. While one has not, only that the
-//! grants are closing is kept, and nothing else has changed.
+//! sign-in goes over to another account, every store that holds one says that it takes none any more. While one has
+//! not, only that the grants are closing is kept, and nothing else has changed. An end waits for nobody: it is
+//! stored together with that, and the grants are closed after it.
 
 use crate::{NAME, choosing, starting};
 use chase_sets_api_mounts::{Answer, Caller, Commits, Failed};
+use chase_sets_auth_request_actor::OwnSession;
 use chase_sets_event_store::{
     Append, Context, DbError, Expected, NewEvent, Pool, Session, StoreError, Stored, Trace, Type,
     append_all, column, read_stream,
@@ -281,6 +283,16 @@ enum Work<'a> {
     Token(&'a str, Token<'a>),
 }
 
+impl Work<'_> {
+    /// Whether it does nothing but end a sign-in, which waits for nobody.
+    fn ends(&self) -> bool {
+        match self {
+            Self::Append(write) => ends(write.events),
+            Self::Token(..) => false,
+        }
+    }
+}
+
 /// A step that the server cut off settles nothing, as one that this host cut off.
 fn late(error: DbError) -> Ended {
     match error {
@@ -297,6 +309,16 @@ pub struct Changes<'a> {
     pub marketplace: &'a Pool,
     pub context: Context,
     pub commits: &'a Commits,
+}
+
+/// Whose events those are of somebody who ends a sign-in only because they hold its token.
+pub fn context_of(own: OwnSession) -> Context {
+    Context {
+        tenant_id: own.tenant_id,
+        performed_by_user_id: own.user_id,
+        for_account_id: own.account_id,
+        trace: None,
+    }
 }
 
 /// Whose events those of a request are.
@@ -335,9 +357,13 @@ impl Changes<'_> {
                 context: &self.context,
                 events: &[event],
             };
-            let stored = self.store(&key(id), Work::Append(write)).await?;
+            let key = key(id);
+            let (stored, is_open) = self.store(&key, Work::Append(write)).await?;
             self.commits.record(NAME, &stored);
             version += stored.len() as i64;
+            if is_open {
+                self.close(&key).await;
+            }
         }
         let told = json!({ "id": id, "version": version, "status": state.status });
         Ok(Answer::ok(told))
@@ -397,8 +423,9 @@ impl Changes<'_> {
         self.store(&key(id), Work::Token(id, token)).await.map(drop)
     }
 
-    /// `transaction`: once, and once more after those who hold grants were asked.
-    async fn store(&self, key: &str, work: Work<'_>) -> Result<Vec<Stored>, Ended> {
+    /// `transaction`: once, and once more after those who hold grants were asked. Also says whether they are still
+    /// to be asked.
+    async fn store(&self, key: &str, work: Work<'_>) -> Result<(Vec<Stored>, bool), Ended> {
         if let Some(stored) = self.try_once(key, work).await? {
             return Ok(stored);
         }
@@ -408,7 +435,11 @@ impl Changes<'_> {
     }
 
     /// One transaction. None when others have to be asked first: then it leaves only that.
-    async fn try_once(&self, key: &str, work: Work<'_>) -> Result<Option<Vec<Stored>>, Ended> {
+    async fn try_once(
+        &self,
+        key: &str,
+        work: Work<'_>,
+    ) -> Result<Option<(Vec<Stored>, bool)>, Ended> {
         let mut session = transaction::begin(self.db).await?;
         let done = self.work(&mut session, key, work).await;
         transaction::finish(session, done).await
@@ -419,12 +450,16 @@ impl Changes<'_> {
         session: &mut Session,
         key: &str,
         work: Work<'_>,
-    ) -> Result<Option<Vec<Stored>>, Ended> {
+    ) -> Result<Option<(Vec<Stored>, bool)>, Ended> {
         session.batch(KEEP).await?;
         let epochs = self.epochs(resident(session, NAME).await?, Vec::new())?;
         lock(session, key).await?;
-        if epochs.begin_closure(session, key).await?.pending.is_empty() {
-            epochs.install_closure(session, key).await?;
+        let closing = epochs.begin_closure(session, key).await?;
+        let is_open = !closing.pending.is_empty();
+        if !is_open || work.ends() {
+            if !is_open {
+                epochs.install_closure(session, key).await?;
+            }
             let stored = match work {
                 Work::Append(write) => append_all(session, &[write]).await?,
                 Work::Token(id, token) => {
@@ -438,7 +473,7 @@ impl Changes<'_> {
                     vec![]
                 }
             };
-            return Ok(Some(stored.into_iter().flatten().collect()));
+            return Ok(Some((stored.into_iter().flatten().collect(), is_open)));
         }
         session.batch(TAKE_BACK).await?;
         let epochs = self.epochs(resident(session, NAME).await?, Vec::new())?;
@@ -446,17 +481,24 @@ impl Changes<'_> {
         Ok(None)
     }
 
+    /// `closeEndedSession`: has the grants closed that rest on a sign-in that has ended. It has ended whatever comes
+    /// of this, and what stays open is closed by the job `auth.session-closure-recovery`.
+    async fn close(&self, key: &str) {
+        let closed = async {
+            let epochs = self.asking().await?;
+            if !epochs.drive_closure(key).await?.pending.is_empty() {
+                return Ok(());
+            }
+            let mut session = transaction::begin(self.db).await?;
+            let done = epochs.install_closure(&mut session, key).await;
+            transaction::finish(session, done.map(drop)).await
+        };
+        let _: Result<(), Failure> = closed.await;
+    }
+
     /// Asks those who hold grants to close them. Nothing is held meanwhile.
     async fn drive(&self, key: &str) -> Result<(), Ended> {
-        let own = named(self.db, NAME).await?;
-        // Without a way to it the closing says that it could not be asked.
-        let consumer = named(self.marketplace, MARKETPLACE).await.ok();
-        let route = consumer.map(|consumer| Route {
-            consumer,
-            pool: self.marketplace.clone(),
-        });
-        let epochs = self.epochs(own, route.into_iter().collect())?;
-        let closure = epochs.drive_closure(key).await?;
+        let closure = self.asking().await?.drive_closure(key).await?;
         if closure.pending.is_empty() {
             return Ok(());
         }
@@ -468,10 +510,30 @@ impl Changes<'_> {
         Err(waiting(&format!("{status}: {key}; retry after closure")))
     }
 
+    /// The epochs with a way to those who hold grants.
+    async fn asking(&self) -> Result<Epochs<FromStream>, Failure> {
+        let own = named(self.db, NAME).await?;
+        // Without a way to it the closing says that it could not be asked.
+        let consumer = named(self.marketplace, MARKETPLACE).await.ok();
+        let route = consumer.map(|consumer| Route {
+            consumer,
+            pool: self.marketplace.clone(),
+        });
+        self.epochs(own, route.into_iter().collect())
+    }
+
     fn epochs(&self, own: Consumer, routes: Vec<Route>) -> Result<Epochs<FromStream>, Failure> {
         let incarnation = own.incarnation.clone();
         Epochs::new(self.db.clone(), incarnation, routes, FromStream(own))
     }
+}
+
+/// Whether a write does nothing but end a sign-in.
+fn ends(events: &[NewEvent]) -> bool {
+    !events.is_empty()
+        && events
+            .iter()
+            .all(|event| [REVOKED, EXPIRED].contains(&event.kind))
 }
 
 fn waiting(why: &str) -> Ended {
@@ -584,6 +646,27 @@ mod tests {
                 to(Value::Null, &over),
                 Err(Ended::Refused(Refused::NotActive))
             );
+        }
+    }
+
+    #[test]
+    fn an_end_alone_waits_for_nobody() {
+        let event = |kind| NewEvent {
+            kind,
+            payload: json!({}),
+            metadata: Value::Null,
+        };
+        for (kinds, wanted) in [
+            (&[][..], false),
+            (&[REVOKED][..], true),
+            (&[EXPIRED][..], true),
+            (&[EXPIRED, REVOKED][..], true),
+            (&[SWITCHED][..], false),
+            (&[STARTED][..], false),
+            (&[SWITCHED, REVOKED][..], false),
+        ] {
+            let events: Vec<NewEvent> = kinds.iter().copied().map(event).collect();
+            assert_eq!(ends(&events), wanted, "{kinds:?}");
         }
     }
 
