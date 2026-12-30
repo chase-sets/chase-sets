@@ -319,7 +319,9 @@ export function validateProviderMaterial(binding: ProviderWriteBinding, envelope
     if (name.endsWith("[request_three_d_secure]") && value !== "any") refuse();
     if (
       name === "payment_method_options[us_bank_account][verification_method]" &&
-      (value !== "instant" || fields.get("allowed_payment_method_types[0]") !== "us_bank_account")
+      (value !== "instant" ||
+        (binding.writerKind === "payment-checkout" &&
+          fields.get("allowed_payment_method_types[0]") !== "us_bank_account"))
     )
       refuse();
     if (name === "allowed_payment_method_types[0]" && !["card", "us_bank_account"].includes(value)) refuse();
