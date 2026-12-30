@@ -12,7 +12,11 @@ use chase_sets_platform_runtime::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use std::{
+    future::poll_fn,
+    task::Poll,
+    time::{Duration, Instant},
+};
 
 struct Control(Session);
 impl WorkerLeaseStore for Control {
@@ -192,16 +196,22 @@ pub(super) async fn fenced_sources<T>(
     if !config.valid() || sources.is_empty() || !separated(sources, target, control) {
         return Err(Error::Identity);
     }
-    let mut source = Vec::with_capacity(sources.len());
-    for endpoint in sources {
+    let read = sources.iter().map(|endpoint| async {
         let session = Session::open(*endpoint).await?;
         if super::sources_read_only() {
             session.read_only().await?;
         }
-        source.push(Source(session));
-    }
-    let target = Session::open(target).await?;
-    let control = Session::open(control).await?;
+        Ok::<_, Error>(Source(session))
+    });
+    // At the same time, because the host's one turn waits for them. A pass holds them all
+    // anyway, so this opens no more than it did one after another.
+    let (source, target, control) = tokio::join!(
+        together(read),
+        Session::open(target),
+        Session::open(control)
+    );
+    let source = source.into_iter().collect::<Result<Vec<_>, Error>>()?;
+    let (target, control) = (target?, control?);
     held(
         config.lease,
         config.pass_timeout,
@@ -212,6 +222,32 @@ pub(super) async fn fenced_sources<T>(
         },
     )
     .await
+}
+
+/// What each future gives, in their order, once all have ended. Those that succeeded are
+/// dropped with the answer when another failed, so a failed open leaves no session.
+async fn together<F: Future>(futures: impl IntoIterator<Item = F>) -> Vec<F::Output> {
+    let mut running: Vec<_> = futures
+        .into_iter()
+        .map(|future| (Box::pin(future), None))
+        .collect();
+    poll_fn(|cx| {
+        let mut ended = true;
+        for (future, output) in &mut running {
+            if output.is_none() {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => *output = Some(value),
+                    Poll::Pending => ended = false,
+                }
+            }
+        }
+        if ended { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
+    running
+        .into_iter()
+        .filter_map(|(_, output)| output)
+        .collect()
 }
 
 /// Runs `work` while this owner holds `lease` on the control session, which
@@ -298,6 +334,28 @@ mod tests {
             schema,
             database_comment: None,
         }
+    }
+
+    #[tokio::test]
+    async fn opens_run_together_and_answer_in_their_order() {
+        let ended = std::cell::RefCell::new(Vec::new());
+        let open = |ms: u64, answer: Result<u64, u64>| {
+            let ended = &ended;
+            async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                ended.borrow_mut().push(ms);
+                answer
+            }
+        };
+        let answers = together([open(30, Ok(30)), open(10, Err(10)), open(20, Err(20))]).await;
+        // The slowest is waited for although another failed before it.
+        assert_eq!(*ended.borrow(), [10, 20, 30]);
+        assert_eq!(answers, [Ok(30), Err(10), Err(20)]);
+        assert_eq!(
+            answers.into_iter().collect::<Result<Vec<_>, _>>(),
+            Err(10),
+            "the first in order"
+        );
     }
 
     #[test]
