@@ -40308,7 +40308,7 @@ async fn a_write_the_api_limits_by_address_names_the_visitors_own() {
 
 /// Corten's runtime draws a write's own page only in the layout it was sent from (`corten-shell`),
 /// and reloads otherwise, which loses what the page says about the write. Every write here reads
-/// the visitor's address, which is part of that key, so the page it was sent from has to as well.
+/// the visitor's address, which the page it was sent from doesn't: that must not part the two.
 #[tokio::test]
 async fn a_write_that_answers_with_its_page_keeps_the_layout_it_was_sent_from() {
     let pilot = Pilot::new().await;
