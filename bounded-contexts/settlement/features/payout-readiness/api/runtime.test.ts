@@ -65,6 +65,7 @@ describe("payout readiness runtime", () => {
       providerName: "stripe",
       ensurePayoutAccount: vi.fn(async () => ({
         providerReference: "acct_123",
+        ownerAccountId: "acc_seller",
         onboardingStatus: "pending",
         transferCapabilityStatus: "active",
         payoutCapabilityStatus: "pending",
@@ -88,6 +89,7 @@ describe("payout readiness runtime", () => {
           components: ["payout-setup"],
           readiness: {
             providerReference: "acct_123",
+            ownerAccountId: "acc_seller",
             onboardingStatus: "pending",
             transferCapabilityStatus: "active",
             payoutCapabilityStatus: "pending",
@@ -196,6 +198,7 @@ describe("payout readiness runtime", () => {
     };
     const readiness: ProviderPayoutReadiness = {
       providerReference: "acct_existing",
+      ownerAccountId: "acc_seller",
       onboardingStatus: "pending",
       transferCapabilityStatus: "active",
       payoutCapabilityStatus: "pending",
@@ -781,6 +784,7 @@ describe("payout readiness runtime", () => {
     vi.setSystemTime(new Date("2026-06-01T17:00:00.000Z"));
     const readiness: ProviderPayoutReadiness = {
       providerReference: "acct_123",
+      ownerAccountId: "acc_seller",
       onboardingStatus: "pending",
       transferCapabilityStatus: "active",
       payoutCapabilityStatus: "pending",
@@ -931,6 +935,7 @@ describe("payout readiness runtime", () => {
         providerReference: "acct_v1",
         readiness: {
           providerReference: "acct_v1",
+          ownerAccountId: "acc_seller",
           onboardingStatus: "pending",
           transferCapabilityStatus: "active",
           payoutCapabilityStatus: "active",
@@ -1049,6 +1054,7 @@ describe("payout readiness runtime", () => {
         providerReference: "acct_v1",
         readiness: {
           providerReference: "acct_v1",
+          ownerAccountId: "acc_seller",
           contactEmail: "seller@example.test",
           onboardingStatus: "complete",
           transferCapabilityStatus: "active",
@@ -1127,6 +1133,7 @@ describe("payout readiness runtime", () => {
           providerReference: "acct_unknown",
           readiness: {
             providerReference: "acct_unknown",
+            ownerAccountId: "acc_seller",
             onboardingStatus: "complete",
             transferCapabilityStatus: "active",
             payoutCapabilityStatus: "active",
@@ -1187,6 +1194,7 @@ describe("payout readiness runtime", () => {
           providerReference: "acct_before_projection",
           readiness: {
             providerReference: "acct_before_projection",
+            ownerAccountId: "acc_seller",
             contactEmail: "seller@example.test",
             onboardingStatus: "complete",
             transferCapabilityStatus: "active",
@@ -1258,6 +1266,7 @@ describe("payout readiness runtime", () => {
           providerReference: "acct_missing_requirements",
           readiness: {
             providerReference: "acct_missing_requirements",
+            ownerAccountId: "acc_seller",
             onboardingStatus: "complete",
             transferCapabilityStatus: "active",
             payoutCapabilityStatus: "active",
@@ -1302,6 +1311,7 @@ describe("payout readiness runtime", () => {
       ensurePayoutAccount: vi.fn(),
       refreshPayoutReadiness: vi.fn(async () => ({
         providerReference: "acct_embedded_smoke",
+        ownerAccountId: "acc_seller",
         onboardingStatus: "complete",
         transferCapabilityStatus: "active",
         payoutCapabilityStatus: "active",
@@ -1324,8 +1334,9 @@ describe("payout readiness runtime", () => {
       retrieveConnectedAccountPayout: vi.fn(),
       parseMoneyMovementWebhook: vi.fn(),
     };
+    const eventStore = createEventStore();
     const services = createPayoutReadinessRuntime({
-      eventStore: createEventStore() as never,
+      eventStore: eventStore as never,
       checkpointStore: {
         loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
         saveCheckpoint: vi.fn(async () => {}),
@@ -1339,6 +1350,11 @@ describe("payout readiness runtime", () => {
       },
     });
 
+    // The account created its provider account a moment ago, and its page does not show it yet.
+    await services.recordProviderReadiness(
+      { accountId: "acc_seller" as never, status: "pending", providerReference: "acct_embedded_smoke" },
+      context,
+    );
     await expect(
       services.refreshProviderReadiness(
         {
@@ -1409,6 +1425,7 @@ describe("payout readiness runtime", () => {
       ensurePayoutAccount: vi.fn(),
       refreshPayoutReadiness: vi.fn(async () => ({
         providerReference: "acct_other",
+        ownerAccountId: "acc_seller",
         onboardingStatus: "pending",
         transferCapabilityStatus: "active",
         payoutCapabilityStatus: "pending",

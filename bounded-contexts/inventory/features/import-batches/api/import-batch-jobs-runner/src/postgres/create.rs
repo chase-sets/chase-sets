@@ -130,8 +130,7 @@ pub(super) async fn store(lane: &impl Lane, claim: &mut Claim<'_, '_>) -> Result
     claim.on(work).await
 }
 
-/// What the job says once one of its units ended. The last of a Live export's rows
-/// also has the export compared with the seller's stock.
+/// What the job says once one of its units ended.
 pub(super) async fn parent(held: &Held<'_, '_>, ended: UnitState) -> Result<Parent, Halt> {
     let job = held.job();
     if ended == UnitState::Failed {
@@ -157,18 +156,14 @@ pub(super) async fn parent(held: &Held<'_, '_>, ended: UnitState) -> Result<Pare
             status: DurableJobStatus::Running,
         });
     }
-    let told = told(held, job).await?;
-    if told.status == DurableJobStatus::Completed {
-        let source = Source::of(job)?;
-        cutover::verify(held, source.account, source.batch).await?;
-    }
-    Ok(told)
+    Ok(told(held, job).await?)
 }
 
 /// `importBatchCreateParentUpdateFromWorkUnits`: complete once each row its source
 /// has is a unit that ended, and says of its row what the batch does. A job that was
 /// cut in part goes on with the rest of its rows. Rows that are complete are then
-/// compared with each other, unless they are a Live export's, which is never applied.
+/// compared with each other. A Live export is never applied, and is compared with the
+/// seller's stock instead, whichever way its job ends.
 pub(super) async fn told(handler: &Handler<'_>, job: &Record) -> Result<Parent, Error> {
     let id = batch_of(job).ok_or(Error::State)?;
     let account = job.payload["accountId"].as_str().unwrap_or_default();
@@ -186,12 +181,13 @@ pub(super) async fn told(handler: &Handler<'_>, job: &Record) -> Result<Parent, 
         return Err(Error::State);
     }
     let complete = all && counted && units > 0;
-    if complete
-        && super::query(handler, cutover::SHADOW, &[&id])
-            .await?
-            .is_empty()
-    {
-        stock::refuse_unclear(handler, id, account).await?;
+    if complete {
+        let export = super::query(handler, cutover::SHADOW, &[&id]).await?;
+        if export.is_empty() {
+            stock::refuse_unclear(handler, id, account).await?;
+        } else {
+            cutover::verify(handler, account, id).await?;
+        }
     }
     let mut batch = batch::read(handler, id, account).await?;
     if complete && let Some(batch) = &mut batch {
