@@ -67,6 +67,38 @@ fn a_replacement_deletes_the_item_then_upserts_each_product_in_order() {
 }
 
 #[test]
+fn the_products_of_a_card_are_one_batch_unless_one_is_named_twice() {
+    let sizes = |ids: &[Value]| {
+        let products: Vec<Value> = ids.iter().map(|id| json!({ "productId": id })).collect();
+        let plan = replacement(Some(&json!("ci_1")), Some(&json!(products))).unwrap();
+        batches(&plan[1..]).map(<[_]>::len).collect::<Vec<_>>()
+    };
+    let named = |n: usize| (0..n).map(|i| json!(format!("p{i}"))).collect::<Vec<_>>();
+    assert!(sizes(&[]).is_empty());
+    assert_eq!(sizes(&named(1)), [1]);
+    assert_eq!(sizes(&named(85)), [85]);
+    assert_eq!(sizes(&named(1001)), [500, 500, 1]);
+    let mut twice = named(3);
+    twice.push(json!("p0"));
+    assert_eq!(sizes(&twice), [1, 1, 1, 1]);
+    // A number and its text are one product. Those without an id are refused as rows.
+    assert_eq!(sizes(&[json!(7), json!("7")]), [1, 1]);
+    assert_eq!(sizes(&[Value::Null, Value::Null]), [2]);
+}
+
+/// One statement for several products writes the columns, and changes the ones, that the
+/// statement for one product does.
+#[test]
+fn the_batch_writes_what_the_single_upsert_does() {
+    let parts = |sql: &'static str, from: &str| {
+        let (columns, rest) = sql.split_once(from).unwrap();
+        let (_, conflict) = rest.split_once("ON CONFLICT").unwrap();
+        (columns, conflict)
+    };
+    assert_eq!(parts(BATCH_SQL, ") SELECT"), parts(UPSERT_SQL, ") VALUES"));
+}
+
+#[test]
 fn an_empty_or_missing_item_still_deletes_and_writes_what_it_binds() {
     let plan = replacement(None, Some(&json!([]))).unwrap();
     assert_eq!(plan.len(), 1);

@@ -7,6 +7,7 @@ import type { EbayListingLabelServices } from "../../features/ebay-listing-label
 import type { EbayListingStockServices } from "../../features/ebay-listing-stock/api/runtime";
 import type { EbayListingPhotoServices } from "../../features/ebay-listing-photos/api/runtime";
 import type { EbayOutsideChangeServices } from "../../features/ebay-publication/api/outside-changes";
+import type { ChannelListingRecheckServices } from "../../features/listing-composition/api/listing-recheck";
 import type { EbayPublicationServices } from "../../features/ebay-publication/api/runtime";
 import type { ChannelProviderRegistry } from "../../features/publication-port/domain/contracts";
 import type { createEbaySellerSetupReconciliation } from "../../features/ebay-connection/api/setup-reconciliation";
@@ -48,6 +49,7 @@ export type ChannelsServices = Readonly<{
   ebayListingStock: EbayListingStockServices;
   ebayListingPhotos: EbayListingPhotoServices;
   ebayOutsideChanges: EbayOutsideChangeServices;
+  channelListingRecheck: ChannelListingRecheckServices;
   /** The channels this deployment can publish to. */
   providerRegistry: ChannelProviderRegistry;
   ebaySellerSetupReconciliation: Pick<
@@ -106,6 +108,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "ebayListingStock",
   "ebayListingPhotos",
   "ebayOutsideChanges",
+  "channelListingRecheck",
   "providerRegistry",
   "ebaySellerSetupReconciliation",
   "ebayAccountDeletion",
@@ -183,6 +186,8 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(Reflect.get(value, "ebayListingPhotos"), "processListingPhotos") === "function" &&
     isObject(Reflect.get(value, "ebayOutsideChanges")) &&
     typeof Reflect.get(Reflect.get(value, "ebayOutsideChanges"), "compareListings") === "function" &&
+    isObject(Reflect.get(value, "channelListingRecheck")) &&
+    typeof Reflect.get(Reflect.get(value, "channelListingRecheck"), "recheckNext") === "function" &&
     isObject(Reflect.get(value, "providerRegistry")) &&
     typeof Reflect.get(Reflect.get(value, "providerRegistry"), "get") === "function" &&
     isObject(ebaySellerSetupReconciliation) &&

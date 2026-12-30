@@ -5,7 +5,11 @@ import { createChannelProviderRegistry } from "../../publication-port/api/regist
 import type * as Store from "../read-model/store";
 import { fakeEbay } from "./fake-ebay";
 
-const store = vi.hoisted(() => ({ readManagedEbayListing: vi.fn(), recordEbaySoldCount: vi.fn() }));
+const store = vi.hoisted(() => ({
+  readEbayListingStock: vi.fn(),
+  readManagedEbayListing: vi.fn(),
+  recordEbaySoldCount: vi.fn(),
+}));
 vi.mock("../read-model/store", async (original) => ({ ...(await original<typeof Store>()), ...store }));
 const { createEbayPublicationRuntime } = await import("../api/runtime");
 
@@ -60,6 +64,7 @@ function shop(ebay = fakeEbay(), stock = 10) {
 beforeEach(() => {
   store.readManagedEbayListing.mockReset().mockResolvedValue(listing);
   store.recordEbaySoldCount.mockReset().mockResolvedValue({ unread: 0, known: true });
+  store.readEbayListingStock.mockReset().mockResolvedValue("gone");
 });
 
 describe("eBay price and quantity", () => {
@@ -340,7 +345,28 @@ describe("eBay price and quantity", () => {
     expect(ebay.offer).toMatchObject({ quantity: 3, listingId: "123" });
   });
 
-  it("ends a listing eBay does not let stay at zero, and accepts one that is already gone", async () => {
+  it("leaves a listing up that eBay does not let go to zero while its item is still in stock", async () => {
+    const { ebay, delist } = shop();
+    ebay.fail("change", { status: 400, body: { errors: [{ errorId: 25002 }] } });
+    store.readEbayListingStock.mockResolvedValue("in-stock");
+    expect(await delist()).toEqual(rejected("validation"));
+    // Soon again, because it may be sold out.
+    store.readEbayListingStock.mockResolvedValue("unknown");
+    expect(await delist()).toEqual(rejected("provider-unavailable"));
+    store.readEbayListingStock.mockRejectedValue(new Error("synthetic"));
+    expect(await delist()).toEqual(rejected("provider-unavailable"));
+    expect(ebay.offer).toMatchObject({ status: "PUBLISHED", quantity: 2 });
+    expect(ebay.calls.filter((call) => call.path.endsWith("/withdraw"))).toEqual([]);
+    // Decided once the stock is known.
+    store.readEbayListingStock.mockResolvedValue("in-stock");
+    expect(await delist()).toEqual(rejected("validation"));
+    // The change can go through later, once the seller or eBay cleared what stopped it.
+    ebay.fail("change", null);
+    expect(await delist()).toEqual(succeeded);
+    expect(ebay.offer).toMatchObject({ status: "PUBLISHED", quantity: 0 });
+  });
+
+  it("ends a sold out listing eBay does not let stay at zero, and accepts one that is already gone", async () => {
     const { ebay, delist } = shop();
     ebay.fail("change", { status: 400, body: { errors: [{ errorId: 25002 }] } });
     ebay.fail("end", { status: 200, body: { warnings: [{ errorId: 25402 }] } });

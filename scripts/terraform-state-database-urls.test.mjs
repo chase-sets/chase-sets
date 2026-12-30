@@ -1082,8 +1082,6 @@ describe("Terraform state database URL export", () => {
       "platform-postgres-slow-query-digest.yml",
       "platform-production.yml",
       "platform-staging-admin-qa-actor-fixtures.yml",
-      "platform-staging-evidence-window-cleanup.yml",
-      "platform-staging-evidence-window.yml",
       "platform-staging-representative-commerce-state.yml",
       "platform-staging-wake-drills.yml",
     ];
@@ -1107,7 +1105,7 @@ describe("Terraform state database URL export", () => {
         count + (source.match(/uses: \.\/\.github\/actions\/export-managed-postgres-authority/g) ?? []).length,
       0,
     );
-    expect(invocationCount).toBe(21);
+    expect(invocationCount).toBe(19);
     const expectedAuthorityCalls = [
       [
         "catalog-completion-manifest.yml",
@@ -1246,22 +1244,6 @@ describe("Terraform state database URL export", () => {
         undefined,
       ],
       [
-        "platform-staging-evidence-window-cleanup.yml",
-        "evidence-window-cleanup",
-        "Export staging control database authority and TLS trust",
-        "url-export",
-        "direct",
-        undefined,
-      ],
-      [
-        "platform-staging-evidence-window.yml",
-        "staging-evidence-window",
-        "Export staging control database authority and TLS trust",
-        "url-export",
-        "direct",
-        undefined,
-      ],
-      [
         "platform-staging-representative-commerce-state.yml",
         "refresh-representative-commerce-state",
         "Export staging database URLs and TLS trust",
@@ -1286,7 +1268,7 @@ describe("Terraform state database URL export", () => {
           .map((step) => ({ name, jobName, step, key: [name, jobName, step.name ?? step.id].join("|") })),
       );
     });
-    expect(authorityCalls).toHaveLength(21);
+    expect(authorityCalls).toHaveLength(19);
     expect(authorityCalls.map(({ key }) => key).sort()).toEqual(
       expectedAuthorityCalls.map(([name, jobName, stepName]) => [name, jobName, stepName].join("|")).sort(),
     );
