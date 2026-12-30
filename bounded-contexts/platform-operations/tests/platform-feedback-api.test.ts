@@ -56,7 +56,7 @@ function createServices(overrides: Partial<PlatformFeedbackServices> = {}) {
       items: [{ feedbackId: "pfb_test", version: 3 }],
     })),
     listPlatformFeedback: vi.fn(async () => ({ items: [], total: 0 })),
-    listPlatformFeedbackForExport: vi.fn(async () => []),
+    listPlatformFeedbackForExport: vi.fn(async () => ({ items: [], hasMore: false })),
     getPlatformFeedback: vi.fn(async () => null),
     getPlatformFeedbackMetrics: vi.fn(async () => ({
       total_count: 0,
@@ -209,6 +209,38 @@ describe("experience platform feedback API", () => {
       topic: "ease-of-use",
       workflow: "listing-publish",
     });
+  });
+
+  it("says in the file and in its name when an export does not hold everything", async () => {
+    const item = {
+      feedback_id: "pfb_1",
+      rating: 4,
+      topic: "other",
+      workflow: "other",
+      status: "new",
+      follow_up_consent: false,
+      submitted_at: "2026-12-30 00:00:00+00",
+    } as const;
+    const exported = async (hasMore: boolean) => {
+      const services = createServices({
+        listPlatformFeedbackForExport: vi.fn(async () => ({ items: [item] as never, hasMore })),
+      });
+      const response = await appFor(services, actorWithPermissions(["platform-feedback.export"])).request("/export");
+      return { name: response.headers.get("Content-Disposition"), lines: (await response.text()).split("\n") };
+    };
+
+    const whole = await exported(false);
+    expect(whole.name).toBe('attachment; filename="chase-sets-platform-feedback.csv"');
+    expect(whole.lines).toEqual([
+      '"feedback_id","rating","topic","workflow","status","follow_up_consent","submitted_at"',
+      '"pfb_1","4","other","other","new","false","2026-12-30 00:00:00+00"',
+    ]);
+    const cut = await exported(true);
+    expect(cut.name).toBe('attachment; filename="chase-sets-platform-feedback-newest-1.csv"');
+    expect(cut.lines.slice(0, 2)).toEqual(whole.lines);
+    expect(cut.lines[2]).toBe(
+      '"Only the newest 1 are in this file. Filter by status, topic or workflow to export the rest."',
+    );
   });
 
   it("gates the comment export behind a separate export capability (#5145)", async () => {

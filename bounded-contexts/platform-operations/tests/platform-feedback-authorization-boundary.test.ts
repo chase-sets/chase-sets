@@ -85,7 +85,7 @@ function createServices(overrides: Partial<PlatformFeedbackServices> = {}): Plat
     bulkMarkReviewed: vi.fn(async () => ({ action: "reviewed" as const, updated: 0, skipped: 0, items: [] })),
     bulkArchive: vi.fn(async () => ({ action: "archived" as const, updated: 0, skipped: 0, items: [] })),
     listPlatformFeedback: vi.fn(async () => ({ items: [], total: 0 })),
-    listPlatformFeedbackForExport: vi.fn(async () => []),
+    listPlatformFeedbackForExport: vi.fn(async () => ({ items: [], hasMore: false })),
     getPlatformFeedback: vi.fn(async () => null),
     getPlatformFeedbackMetrics: vi.fn(async () => ({
       total_count: 0,

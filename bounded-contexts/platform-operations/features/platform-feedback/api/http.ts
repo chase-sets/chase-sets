@@ -8,6 +8,7 @@ import {
   normalizeWorkflow,
   type PlatformFeedbackRelatedEntity,
 } from "../domain/common";
+import { platformFeedbackExportColumns } from "../read-model/queries";
 import { createReportedContentRoutes } from "../../reported-content/api/http";
 import type { ReportedContentServices } from "../../reported-content/api/runtime";
 import { createRiskAlertRoutes } from "../../risk-alerts/api/http";
@@ -350,28 +351,23 @@ export function registerPlatformFeedbackOperatorRoutes(
       return access.response;
     }
 
-    const items = await services.listPlatformFeedbackForExport({
+    const { items, hasMore } = await services.listPlatformFeedbackForExport({
       status: c.req.query("status"),
       topic: c.req.query("topic"),
       workflow: c.req.query("workflow"),
     });
-    const rows = [
-      ["feedback_id", "rating", "topic", "workflow", "status", "follow_up_consent", "submitted_at"],
-      ...items.map((item) => [
-        item.feedback_id,
-        item.rating,
-        item.topic,
-        item.workflow,
-        item.status,
-        item.follow_up_consent,
-        item.submitted_at,
-      ]),
+    const rows: unknown[][] = [
+      [...platformFeedbackExportColumns],
+      ...items.map((item) => platformFeedbackExportColumns.map((column) => item[column])),
     ];
+    const count = items.length;
+    if (hasMore)
+      rows.push([t("experience.api.platform.feedback.export.cut", { count: count.toLocaleString("en-US") })]);
 
     return new Response(rows.map((row) => row.map(csvCell).join(",")).join("\n"), {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": 'attachment; filename="chase-sets-platform-feedback.csv"',
+        "Content-Disposition": `attachment; filename="chase-sets-platform-feedback${hasMore ? `-newest-${count}` : ""}.csv"`,
       },
     });
   });

@@ -17,6 +17,7 @@ import { realtimeOutboxSchemaSql } from "@chase-sets/platform-runtime/realtime";
 import { module as platformOperations } from "../../../index";
 import { registerPlatformFeedbackOperatorRoutes, type ExperienceApiEnv } from "../api/http";
 import { createPlatformFeedbackRuntime } from "../api/runtime";
+import { listPlatformFeedbackForExport } from "./queries";
 import { platformFeedbackSchemaSql } from "./schema";
 
 const baseUrl = process.env.TEST_DATABASE_URL;
@@ -65,6 +66,10 @@ describeDb("platform feedback about one thing", () => {
     expect(new Set(all).size).toBe(501);
     expect([all[0], all.at(-1)]).toEqual(["pfb_0501", "pfb_0001"]);
     expect(await exported("?status=new")).toHaveLength(500);
+
+    const cut = await listPlatformFeedbackForExport(db(), {}, 500);
+    expect([cut.hasMore, cut.items.length, cut.items.at(-1)!.feedback_id]).toEqual([true, 500, "pfb_0002"]);
+    expect((await listPlatformFeedbackForExport(db(), {}, 501)).hasMore).toBe(false);
   });
 
   let pools: ReturnType<typeof createMultiContextTestPools<"platform-operations">>;
