@@ -7,7 +7,7 @@ category: selling
 citedPolicies: []
 relatedFlows: ["listing-confirmation"]
 claimCategories: []
-reviewedAt: "2026-12-25"
+reviewedAt: "2026-12-29"
 promiseTable:
   - claim: Inventory imports validate every row in a review-first batch, resolve rows by seller SKU or catalog identifier, and keep unknown or duplicate rows in review instead of guessing.
     issues: ["#4358"]
@@ -19,6 +19,9 @@ promiseTable:
   - claim: Committing an import can create inventory items and draft listings while preserving rejected rows for review, and publication stays a separate listing action.
     issues: ["#4358"]
     tests: ["bounded-contexts/inventory/features/import-batches/api/runtime.test.ts"]
+  - claim: A quantity a seller types goes down with each unit sold on Chase Sets, ends the sale at zero, and comes back when an order is cancelled before it ships; added stock never raises it.
+    issues: ["#14580"]
+    tests: ["bounded-contexts/marketplace/features/listings/tests/inventory-capacity-recovery.db.test.ts"]
 ---
 
 ## How importing works
@@ -79,6 +82,19 @@ With **Replace stock**, the file is compared with all the stock you have of an i
 Finish an import within 24 hours of uploading the file. After that it expires, and you upload the file again.
 
 Publishing is always a separate step. Open [your listings](/account/listings) to inspect each draft before it goes live, and confirm it meets the [condition and photo standards](/help/selling/condition-and-photo-standards). Your locked sales fee is shown at that point; the live schedule is on [Marketplace sales and checkout fees](/sales-fees).
+
+## How a listing's quantity works
+
+If you leave a listing's quantity empty, it offers everything you have in stock, including stock you add later.
+
+If you type a quantity, that is how many are for sale from then on:
+
+- Each one sold on Chase Sets uses one up. If you typed 5 and 2 sell, 3 are left.
+- When the last one sells, the listing goes off sale, even if you have more in stock.
+- If an order is cancelled before it ships, its units go back on sale.
+- Adding stock never raises the number. To sell more, open the listing and set a new quantity.
+
+A sale on TCGplayer or eBay takes the unit out of your stock, but not out of a quantity you typed. The listing never offers more than you have in stock.
 
 ## Import checklist
 

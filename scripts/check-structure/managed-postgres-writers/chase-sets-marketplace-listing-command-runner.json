@@ -7,17 +7,17 @@
     "src/attempt.rs": "f38dd2ae8bc69d0d3b0b618154e6886df7d46118b1c3df51613ccd34b3571f3c",
     "src/batch.rs": "9bbcc99ab548b03678bf925a8906247fd43b6fa05573909dfcb8aa65fef17371",
     "src/create.rs": "02950bccc6567c1d1376477e14ac286865802028516dd0101d6473d1c40d7fc0",
-    "src/engine.rs": "29dbfd35b918f483bf2d50a6a2141789219953034ab18e14a76aea4a8e0cb5bf",
+    "src/engine.rs": "172fe4275e262a815d8df330acd1ef039341592381c0b1925b83b5afc0b4467f",
     "src/lib.rs": "47add0ebb98b6e1c8844b22bdaf64d4f80bf17572763336c283a345a523f89e4",
     "src/postgres.rs": "858552f826aa54fb50ae3b74e4a816524db8ff7bb27e5fc182393bc9bbca068d",
     "src/postgres/batch.rs": "6577872bc0ef24b4a88791ceba3d100c8bd8e7c0c8ac3b8a6042bc3338feda1c",
     "src/postgres/engine.rs": "32c03c9cefada5a35fdaf2e0f20fc3725ac39fbe138df793f1dd04fb2e7478b3",
     "src/postgres/stock.rs": "6fbecc7773ada80a94692d1dc23ad7467b7ee8ce6db4682e5d4defadcb003ca6",
     "src/price.rs": "31db1a452a868a8aa304d63dcfe367113bb842cd58a5dcac27a804617c949d0d",
-    "src/stock.rs": "9cde41732bad0f33d741b05057813475fa72023263139437caa69beea41e3615",
-    "src/tests.rs": "c7478d09806effc9ad786b8b4f75e602879f95f618fad31db9a1c392182686fa",
+    "src/stock.rs": "62fab43b939531325e18fbb8e7d35a6f6c290554e1e1366f5302e3e955dd1fbf",
+    "src/tests.rs": "d475de7ed52cb3d3565a7fc66c382ab4813f4a6e50f813b01c902b086c621205",
     "src/tests/batch.rs": "68cf08f4d9851ad5b0e155c6c5057b81659dddd704d88afc30c5ae2308f33e87",
-    "src/tests/engine.rs": "b924b690466383fc1fe0a5f17b4f5948c2c0aa6ec5b14183dea4db525ccfb95c",
-    "src/tests/stock.rs": "ba42bac71dbbd7b209912cbd8fb2159c3abf4bf9b8072365b4459aae4c2afeda"
+    "src/tests/engine.rs": "f54f638c4d001132d780e185ccfb6b8586f4e021d8997fdf84f7488f72a4b2f6",
+    "src/tests/stock.rs": "e2fcd739cdf14f037dbb10bd6697c11baf2317d242b5cae1917469d1449d2ccc"
   }
 }
