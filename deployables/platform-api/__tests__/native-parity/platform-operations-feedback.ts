@@ -5,7 +5,7 @@ import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-c
 import { atOnce, everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
 import { holding, trap, until, type Caught } from "./collections-failures";
-import { readable, send, type Answer, type Ask } from "./compare";
+import { readable, send, type Answer, type Ask, type AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import { publicHost } from "./hosts";
@@ -432,16 +432,17 @@ export const deaths = (kind: string) => {
 export async function dies(
   bench: Bench,
   [name, write, isStored]: ReturnType<typeof deaths>[number],
-  ask: Ask,
+  asked: AskOf,
   refused: number,
 ) {
   const { compare, databases } = bench;
   const native = databases.on("native", context);
+  const ask = (side: Side) => (typeof asked === "function" ? asked(side) : asked);
   const undo = [await trap(native, !isStored, write)];
   if (!isStored) undo.push(await trap(databases.on("typescript", context), true, write));
-  await compare.alone(`the other side at ${name}`, "typescript", ask, "front", isStored ? 200 : refused);
+  await compare.alone(`the other side at ${name}`, "typescript", ask("typescript"), "front", isStored ? 200 : refused);
   await holding(native, async (caught) => {
-    const answer = send(bench.native().port, ask).then(
+    const answer = send(bench.native().port, ask("native")).then(
       ({ status }) => `answered ${status}`,
       () => null,
     );

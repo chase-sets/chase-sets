@@ -9,6 +9,7 @@ const feedback = () => import("./native-parity/platform-operations-feedback");
 const reports = () => import("./native-parity/platform-operations-reports");
 const steps = () => import("./native-parity/platform-operations-support-steps");
 const decisions = () => import("./native-parity/platform-operations-support-decisions");
+const remedies = () => import("./native-parity/platform-operations-support-remedies");
 
 describeParity(
   "the native host answers for Platform Operations",
@@ -68,6 +69,16 @@ describeParity(
     "answers to a history nobody writes": async () => (await decisions()).histories,
     "decisions that somebody holds up": async () => (await decisions()).heldUp,
     "decisions of hosts that die and callers who leave": async () => (await decisions()).failures,
+    "remedies that cannot be proposed": async () => (await remedies()).refusals,
+    "every caller on the steps of a remedy": async () => (await remedies()).writers,
+    "every remedy to its end": async () => (await remedies()).everyRule,
+    "steps of a remedy that cannot be taken": async () => (await remedies()).stepRefusals,
+    "refunds of returns that support lets go": async () => (await remedies()).returns,
+    "remedies by the policy in force": async () => (await remedies()).policies,
+    "what was done about a remedy at the other host": async () => (await remedies()).across,
+    "what is told of a remedy out of its order": async () => (await remedies()).histories,
+    "steps of a remedy that somebody holds up": async () => (await remedies()).heldUp,
+    "steps of a remedy of hosts that die and callers who leave": async () => (await remedies()).failures,
     "the receipts of the steps": async () => (await steps()).paired,
     "relayed requests": async () => (await changes()).relayed,
     "everything stored": async () => (await changes()).stored,
@@ -76,6 +87,7 @@ describeParity(
     "many who set at once": async () => (await setting()).races,
     "many who take a step at once": async () => (await steps()).races,
     "many who decide at once": async () => (await decisions()).races,
+    "many who refund at once": async () => (await remedies()).races,
     "nothing at all": async () => (await changes()).empty,
   },
 );

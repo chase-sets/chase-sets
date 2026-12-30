@@ -4,7 +4,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
 import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import type { Answer, Ask } from "./compare";
+import type { Answer, Ask, AskOf } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
 import * as held from "./identity-attempts";
@@ -79,11 +79,11 @@ export const staff = ({ at: ask }: Bench, one: string, step: string, body?: unkn
 const late = ({ at: ask }: Bench, body?: unknown) =>
   ask(`${paths.queue}/escalate-overdue`, operator, { method: "POST", ...(body === undefined ? {} : { body }) });
 
-const audit = {
+export const audit = {
   tenantId: "tnt_identity",
   audit: { performedByUserId: id("usr", 9), forAccountId: accounts.platform },
 } as unknown as EventStoreContext;
-const streamOf = (one: string) => `support.support-request-${one}`;
+export const streamOf = (one: string) => `support.support-request-${one}`;
 const told = (one: string, events: readonly Event[]) =>
   events.map(([kind, data, metadata]) => ({
     eventType: `support.support-request.${kind}`,
@@ -162,14 +162,17 @@ const offered = (): Event => [
     },
   },
 ];
-const resolved = (resolutionType: string): Event => [
+export const resolved = (
+  resolutionType: string,
+  refundAmount = resolutionType === "no-action" ? null : "40.00",
+): Event => [
   "resolved",
   {
     orderId: id("ord", made),
     flowType: "product-damaged",
     resolution: {
       resolutionType,
-      refundAmount: resolutionType === "no-action" ? null : "40.00",
+      refundAmount,
       summary: caseWords,
       resolvedByAccountId: accounts.platform,
       resolvedByRole: "support",
@@ -184,8 +187,11 @@ const resolved = (resolutionType: string): Event => [
 const back = () => resolved("return-for-refund");
 const over = () => resolved("no-action");
 export const closed = (): Event => ["closed", { orderId: id("ord", made), closedAt: at(hour) }];
-export const cancelled = (): Event => ["cancelled", { orderId: id("ord", made), cancelledAt: at(hour), reason: caseWords }];
-const delivered = (): Event => [
+export const cancelled = (): Event => [
+  "cancelled",
+  { orderId: id("ord", made), cancelledAt: at(hour), reason: caseWords },
+];
+export const delivered = (): Event => [
   "return-delivered",
   {
     orderId: id("ord", made),
@@ -224,14 +230,22 @@ const refusedAs = ({ compare }: Bench, name: string, answer: Answer, message: st
   compare.note(name, error?.message === message ? null : `is refused with ${String(error?.message)}`);
 };
 /** Both refuse it with the same status and words, which are these. */
-export async function refused(bench: Bench, name: string, status: number, message: string, ask: Ask, door: Door = "front") {
+export async function refused(
+  bench: Bench,
+  name: string,
+  status: number,
+  message: string,
+  ask: AskOf,
+  door: Door = "front",
+) {
   const { native } = await bench.compare.same(name, status, ask, { door });
   refusedAs(bench, name, native, message);
 }
 /** Each has words of its own for it, or another status. */
-export async function each({ compare }: Bench, name: string, typescript: number, native: number, ask: Ask) {
-  await compare.alone(name, "typescript", ask, "front", typescript);
-  await compare.alone(name, "native", ask, "front", native);
+export async function each({ compare }: Bench, name: string, typescript: number, native: number, ask: AskOf) {
+  const statuses = { typescript, native };
+  for (const side of sides)
+    await compare.alone(name, side, typeof ask === "function" ? ask(side) : ask, "front", statuses[side]);
 }
 export async function nothing(bench: Bench, name: string, during: () => Promise<void>) {
   const before = await stored(bench);
@@ -576,7 +590,11 @@ export const beside =
       },
     ]);
 /** Asks while somebody else has the request, and until they let it go. */
-export const during = async (bench: Bench, hold: Parameters<typeof held.blocking>[1], answers: () => Promise<unknown>) => {
+export const during = async (
+  bench: Bench,
+  hold: Parameters<typeof held.blocking>[1],
+  answers: () => Promise<unknown>,
+) => {
   await held.blocking(
     bench,
     hold,

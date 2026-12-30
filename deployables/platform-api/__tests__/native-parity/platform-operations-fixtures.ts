@@ -1,4 +1,7 @@
+import { createHash, randomBytes } from "node:crypto";
+import { module as authModule } from "@chase-sets/auth";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PlatformOperationsServices } from "@chase-sets/platform-operations/server";
 import type { Fixture } from "./bench";
 import { accounts, id, insert, seedCallers } from "./callers";
@@ -276,6 +279,7 @@ const runRows: readonly Row[] = [
 export const keys = {
   limits: "platform-operations.rate-limits",
   deadlines: "platform-operations.support-deadlines",
+  remedies: "platform-operations.platform-remedies",
   other: "platform-operations.parity",
 } as const;
 export const documents = {
@@ -321,7 +325,7 @@ export const deadlinesValue = {
   more: 1,
 };
 
-const document = (documentId: string, policyKey: string, value: unknown, change: Row = {}): Row => ({
+export const document = (documentId: string, policyKey: string, value: unknown, change: Row = {}): Row => ({
   document_id: documentId,
   policy_key: policyKey,
   context_name: "platform-operations",
@@ -368,10 +372,73 @@ const revisionRows: readonly Row[] = [
   revision(112, documents.other, keys.other),
 ];
 
+/** Two more operators, each of an account of their own: much money needs the yes of two. */
+export const colleagues = [6, 7].map((n) => ({
+  user: id("usr", 10 + n),
+  account: id("acc", n),
+  membership: id("mbr", 10 + n),
+  session: id("ses", 100 + n),
+  secret: `session_${randomBytes(24).toString("base64url")}`,
+}));
+async function seedColleagues(auth: PgTransactionalPool) {
+  const { sessions } = authModule.createServices(auth, {});
+  const expiresAt = new Date(Date.now() + hour).toISOString();
+  for (const { user, account, membership, session, secret } of colleagues) {
+    await insert(auth, "auth_identity_accounts", {
+      account_id: account,
+      name: "colleague",
+      display_name: "Colleague",
+      account_type: "personal",
+      status: "active",
+    });
+    await insert(auth, "auth_identity_user_memberships", {
+      membership_id: membership,
+      user_id: user,
+      account_id: account,
+      role_key: "platform-admin",
+      role_permissions: [],
+      status: "active",
+    });
+    const email = `${user}@example.test`.toLowerCase();
+    await insert(auth, "auth_identity_users", {
+      user_id: user,
+      display_name: "Colleague",
+      given_name: "Colleague",
+      family_name: "Parity",
+      primary_email: email,
+      status: "active",
+      contact_methods: [{ type: "email", value: email, verifiedAt: "2026-12-01T00:00:00.000Z" }],
+      social_login_links: [],
+    });
+    await sessions.commandHandler({
+      streamId: `auth.session-${session}`,
+      command: {
+        type: "StartSession",
+        sessionId: session,
+        userId: user,
+        accountId: account,
+        availableAccountIds: [account],
+        authenticationMethod: "passkey",
+        expiresAt,
+      },
+      context: {
+        tenantId: "tnt_identity",
+        audit: { performedByUserId: user, forAccountId: account },
+      } as unknown as EventStoreContext,
+    });
+    await insert(auth, "identity_session_tokens", {
+      session_id: session,
+      token_hash: createHash("sha256").update(secret).digest("hex"),
+      expires_at: expiresAt,
+    });
+  }
+}
+
 export async function seedPlatformOperations(urls: ContextUrls): Promise<Fixture> {
   const { pools, runtime, close } = composeTypeScriptApi(urls);
   try {
     const { callers, tokens } = await seedCallers(pools.auth!, pools.identity!);
+    await seedColleagues(pools.auth!);
     const db = pools["platform-operations"]!;
     for (const [table, rows] of [
       ["platform_operations_reported_content_queue_pages", reportedRows],
@@ -399,7 +466,7 @@ export async function seedPlatformOperations(urls: ContextUrls): Promise<Fixture
         { targetType: "listing", targetId, action: "dismiss", note: theirWords, operatorUserId: id("usr", 9) },
         context,
       );
-    return { callers, secrets: [...tokens, theirWords, caseWords] };
+    return { callers, secrets: [...tokens, ...colleagues.map(({ secret }) => secret), theirWords, caseWords] };
   } finally {
     await close();
   }
