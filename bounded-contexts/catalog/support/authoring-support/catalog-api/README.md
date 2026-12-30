@@ -556,8 +556,8 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
     how the active version and this one read theirs. A field named as something every JavaScript object
     has, such as `constructor`, is refused in other words than the TypeScript API's.
 90. What an activation, a rollback, a deprecation or a retirement of a version would touch is counted from
-    the observations that name it, and so is what a new reading would. Each lists the first of what it
-    counts. Jobs under way are looked for among the 50 oldest of each kind, and only the caller's are told.
+    the observations that name it, and what a new reading would touch from the provider's observations that
+    its scope lets through. Each lists the first of what it counts. Jobs under way are looked for among the 50 oldest of each kind, and only the caller's are told.
     A review that names no provider may be about any.
 91. A version nobody stored is 404 `profile_version_not_found` in rule 90, and one that several profiles have
     is 409 unless `profileKey` or the unit tells them apart. The TypeScript API answers 500 to both. A
@@ -565,6 +565,7 @@ The login of the second needs `SELECT` on `event_configuration_store_identity`, 
 92. A new reading is only of what was promoted. With another `status` in its scope nothing is eligible.
 93. How far a set is says what each provider's last import left behind, and is empty for a set nobody asked
     for. Its scope needs a `reference` with a `kind` and a `scopeRecordId`, and a `productDomain`.
+94. In rules 90 and 93 a body of `null` is one that names nothing, where the TypeScript API answers 500.
 
 ## Proof
 
