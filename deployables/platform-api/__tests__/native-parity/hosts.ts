@@ -10,6 +10,8 @@ import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkSignalStore } from "@chase-sets/platform-runtime/work-signal-store";
 import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
 import { CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, type PlatformApiContextName } from "../../src/config";
 import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
@@ -68,11 +70,21 @@ export function composeTypeScriptApi(urls: ContextUrls) {
   return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
 }
 
-export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly: boolean, hasMarketplace: boolean) {
-  const { runtime, sync, close } = composeTypeScriptApi(urls);
+export async function startTypeScriptApi(
+  urls: ContextUrls,
+  handledEventsOnly: boolean,
+  hasMarketplace: boolean,
+  /** The context in whose database the control tables are, for a test that has them. */
+  control?: PlatformApiContextName,
+) {
+  const { pools, runtime, sync, close } = composeTypeScriptApi(urls);
+  const controlPool = control && pools[control];
+  const controlPlane = controlPool && createPostgresPlatformControlPlane(controlPool);
   // As `main.ts` does before it takes requests.
   if (hasMarketplace) await runtime.initializeListingAuthority();
   const app = buildPlatformApiApp(runtime, {
+    controlPlane,
+    workSignalStore: controlPool && createPostgresWorkSignalStore(controlPool),
     readConsistency: { ...patience, routeTuning: CRITICAL_READ_CONSISTENCY_ROUTE_TUNING, handledEventsOnly },
     resolveActor: (request) =>
       resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
@@ -97,6 +109,7 @@ export async function startTypeScriptApi(urls: ContextUrls, handledEventsOnly: b
         server.close(() => resolve());
         if ("closeAllConnections" in server) server.closeAllConnections();
       });
+      await controlPlane?.stop();
       await close();
     },
   };
@@ -153,6 +166,8 @@ export async function nativeHosts(
   databases: Databases,
   upstreamPort: number,
   contexts: string,
+  /** As for the TypeScript API. */
+  control?: PlatformApiContextName,
 ): Promise<NativeHosts> {
   const dir = await mkdtemp(join(tmpdir(), "platform-api-native-parity-"));
   const running = new Set<NativeHost>();
@@ -160,6 +175,8 @@ export async function nativeHosts(
   const certificates = await createCertificates(dir);
   const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
   const collector = await startCollector();
+  const addresses = databases.nativeUrls(proxy.port, certificates.caA);
+  const controlAddress = control && addresses[`DATABASE_URL_${control.replaceAll("-", "_").toUpperCase()}`];
   const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
     const port = await freePort();
     const index = logs.push("") - 1;
@@ -182,7 +199,8 @@ export async function nativeHosts(
         DISCOVERY_SEARCH_EMBEDDINGS: "enabled",
         READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
         READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
-        ...databases.nativeUrls(proxy.port, certificates.caA),
+        ...addresses,
+        ...(controlAddress ? { PLATFORM_CONTROL_DATABASE_URL: controlAddress } : {}),
         ...settings,
       },
     });

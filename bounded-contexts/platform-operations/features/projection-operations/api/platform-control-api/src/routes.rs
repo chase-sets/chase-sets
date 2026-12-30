@@ -1,0 +1,398 @@
+//! The routes themselves: who may call each, and the handler behind it.
+//! `projection-operations-routes.ts`.
+
+use crate::{
+    NAME,
+    operations::{self, Shown, Work},
+    wakes,
+};
+use chase_sets_api_mounts::{
+    Access, Answer, Answering, Answers, Body, Call, Context, Failed, Hosted, Mount, Query,
+    Refusals, Relayed, Rule, Setting, Waits, coerce,
+};
+use chase_sets_event_store::{Pool, Session};
+use http::{Method, StatusCode};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+const OPERATIONS: &str = "/api/platform/projections/operations";
+const OPERATION: &str = "/api/platform/projections/operations/{operationId}";
+const CANCEL: &str = "/api/platform/projections/operations/{operationId}/cancel";
+const REBUILD: &str = "/api/platform/projections/groups/{contextName}/{projectionName}/rebuild";
+const REBUILD_ALL: &str = "/api/platform/projections/groups/{contextName}/rebuild";
+const RETRY: &str = "/api/platform/projections/{projectionKey}/blocked-streams/{streamId}/retry";
+const BLOCKED: &str = "/api/platform/projections/{projectionKey}/blocked-streams";
+const WAKES: &str = "/api/platform/projections/wake-status";
+
+pub(crate) const MAY_VIEW: &str = "projection-operations.view";
+pub(crate) const MAY_OPERATE: &str = "projection-operations.operate";
+pub(crate) const MAY_REBUILD: &str = "projection-operations.rebuild";
+
+/// Whether this deployment announces what is stored to the wake relay. On unless it says no.
+const EMITTING: &str = "PLATFORM_EVENT_STORE_WAKE_NOTIFICATIONS_ENABLED";
+
+pub(crate) const STATES: [&str; 6] = [
+    "queued",
+    "running",
+    "succeeded",
+    "failed",
+    "cancel_requested",
+    "cancelled",
+];
+
+const fn own(method: Method, path: &'static str, permission: &'static str) -> Rule {
+    Rule {
+        method,
+        path,
+        access: Access::Permission(permission),
+        refusals: Refusals {
+            signed_out: Some("Authentication required."),
+            forbidden: Some("Forbidden."),
+        },
+        // They tell of the workers and not of what a caller has just stored.
+        waits: Waits::None,
+    }
+}
+
+pub static CONTEXT: Context = Context {
+    mount: &Mount {
+        name: NAME,
+        rules: &[
+            own(Method::GET, OPERATIONS, MAY_VIEW),
+            own(Method::GET, OPERATION, MAY_VIEW),
+            own(Method::POST, CANCEL, MAY_OPERATE),
+            own(Method::POST, REBUILD, MAY_REBUILD),
+            own(Method::POST, REBUILD_ALL, MAY_REBUILD),
+            own(Method::POST, RETRY, MAY_OPERATE),
+            own(Method::GET, WAKES, MAY_VIEW),
+        ],
+        // The TypeScript API looks at this one before it looks for an operation of that name.
+        relayed: &[Relayed {
+            method: Method::GET,
+            path: BLOCKED,
+            asked: None,
+        }],
+        projections: &[],
+    },
+    reads: &[],
+    settings: &[Setting {
+        name: EMITTING,
+        is_needed: false,
+    }],
+    answers: |hosted| Arc::new(Routes::new(hosted)),
+};
+
+struct Routes {
+    control: Pool,
+    is_emitting: bool,
+}
+
+impl Routes {
+    fn new(hosted: &Hosted) -> Self {
+        Self {
+            control: hosted.database(NAME),
+            is_emitting: hosted.setting(EMITTING).is_none_or(says_yes),
+        }
+    }
+
+    async fn session(&self) -> Result<Session, Failed> {
+        Ok(self.control.session().await?)
+    }
+
+    async fn handle(&self, rule: &Rule, call: Call) -> Result<Answer, Failed> {
+        match (rule.method.as_str(), rule.path) {
+            ("GET", OPERATIONS) => self.list(&call.query).await,
+            ("GET", OPERATION) => {
+                let id = call.params.get("operationId");
+                let found = operations::find(&mut self.session().await?, id).await?;
+                Ok(match found {
+                    Some(operation) => Answer::ok(json!({ "operation": operation })),
+                    None => Answer::refused(StatusCode::NOT_FOUND, "operation_not_found", None),
+                })
+            }
+            ("POST", CANCEL) => {
+                let user = &call.signed_in()?.user_id;
+                let id = call.params.get("operationId");
+                let cancelled = operations::cancel(&mut self.session().await?, id, user).await?;
+                let status = if cancelled {
+                    StatusCode::OK
+                } else {
+                    StatusCode::CONFLICT
+                };
+                Ok(Answer::new(
+                    status,
+                    json!({ "result": { "cancelled": cancelled } }),
+                ))
+            }
+            ("POST", REBUILD) => self.rebuild(call).await,
+            ("POST", REBUILD_ALL) => self.rebuild_all(call).await,
+            ("POST", RETRY) => {
+                let key = call.params.get("projectionKey");
+                let work = Work {
+                    kind: "retry-blocked-stream",
+                    context: context_of(key),
+                    key: Some(key),
+                    stream: Some(call.params.get("streamId")),
+                    ..Work::default()
+                };
+                self.ask(&call, &work, "Retry queued.").await
+            }
+            ("GET", WAKES) => {
+                let mut db = self.session().await?;
+                Ok(Answer::ok(wakes::status(&mut db, self.is_emitting).await?))
+            }
+            _ => Err(unhandled()),
+        }
+    }
+
+    async fn list(&self, query: &Query) -> Result<Answer, Failed> {
+        let shown = Shown {
+            context: query.get("contextName"),
+            projection: query.get("projectionName"),
+            state: query.get("state").filter(|state| STATES.contains(state)),
+            user: query.get("requestedByUserId"),
+        };
+        let mut db = self.session().await?;
+        let operations = operations::list(&mut db, &shown, limit(query.get("limit"))).await?;
+        let summary = operations::summary(&mut db, &shown).await?;
+        Ok(Answer::ok(
+            json!({ "operations": operations, "operationSummary": summary }),
+        ))
+    }
+
+    async fn rebuild(&self, mut call: Call) -> Result<Answer, Failed> {
+        if let Some(told) = unconfirmed(
+            &mut call,
+            "rebuild",
+            "Projection group rebuild requires confirm = 'rebuild'.",
+        )
+        .await?
+        {
+            return Ok(told);
+        }
+        let work = Work {
+            kind: "rebuild-projection-group",
+            context: call.params.get("contextName"),
+            projection: Some(call.params.get("projectionName")),
+            ..Work::default()
+        };
+        self.ask(&call, &work, "Projection group rebuild queued.")
+            .await
+    }
+
+    async fn rebuild_all(&self, mut call: Call) -> Result<Answer, Failed> {
+        if let Some(told) = unconfirmed(
+            &mut call,
+            "rebuild-all",
+            "Context projection rebuild requires confirm = 'rebuild-all'.",
+        )
+        .await?
+        {
+            return Ok(told);
+        }
+        let work = Work {
+            kind: "rebuild-context",
+            context: call.params.get("contextName"),
+            ..Work::default()
+        };
+        self.ask(&call, &work, "Context rebuild queued.").await
+    }
+
+    async fn ask(&self, call: &Call, work: &Work<'_>, message: &str) -> Result<Answer, Failed> {
+        let caller = call.signed_in()?;
+        let operation = operations::ask(
+            &mut self.session().await?,
+            work,
+            &caller.user_id,
+            &caller.account_id,
+            &json!({ "message": message }),
+        )
+        .await?;
+        Ok(Answer::new(
+            StatusCode::ACCEPTED,
+            json!({ "operation": operation }),
+        ))
+    }
+}
+
+/// What a caller is told whose body does not say this word. A body that is not JSON fails, as in the
+/// TypeScript API, and one that does not call itself JSON is not read.
+async fn unconfirmed(call: &mut Call, word: &str, message: &str) -> Result<Option<Answer>, Failed> {
+    let is_json = call
+        .header("content-type")
+        .is_some_and(|kind| kind.contains("application/json"));
+    let mut said = Value::Null;
+    if is_json {
+        let sent = match std::mem::replace(&mut call.body, Body::empty())
+            .read()
+            .await
+        {
+            Ok(sent) => sent,
+            Err(unread) => return Ok(Some(unread)),
+        };
+        said = coerce::parse(&sent).ok_or_else(|| Failed("a body is not JSON".into()))?;
+    }
+    let is_confirmed = said.get("confirm").and_then(Value::as_str) == Some(word);
+    Ok((!is_confirmed)
+        .then(|| Answer::error(StatusCode::BAD_REQUEST, "confirmation_required", message)))
+}
+
+/// `readProjectionKeyContextName`
+fn context_of(key: &str) -> &str {
+    key.split_once('.')
+        .map_or("unknown", |(context, _)| context)
+}
+
+/// `readLimit`
+fn limit(asked: Option<&str>) -> i64 {
+    let number = asked.map_or(50.0, coerce::number_of);
+    let is_whole = number.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&number);
+    if is_whole {
+        number.min(500.0) as i64
+    } else {
+        50
+    }
+}
+
+/// `isEventStoreWakeNotificationEmissionEnabled` of a setting that says something.
+fn says_yes(value: &str) -> bool {
+    ["1", "true", "yes", "on"]
+        .iter()
+        .any(|yes| value.eq_ignore_ascii_case(yes))
+}
+
+fn unhandled() -> Failed {
+    Failed("a rule has no handler".into())
+}
+
+impl Answers for Routes {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        Box::pin(async move { self.handle(rule, call).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Caller, Commits, Limits};
+    use http::{HeaderMap, HeaderValue, header::CONTENT_TYPE};
+    use std::{collections::HashMap, time::Duration};
+
+    /// What a route answers over a database that never does.
+    async fn answered(rule: &'static Rule, kind: &'static str, sent: &'static str) -> Answered {
+        let limits = chase_sets_event_store::Limits {
+            connections: 1,
+            idle: Duration::ZERO,
+            wait: Duration::from_millis(50),
+            idle_transaction: None,
+        };
+        let pool = Pool::new("postgresql://nowhere.invalid/none", limits);
+        let hosted = Hosted::new(
+            HashMap::from([(NAME, pool.clone())]),
+            HashMap::new(),
+            Arc::new(Limits::new(pool)),
+        );
+        let path = rule.path.replace(['{', '}'], "");
+        let call = Call {
+            caller: Some(Caller {
+                tenant_id: "tnt_1".into(),
+                user_id: "usr_1".into(),
+                account_id: "acc_1".into(),
+                permissions: vec![MAY_REBUILD],
+            }),
+            params: rule.params(&path),
+            query: Query::parse(None),
+            headers: HeaderMap::from_iter([(CONTENT_TYPE, HeaderValue::from_static(kind))]),
+            body: Body::new(async move { Ok(sent.into()) }),
+            trace: None,
+            commits: Commits::default(),
+        };
+        let answer = (CONTEXT.answers)(&hosted).answer(rule, call).await?;
+        Ok((
+            answer.status.as_u16(),
+            answer.body["error"]["code"].as_str().unwrap().to_owned(),
+        ))
+    }
+
+    type Answered = Result<(u16, String), Failed>;
+
+    #[tokio::test]
+    async fn every_rule_has_a_handler_that_asks_the_database() {
+        for rule in CONTEXT.mount.rules {
+            let word = if rule.path == REBUILD_ALL {
+                r#"{"confirm":"rebuild-all"}"#
+            } else {
+                r#"{"confirm":"rebuild"}"#
+            };
+            let told = answered(rule, "application/json; charset=utf-8", word).await;
+            let name = format!("{} {}", rule.method, rule.path);
+            assert_ne!(told, Err(unhandled()), "{name}");
+            assert!(told.is_err(), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_nobody_confirmed_is_refused_without_the_database() {
+        let refused = Ok((400, "confirmation_required".to_owned()));
+        for path in [REBUILD, REBUILD_ALL] {
+            let mut rules = CONTEXT.mount.rules.iter();
+            let rule = rules.find(|rule| rule.path == path).unwrap();
+            for (kind, sent) in [
+                ("application/json", "{}"),
+                ("application/json", "null"),
+                ("application/json", r#"["rebuild"]"#),
+                ("application/json", r#"{"confirm":true}"#),
+                ("application/json", r#"{"confirm":"Rebuild"}"#),
+                ("text/plain", r#"{"confirm":"rebuild"}"#),
+                ("text/plain", r#"{"confirm":"rebuild-all"}"#),
+            ] {
+                assert_eq!(answered(rule, kind, sent).await, refused, "{path} {sent}");
+            }
+            let broken = answered(rule, "application/json", r#"{"confirm":"#).await;
+            assert_eq!(broken, Err(Failed("a body is not JSON".into())));
+        }
+    }
+
+    #[test]
+    fn a_limit_is_a_whole_number_or_fifty() {
+        for (asked, meant) in [
+            (None, 50),
+            (Some(""), 50),
+            (Some("0"), 50),
+            (Some("-3"), 50),
+            (Some("2.5"), 50),
+            (Some("ten"), 50),
+            (Some("Infinity"), 50),
+            (Some("1e30"), 50),
+            (Some(" 7 "), 7),
+            (Some("0x10"), 16),
+            (Some("1e2"), 100),
+            (Some("900"), 500),
+        ] {
+            assert_eq!(limit(asked), meant, "{asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_retry_is_for_the_context_its_key_begins_with() {
+        for (key, context) in [
+            ("catalog.items.more", "catalog"),
+            (".items", ""),
+            ("items:catalog:v1", "unknown"),
+        ] {
+            assert_eq!(context_of(key), context, "{key}");
+        }
+    }
+
+    #[test]
+    fn wakes_are_announced_unless_the_setting_says_no() {
+        for (value, says) in [
+            ("ON", true),
+            ("1", true),
+            ("false", false),
+            ("maybe", false),
+        ] {
+            assert_eq!(says_yes(value), says, "{value}");
+        }
+    }
+}

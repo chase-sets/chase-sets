@@ -942,6 +942,7 @@ dependencies = [
  "chase-sets-observability",
  "chase-sets-ordering-api",
  "chase-sets-payments-api",
+ "chase-sets-platform-control-api",
  "chase-sets-platform-operations-api",
  "chase-sets-pricing-api",
  "chase-sets-projection-runner",
@@ -958,6 +959,18 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "chase-sets-platform-control-api"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-api-mounts",
+ "chase-sets-event-store",
+ "chase-sets-projection-runner",
+ "getrandom 0.4.4",
+ "http",
+ "serde_json",
 ]
 
 [[package]]

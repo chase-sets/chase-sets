@@ -39,6 +39,9 @@ pub const AUTH: &str = "auth";
 pub const IDENTITY: &str = "identity";
 pub const PLATFORM_OPERATIONS: &str = "platform-operations";
 
+/// The database that is no context's own: the workers' leases, and the work operators start.
+const CONTROL_DATABASE: &str = "PLATFORM_CONTROL_DATABASE_URL";
+
 /// The databases of the contexts the enabled handlers read, and how their connections are kept.
 /// The names, defaults and fallback are the TypeScript API's.
 pub struct Databases {
@@ -165,10 +168,14 @@ impl Config {
                 .iter()
                 .flat_map(|context| context.reads.iter().chain([&context.mount.name]));
             for context in read.chain([&AUTH, &IDENTITY, &PLATFORM_OPERATIONS]) {
-                let own = format!(
-                    "DATABASE_URL_{}",
-                    context.replace('-', "_").to_ascii_uppercase()
-                );
+                let own = if *context == chase_sets_platform_control_api::NAME {
+                    CONTROL_DATABASE.to_owned()
+                } else {
+                    format!(
+                        "DATABASE_URL_{}",
+                        context.replace('-', "_").to_ascii_uppercase()
+                    )
+                };
                 let url = set(&own)
                     .or_else(|| shared.clone())
                     .ok_or(ConfigRefused::MissingDatabase(own))?;
@@ -321,6 +328,33 @@ mod tests {
         assert!(
             !said.contains("secret") && !said.contains("shared"),
             "{said}"
+        );
+    }
+
+    #[test]
+    fn the_control_database_has_a_name_of_its_own() {
+        let started = |more: &[(&str, &str)]| {
+            let vars = [&NATIVE[..], &[(CONTEXTS, "platform-control")], more].concat();
+            let var = |name: &str| {
+                let found = vars.iter().rfind(|(key, _)| *key == name);
+                found.map(|(_, value)| (*value).to_owned())
+            };
+            Config::from(var, crate::CONTEXTS)
+                .map(|told| told.databases.urls["platform-control"].clone())
+        };
+        let own = "postgresql://api@control:5432/control";
+        assert_eq!(started(&[(CONTROL_DATABASE, own)]).unwrap(), own);
+        assert_eq!(started(&[]).unwrap(), NATIVE[3].1);
+        assert_eq!(
+            started(&[
+                ("DATABASE_URL", ""),
+                ("DATABASE_URL_AUTH", own),
+                ("DATABASE_URL_IDENTITY", own),
+                ("DATABASE_URL_PLATFORM_OPERATIONS", own),
+                ("DATABASE_URL_PLATFORM_CONTROL", own),
+            ])
+            .unwrap_err(),
+            ConfigRefused::MissingDatabase(CONTROL_DATABASE.into())
         );
     }
 
