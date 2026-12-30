@@ -4,7 +4,7 @@
 use crate::{
     changes::{Changes, Command, Ended, Evidence, STARTED, Token},
     destinations::Destination,
-    secrets,
+    providers, secrets,
 };
 use chase_sets_api_mounts::{
     Failed, Hosted, coerce,
@@ -18,6 +18,9 @@ use serde_json::{Map, Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const OVER: &str = "This sign-in is no longer valid. Sign in again.";
+
+/// How somebody signs in without a company's login.
+const METHODS: [&str; 4] = ["password", "magic-link", "passkey", "sms-code"];
 
 /// `SESSION_START_GUARD_ATTEMPTS`
 const TRIES: usize = 3;
@@ -193,6 +196,10 @@ impl Changes<'_> {
         }
         payload["expiresAt"] = expires_at.as_str().into();
         let recorded = self.begin_guarded(&id, evidence.user, payload).await?;
+        // Nothing writes another one, and what was begun lets nobody in.
+        if !is_known(method) {
+            return Err(Failed("somebody signed in in a way nobody knows".into()).into());
+        }
 
         let token = secrets::opaque("session");
         let kept = Token {
@@ -302,6 +309,11 @@ impl Changes<'_> {
         });
         Ok(Given::Choice { token, told })
     }
+}
+
+/// `isAuthMethod`
+pub fn is_known(method: &str) -> bool {
+    METHODS.contains(&method) || providers::KNOWN.iter().any(|(name, _)| *name == method)
 }
 
 fn text<'a>(row: &'a Map<String, Value>, column: &str) -> Result<&'a str, Failed> {

@@ -291,14 +291,6 @@ fn late(error: DbError) -> Ended {
     }
 }
 
-/// The same of what waits inside an append.
-fn cut_off(error: StoreError) -> Ended {
-    match error {
-        StoreError::Db(error) => late(error),
-        error => error.into(),
-    }
-}
-
 /// Changes the sign-in of one request.
 pub struct Changes<'a> {
     pub db: &'a Pool,
@@ -372,7 +364,7 @@ impl Changes<'_> {
         let done = async {
             resident(&mut session, NAME).await?;
             lock(&mut session, &key(id)).await?;
-            let stored = append_all(&mut session, &appends).await.map_err(cut_off)?;
+            let stored = append_all(&mut session, &appends).await?;
             let rows = session.query(RECORDED, &[(&stream, Type::TEXT)]).await;
             let rows = rows.map_err(late)?;
             let row = rows.first().ok_or_else(unread)?;
@@ -419,10 +411,7 @@ impl Changes<'_> {
         if epochs.begin_closure(session, key).await?.pending.is_empty() {
             epochs.install_closure(session, key).await?;
             let stored = match work {
-                Work::Append(write) => {
-                    let stored = append_all(session, &[write]).await;
-                    stored.map_err(cut_off)?
-                }
+                Work::Append(write) => append_all(session, &[write]).await?,
                 Work::Token(id, token) => {
                     token.evidence.stands(session).await?;
                     let kept = [
@@ -594,6 +583,7 @@ mod tests {
 
     #[test]
     fn what_each_end_is_answered() {
+        let refused = |code: &str| StoreError::from(DbError::Refused(code.into()));
         for (ended, status, code) in [
             (
                 Ended::Refused(Refused::NotActive),
@@ -616,6 +606,9 @@ mod tests {
                 "session_account_current",
             ),
             (StoreError::Conflict.into(), 409, "conflict"),
+            // An append that waited too long.
+            (refused("57014").into(), 409, "conflict"),
+            (refused("55P03").into(), 409, "conflict"),
             (Failure::NotClosing.into(), 409, "conflict"),
             (waiting("PENDING during retry"), 409, "conflict"),
         ] {

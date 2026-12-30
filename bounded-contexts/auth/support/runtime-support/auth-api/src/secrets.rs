@@ -62,7 +62,9 @@ pub enum Compared {
 pub struct Passwords(Arc<Semaphore>);
 
 /// The one that may compare a password now, until it is dropped.
-pub struct Turn(OwnedSemaphorePermit);
+pub struct Turn {
+    _until_dropped: OwnedSemaphorePermit,
+}
 
 impl Passwords {
     pub fn new() -> Self {
@@ -74,7 +76,9 @@ impl Passwords {
         let turn = tokio::time::timeout(PATIENCE, self.0.clone().acquire_owned()).await;
         let turn = turn.ok().transpose();
         let turn = turn.map_err(|_| Failed("no more passwords are compared".into()))?;
-        Ok(turn.map(Turn))
+        Ok(turn.map(|turn| Turn {
+            _until_dropped: turn,
+        }))
     }
 }
 

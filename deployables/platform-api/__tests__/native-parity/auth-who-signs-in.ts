@@ -115,12 +115,13 @@ type Choice = Readonly<{ of: Name; method?: string; page?: unknown; row?: Row }>
 /** Sign-ins that wait for their account. */
 const waiting = {
   "for either": { of: "several" },
-  "for one that is named": { of: "several", method: "phone_code" },
+  "for one that is named": { of: "several", method: "sms-code" },
+  "in a way nobody knows": { of: "several", method: "phone_code" },
   "for none that is theirs": { of: "several" },
   "for neither": { of: "several" },
   "run out": { of: "several", row: { expires_at: past } },
   "used up": { of: "several", row: { consumed_at: past } },
-  "of many roles": { of: "in several roles", method: "magic_link" },
+  "of many roles": { of: "in several roles", method: "magic-link" },
   "of a suspended person": { of: "suspended" },
   "of a person without a row": { of: "without a row" },
   "of nobody's": { of: "without an account" },

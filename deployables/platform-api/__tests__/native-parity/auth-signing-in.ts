@@ -219,7 +219,9 @@ export async function whichAccount(bench: Bench) {
   await session(bench, "one of two", named(stranger), stranger);
   await session(bench, "the other of two", named(owner), owner);
   await session(bench, "the only one, named", withPassword(bench, "plain", { accountId: owner }), owner);
-  await session(bench, "the only one, not named", withPassword(bench, "plain", { accountId: "" }), owner);
+  // An empty name is a name, so there is something to choose.
+  const unnamed = withPassword(bench, "plain", { accountId: "" });
+  await given(bench, "the only one, not named", "account-selection-required", unnamed);
   for (const [name, account] of [
     ["nobody's", platform],
     ["one that is suspended", accounts.suspended],
@@ -273,6 +275,7 @@ export async function whichAccount(bench: Bench) {
   await session(bench, "a role that may do nothing", choose("of many roles", stranger), stranger);
   await session(bench, "for either", choose("for either", stranger), stranger);
   await session(bench, "by a code", choose("for one that is named", owner), owner);
+  await refused(bench, "in a way nobody knows", 500, failed, choose("in a way nobody knows", owner));
   await refused(bench, "one that is not theirs", 500, failed, choose("for none that is theirs", platform));
   await refused(bench, "used up by it", 401, over, choose("for none that is theirs", owner));
   await refused(bench, "none again", 400, denied, choose("for neither"));
