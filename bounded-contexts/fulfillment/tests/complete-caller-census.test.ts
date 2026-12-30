@@ -19,7 +19,6 @@ describe("Shipment mutation caller census", () => {
     const mutationSurfaces = context.mutationConsistencyInventory.flatMap((entry) => entry.surfaces);
     expect(mutationSurfaces).toEqual(
       expect.arrayContaining([
-        "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/purchase",
         "api-route:bounded-contexts/fulfillment/features/shipments/api/route.ts:POST /sales/shipments/:id/label/void",
       ]),
@@ -52,7 +51,6 @@ describe("Shipment mutation caller census", () => {
       .map((match) => match[1])
       .sort();
     expect(runtimeCommandKinds).toEqual([
-      "attach-manual-label",
       "cancel-shipment",
       "confirm-packing-line",
       "deliver-shipment",

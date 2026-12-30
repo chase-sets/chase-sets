@@ -156,7 +156,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       const result = await policies.createPolicyDocument(
         marketplaceListingGatePolicy,
@@ -188,7 +188,7 @@ export function createListingGatePolicyRoutes(policies: PolicyRuntime) {
         );
       }
 
-      const body = await c.req.json();
+      const body = await readJsonFields(c);
 
       const result = await policies.revisePolicyDocument(
         marketplaceListingGatePolicy,

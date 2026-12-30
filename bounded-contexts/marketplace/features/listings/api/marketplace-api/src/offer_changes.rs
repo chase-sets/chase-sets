@@ -7,8 +7,10 @@
 
 use crate::{
     Row,
-    attempts::{Attempt, Done, OFFER_DECLINE, OFFER_PRICE, OFFER_SUBMIT, Trouble, is_identity},
-    changes::{BEHIND, Maker, Stop, UNREADABLE, asked, event, number, odd, sent, text},
+    attempts::{
+        Attempt, Done, NO_TARGET, OFFER_DECLINE, OFFER_PRICE, OFFER_SUBMIT, Trouble, is_id,
+    },
+    changes::{BEHIND, Maker, Stop, UNREADABLE, event, number, odd, sent, text},
     collation::compared,
     counted, is_object,
     offer::{self, MOST_EVENTS, Standing, standing},
@@ -62,6 +64,12 @@ const OWN: &str = "SELECT 1 AS found FROM marketplace_listing_pages \
 /// `loadSubmissionGuard`
 const RECENT: &str = "SELECT COUNT(*) AS count FROM marketplace_offer_pages \
     WHERE buyer_account_id = $1 AND created_at >= now() - interval '24 hours'";
+
+/// A body whose fields can be asked for. One that is no object has none, and `null` cannot be asked.
+fn readable(body: Option<Value>) -> Result<Value, Stop> {
+    let body = body.filter(|body| !body.is_null());
+    body.ok_or(Stop::Refused(UNREADABLE))
+}
 
 /// `POST /account/offers/submitted`
 pub async fn submit(db: &Pool, maker: &Maker, body: Body) -> Result<Answer, Failed> {
@@ -332,7 +340,7 @@ fn invalid(words: &str) -> Stop {
 
 /// `submitOffer`
 async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done, Stop> {
-    let asked = Asked::read(&asked(body)?)?;
+    let asked = Asked::read(&readable(body)?)?;
     let buyer = maker.account();
     let (about, name) = (asked.said("productId"), &asked.name);
     let hash = asked.hash.as_deref();
@@ -366,8 +374,8 @@ async fn submitted(db: &Pool, maker: &Maker, body: Option<Value>) -> Result<Done
     }
     let offer = submission(&asked, &id, buyer, product, &currency)?;
     // Neither the database nor whoever reads the offer takes these.
-    if !is_identity(&id) {
-        return Err(Stop::Refused(crate::attempts::NO_TARGET));
+    if !is_id(&id) {
+        return Err(Stop::Refused(NO_TARGET));
     }
     if has_nul(&offer) {
         return Err(Stop::Refused(UNREADABLE));
@@ -532,7 +540,7 @@ fn has_nul(value: &Value) -> bool {
 
 /// `updateOfferPrice`
 async fn priced(db: &Pool, maker: &Maker, id: &str, body: Option<Value>) -> Result<Done, Stop> {
-    let body = asked(body)?;
+    let body = readable(body)?;
     let name = text(&body, "attemptId")?;
     let hash = hash(&body)?;
     let id = offer_id(id)?;
@@ -699,7 +707,7 @@ fn admit(
 
 /// `declineOfferMatch`
 async fn declined(db: &Pool, maker: &Maker, id: &str, body: Option<Value>) -> Result<Done, Stop> {
-    let body = asked(body)?;
+    let body = readable(body)?;
     let name = text(&body, "attemptId")?;
     let hash = hash(&body)?;
     let id = offer_id(id)?;

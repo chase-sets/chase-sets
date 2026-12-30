@@ -163,6 +163,70 @@ describe("Listing refusals a seller can put right", () => {
   });
 });
 
+describe("a seller command that names nothing", () => {
+  const listingCommands = [
+    ["POST", "price"],
+    ["POST", "quantity-cap"],
+    ["POST", "purchase-limits"],
+    ["POST", "certification-number"],
+    ["POST", "publish"],
+    ["POST", "pause"],
+    ["POST", "withdraw"],
+    ["POST", "photos/reorder"],
+    ["POST", "photos/lpho_1/classify"],
+    ["DELETE", "photos/lpho_1"],
+  ] as const;
+  const fields: Record<string, unknown> = {
+    price: { priceAmount: "12.00", priceCurrencyCode: "USD" },
+    "certification-number": { certificationNumber: "123" },
+  };
+
+  it.each(listingCommands)("refuses at %s %s a listing id with a character no id has", async (method, command) => {
+    const { app } = await listingApp();
+    for (const id of ["lst_1%202", "lst_1%00"]) {
+      const response = await app.request(`/account/listings/${id}/${command}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        ...(method === "DELETE" ? {} : { body: JSON.stringify(fields[command] ?? {}) }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "listing_request_id_invalid",
+          message: t("marketplace.features.listings.api.route.error.idInvalid"),
+        },
+      });
+    }
+  });
+
+  it.each([
+    "/account/listings",
+    "/account/listings/preview",
+    "/account/listings/evidence-readiness/preview",
+    "/account/listings/prices/bulk",
+    "/account/listings/batch",
+    ...listingCommands
+      .filter(([method]) => method === "POST")
+      .map(([, command]) => `/account/listings/lst_1/${command}`),
+    "/account/listing-availability/disable",
+    "/account/listing-availability/enable",
+    "/account/listing-availability/away-window",
+    "/account/order-capacity",
+    "/guest/listing-draft-intents",
+    "/terms/public-standard/listing-preview",
+  ])("refuses at %s a body that is no object", async (path) => {
+    const { app } = await listingApp();
+    for (const body of ["null", "{not json"]) {
+      const response = await app.request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...guest, "Idempotency-Key": "" },
+        body,
+      });
+      expect([body, response.status]).toEqual([body, 400]);
+    }
+  });
+});
+
 describe("a repeated seller command", () => {
   it.each([
     ["POST", "/account/listing-availability/disable", { reasonCategory: "travel" }],

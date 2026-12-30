@@ -6,7 +6,7 @@
 
 use crate::{
     NAME, batches,
-    changes::{Maker, REJECTED, Stop, odd, sent, text_of},
+    changes::{Maker, REJECTED, Stop, fields, odd, text_of},
     streams::{self, History},
     time_away::{self, Leave, Plan, REASONS},
 };
@@ -99,9 +99,8 @@ pub async fn change(
 ) -> Result<Answer, Failed> {
     let body = match step {
         Step::Unlimit | Step::Stay => json!({}),
-        _ => match sent(body).await {
-            // What cannot be read says nothing.
-            Ok(body) => body.unwrap_or_else(|| json!({})),
+        _ => match fields(body).await {
+            Ok(body) => body,
             Err(refused) => return Ok(refused),
         },
     };
@@ -115,9 +114,6 @@ type Named = (Asked, Result<Attempt, Failed>);
 
 /// What is asked for, and then the name it is given.
 fn named(account: &str, step: Step, headers: &HeaderMap, body: &Value) -> Result<Named, Refused> {
-    if body.is_null() {
-        return Err(Refused::Rejected);
-    }
     let asked = Asked::read(step, body)?;
     let either = |field: &str, header: &str| match body.get(field) {
         None | Some(Value::Null) => {
@@ -475,7 +471,6 @@ mod tests {
         }
         for body in [
             json!({}),
-            json!([]),
             json!({ "maxOpenOrders": 0 }),
             json!({ "maxOpenOrders": 1.5 }),
             json!({ "maxOpenOrders": "", "max_open_orders": 3 }),
@@ -483,7 +478,6 @@ mod tests {
         ] {
             assert_eq!(refused(Step::Limit, body), Some(Refused::Capacity));
         }
-        assert_eq!(refused(Step::Limit, Value::Null), Some(Refused::Rejected));
     }
 
     #[test]

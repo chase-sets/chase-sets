@@ -15,7 +15,6 @@ import {
   storing,
   taken,
   tell,
-  unread,
 } from "./marketplace-review-told";
 import { review, reviews } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
@@ -92,7 +91,7 @@ export async function reported(bench: Bench) {
   const one = await shown(bench);
   await storing(bench, "reports that are refused", 0, async () => {
     const invalid = "Review report reason is invalid.";
-    for (const body of [undefined, "", "{", "[]", '"other"', "7"])
+    for (const body of [undefined, "", "{", "[]", '"other"', "7", "null"])
       await refused(bench, `a report that is ${JSON.stringify(body)}`, invalid, report(bench, one, body));
     for (const reason of [undefined, null, "", "Other", "counterfeit-concern", ["other", "other"], { other: 1 }, 7])
       await refused(
@@ -102,7 +101,12 @@ export async function reported(bench: Bench) {
         report(bench, one, complaint({ reason, attemptId: "" })),
       );
     const long = "Report details must be 1000 characters or fewer.";
-    await unread(bench, "a report that is null", report(bench, one, "null")("native"), 400);
+    const noReview = "That review ID isn't valid. Open the review and try again.";
+    for (const id of ["rev%201", "a%2Fb", "a%00", "o".repeat(1_025)]) {
+      await refused(bench, `a report of ${id.slice(0, 9)}`, noReview, report(bench, id, complaint()));
+      const nameless = report(bench, id, complaint({ attemptId: "" }));
+      await refused(bench, `a report of ${id.slice(0, 9)} without a name`, "invalid_attempt", nameless);
+    }
     for (const [name, reason, more] of [
       ["without a name", "invalid_attempt", { attemptId: undefined }],
       ["with a short name", "invalid_attempt", { attemptId: "short", details: "a".repeat(1_001) }],

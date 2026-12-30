@@ -23,13 +23,11 @@ use serde_json::{Value, json};
 pub const MOST: usize = 10_000;
 
 const COMPLETED: &str = "marketplace.mutation-attempt.completed";
+const NO_ORDER: &str = "That order ID isn't valid. Open the order and try again.";
+/// What is said of an id no review has.
+pub const NO_REVIEW: &str = "That review ID isn't valid. Open the review and try again.";
+/// What is said of an offer or a product by an id nothing has.
 pub const NO_TARGET: &str = "What this is about has no name anything here has.";
-
-/// What a name of anything here is made of, and how long it is.
-pub fn is_identity(name: &str) -> bool {
-    let is_plain = |one: u8| one.is_ascii_alphanumeric() || b"_:.,=|%-".contains(&one);
-    (1..=1024).contains(&name.len()) && name.bytes().all(is_plain)
-}
 
 /// A kind of change that can be sent again.
 #[derive(Debug, Eq, PartialEq)]
@@ -40,37 +38,45 @@ pub struct Kind {
     pub of: &'static str,
     /// What its result calls the id of what it made or changed.
     id: &'static str,
+    /// What is said where no such thing has the id that was sent.
+    invalid: &'static str,
 }
 
 pub static SUBMIT: Kind = Kind {
     name: "review.submit",
     of: "order",
     id: "reviewId",
+    invalid: NO_ORDER,
 };
 pub static REPLY: Kind = Kind {
     name: "review.reply",
     of: "review",
     id: "reviewId",
+    invalid: NO_REVIEW,
 };
 pub static REPORT: Kind = Kind {
     name: "review.report",
     of: "review",
     id: "reportId",
+    invalid: NO_REVIEW,
 };
 pub static OFFER_SUBMIT: Kind = Kind {
     name: "offer.submit",
     of: "product",
     id: "offerId",
+    invalid: NO_TARGET,
 };
 pub static OFFER_PRICE: Kind = Kind {
     name: "offer.update-price",
     of: "offer",
     id: "offerId",
+    invalid: NO_TARGET,
 };
 pub static OFFER_DECLINE: Kind = Kind {
     name: "offer.decline",
     of: "offer",
     id: "offerId",
+    invalid: NO_TARGET,
 };
 
 /// Where an offer can stand: `offerPriceAttemptResultSchema`.
@@ -225,6 +231,26 @@ pub fn request(kind: &Kind, data: &Value) -> Value {
     }
 }
 
+fn is_plain(text: &str, more: &[u8]) -> bool {
+    let is_known = |one: u8| one.is_ascii_alphanumeric() || more.contains(&one);
+    text.bytes().all(is_known)
+}
+
+/// `normalizeId`: whether something can be stored under this id.
+pub fn is_id(id: &str) -> bool {
+    (1..=1024).contains(&id.len()) && is_plain(id, b"_:.,=|%-")
+}
+
+impl Kind {
+    /// Refuses an id nothing it is about can have.
+    pub fn check(&self, target: &str) -> Result<(), Stop> {
+        match is_id(target) {
+            true => Ok(()),
+            false => Err(Stop::Refused(self.invalid)),
+        }
+    }
+}
+
 impl Attempt {
     /// `asked` has the fields that `request` takes for the kind.
     pub fn named(
@@ -246,17 +272,14 @@ impl Attempt {
         hash: Option<&str>,
         asked: &Value,
     ) -> Result<Self, Stop> {
-        let is_plain = |one: u8| one.is_ascii_alphanumeric() || b"_-".contains(&one);
-        if !(22..=128).contains(&id.len()) || !id.bytes().all(is_plain) {
+        if !(22..=128).contains(&id.len()) || !is_plain(id, b"_-") {
             return Err(Stop::Attempt(Trouble::Unnamed));
         }
         let request = hashed(&request(kind, asked));
         if hash.is_some_and(|hash| hash != request) {
             return Err(Stop::Attempt(Trouble::Unmatched));
         }
-        if !is_identity(target) {
-            return Err(Stop::Refused(NO_TARGET));
-        }
+        kind.check(target)?;
         Ok(Self {
             kind,
             account: account.to_owned(),
@@ -526,7 +549,7 @@ pub mod tests {
         for target in ["", "a b", "a/b", &"a".repeat(1025), "a\u{0}"] {
             assert_eq!(
                 named(NAMED, target),
-                Err(Stop::Refused(NO_TARGET)),
+                Err(Stop::Refused(NO_REVIEW)),
                 "{target}"
             );
         }

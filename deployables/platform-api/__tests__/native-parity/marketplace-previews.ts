@@ -114,8 +114,7 @@ export async function quotes(bench: Bench) {
       else await refused(bench, name, noPrice, question);
     }
     for (const [n, body] of silent.entries())
-      if (body === "null") await compare.same("a listing at null", 500, ask(bench, listing, body));
-      else await refused(bench, `a listing at nothing ${n}`, noPrice, ask(bench, listing, body));
+      await refused(bench, `a listing at nothing ${n}`, noPrice, ask(bench, listing, body));
     const by = { schedule_id: id("pol", 101), agreement_id: null };
     await quote("a listing by the schedule", { ...by, account_type: "personal", seller_net_unit_amount: "95.45" });
     await quote("a listing of a business", { ...by, account_type: "business" }, "100", "stranger");
@@ -245,8 +244,7 @@ export async function standardTerms(bench: Bench) {
     else await refused(bench, name, noPrice, question);
   }
   for (const [n, body] of silent.entries())
-    if (body === "null") await compare.same("the standard terms at null", 500, anyone(bench, body));
-    else await refused(bench, `the standard terms at nothing ${n}`, noPrice, anyone(bench, body));
+    await refused(bench, `the standard terms at nothing ${n}`, noPrice, anyone(bench, body));
   // Whoever asks, no agreement is looked at.
   const { headers, ...rest } = ask(bench, standard, priced("100"), "owner");
   const own = { ...rest, headers: { ...headers, "x-forwarded-for": elsewhere() } };
@@ -273,11 +271,10 @@ export async function evidenceNeeded(bench: Bench) {
   const of = (inventoryItemId: unknown, priceAmount?: unknown, caller: CallerName = "owner") =>
     ask(bench, readiness, { inventoryItemId, ...(priceAmount === undefined ? {} : { priceAmount }) }, caller);
   const unnamed = "listing_request_id_invalid";
-  for (const [n, body] of [undefined, "{", "[]", '"text"', "7", {}, { inventory_item_id: item(1) }].entries())
+  for (const [n, body] of [undefined, "{", "null", "[]", '"text"', "7", {}, { inventory_item_id: item(1) }].entries())
     await refused(bench, `evidence of nothing ${n}`, unnamed, ask(bench, readiness, body));
   for (const given of ["", " ", "lst_1", "INV_1", 7, null, [item(1)], {}])
     await refused(bench, `evidence of ${JSON.stringify(given)}`, unnamed, of(given));
-  await compare.same("evidence of null", 500, ask(bench, readiness, "null"));
   const { misplaced, ...placed } = items;
   const missing = "inventory_item_not_found";
   for (const [name, one] of [

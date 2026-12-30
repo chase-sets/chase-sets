@@ -1574,20 +1574,15 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
           );
         });
 
-        /** Checks a file and stores each row's grader and number with it, as a later release does. */
         async function checkCards(
           inventory: Inventory,
           rows: Parameters<typeof slabs>[0],
           mode: "add" | "replace" = "add",
           grader = "PSA",
         ) {
-          const checked = await checkFile(inventory, "ebay-csv", slabs(rows), mode);
+          const csvText = slabs(rows).replaceAll(",PSA,", `,${grader},`);
+          const checked = await checkFile(inventory, "ebay-csv", csvText, mode);
           expect(checked.rows.map((row) => row.validation_errors)).toEqual(rows.map(() => []));
-          for (const [index, [, , certificate]] of rows.entries())
-            await pools.inventory.query(
-              "UPDATE inventory_import_batch_rows SET raw_row = raw_row || $2::jsonb WHERE row_id = $1",
-              [checked.rows[index]!.row_id, JSON.stringify({ ebayGrader: grader, ebayCertificate: certificate })],
-            );
           return checked.batch_id;
         }
         const cards = async () =>
@@ -1674,6 +1669,17 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
           expect((await pools.inventory.query("SELECT 1 FROM inventory_certificate_holders")).rows).toEqual([]);
         });
 
+        it("imports a row an earlier release stored without its number, as that release would", async () => {
+          const inventory = createInventoryServices(pools.inventory);
+          const batchId = await checkCards(inventory, [[1, 1, "11111111"]]);
+          await pools.inventory.query(
+            "UPDATE inventory_import_batch_rows SET raw_row = raw_row - 'ebayGrader' - 'ebayCertificate' WHERE batch_id = $1",
+            [batchId],
+          );
+          await importChecked(inventory, batchId);
+          expect(await cards()).toEqual([["PSA", null, 1]]);
+        });
+
         it("leaves one item when an import and a card added by hand run at the same moment", async () => {
           const inventory = createInventoryServices(pools.inventory);
           for (const certificate of ["500", "501", "502", "503"]) {
@@ -1703,14 +1709,8 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
 
         it("gives a Replace row's card an item of its own instead of restocking one that kept no number", async () => {
           const inventory = createInventoryServices(pools.inventory);
-          await importChecked(
-            inventory,
-            (await checkFile(inventory, "ebay-csv", slabs([[1, 1, "11111111"]]))).batch_id,
-          );
-          await importChecked(
-            inventory,
-            (await checkFile(inventory, "ebay-csv", slabs([[1, 0, "11111111"]]))).batch_id,
-          );
+          await importChecked(inventory, await checkCards(inventory, [[1, 1, ""]], "replace"));
+          await importChecked(inventory, await checkCards(inventory, [[1, 0, ""]], "replace"));
           expect(await cards()).toEqual([["PSA", null, 0]]);
           for (const upload of ["first", "second"]) {
             await importChecked(inventory, await checkCards(inventory, [[2, 1, "22222222"]], "replace"));

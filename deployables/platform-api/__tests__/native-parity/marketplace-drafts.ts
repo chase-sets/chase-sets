@@ -75,8 +75,6 @@ export async function draftRefusals(bench: Bench) {
     [
       field,
       [
-        "[1]",
-        '"text"',
         { ...good, price: 1 },
         { ...good, priceCurrencyCode: 7, note: null },
         { ...good, purchaseLimits: { max_units_per_day: 1 } },
@@ -88,8 +86,10 @@ export async function draftRefusals(bench: Bench) {
       [
         undefined,
         "{",
+        "null",
         "[]",
-        '""',
+        "[1]",
+        '"text"',
         "7",
         {},
         ...["US", "USDD", "U1D", "", 7, ["USD"], null].map((priceCurrencyCode) => ({ ...good, priceCurrencyCode })),
@@ -98,9 +98,8 @@ export async function draftRefusals(bench: Bench) {
     ],
   ] as const)
     for (const [n, body] of bodies.entries()) await refused(bench, `${reason} ${n}`, reason, keep(bench, guest, body));
-  // The last is more than its column holds.
-  for (const [n, body] of ["null", { ...good, quantityCap: 2 ** 31 }].entries())
-    await rejects(bench, `a draft that cannot be ${n}`, keep(bench, guest, body));
+  // It is more than its column holds.
+  await rejects(bench, "a draft of too many", keep(bench, guest, { ...good, quantityCap: 2 ** 31 }));
   for (const [n, body] of [
     ...["items/one", "//elsewhere.example/one", "", null].map((sourcePath) => ({ ...good, sourcePath })),
     ...[" ", null].map((catalogItemId) => ({ ...good, catalogItemId })),
@@ -112,6 +111,8 @@ export async function draftRefusals(bench: Bench) {
   ].entries())
     await refused(bench, `a draft of nothing ${n}`, rejected, keep(bench, guest, body));
   await refused(bench, "a claim of no draft", rejected, claim(bench, guest, both("ldi_1")));
+  for (const id of ["ldi%201", "a%2Fb", "a%00", "%C3%A9", "l".repeat(1_025)])
+    await refused(bench, `a claim of ${id.slice(0, 9)}`, "listing_request_id_invalid", claim(bench, guest, both(id)));
   // The page asks for JSON, and a form is no draft either.
   const form = { ...keep(bench, guest, "priceCurrencyCode=USD") };
   await compare.same("a draft that is a form", 400, form);

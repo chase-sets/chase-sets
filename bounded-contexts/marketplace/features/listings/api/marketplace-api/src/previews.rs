@@ -7,7 +7,7 @@
 //! none.
 
 use crate::{
-    changes::{REJECTED, sent},
+    changes::{REJECTED, fields},
     drafts, evidence,
 };
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce, money};
@@ -38,19 +38,12 @@ pub fn limited(seconds: i64) -> Answer {
     drafts::too_many(LIMITED, seconds)
 }
 
-/// What a body says of a listing. One that is no JSON says nothing.
+/// What a body says of a listing.
 struct Asked(Value);
 
 impl Asked {
-    async fn read(body: Body) -> Result<Result<Self, Answer>, Failed> {
-        let body = match sent(body).await {
-            Ok(body) => body.unwrap_or_else(|| json!({})),
-            Err(refused) => return Ok(Err(refused)),
-        };
-        if body.is_null() {
-            return Err(Failed("a body has no fields".into()));
-        }
-        Ok(Ok(Self(body)))
+    async fn read(body: Body) -> Result<Self, Answer> {
+        Ok(Self(fields(body).await?))
     }
 
     /// `String(body.priceAmount ?? otherwise)`
@@ -88,7 +81,7 @@ fn unquoted(stop: Stop) -> Failed {
 
 /// `POST /account/listings/preview`
 pub async fn listing(terms: &Terms, account: &str, body: Body) -> Result<Answer, Failed> {
-    let price = match Asked::read(body).await? {
+    let price = match Asked::read(body).await {
         Ok(asked) => asked.price("")?,
         Err(refused) => return Ok(refused),
     };
@@ -138,7 +131,7 @@ fn quote(resolved: &Resolved, at: &str) -> Value {
 
 /// `POST /terms/public-standard/listing-preview`
 pub async fn standard(terms: &Terms, body: Body) -> Result<Answer, Failed> {
-    let price = match Asked::read(body).await? {
+    let price = match Asked::read(body).await {
         Ok(asked) => asked.price("")?,
         Err(refused) => return Ok(refused),
     };
@@ -171,7 +164,7 @@ fn refused(code: &str, words: &str) -> Answer {
     Answer::error(StatusCode::BAD_REQUEST, code, words)
 }
 
-fn misnamed() -> Answer {
+pub fn misnamed() -> Answer {
     refused("listing_request_id_invalid", ID_INVALID)
 }
 
@@ -192,7 +185,7 @@ pub fn refusals() -> [(&'static str, Answer); 4] {
 
 /// `POST /account/listings/evidence-readiness/preview`
 pub async fn readiness(db: &Pool, account: &str, body: Body) -> Result<Answer, Failed> {
-    let asked = match Asked::read(body).await? {
+    let asked = match Asked::read(body).await {
         Ok(asked) => asked,
         Err(refused) => return Ok(refused),
     };
@@ -261,8 +254,6 @@ mod tests {
         let price = |body: Value| Asked(body).price("0").ok();
         for (given, told) in [
             (json!({}), "0"),
-            (json!([]), "0"),
-            (json!(5), "0"),
             (json!({ "priceAmount": null }), "0"),
             (json!({ "priceAmount": "" }), ""),
             (json!({ "priceAmount": 12.5 }), "12.5"),
