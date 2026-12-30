@@ -11609,12 +11609,14 @@ async fn a_report_is_received_once_and_a_repeat_or_a_busy_reporter_is_told_so() 
     let form = html.split(r#"aria-label="Report Listing""#).nth(1).unwrap();
     assert!(form.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "{form}");
     // A visitor's first report: a new reporter cookie, and the page says it was received.
-    let (status, headers, _) =
-        pilot.send(post("/listings/psa-8/report", "nobody", &keyed("reason=pricing-scam&details=Too+low"), false)).await;
+    let mut first = post("/listings/psa-8/report", "nobody", &keyed("reason=pricing-scam&details=Too+low"), false);
+    first.extensions_mut().insert(corten::PeerAddr("203.0.113.7:50000".parse().unwrap()));
+    let (status, headers, _) = pilot.send(first).await;
     assert_eq!((status, headers["location"].to_str().unwrap()), (StatusCode::SEE_OTHER, "/listings/psa-8?reported=1"));
     let cookie = headers["set-cookie"].to_str().unwrap();
     assert!(cookie.starts_with("chase_sets_anonymous_reports=anon_cmd_"), "{cookie}");
     let call = pilot.stand.calls.lock().unwrap().iter().find(|c| c.path.ends_with("/report")).cloned().unwrap();
+    assert_eq!(call.headers["x-forwarded-for"], "203.0.113.7", "the visitor's address, for the API's limit");
     let sent: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!(
         sent,

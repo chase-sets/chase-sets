@@ -35,6 +35,18 @@ const visitor = (id: number) => ({
   details: "Please check.",
   sourceRoutePath: "/listings/one",
 });
+/** A signed-in account's report: the only kind that counts toward the threshold. */
+const account = (id: number) => ({
+  ...visitor(id),
+  reporterKind: "account" as const,
+  reporterKey: `acc_reporter_${id}`,
+  reporterAccountId: `acc_reporter_${id}`,
+  reporterUserId: `usr_reporter_${id}`,
+});
+const accountContext = (id: number): EventStoreContext => ({
+  ...context,
+  audit: { ...context.audit, forAccountId: `acc_reporter_${id}` },
+});
 
 dbDescribe("report first outcomes and threshold repair on PostgreSQL", () => {
   let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
@@ -122,7 +134,7 @@ dbDescribe("report first outcomes and threshold repair on PostgreSQL", () => {
       expect(
         (await events()).filter((event) => event.eventType === "marketplace.mutation-attempt.completed"),
       ).toHaveLength(1);
-      expect(first).toMatchObject({ reportCount: 1, autoUnlisted: false });
+      expect(first).toMatchObject({ reportCount: kind === "account" ? 1 : 0, autoUnlisted: false });
       await expect(runtime().reportListing({ ...input, details: "Changed" }, context)).rejects.toMatchObject({
         code: "attempt_conflict",
       });
@@ -168,8 +180,8 @@ dbDescribe("report first outcomes and threshold repair on PostgreSQL", () => {
   it.each(["retry", "next-report"] as const)(
     "repairs append/effect interruption through %s with one report-keyed enforcement",
     async (mode) => {
-      await runtime().reportListing(visitor(1), context);
-      await runtime().reportListing(visitor(2), context);
+      await runtime().reportListing(account(1), accountContext(1));
+      await runtime().reportListing(account(2), accountContext(2));
       const interrupted: EventStore = {
         ...store,
         appendToStream: async (input) => {
@@ -178,13 +190,13 @@ dbDescribe("report first outcomes and threshold repair on PostgreSQL", () => {
           return store.appendToStream(input);
         },
       };
-      await expect(runtime(interrupted).reportListing(visitor(3), context)).rejects.toThrow("Effect interrupted");
+      await expect(runtime(interrupted).reportListing(account(3), accountContext(3))).rejects.toThrow("Effect interrupted");
       expect((await events()).filter((event) => event.eventType === "marketplace.report.submitted")).toHaveLength(3);
       expect((await events()).filter((event) => event.eventType === "marketplace.listing.auto-unlisted")).toHaveLength(
         0,
       );
-      if (mode === "next-report") await runtime().reportListing(visitor(4), context);
-      await Promise.all([runtime().reportListing(visitor(3), context), runtime().reportListing(visitor(3), context)]);
+      if (mode === "next-report") await runtime().reportListing(account(4), accountContext(4));
+      await Promise.all([runtime().reportListing(account(3), accountContext(3)), runtime().reportListing(account(3), accountContext(3))]);
       const all = await events();
       const removals = all.filter((event) => event.eventType === "marketplace.listing.auto-unlisted");
       expect(removals).toHaveLength(1);
@@ -194,14 +206,23 @@ dbDescribe("report first outcomes and threshold repair on PostgreSQL", () => {
         listingEnforcement: { sourceActionId: triggering.payload.reportId },
       });
       const count = all.length;
-      await runtime().reportListing(visitor(3), context);
+      await runtime().reportListing(account(3), accountContext(3));
       expect(await events()).toHaveLength(count);
     },
   );
 
+  it("keeps a listing on sale and records every report when only visitors report it", async () => {
+    for (const id of [1, 2, 3, 4]) {
+      expect(await runtime().reportListing(visitor(id), context)).toMatchObject({ reportCount: 0, autoUnlisted: false });
+    }
+    const all = await events();
+    expect(all.filter((event) => event.eventType === "marketplace.report.submitted")).toHaveLength(4);
+    expect(all.filter((event) => event.eventType === "marketplace.listing.auto-unlisted")).toHaveLength(0);
+  });
+
   it("never counts concurrent threshold-minus-one replay as another reporter", async () => {
-    await runtime().reportListing(visitor(1), context);
-    const outcomes = await Promise.all(Array.from({ length: 6 }, () => runtime().reportListing(visitor(2), context)));
+    await runtime().reportListing(account(1), accountContext(1));
+    const outcomes = await Promise.all(Array.from({ length: 6 }, () => runtime().reportListing(account(2), accountContext(2))));
     expect(outcomes.every((value) => value.reportCount === 2 && !value.autoUnlisted)).toBe(true);
     const all = await events();
     expect(all.filter((event) => event.eventType === "marketplace.report.submitted")).toHaveLength(2);
