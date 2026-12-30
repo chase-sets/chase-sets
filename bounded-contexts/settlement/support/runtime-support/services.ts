@@ -67,7 +67,7 @@ export type SettlementHostPorts = Readonly<{
   closedAccounts?: ClosedAccountsPort;
   /**
    * Identity's accounts of a person, so that no operator holds, releases or adjusts money of their own.
-   * Unbound, no hold is placed or released and no Wallet Adjustment is requested or approved.
+   * Unbound, no hold is placed or released and no Wallet Adjustment is requested or decided.
    */
   operatorAccounts?: OperatorAccountsPort;
 }>;

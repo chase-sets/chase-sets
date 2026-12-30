@@ -203,6 +203,23 @@ describe("a person who belongs to the wallet's account", () => {
     expect(await available()).toBe("20.00");
   });
 
+  it("can't reject another person's request", async () => {
+    const { adjustments, allEvents, request } = createRuntimes();
+    const adjustmentId = await request({ direction: "debit", reasonCode: "fee-correction" });
+    const reject = (rejectedBy: string) =>
+      adjustments.reject({ adjustmentId, rejectedBy: rejectedBy as never }, context);
+
+    await expect(reject("usr_owner")).rejects.toMatchObject({
+      code: "approver_account_blocked",
+      message: "You can't reject a Wallet Adjustment on your own account.",
+    });
+    expect(allEvents).toHaveLength(1);
+    expect((await reject("usr_approver")).status).toBe("rejected");
+    // A rejection that is already recorded still answers, whoever asks again.
+    expect((await reject("usr_owner")).rejected_by).toBe("usr_approver");
+    expect(allEvents).toHaveLength(2);
+  });
+
   it("can't be the second of two approvers", async () => {
     const { request, approve, available } = createRuntimes();
     const adjustmentId = await request({ amount: "500.00" });
@@ -224,7 +241,7 @@ describe("a person who belongs to the wallet's account", () => {
         return answers.current.listAccountIdsForUser(userId);
       },
     };
-    const { eventStore, wallets, allEvents, request, approve, reverse } = createRuntimes(
+    const { eventStore, wallets, adjustments, allEvents, request, approve, reverse } = createRuntimes(
       undefined,
       undefined,
       accounts,
@@ -235,6 +252,9 @@ describe("a person who belongs to the wallet's account", () => {
     answers.current = port;
     await expect(approve(adjustmentId, "usr_approver")).rejects.toMatchObject(unavailable);
     await expect(request({ idempotencyKey: "corr-other" })).rejects.toMatchObject(unavailable);
+    await expect(
+      adjustments.reject({ adjustmentId, rejectedBy: "usr_approver" as never }, context),
+    ).rejects.toMatchObject(unavailable);
     expect(allEvents).toHaveLength(1);
     // A request and an approval that were already recorded still answer.
     expect(await request()).toBe(adjustmentId);

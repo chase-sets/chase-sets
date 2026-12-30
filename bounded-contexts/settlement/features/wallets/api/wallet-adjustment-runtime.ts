@@ -269,7 +269,7 @@ type WalletAdjustmentRuntimeDeps = Readonly<{
   wallets: WalletServices;
   policies: Pick<PolicyRuntime, "resolvePolicy">;
   commitRequest: WalletAdjustmentRequestCommit;
-  /** Identity's accounts of a person, so that no one adjusts a wallet of their own. Unbound, nothing is requested or approved. */
+  /** Identity's accounts of a person, so that no one adjusts a wallet of their own. Unbound, nothing is requested or decided. */
   operatorAccounts?: OperatorAccountsPort;
   operationsRecorder?: Pick<SettlementOperationsRecorder, "record">;
 }>;
@@ -690,6 +690,17 @@ export function createWalletAdjustmentRuntime(deps: WalletAdjustmentRuntimeDeps)
     // halts a bad request rather than moving money) and must stay available
     // exactly when the kill switch is most likely to be engaged.
     const current = await loadState(input.adjustmentId);
+    // The requester is left to the lifecycle, which has its own answer for them.
+    if (
+      current.status === "requested" &&
+      input.rejectedBy !== current.requestedBy &&
+      (await isOwnAccount(input.rejectedBy, current.targetAccountId as AccountId))
+    ) {
+      throw new WalletAdjustmentRefusal(
+        "approver_account_blocked",
+        "You can't reject a Wallet Adjustment on your own account.",
+      );
+    }
     const state = await runCommand(
       input.adjustmentId,
       {

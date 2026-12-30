@@ -602,7 +602,7 @@ describe("wallet adjustment routes: money-operations kill switch", () => {
       throw new WalletAdjustmentUnavailableError("operator_accounts_unavailable", "Try again in a few minutes.");
     });
     const app = createApp(
-      createServices({ request: unavailable, approve: unavailable, reverse: unavailable }),
+      createServices({ request: unavailable, approve: unavailable, reject: unavailable, reverse: unavailable }),
       OPERATOR_PERMISSIONS,
     );
     const request = {
@@ -614,6 +614,7 @@ describe("wallet adjustment routes: money-operations kill switch", () => {
     for (const [path, body] of [
       ["/wallet-adjustments", request],
       ["/wallet-adjustments/wad_1/approve", {}],
+      ["/wallet-adjustments/wad_1/reject", {}],
       ["/wallet-adjustments/wad_1/reverse", {}],
     ] as const) {
       const response = await post(app, path, body);
