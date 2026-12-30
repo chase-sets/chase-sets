@@ -9,8 +9,10 @@ on the answer.
 2. `read` answers none for an item that does not exist, is another account's, or whose place is not that account's.
 3. A history that does not hold together is an error, never a guess: a gap, an event of another tenant, a hold nobody
    can account for, or holds that keep more than there is.
-4. Holds are read in pages of 250 streams.
-5. `HOLDS`, `HISTORIES` and `stored` are public, because Inventory's own routes read the same histories inside their
+4. `version` is the version of the item's history its quantity is read at, so a copy that keeps both knows which later
+   events it still needs. Its holds and its place are read after it.
+5. Holds are read in pages of 250 streams.
+6. `HOLDS`, `HISTORIES` and `stored` are public, because Inventory's own routes read the same histories inside their
    transactions.
 
 It needs a connection to Inventory's database with `SELECT` on `event_store_events` and `event_store_streams`.

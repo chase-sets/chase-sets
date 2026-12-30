@@ -507,6 +507,20 @@ export async function shownItems(bench: Bench) {
     await counted(bench, late.itemId, -2);
     const left = { ...late.shown, totalQuantity: 3, availableQuantity: 3 };
     await makes(bench, by("one there is less of"), post(bench, seen(left, { quantityCap: 3 })), here);
+    // One that Marketplace has heard more of than Inventory's own record says.
+    const ahead = await recorded(bench);
+    items.push(ahead.itemId);
+    for (const side of sides)
+      await insert(bench.databases.on(side, context), "marketplace_supply_items", {
+        item_id: ahead.itemId,
+        account_id: accounts.seller,
+        catalog_catalog_item_id: ahead.shown.catalogItemId,
+        product_id: ahead.shown.productId,
+        storage_location_id: ahead.shown.storageLocationId,
+        total_quantity: 4,
+        last_stream_version: 9,
+      });
+    await makes(bench, by("one more is known of"), post(bench, seen(ahead.shown, { quantityCap: 4 })), here);
     await supplied(bench, by("what is listed"), items);
 
     // What becomes of an item later does not change what is told of its listing.

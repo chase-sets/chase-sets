@@ -452,6 +452,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
     sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
     pair, is 400 `listing_inventory_snapshot_invalid`.
+    What a page shows, once Inventory records the same, is kept as Marketplace's own row of the item, with the
+    version of the item's history it was read at. A row that is as new already stays as it is.
 32. An item Marketplace knows whose place has no address is 500. One that a page shows, and whose place has none in
     Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
     together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a

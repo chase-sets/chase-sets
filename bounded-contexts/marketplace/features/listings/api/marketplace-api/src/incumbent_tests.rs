@@ -2388,7 +2388,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function commitCapacityBoundListingCommand(",
             "\n  }\n",
-            0xcf2c_e968_d7dc_5a56,
+            0x7450_ab8a_c296_21db,
         ),
         (
             RUNTIME,
@@ -2689,7 +2689,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "  async function upsertBatchInventorySnapshot(",
             "\n  }\n",
-            0x5d5a_98b6_4e18_1a6c,
+            0xf185_f423_8047_2004,
         ),
         (
             RUNTIME,
@@ -2707,7 +2707,7 @@ fn the_typescript_is_the_one_this_follows() {
             RUNTIME,
             "    createListingFromInventorySnapshot: async (",
             "\n    },\n",
-            0x3354_ae5a_a328_fedf,
+            0x1916_ff87_5da4_8d1a,
         ),
         (
             ATTEMPTS,
