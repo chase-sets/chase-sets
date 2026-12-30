@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksProductionNativeJobs,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -840,6 +841,7 @@ describe("render platform Helm values", () => {
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
+      { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -939,6 +941,7 @@ describe("render platform Helm values", () => {
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
       // As in staging, caught-up groups rest on the host's idle check.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       ...productionEbayEnv,
@@ -952,12 +955,17 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
-    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
-    // lets the host schedule its groups.
-    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_SCHEDULER"];
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
+    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
-    expect(doksStagingNativeJobs).toEqual([
+    expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
+      { name: "MALLOC_ARENA_MAX", value: "2" },
+    ]);
+    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything
+    // itself; one queues review reminders for the notification dispatcher.
+    expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
       "marketplace.review-window-sweep",
@@ -968,8 +976,8 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
-      "job:pricing.repricing-dry-run-jobs.lane-1",
     ]);
+    expect(doksStagingNativeJobs).toEqual([...doksProductionNativeJobs, "job:pricing.repricing-dry-run-jobs.lane-1"]);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -1873,6 +1881,11 @@ spec:
       "platform-api": { cpu: "250m", memory: "512Mi" },
       "platform-worker": { cpu: "200m", memory: "512Mi" },
     };
+    // A bulk promotion brought the worker close to 1 GiB. Its limit must still leave its node some memory.
+    const expectedLimits = {
+      "platform-api": { cpu: "1", memory: "1Gi" },
+      "platform-worker": { cpu: "1", memory: "1536Mi" },
+    };
 
     expect(production.components, "production overlay must carry per-component resources").toBeDefined();
     // Exactly the two long-lived platform app components. platform-bootstrap is a
@@ -1909,13 +1922,12 @@ spec:
       // so a traffic burst can still take a whole vCPU instead of being capped
       // at the reservation, and a single burst cannot OOM-kill a web pod that
       // normally sits far below 1 GiB.
-      expect(resources.limits, name).toEqual({ cpu: "1", memory: "1Gi" });
+      expect(resources.limits, name).toEqual(expectedLimits[name]);
       expect(millicores(requests.cpu), name).toBeGreaterThanOrEqual(100);
       expect(millicores(requests.cpu), name).toBeLessThanOrEqual(250);
       expect(mebibytes(requests.memory), name).toBeGreaterThanOrEqual(256);
       expect(mebibytes(requests.memory), name).toBeLessThanOrEqual(512);
       expect(millicores(resources.limits.cpu), name).toBeLessThanOrEqual(1000);
-      expect(mebibytes(resources.limits.memory), name).toBeLessThanOrEqual(1024);
       expect(millicores(requests.cpu), name).toBeLessThan(millicores(resources.limits.cpu));
       expect(mebibytes(requests.memory), name).toBeLessThan(mebibytes(resources.limits.memory));
     }
@@ -1952,8 +1964,8 @@ spec:
           `        cpu: "${requests.cpu}"`,
           `        memory: "${requests.memory}"`,
           "      limits:",
-          '        cpu: "1"',
-          '        memory: "1Gi"',
+          `        cpu: "${expectedLimits[name].cpu}"`,
+          `        memory: "${expectedLimits[name].memory}"`,
           "",
         ].join("\n"),
       );

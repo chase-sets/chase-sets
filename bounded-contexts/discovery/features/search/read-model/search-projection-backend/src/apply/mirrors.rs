@@ -14,11 +14,13 @@ fn js_number<E>(value: f64) -> Result<Value, Error<E>> {
     serde_json::from_str(ryu_js::Buffer::new().format(value)).map_err(|_| Error::InvalidNumber)
 }
 
-fn status(s: &Status) -> &'static str {
-    match s {
-        Status::Active => "active",
-        Status::Deprecated => "deprecated",
-        Status::Archived => "archived",
+impl Status {
+    pub(super) fn as_str(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Deprecated => "deprecated",
+            Self::Archived => "archived",
+        }
     }
 }
 
@@ -95,7 +97,7 @@ fn item_write(id: &str, at: &str, w: &ItemWrite) -> (&'static str, Vec<Value>) {
         ItemWrite::ClearField(field) => (sql::CLEAR_FIELD, binds![field, at, id]),
         ItemWrite::AppendUniqueCategory(c) => (sql::ASSIGN, binds![stringify(&json!(c)), at, id]),
         ItemWrite::RemoveCategory(c) => (sql::REMOVE, binds![stringify(&json!(c)), at, id]),
-        ItemWrite::Status(s) => (sql::ITEM_STATUS, binds![status(s), at, id]),
+        ItemWrite::Status(s) => (sql::ITEM_STATUS, binds![s.as_str(), at, id]),
         ItemWrite::Tags(tags) => (sql::TAGS, binds![stringify(&json!(tags)), at, id]),
         ItemWrite::ImageUrls(urls) => (sql::IMAGES, binds![stringify(&json!(urls)), at, id]),
         ItemWrite::ProductAssetSets(sets) => (sql::ASSETS, binds![stringify(&json!(sets)), at, id]),
@@ -194,7 +196,7 @@ impl<T: Transaction> Pass<'_, T> {
                 v.push(json!(at));
                 (sql, v)
             }
-            Write::ReferenceStatus(s) => (sql::REFERENCE_STATUS, binds![status(s), at, id]),
+            Write::ReferenceStatus(s) => (sql::REFERENCE_STATUS, binds![s.as_str(), at, id]),
             Write::UpsertDimension { name, value_kind } => {
                 (sql::DIMENSION, binds![id, name, value_kind, at])
             }
@@ -254,7 +256,7 @@ impl<T: Transaction> Pass<'_, T> {
                 position,
             } => (
                 sql::CATEGORY_STATUS,
-                binds![id, status(s), position.to_string(), at],
+                binds![id, s.as_str(), position.to_string(), at],
             ),
         };
         let result = self.query(sql, &values)?;

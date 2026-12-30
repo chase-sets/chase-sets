@@ -1,6 +1,7 @@
-import { correctTcgdexCard } from "./tcgdex/card-corrections";
+import { correctTcgdexCard, tcgdexCardPicture } from "./tcgdex/card-corrections";
 import { tcgdexCardReferencesByVariant, tcgdexCardVariants } from "./tcgdex/card-variants";
 import { sendCatalogProviderRequest, ProviderSendStoppedError } from "./provider-send-admission";
+import { BoundedHttpObjectError } from "./bounded-http-object";
 import { fetchKnownPicture } from "./picture-hosts";
 import { CatalogProviderOptionQueryUnavailableError } from "./provider-option-query-cache";
 import type { JsonObject, JsonValue } from "@chase-sets/primitives/json";
@@ -349,7 +350,8 @@ async function toObservations(input: {
   const releaseYear = releaseYearFromDate(input.set.releaseDate);
   const sourcePayload = toJsonValue(sanitizeTcgdexCardPayload(input.card));
   const card = correctTcgdexCard(input.card, input.set.id);
-  const sourceImageUrls = input.card.image ? [`${input.card.image}/${connector.highQualityAssetVariant}`] : [];
+  const imageBaseUrl = tcgdexCardPicture(input.card, input.set.id, input.languageCode);
+  const sourceImageUrls = imageBaseUrl ? [`${imageBaseUrl}/${connector.highQualityAssetVariant}`] : [];
   const variants = normalizeVariants(card.variants);
   const cardVariants = tcgdexCardVariants(input.profile, card);
   const externalCatalogItemReferencesByVariant = tcgdexCardReferencesByVariant({
@@ -379,8 +381,8 @@ async function toObservations(input: {
       seriesName: input.set.serie?.name ?? null,
       releaseDate: input.set.releaseDate ?? null,
       releaseYear,
-      imageBaseUrl: input.card.image ?? null,
-      imageDisclaimer: input.card.image && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName) : null,
+      imageBaseUrl,
+      imageDisclaimer: imageBaseUrl && !variant.isPrimaryImage ? buildImageDisclaimer(variant.displayName) : null,
       variants,
       externalCatalogItemReferences,
       mergeIdentity: {
@@ -451,17 +453,7 @@ export async function normalizeTcgdexImageAsset(input: {
 }): Promise<NonNullable<SourceObservationPokemonCardNormalized["productAssetSet"]>> {
   const connector = requireTcgdexConnector(input.profile);
   const assetUrl = `${input.imageBaseUrl}/${connector.highQualityAssetVariant}`;
-  const response = await fetchKnownPicture({
-    provider: "tcgdex",
-    providerKey: "tcgdex",
-    url: assetUrl,
-    fetcher: input.fetcher,
-  });
-  if (!response.ok) {
-    throw new Error(`TCGdex asset request failed with ${response.status} for ${assetUrl}.`);
-  }
-
-  const body = new Uint8Array(await response.arrayBuffer());
+  const { response, body } = await fetchTcgdexPicture(assetUrl, input.fetcher);
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "image/webp";
 
   if (contentType !== "image/webp") {
@@ -479,6 +471,36 @@ export async function normalizeTcgdexImageAsset(input: {
     assetStorage: input.assetStorage,
     imageProcessor: input.imageProcessor,
   });
+}
+
+const PICTURE_TIMEOUT_MS = 15_000;
+
+/** The cause of a failure says whether TCGdex has no picture there or could not answer just now. */
+async function fetchTcgdexPicture(url: string, fetcher: typeof globalThis.fetch) {
+  // One limit for the whole picture, its redirects and its body included.
+  const signal = AbortSignal.timeout(PICTURE_TIMEOUT_MS);
+  try {
+    const response = await fetchKnownPicture({
+      provider: "tcgdex",
+      providerKey: "tcgdex",
+      url,
+      fetcher: (address, init) => fetcher(address, { ...init, signal }),
+    });
+    if (response.ok) return { response, body: new Uint8Array(await response.arrayBuffer()) };
+    const { status } = response;
+    await response.body?.cancel();
+    const passes = status >= 500 || status === 408 || status === 429;
+    throw new Error(`TCGdex asset request failed with ${status} for ${url}.`, {
+      cause:
+        status === 404 || passes
+          ? new BoundedHttpObjectError(passes ? "transport-failed" : "not-found", status)
+          : undefined,
+    });
+  } catch (error) {
+    // Fetch reports a refused or dropped connection as a TypeError, and the limit as the signal's own error.
+    if (!(error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"))) throw error;
+    throw new Error(error.message, { cause: new BoundedHttpObjectError("transport-failed") });
+  }
 }
 
 function sanitizeTcgdexCardPayload(card: TcgdexCard): JsonRecord {

@@ -169,6 +169,11 @@ function normalizeReportReason(
 
 function normalizeDetails(value: string | null | undefined): string | null {
   const normalized = normalizeOptionalText(value);
-  assert(!normalized || normalized.length <= 1000, "Report details must be 1000 characters or fewer.");
+  assert(reportDetailsFit(normalized), "Report details must be 1000 characters or fewer.");
   return normalized;
+}
+
+/** Counted as the form's own limit counts them, so an emoji takes two. */
+export function reportDetailsFit(details: string | null | undefined): boolean {
+  return (details?.trim().length ?? 0) <= 1000;
 }

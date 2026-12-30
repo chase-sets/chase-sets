@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
@@ -14,6 +15,7 @@ import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-se
 import {
   addReviewWindowDays,
   assert,
+  normalizeId,
   normalizeRating,
   normalizeRequiredText,
   normalizeReviewRole,
@@ -213,8 +215,31 @@ function inferAuthorRoleFromEligibility(role: string): ReviewRole {
   return role === "seller" ? "seller" : "buyer";
 }
 
+const ORDER_ID_INVALID = "That order ID isn't valid. Open the order and try again.";
+const SUBJECT_ID_INVALID = "That account ID isn't valid. Open the order and try again.";
+const REVIEW_ID_INVALID = "That review ID isn't valid. Open the review and try again.";
+
+const ulidAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * Two submissions for one order and direction take the same id, so the event store keeps only the first.
+ * A withdrawn Review leaves its id used, and the next one takes the id of the next generation.
+ */
+function directionReviewId(
+  orderId: string,
+  authorAccountId: string,
+  subjectAccountId: string,
+  generation: number,
+): ReviewId {
+  const digest = createHash("sha256")
+    .update(JSON.stringify(["review.submit", orderId, authorAccountId, subjectAccountId, generation]))
+    .digest();
+  const body = Array.from(digest.subarray(0, 26), (byte, index) => ulidAlphabet[index === 0 ? byte & 7 : byte & 31]);
+  return `rev_${body.join("")}` as ReviewId;
+}
+
 async function requireOwnedReview(db: PgQueryable, reviewId: string, authorAccountId: string) {
-  const review = await getAccountReview(db, reviewId, authorAccountId);
+  const review = await getAccountReview(db, normalizeId(reviewId, REVIEW_ID_INVALID), authorAccountId);
   if (!review || review.author_account_id !== authorAccountId) {
     throw new ReputationDomainError("Review not found.");
   }
@@ -295,6 +320,20 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
     }
   }
 
+  /** The id the next Review of this order and direction takes, or null while one is active. */
+  async function nextReviewId(orderId: string, authorAccountId: string, subjectAccountId: string) {
+    for (let generation = 0; ; generation += 1) {
+      const reviewId = directionReviewId(orderId, authorAccountId, subjectAccountId, generation);
+      const { state } = await reviewRuntime.repository.load(`marketplace.review-${reviewId}`);
+      if (state.reviewId === null) return reviewId;
+      if (state.status !== "withdrawn") return null;
+    }
+  }
+
+  function activeReviewExistsError(): ReputationDomainError {
+    return new ReputationDomainError("An active review already exists for this order and direction.");
+  }
+
   function heldError(): ReputationDomainError {
     return new ReputationDomainError("Review is paused while support reviews the order.", "review_held");
   }
@@ -363,11 +402,14 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
       await syncReviewEligibilityForOrder(deps.db, orderId, params.deliveredAt, { outbox: notificationOutbox });
     },
     async submitReview(params, context) {
-      const orderId = normalizeRequiredText(params.orderId, "Order is required.") as OrderId;
+      const orderId = normalizeId(
+        normalizeRequiredText(params.orderId, "Order is required."),
+        ORDER_ID_INVALID,
+      ) as OrderId;
       const authorAccountId = normalizeRequiredText(params.authorAccountId, "Author account is required.") as AccountId;
-      const subjectAccountId = normalizeRequiredText(
-        params.subjectAccountId,
-        "Review subject is required.",
+      const subjectAccountId = normalizeId(
+        normalizeRequiredText(params.subjectAccountId, "Review subject is required."),
+        SUBJECT_ID_INVALID,
       ) as AccountId;
 
       assert(authorAccountId !== subjectAccountId, "Accounts cannot review themselves.");
@@ -379,9 +421,10 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
           mutationKind: "review.submit",
           accountId: authorAccountId,
           target: { kind: "order", id: orderId },
-          request: params,
+          request: { ...params, orderId, subjectAccountId },
         },
         reviewAttemptResultSchema,
+        params,
       );
       const first = await attempt.read();
       if (first) return first;
@@ -424,10 +467,16 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
       if (existingReview) {
         const committed = await attempt.read();
         if (committed) return committed;
-        throw new ReputationDomainError("An active review already exists for this order and direction.");
+        throw activeReviewExistsError();
       }
 
-      const reviewId = createId("rev") as ReviewId;
+      // The page above can be behind, or hold a Review from before ids were derived; the stream decides.
+      const reviewId = await nextReviewId(orderId, authorAccountId, subjectAccountId);
+      if (!reviewId) {
+        const committed = await attempt.read();
+        if (committed) return committed;
+        throw activeReviewExistsError();
+      }
       const scoringState = await loadReviewScoring(orderId);
       const scoring = reviewScoringForAuthorRole(scoringState, authorRole);
       const events = decideReview(initialReviewState, {
@@ -451,41 +500,61 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
         })),
         scoringOperationalSignal: scoringState.operationalSignal,
       });
-      const result = await attempt.commit(
-        [
-          {
-            streamId: `marketplace.review-${reviewId}`,
-            expectedVersion: "no_stream",
-            events: events.map(createPassthroughDomainEventCodec<ReviewEvent>().encode),
-            context,
-          },
-        ],
-        { reviewId, version: events.length },
-        { id: reviewId, version: events.length },
-        context,
-      );
+      const result = await attempt
+        .commit(
+          [
+            {
+              streamId: `marketplace.review-${reviewId}`,
+              expectedVersion: "no_stream",
+              events: events.map(createPassthroughDomainEventCodec<ReviewEvent>().encode),
+              context,
+            },
+          ],
+          { reviewId, version: events.length },
+          { id: reviewId, version: events.length },
+          context,
+        )
+        .catch(async (error: unknown) => {
+          // Another attempt's Review for this order and direction was stored first.
+          if (
+            (error as { code?: string }).code === "concurrency_conflict" &&
+            (await nextReviewId(orderId, authorAccountId, subjectAccountId)) === null
+          )
+            throw activeReviewExistsError();
+          throw error;
+        });
 
       // Double-blind reveal (m108): if the counterpart review for this
       // order already submitted and is still pending, reveal both now rather
       // than waiting on the expiry sweep. A genuinely concurrent double
       // submission (neither side's read-model row visible to the other yet)
-      // is self-healed by the sweep's pair pass.
-      const counterpart = await findPendingCounterpartReview(deps.db, {
-        orderId,
-        counterpartAuthorAccountId: subjectAccountId,
-        counterpartSubjectAccountId: authorAccountId,
-      });
-      if (counterpart && !(await isAnyDirectionHeld(orderId))) {
-        const revealedAt = new Date().toISOString();
-        await commandHandler({
-          streamId: `marketplace.review-${result.reviewId}`,
-          command: { type: "RevealReview", revealedAt, reason: "counterpart-submitted" },
-          context,
+      // is self-healed by the sweep's pair pass. A reveal that fails here does not
+      // undo the stored review, so the author is still told it was submitted: the
+      // sweep reveals a pair that is still hidden, and one side left hidden alone
+      // when its window ends.
+      try {
+        const counterpart = await findPendingCounterpartReview(deps.db, {
+          orderId,
+          counterpartAuthorAccountId: subjectAccountId,
+          counterpartSubjectAccountId: authorAccountId,
         });
-        await commandHandler({
-          streamId: `marketplace.review-${counterpart.review_id}`,
-          command: { type: "RevealReview", revealedAt, reason: "counterpart-submitted" },
-          context,
+        if (counterpart && !(await isAnyDirectionHeld(orderId))) {
+          const revealedAt = new Date().toISOString();
+          await commandHandler({
+            streamId: `marketplace.review-${result.reviewId}`,
+            command: { type: "RevealReview", revealedAt, reason: "counterpart-submitted" },
+            context,
+          });
+          await commandHandler({
+            streamId: `marketplace.review-${counterpart.review_id}`,
+            command: { type: "RevealReview", revealedAt, reason: "counterpart-submitted" },
+            context,
+          });
+        }
+      } catch (error) {
+        console.warn("[marketplace] a stored review was not revealed with its counterpart; a later sweep reveals it", {
+          reviewId: result.reviewId,
+          error,
         });
       }
 
@@ -565,6 +634,7 @@ export function createReviewRuntime(deps: ReviewRuntimeDeps): ReviewServices {
       return { reviewId: params.reviewId, version: result.version };
     },
     async submitReviewReply(params, context) {
+      normalizeId(params.reviewId, REVIEW_ID_INVALID);
       assert(context.audit.forAccountId === params.subjectAccountId, "Review actor account mismatch.");
       const attempt = createMarketplaceAttempt(
         deps.eventStore,
