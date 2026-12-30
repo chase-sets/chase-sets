@@ -1024,7 +1024,7 @@ it.skipIf(!config)(
         /** Lets the claims and the lease of a worker that is gone, or that hears nothing for long, run out. */
         const runOut = async () => {
           await change(
-            "claimed_until=$1 WHERE status='sending'",
+            "claimed_until=$1 WHERE status='sending' AND idempotency_key LIKE 'm-%'",
             [new Date(Date.now() - 1000).toISOString()],
             "ordering",
             [native],
@@ -1155,10 +1155,10 @@ const RECEIPTS = [
   "i-slow=ran 4 4 4 | 4 | pending 0 free 1, sent 1 free 4",
   "i-refused-late-native=lease lost | processed 1 | 2 | sent 2 free 1",
   "i-refused-late-incumbent=1 | ran 1 1 1 | 2 | sent 2 free 1",
-  "m-killed-native-native=sending 1 dispatch-worker 2, sent 1 free 1 | ran 2 2 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
-  "m-killed-native-incumbent=sending 1 dispatch-worker 2, sent 1 free 1 | processed 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
-  "m-killed-incumbent-native=sending 1 dispatch-worker 2, sent 1 free 1 | ran 2 2 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
-  "m-killed-incumbent-incumbent=sending 1 dispatch-worker 2, sent 1 free 1 | processed 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-native-native=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | ran 2 2 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-native-incumbent=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | processed 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-incumbent-native=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | ran 2 2 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
+  "m-killed-incumbent-incumbent=sending 1 dispatch-worker:ordering:notifications 2, sent 1 free 1 | processed 2 | 1 1 2 | sent 1 free 1, sent 2 free 2",
   "m-late-native-native=lease lost | ran 1 1 1 | 2 | sent 2 free 1",
   "m-late-native-incumbent=lease lost | processed 1 | 2 | sent 2 free 1",
   "m-late-incumbent-native=processed 1 | ran 1 1 1 | 2 | sent 2 free 1",
