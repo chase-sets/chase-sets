@@ -295,7 +295,7 @@ export async function requestsOf(tools: Tools) {
   await both("p-cards");
   // The marketplace's cards are asked for again each time.
   await settled();
-  await batch("cards", lob);
+  await batch("again", lob);
   await both("p-cards-again");
 
   // What is refused: a record that is not in use or is another's, and a unit that is stopped.

@@ -71,7 +71,8 @@ static SQL: LazyLock<Statements> = LazyLock::new(|| {
             iso("ended_at"),
             millis(PREPARATION_ALLOCATIONS_SQL, "$3"),
         ),
-        period: millis(COUNT_LEDGER_PERIOD_CREDITS_SQL, "$2"),
+        period: millis(COUNT_LEDGER_PERIOD_CREDITS_SQL, "$2")
+            .replace("$4::timestamptz", "$4::text::timestamptz"),
     }
 });
 

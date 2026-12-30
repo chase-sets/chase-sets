@@ -7,7 +7,7 @@
     "src/batch.rs": "a6de31d5571bb56279326ec0051f67fdbdd4eb020ce8f839093ec05788ede03c",
     "src/lib.rs": "1864338b3c8a0a10a4ba17269ab1ad95497506c06babbc1d9083d487b5759d82",
     "src/postgres.rs": "e266cfc9b88a74cb9f764b515f4056ee02e1ce1f4bbcb843c0294f2cf44dcd7e",
-    "src/postgres/paid.rs": "f51642b982bdb235e885d4ed569cf7cd35b84eaac95652c6b6d3564ba5738f97",
+    "src/postgres/paid.rs": "b46a94fc08ff5a843f202aa09bb01e0bca31640fd629e14d9fad62c5bf8a3619",
     "src/postgres/requests.rs": "56a62e580d3ba9dd3039ba99f2ef881c15830beef0ff5314093fe24cf65457a6",
     "src/postgres/start.rs": "1ecc3aa3144d057df8f34bebfe69010a9b7fad57f301411f3c1f9dbd2bd51105",
     "src/spend.rs": "01a61dcfbc39bfb02101ae3897118ec49cc1f927ff0462e8b6b69c6172610f33",

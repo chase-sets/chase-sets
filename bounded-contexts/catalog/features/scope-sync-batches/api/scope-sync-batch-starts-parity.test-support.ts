@@ -144,6 +144,14 @@ async function startsHeardBy(listener: Listener, world: World) {
     return (text: string) => text.replace(/job_[0-9A-HJKMNP-TV-Z]{26}/gu, (id) => `job#${ids.indexOf(id) + 1}`);
   };
   const compared = [JOBS, JOB_EVENTS, STATE, BATCHES, UNITS, REQUESTS, ...LINKS];
+  /** The incumbent keeps here what it hears of the credits, for which native does not ask. */
+  const heardOnly = [HISTORY, USAGE];
+  const ledger = () =>
+    all(
+      native,
+      heardOnly.map((table) => `SELECT to_jsonb(kept)::text AS kept FROM ${table} kept`).join(" UNION ALL ") +
+        " ORDER BY 1",
+    );
   /** Everything a start may write, with every time told as what it follows. */
   const kept = async (db: PgQueryable) => {
     const told = (member: string, column: string) =>
@@ -186,7 +194,7 @@ async function startsHeardBy(listener: Listener, world: World) {
         LINKS.map((links) => `SELECT '${links}' AS links,sync_run_id,child_job_id FROM ${links}`).join(" UNION ALL ") +
           " ORDER BY 1,2",
       ),
-      elsewhere: await elsewhere(db, compared),
+      elsewhere: await elsewhere(db, [...compared, ...heardOnly]),
     };
     // Nobody asks here what is left of the credits: each runtime says so in its own way.
     for (const row of rows.jobs) row.job = String(row.job).replaceAll(UNASKED, '"$1": "not asked"');
@@ -215,8 +223,10 @@ async function startsHeardBy(listener: Listener, world: World) {
   const turned = async (label: string, variables: Readonly<Record<string, string>> = {}, lane = 0) => {
     await copy();
     await heard();
+    const before = await ledger();
     const ran = await start({ variables }).receipt();
     const woken = await heard();
+    expect(await ledger(), label + ": ledger").toEqual(before);
     const isSet = Object.keys(variables).length > 0;
     const catalog = isSet ? under(variables, () => servicesOf(inc)) : services;
     const turn = { claimOwnerId: WORKER, claimTtlMs: TTL };
