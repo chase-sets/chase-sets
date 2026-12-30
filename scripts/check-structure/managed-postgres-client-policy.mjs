@@ -273,7 +273,7 @@ const projectionRunner = {
     "../../platform-runtime/native/src/durable_job_snapshot.rs":
       "fa131eb3ecc24bb07826091419375a0d1700618030c3a9bc56d7ece117b672e8",
     "../../platform-runtime/native/src/durable_job_work_units.rs":
-      "217ea16b80ba8985ca90e3c6c9cb45e84f89b4da7e5946737d88d6371ebc4770",
+      "70a2976fd22716a1e050a41c89aa9b1aced407b675c29ed116431c8f1be7c139",
   },
   consumers: {
     "src/postgres/recovery.rs": "97f04b817007e1e1be8ac209b78e07ff6e5be12caaaa61c265eb63c9101dfb61",
