@@ -9,6 +9,6 @@
     "src/postgres/payout.rs": "925142fc8e89a1da4c80260f67dbd768fa567b9f1c4887cdd058d8b23b272f81",
     "src/postgres/requested.rs": "9601f2e9d75fbd31db9ba4dd735b07b375358e5487a7ad4e783deaa1bf55b466",
     "src/postgres/sql.rs": "48772cc47d9c0b3fba2a89bb65a9b941122a224880b1b2273ad6cc12985e7aa0",
-    "src/tests.rs": "2429acc61c47b1c2d6af10f3acc08dd8553b02f86df9e4880bd4f8d8418ff518"
+    "src/tests.rs": "8f249b3da7d6510c49ba16276453c60998bfd2a1fddd0f079223aae1ceb04a5a"
   }
 }

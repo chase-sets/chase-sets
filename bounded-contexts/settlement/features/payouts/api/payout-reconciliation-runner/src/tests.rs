@@ -862,12 +862,16 @@ fn what_moves_money_is_decided_where_the_incumbent_decides_it() {
         // `contradiction`, and what a failure comes to then.
         (
             &reconciliation,
-            "    const recordsDiffer =
-      transferAccount && payoutAccount && transferAccount !== payoutAccount
-        ? DIFFERENT_PROVIDER_ACCOUNTS
-        : recordedRequestDiffers(operations, payout)
-          ? RECORDED_REQUEST_DIFFERS
-          : null;
+            "  if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
+    return DIFFERENT_PROVIDER_ACCOUNTS;
+  }
+  return recordedRequestDiffers(operations, payout) ? RECORDED_REQUEST_DIFFERS : null;
+}
+",
+        ),
+        (
+            &reconciliation,
+            "    const recordsDiffer = payoutRecordsDiffer(operations, payout);
     if (recordsDiffer) {
       await requireReview(recordsDiffer);
     }
