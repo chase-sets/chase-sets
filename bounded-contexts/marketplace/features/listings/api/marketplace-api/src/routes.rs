@@ -1,10 +1,10 @@
 //! The routes themselves: who may call each, and the read behind it. `api.ts` and `route.ts`.
 
 use crate::{
-    CONTROL, IDENTITY, NAME, PRICING, TERMS, account, authoring, batches,
+    CONTROL, IDENTITY, INVENTORY, NAME, PRICING, TERMS, account, authoring, batches,
     changes::{Maker, limited},
-    drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_stock, listings,
-    metrics, offer_changes,
+    drafts, evidence, evidence_policy, fees, gate, listing_changes, listing_create, listing_stock,
+    listings, metrics, offer_changes,
     offer_lifecycle::{self, Admission},
     offer_payment, offer_policies, offers, payment_changes, policy_changes, previews, public,
     reports, reviews,
@@ -12,8 +12,8 @@ use crate::{
     supply, targets, unlisted, unlisted_changes,
 };
 use chase_sets_api_mounts::{
-    Access, Acting, Answer, Answering, Answers, Call, Context, Failed, Hosted, Limit, Limiter,
-    Limits, Mount, Projection, Refusals, Rule, Setting, Subscription, Waits,
+    Access, Acting, Answer, Answering, Answers, Asked, Call, Context, Failed, Hosted, Limit,
+    Limiter, Limits, Mount, Projection, Refusals, Relayed, Rule, Setting, Subscription, Waits,
 };
 use chase_sets_event_store::Pool;
 use chase_sets_marketplace_public_gallery::{
@@ -347,6 +347,7 @@ pub static CONTEXT: Context = Context {
             read(LISTING, PAGES),
             read(COVERAGE, Waits::All),
             read(FEES, Waits::All),
+            seller_change(Method::POST, LISTINGS),
             seller_change(Method::POST, PRICE),
             seller_change(Method::POST, QUANTITY),
             seller_change(Method::POST, PUBLISH),
@@ -407,7 +408,12 @@ pub static CONTEXT: Context = Context {
             draft(DRAFTS),
             draft(ROLLBACK),
         ],
-        relayed: &[],
+        // A listing that comes with its photos.
+        relayed: &[Relayed {
+            method: Method::POST,
+            path: LISTINGS,
+            asked: Some(Asked::Multipart),
+        }],
         // In the order the TypeScript API runs them, which is how it names those that are behind.
         projections: projections! {
             "marketplace-managed-offer-projection": "marketplace" "v1";
@@ -442,7 +448,7 @@ pub static CONTEXT: Context = Context {
             "marketplace.offer-payment-authorization-reconcile": "marketplace" "v1";
         },
     },
-    reads: &[TERMS, IDENTITY, PRICING, CONTROL],
+    reads: &[TERMS, IDENTITY, PRICING, INVENTORY, CONTROL],
     settings: &[
         setting(PHOTO_BASE),
         setting(PHOTO_STORAGE),
@@ -471,6 +477,8 @@ struct Routes {
     db: Pool,
     /// What products are worth.
     market: Pool,
+    /// What sellers have in stock.
+    stock: Pool,
     terms: previews::Terms,
     photos: Option<Base>,
     /// What an account writes in reviews.
@@ -524,6 +532,7 @@ impl Routes {
             },
             db: hosted.database(NAME),
             market: hosted.database(PRICING),
+            stock: hosted.database(INVENTORY),
             terms: previews::Terms {
                 db: hosted.database(TERMS),
                 accounts: hosted.database(IDENTITY),
@@ -575,6 +584,15 @@ impl Routes {
             return listing_stock::change(db, terms, &maker, step, id, headers, call.body).await;
         }
         match rule.path {
+            LISTINGS if rule.method != Method::GET => {
+                let caller = call.signed_in()?;
+                let maker = Maker::new(caller, call.trace.clone(), call.commits.clone());
+                let of = listing_create::Sources {
+                    terms: &self.terms,
+                    stock: &self.stock,
+                };
+                return listing_create::create(db, of, &maker, &call.headers, call.body).await;
+            }
             SUBMITTED | BULK | OFFER_PRICE | PAUSE | RESUME | WITHDRAW_OFFER | DECLINE
             | COMMAND | PAYMENT_COMMAND
                 if rule.method != Method::GET =>
@@ -868,7 +886,8 @@ mod tests {
         let settings = settings.iter();
         Hosted::new(
             HashMap::from(
-                [NAME, TERMS, IDENTITY, PRICING, CONTROL].map(|name| (name, pool.clone())),
+                [NAME, TERMS, IDENTITY, PRICING, INVENTORY, CONTROL]
+                    .map(|name| (name, pool.clone())),
             ),
             settings
                 .map(|(name, value)| (*name, (*value).to_owned()))
@@ -934,14 +953,14 @@ mod tests {
                 }
                 SUBMITTED if rule.method == Method::GET => assert!(told.is_err()),
                 // Nobody has said anything yet.
-                GATE | GATE_ONE | CAPACITY | UNLISTED if rule.method == Method::GET => {
+                GATE | GATE_ONE | CAPACITY | UNLISTED | LISTINGS if rule.method == Method::GET => {
                     assert!(told.is_err())
                 }
                 GATE | GATE_ONE | SUBMIT | REPLY | REPORT | DRAFTS | CAPACITY | LEAVE | RETURN
                 | WINDOW | UNLISTED | UNLISTED_PRICES | UNLISTED_CONFIRM | DRAFT | CLAIM
                 | READINESS | PREVIEW | STANDARD | SUBMITTED | OFFER_PRICE | DECLINE | BULK
                 | COMMAND | PAYMENT_COMMAND | PRICE | PURCHASE_LIMITS | CERTIFICATION
-                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH => {
+                | PAUSE_LISTING | WITHDRAW_LISTING | QUANTITY | PUBLISH | LISTINGS => {
                     let told = told.unwrap();
                     assert_eq!(told.status, StatusCode::BAD_REQUEST, "{}", rule.path);
                 }

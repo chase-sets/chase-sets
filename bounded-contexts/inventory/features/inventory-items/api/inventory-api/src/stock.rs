@@ -6,7 +6,8 @@ use crate::{
     mutations::{Stop, Work, text},
     turnaround::compared,
 };
-use chase_sets_event_store::{DbError, Row, Type, column};
+use chase_sets_event_store::{DbError, Type, column};
+use chase_sets_inventory_current_item::{HISTORIES, HOLDS, PAGE, stored};
 use chase_sets_inventory_order_reservation_runner::stock::{self, Stored};
 pub use chase_sets_inventory_order_reservation_runner::stock::{Held, Item};
 use chase_sets_owner_writes::predicate;
@@ -15,26 +16,6 @@ use std::collections::HashMap;
 
 pub const NOT_FOUND: &str = "Inventory item not found.";
 pub const UNREADABLE: &str = "Inventory stock history is unavailable; reconciliation is required.";
-
-/// The streams `loadInventoryStockHolds` reads, all of them in one statement. One nobody can say the
-/// item of counts as well, and is then refused.
-const HOLDS: &str = "SELECT DISTINCT stream_id FROM event_store_events \
-    WHERE tenant_id = $1 AND stream_context_name = 'inventory' AND stream_category = 'inventory.hold' \
-        AND (payload ->> 'itemId' = $3 OR \
-            NOT EXISTS (SELECT 1 FROM event_store_events AS placement \
-                WHERE placement.stream_id = event_store_events.stream_id \
-                    AND placement.event_type = 'inventory.hold.placed') OR \
-            (payload ->> 'accountId' = $2 AND event_type = 'inventory.hold.placed' AND NOT (payload ? 'itemId'))) \
-    ORDER BY stream_id";
-/// Whole histories, each with the version its stream has at the same moment.
-const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, \
-        event.payload, event.tenant_id, event.for_account_id, \
-        floor(extract(epoch FROM event.recorded_at) * 1000)::bigint \
-    FROM event_store_events AS event \
-    LEFT JOIN event_store_streams AS stream ON stream.stream_id = event.stream_id \
-    WHERE event.stream_id = ANY($1::text[]) ORDER BY event.stream_id, event.stream_version";
-/// How many histories are read at a time.
-const PAGE: usize = 250;
 
 pub fn stream(item: &str) -> String {
     format!("inventory.item-{item}")
@@ -118,21 +99,6 @@ async fn histories(work: &mut Work<'_>, streams: &[String]) -> Result<Vec<Stored
     } else {
         Err(Stop::refused(UNREADABLE))
     }
-}
-
-fn stored(row: &Row, ours: &str) -> Result<Stored, DbError> {
-    let tenant: String = column(row, 5)?;
-    Ok(Stored {
-        stream: column(row, 0)?,
-        version: column(row, 1)?,
-        head: column(row, 2)?,
-        kind: column(row, 3)?,
-        payload: column(row, 4)?,
-        ours: tenant == ours,
-        tenant,
-        account: column(row, 6)?,
-        recorded: column(row, 7)?,
-    })
 }
 
 /// `enroll`: a price or an offer rests on what there is of an item, so whoever changes it closes it

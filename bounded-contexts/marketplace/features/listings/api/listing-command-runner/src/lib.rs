@@ -20,7 +20,9 @@ mod stock;
 mod tests;
 
 pub use attempt::Key;
-pub use chase_sets_marketplace_inventory_draft_consumer_runner::draft::{certificate, fits};
+pub use chase_sets_marketplace_inventory_draft_consumer_runner::draft::{
+    Described, certificate, fits,
+};
 pub use stock::{Outcome, Stock, follows};
 
 /// `listing.update-price`: what a listing is to cost. The amount has two decimals.

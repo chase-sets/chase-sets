@@ -76,6 +76,10 @@ pub enum Refused {
     Rejected,
     Misnamed(Misnamed),
     Address,
+    /// What a page shows of the item is not what there is of it.
+    Snapshot,
+    /// Nothing says how large the item is.
+    Unmeasured,
     Missing,
     /// The item is not in stock at all.
     NoItem,
@@ -88,7 +92,7 @@ pub enum Refused {
 impl Refused {
     fn told(self) -> Answer {
         let status = match self {
-            Self::SoldOut | Self::Uncertified => StatusCode::CONFLICT,
+            Self::SoldOut | Self::Uncertified | Self::Unmeasured => StatusCode::CONFLICT,
             _ => StatusCode::BAD_REQUEST,
         };
         let (code, words) = match self {
@@ -107,6 +111,11 @@ impl Refused {
             Self::Rejected => ("listing_command_rejected", REJECTED),
             Self::Misnamed(misnamed) => return misnamed.told(),
             Self::Address => return previews::misnamed(),
+            Self::Snapshot => (
+                "listing_inventory_snapshot_invalid",
+                "Check the inventory details and try again.",
+            ),
+            Self::Unmeasured => ("listing_shipping_measure_missing", UNMEASURED),
             Self::Missing => return listing::not_found(),
             Self::NoItem => return previews::missing(),
             Self::Full => ("listing_quantity_exceeds_stock", FULL),
@@ -120,6 +129,8 @@ impl Refused {
     }
 }
 
+const UNMEASURED: &str = "We don't have a shipping size for this product yet, so it can't be listed. \
+    Contact support so we can add it.";
 const FULL: &str = "You don't have enough stock for this. Active listings of the same item can't offer more \
     than you have in total. Lower the quantity or add stock, then try again.";
 const SOLD_OUT: &str = "Every unit you offered here has sold. Set how many are for sale now to put this \
@@ -563,13 +574,15 @@ fn numbered(typed: &str, formats: &[Digits]) -> Result<String, Refused> {
 
 /// What each refusal is called in `listingErrorContract`, and how it is told.
 #[cfg(test)]
-pub fn told() -> [(&'static str, Answer); 10] {
+pub fn told() -> [(&'static str, Answer); 12] {
     [
         ("unknown-field", Refused::Field),
         ("price-currency-invalid", Refused::Currency),
         ("certification-number-invalid", Refused::Certificate),
         ("command-rejected", Refused::Rejected),
         ("id-invalid", Refused::Address),
+        ("inventory-snapshot-invalid", Refused::Snapshot),
+        ("shipping-measure-missing", Refused::Unmeasured),
         ("listing-not-found", Refused::Missing),
         ("inventory-item-not-found", Refused::NoItem),
         ("quantity-exceeds-stock", Refused::Full),

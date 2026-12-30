@@ -185,6 +185,18 @@ pub async fn preview(
     Ok(Some(told))
 }
 
+/// What the policy in force asks of an item of the seller's stock that is listed at a price at `at`.
+pub async fn of_stock(
+    db: &Pool,
+    account: &str,
+    item: &Row,
+    price: &str,
+    at: &str,
+) -> Result<Snapshot, Failed> {
+    let offered = Offered::from_stock(item, account, price)?;
+    Ok(whether(db, &offered, &History::default(), at).await?.0)
+}
+
 /// What the number of a graded card's certificate must be, by every rule about a listing of it. The
 /// listing says of which card, and at what price.
 pub async fn certificates(db: &Pool, listing: &Listing) -> Result<Vec<Digits>, Failed> {

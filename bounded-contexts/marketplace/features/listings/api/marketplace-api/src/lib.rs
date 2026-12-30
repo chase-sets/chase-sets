@@ -25,6 +25,9 @@ mod gate;
 mod incumbent_tests;
 mod listing;
 mod listing_changes;
+mod listing_create;
+mod listing_snapshot;
+mod listing_state;
 mod listing_stock;
 mod listings;
 mod metrics;
@@ -64,6 +67,8 @@ const TERMS: &str = "commercial-terms";
 const IDENTITY: &str = "identity";
 /// Who says what a product is worth now.
 const PRICING: &str = "pricing";
+/// Who says what a seller has in stock now.
+const INVENTORY: &str = "inventory";
 /// Where the platform keeps which workers there are, and what each reads.
 const CONTROL: &str = "control";
 

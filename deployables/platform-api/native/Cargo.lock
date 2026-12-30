@@ -631,6 +631,7 @@ version = "0.1.0"
 dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-event-store",
+ "chase-sets-inventory-current-item",
  "chase-sets-inventory-order-reservation-runner",
  "chase-sets-owner-writes",
  "chase-sets-product-selection",
@@ -643,6 +644,15 @@ dependencies = [
  "sha2 0.11.3",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "chase-sets-inventory-current-item"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-event-store",
+ "chase-sets-inventory-order-reservation-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -682,6 +692,7 @@ dependencies = [
  "chase-sets-api-mounts",
  "chase-sets-commercial-terms-listing-terms",
  "chase-sets-event-store",
+ "chase-sets-inventory-current-item",
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-command-runner",
  "chase-sets-marketplace-listing-runner",

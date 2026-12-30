@@ -63,7 +63,7 @@ impl From<Decision> for Outcome {
             create::UNMEASURED => Self::Refused("shipping-measure-missing"),
             engine::SOLD_OUT => Self::Refused("quantity-sold"),
             engine::UNCERTIFIED => Self::Refused("certification-number-required"),
-            create::CONTROL => Self::Refused("certification-number-invalid"),
+            create::CONTROL | create::UNNUMBERED => Self::Refused("certification-number-invalid"),
             other if other.contains(create::DIGITS) => {
                 Self::Refused("certification-number-invalid")
             }

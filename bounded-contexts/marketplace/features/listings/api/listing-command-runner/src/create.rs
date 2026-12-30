@@ -20,11 +20,29 @@ pub(crate) const NO_ITEM: &str = "Inventory item not found.";
 pub(crate) const UNMEASURED: &str = "Listings require a resolved shipping measure before creation.";
 
 pub(crate) const CAP: &str = "Listing quantity cap must be a positive whole number.";
+pub(crate) const UNNUMBERED: &str = "Graded cards require a certification number.";
+pub(crate) const ABROAD: &str = "Channel-only reference currency must be an ISO-4217 currency.";
 pub(crate) const CONTROL: &str = "Certification numbers cannot contain control characters.";
 /// What follows the grading company when its rule asks for other digits.
 pub(crate) const DIGITS: &str = " certification numbers must use ";
 pub(crate) const POPULATION: &str =
     "Population metadata must use whole numbers greater than or equal to zero.";
+
+/// What a measure says in numbers, and in words.
+const SIZES: [&str; 4] = [
+    "unitLengthInches",
+    "unitWidthInches",
+    "unitHeightInches",
+    "unitWeightOunces",
+];
+const SAID: [&str; 6] = [
+    "catalogItemId",
+    "productId",
+    "measureVersion",
+    "stackBehavior",
+    "source",
+    "confidence",
+];
 
 /// What Marketplace has of an item, its Catalog description aside.
 #[derive(Clone, Debug)]
@@ -94,6 +112,71 @@ pub fn created(
     lock: &Value,
     evidence: &Snapshot,
 ) -> Result<Value, Decision> {
+    let mut payload = told(
+        asked,
+        account,
+        supply,
+        described,
+        &evidence.certificates,
+        true,
+    )?;
+    payload["feeLocks"] = json!([lock]);
+    payload["evidenceRequirements"] = evidence.stored.clone();
+    for (name, value) in price::projected(lock) {
+        payload[name] = value;
+    }
+    Ok(payload)
+}
+
+/// The same for a listing that only another marketplace shows. The seller's terms with this one and
+/// what its policy asks are no part of it, and a graded card needs its number.
+pub fn referred(
+    asked: &Creation,
+    account: &str,
+    supply: &Supply,
+    described: &Described,
+    formats: &[Digits],
+) -> Result<Value, Decision> {
+    if asked.cap >= 1 {
+        let currency = price::currency(&asked.currency);
+        let currency = currency.ok_or_else(|| Decision::refused(price::CURRENCY))?;
+        if !is_supported(&currency) {
+            return Err(Decision::refused(ABROAD));
+        }
+    }
+    let mut payload = told(asked, account, supply, described, formats, false)?;
+    if !is_measure(&described.measure) {
+        return Err(Decision::Unknown);
+    }
+    for name in [
+        "marketplaceSalesFeeUnitAmount",
+        "sellerNetUnitAmount",
+        "termsScheduleId",
+        "termsAgreementId",
+        "termsResolvedAt",
+        "feeQuoteFingerprint",
+        "evidenceRequirements",
+    ] {
+        payload[name] = Value::Null;
+    }
+    payload["shippingAllowancePercentageBps"] = 0.into();
+    payload["feeLocks"] = json!([]);
+    payload["schemaVersion"] = 2.into();
+    payload["publicationScope"] = "channel-only".into();
+    payload["nativeVisibility"] = "disabled".into();
+    payload["nativeFeeState"] = "not-enrolled".into();
+    Ok(payload)
+}
+
+/// What both say of the item and its price.
+fn told(
+    asked: &Creation,
+    account: &str,
+    supply: &Supply,
+    described: &Described,
+    formats: &[Digits],
+    is_native: bool,
+) -> Result<Value, Decision> {
     if asked.cap < 1 {
         return Err(Decision::refused(CAP));
     }
@@ -103,7 +186,7 @@ pub fn created(
     let options = options.map(|(dimension, option)| {
         json!({ "dimensionId": trimmed(dimension), "optionId": trimmed(option) })
     });
-    let graded = graded(&supply.card, &evidence.certificates)?;
+    let graded = graded(&supply.card, formats, is_native)?;
     let address = address::normalize(&supply.address).ok_or(Decision::Unknown)?;
     let amount = Cents::parse(&asked.amount).map_err(|_| Decision::Unknown)?;
     if amount == Cents::ZERO {
@@ -111,7 +194,7 @@ pub fn created(
     }
     let currency = price::currency(&asked.currency);
     let currency = currency.ok_or_else(|| Decision::refused(price::CURRENCY))?;
-    let mut payload = json!({
+    Ok(json!({
         "listingId": asked.listing,
         "accountId": account,
         "inventoryItemId": trimmed(&asked.item),
@@ -129,16 +212,45 @@ pub fn created(
         "shipFromAddress": address,
         "priceAmount": amount.to_string(),
         "priceCurrencyCode": currency,
-        "feeLocks": [lock],
         "quantityCap": asked.cap,
         "purchaseLimits": limits(),
-        "evidenceRequirements": evidence.stored,
         "evidence": [],
-    });
-    for (name, value) in price::projected(lock) {
-        payload[name] = value;
-    }
-    Ok(payload)
+    }))
+}
+
+/// Whether a channel's listing can keep an item's measure: `assertClosedListingCreationDetails`.
+fn is_measure(measure: &Value) -> bool {
+    let Some(members) = measure.as_object() else {
+        return measure.is_null();
+    };
+    let is_said = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|text| !js::trim(text).is_empty())
+    };
+    let is_choice = |choice: &Value| {
+        let has = |name| choice.get(name).is_some_and(is_said);
+        choice.as_object().is_some_and(|choice| choice.len() == 2)
+            && has("dimensionId")
+            && has("optionId")
+    };
+    let list = |name: &str| members.get(name).and_then(Value::as_array);
+    let over_nothing = |value: &Value| value.as_f64().is_some_and(|size| size > 0.0);
+    members.len() == SIZES.len() + SAID.len() + 2
+        && list("selectedOptions").is_some_and(|choices| choices.iter().all(is_choice))
+        && list("physicalFlags").is_some_and(|flags| flags.iter().all(Value::is_string))
+        && SIZES
+            .iter()
+            .all(|name| members.get(*name).is_some_and(over_nothing))
+        && SAID
+            .iter()
+            .all(|name| members.get(*name).is_some_and(is_said))
+}
+
+/// `Intl.supportedValuesOf("currency")` of the Node release that runs the API.
+pub fn is_supported(currency: &str) -> bool {
+    let known: Option<Vec<&str>> = serde_json::from_str(include_str!("currencies.json")).ok();
+    known.is_some_and(|known| known.contains(&currency))
 }
 
 /// `normalizePurchaseLimits` of none.
@@ -150,10 +262,10 @@ pub(crate) fn limits() -> Value {
     })
 }
 
-/// `normalizeGradedCardDetails` of a native listing: the item's card, whose
-/// certification number is in every one of the `formats`. A card without one
-/// makes a draft without one, which cannot be published until its seller sets it.
-fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
+/// `normalizeGradedCardDetails`: the item's card, whose certification number is in
+/// every one of the `formats`. A card without one makes a native draft without one,
+/// which cannot be published until its seller sets it.
+fn graded(stored: &Value, formats: &[Digits], is_native: bool) -> Result<Value, Decision> {
     if !kept(stored) {
         return Ok(Value::Null);
     }
@@ -164,6 +276,8 @@ fn graded(stored: &Value, formats: &[Digits]) -> Result<Value, Decision> {
     let number = draft::certificate(stored).map_err(refused)?;
     if !number.is_empty() {
         fits(&number, stored, formats)?;
+    } else if !is_native {
+        return Err(Decision::refused(UNNUMBERED));
     }
     let mut card = draft::graded(stored).map_err(refused)?;
     if !number.is_empty() {

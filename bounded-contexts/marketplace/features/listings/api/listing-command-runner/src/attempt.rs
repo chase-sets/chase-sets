@@ -74,7 +74,8 @@ const UPDATE_PRICE: Mutation = Mutation {
     target: "listing",
     terminal: &[UPDATED],
 };
-const CREATE: Mutation = Mutation {
+/// A listing of an item, which is its target.
+pub static CREATE: Mutation = Mutation {
     kind: "listing.create",
     target: "inventory-item",
     terminal: &[CREATED],
@@ -241,8 +242,9 @@ impl Attempt {
         Self::of(mutation, account, key, account, request)
     }
 
-    /// Of a command for one listing. `request` is what `marketplaceListingCanonicalRequest`
-    /// makes of it. `None` for a listing no attempt can name.
+    /// Of a command for one listing, or for the item one is to be of. `request` is what
+    /// `marketplaceListingCanonicalRequest` makes of it. `None` for a target no attempt
+    /// can name.
     pub fn listing(
         mutation: &'static Mutation,
         account: &str,
@@ -379,7 +381,7 @@ pub fn derived_id(prefix: &str, parts: &Value) -> String {
 
 /// `canonicalMarketplaceMoneyAmount`: a decimal without the spaces around it and without
 /// the zeros that say nothing. Any other text stays as it is.
-fn shortest(amount: &str) -> &str {
+pub fn shortest(amount: &str) -> &str {
     let given = js::trim(amount);
     let (whole, part) = given.split_once('.').unwrap_or((given, "0"));
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());

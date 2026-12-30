@@ -198,8 +198,7 @@ impl Change<'_> {
             Some(cap) => cap,
             None => {
                 let shelf = Shelf::load(self.db, item, self.id).await?;
-                let all = left - shelf.on_sale.iter().sum::<i64>();
-                all.max(offered).max(1) as f64
+                shelf.beside(left).max(offered).max(1) as f64
             }
         };
         let units = cap - offered as f64;
@@ -235,12 +234,7 @@ impl Change<'_> {
 
     /// What is kept of the terms a unit is sold at now, which its seller has to have been shown.
     async fn quoted(&self, price: &str, shown: Option<&str>) -> Result<Value, Stop> {
-        if !previews::is_price(price) {
-            return Err(Refused::Rejected.into());
-        }
-        let (Terms { db, accounts }, at) = (self.terms, now());
-        let resolved = terms::resolve(db, Some(accounts), self.maker.account(), price, &at).await;
-        let quote = previews::quote(&resolved.map_err(previews::unquoted)?, &at);
+        let quote = quoted(self.terms, self.maker.account(), price).await?;
         if quote["fee_quote_fingerprint"].as_str() == shown {
             return Ok(lock(&quote).ok_or(Refused::Rejected)?);
         }
@@ -407,6 +401,22 @@ impl Change<'_> {
     }
 }
 
+/// `quoteListingTerms`
+pub async fn quoted(of: &Terms, account: &str, price: &str) -> Result<Value, Stop> {
+    if !previews::is_price(price) {
+        return Err(Refused::Rejected.into());
+    }
+    let at = now();
+    let resolved = terms::resolve(&of.db, Some(&of.accounts), account, price, &at).await;
+    Ok(previews::quote(&resolved.map_err(previews::unquoted)?, &at))
+}
+
+/// Whether a listing can offer that many units. The seller's page keeps no more.
+pub fn cap(asked: f64) -> Result<i64, Refused> {
+    let is_one = asked.fract() == 0.0 && (1.0..=f64::from(i32::MAX)).contains(&asked);
+    is_one.then_some(asked as i64).ok_or(Refused::Rejected)
+}
+
 impl Asked {
     fn read(step: Step, id: &str, body: &Value) -> Result<Self, Stop> {
         if !is_id(id) {
@@ -501,14 +511,12 @@ fn sellable(listing: &Listing) -> Result<(), Refused> {
 fn offered(
     facts: &[Fact],
     listing: &Listing,
-    cap: f64,
+    asked: f64,
     all: bool,
     limits: Option<Limits>,
     added: Option<&(f64, Value)>,
 ) -> Result<Vec<Event>, Stop> {
-    // The seller's page keeps no more than that.
-    let is_one = cap.fract() == 0.0 && (1.0..=f64::from(i32::MAX)).contains(&cap);
-    let cap = is_one.then_some(cap as i64).ok_or(Refused::Rejected)?;
+    let cap = cap(asked)?;
     let own = in_force(facts);
     let limits = limits.unwrap_or_else(|| {
         [
@@ -600,7 +608,7 @@ fn resized(
 
 /// `feeLockFromMarketplaceTermsQuote`, normalized, without how many units have it. None for terms no unit
 /// can have.
-fn lock(quote: &Value) -> Option<Value> {
+pub fn lock(quote: &Value) -> Option<Value> {
     let cents = |name: &str| quote[name].as_str().and_then(money::cents);
     let cap = match &quote["marketplace_sales_fee_cap_amount"] {
         Value::Null => None,
@@ -649,7 +657,7 @@ fn published(listing: &Listing, at: &str) -> Event {
 }
 
 /// An event that is found by nobody's name for the change.
-fn anonymous((kind, payload): Event) -> Identified {
+pub fn anonymous((kind, payload): Event) -> Identified {
     Identified {
         id: create_id("evt"),
         event: NewEvent {
@@ -679,10 +687,10 @@ fn after(facts: &[Fact], events: &[Event]) -> Vec<Fact> {
 
 /// What an item's stream and its other listings say when one of its listings changes.
 #[derive(Debug, PartialEq)]
-struct Shelf {
+pub struct Shelf {
     item: String,
-    stream: String,
-    version: i64,
+    pub stream: String,
+    pub version: i64,
     /// The listings the stream does not name yet, in order, with the one that changes.
     unnamed: Vec<String>,
     /// How many units each of the others offers that is on sale.
@@ -690,7 +698,7 @@ struct Shelf {
 }
 
 impl Shelf {
-    async fn load(db: &Pool, item: &str, id: &str) -> Result<Self, Failed> {
+    pub async fn load(db: &Pool, item: &str, id: &str) -> Result<Self, Failed> {
         let stream = stock::capacity_stream(item).map_err(unread)?;
         let facts = streams::whole(db, &stream, None).await?.facts;
         let named = stock::registry(&facts, item).map_err(unread)?;
@@ -726,6 +734,17 @@ impl Shelf {
         })
     }
 
+    /// How many of the `left` units no other listing offers.
+    pub fn beside(&self, left: i64) -> i64 {
+        left - self.on_sale.iter().sum::<i64>()
+    }
+
+    /// What the item's stream is told of the listings it does not name.
+    pub fn named(&self) -> Option<Event> {
+        let data = json!({ "inventoryItemId": self.item, "listingIds": self.unnamed });
+        (!self.unnamed.is_empty()).then_some((REGISTERED, data))
+    }
+
     /// The units of every listing on sale, once one of `cap` is among them.
     fn with(&self, cap: i64) -> Vec<i64> {
         let mut caps = self.on_sale.clone();
@@ -749,11 +768,7 @@ impl Shelf {
 
     /// What the item's stream is told: the listings it does not name, and how many units this one offers.
     fn told(&self, id: &str, cap: i64) -> Vec<Event> {
-        let mut told = Vec::new();
-        if !self.unnamed.is_empty() {
-            let data = json!({ "inventoryItemId": self.item, "listingIds": self.unnamed });
-            told.push((REGISTERED, data));
-        }
+        let mut told: Vec<_> = self.named().into_iter().collect();
         let data = json!({ "inventoryItemId": self.item, "listingId": id, "quantityCap": cap });
         told.push((COMMITTED, data));
         told
