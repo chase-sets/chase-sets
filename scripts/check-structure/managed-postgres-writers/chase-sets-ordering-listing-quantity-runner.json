@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/ordering/features/orders/integrations/supply/listing-quantity-runner",
+  "holds": "Binds Ordering's listing quantity reaction to the shared runner, which appends nothing.",
+  "manifest": "31ac76c7b5dc77d80811e2fc3ea0776fcd32a2caff4cfe80e4439dd29eb47a2e",
+  "consumers": {
+    "examples/ordering_listing_quantity_runner_parity.rs": "bbfcfad7d4f290e4f1c1da3639e071ea7ecf01a52f74fb06ba2e2c22c1b74785",
+    "src/lib.rs": "caddd1a7817779e5a92bfff71e779c5ae0311125482203d52139e5b7b52c0c94",
+    "src/postgres.rs": "5c1ad77ac376ef4d9cda61ce1c863a986170d9d89911b15bda4f72dc05840ff1",
+    "src/tests.rs": "d73fe6126fc350dd09b295a1f4f0431ec6b4edb31dbdbfb73516f779b7de3561"
+  }
+}

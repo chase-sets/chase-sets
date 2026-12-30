@@ -2214,6 +2214,7 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
             "repricing-signal",
             "observe-retry",
             "listing-stock",
+            "quantity-claims",
             "desired-state"
         ]
     );

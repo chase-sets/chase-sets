@@ -1269,6 +1269,14 @@ export const NATIVE_SHARED_GROUPS = Object.freeze({
     furtherContextNames: Object.freeze(["commercial-terms"] as const),
     reaction: true,
   }),
+  // A reaction that appends nothing: it keeps the units each listing offers, and gives back an order's claim on
+  // them once Marketplace has counted the order or the order is cancelled.
+  "quantity-claims": Object.freeze({
+    targetContextName: "ordering",
+    projectionName: "ordering-listing-quantity-reaction",
+    sourceContextNames: Object.freeze(["marketplace", "ordering"] as const),
+    reaction: true,
+  }),
   // A reaction: a changed fact composes a listing for its channels again, and queues what they should show.
   "desired-state": Object.freeze({
     targetContextName: "channels",

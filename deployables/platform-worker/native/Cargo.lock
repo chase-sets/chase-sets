@@ -2598,6 +2598,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-ordering-listing-quantity-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-ordering-order-page-runner",
+ "chase-sets-projection-runner",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-ordering-marketplace-supply-runner"
 version = "0.1.0"
 dependencies = [
@@ -3083,6 +3094,7 @@ dependencies = [
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-card-variant-runner",
  "chase-sets-ordering-inventory-supply-runner",
+ "chase-sets-ordering-listing-quantity-runner",
  "chase-sets-ordering-marketplace-supply-runner",
  "chase-sets-ordering-money-timeline-runner",
  "chase-sets-ordering-offer-acceptance-runner",

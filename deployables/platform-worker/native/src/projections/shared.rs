@@ -1004,6 +1004,10 @@ multi_groups! {
         sources: [inventory, marketplace],
         reaction: Stock,
         members: [(STOCK, ORDER, &[]), (LISTINGS, ORDER, &[])];
+    "quantity-claims" => chase_sets_ordering_listing_quantity_runner,
+        sources: [marketplace, ordering],
+        reaction: Listings,
+        members: [(MARKETPLACE, MARKETPLACE_ORDER, &[]), (ORDERING, ORDERING_ORDER, &[])];
     "desired-state" => chase_sets_channels_desired_state_runner,
         sources: [marketplace, catalog, inventory, channels],
         named: Sources,

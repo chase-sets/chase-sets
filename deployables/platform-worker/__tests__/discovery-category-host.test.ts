@@ -1395,6 +1395,7 @@ describe("Discovery category host configuration", () => {
       "repricing-signal",
       "observe-retry",
       "listing-stock",
+      "quantity-claims",
       "desired-state",
       "cancel-refund",
       "support-refund",

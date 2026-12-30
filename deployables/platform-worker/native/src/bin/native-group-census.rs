@@ -609,7 +609,8 @@ mod tests {
         for name in names.chain(MULTI_GROUPS.iter().map(|g| g.name)) {
             let appends = Selected::find(name).expect(name).appends();
             // These reactions write rows and append no event.
-            let rows_only = ["evidence-erasure", "repricing-signal"].contains(&name);
+            let rows_only =
+                ["evidence-erasure", "repricing-signal", "quantity-claims"].contains(&name);
             assert_eq!(
                 appends && history(name).is_empty(),
                 rows_only,
