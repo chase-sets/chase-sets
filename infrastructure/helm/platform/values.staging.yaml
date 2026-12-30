@@ -183,6 +183,7 @@ components:
     envOverrides:
       PROJECTION_INLINE_APPLY_ENABLED: "true"
       CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: "{\"version\":1,\"environment\":\"staging\",\"deploymentInstance\":\"[\\\"support-deployment-instance/v1\\\",\\\"chase-sets-platform\\\",\\\"chase-sets-platform\\\"]\",\"authorityId\":\"support-photo-access\",\"revision\":1,\"adminUserIds\":[\"usr_platform_admin\"]}"
     resources:
       requests:
         cpu: "250m"
@@ -601,6 +602,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON"
@@ -967,6 +970,8 @@ components:
       - name: "EBAY_OAUTH_RUNAME"
         secret: true
         secretKey: "EBAY_SANDBOX_RUNAME"
+      - name: "EBAY_LISTING_PHOTOS_ENABLED"
+        value: "true"
       - name: "SETTLEMENT_PREPAID_BALANCE_ENABLED"
         value: "true"
       - name: "MALLOC_ARENA_MAX"

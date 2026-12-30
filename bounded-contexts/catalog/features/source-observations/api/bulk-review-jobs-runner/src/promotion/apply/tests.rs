@@ -486,7 +486,14 @@ fn an_applied_pokemon_card_gets_the_picture_its_record_names_later() {
     assert_eq!(told.status, "skipped-not-eligible");
     assert_eq!(told.value.get("diagnosticCode"), None);
     assert_eq!(item(&world).1.told["imageUrls"], given["imageUrls"]);
-    world.streams.get_mut(&stream).unwrap().pop();
+    // So does one whose operator took it away.
+    let none = json!({ "imageUrls": [] });
+    world.add(&stream, item::IMAGES_SET, none.clone());
+    let told = run_as(&mut world, "job_2", &Ok(Some(picture("a"))));
+    assert_eq!(told.status, "skipped-not-eligible");
+    assert_eq!(told.value.get("diagnosticCode"), None);
+    assert_eq!(item(&world).1.told["imageUrls"], none["imageUrls"]);
+    world.streams.get_mut(&stream).unwrap().truncate(before);
 
     let told = run_as(&mut world, "job_3", &Ok(Some(picture("a"))));
     assert_eq!(

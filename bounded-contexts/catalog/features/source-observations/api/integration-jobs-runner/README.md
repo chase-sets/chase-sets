@@ -131,8 +131,9 @@ their open candidates have.
    identities, the set fails and no candidate is written. So it does where more than 125 candidates
    would have to change in one transaction.
 
-An observation belongs to the set that a mapping matches it by. A series or product line that matches
-too decides only when no set does. The outcome says how many products got no candidate, and why.
+An observation belongs to the set that a mapping names it by, its id or its name. A series or product
+line of the mapping has to match too where both have one, but places nothing by itself. The outcome
+says how many products got no candidate, and why.
 
 A review that comes in between, or a database error that passes, has all of it decided again, three
 times at most and not after 45 seconds. Then the job is given back and the attempt counts. The next
