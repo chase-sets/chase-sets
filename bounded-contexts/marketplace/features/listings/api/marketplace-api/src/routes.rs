@@ -253,11 +253,14 @@ const fn standing_read(path: &'static str) -> Rule {
 /// A change of the same, which the handler lets some make who may not manage offers yet.
 const fn standing_change(path: &'static str) -> Rule {
     Rule {
+        method: Method::POST,
+        path,
+        access: Access::SignedIn,
         refusals: Refusals {
             signed_out: None,
             forbidden: Some(FORBIDDEN),
         },
-        ..offer_change(Method::POST, path)
+        waits: Waits::None,
     }
 }
 

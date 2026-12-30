@@ -439,13 +439,9 @@ async fn outcomes(
     let part = |of: fn(&Standing) -> &str| offers.iter().map(of).collect::<Vec<_>>();
     let items = part(|standing| &standing.offer.catalog_item);
     let products = part(|standing| &standing.offer.product);
-    let found = rows::all(
-        market,
-        PRICES,
-        &[Bind::Texts(&items), Bind::Texts(&products)],
-    );
+    let binds = [Bind::Texts(&items), Bind::Texts(&products)];
     let mut prices = HashMap::new();
-    for row in found.await? {
+    for row in rows::all(market, PRICES, &binds).await? {
         let key = (
             text(&row, "catalog_item_id")?.to_owned(),
             text(&row, "product_id")?.to_owned(),
