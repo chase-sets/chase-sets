@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { holdings, ledgerSummary } from "./ledger";
+import { holdings, ledgerSummary, memberRevision } from "./ledger";
 import { normalizeInventoryImportSellerSku } from "./account-sku-mappings";
 
 export type CutoverBaseline = Readonly<{
@@ -129,8 +129,7 @@ export async function activateCutoverBaseline(
   const rows = (
     await db.query<{ kind: string; record_id: string; revision: number; digest: string; facts: unknown }>(
       `SELECT m.kind,m.record_id,m.revision,r.digest,r.facts
-         FROM inventory_switch_members m
-         JOIN inventory_switch_revisions r USING(account_id,source,kind,record_id,revision)
+         FROM inventory_switch_members m ${memberRevision}
         WHERE m.account_id=$1 AND m.run_id=$2
         ORDER BY m.kind,m.record_id,m.revision`,
       [input.accountId, input.runId],

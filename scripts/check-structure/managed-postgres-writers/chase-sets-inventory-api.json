@@ -20,7 +20,7 @@
     "src/comparison.rs": "3f25c9ffbfa514c6f56c1046e0197a120cdbb76b9412a8d95975906977d4c215",
     "src/files.rs": "fcdf6658904ce6c1a940ee990b9b13dffdd27a0ddfd1cd7791ee5cf12fba5ec4",
     "src/imports.rs": "ac45f286d2f341d8301575d564208bc5952d16c509a29128dd4debe29f1eefa5",
-    "src/incumbent_tests.rs": "95012b642b1bf9d39594edee865d3571c9abfa9eac0c8b5546ad2f902ccc51a2",
+    "src/incumbent_tests.rs": "a7174466b479c06a7d21c3f27c02c306aff684064d631a8dbe6a9087d810a030",
     "src/items.rs": "16f5d5a638e625638b52167bf577abcd7536028ca71e7d87d5f81bea7814c53f",
     "src/lib.rs": "cbd660858a6c15c491d2a6526b3aa56e3efd6d7e8d42522374b4de01c0603381",
     "src/location_changes.rs": "b1ee6028f50270aae0c83919f37884c05694319de4700b950c6ce248b8e51888",
@@ -35,7 +35,7 @@
     "src/routes.rs": "05899cb1d11e2f8941df3acbf7c4314ea8ddfb4fe93e0b7bdb790b7a2b74fd60",
     "src/selection.rs": "6a90447e460a98839a6d0f0798788859cf7de158533198c25c3972714edfa93d",
     "src/stock.rs": "855b6e1fa94e640e42c13979d2a73d002d6eb04eae9d9d4009c187dd8c6e7b4b",
-    "src/switching.rs": "97eb2a6d08a9c52116a7520c8bf612227dbac75848b190540052b4961c2aa376",
+    "src/switching.rs": "a9d2cf25d80797236a2bd32079d873dec3e2a553bff6f71265adc1f6998f6f65",
     "src/turnaround.rs": "d702b7c7264865c9a096a2a0230875281e287e95b02e25e25aa048a2dcf2d951"
   }
 }

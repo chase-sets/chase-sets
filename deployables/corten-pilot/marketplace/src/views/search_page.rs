@@ -289,7 +289,8 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     let category = &screen.category_label(t);
     let total = results.total.unwrap_or(results.items.len() as u64);
     let summary = (!failed).then(|| {
-        if results.items.len() as u64 != total {
+        // Closest matches follow the counted ones, so there can be more items than `total`.
+        if (results.items.len() as u64) < total {
             t.page_results_summary_showing(crate::text::search_msg::PageResultsSummaryShowing {
                 shown: results.items.len(),
                 count: total,
