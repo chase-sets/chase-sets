@@ -40,7 +40,10 @@ const signingKeys: UcpBusinessSigningKeySet = {
     privateJwk: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ format: "jwk" }),
   },
   previousPublicJwks: [
-    { ...generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey.export({ format: "jwk" }), kid: "merchant-before" },
+    {
+      ...generateKeyPairSync("ec", { namedCurve: "P-384" }).publicKey.export({ format: "jwk" }),
+      kid: "merchant-before",
+    },
   ],
 };
 export const publicSigningKeys = publicUcpBusinessSigningKeys(signingKeys);

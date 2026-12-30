@@ -42,7 +42,10 @@ export async function answered({ compare, fixture }: Bench) {
   const { native } = await compare.ask({ path: profile });
   const { keys } = native.json<{ keys: unknown }>();
   const is = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
-  compare.note("the keys of the profile", is(keys, publicSigningKeys) ? null : "are not the public ones, in their order");
+  compare.note(
+    "the keys of the profile",
+    is(keys, publicSigningKeys) ? null : "are not the public ones, in their order",
+  );
 }
 
 export async function behindProxies({ compare, restart }: Bench) {
