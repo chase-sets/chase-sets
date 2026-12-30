@@ -4,7 +4,7 @@ use crate::{
     OfferBatch, REPLAY, SOURCE_TYPE, Stop, Supply, Turn, UNITS_CLAIM_MINUTES, accept, batch_size,
     ended::{END_SQL, End, RECORDED_SQL, Recorded, ends},
     ended_key, explain,
-    order::{Group as Shared, Ids, Terms, Units, events, groups, units},
+    order::{Group as Shared, Ids, Terms, events, groups, units},
     plan::{Listing, Offer, Stock, Usage, price, trimmed},
     present,
     rates::{self, Rates},
@@ -181,16 +181,13 @@ const CARD_VARIANTS_SQL: &str = "SELECT catalog_item_id, card_variant
        )
        AND card_variant IS NOT NULL";
 
-/// The two statements of `moveOfferListingQuantitiesToOrders`: the units the
-/// source's offers claimed when they were accepted end here, as rows that show
-/// their batch has begun, and the orders claim them instead.
-pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims AS claim
+/// The two statements of `moveOfferListingQuantitiesToOrders`: the units these
+/// offers claimed when they were accepted end here, as rows that show their
+/// batch has begun, and the orders claim them instead.
+pub(crate) const END_UNITS_SQL: &str = "UPDATE ordering_listing_quantity_claims
        SET expires_at = now() - interval '1 minute'
-       FROM unnest($1::text[], $2::text[], $3::text[]) AS ordered(source_id, seller_account_id, listing_id)
-       WHERE claim.source_id = ordered.source_id
-         AND claim.seller_account_id = ordered.seller_account_id
-         AND claim.listing_id = ordered.listing_id
-         AND claim.expires_at > now()";
+       WHERE claim_id = ANY($1::text[])
+         AND expires_at > now()";
 pub(crate) const STORE_UNITS_SQL: &str = "INSERT INTO ordering_listing_quantity_claims
        (attempt_id, claim_id, listing_id, source_id, seller_account_id, units, expires_at)
      SELECT claim.attempt_id, claim.claim_id, claim.listing_id, claim.source_id, claim.seller_account_id, claim.units,
@@ -682,23 +679,19 @@ async fn usage(handler: &mut Handler<'_>, offer: &Offer, terms: &Terms) -> Resul
 }
 
 /// `moveOfferListingQuantitiesToOrders`: an accepted offer is a binding sale, so
-/// nothing is checked and no listing is locked.
+/// nothing is checked and no listing is locked. Only what the group's own offers
+/// claimed ends: the batch's other groups may be on the same listings.
 async fn take_units(
     handler: &mut Handler<'_>,
     group: &Shared,
     minted: &[Ids],
     source: &str,
 ) -> Result<(), Error> {
-    let units = units(group, minted).map_err(stopped)?;
-    let column = |of: fn(&Units) -> &String| {
-        let values = units.iter().map(|units| of(units).clone());
-        text_array(&values.collect::<Vec<_>>())
-    };
-    let sources = text_array(&vec![source.to_owned(); units.len()]);
-    let sellers = column(|units| &units.seller);
-    let listings = column(|units| &units.listing);
-    let end = statement(END_UNITS_SQL, &[&sources, &sellers, &listings]);
+    let lines = group.drafts.iter().flat_map(|draft| &draft.lines);
+    let offers: Vec<String> = lines.map(|line| line.offer.clone()).collect();
+    let end = statement(END_UNITS_SQL, &[&text_array(&offers)]);
     run(handler, &end).await?;
+    let units = units(group, minted).map_err(stopped)?;
     let rows: Value = units
         .iter()
         .map(|units| {
