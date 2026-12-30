@@ -2369,7 +2369,7 @@ fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
         reading,
         [
             ("listing-stock", &["commercial-terms"][..]),
-            ("order-webhook", &["ordering", "identity"][..]),
+            ("order-webhook", &["ordering", "fulfillment", "identity"][..]),
             ("seller-evidence", &["channels"][..])
         ]
     );

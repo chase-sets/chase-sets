@@ -21,10 +21,22 @@ const LOOK: Duration = Duration::from_secs(20);
 /// Between two looks at a lease someone else has: the first time, and at most.
 const PAUSE: (Duration, Duration) = (Duration::from_millis(100), Duration::from_secs(1));
 
-/// The open transaction.
-struct Leased(Session);
+/// An open transaction.
+pub struct Open(pub Session);
 
-impl Leased {
+impl Open {
+    pub async fn begin(db: &Pool) -> Result<Self, StoreError> {
+        let mut session = db.session().await?;
+        session.begin().await?;
+        Ok(Self(session))
+    }
+
+    /// The next statements wait for a lock as long as any other's do.
+    pub async fn no_limit(&mut self) -> Result<(), StoreError> {
+        self.0.batch("SET LOCAL lock_timeout TO DEFAULT").await?;
+        Ok(())
+    }
+
     /// How long the next statements wait for a lock.
     async fn limit(&mut self, wait: Duration) -> Result<(), StoreError> {
         let limit = format!("SET LOCAL lock_timeout = {}", wait.as_millis());
@@ -33,7 +45,7 @@ impl Leased {
     }
 }
 
-impl Reads for Leased {
+impl Reads for Open {
     type Error = StoreError;
 
     async fn rows(&mut self, sql: &'static str, binds: &[&str]) -> Result<Vec<Value>, StoreError> {
@@ -55,7 +67,7 @@ impl Reads for Leased {
 }
 
 /// Takes the lease until the transaction ends. None if others had it all the time.
-async fn lease(db: &Pool) -> Result<Option<Leased>, StoreError> {
+pub async fn lease(db: &Pool) -> Result<Option<Open>, StoreError> {
     let holder = create_id("lse");
     let since = Instant::now();
     let mut pause = PAUSE.0;
@@ -64,8 +76,7 @@ async fn lease(db: &Pool) -> Result<Option<Leased>, StoreError> {
         if left < Duration::from_millis(1) {
             return Ok(None);
         }
-        let mut open = Leased(db.session().await?);
-        open.0.begin().await?;
+        let mut open = Open::begin(db).await?;
         // Another transaction that has the lease keeps its row locked until it ends.
         open.limit(left).await?;
         match hold(&mut open, &holder).await {
@@ -107,7 +118,7 @@ pub async fn give<R: Record>(
 
 async fn write<R: Record>(
     commands: &Commands<'_>,
-    open: &mut Leased,
+    open: &mut Open,
     (stream, id): (&str, &str),
     key: &str,
     decide: impl FnOnce(Option<&R>) -> Result<Event, Refused>,
@@ -120,7 +131,7 @@ async fn write<R: Record>(
     if let Some(holder) = holders.first() {
         return Err(Refused(held(key, holder)).into());
     }
-    open.0.batch("SET LOCAL lock_timeout TO DEFAULT").await?;
+    open.no_limit().await?;
     // The record may have changed while someone else had the lease.
     let seen = Seen::on(&mut open.0, stream).await?;
     let event = decide(seen.now.as_ref())?;

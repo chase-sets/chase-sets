@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import {
-  getPurchase,
-  getSale,
-  listAcceptedOfferOrders,
-  listPurchases,
-  listSales,
-  resolveOrderRecipient,
-  resolveShipmentOrderId,
-} from "./queries";
+import { getPurchase, getSale, listAcceptedOfferOrders, listPurchases, listSales } from "./queries";
 
 const listingKey = (listingId: string, photoId: string) =>
   `marketplace/listings/${listingId}/${photoId}/catalog-detail-480w-1x-abc-trim-alpha-v1-def.webp`;
@@ -75,45 +67,6 @@ describe("ordering order read-model queries", () => {
       expect(sql).not.toContain("GROUP BY order_id");
       expect(sql).not.toContain("FROM ordering_order_line_pages\n    GROUP BY order_id");
     }
-  });
-
-  it("resolves an order recipient from the order read model", async () => {
-    const queries: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const db = {
-      query: async <T>(sql: string, params?: readonly unknown[]) => {
-        queries.push({ sql, params });
-        return { rows: [{ buyer_account_id: "acc_buyer" }] as T[] };
-      },
-    } satisfies PgQueryable;
-
-    await expect(resolveOrderRecipient(db, "ord_1")).resolves.toBe("acc_buyer");
-
-    expect(queries[0]?.sql).toContain("FROM ordering_order_pages");
-    expect(queries[0]?.params).toEqual(["ord_1"]);
-  });
-
-  it("resolves a shipment's order from the fulfillment input read model", async () => {
-    const queries: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const db = {
-      query: async <T>(sql: string, params?: readonly unknown[]) => {
-        queries.push({ sql, params });
-        return { rows: [{ order_id: "ord_7" }] as T[] };
-      },
-    } satisfies PgQueryable;
-
-    await expect(resolveShipmentOrderId(db, "shp_1")).resolves.toBe("ord_7");
-
-    expect(queries[0]?.sql).toContain("FROM ordering_fulfillment_cancellation_inputs");
-    expect(queries[0]?.params).toEqual(["shp_1"]);
-  });
-
-  it("returns null when webhook resolver read models have no match", async () => {
-    const db = {
-      query: async <T>() => ({ rows: [] as T[] }),
-    } satisfies PgQueryable;
-
-    await expect(resolveOrderRecipient(db, "ord_missing")).resolves.toBeNull();
-    await expect(resolveShipmentOrderId(db, "shp_missing")).resolves.toBeNull();
   });
 
   it("serves order photos from the current base and leaves out legacy, other-listing and unhosted ones", async () => {
