@@ -26,7 +26,12 @@ use chase_sets_settlement_fulfillment_source_runner::{
     wallet::{self, Wallet},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, num::NonZeroU32, time::Duration};
+use std::{
+    collections::HashMap,
+    num::NonZeroU32,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    time::Duration,
+};
 
 /// The incumbent's `purchaseSweepLimit`, for each of the two kinds.
 const BATCH: i64 = 50;
@@ -245,6 +250,8 @@ struct Claim {
     old: bool,
     /// Its key is that of its batch and its order.
     is_named: bool,
+    /// A move found that this claim had lapsed, so there is nothing left to give up.
+    has_lapsed: AtomicBool,
 }
 
 impl Claim {
@@ -314,7 +321,9 @@ async fn follow(
     let came = finish(steps, easypost, &claim, confirmations).await;
     // Claiming it moved it to the back of the list, so one that cannot be finished never
     // keeps the job from the purchases after it.
-    if let Ok(Came { closed: false, .. }) | Err(Fault::Failed(_)) = &came {
+    if let Ok(Came { closed: false, .. }) | Err(Fault::Failed(_)) = &came
+        && !claim.has_lapsed.load(Relaxed)
+    {
         release(steps, claim.held(), &now()?).await?;
     }
     came
@@ -380,6 +389,7 @@ async fn take(steps: &mut Steps<'_>, found: Found) -> Result<Option<Claim>, Faul
                 expired: is(7)?,
                 old: is(8)?,
                 is_named: is(9)?,
+                has_lapsed: AtomicBool::new(false),
             }))
         })
         .await?;
@@ -642,6 +652,7 @@ async fn give_back(
         })
         .await?;
     let Some(void) = voided else {
+        claim.has_lapsed.store(true, Relaxed);
         return Err(Fault::Failed(UNFINISHED.into()));
     };
     let closed = close_unbought(steps, claim, payer, RESERVED, UNINSURED).await;
@@ -682,6 +693,9 @@ async fn step(
             shift(handler, claim.held(), from, to, &at).await
         })
         .await?;
+    if !moved {
+        claim.has_lapsed.store(true, Relaxed);
+    }
     Ok(moved)
 }
 

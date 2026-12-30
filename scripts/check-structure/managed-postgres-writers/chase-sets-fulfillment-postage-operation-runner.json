@@ -6,7 +6,7 @@
     "examples/fulfillment_postage_operation_runner_parity.rs": "e80b964ed00d470826967a5794f966bffab74b49bb9699349aa95431876d16a1",
     "src/lib.rs": "3cc165405a55f3c43bf9ae3ead5d5fcbfac7934dadc69e2a959bd1d9e3ff57fd",
     "src/postgres.rs": "3a4050dc855c5ecc0b65e1bec5b07d009f65856ee9226b00412c7f5e556ab658",
-    "src/postgres/purchases.rs": "c8d514116cccb680ffcd529fdc8a34694b39517a52f4e44baf8296d97e236758",
+    "src/postgres/purchases.rs": "68de87b12611504c37ba6d065a27899e45eb52c929edbd114c3c808d2968711f",
     "src/postgres/shipments.rs": "4e746dd951b298c63697d845a2b3936d0cbe5869e69fffcf6f97fb16df523e83",
     "src/purchase.rs": "69614e019b47d628a6cfe9d94508d9fce4a51ccf39d0cc8fc68e35aad55bf516",
     "src/shipment.rs": "8c14684f0689d13617850a666ca32530f2589436d2ba417224dc40e092149e22",
