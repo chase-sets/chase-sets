@@ -3,7 +3,9 @@
 Where a person is signed in and with what: the list of sign-ins, one of them, the passkeys of whoever
 asks, whether they have a password, and which companies' logins are taken. Who is signed in, which the
 pages ask before they draw anything. How somebody signs in with a password or a passkey, asks for a link or a
-code to sign in with, chooses the account, sets or changes their password, and removes a passkey. And how a sign-in ends or goes over to another account. The routes are for the
+code to sign in with, chooses the account, sets or changes their password, and removes a passkey. What an
+invitation to an account is told as before it is accepted, and how its link is sent. And how a sign-in ends or
+goes over to another account. The routes are for the
 [native platform API](../../../../../deployables/platform-api/native/README.md). The TypeScript routes
 stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `auth`. Both read and
 write the same tables, so requests may be split between them.
@@ -20,6 +22,8 @@ write the same tables, so requests may be split between them.
 | `POST /api/auth/passkeys/sign-in` | `passkey_sign_in.rs`, `webauthn.rs` |
 | `POST /api/auth/magic-link/request` | `requests.rs`, `admission.rs` |
 | `POST /api/auth/phone-code/request` | `requests.rs`, `admission.rs` |
+| `POST /api/auth/invitations/inspect` | `invitations.rs` |
+| `POST /api/auth/invitations/acceptance-link/request` | `invitations.rs`, `admission.rs` |
 | `POST /api/auth/account-selection/resolve` | `choosing.rs` |
 | `POST /api/auth/account-selection/complete` | `choosing.rs` |
 | `POST /api/auth/guest-checkout/exit` | `guests.rs` |
@@ -35,7 +39,7 @@ write the same tables, so requests may be split between them.
 The host relays the rest:
 
 1. Every other write: signing in in another way, registering, using a one-time link or code, adding a passkey,
-   invitations, and the rest of a checkout as a guest.
+   accepting an invitation and asking what became of that, and the rest of a checkout as a guest.
 2. The `GET` steps of a social sign-in, which store or use up a one-time state.
 3. `GET /api/auth/registration-consent`, which Identity signs, and `GET /api/auth/guest-checkout/contact`, which
    only our own services may ask for.
@@ -67,9 +71,10 @@ Another fails when a sign-in gains a column, until somebody says whether it is t
 9. Leaving ends the checkout whose cookie comes along, for anybody who is known, and does not say whether there
    was one.
 10. Anybody may sign in, ask for a link or a code, and choose an account. Whoever is signed in already is the one the events name.
-
 11. Whoever is signed in with a session of their own may set, change and confirm their own password and remove their
     own passkeys, whatever their role. A guest and an agent are 403 `session_required`.
+12. An invitation is told to whoever sends what its link holds, and to nobody else more than what became of it.
+    Its link can be asked for by anybody who names it, and goes to the address that was invited alone.
 
 ## Secrets and personal data
 
@@ -246,6 +251,26 @@ sends them:
 7. A number is kept with its country, which is the United States for ten digits.
 8. Unlike a sign-in, a link names no commit in its answer, as in the TypeScript: nothing that is read shows it.
 
+## Invitations
+
+1. An invitation is `accepted`, `revoked`, `expired`, `pending` or `unavailable`. The first three are told by what
+   Auth knows. Whoever was invited, by whom, to which account and as what is told of a `pending` one alone, once
+   Identity says that the token is the one of its last link and that it still lasts. Whatever keeps Identity from
+   saying so, the answer is `unavailable`.
+2. A new link takes the place of the last one. It ends as a link to sign in does, or with the invitation where that
+   is sooner. Its token is told by the email alone: Identity keeps the hash, and no answer and no log holds it.
+3. One that is not pending any more, for Auth or for Identity, is 404. One that ends sooner for Identity than for Auth
+   is 403, and nothing is stored.
+4. Identity asks for the link right after it stored the invitation, and says so with `chase-sets-read-after-write`.
+   Then the host waits up to 2.5 seconds until Auth knows of it. One that is not there after that is 503
+   `projection_freshness_timeout`, and can be asked for again.
+5. Three links in an hour are the last for an invitation, and ten for the place they are asked from, which is counted
+   first. Those that are refused count too. The answer after that is 429 `rate_limited`.
+6. Item 4 of the last section holds for the address that was invited, and item 6 for the page the link leads to.
+7. Identity's event is stored first, by `for_auth.rs` as with a password, and the email after it. A host that ends
+   in between leaves a link that nobody is sent, and the one before it is worth nothing either. Asking again helps.
+   As in the TypeScript, the answer names no commit.
+
 ## Database access
 
 The host reads `DATABASE_URL_AUTH`, which every context needs, and its login has `SELECT` on
@@ -258,7 +283,7 @@ also needs `SELECT` on:
    `secret_hash`, `set_aside_at` and `updated_at` are. The parity spec runs with these columns alone.
 3. `auth_first_contact_proofs`, of which `user_id`, `proven_at` and `ended_earlier` are enough.
 4. `auth_identity_user_phones`, of which `phone` and `user_id` are enough, and `auth_identity_invitations`, of
-   which `invitation_id`, `email`, `status` and `expires_at` are.
+   which `invitation_id`, `account_id`, `email`, `role_key`, `status`, `expires_at` and `invited_by_user_id` are.
 5. `event_projection_blocked_streams`, `event_projection_poison_events`,
    `event_projection_recovery_markers` and `event_subscription_checkpoints`.
 6. In Public Presence's database, `public_presence_waitlist_signups`, of which `email`, `admitted_wave` and
@@ -284,7 +309,7 @@ For the changes it needs:
    `notification_outbox`, and `USAGE` on the sequence of the last one.
 6. To change a password, `INSERT` on `identity_password_credentials` and `UPDATE` of its `set_aside_at` too, and
    `SELECT` on `identity_session_tokens` for the other sign-ins.
-7. In Identity's database, what a change of a user takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
+7. In Identity's database, what a change of a user or an invitation takes: `SELECT` and `INSERT` on `event_store_events`, `SELECT`,
    `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on the sequence of the events' positions. The host
    reads `DATABASE_URL_IDENTITY`, which every context needs.
 8. To remove a passkey, `DELETE` on `identity_passkey_credentials` and `identity_passkey_lookup`, and `SELECT` on
@@ -327,7 +352,8 @@ start. This one then admits fewer. Without a mode it is `open` in an environment
 limits as they do there. The surfaces are `AUTH_SIGN_IN_IDENTIFIER_FAILURES` and `AUTH_SIGN_IN_IP_FAILURES` for wrong
 passwords at signing in, `AUTH_PASSWORD_CHANGE_USER_FAILURES` and `AUTH_PASSWORD_CHANGE_IP_FAILURES` for wrong ones at a
 change, and `AUTH_MAGIC_LINK_REQUEST_IDENTIFIER`, `AUTH_MAGIC_LINK_REQUEST_IP`,
-`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking.
+`AUTH_PHONE_CODE_REQUEST_IDENTIFIER` and `AUTH_PHONE_CODE_REQUEST_IP` for asking, and
+`AUTH_INVITATION_ACCEPTANCE_LINK_IDENTIFIER` and `AUTH_INVITATION_ACCEPTANCE_LINK_IP` for links to an invitation.
 
 The process needs 32 MiB more memory than without these routes, for the password it compares. So whoever names the
 context raises the host's limit from 128 to 160 MiB in the same change. A test of the rendered values asks for that.
