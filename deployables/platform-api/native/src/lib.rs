@@ -10,6 +10,7 @@ mod incumbent_tests;
 mod native;
 mod observe;
 pub mod ownership;
+mod realtime;
 pub mod relay;
 pub mod streams;
 pub mod wakes;
@@ -40,6 +41,7 @@ pub static CONTEXTS: &[&Context] = &[
     &chase_sets_platform_operations_api::CONTEXT,
     &chase_sets_pricing_api::CONTEXT,
     &chase_sets_public_presence_api::CONTEXT,
+    &realtime::CONTEXT,
     &chase_sets_settlement_api::CONTEXT,
 ];
 

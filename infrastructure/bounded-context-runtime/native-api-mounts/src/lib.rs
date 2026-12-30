@@ -22,7 +22,7 @@ pub mod rows;
 
 pub use bytes::Bytes;
 pub use commits::Commits;
-pub use feed::{Feed, Next, Steps};
+pub use feed::{Feed, Next, Readers, Steps};
 pub use file::{File, Rest};
 pub use freshness::{
     Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waited, Waits, wait,

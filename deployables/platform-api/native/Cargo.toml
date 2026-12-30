@@ -6,6 +6,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+base64 = "0.22"
 chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
 chase-sets-auth-api = { path = "../../../bounded-contexts/auth/support/runtime-support/auth-api" }
 chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
@@ -37,6 +38,8 @@ corten = { git = "https://github.com/corten-run/corten", rev = "2f476bd75098bb89
 futures-util = { version = "0.3", default-features = false }
 hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
@@ -46,7 +49,6 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["a
 rustix = { version = "1", default-features = false, features = ["process", "std"] }
 
 [dev-dependencies]
-serde_json = "1"
 tokio = { version = "1", features = ["test-util"] }
 
 # As the native worker: a password sign-in hashes 4,096 rounds.
