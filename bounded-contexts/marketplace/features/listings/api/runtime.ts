@@ -85,10 +85,6 @@ import { resolveListingEvidenceEvaluation, resolveListingEvidenceRequirements } 
 import { assertEvidenceCountAndBytesWithinBudget } from "../domain/evidence-governance";
 import { buildMarketplaceListingEvidenceReadiness, buildMarketplaceListingReadiness } from "./evidence-readiness";
 import { buildListingEvidenceSnapshot, type ListingEvidenceSnapshot } from "../domain/evidence-snapshot";
-import {
-  selectEvidenceGarbageCollectionTargets,
-  type EvidenceGarbageCollectionEntry,
-} from "../domain/evidence-garbage-collection";
 import { marketplaceListingGatePolicy, type MarketplaceListingGatePolicyValue } from "../domain/listing-gate-policy";
 import { marketplaceListingBulkPriceUpdatePolicy } from "../domain/bulk-price-update-policy";
 import { assertSafeAuthoredText } from "../../reviews/domain/authored-text-safeguard";
@@ -564,14 +560,6 @@ type MarketplaceListingCoreServices = Readonly<{
   previewListingEvidenceReadiness: (
     params: Readonly<{ accountId: string; inventoryItemId: string; priceAmount: string; now?: string | null }>,
   ) => Promise<import("../ui/contracts").MarketplaceListingEvidenceReadiness>;
-  /**
-   * Idempotent, observable evidence garbage collection sweep. Deletes storage
-   * objects for replaced/removed evidence past the safe delay whose source is
-   * no longer referenced by any active entry. Returns a report.
-   */
-  collectListingEvidenceGarbage: (
-    params?: Readonly<{ safeDelayHours?: number; limit?: number; now?: string }>,
-  ) => Promise<MarketplaceListingEvidenceGarbageCollectionReport>;
   previewListingTerms: (
     params: Readonly<{ accountId: string; priceAmount: string }>,
   ) => Promise<MarketplaceListingTermsPreview>;
@@ -906,18 +894,6 @@ export type MarketplaceListingPhotoUpload = Readonly<{
   slotId?: string | null;
   viewKind?: string | null;
   capturedAt?: string | null;
-}>;
-
-const LISTING_EVIDENCE_GC_DEFAULT_LISTING_SCAN_LIMIT = 500;
-
-export type MarketplaceListingEvidenceGarbageCollectionReport = Readonly<{
-  scannedListingCount: number;
-  deletedAssetKeyCount: number;
-  collectedPhotoIds: readonly string[];
-  retainedReferencedPhotoIds: readonly string[];
-  deferredPhotoIds: readonly string[];
-  /** True when object storage exposed a delete operation; false = candidates reported but not physically deleted. */
-  storageDeletionPerformed: boolean;
 }>;
 
 type AnonymousListingDraftIntentRow = Readonly<{
@@ -2906,84 +2882,6 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         now: evaluatedAt,
       });
       return buildMarketplaceListingEvidenceReadiness(snapshot, [], readiness);
-    },
-    collectListingEvidenceGarbage: async (params) => {
-      const gatePolicy = await resolveListingGatePolicy();
-      const safeDelayHours = params?.safeDelayHours ?? gatePolicy.evidenceGarbageCollectionSafeDelayHours;
-      const now = params?.now ?? new Date().toISOString();
-      const limit = Math.max(1, Math.min(params?.limit ?? LISTING_EVIDENCE_GC_DEFAULT_LISTING_SCAN_LIMIT, 5000));
-
-      // Scan listings that carry any non-active evidence. `evidence` is a
-      // JSONB array; a listing qualifies when at least one entry is not active.
-      const rows = await deps.db.query<{ listing_id: string; updated_at: string; evidence: unknown }>(
-        `SELECT listing_id, updated_at::text AS updated_at, evidence
-         FROM marketplace_listing_pages
-         WHERE EXISTS (
-           SELECT 1
-           FROM jsonb_array_elements(COALESCE(evidence, '[]'::jsonb)) AS entry
-           WHERE COALESCE(entry->>'status', 'active') <> 'active'
-         )
-         ORDER BY updated_at ASC
-         LIMIT $1`,
-        [limit],
-      );
-
-      // Referenced source hashes: every ACTIVE evidence entry across all
-      // scanned listings must be retained (dedup safety). Commitment-snapshot
-      // references are added here once commitment snapshots record them.
-      const referencedSourceHashes = new Set<string>();
-      const entries: EvidenceGarbageCollectionEntry[] = [];
-      for (const row of rows.rows) {
-        const photos = Array.isArray(row.evidence) ? (row.evidence as MarketplaceListingPhoto[]) : [];
-        for (const photo of photos) {
-          const sourceHash = photo.assetSet?.sourceHash;
-          if (!sourceHash) {
-            continue;
-          }
-          if (photo.status === "active") {
-            referencedSourceHashes.add(sourceHash);
-            continue;
-          }
-          const storageKeys = [photo.assetSet.source, ...(photo.assetSet.variants ?? [])]
-            .map((variant) => variant.storageKey)
-            .filter((key): key is string => typeof key === "string" && key.length > 0);
-          entries.push({
-            photoId: photo.photoId,
-            status: photo.status,
-            // The read model does not carry a per-entry retirement timestamp;
-            // the listing's updated_at is a safe coarse proxy — an asset is
-            // only collected once the whole listing has been quiet for the
-            // safe delay. A later migration can add a precise timestamp.
-            retiredAt: row.updated_at,
-            sourceHash,
-            storageKeys,
-          });
-        }
-      }
-
-      const plan = selectEvidenceGarbageCollectionTargets({
-        entries,
-        referencedSourceHashes,
-        now,
-        safeDelayHours,
-      });
-
-      const deleteKeys = plan.targets.flatMap((target) => target.storageKeys);
-      const storageDeletionPerformed = Boolean(deps.listingPhotoStorage?.deleteObjects) && deleteKeys.length > 0;
-      if (storageDeletionPerformed) {
-        // Idempotent: deleting an already-absent key is a no-op, so re-running
-        // the sweep is safe.
-        await deps.listingPhotoStorage!.deleteObjects!(deleteKeys);
-      }
-
-      return {
-        scannedListingCount: rows.rows.length,
-        deletedAssetKeyCount: storageDeletionPerformed ? deleteKeys.length : 0,
-        collectedPhotoIds: plan.targets.map((target) => target.photoId),
-        retainedReferencedPhotoIds: plan.retainedReferencedPhotoIds,
-        deferredPhotoIds: plan.deferredPhotoIds,
-        storageDeletionPerformed,
-      } satisfies MarketplaceListingEvidenceGarbageCollectionReport;
     },
     previewListingTerms: async (params) => {
       return quoteListingTerms(params.accountId, params.priceAmount);
