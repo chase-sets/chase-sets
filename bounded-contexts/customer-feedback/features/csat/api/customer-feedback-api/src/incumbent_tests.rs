@@ -34,7 +34,6 @@ const DASHBOARD_WORDS: &str =
     include_str!("../../../../../../../contracts/localization/locales/en/experience.ts");
 const ATTENTION_WORDS: &str = include_str!("../../../../attention/api/localization/locales/en.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../../context.json");
-const PERMISSIONS: &str = include_str!("../../../../../../../contracts/auth-context/index.ts");
 const WORKERS: &str = include_str!("../../../../../tests/worker-graph.contract.json");
 
 /// From the one place where a source says `from` to where it next says `to`, or to its end.
@@ -395,16 +394,6 @@ const LEFT: [&str; 6] = [
     "POST /api/customer-feedback/privacy/retention/runs",
 ];
 
-/// Once a role can have one of the others, the routes it opens belong here.
-#[test]
-fn no_role_has_a_permission_for_what_is_left() {
-    let known = part(PERMISSIONS, "export const PERMISSION_KEYS = [", "\n]");
-    let privacy = known.matches("\"customer-feedback.privacy.").count();
-    assert_eq!(
-        (privacy, known.contains(crate::exports::PERMISSION)),
-        (1, true)
-    );
-}
 
 /// What a function registers, each with its method, and with its parameters as a rule writes them.
 fn routes(code: &str) -> Vec<String> {

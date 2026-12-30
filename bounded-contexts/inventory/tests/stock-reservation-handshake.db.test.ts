@@ -666,6 +666,56 @@ describeDb("Inventory stock reservation handshake", () => {
     await prepare();
   });
 
+  it.each(["this release", "an earlier release"])(
+    "names the Listing of an inbound sale whose evidence %s stored, whoever tries it again",
+    async (writer) => {
+      const binding = await prepare(randomUUID(), false);
+      const command = {
+        accountId: "acc_stock",
+        inventoryItemId: "inv_stock",
+        storageLocationId: "loc_stock",
+        requestedQuantity: 2,
+        saleKey: {
+          version: "v1" as const,
+          providerKey: "external",
+          sellerEnvironmentLineage: "synthetic-stock",
+          orderLineIdentity: writer,
+        },
+      };
+      const sold = { ...command, listingId: "lst_stock" };
+      const id = externalChannelSaleStreamId(command.saleKey);
+      const pending = (sale: typeof command) =>
+        expect(services.channelSales.record(sale, context)).rejects.toBeInstanceOf(InventoryStockChangePending);
+      await pending(writer === "this release" ? sold : command);
+      await pending(sold);
+      await pending(command);
+      const { payload } = (
+        await pool.query<{ payload: { command: object; listingId?: string } }>(
+          "SELECT payload FROM event_owner_stream_inbound_evidence WHERE evidence_id = $1",
+          [id],
+        )
+      ).rows[0];
+      // An earlier release compares the whole command with its own, so the Listing is stored beside it.
+      expect(payload.command).toEqual(command);
+      expect(payload.listingId).toBe(writer === "this release" ? "lst_stock" : undefined);
+
+      await protocol.openRequestTerminal(binding);
+      const settled =
+        writer === "this release"
+          ? await createInventoryStockAuthorityForPool(pool, consumerPool).settleInboundSale(id)
+          : await services.channelSales.record(sold, context);
+      expect(settled).toMatchObject({ status: "committed", sale: { appliedQuantity: 2 } });
+      const adjusted = await pool.query<{ payload: object }>(
+        "SELECT payload FROM event_store_events WHERE event_type = 'inventory.item.adjusted' AND stream_id = $1",
+        ["inventory.item-inv_stock"],
+      );
+      expect(adjusted.rows.map((row) => row.payload)).toMatchObject([
+        { quantityDelta: -2, channelSale: { saleId: id, listingId: "lst_stock" } },
+      ]);
+      await prepare();
+    },
+  );
+
   it.each(["terminal-first", "physical-enrollment-omitted", "evidence-recording-omitted"])(
     "inbound sale: %s",
     async (mode) => {

@@ -29,8 +29,9 @@ static HANDLED: LazyLock<Value> = LazyLock::new(|| {
 
 /// The events one subscription selects, as its runner does: `matchesSubscriptionEvent`.
 #[derive(Clone, Copy, Debug)]
-struct Selection {
+pub(crate) struct Selection {
     revision: i32,
+    is_inline: bool,
     types: &'static [Value],
     /// None is every stream.
     prefixes: Option<&'static [Value]>,
@@ -38,7 +39,7 @@ struct Selection {
 
 impl Selection {
     /// None when nothing is known of it or it selects nothing.
-    fn of(context: &str, checkpoint: &str) -> Option<Self> {
+    pub fn of(context: &str, checkpoint: &str) -> Option<Self> {
         Self::from(HANDLED.get(context)?.get(checkpoint)?)
     }
 
@@ -51,9 +52,26 @@ impl Selection {
         let is_empty = types.is_empty() || prefixes.is_some_and(<[Value]>::is_empty);
         (!is_empty).then_some(Self {
             revision: i32::try_from(said.get("projectionRevision")?.as_i64()?).ok()?,
+            is_inline: said.get("inlineApply").and_then(Value::as_bool) == Some(true),
             types,
             prefixes,
         })
+    }
+
+    /// Whether the request that writes the events may apply them itself, before the checkpoint passes
+    /// them. What it applied is then recorded event by event.
+    pub fn is_inline(&self) -> bool {
+        self.is_inline
+    }
+
+    pub fn types(&self) -> Vec<&'static str> {
+        self.types.iter().filter_map(Value::as_str).collect()
+    }
+
+    /// None at all is every stream.
+    pub fn prefixes(&self) -> Vec<&'static str> {
+        let prefixes = self.prefixes.unwrap_or_default().iter();
+        prefixes.filter_map(Value::as_str).collect()
     }
 
     fn takes(&self, event: &Event) -> bool {
@@ -425,6 +443,16 @@ mod tests {
         assert!(selection(json!(null)).is_none());
         assert!(selection(json!({ "projectionRevision": 1, "eventTypes": ["a"] })).is_none());
         assert!(Selection::of("nowhere", "a:nowhere:v1").is_none());
+        // Only the word itself makes one inline.
+        assert!(!known(json!(["a"]), json!(null)).unwrap().is_inline());
+        for (word, is_inline) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("true"), false),
+        ] {
+            let said = json!({ "projectionRevision": 1, "inlineApply": word, "eventTypes": ["a"], "streamPrefixes": null });
+            assert_eq!(selection(said).unwrap().is_inline(), is_inline);
+        }
         assert_eq!(lists_handled_events("nowhere", "a:nowhere:v1"), None);
     }
 

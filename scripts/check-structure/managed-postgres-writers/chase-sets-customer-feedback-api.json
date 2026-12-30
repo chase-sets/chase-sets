@@ -9,7 +9,7 @@
     "src/cases.rs": "8a25a4e88d0104d11d88abab60a90274a03af16f1b0d9597526bc4ffec4eb6c4",
     "src/dashboard.rs": "222cc1c10661be1b8ae3aa2cbdda4afbcb14e2f9556d4927a6f78a139ea760c0",
     "src/exports.rs": "ace90cb8934f2a50daf11389d0137fcb81fed25e262ddbcc6e4b80d0f77a6a1d",
-    "src/incumbent_tests.rs": "c9eb0c466e236b4d256b931a3f9ccef2b4c3572fb3bc990e39ac04f7b9533b34",
+    "src/incumbent_tests.rs": "57c9db732caf9aafd1822491a61d2cf001df32433f87f65255175880437c965b",
     "src/lib.rs": "6cb5174356260a955165d59ec562236e1601f16a4ff34ce2a609627fb428101d",
     "src/queue.rs": "dfdd9690da74d56a3e194c3733e8d1b2c83ec13aff9166c5583c36db99179ab4",
     "src/routes.rs": "d4b21e1f7ca33b5ce8dd93b8dc1373a57cd29a7034092f8f27d74ff2ec78efe2",

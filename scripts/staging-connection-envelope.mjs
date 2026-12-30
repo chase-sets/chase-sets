@@ -25,6 +25,7 @@ import {
   loadNativeJobs,
   nativeJobFurtherContexts,
   nativeJobKeepsContextsOpen,
+  nativeJobDelivers,
   nativeJobRunsApart,
 } from "../deployables/platform-worker/src/native-jobs.ts";
 
@@ -155,15 +156,23 @@ export function nativeHostPassSessions(groups, native, jobs = "") {
 }
 
 /**
- * The direct sessions one admitted pass opens of a native job that runs apart (one that
- * waits on a server outside our databases, a lane of durable work or any other long one),
- * or none when no job listed is one: its own context, the control plane and each further
- * context, all kept until the pass ends. These jobs hold an admission of their own beside
- * the host's, so this adds to it. Jobs are parsed as the worker parses them.
+ * The direct sessions the admitted passes open of native jobs that run apart (those that
+ * wait on a server outside our databases, a lane of durable work or any other long one),
+ * or none when no job listed is one: a job's own context, the control plane and each further
+ * context, all kept until the pass ends. Those that deliver mail or webhooks hold one
+ * admission and the others another, both beside the host's, so the widest of each adds to it.
+ * Jobs are parsed as the worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
   const names = loadNativeJobs(jobs, native ? "native" : "off").filter(nativeJobRunsApart);
-  return Math.max(0, ...names.map((name) => 2 + nativeJobFurtherContexts(name).length));
+  const widest = (delivers) =>
+    Math.max(
+      0,
+      ...names
+        .filter((name) => nativeJobDelivers(name) === delivers)
+        .map((name) => 2 + nativeJobFurtherContexts(name).length),
+    );
+  return widest(true) + widest(false);
 }
 
 export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), options = {}) {
@@ -338,7 +347,7 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       stagingWorker.env.find((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "",
     productionNativeProjectionGroups:
       (productionWorker.env ?? []).find((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")?.value ?? "",
-    // The scheduled jobs each hands it. The passes of those that run apart are a second admission's.
+    // The scheduled jobs each hands it. The passes of those that run apart are two further admissions'.
     nativeJobs: stagingWorker.env.find((entry) => entry.name === "WORKER_NATIVE_JOBS")?.value ?? "",
     productionNativeJobs:
       (productionWorker.env ?? []).find((entry) => entry.name === "WORKER_NATIVE_JOBS")?.value ?? "",
@@ -366,9 +375,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       ) &&
       // The host's own start and restarts hold it too.
       categoryHostSource.includes("logger: input.logger, admission: { ...admission,") &&
-      // The pass of a job that runs apart holds the second admission, every other job's the first.
+      // The pass of a job that delivers holds the third admission, that of any other job that runs
+      // apart the second, every other job's the first.
       categoryHostSource.includes(
-        'admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
+        'admission: nativeJobDelivers(name) ? deliveryAdmission : nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,',
       ) &&
       // A host that schedules its own groups takes the first admission itself, by the same lease
       // name, for every group, step and job but those. Otherwise this worker takes it.
@@ -385,7 +395,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
       categoryHostSource.includes("const end = await admission.start(() => uptimeMs() >= deadlineMs);") &&
       // Every mode waits, so a rollout that turns the host off stays inside the bound.
       categoryHostSource.includes('if (input.mode !== "native") return { mode: "off", end };') &&
-      categoryHostSource.includes('return { mode: "native", admission, dispatchAdmission, end };') &&
+      categoryHostSource.includes(
+        "const deliveryAdmission = createHostAdmission(leases, input.ownerId, { leaseName: DELIVERY_ADMISSION_LEASE,",
+      ) &&
+      categoryHostSource.includes('return { mode: "native", admission, dispatchAdmission, deliveryAdmission, end };') &&
       categoryHostSource.includes("if (await startWaiting().catch(() => false)) return false;") &&
       categoryHostSource.includes("leaseName: DISCOVERY_CATEGORY_HOST_ADMISSION_WAIT_LEASE,") &&
       categoryHostSource.includes(
@@ -596,7 +609,7 @@ export function enforceStagingConnectionEnvelope(input) {
   // multi-source shared group's sources plus target and control, or the contexts a
   // listed job keeps open plus control) or a starting worker's direct Settlement
   // bootstrap pool. Workers are quiesced in bootstrap and advisory phases. A listed
-  // job that runs apart adds a second holder.
+  // job that runs apart adds a second holder, and one that delivers a third.
   const hostPass = nativeHostPassSessions(
     input.nativeProjectionGroups ?? "",
     input.nativeCategoryHost,

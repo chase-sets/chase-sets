@@ -1,13 +1,8 @@
 {
   "dir": "bounded-contexts/identity/features/accounts/api/identity-api",
-  "holds": "The native Identity routes hold the append of a person's name, of an account's names, of the address it usually uses or gives up, of an invitation that is made, sent again or cancelled, of a member's role, end and return with the closing of what was given for them, of a consent that is taken back, and of the receipt of each, and the append of a report about an account with the digests of its attempt, and read what a person is called and prefers, what they agreed to and which of it counts, their account and where it has things sent, who belongs to it or is asked to, which keys they have and who has access, and how many founder numbers are taken.",
+  "holds": "The native Identity routes hold the append of a person's name, of an account's names, of the address it usually uses or gives up, of an invitation that is made, sent again or cancelled, and of the receipt of each, and read what a person is called and prefers, what they agreed to, their account and where it has things sent, who belongs to it or is asked to, which keys they have and who has access, and how many founder numbers are taken.",
   "manifest": "41ea20e7eeeafeabc805cca964688a5c73c0d43f507286660561ef3e7abdcaf2",
-  "through": [
-    "chase-sets-api-mounts",
-    "chase-sets-event-store",
-    "chase-sets-owner-writes",
-    "chase-sets-projection-runner"
-  ],
+  "through": ["chase-sets-api-mounts", "chase-sets-event-store", "chase-sets-projection-runner"],
   "consumers": {
     "src/account_commands.rs": "13841b089e0647346209060f210200339845c83c244e07bc60d815575abc5eaf",
     "src/accounts.rs": "3d9c30a92d81d81b9fc930f6b11c986fceb0e56daeb42027b0255eec8b852097",
@@ -26,7 +21,7 @@
     "src/hub.rs": "4a9bd3e0122558e7ad00395606da50b98a8ce565ebb9bb1bd625874dc1e51340",
     "src/incumbent_tests.rs": "b73332b671d71ccfd923ea360dc378bea5ee51eb7735012ee2c923406c6d52de",
     "src/invitations.rs": "0cc432259fec271d52755b4d37d7847782ca86d4205ef44df10f07f977833626",
-    "src/lib.rs": "08f32837b5877d0f689a0bbd374c1e69e0c60aa77fc1569bf9ba2528d1de9f40",
+    "src/lib.rs": "2a2e06fede5898f90bb4f910ca2f360f60ec274e4e4acd6d0db324c637abb8c9",
     "src/list.rs": "41bf237fc32844082c3ae3161b485847108b901282164b6342c5b942329443b4",
     "src/members.rs": "57ed1591d6860a3dbf70606df5cb2df9ea566c121e7c808a22d6c39ea0479328",
     "src/memberships.rs": "51de8b164547c44be196e2d11dedee48c403e7046446e9baa6b79bd569299307",
@@ -34,7 +29,7 @@
     "src/owners.rs": "f9254f9893bb90d8e7392bd9fcbe377670981be75379571a7d1b14850e78e5fd",
     "src/preferences.rs": "56fcc25b299a6e5592a98a70684b19088020b462fb37e48f38dfedb674c12aa0",
     "src/reports.rs": "49e5ddac70b7a41825fbd5b289d173592126f247e9d6301fa3da1f4bd1889123",
-    "src/routes.rs": "813b0cbf9a79f237aca195d32bdc2ae17709ce2a53e9f573b909d19b8f0659e8",
+    "src/routes.rs": "23d33ca3381db6297f7ee36a339a2fdfda1bdda21487a92aa6393f88a426ede8",
     "src/shapes.rs": "d667ecda2130b63b9505ca9bdd0ac440f99288d3e0cc376a8a2253f6b8fe36b9",
     "src/user_commands.rs": "dc76c9d5a3fa371a3e7042b04cce2e6503288ffbbf402e7fcdc45a9c931a7dc5",
     "src/users.rs": "e2874fb52442ad10b3680b9a5f250e3c12a5f3c0fc2b4d343aa682cefd58c84d"
