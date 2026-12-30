@@ -52,6 +52,7 @@ import {
 import { createSettlementPayoutReadinessMcpHandlers } from "./features/payout-readiness/api/mcp";
 import { createSettlementPayoutMcpHandlers } from "./features/payouts/api/mcp";
 import { createSettlementWalletMcpHandlers } from "./features/wallets/api/mcp";
+import { createSupportHoldOperatorReleaseMcpHandlers } from "./features/wallets/api/support-hold-operator-release-mcp";
 import { getProtectionCoverageByRemedy } from "./features/protection-coverage/read-model/protection-coverage-queries";
 import { SettlementDomainError } from "./support/runtime-support/common";
 import { buildPayoutReviewHoldMigrationHandlers } from "./features/wallets/integrations/account-risk-source/payout-review-hold-migration";
@@ -90,6 +91,7 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
     return {
       toolHandlers: {
         ...wallets.toolHandlers,
+        ...createSupportHoldOperatorReleaseMcpHandlers(services.supportHoldOperatorRelease),
         ...payouts.toolHandlers,
         ...payoutReadiness.toolHandlers,
       },

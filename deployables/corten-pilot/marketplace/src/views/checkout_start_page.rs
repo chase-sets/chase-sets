@@ -70,7 +70,7 @@ fn header(t: CheckoutMsg, p: Pilot, screen: &StartScreen) -> (&'static str, &'st
 /// secondary), each link (href, label).
 type Link = (String, &'static str);
 
-fn recovery(t: CheckoutMsg, kind: Recovery, screen: &StartScreen) -> (&'static str, &'static str, Link, Option<Link>) {
+fn recovery(t: CheckoutMsg, p: Pilot, kind: Recovery, screen: &StartScreen) -> (&'static str, &'static str, Link, Option<Link>) {
     let browse = || ("/search".to_owned(), t.recovery_browse_marketplace());
     let cart = || ("/account/cart".to_owned(), t.recovery_view_buy_cart());
     let sign_in = || (screen.sign_in.clone(), t.route_sign_in_to_continue());
@@ -86,6 +86,7 @@ fn recovery(t: CheckoutMsg, kind: Recovery, screen: &StartScreen) -> (&'static s
             (t.route_checkout_access_required(), t.route_checkout_access_required_description(), browse(), Some(sign_in()))
         }
         Recovery::CartEmpty => (t.recovery_buy_cart_empty(), t.recovery_buy_cart_empty_description(), cart(), Some(browse())),
+        Recovery::CartTooLarge => (p.start_cart_too_large_title(), p.start_cart_too_large(), cart(), None),
         Recovery::Preparing => (
             t.recovery_checkout_preparing(),
             t.recovery_checkout_preparing_description(),
@@ -149,7 +150,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                 </div>
             }
             Some(Said::Recovery(kind)) => {
-                let (title, words, (first_href, first_label), second) = recovery(t, kind, screen);
+                let (title, words, (first_href, first_label), second) = recovery(t, p, kind, screen);
                 <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
                     <p>{words}</p>

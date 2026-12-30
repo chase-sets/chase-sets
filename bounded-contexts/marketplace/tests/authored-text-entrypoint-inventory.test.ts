@@ -86,6 +86,12 @@ const inventory: Readonly<Record<string, InventoryEntry>> = {
       'assertSafeAuthoredText("listing-evidence-alt-text", params.upload.altText?.trim(), target.altText);',
     ],
   },
+  "bounded-contexts/marketplace/features/listings/api/draft-photos.ts": {
+    surface: "owner-runtime",
+    classification: "Brings photos into a seller's draft and names their front and back; never takes a description",
+    evidence: ['type: "AddListingPhotos"', 'type: "ClassifyListingPhoto"'],
+    absent: ["altText"],
+  },
   "bounded-contexts/marketplace/features/reports/api/runtime.ts": {
     surface: "owner-runtime",
     classification: "Report owner services; report details unchanged",

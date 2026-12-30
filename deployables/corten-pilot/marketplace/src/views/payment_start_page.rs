@@ -2,10 +2,10 @@
 //! payment summary (folded above the page on a phone, beside it from 64rem) with the photos the
 //! seller's offer was accepted on, the form (payment method and wallet credit, Continue to payment), every
 //! method's quote, and the purchases. On a phone Continue to payment is also in a bar at the bottom
-//! with the total. While Payments withholds the wallet until the buyer accepts the current terms,
-//! the card says so above the form, with Review Terms of Service and Accept Terms of Service (or,
-//! while the read after accepting catches up, Refresh wallet status). No script: the forms post to
-//! the page.
+//! with the total. While Payments withholds the wallet, the card says above the form that the
+//! balance can't pay yet, as checkout does. It offers no way to accept the terms: Payments applies
+//! no balance even then. While a read after a write catches up it offers Refresh wallet status. No
+//! script: the form posts to the page.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
@@ -22,7 +22,7 @@ use super::order_page::{display_reference, status_words};
 use crate::{
     api::{FeeQuote, PaymentOrder, Side},
     app::url,
-    payment_start::{ACCEPT_TERMS, StartForm, StartPlace, StartScreen, amount},
+    payment_start::{StartForm, StartPlace, StartScreen, amount},
     text::{PaymentStartMsg, Pilot},
     views::on_public,
 };
@@ -135,7 +135,7 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
     } else {
         t.maximum_leaves_external_payment(&money(t, &amount(external_after_max))).to_string()
     };
-    let withheld_says = screen.terms_reason().map_or(t.wallet_catching_up(), |reason| reason.message.as_str());
+    let p = Pilot::default();
     // The page read after the write it carries, which its forms and Refresh wallet status keep.
     let action = url::BuyerPaymentNew { place: StartPlace { order_ids: None, after_write: screen.after_write.clone() } };
     let refresh = url::BuyerPaymentNew {
@@ -146,25 +146,19 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
             <p>
                 {t.payment_covers_purchases(crate::text::payment_start_msg::PaymentCoversPurchases { count: &count.to_string(), purchase_label: label })}
             </p>
-            if withheld {
+            if screen.pending {
                 <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{t.wallet_unavailable()}</p>
-                    <p>{withheld_says}</p>
-                </div>
-                if screen.pending {
                     <p>{t.wallet_catching_up()}</p>
-                }
+                </div>
                 <div class={Actions}>
                     <a class={outline()} href={on_public("/terms")}>{t.terms_review()}</a>
-                    if screen.pending {
-                        <a class={outline()} href={&refresh}>{t.wallet_refresh()}</a>
-                    } else {
-                        <form method="post" action={&action}>
-                            <input type="hidden" name={f.order_ids} value={screen.order_ids.join(",")}>
-                            <input type="hidden" name={f.intent} value={ACCEPT_TERMS}>
-                            <button type="submit" class={outline()}>{t.terms_accept()}</button>
-                        </form>
-                    }
+                    <a class={outline()} href={&refresh}>{t.wallet_refresh()}</a>
+                </div>
+            } else if withheld {
+                <div class={Callout::INFO} role="status">
+                    <p class={Strong}>{p.checkout_balance_unusable()}</p>
+                    <p>{p.checkout_balance_unusable_text()}</p>
                 </div>
             }
             // Anything else Payments withholds from this quote, in its words.

@@ -629,6 +629,7 @@
   "lep.view.set": "Named evidence slots",
   "lep.view.none": "No named slots",
   "lep.view.condition": "Condition view",
+  "lep.view.front.back": "Front and back",
   "lep.view.slab.front.back": "Slab, front, and back",
   "lep.minimum.width": "Minimum width in pixels",
   "lep.minimum.height": "Minimum height in pixels",
