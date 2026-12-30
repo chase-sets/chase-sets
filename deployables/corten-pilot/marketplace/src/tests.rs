@@ -26644,7 +26644,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     // The form. Payments withholds the wallet until the terms are accepted, so the page says so
     // and offers no wallet balance (the terms' part is `a_buyer_whose_wallet_awaits_the_terms_..`).
     assert!(html.contains(r#"<form id="#) && html.contains(r#"method="post" action="/account/payments/new""#), "{html}");
-    assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{page}");
+    assert!(page.contains(BALANCE_CANT_PAY), "{page}");
     assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{html}");
     assert!(html.contains(r#"<option value="platform-credit" disabled>Wallet balance only</option>"#), "{html}");
     assert!(page.contains("You can continue without your wallet and pay the full amount by card or bank account."), "{page}");
@@ -26696,7 +26696,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     let before = pilot.stand.calls.lock().unwrap().len();
     let (status, _, html) = pilot.send(post("/account/payments/new", "payer", form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("Wallet balance is not available for this payment"), "{html}");
+    assert!(text(&html).contains(BALANCE_CANT_PAY), "{html}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(
         !calls[before..].iter().any(|c| c.method == Method::POST && c.path == "/api/marketplace/account/payments"),
@@ -26717,6 +26717,10 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     assert!(text(&html).contains("The payment quote changed. Review it again."), "{html}");
 }
 
+/// What Start payment says of a wallet that Payments withholds.
+const BALANCE_CANT_PAY: &str =
+    "You can’t pay with your balance yet Pay by card or bank account instead. Your balance stays as it is.";
+
 /// Identity's Terms of Service acceptance calls the stand-in received.
 fn terms_accepts(pilot: &Pilot) -> usize {
     let calls = pilot.stand.calls.lock().unwrap();
@@ -26729,19 +26733,14 @@ async fn a_buyer_whose_wallet_awaits_the_terms_accepts_them_and_then_pays_from_t
     let (status, _, html) = pilot.send(get("/account/payments/new?orderIds=ord_pay", Some("payer"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(
-        page.contains(
-            "Wallet balance is not available for this payment Accept the current Terms of Service to use wallet balance as payment."
-        ),
-        "{page}"
-    );
-    assert!(html.contains(">Review Terms of Service</a>") && html.contains("/terms"), "{html}");
-    assert!(html.contains(r#"<input type="hidden" name="intent" value="accept-terms">"#), "{html}");
-    assert!(page.contains("Accept Terms of Service"), "{page}");
+    assert!(page.contains(BALANCE_CANT_PAY), "{page}");
+    // Accepting changes nothing at Payments today, so the page does not ask for it.
+    assert!(!html.contains(r#"name="intent""#) && !page.contains("Accept Terms of Service"), "{page}");
     assert!(html.contains(r#"<option value="none" selected>"#), "{html}");
     assert!(!page.contains("Refresh wallet status"), "{page}");
 
-    // Accept Terms of Service: Identity records it, once, and the page is read again after its write.
+    // A page drawn before posts the acceptance: Identity records it, once, and the page is read
+    // again after its write.
     let (status, headers, html) =
         pilot.send(post("/account/payments/new", "payer", "order_ids=ord_pay&intent=accept-terms", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
@@ -26826,7 +26825,7 @@ async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_paymen
             "Wallet balance used $0.00".to_owned(),
             "Card charge $638.83".to_owned(),
             "Total due $638.83".to_owned(),
-            "Accept the current Terms of Service to use wallet balance as payment.".to_owned(),
+            BALANCE_CANT_PAY.to_owned(),
             "You can continue without your wallet and pay the full amount by card or bank account.".to_owned(),
         ] {
             assert!(page.contains(&shown), "{session}: {shown}: {page}");
@@ -26836,7 +26835,7 @@ async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_paymen
         assert!(!page.contains(&format!("Use up to ${balance}")), "{session}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{session}: {html}");
         assert!(html.contains(r#"<option value="none" selected>"#), "{session}: {html}");
-        assert!(html.contains(">Review Terms of Service</a>") && page.contains("Accept Terms of Service"), "{session}: {page}");
+        assert!(!page.contains("Review Terms of Service") && !page.contains("Accept Terms of Service"), "{session}: {page}");
         // The form and the phone's bar both continue without the wallet.
         assert_eq!(html.matches("Continue to payment</button>").count(), 2, "{session}: {html}");
         let calls = pilot.stand.calls.lock().unwrap().clone();
@@ -26867,8 +26866,7 @@ async fn requires_explicit_external_continuation_when_wallet_credit_is_withheld(
         let (status, _, html) = pilot.send(post("/account/payments/new", "withheld_rich", form, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}: {html}");
         let page = text(&html);
-        assert!(page.contains("Wallet balance is not available for this payment"), "{form}: {page}");
-        assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{form}: {page}");
+        assert!(page.contains(BALANCE_CANT_PAY), "{form}: {page}");
         assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");
         assert_eq!(starts(&pilot), 0, "{form}");
@@ -27015,9 +27013,8 @@ async fn an_acceptance_identity_does_not_confirm_keeps_the_orders_and_the_wallet
             "{session}: {page}"
         );
         assert!(page.contains("Purchase ord_pay") && page.contains("Total due $638.83"), "{session}: {page}");
-        assert!(page.contains("Wallet balance is not available for this payment"), "{session}: {page}");
+        assert!(page.contains(BALANCE_CANT_PAY), "{session}: {page}");
         assert!(html.contains(r#"<option value="max" disabled>Use up to $0.00</option>"#), "{session}: {html}");
-        assert!(html.contains(r#"name="intent" value="accept-terms""#), "{session}: {html}");
         assert_eq!(terms_accepts(&pilot), n + 1, "{session}");
     }
     let calls = pilot.stand.calls.lock().unwrap().clone();
@@ -27038,10 +27035,9 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
     );
     assert!(!html.contains("upstream-secret-marker") && !html.contains("upstream detail"), "{html}");
     assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{page}");
-    assert!(html.contains(">Review Terms of Service</a>") && html.contains(r#"name="intent" value="accept-terms""#), "{html}");
     assert_eq!(wallet_choices(&html), (true, true, true, true), "{html}");
     // Identity records the acceptance but Payments' quote after it still withholds the wallet:
-    // the page says so, offers the Terms again and no wallet, and starts nothing.
+    // the page says so, offers no wallet, and starts nothing.
     let (status, headers, _) =
         pilot.send(post("/account/payments/new", "terms_stuck", "order_ids=ord_pay&intent=accept-terms", false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -27049,7 +27045,7 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
     let (status, _, html) = pilot.send(get(&to, Some("terms_stuck"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{page}");
+    assert!(page.contains(BALANCE_CANT_PAY), "{page}");
     assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{page}");
     assert_eq!(wallet_choices(&html), (true, true, true, true), "{html}");
     assert!(html.contains(r#"<option value="none" selected>"#), "{html}");
