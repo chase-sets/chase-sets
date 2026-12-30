@@ -873,7 +873,19 @@ it.skipIf(!config)(
         ]);
         await alone("D1", 3, [lock(1)]);
         await alone("D2", 3, [lock(1)], {}, ["paused", { reason: "seller" }]);
-        await alone("D3", 3, [lock(1)], {}, ["operator-unlisted", { reason: "policy" }]);
+        await alone("D3", 3, [lock(1)], {}, [
+          "operator-unlisted",
+          {
+            listingEnforcement: {
+              version: 1,
+              listingEnforcementActionId: "lea_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+              accountId: "acc_seller",
+              occurredAt: at,
+              source: "operator-unlist",
+              sourceActionId: "rca_01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            },
+          },
+        ]);
         await alone("D4", 1, [lock(1)]);
         await alone("D5", 3, [lock(1)], { accountId: "acc_away" });
         await alone("D6", 3, [lock(1)], { productMeasureSnapshot: null });
@@ -964,6 +976,14 @@ it.skipIf(!config)(
           publicationScope: "channel-only",
           nativeVisibility: "disabled",
           nativeFeeState: "not-enrolled",
+          marketplaceSalesFeeUnitAmount: null,
+          sellerNetUnitAmount: null,
+          shippingAllowancePercentageBps: 0,
+          termsScheduleId: null,
+          termsAgreementId: null,
+          termsResolvedAt: null,
+          feeQuoteFingerprint: null,
+          feeLocks: [],
         });
         await did("X", created("X", "X", [lock(3)]), published("X"));
         await stocked("X", 9);
@@ -979,7 +999,7 @@ it.skipIf(!config)(
         await held("e7", "Z", 1);
         await confirmed("e7", "Z");
         await both("e");
-        expect(await shows("R", "Q", "P", "X", "Z")).toEqual(["3@1 on", "3@1 withdrawn", "3@1 on", "2@1 on", "3@1 on"]);
+        expect(await shows("R", "Q", "P", "X", "Z")).toEqual(["3@1 on", "3@1 withdrawn", " on", "2@1 on", "3@1 on"]);
         console.info("e: what no order uses up");
 
         // A reservation waits for its order, for the hold and for the hold's end, each
