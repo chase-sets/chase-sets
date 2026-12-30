@@ -27,7 +27,7 @@ import {
 } from "./marketplace-review-told";
 import { review, reviews } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const { owner } = accounts;
 const directions = ["buyer-to-seller", "seller-to-buyer"] as const;
@@ -364,7 +364,7 @@ export async function stored(bench: Bench) {
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   // The seeds have a listing with one of its events gone.
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/reviews/{id}/reply"],

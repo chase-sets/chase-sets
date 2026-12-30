@@ -2,13 +2,14 @@
 
 use crate::{
     create_id,
-    pool::{DbError, Session},
+    pool::{DbError, Param, Session},
+    room::Weight,
     wakes::announce,
 };
 use chase_sets_projection_runner::{
     event_store::{
-        APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, PAYLOAD_LIMIT, SHARE_APPEND, category,
-        context_name,
+        APPEND_LOCK, ENSURE_HEAD, LOCK_HEAD, MOVE_HEAD, SHARE_APPEND, category, context_name,
+        payload_limit,
     },
     js, time,
 };
@@ -136,7 +137,7 @@ impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Conflict => f.write_str("another writer changed the stream first"),
-            Self::PayloadTooLarge => write!(f, "an event payload is over {PAYLOAD_LIMIT} bytes"),
+            Self::PayloadTooLarge => f.write_str("an event payload is over the limit of its type"),
             Self::Repeated => f.write_str("an append names a stream or an event id twice"),
             Self::History => f.write_str("the stream's stored history is not valid"),
             Self::TooLong => f.write_str("the stream's stored history is too long"),
@@ -187,9 +188,19 @@ pub async fn read_stream(
     pages(session, READ, stream, most, stored, |event| event.version).await
 }
 
-/// [`read_stream`] with each event's tenant and times, for a history that has to prove something. It
-/// is refused unless it is as long as the stream's head says. Another writer may commit between the
-/// two statements, so a history that is shorter than the head is read once more.
+/// [`read_stream`] with each event's tenant and times.
+pub async fn read_recorded(
+    session: &mut Session,
+    stream: &str,
+    most: usize,
+) -> Result<Vec<Recorded>, StoreError> {
+    let version = |recorded: &Recorded| recorded.event.version;
+    pages(session, READ_WHOLE, stream, most, recorded, version).await
+}
+
+/// [`read_recorded`] for a history that has to prove something. It is refused unless it is as long as
+/// the stream's head says. Another writer may commit between the two statements, so a history that is
+/// shorter than the head is read once more.
 ///
 /// A lock not granted or a statement cut off is a conflict while the events are read, as it is to
 /// `readStreamInTransaction`. While the head is read it is [`StoreError::Db`].
@@ -198,8 +209,7 @@ pub async fn read_to_head(
     stream: &str,
     most: usize,
 ) -> Result<Vec<Recorded>, StoreError> {
-    let version = |recorded: &Recorded| recorded.event.version;
-    let mut history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+    let mut history = read_recorded(session, stream, most).await?;
     let rows = session
         .query(HEAD, &[(&stream, Type::TEXT)])
         .await
@@ -209,7 +219,7 @@ pub async fn read_to_head(
         None => 0,
     };
     if head > history.len() as i64 {
-        history = pages(session, READ_WHOLE, stream, most, recorded, version).await?;
+        history = read_recorded(session, stream, most).await?;
         // What was committed since the head was read is there as well.
         return if history.len() as i64 >= head {
             Ok(history)
@@ -234,16 +244,12 @@ async fn pages<T>(
     let mut history: Vec<T> = Vec::new();
     loop {
         let next = history.last().map_or(1, |event| version(event) + 1);
-        let rows = session
-            .query(
-                sql,
-                &[
-                    (&stream, Type::TEXT),
-                    (&next, Type::INT8),
-                    (&PAGE, Type::INT8),
-                ],
-            )
-            .await?;
+        let params: [Param<'_>; 3] = [
+            (&stream, Type::TEXT),
+            (&next, Type::INT8),
+            (&PAGE, Type::INT8),
+        ];
+        let rows = session.query_weighing(sql, &params, Weight::EVENT).await?;
         for (row, expected) in rows.iter().zip(next..) {
             let event = read(row)
                 .filter(|event| version(event) == expected)
@@ -426,7 +432,7 @@ fn once<'a>(
 
 fn render(id: String, given: &NewEvent) -> Result<Rendered<'_>, StoreError> {
     let payload = js::stringify(&given.payload);
-    if payload.len() > PAYLOAD_LIMIT {
+    if payload.len() > payload_limit(given.kind) {
         return Err(StoreError::PayloadTooLarge);
     }
     let metadata = if given.metadata.is_null() {
@@ -451,7 +457,7 @@ async fn write(
     let heads = lock_heads(session, appends, &now).await?;
     if appends.iter().any(|append| !append.events.is_empty()) {
         session
-            .query(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)])
+            .query_weighing(SHARE_APPEND, &[(&APPEND_LOCK, Type::INT8)], Weight::NOTHING)
             .await?;
     }
     let mut stored = Vec::with_capacity(appends.len());
@@ -484,7 +490,9 @@ async fn lock_heads(
         session
             .execute(ENSURE_HEAD, &[(&stream, Type::TEXT), (&now, Type::TEXT)])
             .await?;
-        let rows = session.query(LOCK_HEAD, &[(&stream, Type::TEXT)]).await?;
+        let rows = session
+            .query_weighing(LOCK_HEAD, &[(&stream, Type::TEXT)], Weight::NOTHING)
+            .await?;
         let head = rows
             .first()
             .and_then(|row| row.try_get(0).ok())
@@ -518,7 +526,7 @@ async fn insert(
         .collect();
     let kinds: Vec<_> = events.iter().map(|event| event.given.kind).collect();
     let rows = session
-        .query(
+        .query_weighing(
             INSERT,
             &[
                 (stream, Type::TEXT),
@@ -545,6 +553,7 @@ async fn insert(
                 (&metadata, Type::TEXT_ARRAY),
                 (&occurred, Type::TEXT),
             ],
+            Weight::NOTHING,
         )
         .await?;
     let mut stored = Vec::with_capacity(events.len());
@@ -583,6 +592,7 @@ async fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chase_sets_projection_runner::event_store::{LARGE_PAYLOAD_LIMIT, PAYLOAD_LIMIT};
     use serde_json::json;
 
     #[test]
@@ -600,6 +610,21 @@ mod tests {
         assert_eq!(refusal("\u{e9}".repeat(room / 2 + 1)), large);
         let plain = event(String::new());
         assert!(render("evt_1".into(), &plain).is_ok_and(|event| event.metadata == "{}"));
+    }
+
+    #[test]
+    fn an_event_that_may_be_large_has_its_own_limit() {
+        let refused = |bytes: usize| {
+            let event = NewEvent {
+                kind: "ordering.order.created",
+                payload: json!({ "a": "x".repeat(bytes - r#"{"a":""}"#.len()) }),
+                metadata: Value::Null,
+            };
+            render("evt_1".into(), &event).err()
+        };
+        assert_eq!(refused(LARGE_PAYLOAD_LIMIT), None);
+        let large = Some(StoreError::PayloadTooLarge);
+        assert_eq!(refused(LARGE_PAYLOAD_LIMIT + 1), large);
     }
 
     #[test]

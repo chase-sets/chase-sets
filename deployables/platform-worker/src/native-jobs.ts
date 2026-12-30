@@ -52,6 +52,9 @@ import { createPrivateKey } from "node:crypto";
  * runs it for each interval; the TypeScript runner of a lane, of a dispatcher or of the
  * revocation recovery claims none. A job that says `lane` is the exception: its lease is
  * another than its TypeScript runner's, and each row is claimed on its own.
+ *
+ * A job that is `standalone` has no TypeScript runner in any worker: it runs wherever it is
+ * listed, and handing it back stops it.
  */
 /** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
 function notificationDispatcher<
@@ -70,6 +73,11 @@ function notificationDispatcher<
       " OR (status = 'sending' AND claimed_until <= clock_timestamp()) LIMIT 1",
     sends: true,
   });
+}
+
+/** Deletes what one context's realtime outbox no longer keeps, in the place of the platform API's own timer. */
+function realtimeOutboxCleanup<const Target extends string>(targetContextName: Target) {
+  return Object.freeze({ targetContextName, intervalMs: 60_000, long: true, standalone: true });
 }
 
 /**
@@ -710,6 +718,13 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "catalog",
     intervalKey: "workSignalCleanupIntervalMs",
   }),
+  // Every context with a realtime outbox: deletes the patches that have expired. The interval is the
+  // platform API's own (REALTIME_RETENTION_PRUNE_INTERVAL_MS).
+  "catalog.realtime-outbox-cleanup": realtimeOutboxCleanup("catalog"),
+  "discovery.realtime-outbox-cleanup": realtimeOutboxCleanup("discovery"),
+  "marketplace.realtime-outbox-cleanup": realtimeOutboxCleanup("marketplace"),
+  "platform-operations.realtime-outbox-cleanup": realtimeOutboxCleanup("platform-operations"),
+  "pricing.realtime-outbox-cleanup": realtimeOutboxCleanup("pricing"),
   // Identity: finishes the revocation of an agent's grant in Auth, Marketplace and Payments. Nothing is
   // asked for before the record that turns the recovery on.
   "auth.agent-grant-revocation-recovery": Object.freeze({
@@ -733,6 +748,7 @@ export const NATIVE_JOBS = Object.freeze({
       " AND attempt_count < max_attempts)" +
       " OR (status = 'sending' AND claimed_until <= now()) LIMIT 1",
     asksOutside: true,
+    delivers: true,
   }),
   // Every context with a notification outbox: sends what it holds by email and to the feed.
   "auth.notification-dispatcher": notificationDispatcher("auth"),
@@ -918,7 +934,7 @@ export function nativeJobKeepsContextsOpen(name: NativeJobName) {
 /**
  * Whether a pass of this job can take from seconds to a minute, because it is long or
  * waits on a server outside our databases. It then runs beside the host's other passes,
- * under an admission it shares only with the others that do, so it holds back no
+ * under an admission it shares only with others that do, so it holds back no
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
@@ -929,6 +945,15 @@ export function nativeJobRunsApart(name: NativeJobName) {
     nativeJobAsksVoyage(name) ||
     nativeJobAsksOutside(name)
   );
+}
+
+/**
+ * Whether a pass of this job, which runs apart, delivers what somebody waits for: mail, such
+ * as a sign-in link, or an agent's order update. These share an admission of their own, so
+ * that no import or closer that works for a minute holds a delivery back.
+ */
+export function nativeJobDelivers(name: NativeJobName) {
+  return nativeJobSends(name) || "delivers" in NATIVE_JOBS[name];
 }
 
 /**
@@ -948,14 +973,19 @@ export function nativeJobIncumbent(name: string) {
 type JobGroups<Runner> = Readonly<Record<ScheduledJobDeclaration["group"], readonly Runner[]>>;
 type Named = Readonly<{ name: string }>;
 
+/** Whether no worker has a TypeScript runner for this job. */
+export function nativeJobStandsAlone(name: string) {
+  return isNativeJobName(name) && "standalone" in NATIVE_JOBS[name];
+}
+
 function takesAPlace(name: string, composed: readonly (readonly Named[])[]) {
-  return composed.flat().some((runner) => runner.name === nativeJobIncumbent(name));
+  return nativeJobStandsAlone(name) || composed.flat().some((runner) => runner.name === nativeJobIncumbent(name));
 }
 
 /**
- * The jobs the host is to serve: those whose TypeScript runner this worker composed. One it
- * leaves out, for a flag that is off, a key it lacks or its runtime profile, the host never runs
- * for it either.
+ * The jobs the host is to serve: those whose TypeScript runner this worker composed, and those
+ * that stand alone. One the worker leaves out, for a flag that is off, a key it lacks or its
+ * runtime profile, the host never runs for it either.
  */
 export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], composed: JobGroups<Named>) {
   return jobs.filter(({ name }) => takesAPlace(name, Object.values(composed)));
@@ -963,15 +993,16 @@ export function composedNativeJobs<Job extends Named>(jobs: readonly Job[], comp
 
 /**
  * Gives each job the host took over the place of its TypeScript runner, whichever group that
- * was composed in. A dispatcher that runs apart stays where its incumbent did: a pass can wait
- * a minute on the mail provider or on an agent, which must not hold back the other native jobs.
- * Any other leaves its group for `native`, as it can wait more than a minute for the host's
- * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not run.
+ * was composed in. One that delivers stays where its incumbent did, in the dispatch group, where
+ * no other native job goes: a pass can wait a minute on the mail provider or on an agent, which
+ * must not hold back those, nor they a delivery. Any other leaves its group for `native`, as it can wait more than a minute for the host's
+ * admission, which must not hold back the TypeScript jobs. A job without an incumbent is not
+ * run, unless it stands alone.
  */
 export function placeNativeJobs<Runner extends Named>(composed: JobGroups<Runner>, hosted: readonly Runner[]) {
   const native = ({ name }: Runner) => hosted.find((runner) => nativeJobIncumbent(runner.name) === name);
   const remaining = (runners: readonly Runner[]) => runners.filter((runner) => !native(runner));
-  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobRunsApart(name);
+  const stays = ({ name }: Runner) => isNativeJobName(name) && nativeJobDelivers(name);
   const dispatch = composed.dispatch.flatMap((incumbent) => {
     const runner = native(incumbent) ?? incumbent;
     return runner === incumbent || stays(runner) ? [runner] : [];

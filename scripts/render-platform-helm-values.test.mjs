@@ -22,6 +22,7 @@ import {
   doksWorkerPickerHostEnv,
   doksProductionNativeProjectionGroups,
   doksProductionWorkerNativeGroupsEnv,
+  doksProductionNativeJobs,
   doksStagingNativeJobs,
   doksStagingNativeProjectionGroups,
   doksStagingWorkerNativeGroupsEnv,
@@ -35,6 +36,7 @@ import {
   syncPlatformHelmValues,
 } from "./render-platform-helm-values.mjs";
 import { PROVIDER_WEBHOOK_PATHS } from "./provider-webhook-paths.mjs";
+import { parseCapabilityAdministrationAuthority } from "../bounded-contexts/identity/features/account-capabilities/api/authority.ts";
 import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
 import {
   contextEnvironmentToken,
@@ -322,6 +324,35 @@ describe("render platform Helm values", () => {
     }))
       expect(JSON.stringify(values), name).not.toContain(setting);
   });
+  it.each([
+    ["staging", "production", buildPlatformHelmStagingValues],
+    ["production", "staging", buildPlatformHelmProductionValues],
+  ])("lists who may give access to support photos on %s, for that release only", (environment, another, build) => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
+    const raw = build({ repoRoot }).components["platform-api"].envOverrides[setting];
+    const scope = {
+      environment,
+      deploymentInstance: '["support-deployment-instance/v1","chase-sets-platform","chase-sets-platform"]',
+      implementationSha: "a".repeat(40),
+    };
+    expect(parseCapabilityAdministrationAuthority(raw, scope)).toMatchObject({
+      kind: "configured",
+      revision: 1,
+      adminUserIds: ["usr_platform_admin"],
+    });
+    const denied = { kind: "deny-all", diagnostic: "authority_invalid" };
+    expect(parseCapabilityAdministrationAuthority(raw, { ...scope, environment: another })).toEqual(denied);
+  });
+
+  it("lists nobody who may give access to support photos by default or on a preview", () => {
+    const setting = "SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON";
+    const values = buildPlatformHelmValues({ repoRoot }).components["platform-api"];
+    expect(componentEnvValue(values, setting)).toBe("");
+    const preview = buildPlatformHelmPreviewValues();
+    expect(preview.global?.envOverrides?.[setting]).toBeUndefined();
+    expect(preview.components["platform-api"].envOverrides?.[setting]).toBeUndefined();
+  });
+
   it("closes only production checkout and removes the reader-less Shopify switch", () => {
     const values = buildPlatformHelmValues({ repoRoot });
     const staging = buildPlatformHelmStagingValues({ repoRoot });
@@ -338,15 +369,26 @@ describe("render platform Helm values", () => {
     // Offer lifecycle producers are open on staging and production. Previews keep the closed default.
     expect(componentEnvValue(values.components["platform-api"], "CHASE_SETS_OFFER_LIFECYCLE_OPEN")).toBe("false");
     expect(staging.components["platform-api"].envOverrides.CHASE_SETS_OFFER_LIFECYCLE_OPEN).toBe("true");
-    expect(production.components["platform-api"].envOverrides).toEqual({ CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" });
+    expect(production.components["platform-api"].envOverrides).toEqual({
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
+      SUPPORT_EVIDENCE_CAPABILITY_ADMIN_AUTHORITY_JSON: expect.any(String),
+    });
     expect(
       buildPlatformHelmPreviewValues().components["platform-api"].envOverrides?.CHASE_SETS_OFFER_LIFECYCLE_OPEN,
     ).toBeUndefined();
-    // Reads wait only for the events their projections handle on staging alone.
+    // Reads wait only for the events their projections handle, in every environment.
     expect(componentEnvValue(values.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
-      "false",
+      "true",
     );
-    expect(staging.components["platform-api"].envOverrides.READ_CONSISTENCY_HANDLED_EVENTS_ENABLED).toBe("true");
+    for (const overlay of [staging, production, buildPlatformHelmPreviewValues()]) {
+      const overrides = { ...overlay.global?.envOverrides, ...overlay.components["platform-api"].envOverrides };
+      expect(overrides).not.toHaveProperty("READ_CONSISTENCY_HANDLED_EVENTS_ENABLED");
+    }
+    for (const overlay of [staging, production]) {
+      expect(componentEnvValue(overlay.components["platform-api"], "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED")).toBe(
+        "true",
+      );
+    }
     expect(staging.components["platform-api"].nativeHost.componentEnv).toContain(
       "READ_CONSISTENCY_HANDLED_EVENTS_ENABLED",
     );
@@ -835,11 +877,13 @@ describe("render platform Helm values", () => {
       { name: "EBAY_APPLICATION_CLIENT_ID", secret: true, secretKey: "EBAY_SANDBOX_APP_ID" },
       { name: "EBAY_APPLICATION_CLIENT_SECRET", secret: true, secretKey: "EBAY_SANDBOX_CERT_ID" },
       { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(stagingWorker.env).toEqual([
       ...baselineWorker.env.filter((entry) => !stagingEbayEnv.some(({ name }) => name === entry.name)),
       ...stagingEbayEnv,
       { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
+      { name: "MALLOC_ARENA_MAX", value: "2" },
       scalerEntry,
       ...doksWorkerCategoryHostEnv,
       ...doksWorkerSearchHostEnv,
@@ -882,11 +926,24 @@ describe("render platform Helm values", () => {
         "BOOTSTRAP_DATABASE_URL_PRICING",
         "BOOTSTRAP_DATABASE_URL_CHANNELS",
         "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE",
+        // For the notification dispatchers, `notice-facts` and `case-delivery`, which no worker lists yet.
+        "BOOTSTRAP_DATABASE_URL_NOTIFICATIONS",
       ].map((name) => ({ name, secret: true, secretKey: name })),
     ]);
     expect(new Set(doksProductionNativeProjectionGroups).size).toBe(doksProductionNativeProjectionGroups.length);
-    // Staging lists production's groups in the same order, with one of its own among them and three after them.
-    const own = ["collision-case", "inventory-supply", "measure-publish", "repricing-signal"];
+    // Staging lists production's groups in the same order, with one of its own among them and nine after them.
+    const own = [
+      "collision-case",
+      "inventory-supply",
+      "measure-publish",
+      "repricing-signal",
+      "card-variant",
+      "listing-stock",
+      "observe-retry",
+      "order-webhook",
+      "account-closure",
+      "magic-link-email",
+    ];
     expect(new Set(doksStagingNativeProjectionGroups).size).toBe(doksStagingNativeProjectionGroups.length);
     expect(doksStagingNativeProjectionGroups.filter((group) => own.includes(group))).toEqual(own);
     expect(doksStagingNativeProjectionGroups.filter((group) => !own.includes(group))).toEqual(
@@ -932,6 +989,7 @@ describe("render platform Helm values", () => {
       { name: "EBAY_PRODUCTION_CONNECTION_ENABLED", value: "true" },
       { name: "EBAY_LISTING_LABELS_ENABLED", value: "true" },
       { name: "EBAY_LISTING_STOCK_ENABLED", value: "true" },
+      { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
     ];
     expect(productionWorker.env).toEqual([
       ...baselineWorker.env,
@@ -939,6 +997,7 @@ describe("render platform Helm values", () => {
       ...doksWorkerSearchHostEnv,
       ...doksWorkerPickerHostEnv,
       ...doksProductionWorkerNativeGroupsEnv,
+      { name: "WORKER_NATIVE_JOBS", value: doksProductionNativeJobs.join(",") },
       // As in staging, caught-up groups rest on the host's idle check.
       { name: "WORKER_NATIVE_IDLE_CHECK", value: "native" },
       ...productionEbayEnv,
@@ -952,12 +1011,17 @@ describe("render platform Helm values", () => {
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_DISCOVERY_PICKER_HOST")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_PROJECTION_GROUPS")).toBe(false);
     expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_IDLE_CHECK")).toBe(false);
-    // Only staging hands the host scheduled jobs, and none of them asks a provider or sends anything. Only staging
-    // lets the host schedule its groups.
-    const stagingOnly = ["WORKER_NATIVE_JOBS", "WORKER_NATIVE_SCHEDULER"];
+    expect(previewWorkerEnv.some((entry) => entry.name === "WORKER_NATIVE_JOBS")).toBe(false);
+    // Only staging lets the host schedule its groups, and tries the allocator setting on its worker.
+    const stagingOnly = ["WORKER_NATIVE_SCHEDULER", "MALLOC_ARENA_MAX"];
     for (const env of [previewWorkerEnv, productionWorker.env])
       expect(env.filter(({ name }) => stagingOnly.includes(name))).toEqual([]);
-    expect(doksStagingNativeJobs).toEqual([
+    expect(stagingWorker.env.filter(({ name }) => name === "MALLOC_ARENA_MAX")).toEqual([
+      { name: "MALLOC_ARENA_MAX", value: "2" },
+    ]);
+    // Staging and production hand the host scheduled jobs. None of them asks a provider or sends anything
+    // itself; one queues review reminders for the notification dispatcher.
+    expect(doksProductionNativeJobs).toEqual([
       "marketplace.seller-availability-restore-sweep",
       "marketplace.seller-away-window-start-sweep",
       "marketplace.review-window-sweep",
@@ -968,8 +1032,32 @@ describe("render platform Helm values", () => {
       "settlement.seller-funds-release",
       "settlement.account-linkage-closer",
       "pricing.market-rollups-closer",
-      "job:pricing.repricing-dry-run-jobs.lane-1",
     ]);
+    expect(doksStagingNativeJobs).toEqual([
+      ...doksProductionNativeJobs,
+      "job:pricing.repricing-dry-run-jobs.lane-1",
+      "marketplace.managed-offer-work",
+      "marketplace.managed-offer-recovery",
+      "payments.refund-decisions",
+      "platform-operations.support-request-deadline-sweep",
+      "platform-operations.gmv-reconciliation",
+      "platform-operations.seller-compliance-cohort-sweep",
+      "customer-feedback.attention-digest",
+      "channels.connector-liveness-sweep",
+      "channels.ebay-account-deletion-receipt-expiry",
+      "channels-order-fulfillment-observations",
+      "inventory.channel-sku-rematch",
+      "auth.agent-grant-revocation-recovery",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.evaluated-decision-recovery",
+      "durable-jobs.retention",
+      "work-signals.cleanup",
+    ]);
+    expect(new Set(doksStagingNativeJobs).size).toBe(31);
     expect(baselineWorker.env.some((entry) => entry.name === platformWorkSignalScalerDatabaseUrlKey)).toBe(false);
     expect(JSON.stringify(buildPlatformHelmProductionValues())).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
     expect(readChartFiles(["values.yaml"])[0]).not.toContain(platformWorkSignalScalerDatabaseUrlKey);
@@ -997,8 +1085,10 @@ describe("render platform Helm values", () => {
     // Every worker already has the bindings its own TypeScript steps use.
     const everywhere = buildPlatformHelmValues({ repoRoot }).components["platform-worker"].env.filter(isBinding);
     const bound = env.filter(isBinding);
+    // Bound before any listed job or group uses it, so listing the dispatchers changes no binding.
+    const ahead = ["BOOTSTRAP_DATABASE_URL_NOTIFICATIONS"];
     expect(bound.map(({ name }) => name).sort()).toEqual(
-      [...new Set([...everywhere.map(({ name }) => name), ...required])].sort(),
+      [...new Set([...everywhere.map(({ name }) => name), ...required, ...ahead])].sort(),
     );
     for (const entry of bound) expect(entry).toEqual({ name: entry.name, secret: true, secretKey: entry.name });
     // The idle check reads the same contexts through the pooled URLs; one missing would refuse it at boot.
@@ -1059,6 +1149,7 @@ describe("render platform Helm values", () => {
           ...(entry.name === "EBAY_APPLICATION_CLIENT_SECRET" ? { secretKey: "EBAY_SANDBOX_CERT_ID" } : {}),
         })),
         { name: "EBAY_OAUTH_RUNAME", secret: true, secretKey: "EBAY_SANDBOX_RUNAME" },
+        { name: "EBAY_LISTING_PHOTOS_ENABLED", value: "true" },
         { name: "SETTLEMENT_PREPAID_BALANCE_ENABLED", value: "true" },
         {
           name: "EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON",
@@ -1077,7 +1168,6 @@ describe("render platform Helm values", () => {
       envOverrides: {
         PROJECTION_INLINE_APPLY_ENABLED: "true",
         CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
-        READ_CONSISTENCY_HANDLED_EVENTS_ENABLED: "true",
       },
       resources: {
         requests: { cpu: "250m", memory: "1536Mi" },
@@ -1530,7 +1620,7 @@ spec:
     expect(first.tls.secretName).toBe(previewWildcardTlsSecretName);
   });
 
-  it("renders single-label merge-gate hosts under the same shared preview wildcard (#5838)", () => {
+  it("renders single-label ephemeral verification hosts under the same shared preview wildcard", () => {
     const gateIngress = buildPreviewDoksIngressValues({ previewIdentifier: "gate-123456-2" });
 
     expect(gateIngress.enabled).toBe(true);

@@ -1,25 +1,34 @@
 # Inventory API
 
-Nineteen reads of what a seller has in stock, where it came from and where it may be sold, two changes
-of where it is kept, four of how much there is or is free, one of where it may be sold, two of what
-becomes of what came back and three of what a channel's listings are, under `/api/inventory`, for the
-[native platform API](../../../../../../deployables/platform-api/native/README.md). The TypeScript
-routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`. Both read and write the
-same tables, so requests may be split between them, and either answers a change the other made. Nothing
-here sends a file or asks for work.
+Nineteen reads of what a seller has in stock, where it came from and where it may be sold, three changes
+that put something in stock, two of where stock is kept, four of how much there is or is free, one of
+where it may be sold, three of what a checkout keeps, two of what becomes of what came back, three of what a
+channel's listings are and two of a seller's own record, under `/api/inventory`, for the
+[native platform API](../../../../../../deployables/platform-api/native/README.md). Two more routes are a
+`POST` and change nothing: which items a seller's own SKUs stand for, and what a cost comes to for each of
+many cards. The TypeScript routes stay, and answer until `PLATFORM_API_NATIVE_CONTEXTS` names `inventory`.
+Both read and write the same tables, so requests may be split between them, and either answers a change the
+other made. Nothing here sends a file or asks for work.
 
 | Route | Handler |
 | --- | --- |
 | `GET /items` | `items.rs` |
+| `POST /items` | `new_items.rs`, `receipt_cost.rs`, `acquired.rs` |
+| `POST /items/listing-stock/ensure` | `listing_stock.rs`, `new_items.rs` |
 | `GET /items/{id}` | `items.rs`, `receipts.rs` |
 | `POST /items/{id}/adjustments` | `adjustments.rs`, `receipt_cost.rs`, `acquired.rs` |
 | `POST /items/{id}/offline-sales` | `offline_sales.rs` |
 | `POST /items/{id}/holds` | `holds.rs` |
 | `POST /holds/{id}/release` | `holds.rs` |
+| `POST /checkout-reservations` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
+| `POST /checkout-reservations/{id}/extend` | `checkouts.rs`, `checkout_sessions.rs` |
+| `POST /checkout-reservations/{id}/release` | `checkouts.rs`, `checkout_sessions.rs`, `holds.rs` |
 | `GET /items/{itemId}/channel-stock-allocation` | `items.rs` |
 | `PUT /items/{itemId}/channel-stock-allocation` | `allocations.rs` |
 | `GET /catalog-items/{id}` | `cards.rs` |
 | `GET /stock-intake/cards` | `cards.rs` |
+| `POST /stock-intake` | `stock_intake.rs`, `new_items.rs`, `adjustments.rs` |
+| `POST /stock-intake/cost-preview` | `stock_intake.rs` |
 | `GET /storage-locations` | `locations.rs` |
 | `POST /storage-locations` | `location_changes.rs` |
 | `PATCH /storage-locations/{id}` | `location_changes.rs` |
@@ -34,7 +43,10 @@ here sends a file or asks for work.
 | `GET /import-batches/sources` | `imports.rs` |
 | `GET /import-batches/{id}` | `imports.rs` |
 | `GET /import-batches/jobs/{jobId}` | `imports.rs` |
+| `POST /import-batches/account-sku-mappings/resolve-inventory-items` | `seller_skus.rs` |
 | `GET /switching-tools` | `switching.rs`, `comparison.rs` |
+| `POST /switching-tools` | `switching_changes.rs`, `ledger.rs` |
+| `POST /switching-tools/activate` | `switching_changes.rs` |
 | `GET /channel-skus` | `channel_skus.rs` |
 | `GET /channel-skus/items` | `channel_skus.rs`, `review_looks.rs` |
 | `POST /channel-skus/tcgplayer/form` | `channel_sku_changes.rs`, `review_looks.rs` |
@@ -58,7 +70,8 @@ them. A test compares both with the TypeScript text they follow.
 1. A read needs `inventory.view`, and a change `inventory.manage`. What came back to the facility needs
    `recovered-inventory.view`, and an action on it `recovered-inventory.manage`. Its evidence, its
    history and what it was worth also need `recovered-inventory.evidence`. Without that the item is told
-   and those parts are empty.
+   and those parts are empty. What a checkout keeps needs `orders.manage` or, of a guest,
+   `guest-checkout.manage`.
 2. The result of a change is told to whoever has `inventory.view`, `orders.manage` or
    `guest-checkout.manage`, and only to the user and the account that asked for the change. Anything
    else is one 404, which never says why, and the answer is never stored.
@@ -70,6 +83,9 @@ them. A test compares both with the TypeScript text they follow.
 5. Where an item may be sold is answered for any id: one without a stored choice, of this account, is
    shared with every channel. Stock is set aside and shared for the seller's own items only: any other
    is 400 "Inventory item not found.".
+6. A checkout keeps stock of a seller who has nothing to do with the session. Whose it is, and that this
+   buyer's checkout wants it, is what the checkout's own events in Checkout's database say, and never what
+   the body says. Anything else is one 404 without a message.
 
 ## How a change is made
 
@@ -88,6 +104,33 @@ them. A test compares both with the TypeScript text they follow.
 6. A change that waits 5 seconds for another one, or finds that another was first, is 409 `conflict` and
    can be sent again.
 7. Where the answer to the commit is lost it is 500, and the same attempt says what became of it.
+
+## How an item comes into stock
+
+1. `POST /items` puts copies of one card in one of the seller's places. The card has to be active and the
+   place not put away. `selection.rs` works out which product the options make, and for a graded card its
+   company and grade: the seller adds the number of the certificate, or says that there is none.
+2. A certificate is of one item in stock. The claim of `certificates.rs`, in the same transaction, refuses
+   one that another item has: that item's own events decide, as the stock list may be behind them.
+3. What was paid is told as an amount for each copy, as a receipt cost, or as both. The amount is then what
+   the dearest copy cost.
+4. `POST /items/listing-stock/ensure` sees to it that a listing has as much free stock as it wants to sell.
+   Such stock is in a place of its own, "Listing stock", which is made with the listing's address when the
+   seller has none. The id of the item is made of the seller, the product, the graded card and the place,
+   so the same product is the same item. The space around the evidence of a card does not count, and an item
+   that is named after evidence with space is found by the same evidence. What is missing is added to the
+   item, and nothing is ever taken away.
+5. The place, its item and what is added have receipts of their own, below that of the whole, and all of it
+   is one transaction. The row of that place has the address as it was written, until the worker writes it
+   from the event, without the space around its parts.
+6. `POST /stock-intake` counts up to 100 cards into one place, all of them or none. A product goes to the
+   oldest item it is kept on there, or to a new one, whose id is made of the seller, the product and the
+   place. Graded cards are added one by one. A refusal names the first card that is wrong, and one receipt
+   stands for the whole.
+7. The cards may have one cost together: a total, or a rate of what each is worth. A total is shared to the
+   cent, by value where every card has one, else by copy. What a card is worth comes with the request: it
+   is what `POST /stock-intake/cost-preview` told, from Pricing's current prices in US dollars. Where
+   Pricing cannot be read, the preview shares a total by copy, and has no answer for a rate.
 
 ## How stock changes
 
@@ -138,6 +181,26 @@ them. A test compares both with the TypeScript text they follow.
 4. The event of a choice happened at the time it names itself, to the millisecond. A stored one that does
    not is no choice, and the item's choices are then refused with the number of that event.
 
+## What a checkout keeps
+
+1. `POST /checkout-reservations` keeps what one line of a checkout wants, for 15 minutes. The body names the
+   checkout, the line, the item, the seller and how many. It has to be what the checkout showed its buyer:
+   one item of a seller's once, for all its copies, under the key of its first line
+   (`checkout_sessions.rs`). What it showed before counts as well, so that an earlier hold can be let go.
+2. The id of the hold is made of the checkout, the line, the item and which of the line's holds it is. So the
+   same line asked for again is told the hold it has. Where that is over, the next of 25 names is tried.
+3. What this seller keeps for checkouts nobody came back to is free first, up to 100 of them. The list says
+   which, and the events of each decide. The TypeScript worker ends the others.
+4. `POST /checkout-reservations/{id}/extend` gives 5 minutes from now, three times at most.
+   `POST /checkout-reservations/{id}/release` lets the hold go, and tells one that is over as it is. A
+   checkout that was cancelled or has its orders keeps nothing more, and can still let go.
+5. The events and the receipts are for the seller's account, by the buyer who asked. The receipt names the
+   buyer's account too, and only the buyer is told it. More time has no receipt: the same request again
+   gives more.
+6. What cannot be kept is 409. Its code is `checkout_reservation_unavailable` where too few are free, and
+   `validation_failed` for anything else. Many buyers may want one item at once: each waits for the one
+   before, for 5 seconds at most.
+
 ## What becomes of what came back
 
 1. `POST /restock-decisions/{id}/decision` puts what came back from an order in stock again, or writes it
@@ -173,10 +236,29 @@ them. A test compares both with the TypeScript text they follow.
 5. An answer holds the seller's statement and then the card until it is written, in the order the worker
    holds them. So nothing it rests on changes under it.
 
+## How a seller's own record is taken in
+
+1. `POST /switching-tools` takes a record of the seller's stock as a CSV file of at most 8 MiB. It is
+   either in the format of `template.csv`, in up to 100 parts of up to 1,000 rows and 1 MiB each, or
+   another marketplace's export as it is, of up to 50,000 rows. `ledger.rs` reads both. A file that is
+   refused stores nothing, and the first row that is wrong is named with its reason.
+2. The parts of a record arrive in their order. The same part again is told the same receipt, by the same
+   `Inventory-Mutation-Attempt` or by another. A row is told apart from an older one by the digest of its
+   JSON, so `ledger.rs` writes the same bytes as `domain/ledger.ts`.
+3. An account has eight records at most. A new one takes the place of the oldest that was completed.
+4. `POST /switching-tools/activate` begins to sell from the stock here. It names the latest record, which is
+   complete, a day old at most and agrees with the stock, and says that the old system has stopped. What is
+   sold elsewhere stays held until a later look at the channel agrees too, which the TypeScript worker
+   checks.
+5. Neither changes any stock. Each is one transaction, and those of one account wait for each other.
+6. A record that needs more than a request
+   [may hold here](../../../../../../deployables/platform-api/native/README.md#how-much-answers-may-hold) is
+   left to the TypeScript API as it came, before any of it is stored.
+
 ## Database access
 
-The host reads `DATABASE_URL_INVENTORY` and `DATABASE_URL_MARKETPLACE`, besides what every context
-needs. Its login needs `SELECT` on:
+The host reads `DATABASE_URL_INVENTORY`, `DATABASE_URL_MARKETPLACE`, `DATABASE_URL_PRICING` and
+`DATABASE_URL_CHECKOUT`, besides what every context needs. Its login needs `SELECT` on:
 
 1. `inventory_items`, `inventory_holds`, `inventory_item_ledger`, `inventory_storage_locations`,
    `inventory_channel_stock_allocations`, `inventory_restock_decisions` and
@@ -197,6 +279,8 @@ needs. Its login needs `SELECT` on:
    `event_projection_group_revisions`, `event_projection_poison_events`,
    `event_projection_recovery_markers`, `event_store_events`, `event_store_streams`,
    `event_subscription_applications` and `event_subscription_checkpoints`.
+9. In Pricing's database, `pricing_market_price_estimates`.
+10. In Checkout's database, `event_store_events` and `event_store_streams`.
 
 For its changes it also needs:
 
@@ -210,7 +294,10 @@ For its changes it also needs:
    `inventory_channel_sku_links` and on `inventory_catalog_items`, which it locks and never changes.
    `SELECT`, `INSERT` and `UPDATE` on `inventory_channel_sku_fences`, and these with `DELETE` on
    `inventory_channel_sku_review_looks`.
-4. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
+4. `SELECT`, `INSERT` and `UPDATE` on `inventory_switch_runs`, `inventory_switch_attempts`,
+   `inventory_switch_revisions` and `inventory_switch_cutover_baselines`, `SELECT` and `INSERT` on
+   `inventory_switch_parts` and `inventory_switch_members`, and `DELETE` on `inventory_switch_runs`.
+5. In Marketplace's database, `SELECT` on `event_configuration_store_identity`, and `SELECT` and
    `UPDATE` on `event_request_terminals`.
 
 ## What it refuses and what it keeps
@@ -256,6 +343,23 @@ For its changes it also needs:
 17. An answer about a listing holds what it rests on while it works the product out. The TypeScript reads
     first, and tries up to three times where something changed. A listing whose stored facts cannot be read
     is 500 here, and a revision that is no whole number is 409 `channel_sku_refused`: no listing has one.
+18. Selling begins with the id of a record and an ISO time. Any other id is 409 `run-incomplete` here, any
+    other time 409 `old-writer-not-stopped`, and a body that is `null` 400 `invalid-cutover`.
+19. A `null` body asks for no SKUs here, and a SKU with a zero character in it is told as `missing`.
+20. A new item whose cost is no amount is 400 `validation_failed` here, and so are cards that are counted in at
+    one. A question of what a cost comes to is 400 in a body that is no JSON.
+21. Where another change was first while listing stock was seen to, it is 409 `conflict` here and can be sent
+    again, and what this API cannot do is 500. The TypeScript answers 400 `validation_failed` to both. A
+    field that has no text is 400 "Request failed." here.
+22. Where a checkout asks and a database does not answer, or an event cannot be read, it is 500 here. The
+    TypeScript answers 409. After a 500 the checkout looks its attempt up, so stock that was kept is not
+    taken for stock that was not. A checkout of more than 10,000 events is 500 as well. What a checkout says
+    of the cart it clears is not looked at here.
+23. A hold nobody came back to whose events do not hold together is left as it is here, and the others are
+    ended. The TypeScript ends it where it can, and refuses the checkout where it cannot. Which of
+    a line's holds is asked for may be the 9,007,199,254,740,966th at most here.
+24. The receipt of a hold that ended names the hold and its version here. The TypeScript keeps its events in
+    it as well. Nothing reads either.
 
 ## Proof
 

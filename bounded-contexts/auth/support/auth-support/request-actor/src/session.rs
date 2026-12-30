@@ -63,6 +63,15 @@ pub fn started(events: &[Stored]) -> Result<Option<Started<'_>>, Unresolved> {
     Ok(Some(session))
 }
 
+/// `resolveSessionAuthenticatedAt`: when the only start of a Session was stored, which is one time for
+/// each event. None where it started more than once.
+pub fn signed_in_at(events: &[Stored], times: Vec<String>) -> Option<String> {
+    let of_events = events.iter().zip(times);
+    let mut starts = of_events.filter(|(event, _)| event.kind == STARTED);
+    let (_, at) = starts.next()?;
+    starts.next().is_none().then_some(at)
+}
+
 impl Started<'_> {
     /// The account it acts for. None unless this is that Session, in its User's current generation,
     /// active, unexpired and on one of its own accounts.
@@ -172,6 +181,17 @@ mod tests {
             .shift_remove("sessionGeneration");
         assert_eq!(account(&[old.clone()], 0).as_deref(), Some("acc_1"));
         assert_eq!(account(&[old], 1), None);
+    }
+
+    #[test]
+    fn somebody_signed_in_when_their_only_start_was_stored() {
+        let (one, two) = ("2029-01-01T00:00:00.000Z", "2029-01-02T00:00:00.000Z");
+        let switched = || stored(SWITCHED, json!({ "accountId": "acc_2" }));
+        let at = |events: &[Stored]| signed_in_at(events, vec![one.into(), two.into()]);
+        assert_eq!(at(&[start(json!({})), switched()]).as_deref(), Some(one));
+        assert_eq!(at(&[switched(), start(json!({}))]).as_deref(), Some(two));
+        assert_eq!(at(&[start(json!({})), start(json!({}))]), None);
+        assert_eq!(at(&[]), None);
     }
 
     #[test]

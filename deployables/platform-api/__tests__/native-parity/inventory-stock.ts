@@ -69,6 +69,14 @@ export const stock = {
   backByHand: 90,
   backPartly: 91,
   backFull: 92,
+  wanted: 93,
+  wantedLast: 94,
+  wantedDecided: 95,
+  wantedHeld: 96,
+  wantedCut: 97,
+  wantedCrowded: 98,
+  wantedBefore: 100,
+  wantedLonger: 101,
   unsaid: 99,
 } as const;
 
@@ -184,6 +192,14 @@ const itemsOf: Readonly<Record<keyof typeof stock, Item>> = {
     changes: [{ quantityDelta: 1, reason: "return-restocked", sourceRef: { orderId: "ord_1" } }],
   },
   backFull: { quantity: 2_147_483_647 },
+  wanted: { quantity: 30 },
+  wantedLast: { quantity: 3, holds: [ofOrder(91, 2)] },
+  wantedDecided: { quantity: 9 },
+  wantedHeld: { quantity: 19 },
+  wantedCut: { quantity: 19 },
+  wantedCrowded: { quantity: 8 },
+  wantedBefore: { quantity: 12 },
+  wantedLonger: { quantity: 9 },
   unsaid: { quantity: 2, changes: [1, -1], reason: " ", holds: [{ n: 90, quantity: 1, reason: "" }] },
 };
 
@@ -301,16 +317,18 @@ export async function stockUp(bench: Bench) {
  * Has a request of Marketplace's rest on what there is of an item: on its events, and on its place in
  * the seller's stock. What it answers opens the request, which until then nobody can say the end of.
  */
-export async function decide({ databases }: Bench, side: Side, n: number, request: string) {
+export async function decide({ databases }: Bench, side: Side, of: number | string, request: string) {
   const inventory = databases.on(side, "inventory");
-  const [stream, predicate] = [stockEvents(n), ownerPredicateKey("repricing-stock", accounts.owner, item(n))];
+  const itemId = typeof of === "string" ? of : item(of);
+  const stream = `inventory.item-${itemId}`;
+  const predicate = ownerPredicateKey("repricing-stock", accounts.owner, itemId);
   const { rows } = await inventory.query<{ version: string; generation: string }>(
     `SELECT (SELECT current_version FROM event_store_streams WHERE stream_id = $1)::text AS version,
         COALESCE((SELECT generation FROM event_owner_stream_invalidations WHERE owner_stream_id = $2), 0)::text
           AS generation`,
     [stream, predicate],
   );
-  const target = { itemId: item(n) };
+  const target = { itemId };
   const reserved = (key: string, version: string) => ({
     reservationId: `${request} ${key}`,
     operationId: request,

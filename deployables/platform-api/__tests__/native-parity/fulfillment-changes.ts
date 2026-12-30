@@ -6,8 +6,10 @@ import type { Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import * as fresh from "./freshness";
 import type { Seen, Subscribed } from "./freshness";
+import { operatorReads } from "./fulfillment-choices";
 import { noted, parcels, sellerWords } from "./fulfillment-fixtures";
 import { key } from "./fulfillment-histories";
+import { readyPicks } from "./fulfillment-picks";
 import { bySide, commandCenter, packingSlips, received, sent } from "./fulfillment-reads";
 import { intakeReads } from "./fulfillment-returns";
 import { channelPreferences, listHeader, recovery, setup } from "./fulfillment-settings";
@@ -82,7 +84,7 @@ const abroad: Readonly<Partial<Record<PlatformApiContextName, readonly Subscribe
 const reading =
   (bench: Bench) =>
   (path: string, sources: Readonly<Record<string, Seen>>, reads = "fulfillment"): Ask => {
-    const caller: CallerName = intakeReads.includes(path) ? "platform admin" : "owner";
+    const caller: CallerName = [...intakeReads, ...operatorReads].includes(path) ? "platform admin" : "owner";
     const ask = fresh.after(bench, path, sources, caller);
     const own = { "idempotency-key": key(1), [listHeader]: "anon_enabled" };
     return { ...ask, headers: { ...ask.headers, ...own, [CHASE_SETS_READ_TARGET_CONTEXT_HEADER]: reads } };
@@ -90,7 +92,11 @@ const reading =
 
 /** Reads that wait for the shipments alone, and those that wait for all Fulfillment follows. */
 const exact = [sent(101), commandCenter, packingSlips(id("shp", 101)), recovery(101)];
-const whole = [bySide.bought, received(1), bySide.sold, channelPreferences, setup.account, setup.guest, ...intakeReads];
+const whole = [
+  ...[bySide.bought, received(1), bySide.sold, readyPicks, channelPreferences, setup.account, setup.guest],
+  ...intakeReads,
+  ...operatorReads,
+];
 
 /** A read that names what was just stored waits for the projections it is made of. */
 export async function readAfterWrite(bench: Bench) {
@@ -158,13 +164,11 @@ export async function relayed(bench: Bench) {
   const relay = { relayed: true };
   const post = { method: "POST", body: {} };
   for (const [name, status, ask] of [
-    ["how channels are to ship", 401, at(channelPreferences, "nobody", { method: "PUT", body: {} })],
-    ["where one is to ship from", 403, at(setup.account, "nobody", { method: "PUT", body: {} })],
-    ["how a seller is supported", 403, at(`/operations/accounts/${accounts.owner}/seller-shipping-support`, "nobody")],
-    ["what is to be picked", 401, at("/account/sales/channel-picks/ready", "nobody")],
+    ["labels that are bought", 401, at("/account/sales/channel-postage/buy", "nobody", post)],
     ["a picture of a return", 401, at("/operations/return-intake/evidence/evidence-1", "nobody")],
     ["a return that is taken in", 401, at(`/operations/return-intake/${id("rsh", 1)}/complete`, "nobody", post)],
     ["a label that is bought", 400, at(`${sent(101)}/label/purchase`, "nobody", post)],
+    ["a label that is given back", 400, at(`${sent(101)}/label/void`, "nobody", post)],
     ["a path with a slash at its end", 404, at(`${bySide.bought}/`, "owner")],
     // Nobody escapes a hyphen, so the native host leaves the path to the TypeScript API.
     ["an odd path", 404, at(`${bySide.bought}/no%2Dshipment`, "owner")],
@@ -175,10 +179,18 @@ export async function relayed(bench: Bench) {
   await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "GET /api/marketplace/account/sales/shipments/command-center" });
   await compare.same("handed back", 200, at(commandCenter, "owner"), relay);
   await compare.same("not handed back", 200, at(sent(101), "owner"));
+  // What one host did under a key, the other finds.
+  const packing = at(`${sent(102)}/packing/start`, "owner", { ...post, headers: { "idempotency-key": key(901) } });
+  await compare.same("a change", 200, packing);
+  await bench.restart({ PLATFORM_API_NATIVE_EXCEPT: "fulfillment:writes" });
+  await compare.same("a change, handed back", 200, packing, relay);
+  await compare.same("a read beside it", 200, at(sent(102), "owner"));
   await bench.restart();
 }
 
-/** Nothing has been written, and nothing private is in what the native host tells others. */
+const sentAtOnce = "'fulfillment.channel-package', 'fulfillment.channel-fulfillment-record'";
+
+/** Everything stored is the same on both sides, and nothing private is in what the native host tells others. */
 export async function stored({ compare, databases, fixture, hosts }: Bench) {
   for (const [table, key] of [
     ["fulfillment_shipment_pages", "shipment_id"],
@@ -190,13 +202,20 @@ export async function stored({ compare, databases, fixture, hosts }: Bench) {
     ["fulfillment_postage_label_operations", "operation_key"],
     ["fulfillment_postage_provider_events", "provider_event_id"],
     ["fulfillment_shipment_tenant_resolutions", "shipment_id"],
+    ["fulfillment_payment_fraud_review_holds", "provider_review_id"],
+    ["fulfillment_channel_fulfillment_record_tenant_resolutions", "channel_fulfillment_record_id"],
     ["fulfillment_return_shipment_operator_pages", "return_shipment_id"],
     ["fulfillment_unidentified_return_package_pages", "unidentified_package_id"],
     ["event_store_streams", "stream_id"],
-    ["event_store_events", "global_position"],
+    // Packages are sent several at once, so what is told of them and of their orders is in no order of its own.
+    [
+      "event_store_events",
+      `CASE WHEN stream_category IN (${sentAtOnce}) THEN stream_id END NULLS FIRST, global_position`,
+    ],
   ] as const) {
     const on = (side: Side) => databases.on(side, "fulfillment");
-    const rows = await compare.rows(table, on, `SELECT to_jsonb(row)::text AS row FROM ${table} row ORDER BY ${key}`);
+    const row = "(to_jsonb(row) - 'global_position')::text AS row";
+    const rows = await compare.rows(table, on, `SELECT ${row} FROM ${table} row ORDER BY ${key}`);
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   for (const [name, text, word] of [

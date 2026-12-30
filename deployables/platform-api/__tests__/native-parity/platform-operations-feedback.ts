@@ -1,20 +1,17 @@
-import { request as httpRequest } from "node:http";
 import type { JsonValue } from "@chase-sets/primitives/json";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresEventStore, type PgPoolClient } from "@chase-sets/event-core-postgres";
-import type { PlatformApiContextName } from "../../src/config";
-import { atOnce, everyCaller, type Bench } from "./bench";
+import { everyCaller, type Bench } from "./bench";
 import { accounts, id, type CallerName } from "./callers";
-import { holding, trap, until, type Caught } from "./collections-failures";
-import { readable, send, type Answer, type Ask, type AskOf } from "./compare";
+import { readable, type Answer, type Ask } from "./compare";
 import { sides, type Side } from "./databases";
 import { after } from "./freshness";
-import { publicHost } from "./hosts";
 import * as held from "./identity-attempts";
 import { expected } from "./payments-reads";
 import { theirWords } from "./platform-operations-fixtures";
 import { operator, paths } from "./platform-operations-reads";
 import { ago, day, hour } from "./times";
+import { crowded, deaths, times, writesIn } from "./writes";
 
 type Line = Readonly<Record<string, unknown>>;
 type Data = Readonly<Record<string, JsonValue>>;
@@ -22,10 +19,7 @@ type Event = readonly [kind: string, data?: Data];
 type Door = "front" | "back";
 
 const context = "platform-operations";
-export const align = (bench: Bench, of: PlatformApiContextName = context) => held.align(bench, of);
-export const stored = (bench: Bench, of: PlatformApiContextName = context) => held.events(bench, "native", of);
-/** The context a change is made in, and the status of one that is made. */
-type Made = Readonly<{ of?: PlatformApiContextName; status?: number }>;
+export const { align, stored, dies, leaves, crowd, gaps } = writesIn(context);
 
 const one = (feedback: string, step: string) => `${paths.feedback}/${feedback}/${step}`;
 const dismissal = `${paths.feedback}/dismiss`;
@@ -416,101 +410,6 @@ export async function heldUp(bench: Bench) {
   await bench.sync();
 }
 
-/** The host dies while an event of this kind is stored, or when all is, and then nothing or everything is there. */
-export const deaths = (kind: string) => {
-  const event: Caught = {
-    table: "event_store_events",
-    on: "BEFORE INSERT ON event_store_events",
-    when: `NEW.event_type = '${kind}'`,
-  };
-  const on = "AFTER INSERT ON event_store_events DEFERRABLE INITIALLY DEFERRED";
-  const commit: Caught = { ...event, kind: "CONSTRAINT", on };
-  return [
-    ["the event", event, false],
-    ["the commit", commit, true],
-  ] as const;
-};
-
-/** One of them, for a change that the other side answers `refused` when its database fails. */
-export async function dies(
-  bench: Bench,
-  [name, write, isStored]: ReturnType<typeof deaths>[number],
-  ask: AskOf,
-  refused: number,
-  { of = context, status = 200 }: Made = {},
-) {
-  const { compare, databases } = bench;
-  const by = (side: Side) => (typeof ask === "function" ? ask(side) : ask);
-  const native = databases.on("native", of);
-  const undo = [await trap(native, !isStored, write)];
-  if (!isStored) undo.push(await trap(databases.on("typescript", of), true, write));
-  await compare.alone(
-    `the other side at ${name}`,
-    "typescript",
-    by("typescript"),
-    "front",
-    isStored ? status : refused,
-  );
-  await holding(native, async (caught) => {
-    const answer = send(bench.native().port, by("native")).then(
-      ({ status }) => `answered ${status}`,
-      () => null,
-    );
-    await caught();
-    await bench.native().stop("SIGKILL");
-    compare.note(`the caller of the host that died at ${name}`, await answer);
-  });
-  await until("the end of the write", async () => {
-    const busy = await native.query<{ busy: boolean }>(
-      "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE usename = 'platform_api_native' AND datname = current_database() AND state <> 'idle') AS busy",
-    );
-    return busy.rows[0]?.busy === false;
-  });
-  for (const drop of undo) await drop();
-  await bench.restart();
-  await align(bench, of);
-}
-
-/** The caller leaves while the change is stored, which stores this many events all the same. */
-export async function leaves(
-  bench: Bench,
-  write: Caught,
-  ask: Ask,
-  events: number,
-  { of = context, status = 200 }: Made = {},
-) {
-  const { compare, databases } = bench;
-  const native = databases.on("native", of);
-  const before = await stored(bench, of);
-  const undo = await trap(native, false, write);
-  await holding(native, async (caught) => {
-    const { method = "POST", path, headers, body } = ask;
-    const text = body === undefined ? "" : JSON.stringify(body);
-    const left = httpRequest({
-      host: "127.0.0.1",
-      port: bench.native().port,
-      agent: false,
-      method,
-      path,
-      headers: {
-        ...headers,
-        host: publicHost,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(text),
-      },
-    });
-    left.on("error", () => {});
-    left.end(text);
-    await caught();
-    left.destroy();
-    // Long enough for the host to see it.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  });
-  await until("the change of a caller who left", async () => (await stored(bench, of)) === before + events);
-  await undo();
-  await compare.alone("the same change on the other side", "typescript", ask, "front", status);
-}
-
 /** The host dies before or while a change is stored, and a caller leaves before the answer. */
 export async function failures(bench: Bench) {
   const { compare } = bench;
@@ -532,26 +431,6 @@ export async function failures(bench: Bench) {
   await leaves(bench, kinds[0][1], ask, 1);
   await again("the change of a caller who left, again", ask);
   await bench.sync();
-}
-
-export const crowded = 12;
-export const times = (ask: (n: number) => Ask) => Array.from({ length: crowded }, (_, n) => ask(n));
-
-/** All of it at once, half at either host. The first of the statuses is that of one who did something. */
-export async function crowd(
-  bench: Bench,
-  name: string,
-  allowed: readonly number[],
-  asks: readonly Ask[],
-  events: (done: number) => number,
-  of: PlatformApiContextName = context,
-) {
-  const before = await stored(bench, of);
-  const answers = await atOnce(bench, name, allowed, asks);
-  const done = answers.filter(({ status }) => status === allowed[0]).length;
-  const more = (await stored(bench, of)) - before;
-  bench.compare.note(name, done > 0 && more === events(done) ? null : `${done} answers and ${more} events`);
-  return answers;
 }
 
 /** Many at once, half of them at either host. Only what must hold afterwards is looked at. */
@@ -593,14 +472,4 @@ export async function races(bench: Bench) {
     await bench.sync();
   }
   await gaps(bench);
-}
-
-/** Every stream has all its events, and its head says so, but for those that were seeded with a gap. */
-export async function gaps({ compare, databases }: Bench, of: PlatformApiContextName = context, seeded = 0) {
-  const { rows } = await databases.on("native", of).query<{ count: string }>(
-    `SELECT count(*) FROM (SELECT stream_id FROM event_store_events GROUP BY stream_id
-        HAVING max(stream_version) <> count(*)
-          OR max(stream_version) <> (SELECT current_version FROM event_store_streams s WHERE s.stream_id = event_store_events.stream_id)) AS gaps`,
-  );
-  compare.note("gaps in a stream", rows[0]!.count === `${seeded}` ? null : rows[0]!.count);
 }

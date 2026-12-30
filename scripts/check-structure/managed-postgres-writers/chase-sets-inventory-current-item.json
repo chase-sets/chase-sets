@@ -4,7 +4,7 @@
   "manifest": "3dda91dabe76e05d4f19014a293307dcfbf44db6ace982d06f34b76346c46683",
   "through": ["chase-sets-event-store", "chase-sets-inventory-order-reservation-runner"],
   "consumers": {
-    "src/incumbent_tests.rs": "b5c05eba83b169d3d47fbb9d22b8ac1abc82fcda823f331005a5f56d1dffea5c",
-    "src/lib.rs": "839a36e5b76e761f19b88cb91a69ec89f78749864337e57171a639f13eac720a"
+    "src/incumbent_tests.rs": "d2d0ec95b5f886241f4be03db4d13b5043e4164b1c5e6d63bfcd45da144b03a4",
+    "src/lib.rs": "2ddd1a615cd6f321c71d4fd4a8815486c44a733294ed51771602acef20d4184e"
   }
 }

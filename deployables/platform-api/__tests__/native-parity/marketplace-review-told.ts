@@ -6,7 +6,7 @@ import { sides, type Side } from "./databases";
 import { contextOf } from "./marketplace-histories";
 import { eligible } from "./marketplace-reviews";
 import type { Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 import { day } from "./times";
 
 const { owner, stranger } = accounts;
@@ -19,8 +19,8 @@ let made = 0;
 const next = () => (made += 1);
 /** What a caller calls a change, the same in every run. */
 export const attempt = () => `parity-attempt-of-reviews-${String(next()).padStart(4, "0")}`;
-export const align = (bench: Bench) => strikes.align(bench, context);
-export const events = (bench: Bench) => strikes.stored(bench, context);
+export const align = (bench: Bench) => strikes.align(bench);
+export const events = (bench: Bench) => strikes.stored(bench);
 
 /** The id each side gave what it stored. */
 export type Ids = Readonly<Record<Side, string>>;
@@ -123,9 +123,9 @@ export async function refused(
   name: string,
   reason: string,
   ask: Parameters<Bench["compare"]["same"]>[2],
-  { door = "front", status = 400 }: Readonly<{ door?: Door; status?: number }> = {},
+  { door = "front", status = 400, relayed }: Readonly<{ door?: Door; status?: number; relayed?: boolean }> = {},
 ) {
-  const { native } = await bench.compare.same(name, status, ask, { door });
+  const { native } = await bench.compare.same(name, status, ask, { door, relayed });
   const { error } = native.json<{ error?: Readonly<{ code: string; message: string }> }>();
   const is = reason.includes(" ") ? error?.message : error?.code;
   bench.compare.note(name, is === reason ? null : `is told ${native.text}`);

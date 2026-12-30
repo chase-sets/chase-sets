@@ -36,7 +36,9 @@ import {
   nativeJobUsesEbay,
   nativeJobWarning,
   nativeJobVariable,
+  nativeJobDelivers,
   nativeJobRunsApart,
+  nativeJobStandsAlone,
   nativeVoyageEnvironment,
   validNativeEasyPostAccount,
   validNativeEbay,
@@ -1697,7 +1699,7 @@ export type DiscoveryCategoryNative =
       sharedDispatches: Readonly<Partial<Record<NativeSharedGroupName, ProjectionDispatch>>>;
       /**
        * Each selected scheduled job's runner, by job: absent when it refused at boot, in which
-       * case its TypeScript runner keeps the job.
+       * case its TypeScript runner, where it has one, keeps the job.
        */
       jobRunners: Readonly<Partial<Record<NativeJobName, WorkerRunner>>>;
       /** The host's idle check: absent when not selected, or when it refused at boot. */
@@ -1715,14 +1717,26 @@ export type DiscoveryCategoryNative =
 export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
   "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 /**
- * Admits one pass at a time across the fleet of the jobs that can take a minute: those
- * that wait on a server outside our databases (the notification dispatchers on a mail
- * provider, the label jobs on EasyPost, the search embeddings on Voyage, the webhook
- * dispatcher on agents, the evidence cleanup on a bucket) and the long ones. They run
- * beside the host's other passes, so that they hold back no projection. The connection
- * budget counts it as a second holder.
+ * Admits one pass at a time across the fleet of the jobs that can take a minute, except
+ * those that deliver: the ones that wait on a server outside our databases (the label jobs
+ * on EasyPost, the search embeddings on Voyage, the evidence cleanup on a bucket) and the
+ * long ones. They run beside the host's other passes, so that they hold back no projection.
+ * The connection budget counts it as a second holder. It is named after the dispatchers,
+ * which had it first: a new name would let a new worker's pass run beside an old one's.
  */
 export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";
+/**
+ * Admits one pass at a time across the fleet of the jobs that deliver: the notification
+ * dispatchers, which wait on a mail provider, and the webhook dispatcher, which waits on
+ * agents. They run beside the long jobs too, and the connection budget counts a third holder.
+ */
+export const DELIVERY_ADMISSION_LEASE = "projection-host-admission:delivery";
+/**
+ * How often a delivery asks again while another worker's has that admission. The dispatch
+ * lane visits its runners one a second, so a dispatcher that was refused would come back
+ * only after all the others, perhaps to be refused again.
+ */
+export const DELIVERY_RETRY_MS = 250;
 /**
  * Outlasts the longest a host can hold sessions without this worker renewing:
  * one pass (the socket's 75 s envelope, a statement finishing and socket I/O)
@@ -1802,6 +1816,11 @@ export function createHostAdmission(
     startWaiting?: () => Promise<boolean>;
     /** The lease that is the admission; the host's own unless its passes run beside those. */
     leaseName?: string;
+    /**
+     * How often a pass asks again, for as long as it may wait for its turn, while another
+     * replica holds the admission. Without it that is reported as contention at once.
+     */
+    elsewhereRetryMs?: number;
     logger?: HostLogger;
   }> = {},
 ): HostAdmission {
@@ -1811,6 +1830,7 @@ export function createHostAdmission(
   const unansweredMs = options.unansweredMs ?? HOST_UNANSWERED_PASS_MS;
   const retryMs = options.retryMs ?? HOST_ADMISSION_RETRY_MS;
   const turnWaitMs = options.turnWaitMs ?? HOST_TURN_WAIT_MS;
+  const { elsewhereRetryMs } = options;
   const startWaiting = options.startWaiting ?? (async () => false);
   let lease: PlatformLease | null = null;
   let busy: "idle" | "pass" | "unanswered" | "starting" = "idle";
@@ -1892,7 +1912,10 @@ export function createHostAdmission(
           if (busy !== "idle") return false;
           // A probe that cannot answer does not hold passes back.
           if (await startWaiting().catch(() => false)) return false;
-          if (!(await acquire())) return false;
+          if (!(await acquire())) {
+            if (elsewhereRetryMs === undefined) return false;
+            return { after: new Promise((resolve) => setTimeout(resolve, elsewhereRetryMs).unref?.()) };
+          }
           busy = "pass";
           exitedDuringPass = false;
           // It has its turn: the next time it asks, it is the last to arrive.
@@ -2172,6 +2195,8 @@ export type DiscoveryCategoryStartup =
       admission: HostAdmission;
       /** The admission of the jobs that run apart, which no start waits for or holds. */
       dispatchAdmission: Pick<HostAdmission, "pass" | "exited">;
+      /** The admission of those among them that deliver, which waits for none of the others. */
+      deliveryAdmission: Pick<HostAdmission, "pass" | "exited">;
       /** Ends the startup hold; later holds (passes, restarts) are untouched. */
       end: () => Promise<void>;
     }>;
@@ -2231,7 +2256,12 @@ export async function admitDiscoveryCategoryStartup(
     leaseName: NOTIFICATION_DISPATCH_ADMISSION_LEASE,
     logger: input.logger,
   });
-  return { mode: "native", admission, dispatchAdmission, end };
+  const deliveryAdmission = createHostAdmission(leases, input.ownerId, {
+    leaseName: DELIVERY_ADMISSION_LEASE,
+    elsewhereRetryMs: DELIVERY_RETRY_MS,
+    logger: input.logger,
+  });
+  return { mode: "native", admission, dispatchAdmission, deliveryAdmission, end };
 }
 
 /**
@@ -2407,7 +2437,7 @@ export async function startDiscoveryCategoryNative(
     await startup.end();
     return { state: "off" };
   }
-  const { admission, dispatchAdmission } = startup;
+  const { admission, dispatchAdmission, deliveryAdmission } = startup;
   // A deployed worker whose picker or shared group binding alone is refused
   // keeps category and search native, without that group; it stays on TypeScript.
   let picker = input.picker === true;
@@ -2459,12 +2489,12 @@ export async function startDiscoveryCategoryNative(
     shared = shared.filter((name) => !sharedGroupCreatesZeroTaxOrders(name));
   }
   const refuseJob = (job: NativeJobName, stage: "host" | "dispatcher", reason: string) =>
-    input.logger.error("Native job refused at boot; the TypeScript runner keeps the job.", {
-      type: "native-job-host.boot_refused",
-      job,
-      stage,
-      reason,
-    });
+    input.logger.error(
+      nativeJobStandsAlone(job)
+        ? "Native job refused at boot; this worker does not run the job."
+        : "Native job refused at boot; the TypeScript runner keeps the job.",
+      { type: "native-job-host.boot_refused", job, stage, reason },
+    );
   // And every job, which appends too.
   if (!input.commitWakes) {
     for (const { name } of jobs) refuseJob(name, "host", "wakes");
@@ -2653,9 +2683,10 @@ export async function startDiscoveryCategoryNative(
         logger: input.logger,
         admission: {
           ...admission,
-          // An exited host holds no session of either admission's passes.
+          // An exited host holds no session of any admission's passes.
           exited: async () => {
-            if (!replacing) await Promise.all([admission.exited(), dispatchAdmission.exited()]);
+            if (!replacing)
+              await Promise.all([admission.exited(), dispatchAdmission.exited(), deliveryAdmission.exited()]);
           },
         },
       });
@@ -2796,7 +2827,11 @@ export async function startDiscoveryCategoryNative(
         // While sellers may not ask for labels, only files and labels already sent are followed.
         ...(nativeJobReadsLabelsSetting(name) ? { pendingParameters: [String(input.ebayListingLabels === true)] } : {}),
         control: input.control,
-        admission: nativeJobRunsApart(name) ? dispatchAdmission : passing("category").admission,
+        admission: nativeJobDelivers(name)
+          ? deliveryAdmission
+          : nativeJobRunsApart(name)
+            ? dispatchAdmission
+            : passing("category").admission,
         logger: input.logger,
       });
       const attested = await attestSharedGroup(

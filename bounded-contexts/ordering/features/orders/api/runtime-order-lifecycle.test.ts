@@ -104,8 +104,9 @@ describe("ordering order runtime: order creation and cancellation", () => {
     // non-locking fast path since the seller never set a cap) + 1
     // unconditional Open Order claim insert (untracked would under-count
     // if the seller sets a cap later while this order is still open) + 1 update that uses the place
-    // reserved for the offer, in one transaction with that insert (BEGIN and COMMIT).
-    expect(db.query).toHaveBeenCalledTimes(7);
+    // reserved for the offer, in one transaction with that insert (BEGIN and COMMIT) + 1 update and 1 insert that
+    // turn the units claimed for the offer into the order's own, in their transaction (BEGIN and COMMIT).
+    expect(db.query).toHaveBeenCalledTimes(11);
     const createdEvent = readAllEvents().find((event) => event.eventType === "ordering.order.created");
     expect(createdEvent?.payload).toMatchObject({
       sourceType: "offer-acceptance",

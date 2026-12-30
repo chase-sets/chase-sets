@@ -153,8 +153,7 @@ A route the TypeScript gains fails that test until it is added here or there.
     for the session's account alone. So are the price of a listing, how many of it are offered and how many a buyer can have,
     the number of its card's certificate and whether it is on sale, and the review of the seller's stock that is not on sale.
     Another account's listing is not found.
-16. Anyone may keep a draft of what they would sell. It belongs to the guest that a header names, by an id that
-    begins with `anon_`. Whoever has `listings.manage` and names the same guest claims it for the session's
+16. Anyone may keep a draft of what they would sell. It belongs to the guest who made it. Whoever has `listings.manage` and names the same guest claims it for the session's
     account, and no other account can after that.
 17. What a listing would come to is told with `listings.manage`, by the terms of the session's account and for
     that account's own stock. Another account's item is not found. What the standard terms leave a seller is
@@ -420,13 +419,14 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     such a price. An item no item is named like is 400 `listing_request_id_invalid`, and one the account does
     not have 400 `inventory_item_not_found`.
 23. The first thing wrong with an offer, a price or a decline is told in the words of the TypeScript route, as
-    400 `validation_failed`. A body that is no JSON or is `null` is told in words of our own, and so is a product
-    no product is named like. A text with a NUL is refused. A card whose dimensions cannot be read is 500.
+    400 `validation_failed`. No body names no fields, and one that is no JSON or no object is refused, as in the
+    changes of point 12. So is an offer, a card or a product by an id nothing can be stored under, before anything
+    is read. A text with a NUL is refused. A card whose dimensions cannot be read is 500.
 24. A buyer makes at most 25 offers in 24 hours by the database's clock, counted on the offers' page, so one that
     is not there yet is not counted. The next is 400 `offer_daily_submission_cap_reached`.
 25. An offer, or the policy it follows, whose events cannot be read is 409 `history_incomplete`. Among many it is
     500 for all of them, and those before it are changed. A database that fails is 500.
-26. A price another change came before is 400 `validation_failed`, one within a policy 409
+26. An offer, a price or a decline another change came before is 409 `conflict`, a price within a policy 409
     `managed_offer_conflict`, and a pause, a resumption or a withdrawal 409 `offer_conflict`.
 27. A step of a policy is refused with a code alone: 400 `invalid_authority` for a request that is none, 404
     `not_found` for a policy that is not the caller's, 409 `invalid_authority` for terms the policy or its offers do
@@ -464,6 +464,8 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
     card in a slab has to have the form the policy asks for, 400 `listing_certification_number_invalid`. A snapshot
     sent as text counts as none if the text is no JSON. JSON that cannot be held here, such as half of a surrogate
     pair, is 400 `listing_inventory_snapshot_invalid`.
+    What a page shows, once Inventory records the same, is kept as Marketplace's own row of the item, with the
+    version of the item's history it was read at. A row that is as new already stays as it is.
 32. An item Marketplace knows whose place has no address is 500. One that a page shows, and whose place has none in
     Inventory, is 400 `inventory_item_not_found`. One whose events, or those of its place or its holds, do not hold
     together, is 500. Nothing is stored for any of them. A name that made a listing at one id is no name for a
@@ -485,8 +487,9 @@ In the platform's own database, `PLATFORM_CONTROL_DATABASE_URL`, it needs `SELEC
 36. What a photo shows, the order of the photos and that one is shown no longer are changed without a name, so a
     change that is sent twice is made twice, and one another change came before is 500 and stores nothing. A photo
     the listing does not show, an order that does not name each shown photo once, a place or a view that is no
-    short name in lower case, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo
-    may not hold what a review may not, with the same codes, unless the photo says it already.
+    short name in lower case, a time of capture that is not written as `2026-12-01T10:00:00Z` is, with or without
+    parts of a second, and a withdrawn listing are 400 `listing_command_rejected`. A description of a photo may not
+    hold what a review may not, with the same codes, unless the photo says it already.
 
 ## Proof
 

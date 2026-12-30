@@ -14,7 +14,7 @@ import { evidencePolicy, gate, gateKey } from "./marketplace-policies";
 import { align, context, events, last, refused, says, storing, tell, whyNot } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
 import { expected } from "./payments-reads";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 
 const operator = "platform admin";
 const drafts = `${evidencePolicy}/drafts`;
@@ -511,12 +511,12 @@ export async function policiesTogether(bench: Bench) {
   const all = strikes.deaths(revised);
   for (const death of all) {
     const { one, body } = await begun(bench);
-    await strikes.dies(bench, death, put(bench, one, body), 500, { of: context });
+    await strikes.dies(bench, death, put(bench, one, body), 500);
     const { native } = await compare.same(`limits after a death at ${death[0]}`, 200, put(bench, one, body));
     expected(bench, `limits after a death at ${death[0]}`, native, () => native.json<Made>().version, death[2] ? 3 : 2);
   }
   const left = await begun(bench);
-  await strikes.leaves(bench, all[0][1], put(bench, left.one, left.body), 1, { of: context });
+  await strikes.leaves(bench, all[0][1], put(bench, left.one, left.body), 1);
   await bench.sync();
 }
 
@@ -536,12 +536,12 @@ export async function policyRaces(bench: Bench) {
   const { one, body } = await begun(bench);
   const before = await events(bench);
   const changes = strikes.times(() => put(bench, one, body));
-  const answers = await strikes.crowd(bench, "limits changed many times", [200, 500], changes, (done) => done, context);
+  const answers = await strikes.crowd(bench, "limits changed many times", [200, 500], changes, (done) => done);
   const versions = answers.filter(({ status }) => status === 200).map((answer) => answer.json<Made>().version);
   const inOrder = versions.sort((left, right) => left - right).every((version, n) => version === n + 2);
   bench.compare.note("versions of the limits", inOrder && (await events(bench)) > before ? null : versions.join());
   const many = strikes.times((n) => draft(bench, { policyName: `One of many ${n}`, rules }));
-  await strikes.crowd(bench, "many drafts", [201], many, (done) => done, context);
-  await strikes.gaps(bench, context, 1);
+  await strikes.crowd(bench, "many drafts", [201], many, (done) => done);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

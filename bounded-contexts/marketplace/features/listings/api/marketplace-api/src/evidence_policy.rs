@@ -137,6 +137,7 @@ impl Read {
 
 pub const POLICY: Definition = Definition {
     context: NAME,
+    source: NAME,
     key: KEY,
     schema: "Guided Listing Evidence Policy v1: stable identity/trait/price/seller selectors with additive photo-slot, image, trust, and acknowledgment requirements",
 };

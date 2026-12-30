@@ -1896,7 +1896,12 @@ pub trait SavedLists {
     /// and line ids make it one addition however often it is sent. The answer and its receipt.
     async fn add_to_saved_list(&self, addition: &impl Serialize) -> Result<(SavedListAddition, Option<Receipt>), ApiError>;
     /// Saves a guest's addition as an intent owned by `guest` (`CreateAnonymousSavedListIntentRequest`).
-    async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError>;
+    async fn saved_list_intent(
+        &self,
+        guest: &str,
+        intent: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<SavedListIntent, ApiError>;
     /// What the account needs to finish `guest`'s saved addition.
     async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError>;
     /// Finishes it (`ClaimAnonymousSavedListIntentRequest`): the kept product, added to the list
@@ -1919,12 +1924,17 @@ impl SavedLists for Caller<'_> {
         self.write::<SavedListAddition>(req).await
     }
 
-    async fn saved_list_intent(&self, guest: &str, intent: &impl Serialize) -> Result<SavedListIntent, ApiError> {
+    async fn saved_list_intent(
+        &self,
+        guest: &str,
+        intent: &impl Serialize,
+        client: Option<corten::ClientIp>,
+    ) -> Result<SavedListIntent, ApiError> {
         let req = self
             .request(Method::POST, "/api/collections/guest/saved-list-intents", COLLECTIONS)
             .header(ANONYMOUS_SAVED_LIST_HEADER, guest)
             .json(intent);
-        Ok(self.write::<SavedListIntentBody>(req).await?.0.intent)
+        Ok(self.write::<SavedListIntentBody>(from_visitor(req, client)).await?.0.intent)
     }
 
     async fn saved_list_claim(&self, guest: &str, intent: &str) -> Result<SavedListClaim, ApiError> {
@@ -1963,10 +1973,17 @@ pub trait Marketplace {
     async fn standard_terms(&self, price: &str) -> Result<StandardTerms, ApiError>;
     /// Report a listing (`POST /listings/{id}/report`): as the account signed in, else as the
     /// visitor `anonymous` (`anon_..`, marketplace's report cookie). A second report from the
-    /// same reporter is a 409 `report_already_submitted`; too many in ten minutes a 429. The
+    /// same reporter is a 409 `report_already_submitted`; too many in ten minutes, counted by the
+    /// visitor's address, a 429. The
     /// report's `attemptId` makes it one report however often it is sent (a 409
     /// `attempt_conflict` for the same attempt with other words).
-    async fn report_listing(&self, listing: &str, anonymous: &str, report: &ListingReport<'_>) -> Result<(), ApiError>;
+    async fn report_listing(
+        &self,
+        listing: &str,
+        anonymous: &str,
+        report: &ListingReport<'_>,
+        client: Option<corten::ClientIp>,
+    ) -> Result<(), ApiError>;
     /// Report a review (`POST /reviews/{id}/report`), as the account signed in only: a visitor is
     /// a 401. A second report from the same account is a 409 `report_already_submitted`. Its
     /// `attemptId` makes it one report, as a listing's.
@@ -1996,12 +2013,18 @@ impl Marketplace for Caller<'_> {
         Ok(self.write(req).await?.0)
     }
 
-    async fn report_listing(&self, listing: &str, anonymous: &str, report: &ListingReport<'_>) -> Result<(), ApiError> {
+    async fn report_listing(
+        &self,
+        listing: &str,
+        anonymous: &str,
+        report: &ListingReport<'_>,
+        client: Option<corten::ClientIp>,
+    ) -> Result<(), ApiError> {
         let req = self
             .request(Method::POST, &format!("/api/marketplace/listings/{}/report", segment(listing)), MARKETPLACE)
             .header(ANONYMOUS_REPORT_HEADER, anonymous)
             .json(report);
-        self.write::<serde_json::Value>(req).await.map(|_| ())
+        self.write::<serde_json::Value>(from_visitor(req, client)).await.map(|_| ())
     }
 
     async fn report_review(&self, review: &str, report: &ListingReport<'_>) -> Result<(), ApiError> {
@@ -6999,6 +7022,10 @@ pub struct SellerListing {
     /// `channel-inbound-dark` or `quantity-sold` (the cap is then only its last number). `None` when
     /// no reason was recorded.
     pub pause_reason: Option<String>,
+    /// While that is `quantity-sold`: what keeps the listing off sale after a new quantity, `seller`,
+    /// `channel-inbound-dark` or `policy-input-missing`. `None` when nothing does. An API of an earlier
+    /// release does not say.
+    pub pause_reason_before_sold: Option<String>,
     /// `InventoryCapacityRecoveryBlock`: stock is back, and this keeps the listing paused.
     pub inventory_capacity_recovery_block: Option<String>,
     /// The stock it sells.
@@ -7523,6 +7550,8 @@ pub struct ListingRow {
     pub status: String,
     /// As on [`SellerListing`].
     pub pause_reason: Option<String>,
+    /// As on [`SellerListing`].
+    pub pause_reason_before_sold: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
     /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.

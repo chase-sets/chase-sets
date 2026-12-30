@@ -1,14 +1,29 @@
-//! The reads of a checkout that Checkout answers from its own tables alone: a Sell List and what a
-//! seller needs to confirm it, what a buyer's payment came to, and what became of a command. For the
-//! platform API's native host. README.md lists them and the database access they need.
+//! The reads of a checkout that Checkout answers from its own tables and streams alone: a cart and
+//! whether it can be bought, a checkout session, a Sell List and what a seller needs to confirm it, what a
+//! buyer's payment came to, what became of a command, and what support finds under a reference. For the platform API's native host. README.md lists them
+//! and the database access they need.
 
 mod attempts;
+mod cart;
+mod cart_attempt;
+mod cart_commands;
+mod cart_merge;
+mod cart_state;
 #[cfg(test)]
 mod incumbent_tests;
+mod list_change;
+mod list_confirmation;
+mod list_lines;
 mod offer_match;
 mod payments;
+mod readiness;
 mod routes;
 mod sell_list;
+mod session_change;
+mod session_state;
+mod sessions;
+mod signals;
+mod support;
 
 pub use routes::CONTEXT;
 

@@ -1,6 +1,6 @@
 //! What the promotion of one observation by itself reads and keeps besides: the row of the
 //! observation, the other names it found, and the pictures of its Item.
-use super::{Catalog, Error, Fault, ToSql, get};
+use super::{Catalog, Context, Error, Fault, Handler, ToSql, get};
 use crate::promotion::{
     aliases::{self, Alias, ITEM},
     apply::alone::{self, Observation},
@@ -9,7 +9,7 @@ use crate::promotion::{
     source::Revision,
 };
 use serde_json::Value;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use tokio_postgres::Row;
 
 /// `getSourceObservationDetail`
@@ -58,6 +58,12 @@ const TARGET: &str = "SELECT target_id FROM catalog_source_observation_alias_can
        AND alias_language_code = $5 AND alias_type = $6 AND provider_key = $7
        AND source_category = $8
      ORDER BY alias_hash LIMIT 1";
+/// The same for all names of some observations.
+const TARGETS: &str = "SELECT observation_id, target_kind, target_key, normalized_alias_text,
+         alias_language_code, alias_type, provider_key, source_category, target_id
+     FROM catalog_source_observation_alias_candidates
+     WHERE target_id IS NOT NULL AND observation_id = ANY($1)
+     ORDER BY alias_hash";
 /// Its second one.
 const KEEP: &str = "WITH reconciled AS (
          DELETE FROM catalog_source_observation_alias_candidates
@@ -108,6 +114,45 @@ fn alias(row: &Row) -> Result<Alias, Error> {
         review: get(row, 14)?,
         ..Alias::default()
     })
+}
+
+/// `upsertSourceObservationAliasCandidates` of the names that observations were found to have, in
+/// that order and in the transaction of `handler`.
+pub async fn keep_aliases(
+    handler: &mut Handler<'_>,
+    context: &Context,
+    found: Vec<Alias>,
+    observed_at: &str,
+) -> Result<(), Error> {
+    let of: Vec<&str> = found
+        .iter()
+        .filter_map(|of| of.observation.as_deref())
+        .collect();
+    let mut targets = HashMap::new();
+    for row in handler.rows(TARGETS, &[&of]).await? {
+        let alias = Alias {
+            kind: get(&row, 1)?,
+            key: get(&row, 2)?,
+            normalized: get(&row, 3)?,
+            language: get(&row, 4)?,
+            of: get(&row, 5)?,
+            provider: get(&row, 6)?,
+            category: get(&row, 7)?,
+            ..Alias::default()
+        };
+        let place = (get(&row, 0)?, alias.hashed(None));
+        targets.entry(place).or_insert(get(&row, 8)?);
+    }
+    let kept = aliases::kept(found, &targets).map_err(|_| Error::State)?;
+    let mut catalog = Catalog { handler, context };
+    for (alias, before) in kept {
+        let stored = aliases::Rows::keep(&mut catalog, &alias, &before, observed_at).await;
+        stored.map_err(|fault| match fault {
+            Fault::Store(error) => error,
+            Fault::Refused(_) => Error::State,
+        })?;
+    }
+    Ok(())
 }
 
 impl aliases::Rows for Catalog<'_, '_> {

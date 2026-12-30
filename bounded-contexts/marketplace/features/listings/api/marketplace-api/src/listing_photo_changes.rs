@@ -13,6 +13,7 @@ use crate::{
 use chase_sets_api_mounts::{Answer, Body, Failed, coerce};
 use chase_sets_event_store::{Append, Expected, Pool, append};
 use chase_sets_marketplace_inventory_supply_runner::listing::{STREAM, Status};
+use chase_sets_marketplace_offer_policy_runner::schema::datetime;
 use chase_sets_projection_runner::js;
 use http::StatusCode;
 use serde_json::{Value, json};
@@ -34,7 +35,7 @@ enum Asked<'a> {
     Remove { photo: &'a str },
 }
 
-/// What a photo shows. What is left out is taken from the photo.
+/// What a photo shows. What is left out is stored as nothing.
 #[derive(Debug, Default, PartialEq)]
 struct Said {
     slot: Option<String>,
@@ -155,6 +156,9 @@ impl<'a> Asked<'a> {
                     let (code, words) = unsafe_text.told();
                     let answer = Answer::error(StatusCode::BAD_REQUEST, code, words);
                     return Err(Stop::Told(answer));
+                }
+                if !said.captured.as_deref().is_none_or(datetime) {
+                    return Err(rejected());
                 }
                 let payload = json!({
                     "photoId": photo,
@@ -284,6 +288,32 @@ mod tests {
         // What is wrong with its place is told first.
         let both = json!({ "altText": "\u{202e}", "slotId": "B" });
         assert_eq!(decided(Step::Classify, "pho_2", both), rejected());
+    }
+
+    /// An accepted offer keeps when a photo was taken as a date and time in UTC, so nothing else is stored.
+    #[test]
+    fn a_photo_is_taken_at_a_time_of_utc() {
+        for at in ["2026-12-30T18:00:00Z", " 2026-12-30T18:00:00.123Z "] {
+            let body = json!({ "capturedAt": at });
+            let payload = decided(Step::Classify, "pho_1", body).unwrap();
+            assert_eq!(payload["capturedAt"], at.trim());
+        }
+        for at in [
+            "2026-12-30",
+            "2026-12-30T18:00:00",
+            "2026-12-30T18:00:00+00:00",
+            "2026-02-30T18:00:00Z",
+            "yesterday",
+        ] {
+            let body = json!({ "capturedAt": at });
+            assert_eq!(decided(Step::Classify, "pho_1", body), rejected(), "{at}");
+        }
+        // The words are judged first.
+        let both = json!({ "altText": "\u{202e}", "capturedAt": "yesterday" });
+        assert!(matches!(
+            decided(Step::Classify, "pho_2", both),
+            Err(Stop::Told(_))
+        ));
     }
 
     #[test]

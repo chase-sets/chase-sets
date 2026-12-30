@@ -24,6 +24,13 @@
     "partial_amount": "Partial refund amount",
     "amount_only_partial": "Only a partial refund takes an amount. Choose Partial refund, or clear the amount. Nothing was decided."
   },
+  "support_case": {
+    "step_optional": "Optional",
+    "step_not_needed": "Not needed",
+    "offer_waiting": "Waiting for an answer",
+    "offer_accepted": "Accepted",
+    "offer_declined": "Declined"
+  },
   "support_return": {
     "title": "Returned item",
     "waiting": "The seller has until {date} to check the item. The buyer’s refund goes out after that, unless the seller reports a problem.",
@@ -206,7 +213,19 @@
     "shipping_start": "Turn shipping on",
     "shipping_save": "Change shipping",
     "shipping_reason_needed": "Give a reason of up to 500 characters. Shipping was not changed.",
-    "shipping_changed": "Shipping for this account has already been changed. Check it below before you try again."
+    "shipping_changed": "Shipping for this account has already been changed. Check it below before you try again.",
+    "evidence_photos": "Support case photos",
+    "evidence_photos_about": "Buyers and sellers send photos with a problem. This lets the platform admins in this account open them on every support case. Each time someone opens a photo is recorded.",
+    "evidence_photos_on": "On. Platform admins in this account can open the photos on every case.",
+    "evidence_photos_off": "Off. Platform admins in this account can't open the photos on other people's cases.",
+    "evidence_photos_turn_on": "Let them open photos",
+    "evidence_photos_turn_off": "Stop access to photos",
+    "evidence_photos_recent": "You need to have signed in within the last 15 minutes.",
+    "evidence_photos_not_listed": "You aren't on the list of people who can change this. The list is part of the deployment's settings.",
+    "evidence_photos_sign_in": "Nothing was changed. You signed in more than 15 minutes ago, so sign in again and then make the change.",
+    "evidence_photos_changed": "Access to photos has already been changed. Check it below before you try again.",
+    "evidence_photos_unread": "We couldn't read whether this account can open support case photos. Reload to try again.",
+    "sign_in_again": "Sign in again"
   },
   "attention": {
     "reason_failed": "It could not be read. Reload to try again.",

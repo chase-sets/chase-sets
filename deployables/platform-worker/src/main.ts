@@ -12,6 +12,7 @@ import {
   bindInventoryDraftListingConsumer,
   createMarketplaceChannelInboundClampCapability,
   createMarketplaceListingConsumer,
+  createMarketplaceDraftPhotoPort,
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
 } from "@chase-sets/marketplace/server";
@@ -189,6 +190,7 @@ import {
   nativeEmail,
   nativeEvidence,
   nativeJobRunsApart,
+  nativeJobStandsAlone,
   nativeJobSchedules,
   placeNativeJobs,
   type NativeJobName,
@@ -447,7 +449,14 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       ebayListingLabelsEnabled: config.ebayListingLabelsEnabled,
       ebayListingStockEnabled: config.ebayListingStockEnabled,
+      ebayListingPhotosEnabled: config.ebayListingPhotosEnabled,
       ebayListingComparisonEnabled: config.ebayListingComparisonEnabled,
+      // Photos from a seller's eBay listings go into their drafts here, stored where the API stores uploads. Support
+      // evidence shares that store, so its settings are the listing photo settings.
+      listingPhotoStorage: createCatalogAssetStorage(config.supportEvidenceStorage),
+      ...(pools.marketplace
+        ? { draftListingPhotos: createMarketplaceDraftPhotoPort(() => runtime?.services.marketplace) }
+        : {}),
       // Closing an account here ends its TCGplayer extension's grant in Auth.
       connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
@@ -994,8 +1003,10 @@ const runnerGroups = [
   createRunnerGroup("dispatch", jobRunners.dispatch, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", jobRunners.scheduled, config.scheduledMaxConcurrentRunners),
   // Apart from the TypeScript lanes: a native job can wait more than a minute for one of
-  // the host's two admissions, which must not hold back the TypeScript jobs. Each
-  // admission lets one pass in at a time, so one slot serves the jobs under it.
+  // the host's admissions, which must not hold back the TypeScript jobs. Each
+  // admission lets one pass in at a time, so one slot serves the jobs under it. Those that
+  // deliver have the third admission and stay in the dispatch group, so no long job is ahead
+  // of them there.
   createRunnerGroup(
     NATIVE_JOBS_RUNNER_GROUP,
     nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),
@@ -1354,13 +1365,17 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
           : { mode: "off", fallback: true },
       ]),
     ),
-    // Each configured job: native, on TypeScript as a fallback when it refused, or off when this worker does not run it.
+    // Each configured job: native, on TypeScript as a fallback when it refused and has a runner there, or off when this
+    // worker does not run it.
     nativeJobs: Object.fromEntries(
       config.nativeJobs.map((name) => [
         name,
         hostedJobRunners.some((runner) => runner.name === name)
           ? { mode: "native" }
-          : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
+          : {
+              mode: "off",
+              ...(nativeJobs.some((job) => job.name === name) && !nativeJobStandsAlone(name) ? { fallback: true } : {}),
+            },
       ]),
     ),
     // Selected but refused at boot: caught-up groups are polled as with the check off.

@@ -1649,6 +1649,26 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
   }
 
   /**
+   * The name a checkout's next payment takes. A payment that was never sent to the processor is followed by one named
+   * after it, so the buyer can press Pay again in the same checkout. Any other payment keeps the checkout's name.
+   */
+  async function checkoutPaymentReference(sessionId: string, accountId: AccountId) {
+    let reference = sessionId;
+    for (;;) {
+      const named =
+        (await getPaymentBySource(deps.db, "checkout", reference, accountId)) ??
+        (await getActivePaymentCreationReservationBySource(deps.db, "checkout", reference, true));
+      const payment =
+        named?.buyer_account_id === accountId
+          ? await loadExistingPaymentSnapshot(named.payment_id as PaymentId, accountId)
+          : null;
+      if (payment?.failure_code !== "payment_creation_rejected" || payment.processor_payment_reference)
+        return reference;
+      reference = `${sessionId}:after:${payment.payment_id}`;
+    }
+  }
+
+  /**
    * Ends the declined payments of these orders at the processor. Their pages may still be open and could take the
    * money after the next payment did. Refuses while the processor cannot say that one is over.
    */
@@ -2624,19 +2644,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     async createAccountPayment(params, context) {
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       const sourceContext = params.sourceContext?.trim() || null;
-      const sourceReferenceId = params.sourceReferenceId?.trim() || null;
+      const requestedReferenceId = params.sourceReferenceId?.trim() || null;
       const confirmationTokenId = params.confirmationTokenId ?? null;
       if (
         confirmationTokenId !== null &&
         (!isPaymentConfirmationTokenId(confirmationTokenId) ||
           sourceContext !== "checkout" ||
-          !sourceReferenceId ||
+          !requestedReferenceId ||
           params.savedCheckoutInstrumentId ||
           params.agenticPayment ||
           params.paymentMethodCategory !== "card")
       ) {
         throw new PaymentsDomainError("Invalid new-card confirmation.", "invalid_payment_confirmation");
       }
+      const sourceReferenceId =
+        sourceContext === "checkout" && requestedReferenceId
+          ? await checkoutPaymentReference(requestedReferenceId, accountId)
+          : requestedReferenceId;
       const orderIds = normalizeOrderIds(params.orderIds);
       const orderSetKey = paymentCreationOrderSetKey(orderIds);
       const requestedCurrencyCode = (params.currencyCode ?? "usd").trim().toLowerCase();
@@ -3147,10 +3171,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       };
     },
     async getCheckoutPaymentStart(sessionId, accountId) {
-      const recorded = await getPaymentBySource(deps.db, "checkout", sessionId, accountId);
+      const reference = await checkoutPaymentReference(sessionId, accountId);
+      const recorded = await getPaymentBySource(deps.db, "checkout", reference, accountId);
       const reservation = recorded
         ? null
-        : await getActivePaymentCreationReservationBySource(deps.db, "checkout", sessionId, true);
+        : await getActivePaymentCreationReservationBySource(deps.db, "checkout", reference, true);
       const paymentId =
         recorded?.payment_id ?? (reservation?.buyer_account_id === accountId ? reservation.payment_id : null);
       if (!paymentId) return { state: "not-started" };
@@ -3804,12 +3829,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               });
               break;
             case "payment-refunded": {
-              const { amount, currencyCode, refundId, refundedAmount } = webhookEvent;
+              const { amount, currencyCode, orderIdsTruncated, refundId, refundedAmount } = webhookEvent;
               const processorRefundReference =
                 webhookEvent.processorRefundReference ?? webhookEvent.providerObjectReference;
               if (
                 !processorRefundReference ||
                 !amount ||
+                // Only the request can say which orders a list that is cut short leaves out.
+                (orderIdsTruncated && !refundId) ||
                 state.issuedRefunds.some((issued) => issued.processorRefundReference === processorRefundReference)
               )
                 return { received: true, ignored: true };
@@ -3826,6 +3853,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               }
 
               let balanceCreditRefundAmount = "0.00";
+              let orderIds = refundOrderIds;
               if (refundId) {
                 const request = state.refundRequests.find((entry) => entry.refundId === refundId);
                 const refundStreamId = `payments.refund-${refundId}`;
@@ -3843,6 +3871,13 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   balanceCreditRefundAmount = request.balanceCreditRefundAmount;
                 }
                 const requestedAmount = addMoney(amount, balanceCreditRefundAmount);
+                if (
+                  request &&
+                  orderIdsTruncated &&
+                  refundOrderIds.every((id, index) => id === request.orderIds[index])
+                ) {
+                  orderIds = request.orderIds;
+                }
                 // Order matters: the Payment allocates the refund in the supplied order.
                 if (
                   !request ||
@@ -3852,9 +3887,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   refund.currencyCode !== currencyCode ||
                   refund.amount !== requestedAmount ||
                   request.amount !== requestedAmount ||
-                  request.orderIds.length !== refundOrderIds.length ||
-                  refund.orderIds.length !== refundOrderIds.length ||
-                  !refundOrderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
+                  request.orderIds.length !== orderIds.length ||
+                  refund.orderIds.length !== orderIds.length ||
+                  !orderIds.every((id, index) => id === request.orderIds[index] && id === refund.orderIds[index])
                 )
                   return { received: true, ignored: true };
                 await refundCommandHandler({
@@ -3891,7 +3926,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 command: {
                   type: "RecordPaymentRefund",
                   refundId: refundId ? (refundId as RefundId) : null,
-                  orderIds: refundOrderIds,
+                  orderIds,
                   processorStatus: webhookEvent.processorStatus,
                   processorRefundReference,
                   amount: addMoney(amount, balanceCreditRefundAmount),

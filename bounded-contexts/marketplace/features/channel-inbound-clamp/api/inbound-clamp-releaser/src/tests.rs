@@ -304,7 +304,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function markPendingEngaged(",
                 "async function readCandidates(",
             ),
-            "8bc8ee17f5b0ad99f81b8f84455e107ec9136295c8b8fa8409379b73cacadcde",
+            "404a556fac8adb4af4dc2bc648e31ff4bf6288aec72ef86c96ff3d5a70b68bc1",
         ),
         (
             "assertRequestedListings",
@@ -331,7 +331,7 @@ fn the_decisions_are_the_incumbents() {
                 "async function commitCapacityBoundListingCommand(",
                 "async function registeredInventoryListingIds(",
             ),
-            "91ba48bfd918eb5cb6995923f6e9d350372fb29e6ddeec9957c6b60310112a9f",
+            "f157573dbd8ef0407ae1cb6b424bd9cf40de4f593e730eee5bb9e92354fb2b1a",
         ),
         (
             "readAuthoritativeListing",

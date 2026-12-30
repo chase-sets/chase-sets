@@ -26,7 +26,7 @@ import { moved, soon } from "./marketplace-review-races";
 import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, refused, says, storing, tell, whyNot } from "./marketplace-review-told";
 import { listing, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 import { ago, day, hour } from "./times";
 
 const [submitted, unlisted, completed] = [
@@ -593,7 +593,7 @@ async function late(bench: Bench, name: string, count: number, ask: Ask): Promis
 /** The host dies at each thing that is stored, or a caller leaves, and the next send does the rest. */
 export async function reportsBroken(bench: Bench) {
   const { compare } = bench;
-  const of = { of: context, status: 201 } as const;
+  const of = 201;
   for (const [kind, left] of [
     [submitted, 3],
     [unlisted, 2],
@@ -652,7 +652,7 @@ export async function reportsStored(bench: Bench) {
 export async function reportRaces(bench: Bench) {
   const { compare } = bench;
   const crowd = (name: string, allowed: readonly number[], ask: (n: number) => Ask, count: (done: number) => number) =>
-    strikes.crowd(bench, name, allowed, strikes.times(ask), count, context);
+    strikes.crowd(bench, name, allowed, strikes.times(ask), count);
   for (let round = 0; round < 3; round += 1) {
     const one = await listed(bench, [onSale]);
     const [same, by] = [report(bench, one, concern(), visitor()), visitor()];
@@ -673,7 +673,7 @@ export async function reportRaces(bench: Bench) {
     const sources = many.filter(({ json }) => json<Row>().autoUnlisted === true).length;
     compare.note("who took it off sale", sources <= 1 ? null : `are ${sources}`);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }
 

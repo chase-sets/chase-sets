@@ -3,19 +3,19 @@
 //! take the hash the failure names.
 
 use crate::{
-    CONTEXT, flows, moderation, parties,
+    CONTEXT, flows, moderation, operators, participants, parties,
     policies::{self, Policy},
-    queue, reported, saying,
+    queue, reported, saying, steps,
 };
 use chase_sets_api_mounts::{Access, Waits};
+use chase_sets_policy_documents::{Definition, reads::Policy as _};
 use http::Method;
 use serde_json::Value;
 
 const API: &str = include_str!("../../../../api.ts");
 const CONTEXT_JSON: &str = include_str!("../../../../context.json");
 const WORKERS: &str = include_str!("../../../../tests/worker-graph.contract.json");
-const RESOLVER: &str = include_str!("../../../../../../infrastructure/platform-policy/resolver.ts");
-const DOCUMENTS: &str = include_str!("../../../../../../infrastructure/platform-policy/queries.ts");
+const SERVICES: &str = include_str!("../../services.ts");
 const ERRORS: &str =
     include_str!("../../../../../../infrastructure/platform-runtime/error-handler.ts");
 macro_rules! words {
@@ -64,6 +64,9 @@ const CASE_SERVICES: &str = feature!("support-requests/api/runtime.ts");
 const CASE_ANSWERS: &str = feature!("support-requests/api/support-flow-projection.ts");
 const CASE_PARTIES: &str = feature!("support-requests/read-model/party-request.ts");
 const CASE_RULES: &str = feature!("support-requests/domain/domain.ts");
+const ATTEMPTS: &str = feature!("support-requests/domain/participant-attempt.ts");
+const ATTEMPT_SERVICES: &str = feature!("support-requests/api/participant-runtime.ts");
+const RETURN_HOURS: &str = feature!("support-requests/domain/return-flow-policy.ts");
 const RETURNS: &str = feature!("support-requests/domain/return-ending.ts");
 const APPROVALS: &str = feature!("support-requests/domain/remedy-approval.ts");
 const FINDINGS: &str = feature!("support-requests/domain/responsibility.ts");
@@ -124,6 +127,18 @@ fn the_typescript_is_the_one_this_follows() {
             "app.get(\"/metrics\", async (c) => {",
             ROUTE,
             0x83de_a1c2_2735_6967,
+        ),
+        (
+            EXPERIENCE,
+            "function csvCell(",
+            FUNCTION,
+            0xe55c_f458_b7c2_18d8,
+        ),
+        (
+            EXPERIENCE,
+            "app.get(\"/export\", async (c) => {",
+            ROUTE,
+            0x3e6b_576d_0621_5cef,
         ),
         (
             EXPERIENCE,
@@ -283,9 +298,9 @@ fn the_typescript_is_the_one_this_follows() {
         ),
         (
             FEEDBACK_ROWS,
-            "function normalizePageParams(",
+            "export const platformFeedbackExportColumns =",
             "",
-            0x8148_2afe_88ab_ad44,
+            0xcce3_e2e2_0622_a36d,
         ),
         (
             REPORTED,
@@ -516,42 +531,6 @@ fn the_typescript_is_the_one_this_follows() {
             "\nfunction withCompiledOpenWindows(",
             0x2cbb_37e3_9f1b_0643,
         ),
-        (
-            RESOLVER,
-            "  async function resolvePolicy<Value>(",
-            "\n  }\n",
-            0xecf8_65a7_db55_cf30,
-        ),
-        (
-            RESOLVER,
-            "export function pickEffectiveCandidate<",
-            FUNCTION,
-            0xd1a5_7d83_b724_5c94,
-        ),
-        (
-            DOCUMENTS,
-            "const policyDocumentColumns =",
-            ";\n",
-            0xfbf9_2a5c_b53d_ed71,
-        ),
-        (
-            DOCUMENTS,
-            "export async function listActivePolicyDocuments(",
-            FUNCTION,
-            0xb3fb_1f97_1f82_6e34,
-        ),
-        (
-            DOCUMENTS,
-            "export async function getPolicyDocument(",
-            FUNCTION,
-            0x0f05_7e3e_e404_1ef3,
-        ),
-        (
-            DOCUMENTS,
-            "export async function listPolicyDocumentHistory(",
-            FUNCTION,
-            0xfe0c_c167_f612_449b,
-        ),
         (ERRORS, "function isDomainError(", "", 0xfa5d_d11b_1c18_ba7f),
         (
             CASES,
@@ -563,7 +542,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASES,
             "app.get(\"/ops\", async (c) => {",
             ROUTE,
-            0x9b20_1a95_13a5_82b9,
+            0xdbc1_d5c1_e820_74a7,
         ),
         (
             CASE_ROWS,
@@ -587,7 +566,7 @@ fn the_typescript_is_the_one_this_follows() {
             CASE_ROWS,
             "const SUPPORT_OPERATIONS_QUEUE_STATUSES =",
             "\nexport type SupportRequestReferenceRow =",
-            0x5cf3_b610_ef05_0f33,
+            0x48c5_6043_527c_98a7,
         ),
         (
             APPROVALS,
@@ -699,6 +678,162 @@ fn the_typescript_is_the_one_this_follows() {
             0x3ec1_9f73_87dd_a7a5,
         ),
         (RETURNS, "const DAY_MS =", "", 0x6bb3_1a20_4e9a_0cae),
+        (
+            CASES,
+            "function errorMessage(",
+            FUNCTION,
+            0xe46c_4503_6610_d1ab,
+        ),
+        (
+            CASES,
+            "  async function executeParticipantCommand(",
+            "\n  }\n",
+            0xfb68_d1fe_03b6_3d59,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/escalate-overdue\", async (c) => {",
+            ROUTE,
+            0x00b1_d9d6_adf6_c8c9,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/escalate\", async (c) => {",
+            ROUTE,
+            0x59b7_0844_8abb_c7b9,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/return-delivery\", async (c) => {",
+            ROUTE,
+            0xe640_6b46_6db4_27d8,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/close\", async (c) => {",
+            ROUTE,
+            0x2fd4_ff48_2a89_48f2,
+        ),
+        (
+            CASES,
+            "app.post(\"/ops/:id/cancel\", async (c) => {",
+            ROUTE,
+            0x47ab_2f7c_1a0d_e9af,
+        ),
+        (
+            CASE_SERVICES,
+            "async function requireMutableSupportRequest(",
+            FUNCTION,
+            0x200b_b2d0_8750_57dc,
+        ),
+        (
+            CASE_SERVICES,
+            "    escalateSupportRequest: async (",
+            "\n    },\n",
+            0x2ae8_ce16_f896_5983,
+        ),
+        (
+            CASE_SERVICES,
+            "    closeSupportRequest: async (",
+            "\n    },\n",
+            0x25a0_9f2b_f135_3625,
+        ),
+        (
+            CASE_SERVICES,
+            "    cancelSupportRequest: async (",
+            "\n    },\n",
+            0xffed_6608_3780_2be7,
+        ),
+        (
+            CASE_SERVICES,
+            "    recordReturnDelivery: async (",
+            "\n    },\n",
+            0x48bf_e55b_bfc9_bc56,
+        ),
+        (
+            CASE_SERVICES,
+            "    escalateOverdueSupportRequests: async (",
+            "\n    },\n",
+            0xd6bb_a1f7_cb7f_5cfd,
+        ),
+        (
+            ATTEMPTS,
+            "export function closedObject(",
+            "\nfunction ids(",
+            0x46a6_4296_260f_c06a,
+        ),
+        (
+            ATTEMPTS,
+            "export function canonicalParticipantRequest(",
+            "\nexport function parseParticipantLookup(",
+            0xf7fe_6e52_4af1_146a,
+        ),
+        (
+            ATTEMPT_SERVICES,
+            "function digest(",
+            "\ntype NormalizedPayload =",
+            0xe1b2_56ba_925f_403a,
+        ),
+        (
+            ATTEMPT_SERVICES,
+            "export function participantOpenSupportRequestId(",
+            "\nexport function createParticipantRuntime(",
+            0x4e72_f268_446c_229f,
+        ),
+        (
+            ATTEMPT_SERVICES,
+            "export function createParticipantRuntime(",
+            "\n    lookup: async (",
+            0xb256_81b6_26f9_79f4,
+        ),
+        (
+            CASE_RULES,
+            "function addHours(",
+            FUNCTION,
+            0x9a65_9dbd_c380_8928,
+        ),
+        (
+            CASE_RULES,
+            "    case \"DeclineSupportOffer\": {",
+            "\n    }\n",
+            0xf3a4_b761_09ea_ee89,
+        ),
+        (
+            CASE_RULES,
+            "    case \"EscalateSupportRequest\": {",
+            "\n    }\n",
+            0x6072_2489_d280_0cff,
+        ),
+        (
+            CASE_RULES,
+            "    case \"CloseSupportRequest\": {",
+            "\n    }\n",
+            0x22cd_521b_b063_f0cf,
+        ),
+        (
+            CASE_RULES,
+            "    case \"CancelSupportRequest\": {",
+            "\n    }\n",
+            0xa346_a7c7_d078_2050,
+        ),
+        (
+            CASE_RULES,
+            "    case \"RecordReturnDelivery\": {",
+            "\n    }\n",
+            0x21ed_2a55_6a39_ba2f,
+        ),
+        (
+            CASE_RULES,
+            "    case \"DisputeReturnCondition\": {",
+            "\n    }\n",
+            0x56ed_400c_ae27_9f26,
+        ),
+        (
+            RETURN_HOURS,
+            "  returnRefundInspectionWindowHours: ",
+            ",\n",
+            0x6076_cca5_cc5c_6b69,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -789,14 +924,15 @@ const PARTS: [(&str, &str, &str, &str); 14] = [
 ];
 
 /// The reads that are left to the TypeScript. The README says why, and what is said of the changes.
-const LEFT: [&str; 17] = [
-    "/api/experience/platform-feedback/export",
+const LEFT: [&str; 18] = [
     "/api/marketplace/support-requests/ops/{id}",
     "/api/marketplace/support-requests/ops/{id}/attachments/access-audit",
+    "/api/marketplace/support-requests/ops/{id}/return-decision",
     "/api/marketplace/support-requests/orders/{orderId}",
     "/api/marketplace/support-requests/participant-attempts/{attemptId}",
     "/api/marketplace/support-requests/{id}/attachments/{attachmentId}",
     "/api/marketplace/support-requests/{id}/participant-attempts/{attemptId}",
+    "/api/marketplace/support-requests/{id}/return-decision",
     "/api/platform/insights/offer-economics/summary",
     "/api/platform/insights/ops/series",
     "/api/platform/insights/ops/summary",
@@ -875,8 +1011,8 @@ fn every_read_is_here_or_left_on_purpose() {
     let mut known: Vec<&str> = here.map(|rule| rule.path).chain(LEFT).collect();
     known.sort_unstable();
     assert_eq!(known, offered);
-    let relayed: Vec<&str> = CONTEXT.mount.relayed.iter().map(|it| it.path).collect();
-    assert_eq!(relayed, LEFT[..1]);
+    // No path of a read here would match one of those.
+    assert!(CONTEXT.mount.relayed.is_empty());
 }
 
 /// Every route of the feedback, with who may use it, is in the one list the TypeScript keeps of them.
@@ -902,7 +1038,6 @@ fn the_feedback_is_open_to_the_same_people() {
             let route = format!("{} {base}{path}", given(line, "verb"));
             [route, given(line, "capability")]
         })
-        .filter(|[route, _]| !route.ends_with("/export"))
         .collect();
     let rules = CONTEXT.mount.rules.iter();
     let rules = rules.filter(|rule| rule.path.starts_with(base));
@@ -993,6 +1128,76 @@ fn an_action_is_refused_with_the_same_words() {
             .map(|(target, _)| target.trim())
             .eq(moderation::TARGETS)
     );
+}
+
+/// What becomes of a support request is refused with the same words, by the rules and before them.
+#[test]
+fn a_step_is_refused_with_the_same_words() {
+    for (source, words) in [
+        (CASE_RULES, steps::NOT_OPENED),
+        (CASE_RULES, steps::NO_DECLINE),
+        (CASE_RULES, steps::NO_OFFER),
+        (CASE_RULES, steps::NOT_THEIRS),
+        (CASE_RULES, steps::NO_ESCALATION),
+        (CASE_RULES, steps::WHY_ESCALATE),
+        (CASE_RULES, steps::NOT_RESOLVED),
+        (CASE_RULES, steps::REMEDY_OPEN),
+        (CASE_RULES, steps::NO_CANCEL),
+        (CASE_RULES, steps::WHY_CANCEL),
+        (CASE_RULES, steps::NO_DELIVERY),
+        (CASE_RULES, steps::WHICH_TIME),
+        (CASE_RULES, steps::NO_INSPECTION),
+        (CASE_RULES, steps::WHY_DISPUTE),
+        (CASE_RULES, steps::USUAL_DECLINE),
+        (CASE_SERVICES, operators::NOT_FOUND),
+        (CASE_SERVICES, operators::LATE),
+    ] {
+        assert!(source.contains(&format!("\"{words}\"")), "{words}");
+    }
+    for refusal in participants::REFUSALS {
+        let (status, code) = refusal.told();
+        let thrown = format!("ParticipantAttemptError({}, \"{code}\")", status.as_u16());
+        let answered = format!("message: \"{code}\" }} }},\n        503,");
+        let is_thrown = [ATTEMPTS, ATTEMPT_SERVICES, CASES]
+            .iter()
+            .any(|source| source.contains(&thrown) || source.replace('\r', "").contains(&answered));
+        assert!(is_thrown, "{code}");
+    }
+}
+
+/// What a party can do is the same, is told the same and has the same path.
+#[test]
+fn a_party_can_do_the_same() {
+    let list = part(
+        ATTEMPTS,
+        "export const participantActions = {",
+        "} as const;",
+    );
+    let mut rest = list.as_str();
+    let mut paths = Vec::new();
+    for [name, fact, status] in participants::ACTIONS {
+        let (before, after) = rest.split_once("path: \"").unwrap();
+        let key = before.trim_end().trim_end_matches('{').trim_end();
+        let key = key.trim_end_matches(':').trim_matches('"');
+        assert!(key.ends_with(name), "{name}");
+        let (path, after) = after.split_once('"').unwrap();
+        let mut told = quoted(after);
+        assert_eq!([told.next(), told.next()], [Some(fact), Some(status)]);
+        paths.push((path, name));
+        rest = after;
+    }
+    assert!(!rest.contains("path: "));
+    for rule in CONTEXT.mount.rules {
+        if rule.access != Access::Permission("support.manage") {
+            continue;
+        }
+        let (_, path) = rule.path.split_once("/support-requests").unwrap();
+        let path = path.replace('{', ":").replace('}', "");
+        let (_, name) = paths.iter().find(|(known, _)| *known == path).unwrap();
+        let handled =
+            format!("app.post(\"{path}\", (c) => executeParticipantCommand(\"{name}\", c));");
+        assert!(CASES.contains(&handled), "{path}");
+    }
 }
 
 fn json(text: &str) -> Value {
@@ -1106,7 +1311,7 @@ fn a_read_waits_for_what_the_context_names() {
         assert_eq!(waits, owners, "{}", rule.path);
         narrow += 1;
     }
-    assert_eq!(narrow, 7 + 5);
+    assert_eq!(narrow, 8 + 5);
 }
 
 #[test]
@@ -1165,6 +1370,10 @@ fn a_caller_reads_the_same_words() {
     assert_eq!(
         crate::feedback::NOT_FOUND,
         word("platform.feedback.not.found")
+    );
+    assert_eq!(
+        crate::feedback::CUT,
+        word("platform.feedback.export.cut").replace("{count}", "50,000")
     );
     assert_eq!(policies::LIMITS_NOT_FOUND, limits("document.not.found"));
     assert_eq!(
@@ -1234,9 +1443,18 @@ fn a_policy_is_declared_the_same_way() {
         (Policy::Deadlines, DEADLINE_VALUES, "supportDeadlinePolicy"),
     ] {
         let declared = part(source, &format!("export const {name}:"), "\n});\n");
-        for told in [policy.key(), crate::NAME, policy.schema()] {
+        let Definition {
+            context,
+            key,
+            schema,
+            source,
+        } = policy.definition();
+        for told in [key, context, schema] {
             assert!(declared.contains(&format!("\"{told}\",")), "{told}");
         }
+        // It names no source for the next read, so that is told the name of the streams.
+        assert!(SERVICES.contains("= createPolicyRuntime({ eventStore, db });"));
+        assert_eq!(source, chase_sets_policy_documents::SOURCE);
     }
 }
 

@@ -79,6 +79,8 @@ Platform Operations hosts the former Experience bounded context as the `platform
 
 Platform Operations hosts the former Support bounded context as the `support-requests` slice. Support requests keep order workflows inside guided, auditable steps so common issues can be resolved without direct account-to-account negotiation. The `support-requests` slice uses a flow catalog for issue-specific requirements; new support flows should add a catalog entry and tests before changing aggregate lifecycle behavior. The support API stays mounted at `/api/marketplace`, and durable `support.*` event streams keep their names.
 
+An order has at most one open case. The stream `support.order-open-case-<orderId>` names the case opened last, and a new case and its claim there are stored together, so two opens at once cannot both succeed. Whether that case is still open is read from its own stream, not from the pages. The automatic case for a sale the seller cannot fulfill is opened and decided in one go and does not take part.
+
 Support consumes Ordering's published line totals and Payments' payment currency through the local affected-line amount source projection. That contract gives offers and adjudications a canonical line-level cap; Payments and Settlement remain the owners of refund accounting and ledger effects.
 
 Support is the source of the factual responsibility recorded when a request resolves. Every terminal resolution records the remedy independently from `seller`, `buyer`, `carrier`, `platform`, `shared`, or `undetermined` responsibility, together with a structured evidence basis and a flow-specific reason code. Accepted offers and automated decisions publish the same fact shape as operator findings; automated decisions also name the policy rule that established the result. A refund never implies seller responsibility, and legacy resolution events replay as explicitly `undetermined` with a legacy evidence basis.
@@ -131,6 +133,18 @@ publish its ubiquitous-language term at the same time. Physical and provider eff
 correlated-fact command boundary until their owning contexts publish the contracts tracked by #5215 and
 #5224/#5229/#5230. Duplicate idempotency keys are no-ops, and facts received before authorization are retained and
 reconciled when the matching `remedyId` is authorized.
+
+Payments makes one refund for a case. While a case of a return has a remedy, or a proposal someone can still approve,
+the refund goes with the remedy: neither the inspection window nor support can release the return's own refund. A
+proposal sent back for correction, rejected by the reservation or past its reservation expiry cannot be approved any
+more, so it no longer holds the return refund back; after an expiry, support releases it by hand. Once the return refund
+is released, no remedy can be proposed or approved for the case. A full or partial refund goes to Payments with the
+decision, so those decisions take no remedy at all.
+
+The support deadline sweep and the evidence cleanup serve one page of each list in a pass. After a full page they keep the
+place in `support_sweep_positions` and go on from there, then start from the oldest again. A case that cannot move, or
+meets an error, holds up no other; the pass logs the ids of those with an error. Deleting a row only makes the next pass
+start from the oldest.
 
 Legacy replay has one explicit compatibility default: a historical `support.support-request.resolved` event with no
 subsequent `remedy-authorized.v1` has `remedy = null` and retains its stamped adjudication-era auto-close deadline. This

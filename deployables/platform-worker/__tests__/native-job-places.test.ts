@@ -5,8 +5,11 @@ import {
   composedNativeJobs,
   durableLaneWork,
   NATIVE_JOBS,
+  nativeJobDelivers,
   nativeJobIncumbent,
+  nativeJobStandsAlone,
   placeNativeJobs,
+  type NativeJobName,
 } from "../src/native-jobs";
 import { createPlatformWorkerJobComposition } from "../src/worker-job-composition";
 import { censusInput, censusRetention } from "./runner-census-test-support";
@@ -66,6 +69,16 @@ describe("the place a native job takes", () => {
     }
   });
 
+  it("is beside no other native job for one that delivers, so that no long job is ahead of it", () => {
+    const composed = compose("public");
+    const listed = (Object.keys(NATIVE_JOBS) as NativeJobName[]).map(native);
+    const { groups, native: apart } = placeNativeJobs(composed, listed);
+    const delivers = ({ name }: WorkerRunner) => nativeJobDelivers(name as NativeJobName);
+    expect(groups.dispatch).toHaveLength(11);
+    expect(groups.dispatch.every((runner) => listed.includes(runner) && delivers(runner))).toBe(true);
+    expect(apart.filter(delivers)).toEqual([]);
+  });
+
   it("is that of the lane a job with a name of its own stands in for", () => {
     const composed = compose("public");
     const hosted = native("inventory.channel-sku-rematch");
@@ -122,12 +135,30 @@ describe("the place a native job takes", () => {
     for (const composed of [compose("landing"), compose("public", false)]) {
       const composedNames = names(Object.values(composed).flat());
       const kept = composedNativeJobs(listed.map(native), composed);
-      expect(names(kept)).toEqual(listed.filter((name) => composedNames.includes(nativeJobIncumbent(name))));
+      const alone = listed.filter(nativeJobStandsAlone);
+      expect(names(kept)).toEqual(
+        listed.filter((name) => alone.includes(name) || composedNames.includes(nativeJobIncumbent(name))),
+      );
       expect(kept.length).toBeLessThan(Object.keys(NATIVE_JOBS).length);
       const { groups, native: apart } = placeNativeJobs(composed, listed.map(native));
       const run = names([...Object.values(groups).flat(), ...apart]);
-      expect(run.map(nativeJobIncumbent).sort()).toEqual([...composedNames].sort());
+      expect(run.map(nativeJobIncumbent).sort()).toEqual([...composedNames, ...alone].sort());
     }
+  });
+
+  it("is its own where no worker has a TypeScript runner for the job", () => {
+    const alone = Object.keys(NATIVE_JOBS).filter(nativeJobStandsAlone);
+    expect(alone).toHaveLength(5);
+    for (const composed of [compose("landing"), compose("public")]) {
+      // One with a runner after all would run twice.
+      const composedNames = names(Object.values(composed).flat());
+      expect(alone.filter((name) => composedNames.includes(name))).toEqual([]);
+      const hosted = alone.map(native);
+      expect(composedNativeJobs(hosted, composed)).toEqual(hosted);
+      expect(placeNativeJobs(composed, hosted)).toEqual({ groups: composed, native: hosted });
+    }
+    expect(nativeJobStandsAlone(RECOVERY)).toBe(false);
+    expect(nativeJobStandsAlone("toString")).toBe(false);
   });
 });
 

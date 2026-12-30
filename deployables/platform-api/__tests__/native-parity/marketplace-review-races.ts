@@ -27,10 +27,10 @@ import {
   thanks,
 } from "./marketplace-review-told";
 import type { Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 import { accounts, id } from "./callers";
 
-const of = { of: context, status: 201 } as const;
+const done = 201;
 
 /** How soon to come back differs by how long the sides took. */
 export const soon = ({ text }: Answer) => readable(text.replace(/(?<="retryAfterSeconds":)\d+/u, "0"));
@@ -209,7 +209,7 @@ export async function failures(bench: Bench) {
   ] as const satisfies readonly (readonly [string, string, () => Promise<Ask>, number, readonly [number, number]])[])
     for (const [n, death] of strikes.deaths(kind).entries()) {
       const ask = await make();
-      await strikes.dies(bench, death, ask, refusedAs, of);
+      await strikes.dies(bench, death, ask, refusedAs, done);
       await again(`${name} after a death at ${death[0]}`, ask, missing[n]!);
       if (kind === "marketplace.review.revealed" && n === 1) await showOther(bench, ask);
       for (const stored of new Set([kind, attempt])) await moved(bench, name, stored);
@@ -231,7 +231,7 @@ export async function failures(bench: Bench) {
     ["a report", report],
   ] as const) {
     const ask = await make();
-    await strikes.leaves(bench, inserted, ask, 2, of);
+    await strikes.leaves(bench, inserted, ask, 2, done);
     await again(`${name} of a caller who left`, ask, 0);
   }
   await bench.sync();
@@ -252,7 +252,7 @@ export async function races(bench: Bench) {
       const asked = isOne ? one : ask();
       return typeof asked === "function" ? asked("native") : asked;
     });
-    const answers = await strikes.crowd(bench, name, allowed, asks, stored, context);
+    const answers = await strikes.crowd(bench, name, allowed, asks, stored);
     if (isOne) compare.note(name, new Set(answers.map(({ text }) => text)).size === 1 ? null : "is told as many");
   };
   for (let round = 0; round < 3; round += 1) {
@@ -311,6 +311,6 @@ export async function races(bench: Bench) {
     "both at once",
     idsOf({ typescript: one, native: two }).native.startsWith("rev_") ? null : "are not both",
   );
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   await bench.sync();
 }

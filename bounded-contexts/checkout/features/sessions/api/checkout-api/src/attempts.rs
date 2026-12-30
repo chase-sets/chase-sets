@@ -1,10 +1,10 @@
 //! What became of a command that was sent under an id its caller made up: the lookup of
-//! `command-attempts/api`. The same owner, kind, target and id name one stream, which holds one event
+//! `command-attempts/api`, and what the commands themselves need of it. The same owner, kind, target and id name one stream, which holds one event
 //! at most. So an id somebody else used is not told apart from one nobody used.
 
 use crate::{Row, text};
 use chase_sets_api_mounts::{Answer, Failed, Query};
-use chase_sets_event_store::{Pool, StoreError, Stored, read_stream};
+use chase_sets_event_store::{NewEvent, Pool, StoreError, Stored, read_stream};
 use chase_sets_projection_runner::js;
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Value, json};
@@ -43,11 +43,13 @@ pub(crate) const STATUSES: [&str; 6] = [
 ];
 const REASONS: [&str; 2] = ["cart-changed", "history-incomplete"];
 pub(crate) const MOST_COMMANDS: usize = 250;
+/// `CHECKOUT_CART_ATTEMPT_CART_TARGET`: what is about more than one line of a cart names all of it.
+pub(crate) const CART_TARGET: &str = "cart";
 /// `Number.MAX_SAFE_INTEGER`
 const MOST: f64 = 9_007_199_254_740_991.0;
 
-/// What a caller asks about, which names one stream.
-struct Asked<'a> {
+/// What a caller asks about or for, which names one stream.
+pub(crate) struct Asked<'a> {
     owner: &'a str,
     kind: &'a str,
     target: &'a str,
@@ -69,15 +71,8 @@ pub async fn lookup(
             INVALID,
         ));
     };
-    let stream = format!("checkout.command-attempt-v1-{}", asked.fingerprint);
-    let told = match read_stream(&mut db.session().await?, &stream, 1).await {
-        Ok(events) => match events.first() {
-            Some(event) => asked.outcome(event),
-            None => asked.answer("not-observed"),
-        },
-        Err(StoreError::TooLong) => asked.untold(),
-        Err(error) => return Err(error.into()),
-    };
+    let told = asked.known(db).await?;
+    let told = told.unwrap_or_else(|| asked.answer("not-observed"));
     let mut answer = Answer::ok(json!({ "attempt": told }));
     let no_store = HeaderValue::from_static("no-store");
     answer.headers.push((header::CACHE_CONTROL, no_store));
@@ -95,13 +90,46 @@ impl<'a> Asked<'a> {
             LINE_KINDS.contains(&kind)
         };
         let is_asked = is_kind && is_attempt(attempt) && is_target(target) && is_digest(hash);
-        is_asked.then(|| Self {
+        is_asked.then(|| Self::named(owner, kind, target, hash, attempt))
+    }
+
+    /// One whose parts are known to be right.
+    pub(crate) fn named(
+        owner: &'a str,
+        kind: &'a str,
+        target: &'a str,
+        hash: &'a str,
+        attempt: &str,
+    ) -> Self {
+        Self {
             owner,
             kind,
             target,
             hash,
             fingerprint: digest(&["checkout-command-attempt/v1", owner, kind, target, attempt]),
-        })
+        }
+    }
+
+    pub(crate) fn stream(&self) -> String {
+        format!("checkout.command-attempt-v1-{}", self.fingerprint)
+    }
+
+    /// What is recorded of it, or None for nothing.
+    pub(crate) async fn known(&self, db: &Pool) -> Result<Option<Value>, Failed> {
+        match read_stream(&mut db.session().await?, &self.stream(), 1).await {
+            Ok(events) => Ok(events.first().map(|event| self.outcome(event))),
+            Err(StoreError::TooLong) => Ok(Some(self.untold())),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `checkoutCommandAttemptCompletedEvent`
+    pub(crate) fn completed(&self, result: &Value) -> NewEvent {
+        NewEvent {
+            kind: COMPLETED,
+            payload: result.clone(),
+            metadata: Value::Null,
+        }
     }
 
     /// `checkoutCommandAttemptActorBinding`
@@ -113,7 +141,7 @@ impl<'a> Asked<'a> {
         })
     }
 
-    fn answer(&self, status: &str) -> Value {
+    pub(crate) fn answer(&self, status: &str) -> Value {
         json!({
             "schemaVersion": 1,
             "kind": self.kind,
@@ -140,8 +168,7 @@ impl<'a> Asked<'a> {
             return self.answer("conflict");
         }
         let mut told = recorded.clone();
-        let receipt = json!({ "eventId": event.id, "globalPosition": event.position.to_string() });
-        told.insert("commitReceipt".into(), receipt);
+        told.insert("commitReceipt".into(), receipt(event));
         told.into()
     }
 
@@ -160,18 +187,23 @@ impl<'a> Asked<'a> {
     }
 }
 
+/// Where a result is stored.
+pub(crate) fn receipt(event: &Stored) -> Value {
+    json!({ "eventId": event.id, "globalPosition": event.position.to_string() })
+}
+
 /// `sha256Hex` of these lines.
-fn digest(lines: &[&str]) -> String {
+pub(crate) fn digest(lines: &[&str]) -> String {
     let digest = Sha256::digest(lines.join("\n"));
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn is_attempt(text: &str) -> bool {
+pub(crate) fn is_attempt(text: &str) -> bool {
     let is_part = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
     (22..=128).contains(&text.len()) && text.bytes().all(is_part)
 }
 
-fn is_target(text: &str) -> bool {
+pub(crate) fn is_target(text: &str) -> bool {
     (1..=128).contains(&js::length(text))
 }
 

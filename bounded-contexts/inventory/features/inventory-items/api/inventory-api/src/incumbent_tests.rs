@@ -4,9 +4,9 @@
 
 use crate::{
     CONTEXT, NOT_WHOLE, acquired, adjustments, allocations, attempts, cards, certificates,
-    channel_sku_changes, channel_skus, collisions, holds, imports, items, location_changes,
-    mutations, offline_sales, receipts, recovered, recovered_changes, reductions, restock,
-    returned, stock,
+    channel_sku_changes, channel_skus, checkouts, collisions, holds, imports, items,
+    location_changes, mutations, offline_sales, receipts, recovered, recovered_changes, reductions,
+    restock, returned, stock, stock_intake,
 };
 use chase_sets_api_mounts::{Access, Rule, Waits};
 use http::Method;
@@ -20,9 +20,17 @@ const RUNTIME: &str = include_str!("../../runtime.ts");
 const RECEIPTS: &str = include_str!("../../receipt-history.ts");
 const INTAKE_ROUTES: &str = include_str!("../../stock-intake-route.ts");
 const INTAKE: &str = include_str!("../../stock-intake.ts");
+const INTAKE_BODIES: &str = include_str!("../../stock-intake-request.ts");
+const INTAKE_COSTS: &str = include_str!("../../../domain/intake-cost.ts");
+const INTAKE_QUERIES: &str = include_str!("../../../read-model/stock-intake-queries.ts");
+const MARKET_PRICES: &str =
+    include_str!("../../../../../../pricing/features/offer-targets/read-model/queries.ts");
 const VERSIONING: &str = include_str!("../../../integrations/catalog/versioning.ts");
 const GRADED: &str = include_str!("../../../integrations/catalog/graded-selection.ts");
 const CARD_QUERIES: &str = include_str!("../../../integrations/catalog/queries.ts");
+const CARD_SHAPE: &str = include_str!("../../graded-card-shape.ts");
+const CARD_SNAPSHOT: &str =
+    include_str!("../../../../../../../contracts/primitives/graded-card-snapshot.ts");
 const CARD_ROUTES: &str = include_str!("../../../../../support/catalog-item-support/route.ts");
 const ATTEMPT_ROUTES: &str =
     include_str!("../../../../../support/runtime-support/mutation-read-route.ts");
@@ -62,6 +70,12 @@ const JOB_KINDS: &str = include_str!("../../../../import-batches/domain/job-kind
 const LEDGER_ROUTES: &str = include_str!("../../../../import-batches/api/ledger-route.ts");
 const LEDGER_READS: &str = include_str!("../../../../import-batches/read-model/ledger.ts");
 const LEDGER: &str = include_str!("../../../../import-batches/domain/ledger.ts");
+const CUTOVER: &str = include_str!("../../../../import-batches/read-model/cutover.ts");
+const CSV: &str = include_str!("../../../../import-batches/domain/csv.ts");
+const SELLER_SKUS: &str =
+    include_str!("../../../../import-batches/read-model/account-sku-mappings.ts");
+const LIVE_EXPORT: &str =
+    include_str!("../../../../../../../contracts/tcgplayer-market-observations/live-export.ts");
 const SKU_ROUTES: &str = include_str!("../../../../channel-sku-links/api/route.ts");
 const SKU_RUNTIME: &str = include_str!("../../../../channel-sku-links/api/runtime.ts");
 const SKU_STORE: &str = include_str!("../../../../channel-sku-links/read-model/store.ts");
@@ -90,6 +104,16 @@ const COLLISIONS: &str = include_str!("../../../../hold-collisions/api/runtime.t
 const COLLISION: &str = include_str!("../../../../hold-collisions/domain/domain.ts");
 const HOLDS: &str = include_str!("../../../../holds/domain/domain.ts");
 const HOLD_RUNTIME: &str = include_str!("../../../../holds/api/runtime.ts");
+const HOLD_QUERIES: &str = include_str!("../../../../holds/read-model/queries.ts");
+const BUYERS: &str = include_str!(
+    "../../../../../../checkout/features/sessions/api/inventory-reservation-authority.ts"
+);
+const SESSIONS: &str =
+    include_str!("../../../../../../checkout/features/sessions/domain/domain.ts");
+const PREVIEWS: &str =
+    include_str!("../../../../../../checkout/features/sessions/domain/fulfillment-preview.ts");
+const CLIENT: &str =
+    include_str!("../../../../../../checkout/support/request-support/checkout-confirmation.ts");
 const TYPED_IDS: &str = include_str!("../../../../../../../contracts/http/typed-id.ts");
 const RESERVATIONS: &str = include_str!("../../../../reservations/domain/domain.ts");
 const HISTORY: &str = include_str!("../../../../../support/runtime-support/stock-history.ts");
@@ -128,6 +152,18 @@ fn hash(text: &str) -> u64 {
 #[test]
 fn the_typescript_is_the_one_this_follows() {
     let pins = [
+        (
+            INTAKE_QUERIES,
+            "export async function readIntakeCatalogItems(",
+            "\n}\n",
+            0x2cea_4aca_2f5f_5999,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function sumStockByProduct(",
+            "\n}\n",
+            0xb551_3cbc_6ad3_d7d9,
+        ),
         (
             API,
             "function requiredPermissionForMethod(",
@@ -424,6 +460,73 @@ fn the_typescript_is_the_one_this_follows() {
             0x8bee_cb2c_f959_45d8,
         ),
         (LEDGER, "type Card =", "", 0x8181_ee7b_ac1e_01e5),
+        (
+            LEDGER_ROUTES,
+            "  app.post(\"/activate\", async (c) => {",
+            "",
+            0xfbe7_7dd9_4757_aab3,
+        ),
+        (
+            LEDGER_READS,
+            "export class LedgerConflict",
+            "\n// The existing import maintenance pass",
+            0x2248_9225_6b5c_6ccf,
+        ),
+        (
+            LEDGER_READS,
+            "// Called inside one transaction.",
+            "\nexport async function holdings(",
+            0xa78e_966d_dff0_91bc,
+        ),
+        (
+            LEDGER,
+            "export const ledgerHeader =",
+            "\ntype Card =",
+            0x14a7_acdd_64ae_f0ea,
+        ),
+        (
+            CSV,
+            "export function parseImportCsvWithHeaders(",
+            "\nfunction nativeInventoryExportOptionColumns(",
+            0x7fc8_df57_6489_e384,
+        ),
+        (CSV, "function parseRecords(", "", 0x0bc6_a864_dadb_d39a),
+        (
+            LIVE_EXPORT,
+            "export const tcgplayerLiveExportHeader",
+            "",
+            0xa4b8_ca6c_7ebe_cf23,
+        ),
+        (
+            CUTOVER,
+            "export type CutoverBaseline",
+            "\n/**\n * Releases the outbound fence",
+            0x04bc_376d_eeef_d089,
+        ),
+        (
+            SELLER_SKUS,
+            "export function normalizeInventoryImportSellerSku(",
+            "\n}\n",
+            0x773b_0062_c792_3172,
+        ),
+        (
+            SELLER_SKUS,
+            "function normalizeMapping(",
+            "\n}\n",
+            0x28fc_734d_ed63_e1b7,
+        ),
+        (
+            SELLER_SKUS,
+            "function accountSkuItemTargetKey(",
+            "",
+            0x09ef_2396_8800_a35b,
+        ),
+        (
+            IMPORT_ROUTES,
+            "app.post(\"/account-sku-mappings/resolve-inventory-items\", async (c) => {",
+            "\n  });\n",
+            0xa480_4874_4d4e_bbfc,
+        ),
         (
             SKU_ROUTES,
             "app.get(\"/\", async (c) =>",
@@ -796,7 +899,7 @@ fn the_typescript_is_the_one_this_follows() {
             COLLISIONS,
             "    reduceItem: async (params, context) => {",
             "\n    },\n",
-            0x4e7f_5b90_3ec9_ad23,
+            0x3b5b_afba_c7a5_6af5,
         ),
         (
             COLLISIONS,
@@ -863,8 +966,8 @@ fn the_typescript_is_the_one_this_follows() {
         (
             SLABS,
             "export async function groupByCertificate<",
-            "export async function recordHeldCertificates(",
-            0x05b4_ca8b_1f8b_d281,
+            "",
+            0xb233_4518_c9a0_4e1d,
         ),
         (BOUNDARY, "  adjust: [", "\n  ],\n", 0xac65_def6_bdcc_fae6),
         (
@@ -1145,6 +1248,345 @@ fn the_typescript_is_the_one_this_follows() {
             "\n}\n",
             0xddbe_4904_70d7_d78f,
         ),
+        (
+            ROUTES,
+            "app.post(\"/\", async (c) => {",
+            "\n  });\n",
+            0x486e_2def_c9f5_6624,
+        ),
+        (
+            ROUTES,
+            "app.post(\"/listing-stock/ensure\", async (c) => {",
+            "\n  });\n",
+            0x2a61_06d6_4339_cbbd,
+        ),
+        (
+            ROUTES,
+            "function parseSelectedOptions(",
+            "\n}\n",
+            0x6881_a4aa_aa3f_7513,
+        ),
+        (
+            ROUTES,
+            "function parseShipFromAddress(",
+            "\n}\n",
+            0xa304_5ef0_98fb_a750,
+        ),
+        (
+            RUNTIME,
+            "const LISTING_STOCK_LOCATION_NAME",
+            "export type InventoryItemServices",
+            0x739a_e5c2_e0ff_5fb6,
+        ),
+        (
+            RUNTIME,
+            "  async function findDefaultListingStockLocation(",
+            "\n  const items:",
+            0x4368_5a37_8221_9d16,
+        ),
+        (
+            RUNTIME,
+            "    createItem: async (params, context) => {",
+            "\n    },\n",
+            0x6fed_f317_54c7_68c2,
+        ),
+        (
+            RUNTIME,
+            "    ensureListingStock: async (params, context) => {",
+            "\n    },\n",
+            0x20f6_4dc5_0cb9_e04a,
+        ),
+        (
+            GRADED,
+            "const FORM_DIMENSION",
+            "\nexport type InventoryGradedClassification",
+            0x7ddb_719d_f758_f2d7,
+        ),
+        (
+            GRADED,
+            "export function classifyInventoryGradedSelection(",
+            "\n}\n",
+            0xf1dd_4988_314b_9707,
+        ),
+        (
+            CARD_SHAPE,
+            "export function parseGradedCardShape(",
+            "",
+            0x021c_daed_a376_fc8d,
+        ),
+        (
+            CARD_SNAPSHOT,
+            "const nullableTextSchema",
+            "\n/**\n",
+            0x9f70_31bc_b00e_2afb,
+        ),
+        (
+            CARD_SNAPSHOT,
+            "export const gradedCardSnapshotSchema",
+            "",
+            0xe997_e104_d4eb_53f2,
+        ),
+        (
+            CARD_QUERIES,
+            "export async function getInventoryCatalogItem(",
+            "\n}\n",
+            0xeafd_a25a_c9d3_4618,
+        ),
+        (
+            QUERIES,
+            "export async function getInventoryItemForListingStock(",
+            "\n}\n",
+            0x4056_cf55_76ef_e74c,
+        ),
+        (
+            SLABS,
+            "export async function findCertifiedSlabs(",
+            "\n}\n",
+            0x95f7_c0a5_9309_6aec,
+        ),
+        (
+            ITEMS,
+            "    case \"CreateInventoryItem\":",
+            "    case \"AdjustInventoryItemQuantity\":",
+            0xdf92_0beb_ef14_9872,
+        ),
+        (
+            ITEMS,
+            "function normalizeAcquisitionCost(",
+            "\n}\n",
+            0x18a4_4aa5_9f47_92bf,
+        ),
+        (
+            ITEMS,
+            "function normalizeGradedCardDetails(",
+            "",
+            0x691c_995d_a821_a859,
+        ),
+        (BOUNDARY, "  create: [", "\n  ],\n", 0x9bec_b4f9_0ea4_13a1),
+        (BOUNDARY, "  ensure: [", "\n  ],\n", 0xad00_7609_6646_f6e2),
+        (
+            BOUNDARY,
+            "function validateInventoryMutationBody(",
+            "\n}\n",
+            0xf888_51c0_d43b_0a41,
+        ),
+        (
+            INTENTS,
+            "function options(",
+            "\nfunction address(",
+            0x8cf6_0489_2dea_6283,
+        ),
+        (
+            INTENTS,
+            "    case \"item-create\": {",
+            "\n    }\n",
+            0xd4a9_dd40_b6b3_6cf1,
+        ),
+        (
+            INTENTS,
+            "    case \"listing-stock-ensure\": {",
+            "\n    }\n",
+            0x13eb_19bf_06f0_d927,
+        ),
+        (
+            RECOVERY,
+            "    createItem: (params, context) =>",
+            "\n      ),\n",
+            0xf9d2_1041_4419_9499,
+        ),
+        (
+            RECOVERY,
+            "    ensureListingStock: (params, context) =>",
+            "\n      ),\n",
+            0x0297_6d5d_7b35_40d5,
+        ),
+        (
+            INTAKE_ROUTES,
+            "const optionalText =",
+            "app.get(\"/cards\"",
+            0x7114_07a1_8451_566c,
+        ),
+        (
+            INTAKE_ROUTES,
+            "app.post(\"/cost-preview\", async (c) => {",
+            "\n  return app;",
+            0xf489_9874_f33a_c834,
+        ),
+        (
+            INTAKE,
+            "function stockIntakeItemId(",
+            "  return {\n",
+            0x8a6e_85f6_9ac4_1557,
+        ),
+        (
+            INTAKE,
+            "    previewIntakeCost: async (params) => {",
+            "",
+            0xd200_f179_6b12_9e9a,
+        ),
+        (
+            INTAKE_BODIES,
+            "export const stockIntakeFields = [",
+            "",
+            0x2db1_36eb_f69f_ec97,
+        ),
+        (
+            INTAKE_COSTS,
+            "export function parseStockIntakeCost(",
+            "",
+            0x9319_0a41_7c48_80be,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function readIntakeCatalogItems(",
+            "\n}\n",
+            0x2cea_4aca_2f5f_5999,
+        ),
+        (
+            INTAKE_QUERIES,
+            "export async function findStockItemsByProduct(",
+            "",
+            0xfe5e_08ac_ea9f_1c09,
+        ),
+        (
+            COSTS,
+            "export function marketRateCents(",
+            "\n}\n",
+            0x2fee_a92c_d638_07e4,
+        ),
+        (
+            MONEY,
+            "export function allocateMoneyByLargestRemainder(",
+            "\n}\n",
+            0x7023_d46f_1089_3539,
+        ),
+        (
+            MARKET_PRICES,
+            "export async function loadCurrentMarketAmounts(",
+            "",
+            0xe340_00dc_9dd1_3bf0,
+        ),
+        (
+            BOUNDARY,
+            "  if (allowed === fields.intake)",
+            "\n",
+            0x1284_475f_fefd_af32,
+        ),
+        (
+            INTENTS,
+            "    case \"stock-intake\": {",
+            "\n    }\n",
+            0xb849_0a99_34bb_1d09,
+        ),
+        (
+            RECOVERY,
+            "    intakeStock: (params, context) =>",
+            "\n      ),\n",
+            0x118b_1d97_94b1_1544,
+        ),
+        (
+            HOLD_ROUTES,
+            "const CHECKOUT_RESERVATION_TTL_MS =",
+            "type InventoryHoldReadModel",
+            0x82e9_00f7_3f35_8e27,
+        ),
+        (
+            HOLD_ROUTES,
+            "function checkoutReservationHoldId(",
+            "export function inventoryHoldRoutes(",
+            0xd7a5_3044_7315_cd06,
+        ),
+        (
+            HOLD_ROUTES,
+            "export function inventoryCheckoutReservationRoutes(",
+            "",
+            0x6dc6_141d_c226_eff9,
+        ),
+        (
+            HOLD_QUERIES,
+            "export async function getInventoryHold(",
+            "",
+            0xb767_3a2e_a590_555e,
+        ),
+        (
+            HOLD_RUNTIME,
+            "  const lapsedCheckoutHoldOwner =",
+            "  const planCreateHold = async (",
+            0xd7cb_31aa_49f6_aa3e,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    expireDueCheckoutHolds: async (",
+            "    sweepDueCheckoutHolds: async (",
+            0x0260_3413_4906_e020,
+        ),
+        (
+            HOLD_RUNTIME,
+            "    extendCheckoutHold: async (",
+            "    getHold: (holdId, accountId) =>",
+            0xd582_c560_eda4_abde,
+        ),
+        (
+            HOLDS,
+            "    case \"ReleaseInventoryHold\":\n      requireCreatedInventoryHold(",
+            "\n      ];\n",
+            0x139b_cc20_674c_16e1,
+        ),
+        (
+            HOLDS,
+            "    case \"ExpireInventoryHold\":\n      requireCreatedInventoryHold(",
+            "    default:",
+            0x5881_ff95_2865_a0d1,
+        ),
+        (
+            ATTEMPTS,
+            "export function withInventoryMutationTargetAccount(",
+            "\n}\n",
+            0x165e_83c2_b514_023a,
+        ),
+        (
+            ATTEMPTS,
+            "  async function child<T>(",
+            "\n  }\n",
+            0x6973_bebd_f64d_695b,
+        ),
+        (
+            BOUNDARY,
+            "  checkout: [",
+            "\n  restock:",
+            0x2fb3_d182_fad0_03c6,
+        ),
+        (
+            INTENTS,
+            "    case \"hold-release\": {",
+            "\n    }\n",
+            0xebb0_54fd_a327_5257,
+        ),
+        (
+            BUYERS,
+            "export function createCheckoutInventoryReservationAuthority(",
+            "\n}\n",
+            0x5b90_f314_3c93_c0fd,
+        ),
+        (
+            SESSIONS,
+            "export const evolveCheckoutSession:",
+            "",
+            0x061a_e2c4_fb06_a5fd,
+        ),
+        (
+            PREVIEWS,
+            "export function checkoutHoldLines(",
+            "\n}\n",
+            0x5def_06e5_d714_906c,
+        ),
+        // What it makes of an answer that is no answer.
+        (
+            CLIENT,
+            "async function recoverCheckoutInventoryWrite<",
+            "\n}\n",
+            0xf18d_3921_3579_fc0b,
+        ),
     ];
     let moved: Vec<String> = pins
         .iter()
@@ -1287,20 +1729,10 @@ const PARTS: [(&str, &str); 14] = [
 ];
 
 /// The changes the TypeScript goes on making.
-const LEFT_CHANGES: [&str; 13] = [
-    "POST /api/inventory/checkout-reservations",
-    "POST /api/inventory/checkout-reservations/{id}/extend",
-    "POST /api/inventory/checkout-reservations/{id}/release",
+const LEFT_CHANGES: [&str; 3] = [
     "POST /api/inventory/import-batches",
-    "POST /api/inventory/import-batches/account-sku-mappings/resolve-inventory-items",
     "POST /api/inventory/import-batches/{id}/commit",
     "POST /api/inventory/import-batches/{id}/rows/{rowId}/resolve",
-    "POST /api/inventory/items",
-    "POST /api/inventory/items/listing-stock/ensure",
-    "POST /api/inventory/stock-intake",
-    "POST /api/inventory/stock-intake/cost-preview",
-    "POST /api/inventory/switching-tools",
-    "POST /api/inventory/switching-tools/activate",
 ];
 
 /// The paths a function registers for a method, with its parameters as a rule writes them.
@@ -1370,13 +1802,15 @@ fn every_read_is_here_or_left_on_purpose() {
 #[test]
 fn every_change_is_here_or_left_on_purpose() {
     let named = here(false).map(|rule| {
-        let is_returned = rule.path.contains("/recovered-items/");
-        let needed = if is_returned {
-            "recovered-inventory.manage"
+        let needed = if rule.path.contains("/recovered-items/") {
+            Access::Permission("recovered-inventory.manage")
+        } else if rule.path.contains("/checkout-reservations") {
+            // A buyer's, signed in or a guest.
+            Access::AnyOf(&["orders.manage", "guest-checkout.manage"])
         } else {
-            "inventory.manage"
+            Access::Permission("inventory.manage")
         };
-        assert_eq!(rule.access, Access::Permission(needed));
+        assert_eq!(rule.access, needed);
         format!("{} {}", rule.method, rule.path)
     });
     let mut named: Vec<String> = named.chain(LEFT_CHANGES.map(str::to_owned)).collect();
@@ -1566,6 +2000,14 @@ fn a_caller_reads_the_same_words() {
         let line = format!("\"inventory.features.{key}\": \"{told}\",");
         assert_eq!(words.matches(&line).count(), 1, "{key}");
     }
+    for (key, told) in [
+        ("unavailable", checkouts::NOT_KEPT_TEXT),
+        ("extensionUnavailable", checkouts::NO_MORE_TIME_TEXT),
+        ("releaseUnavailable", checkouts::NOT_RELEASED_TEXT),
+    ] {
+        let line = format!("\"inventory.checkoutReservation.{key}\": \"{told}\",");
+        assert_eq!(words.matches(&line).count(), 1, "{key}");
+    }
     let line = format!("\"inventory.page.invalid\": \"{NOT_WHOLE}\",");
     assert_eq!(words.matches(&line).count(), 1);
     let mut said = vec![
@@ -1620,6 +2062,15 @@ fn a_caller_reads_the_same_words() {
         (HOLD_RUNTIME, holds::NOT_BY_HAND),
         (HOLDS, holds::NOT_ACTIVE),
         (HOLDS, holds::NO_REASON),
+        (HOLDS, holds::NOT_A_CHECKOUTS),
+        (HOLDS, checkouts::NO_LINE),
+        (HOLDS, checkouts::NO_MORE),
+        (HOLDS, checkouts::NOT_LATER),
+        (HOLD_RUNTIME, checkouts::NOT_EXTENDABLE),
+        (HOLD_RUNTIME, checkouts::TAKEN),
+        (HOLD_ROUTES, checkouts::NOT_KEPT_TEXT),
+        (HOLD_ROUTES, checkouts::DIFFERENT),
+        (HOLD_ROUTES, checkouts::EXHAUSTED),
         (ALLOCATION, allocations::NO_MODE),
         (ALLOCATION, allocations::NO_LIST),
         (ALLOCATION, allocations::NOT_SHARED),
@@ -1631,6 +2082,21 @@ fn a_caller_reads_the_same_words() {
         (RESTOCK_RUNTIME, returned::DECIDED),
         (RESTOCK_RUNTIME, returned::CHANGED),
         (RESTOCK_HISTORY, returned::UNREADABLE),
+        (INTAKE_BODIES, stock_intake::NO_LINES),
+        (INTAKE_BODIES, stock_intake::NO_LINE),
+        (INTAKE_BODIES, stock_intake::NO_OPTIONS),
+        (COMMON, stock_intake::NOT_CLOSED),
+        (COSTS, stock_intake::NO_COST),
+        (INTAKE_COSTS, stock_intake::NO_RATE),
+        (INTAKE_COSTS, stock_intake::NO_TOTAL),
+        (INTAKE_COSTS, stock_intake::BELOW_ZERO),
+        (INTAKE_COSTS, stock_intake::NO_VALUE),
+        (INTAKE, stock_intake::NOTHING),
+        (INTAKE, stock_intake::GRADED),
+        (INTAKE, stock_intake::TWO_COSTS),
+        (INTAKE, stock_intake::ONLY_WITH_A_COST),
+        (INTAKE, stock_intake::NO_BASIS),
+        (INTAKE, stock_intake::TOO_DEAR),
     ];
     for rule in CONTEXT.mount.rules {
         said.push((API, rule.refusals.signed_out.unwrap()));
@@ -1642,6 +2108,10 @@ fn a_caller_reads_the_same_words() {
     let (_, late) = mutations::TIMED_OUT.split_once(": ").unwrap();
     assert!(EPOCHS.contains(&format!("\"{late}\"")));
     assert!(EPOCHS.contains("CONFIGURATION_EPOCH_STEP_TIMEOUT_MS = 5000;"));
-    let most = cards::TOO_MANY.replace("100", "${MAX_STOCK_INTAKE_LINES}");
-    assert!(INTAKE.contains(&most));
+    for told in [cards::TOO_MANY, stock_intake::TOO_MANY] {
+        assert!(INTAKE.contains(&told.replace("100", "${MAX_STOCK_INTAKE_LINES}")));
+    }
+    let copies = stock_intake::NOT_COUNTED.replace("10000", "${MAX_STOCK_INTAKE_QUANTITY}");
+    assert!(INTAKE.contains(&copies));
+    assert!(INTAKE.contains("MAX_STOCK_INTAKE_QUANTITY = 10_000;"));
 }

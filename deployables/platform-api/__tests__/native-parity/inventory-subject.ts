@@ -4,7 +4,7 @@ import { seedInventory } from "./inventory-fixtures";
 export const inventory: Subject = {
   context: "inventory",
   // What it follows.
-  others: ["catalog", "ordering", "fulfillment", "marketplace"],
+  others: ["catalog", "ordering", "fulfillment", "marketplace", "pricing", "checkout"],
   grants: {
     inventory: [
       `SELECT ON inventory_items, inventory_holds, inventory_item_ledger, inventory_storage_locations,
@@ -15,8 +15,11 @@ export const inventory: Subject = {
       `SELECT ON inventory_import_batches, inventory_import_batch_rows, inventory_import_batch_jobs,
         inventory_import_connector_shadows, inventory_import_draft_listing_outbox,
         inventory_import_account_sku_mappings`,
-      `SELECT ON inventory_switch_runs, inventory_switch_members, inventory_switch_revisions,
+      `SELECT, INSERT, UPDATE ON inventory_switch_runs, inventory_switch_revisions, inventory_switch_attempts,
         inventory_switch_cutover_baselines`,
+      "SELECT, INSERT ON inventory_switch_parts, inventory_switch_members",
+      // A new record takes the place of an old one, whose parts go with it.
+      "DELETE ON inventory_switch_runs",
       "SELECT, UPDATE ON inventory_channel_sku_links",
       `SELECT, INSERT, UPDATE ON inventory_channel_sku_form_assertions, inventory_channel_sku_fences`,
       "SELECT, INSERT, UPDATE, DELETE ON inventory_channel_sku_review_looks",
@@ -44,6 +47,10 @@ export const inventory: Subject = {
       "SELECT ON event_store_events",
       "USAGE ON SEQUENCE event_store_events_global_position_seq",
     ],
+    // What a card is worth.
+    pricing: ["SELECT ON pricing_market_price_estimates"],
+    // Whose stock a buyer's checkout wants.
+    checkout: ["SELECT ON event_store_events, event_store_streams"],
   },
   seed: seedInventory,
 };

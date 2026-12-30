@@ -593,13 +593,13 @@ fn the_launch_policy_asks_for_what_a_listing_is() {
         .iter()
         .map(|slot| slot.slot_id.as_str())
         .collect();
-    assert_eq!(slots, ["back", "front", "slab"]);
+    assert_eq!(slots, ["back", "front"]);
     let stored = &snapshot.stored;
     assert_eq!(stored["policyId"], "pol_1");
     assert_eq!(stored["policyVersion"], 3);
     assert_eq!(stored["policyHash"], launch::HASH);
     assert_eq!(stored["evaluatedAt"], AT);
-    assert_eq!(stored["requirements"]["minimumPhotoCount"], 3);
+    assert_eq!(stored["requirements"]["minimumPhotoCount"], 2);
     assert_eq!(
         stored["requirements"]["sellerTrustRequirements"],
         json!([{

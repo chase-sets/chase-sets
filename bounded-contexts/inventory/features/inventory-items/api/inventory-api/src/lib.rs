@@ -10,6 +10,8 @@ mod cards;
 mod certificates;
 mod channel_sku_changes;
 mod channel_skus;
+mod checkout_sessions;
+mod checkouts;
 mod collisions;
 mod comparison;
 mod holds;
@@ -17,9 +19,12 @@ mod imports;
 #[cfg(test)]
 mod incumbent_tests;
 mod items;
+mod ledger;
+mod listing_stock;
 mod location_changes;
 mod locations;
 mod mutations;
+mod new_items;
 mod offline_sales;
 mod receipt_cost;
 mod receipts;
@@ -31,13 +36,17 @@ mod returned;
 mod review_looks;
 mod routes;
 mod selection;
+mod seller_skus;
 mod stock;
+mod stock_intake;
 mod switching;
+mod switching_changes;
 mod turnaround;
 
 pub use routes::CONTEXT;
 
 use chase_sets_api_mounts::{Answer, Failed, Page, Query, coerce, rows};
+use chase_sets_event_store::{FromSql, Row as Stored};
 use http::{HeaderValue, StatusCode, header};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -76,6 +85,11 @@ fn text<'a>(row: &'a Row, column: &str) -> Result<&'a str, Failed> {
     row.get(column)
         .and_then(Value::as_str)
         .ok_or_else(rows::unread)
+}
+
+/// A column of a row that is read as it is stored.
+fn column<'a, T: FromSql<'a>>(row: &'a Stored, name: &str) -> Result<T, Failed> {
+    row.try_get(name).map_err(|_| rows::unread())
 }
 
 /// A count, which a statement answers as a number or, from `bigint`, as text.

@@ -12,7 +12,7 @@ import { buyerPolicy, offer, offers, policies } from "./marketplace-offers";
 import { broken, put } from "./marketplace-review-states";
 import { align, attempt, context, doors, refused, says, storing } from "./marketplace-review-told";
 import { card, product, type Row } from "./marketplace-words";
-import * as strikes from "./platform-operations-feedback";
+import * as strikes from "./marketplace-strikes";
 import { ago, day, hour } from "./times";
 
 const buyer = "stranger";
@@ -666,12 +666,12 @@ export async function policiesBroken(bench: Bench) {
   ] as const satisfies readonly (readonly [string, string, number, () => Promise<AskOf>])[])
     for (const [n, death] of strikes.deaths(`marketplace.${kind}`).entries()) {
       const change = await make();
-      await strikes.dies(bench, death, change, 500, { of: context });
+      await strikes.dies(bench, death, change, 500);
       await again(`${name} after a death at ${death[0]}`, change, n === 0 ? count : 0);
     }
   const [[, inserted]] = strikes.deaths("marketplace.offer-policy.created");
   const left = ask(bench, fresh(), "Create", 0);
-  await strikes.leaves(bench, inserted, left, 2, { of: context });
+  await strikes.leaves(bench, inserted, left, 2);
   await again("a policy of a caller who left", left, 0);
   await caughtUp(bench);
 }
@@ -709,7 +709,7 @@ export async function policiesStored(bench: Bench) {
     compare.note(`${table} at all`, rows > 0 ? null : "none");
   }
   // The seeds have a listing with one of its events gone.
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
   for (const [name, text, word] of [
     ["the logs", hosts.logs(), "HTTP request completed."],
     ["what was exported", hosts.exported(), "/api/marketplace/account/offer-policies/{id}/commands"],
@@ -725,7 +725,7 @@ export async function policyRaces(bench: Bench) {
   await begin(bench);
   await priced(bench, own.plain);
   const crowd = (name: string, change: (n: number) => Ask, count: number) =>
-    strikes.crowd(bench, name, [200, 409], strikes.times(change), () => count, context);
+    strikes.crowd(bench, name, [200, 409], strikes.times(change), () => count);
   for (let round = 0; round < 3; round += 1) {
     const [one, other, mine] = [fresh(), fresh(), await offered(bench)];
     const making = ask(bench, one, "Create", 0);
@@ -738,5 +738,5 @@ export async function policyRaces(bench: Bench) {
     await crowd("many pauses", () => ask(bench, one, "Pause", 3), 2);
     await crowd("many ends", () => ask(bench, one, "Stop", 4), 2);
   }
-  await strikes.gaps(bench, context, 1);
+  await strikes.gaps(bench, 1);
 }

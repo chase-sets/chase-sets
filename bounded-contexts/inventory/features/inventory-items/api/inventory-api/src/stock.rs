@@ -20,6 +20,7 @@ pub const UNREADABLE: &str = "Inventory stock history is unavailable; reconcilia
 const OWNED: &str = "SELECT FROM event_store_events \
     WHERE stream_id = $1 AND stream_version = 1 AND event_type = 'inventory.item.created' \
         AND tenant_id = $2 AND payload ->> 'accountId' = $3";
+pub const EXTENDED: &str = "inventory.hold.extended";
 
 pub fn stream(item: &str) -> String {
     format!("inventory.item-{item}")
@@ -129,6 +130,19 @@ impl History {
     pub fn is_active(&self, item: &str, account: &str) -> Result<bool, Stop> {
         let hold = stock::hold(&self.0, item, account).map_err(unreadable)?;
         Ok(hold.active)
+    }
+
+    /// When what a checkout keeps is free again. None for any other hold, and once it is an order's.
+    pub fn until(&self) -> Option<i64> {
+        let told = |event: &Stored| event.payload.get("expiresAt").cloned();
+        let until = self.0.iter().rev().find_map(told)?;
+        stock::instant(&until).ok()
+    }
+
+    /// How often a checkout asked for more time.
+    pub fn extensions(&self) -> usize {
+        let is_extended = |event: &&Stored| event.kind == EXTENDED;
+        self.0.iter().filter(is_extended).count()
     }
 }
 

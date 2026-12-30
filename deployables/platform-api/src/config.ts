@@ -263,6 +263,7 @@ export type PlatformApiConfig = Omit<PlatformApiBaseConfig, "realtime"> &
     ebayOAuthConfiguration: EbayOAuthConfiguration | null;
     ebayListingLabelsEnabled: boolean;
     ebayListingStockEnabled: boolean;
+    ebayListingPhotosEnabled: boolean;
     receiptLookupActor: Omit<ReceiptLookupActorOptions, "canonicalAdminOrigin">;
     realtime: PlatformApiRealtimeConfig;
     paymentProcessor: PlatformApiPaymentProcessorConfig;
@@ -842,6 +843,7 @@ export function loadConfig(): PlatformApiConfig {
     ),
     ebayListingLabelsEnabled: getBooleanEnv("EBAY_LISTING_LABELS_ENABLED", false),
     ebayListingStockEnabled: getBooleanEnv("EBAY_LISTING_STOCK_ENABLED", false),
+    ebayListingPhotosEnabled: getBooleanEnv("EBAY_LISTING_PHOTOS_ENABLED", false),
     receiptLookupActor: {
       deploymentEnvironment: baseConfig.deploymentEnvironment,
       readCredential: () => process.env.EBAY_RECEIPT_LOOKUP_STAGING_ACTOR_JSON,

@@ -1,8 +1,9 @@
 # Policy documents in the native API
 
-How staff make and change a policy document, for the contexts of the
+How staff read, make and change a policy document, for the contexts of the
 [native platform API](../../../deployables/platform-api/native/README.md) that keep such documents.
-It writes the same events as `createPolicyDocument` and `revisePolicyDocument` in `runtime.ts`.
+It writes the same events as `createPolicyDocument` and `revisePolicyDocument` in `runtime.ts`, and reads
+what `resolvePolicy` and `getPolicyDocument` do.
 
 A context brings:
 
@@ -17,15 +18,27 @@ A context brings:
 2. A document is changed by the route of its own policy only. Any other id is refused like one that does not
    exist.
 3. The event is stored after the version that was read. When another writer was first, the change is refused.
-4. The next read is told which event to wait for, under `platform-policy`, or under the name of the context where
-   its `Maker` is `named`, as the TypeScript does with `commitSourceContextName`.
+4. The next read is told which event to wait for, under the `source` of the context's `Definition`. It has to be
+   the one the context's TypeScript names, which is `platform-policy` where that names none.
+
+`set` is `change` for a route that takes the status and the times as they are given, with the words of
+`platform-policy` for a time that is none.
+
+`reads` is for a policy that says itself (`reads::Policy`) what it is, what it was at launch and what a stored
+value means. `current` tells what holds now, with the document that says so and its history, `document` tells one
+document as it is stored, and `in_force` gives a context only the value.
 
 `Document`, `Maker`, `history` and `overlap` are open to a context that stores something besides, as Commercial
 Terms does with its schedules and agreements.
 
+`consent::version` tells which version of a consent text is in force, by the events of its activation authority
+and never by a policy document. A history that no command writes is a failure (500). It needs `SELECT` on
+`event_store_events` only.
+
 `body` reads a request as JavaScript does. One that is no JSON fails (500), and so does one with half of a
 surrogate pair. `instant` reads the forms of a time that `isIsoInstant` takes and PostgreSQL reads the same way.
 
-Its login needs what the README of each context lists: `SELECT` on `platform_policy_documents`, `SELECT` and
+Its login needs what the README of each context lists: `SELECT` on `platform_policy_documents` and, for the
+reads, on `platform_policy_document_history`, `SELECT` and
 `INSERT` on `event_store_events`, `SELECT`, `INSERT` and `UPDATE` on `event_store_streams`, and `USAGE` on
 `event_store_events_global_position_seq`.

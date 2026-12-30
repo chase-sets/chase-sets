@@ -4,16 +4,20 @@
 mod wire;
 
 use chase_sets_api_mounts::{
-    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, Mount, Refusals, Relayed,
-    Rule, Waits, coerce,
+    Access, Answer, Answering, Answers, Asked, Call, Context, Failed, File, Mount, Refusals,
+    Relayed, Rule, Waits, coerce,
 };
-use chase_sets_event_store::Stored;
+use chase_sets_event_store::{Stored, room};
 use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
-use corten::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use corten::http::{Bytes, HeaderMap, HeaderValue, Method, StatusCode, header};
 use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -48,6 +52,9 @@ static LISTS: Context = Context {
             rule(Method::GET, "/api/lists/handed-back", Access::Open),
             rule(Method::GET, "/api/lists/{listId}/left", Access::Open),
             rule(Method::POST, "/api/lists/{listId}/left", Access::Open),
+            rule(Method::GET, "/api/lists/{listId}/file", Access::Open),
+            rule(Method::GET, "/api/lists/{listId}/large", Access::Open),
+            rule(Method::POST, "/api/lists/{listId}/large", Access::Open),
         ],
         relayed: &[
             Relayed {
@@ -73,6 +80,29 @@ static GO: Notify = Notify::const_new();
 static ENDED: Notify = Notify::const_new();
 
 struct Lists;
+
+/// How many chunks of an endless file were made.
+static MADE: AtomicUsize = AtomicUsize::new(0);
+const CHUNK: usize = 64 * 1024;
+
+/// A file of three chunks, one of which is empty, one that fails in the middle, or one without end.
+async fn chunk((id, at): (String, usize)) -> Result<(Bytes, Option<(String, usize)>), Failed> {
+    let next = Some((id.clone(), at + 1));
+    match (id.as_str(), at) {
+        ("broken", 1) => {
+            // As a database does. What fails at once takes along what was not sent yet.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Err(Failed("the second part could not be read".into()))
+        }
+        ("endless", _) => {
+            MADE.fetch_add(1, Ordering::Relaxed);
+            Ok((vec![b'x'; CHUNK].into(), next))
+        }
+        (_, 1) => Ok((Bytes::new(), next)),
+        (_, 2) => Ok(("last".into(), None)),
+        _ => Ok(("first,".into(), next)),
+    }
+}
 
 impl Answers for Lists {
     fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
@@ -118,11 +148,30 @@ impl Answers for Lists {
                     ENDED.notify_one();
                     Ok(Answer::ok(Value::Null))
                 }
+                (_, "/api/lists/{listId}/file") => {
+                    let id = call.params.get("listId").to_owned();
+                    let name = format!("list-{id}.csv");
+                    if id == "whole" {
+                        return Ok(Answer::file(File::whole("text/csv", name, "a,b")));
+                    }
+                    let file = File::in_chunks("text/csv", name, (id, 0), chunk).await?;
+                    Ok(Answer::file(file))
+                }
                 (_, "/api/lists/{listId}/left") => {
                     if call.params.get("listId") == "stored" {
                         call.commits.record("lists", &stored);
                     }
                     Ok(Answer::relayed())
+                }
+                (method, "/api/lists/{listId}/large") => {
+                    if method == "POST" {
+                        call.body.read().await.unwrap();
+                    }
+                    if call.params.get("listId") == "only-stored" {
+                        room::changes_only_databases();
+                    }
+                    room::makes(100 * 1024 * 1024).await?;
+                    unreachable!("nothing has so much room")
                 }
                 _ => panic!("no caller gets here"),
             }
@@ -138,9 +187,12 @@ fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, excep
         "PLATFORM_API_NATIVE_EXCEPT" => Some(except.to_owned()),
         "HOSTS" => Some("localhost".into()),
         "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        "PLATFORM_CONTROL_DATABASE_URL" => Some("postgresql://nobody@localhost:1/control".into()),
         "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
         "MARKETPLACE_LISTING_PHOTO_PUBLIC_BASE_URL" => Some("https://photos.example.test".into()),
         "STRIPE_PUBLISHABLE_KEY" => Some("pk_test".into()),
+        "CHASE_SETS_TRUST_FORWARDED_HEADERS" => Some("true".into()),
+        "CHASE_SETS_CHECKOUT_CLOSED" => Some("false".into()),
         _ => None,
     };
     Config::from(var, known).unwrap()
@@ -191,6 +243,8 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
     assert_eq!(
         names,
         [
+            "agent-documents",
+            "agent-tools",
             "auth",
             "catalog",
             "channels",
@@ -206,9 +260,12 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             "notifications",
             "ordering",
             "payments",
+            "platform-control",
+            "platform-health",
             "platform-operations",
             "pricing",
             "public-presence",
+            "realtime",
             "settlement"
         ]
     );
@@ -221,7 +278,9 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
             };
             Some((name.parse().unwrap(), HeaderValue::from_static("1")))
         });
-        let headers: HeaderMap = needed.collect();
+        let mut headers: HeaderMap = needed.collect();
+        // One without a length is relayed where a route leaves long bodies to the TypeScript API.
+        headers.insert("content-length", HeaderValue::from_static("0"));
         for rule in context.mount.rules {
             let path = rule.path.replace(['{', '}'], "");
             let owned = config
@@ -232,6 +291,36 @@ async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
         }
     }
     app(config);
+}
+
+/// They are the only routes outside `/api`, and need nothing of a database that does not answer.
+#[tokio::test]
+async fn agent_documents_are_answered_under_the_name_they_were_asked_at() {
+    let config = owning(nobody().await, CONTEXTS, "agent-documents", "");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    let get = |path: &str| request(&format!("GET /.well-known/{path}"), &[], "");
+    let (status, headers, body) = ask(
+        host,
+        get("oauth-protected-resource"),
+        &["cache-control", "content-type"],
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers,
+        [
+            "cache-control: private, no-cache",
+            "content-type: application/json"
+        ]
+    );
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["resource"], "http://localhost/mcp");
+    // This host was given no keys, and nobody listens where it leaves the rest.
+    for left in ["ucp", "oauth-protected-resource/", "nothing"] {
+        assert_eq!(ask(host, get(left), &[]).await.0, 502, "{left}");
+    }
 }
 
 #[tokio::test]
@@ -292,6 +381,69 @@ async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
     .await;
     assert_eq!((status, body.as_str()), (200, ""));
     assert_eq!(headers, ["content-type: application/json"]);
+}
+
+#[tokio::test]
+async fn a_file_is_sent_whole_or_in_chunks_and_a_part_is_never_taken_for_all_of_it() {
+    let host = host().await;
+    let named = ["content-", "transfer-encoding", "cache-control"];
+    let file = |method: &str, id: &str| request(&format!("{method} /api/lists/{id}/file"), &[], "");
+    let kept = "cache-control: private, no-cache";
+    let policy = "content-security-policy: default-src 'none'; frame-ancestors 'none'";
+    let (status, headers, body) = ask(host, file("GET", "whole"), &named).await;
+    assert_eq!((status, body.as_str()), (200, "a,b"));
+    let name = "content-disposition: attachment; filename=\"list-whole.csv\"";
+    let media = "content-type: text/csv";
+    let length = "content-length: 3";
+    assert_eq!(headers, [kept, name, length, policy, media]);
+
+    let (status, headers, body) = ask(host, file("GET", "parts"), &named).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, "6\r\nfirst,\r\n4\r\nlast\r\n0\r\n\r\n");
+    let name = "content-disposition: attachment; filename=\"list-parts.csv\"";
+    let chunked = "transfer-encoding: chunked";
+    assert_eq!(headers, [kept, name, policy, media, chunked]);
+    let (status, _, body) = ask(host, file("HEAD", "parts"), &named).await;
+    assert_eq!((status, body.as_str()), (200, ""));
+
+    // Its status was sent before it failed, and its end never is.
+    let (status, _, body) = ask(host, file("GET", "broken"), &named).await;
+    assert_eq!((status, body.as_str()), (200, "6\r\nfirst,\r\n"));
+
+    // A name that would end the header is no name.
+    let (status, _, _) = ask(host, file("GET", "a%0Ab"), &named).await;
+    assert_ne!(status, 200);
+}
+
+/// What a caller does not read is not made, and nothing is once they have left.
+#[tokio::test]
+async fn a_file_is_made_as_fast_as_it_is_read() {
+    let host = host().await;
+    let mut socket = TcpStream::connect(host).await.unwrap();
+    let asked = request("GET /api/lists/endless/file", &[], "");
+    socket.write_all(asked.as_bytes()).await.unwrap();
+    let settled = async || {
+        let mut made = MADE.load(Ordering::Relaxed);
+        loop {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            match MADE.load(Ordering::Relaxed) {
+                now if now == made => return made,
+                now => made = now,
+            }
+        }
+    };
+    let unread = timeout(PATIENCE, settled()).await.expect("it waits");
+    assert!(unread > 0);
+    let mut read = vec![0; 40 * unread * CHUNK / 10];
+    timeout(PATIENCE, socket.read_exact(&mut read))
+        .await
+        .expect("the rest")
+        .unwrap();
+    let more = timeout(PATIENCE, settled()).await.expect("it waits again");
+    assert!(more > unread);
+    drop(socket);
+    let left = timeout(PATIENCE, settled()).await.expect("it ends");
+    assert!(left <= more + 2);
 }
 
 /// Only an answer that says so itself may be kept by others, and then for every caller.
@@ -377,17 +529,17 @@ async fn nobody_reaches_a_handler_who_may_not() {
         (status, body.as_str()),
         (201, r#"{"title":null,"given":null}"#)
     );
-    let (status, headers, body) = ask(
-        host,
-        request("POST /api/lists", json, &" ".repeat(largest + 1)),
-        &["chase-sets-"],
-    )
-    .await;
-    assert_eq!((status, headers.len()), (413, 0));
-    assert_eq!(
-        body,
-        r#"{"error":{"code":"payload_too_large","message":"The request body is too large."}}"#
-    );
+    // Many small members need far more than their text.
+    let many = format!("[{}0]", r#"{"":0},"#.repeat(100_000));
+    for body in [" ".repeat(largest + 1), many] {
+        let sent = request("POST /api/lists", json, &body);
+        let (status, headers, body) = ask(host, sent, &["chase-sets-"]).await;
+        assert_eq!((status, headers.len()), (413, 0));
+        assert_eq!(
+            body,
+            r#"{"error":{"code":"payload_too_large","message":"The request body is too large."}}"#
+        );
+    }
 }
 
 #[tokio::test]
@@ -499,7 +651,7 @@ async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
             "{method} {body}"
         );
     }
-    // Neither a write nor what follows one is ever sent on.
+    // Neither a write nor what follows one is sent on because its handler says so.
     let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
     for (line, commits) in [
         ("POST /api/lists/a/left", 0),
@@ -514,4 +666,207 @@ async fn a_read_its_handler_leaves_is_answered_by_the_typescript_api() {
         );
     }
     assert!(seen.lock().unwrap().is_empty());
+}
+
+/// One request with its body, as it came off the socket.
+async fn received(socket: &mut TcpStream) -> String {
+    let mut message = Vec::new();
+    let mut whole = None;
+    while whole.is_none_or(|whole| message.len() < whole) {
+        assert_ne!(socket.read_buf(&mut message).await.unwrap(), 0);
+        let end = message.windows(4).position(|bytes| bytes == b"\r\n\r\n");
+        if let (None, Some(end)) = (whole, end) {
+            let head = std::str::from_utf8(&message[..end]).unwrap();
+            let mut lines = head.lines();
+            let length = lines.find_map(|line| line.strip_prefix("content-length: "));
+            whole = Some(end + 4 + length.map_or(0, |length| length.parse().unwrap()));
+        }
+    }
+    String::from_utf8(message).unwrap()
+}
+
+/// What this host has no room for is the TypeScript API's to answer. A write is sent there only when
+/// it can have changed nothing yet.
+#[tokio::test]
+async fn a_request_too_large_for_this_host_is_sent_on_as_it_came() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = host_before(listener.local_addr().unwrap()).await;
+    let upstream = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            seen.push(received(&mut socket).await);
+            let answer =
+                "HTTP/1.1 202 Accepted\r\ncontent-length: 4\r\nconnection: close\r\n\r\nmade";
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+        (seen, listener)
+    });
+    let json = &["content-type: application/json"];
+    for (line, body) in [
+        ("GET /api/lists/a/large?q=a+b", ""),
+        ("POST /api/lists/only-stored/large", "{\"n\": 1}"),
+    ] {
+        let sent = request(line, json, body);
+        let answer = ask(host, sent, &["content-length"]).await;
+        let length = vec!["content-length: 4".to_owned()];
+        assert_eq!(answer, (202, length, "made".to_owned()), "{line}");
+    }
+    let (seen, listener) = timeout(PATIENCE, upstream).await.unwrap().unwrap();
+    let seen: Vec<_> = seen.iter().map(|message| parts(message)).collect();
+    let [(read, _), (write, body)] = seen.as_slice() else {
+        panic!("two requests, not {}", seen.len())
+    };
+    let named = ["content-type: application/json", "host: localhost"];
+    assert_eq!(read[0], "GET /api/lists/a/large?q=a+b HTTP/1.1");
+    assert_eq!(read[1..], named);
+    assert_eq!(write[0], "POST /api/lists/only-stored/large HTTP/1.1");
+    assert_eq!(write[1], "content-length: 8");
+    assert_eq!(
+        (&write[2..], *body),
+        (&named.map(String::from)[..], "{\"n\": 1}")
+    );
+
+    let (status, _, _) = ask(host, request("POST /api/lists/a/large", json, "{}"), &[]).await;
+    assert_eq!(status, 500);
+    let next = timeout(std::time::Duration::from_millis(100), listener.accept()).await;
+    assert!(next.is_err(), "it was sent on");
+}
+
+/// Agents learn here what there is for them. What they then do with it is the TypeScript API's, which gets
+/// every request this host leaves as it came.
+#[tokio::test]
+async fn agents_find_their_tools_here_and_call_them_at_the_typescript_api() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let config = owning(listener.local_addr().unwrap(), CONTEXTS, "agent-tools", "");
+    let own = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = own.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![own], caller, app(config)));
+    let json = "content-type: application/json";
+
+    let list = r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#;
+    let (status, _, told) = ask(host, request("POST /mcp", &[json], list), &[]).await;
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!((status, &told["id"]), (200, &json!("a")));
+    let (status, _, tools) = ask(host, request("GET /mcp/tools", &[], ""), &[]).await;
+    let tools: Value = serde_json::from_str(&tools).unwrap();
+    assert_eq!((status, &tools), (200, &told["result"]));
+    let tools = tools["tools"].as_array().unwrap();
+    assert!(!tools.is_empty());
+    for tool in tools {
+        let notes = &tool["annotations"];
+        assert_eq!(notes["availability"], "available");
+        assert_eq!(notes["requiredPermissions"], json!([]));
+    }
+    let wrong = r#"{"id":7,"method":"tools/list"}"#;
+    let version = "mcp-protocol-version: 1999-01-01";
+    let (status, _, told) = ask(host, request("POST /mcp", &[json, version], wrong), &[]).await;
+    let told: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(
+        (status, &told["id"], &told["error"]["code"]),
+        (400, &json!(7), &json!(-32004))
+    );
+
+    let call = r#"{"id":1.0,"method":"tools/call","params":{"name":"a","arguments":{"a":1e2}}}"#;
+    let number = r#"{"id":1.0,"method":"tools/list"}"#;
+    // What a seller's stock may come in: longer than a native route reads, and shorter with far more in it.
+    let calling = |rows: &str| format!(r#"{{"id":1,"method":"tools/call","params":{rows}}}"#);
+    let long = calling(&format!(r#""{}""#, "a".repeat(1_500_000)));
+    let dense = calling(&format!("[{}0]", r#"{"":0},"#.repeat(70_000)));
+    let left = [
+        ("POST /mcp", vec![json], call),
+        ("POST /mcp", vec![json], &long),
+        ("POST /mcp", vec![json], &dense),
+        ("POST /mcp", vec![json], number),
+        ("POST /mcp", vec![json], "[]"),
+        ("POST /mcp", vec![json], "{"),
+        (
+            "POST /mcp",
+            vec![json, "origin: https://chasesets.com"],
+            list,
+        ),
+        ("POST /mcp", vec![json, "sec-fetch-site: cross-site"], list),
+        ("GET /mcp/tools", vec!["origin: https://chasesets.com"], ""),
+        // No widgets were built where this test runs, so this host cannot say which there are.
+        ("GET /mcp/resources", vec![], ""),
+        ("GET /mcp/services", vec![], ""),
+        ("OPTIONS /mcp", vec![], ""),
+        ("GET /mcp", vec![], ""),
+    ];
+    let bodies: Vec<_> = left.iter().map(|(_, _, body)| (*body).to_owned()).collect();
+    let upstream = tokio::spawn(async move {
+        let mut seen = Vec::new();
+        for _ in bodies {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            seen.push(received(&mut socket).await);
+            let answer =
+                "HTTP/1.1 202 Accepted\r\ncontent-length: 4\r\nconnection: close\r\n\r\nmade";
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        }
+        seen
+    });
+    for (line, headers, body) in &left {
+        let (status, _, told) = ask(host, request(line, headers, body), &[]).await;
+        assert_eq!(
+            (status, told.as_str()),
+            (202, "made"),
+            "{line} {headers:?} {body}"
+        );
+    }
+    let seen = timeout(PATIENCE, upstream).await.unwrap().unwrap();
+    for (message, (line, _, body)) in seen.iter().zip(&left) {
+        let (head, sent) = parts(message);
+        assert_eq!(
+            (head[0].as_str(), sent),
+            (&*format!("{line} HTTP/1.1"), *body)
+        );
+    }
+}
+
+#[tokio::test]
+async fn so_many_too_large_requests_are_sent_on_at_once_and_the_next_waits_its_turn() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = host_before(listener.local_addr().unwrap()).await;
+    let get = || {
+        let line = request("GET /api/lists/a/large", &[], "");
+        tokio::spawn(ask(host, line, &["retry-after"]))
+    };
+    let mut asked = Vec::new();
+    let mut waiting = Vec::new();
+    for _ in 0..4 {
+        asked.push(get());
+        waiting.push(
+            timeout(PATIENCE, listener.accept())
+                .await
+                .unwrap()
+                .unwrap()
+                .0,
+        );
+    }
+    // It is made whether or not its caller is still there.
+    asked.pop().unwrap().abort();
+    let (status, headers, body) = timeout(PATIENCE, get()).await.unwrap().unwrap();
+    assert_eq!((status, headers), (503, vec!["retry-after: 5".to_owned()]));
+    assert!(body.starts_with(r#"{"error":{"code":"unavailable","#));
+
+    // A turn lasts until the whole answer has been taken.
+    let next = get();
+    let mut first = waiting.remove(0);
+    received(&mut first).await;
+    let head = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n1";
+    first.write_all(head.as_bytes()).await.unwrap();
+    let early = timeout(std::time::Duration::from_millis(200), listener.accept()).await;
+    assert!(early.is_err(), "a fifth was sent on");
+    first.write_all(b"2").await.unwrap();
+    let answered = asked.remove(0).await.unwrap();
+    assert_eq!((answered.0, answered.2.as_str()), (200, "12"));
+    // It may come over the connection that is free now.
+    let again = timeout(PATIENCE, async {
+        tokio::select! {
+            other = listener.accept() => drop(other.unwrap()),
+            _ = received(&mut first) => {}
+        }
+    });
+    again.await.expect("its turn");
+    next.abort();
 }
