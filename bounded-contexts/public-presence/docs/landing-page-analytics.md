@@ -35,6 +35,8 @@ The current public landing experiment variants are `seller_first_v1` (the unchan
 
 Keep event properties free of email addresses, account identifiers, user identifiers, raw URLs, and unbounded text. The browser bridge may forward only bounded source fields for funnel analysis: `page_path`, `utm_source`, `utm_medium`, and `utm_campaign`. UTM values may contain normal campaign text such as spaces, percent signs, plus signs, periods, or hyphens, but must still reject emails, URLs, and long arbitrary strings. Referrer, `utm_content`, and `utm_term` remain durable waitlist source fields rather than operational analytics labels.
 
+The metric details take only the values listed in `waitlistAnalyticsLabels` (`features/waitlist/ui/analytics.ts`), which are the ones the public pages send; any other well-formed value is counted as `other`. A new section, call to action or experiment is added there in the same change. The endpoint takes up to 300 events in 10 minutes from one address and answers 429 after that; the pages ignore the answer.
+
 Primary funnel metrics:
 
 - Landing page view to hero form start.

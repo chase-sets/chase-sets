@@ -784,10 +784,10 @@ describe("public presence API", () => {
   it("records only bounded disclosure labels and variant", async () => {
     const { app, record } = publicAnalyticsAppFor();
     for (const [section, target] of [
-      ["fee_calculator", "fee_calculator_source_note"],
       ["fee_comparison", "fee_comparison_source_note"],
-      ["product_preview", "product_preview_trust"],
-      ["launch_timeline", "launch_timeline_wave_qualification"],
+      ["founders_offer", "founders_terms"],
+      ["compare_tcgplayer", "waitlist_form"],
+      ["game_roster", "magic-the-gathering"],
     ]) {
       const response = await app.request("/analytics/waitlist", {
         method: "POST",
@@ -810,6 +810,59 @@ describe("public presence API", () => {
       expect(response.status).toBe(400);
     }
     expect(record).toHaveBeenCalledTimes(4);
+  });
+
+  it("counts a label the pages do not send as other", async () => {
+    const { app, record } = publicAnalyticsAppFor();
+    const response = await app.request("/analytics/waitlist", {
+      method: "POST",
+      body: JSON.stringify({
+        event: "cta_clicked",
+        section: "launch_timeline",
+        target: "sent-by-nobody",
+        field: "field-1",
+        role: "sell",
+        interest: "constructor",
+        variant: "seller_first_v9",
+        status: "ok",
+      }),
+    });
+
+    expect(response.status).toBe(204);
+    expect(record).toHaveBeenCalledWith({
+      event: "cta_clicked",
+      section: "other",
+      target: "other",
+      field: "other",
+      role: "sell",
+      interest: "other",
+      variant: "other",
+      status: "other",
+      page_path: null,
+      utm_source: null,
+      utm_medium: null,
+      utm_campaign: null,
+      checked: null,
+    });
+  });
+
+  it("limits waitlist analytics events by the visitor's address", async () => {
+    const { app, record } = publicAnalyticsAppFor();
+    const send = (address: string) =>
+      app.request("/analytics/waitlist", {
+        method: "POST",
+        headers: { "x-forwarded-for": address },
+        body: JSON.stringify({ event: "landing_page_view" }),
+      });
+    for (let sent = 0; sent < 300; sent += 1) {
+      expect((await send("203.0.113.9")).status).toBe(204);
+    }
+
+    const refused = await send("203.0.113.9");
+    expect(refused.status).toBe(429);
+    expect(await refused.json()).toMatchObject({ error: { code: "rate_limited" } });
+    expect(record).toHaveBeenCalledTimes(300);
+    expect((await send("198.51.100.7")).status).toBe(204);
   });
 
   it("rejects unsupported waitlist analytics events and non-POST methods", async () => {

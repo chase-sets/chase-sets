@@ -1,8 +1,18 @@
+import { createInMemoryRateLimiter } from "@chase-sets/http/rate-limit";
+import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
-import { waitlistAnalyticsEventNames, type WaitlistAnalyticsEventName } from "../ui/analytics";
+import {
+  waitlistAnalyticsEventNames,
+  waitlistAnalyticsLabels,
+  type WaitlistAnalyticsEventName,
+  type WaitlistAnalyticsLabel,
+} from "../ui/analytics";
 import type { PublicPresenceApiEnv } from "../../../api";
 
 const allowedEvents = new Set<string>(waitlistAnalyticsEventNames);
+// One visit sends a few dozen events: a page view, each section once, and what the visitor uses.
+const ANALYTICS_RATE_LIMIT_MAX = 300;
+const ANALYTICS_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const invalidAnalyticsLabel = Symbol("invalid analytics label");
 
 export type WaitlistAnalyticsPayload = Readonly<{
@@ -31,8 +41,16 @@ export const noopWaitlistAnalyticsRecorder: WaitlistAnalyticsRecorder = {
 
 export function createWaitlistAnalyticsRoutes(recorder: WaitlistAnalyticsRecorder = noopWaitlistAnalyticsRecorder) {
   const app = new Hono<PublicPresenceApiEnv>();
+  const rateLimiter = createInMemoryRateLimiter({
+    keyPrefix: "public-presence:waitlist-analytics",
+    max: ANALYTICS_RATE_LIMIT_MAX,
+    windowMs: ANALYTICS_RATE_LIMIT_WINDOW_MS,
+  });
 
   app.post("/analytics/waitlist", async (c) => {
+    if (rateLimiter.check(c.req.raw).limited) {
+      return c.json({ error: { code: "rate_limited", message: t("publicPresence.api.rate.limited") } }, 429);
+    }
     const payload = parseWaitlistAnalyticsPayload(await c.req.text());
     if (!payload) {
       return c.text("Invalid waitlist analytics event.", 400);
@@ -67,13 +85,13 @@ export function parseWaitlistAnalyticsPayload(text: string): WaitlistAnalyticsPa
     return null;
   }
 
-  const section = readOptionalBoundedString(body.section);
-  const target = readOptionalBoundedString(body.target);
-  const field = readOptionalBoundedString(body.field);
-  const role = readOptionalBoundedString(body.role);
-  const interest = readOptionalBoundedString(body.interest);
-  const variant = readOptionalBoundedString(body.variant);
-  const status = readOptionalBoundedString(body.status);
+  const section = readOptionalLabel("section", body.section);
+  const target = readOptionalLabel("target", body.target);
+  const field = readOptionalLabel("field", body.field);
+  const role = readOptionalLabel("role", body.role);
+  const interest = readOptionalLabel("interest", body.interest);
+  const variant = readOptionalLabel("variant", body.variant);
+  const status = readOptionalLabel("status", body.status);
   const pagePath = readOptionalPath(body.page_path);
   const utmSource = readOptionalAttributionString(body.utm_source);
   const utmMedium = readOptionalAttributionString(body.utm_medium);
@@ -120,7 +138,8 @@ function readBoundedString(value: unknown) {
   return text.length > 0 && text.length <= 80 && /^[a-zA-Z0-9_.-]+$/.test(text) ? text : null;
 }
 
-function readOptionalBoundedString(value: unknown) {
+/** A label as sent when the pages send it, `other` for any other well-formed value. */
+function readOptionalLabel(label: WaitlistAnalyticsLabel, value: unknown) {
   if (typeof value === "undefined" || value === null) {
     return null;
   }
@@ -130,7 +149,14 @@ function readOptionalBoundedString(value: unknown) {
   }
 
   const text = value.trim();
-  return text.length > 0 && text.length <= 80 && /^[a-zA-Z0-9_.-]+$/.test(text) ? text : invalidAnalyticsLabel;
+  return text.length > 0 && text.length <= 80 && /^[a-zA-Z0-9_.-]+$/.test(text)
+    ? knownLabel(label, text)
+    : invalidAnalyticsLabel;
+}
+
+function knownLabel(label: WaitlistAnalyticsLabel, text: string) {
+  const known: readonly string[] = waitlistAnalyticsLabels[label];
+  return known.includes(text) ? text : "other";
 }
 
 function readOptionalAttributionString(value: unknown) {
